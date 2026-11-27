@@ -1,11 +1,37 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
 use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Utc};
 use rusqlite::{OptionalExtension, params_from_iter, types::Value as SqlValue};
 use serde::Serialize;
 
-use super::{Database, build_users_filter_sql, millis_to_local, single_user_vec};
+use super::{
+    Database, build_users_filter_sql, millis_to_local, single_user_vec, spotify_uri_to_url,
+};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TopTrackStat {
+    pub track_uri: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub cover_url: Option<String>,
+    pub spotify_url: String,
+    pub play_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DailyPlayCount {
+    pub date: String,
+    pub plays: i64,
+    pub listened_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DailyHourlyRow {
+    pub date: String,
+    pub weekday: usize,
+    pub hours: [i64; 24],
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
@@ -16,6 +42,7 @@ pub struct StatsSummary {
     pub first_played_ms: Option<i64>,
     pub last_played_ms: Option<i64>,
     pub top_tracks: Vec<(String, String, i64)>,
+    pub top_tracks_detailed: Vec<TopTrackStat>,
     pub top_artists: Vec<(String, i64)>,
     pub hourly: [i64; 24],
     pub total_listened_ms: i64,
@@ -34,6 +61,8 @@ pub struct StatsSummary {
     pub current_streak_days: i64,
     pub weekday: [i64; 7],
     pub heatmap_grid: [[i64; 24]; 7],
+    pub daily_plays: Vec<DailyPlayCount>,
+    pub recent_hourly_grid: Vec<DailyHourlyRow>,
     pub session_count: i64,
     pub avg_session_ms: Option<i64>,
 }
@@ -127,23 +156,63 @@ impl Database {
             explicit_plays,
         } = agg;
 
+        let mut top_tracks_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
+        let top_tracks_user_clause = build_users_filter_sql(
+            users,
+            "l.user_uri",
+            "l.user_name",
+            &mut top_tracks_params,
+        );
         let top_tracks_sql = format!(
             "
-            SELECT artist_name, track_name, COUNT(*) as cnt
-            FROM listens
-            WHERE played_at_ms >= ?
-              AND {user_clause}
-            GROUP BY track_uri
-            ORDER BY cnt DESC, MAX(played_at_ms) DESC
+            SELECT
+                l.track_uri,
+                l.track_name,
+                l.artist_name,
+                COALESCE(
+                    MAX(NULLIF(l.cover_url, '')),
+                    (
+                        SELECT l2.cover_url
+                        FROM listens l2
+                        WHERE l2.track_uri = l.track_uri
+                          AND l2.cover_url IS NOT NULL
+                          AND l2.cover_url != ''
+                        ORDER BY l2.played_at_ms DESC
+                        LIMIT 1
+                    )
+                ) AS cover_url,
+                COUNT(*) AS cnt
+            FROM listens l
+            WHERE l.played_at_ms >= ?
+              AND {top_tracks_user_clause}
+            GROUP BY l.track_uri
+            ORDER BY cnt DESC, MAX(l.played_at_ms) DESC
             LIMIT 10
             "
         );
         let mut top_tracks_stmt = self.conn.prepare(&top_tracks_sql)?;
-        let top_tracks = top_tracks_stmt
-            .query_map(params_from_iter(base_params.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        let top_tracks_detailed: Vec<TopTrackStat> = top_tracks_stmt
+            .query_map(params_from_iter(top_tracks_params.iter()), |row| {
+                let track_uri: String = row.get(0)?;
+                let track_name: String = row.get(1)?;
+                let artist_name: String = row.get(2)?;
+                let cover_url: Option<String> = row.get(3)?;
+                let play_count: i64 = row.get(4)?;
+                let spotify_url = spotify_uri_to_url(&track_uri);
+                Ok(TopTrackStat {
+                    track_uri,
+                    track_name,
+                    artist_name,
+                    cover_url,
+                    spotify_url,
+                    play_count,
+                })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        let top_tracks: Vec<(String, String, i64)> = top_tracks_detailed
+            .iter()
+            .map(|t| (t.artist_name.clone(), t.track_name.clone(), t.play_count))
+            .collect();
 
         let top_artists_sql = format!(
             "
@@ -272,14 +341,35 @@ impl Database {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
+        let today = Local::now().date_naive();
         let mut hourly = [0i64; 24];
         let mut weekday = [0i64; 7];
         let mut heatmap_grid = [[0i64; 24]; 7];
         let mut active_date_set: BTreeSet<NaiveDate> = BTreeSet::new();
+        let mut daily_map: BTreeMap<NaiveDate, (i64, i64)> = BTreeMap::new();
+        let mut recent_hourly_rows: Vec<(NaiveDate, DailyHourlyRow)> = (0..7)
+            .rev()
+            .map(|offset| {
+                let date = today - Duration::days(offset);
+                (
+                    date,
+                    DailyHourlyRow {
+                        date: date.format("%Y-%m-%d").to_string(),
+                        weekday: date.weekday().num_days_from_monday() as usize,
+                        hours: [0i64; 24],
+                    },
+                )
+            })
+            .collect();
+        let recent_index: HashMap<NaiveDate, usize> = recent_hourly_rows
+            .iter()
+            .enumerate()
+            .map(|(idx, (d, _))| (*d, idx))
+            .collect();
         {
             let ts_sql = format!(
                 "
-                SELECT played_at_ms
+                SELECT played_at_ms, COALESCE(listened_ms, duration_ms, 0)
                 FROM listens
                 WHERE played_at_ms >= ?
                   AND {user_clause}
@@ -287,13 +377,14 @@ impl Database {
             );
             let mut ts_stmt = self.conn.prepare(&ts_sql)?;
             let ts_rows = ts_stmt.query_map(params_from_iter(base_params.iter()), |row| {
-                row.get::<_, i64>(0)
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
             })?;
             for ts in ts_rows {
-                let ms = ts?;
+                let (ms, row_listened_ms) = ts?;
                 if let Some(dt) = millis_to_local(ms) {
                     let hour = dt.hour() as usize;
                     let wd = dt.weekday().num_days_from_monday() as usize;
+                    let local_date = dt.date_naive();
                     if hour < 24 {
                         hourly[hour] += 1;
                     }
@@ -303,14 +394,35 @@ impl Database {
                     if wd < 7 && hour < 24 {
                         heatmap_grid[wd][hour] += 1;
                     }
-                    active_date_set.insert(dt.date_naive());
+                    active_date_set.insert(local_date);
+                    let entry = daily_map.entry(local_date).or_insert((0, 0));
+                    entry.0 += 1;
+                    entry.1 += row_listened_ms;
+                    if let Some(&idx) = recent_index.get(&local_date)
+                        && hour < 24
+                    {
+                        recent_hourly_rows[idx].1.hours[hour] += 1;
+                    }
                 }
             }
         }
 
+        let daily_plays: Vec<DailyPlayCount> = daily_map
+            .into_iter()
+            .map(|(date, (plays, listened_ms))| DailyPlayCount {
+                date: date.format("%Y-%m-%d").to_string(),
+                plays,
+                listened_ms,
+            })
+            .collect();
+        let recent_hourly_grid: Vec<DailyHourlyRow> = recent_hourly_rows
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
+
         let active_days = active_date_set.len() as i64;
         let (longest_streak_days, current_streak_days) =
-            compute_streaks(&active_date_set, Local::now().date_naive());
+            compute_streaks(&active_date_set, today);
 
         let sess_sql = format!(
             "
@@ -342,6 +454,7 @@ impl Database {
             first_played_ms,
             last_played_ms,
             top_tracks,
+            top_tracks_detailed,
             top_artists,
             hourly,
             total_listened_ms,
@@ -360,6 +473,8 @@ impl Database {
             current_streak_days,
             weekday,
             heatmap_grid,
+            daily_plays,
+            recent_hourly_grid,
             session_count,
             avg_session_ms,
         })
