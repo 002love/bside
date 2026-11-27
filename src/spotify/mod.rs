@@ -24,8 +24,9 @@ pub use metadata::format_proto_date;
 #[allow(unused_imports)]
 pub use models::{
     BuddyListResponse, FriendActivity, FriendTrack, FriendUser, NameCache, NamedUri, PlaylistInfo,
-    PublicPlaylist, SPOTIFY_DJ_PLAYLIST_ID, TrackContext, UserProfileSnapshot,
-    canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context,
+    PublicPlaylist, SPOTIFY_DJ_PLAYLIST_ID, SocialProfileItem, SocialRelationSnapshot,
+    TrackContext, UserProfileSnapshot, canonical_spotify_dj_uri, classify_context_type,
+    is_spotify_dj_context,
 };
 pub use own_observer::OwnPlaybackObserver;
 #[allow(unused_imports)]
@@ -33,7 +34,7 @@ pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
     PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
 };
-pub use profile::fetch_user_profile;
+pub use profile::{fetch_user_followers, fetch_user_following, fetch_user_profile};
 #[allow(unused_imports)]
 pub use realtime::{
     ActivityEvent, StreamConfig, TransportMode, TransportPreference, spawn_activity_stream,
@@ -50,7 +51,7 @@ mod tests {
     use super::feed::{materialize_live_entries, parse_live_feed};
     use super::metadata::extract_cover_url;
     use super::models::{LiveEntry, TRACK_CACHE_CAP};
-    use super::profile::parse_user_profile;
+    use super::profile::{parse_social_relations, parse_user_profile};
     use super::realtime::{
         ParsedPushPayload, build_listening_activity_subscription_body,
         compute_subscription_renew_delay, parse_listening_activity_subscribe_response,
@@ -1098,5 +1099,87 @@ mod tests {
             compute_subscription_renew_delay(Some(now_ms + 10_000), now_ms),
             std::time::Duration::from_secs(60)
         );
+    }
+
+    #[test]
+    fn parse_user_profile_tracks_field_presence_and_total_playlist_count() {
+        let missing_fields = serde_json::json!({
+            "uri": "spotify:user:alice",
+            "name": "Alice",
+            "total_public_playlists_count": 7
+        });
+        let snap_missing = parse_user_profile("spotify:user:alice", &missing_fields);
+        assert!(!snap_missing.public_playlists_present);
+        assert_eq!(snap_missing.total_public_playlists_count, Some(7));
+        assert!(!snap_missing.recently_played_artists_present);
+        assert!(snap_missing.public_playlists.is_empty());
+
+        let present_empty = serde_json::json!({
+            "uri": "spotify:user:alice",
+            "name": "Alice",
+            "totalPublicPlaylistsCount": 3,
+            "publicPlaylists": [],
+            "recently_played_artists": []
+        });
+        let snap_present = parse_user_profile("spotify:user:alice", &present_empty);
+        assert!(snap_present.public_playlists_present);
+        assert_eq!(snap_present.total_public_playlists_count, Some(3));
+        assert!(snap_present.recently_played_artists_present);
+    }
+
+    #[test]
+    fn parse_social_relations_handles_keys_and_target_types() {
+        let json = serde_json::json!({
+            "profiles": [
+                {
+                    "uri": "spotify:user:bob",
+                    "name": "Bob",
+                    "image_url": "https://i.scdn.co/image/bob",
+                    "color": 111,
+                    "followers_count": 12,
+                    "following_count": 34
+                },
+                {
+                    "uri": "spotify:artist:daft",
+                    "displayName": "Daft Punk",
+                    "imageUrl": "https://i.scdn.co/image/daft",
+                    "followersCount": 999999
+                },
+                {
+                    "uri": "spotify:playlist:other123",
+                    "name": "Other Thing"
+                }
+            ]
+        });
+
+        let snap = parse_social_relations("alice", "following", &json);
+        assert_eq!(snap.user_uri, "spotify:user:alice");
+        assert_eq!(snap.relation_type, "following");
+        assert!(snap.list_present);
+        assert_eq!(snap.items.len(), 3);
+        assert_eq!(snap.items[0].uri, "spotify:user:bob");
+        assert_eq!(snap.items[0].target_type, "user");
+        assert_eq!(snap.items[0].followers_count, Some(12));
+        assert_eq!(snap.items[1].uri, "spotify:artist:daft");
+        assert_eq!(snap.items[1].name, "Daft Punk");
+        assert_eq!(snap.items[1].target_type, "artist");
+        assert_eq!(snap.items[2].target_type, "other");
+
+        // Fallback key "users"
+        let users_json = serde_json::json!({
+            "users": [
+                { "uri": "spotify:user:carol", "name": "Carol" }
+            ]
+        });
+        let snap_users = parse_social_relations("spotify:user:alice", "follower", &users_json);
+        assert!(snap_users.list_present);
+        assert_eq!(snap_users.items.len(), 1);
+        assert_eq!(snap_users.items[0].name, "Carol");
+
+        // Missing list key -> list_present = false
+        let empty_obj = serde_json::json!({});
+        let snap_missing = parse_social_relations("spotify:user:alice", "follower", &empty_obj);
+        assert!(!snap_missing.list_present);
+        assert!(snap_missing.items.is_empty());
     }
 }

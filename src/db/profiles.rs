@@ -60,6 +60,7 @@ impl Database {
             .optional()?;
 
         let mut diff = ProfileDiff::default();
+        let mut preserve_existing_artists = false;
         if let Some((old_name, old_followers, old_artists_json)) = &existing {
             if !old_name.is_empty() && old_name != &snapshot.user_name {
                 diff.renamed_from = Some(old_name.clone());
@@ -74,38 +75,50 @@ impl Database {
                 .as_deref()
                 .and_then(|s| serde_json::from_str::<Vec<NamedUri>>(s).ok())
                 .unwrap_or_default();
-            let old_artist_keys: HashSet<String> = old_artists
-                .iter()
-                .map(|a| {
-                    if !a.uri.is_empty() {
-                        a.uri.clone()
-                    } else {
-                        a.name.to_lowercase()
-                    }
-                })
-                .collect();
-            let mut seen_new_artists: HashSet<String> = HashSet::new();
-            for artist in &snapshot.recently_played_artists {
-                let key = if !artist.uri.is_empty() {
-                    artist.uri.clone()
-                } else {
-                    artist.name.to_lowercase()
-                };
-                if !key.is_empty()
-                    && !old_artist_keys.contains(&key)
-                    && seen_new_artists.insert(key)
-                {
-                    let label = if !artist.name.is_empty() {
-                        artist.name.clone()
-                    } else {
+            let skip_recent_artists = !snapshot.recently_played_artists_present
+                || (snapshot.recently_played_artists.is_empty() && !old_artists.is_empty());
+            if skip_recent_artists {
+                preserve_existing_artists = true;
+            } else {
+                let old_artist_keys: HashSet<String> = old_artists
+                    .iter()
+                    .map(|a| {
+                        if !a.uri.is_empty() {
+                            a.uri.clone()
+                        } else {
+                            a.name.to_lowercase()
+                        }
+                    })
+                    .collect();
+                let mut seen_new_artists: HashSet<String> = HashSet::new();
+                for artist in &snapshot.recently_played_artists {
+                    let key = if !artist.uri.is_empty() {
                         artist.uri.clone()
+                    } else {
+                        artist.name.to_lowercase()
                     };
-                    diff.new_recent_artists.push(label);
+                    if !key.is_empty()
+                        && !old_artist_keys.contains(&key)
+                        && seen_new_artists.insert(key)
+                    {
+                        let label = if !artist.name.is_empty() {
+                            artist.name.clone()
+                        } else {
+                            artist.uri.clone()
+                        };
+                        diff.new_recent_artists.push(label);
+                    }
                 }
             }
         }
 
-        let artists_json = serde_json::to_string(&snapshot.recently_played_artists)?;
+        let artists_json: Option<String> = if preserve_existing_artists {
+            None
+        } else if snapshot.recently_played_artists_present || existing.is_none() {
+            Some(serde_json::to_string(&snapshot.recently_played_artists)?)
+        } else {
+            None
+        };
 
         self.conn.execute(
             "
@@ -120,7 +133,7 @@ impl Database {
                 color = COALESCE(excluded.color, friend_profiles.color),
                 followers_count = COALESCE(excluded.followers_count, friend_profiles.followers_count),
                 following_count = COALESCE(excluded.following_count, friend_profiles.following_count),
-                recently_played_artists_json = excluded.recently_played_artists_json,
+                recently_played_artists_json = COALESCE(excluded.recently_played_artists_json, friend_profiles.recently_played_artists_json),
                 updated_at_ms = excluded.updated_at_ms
             ",
             params![
@@ -135,72 +148,98 @@ impl Database {
             ],
         )?;
 
-        let mut existing_playlists: HashMap<String, String> = HashMap::new();
-        {
-            let mut stmt = self.conn.prepare(
-                "SELECT playlist_uri, name FROM friend_public_playlists WHERE user_uri = ?1",
-            )?;
-            let rows = stmt.query_map(params![snapshot.user_uri], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            for r in rows {
-                let (uri, name) = r?;
-                existing_playlists.insert(uri, name);
-            }
-        }
+        let skip_playlists = !snapshot.public_playlists_present
+            || (snapshot.total_public_playlists_count.is_some_and(|c| c > 0)
+                && snapshot.public_playlists.is_empty());
 
-        let mut incoming_playlist_uris: HashSet<String> = HashSet::new();
-        for pl in &snapshot.public_playlists {
-            if pl.uri.is_empty() {
-                continue;
-            }
-            incoming_playlist_uris.insert(pl.uri.clone());
-            if existing.is_some() && !existing_playlists.contains_key(&pl.uri) {
-                diff.new_playlists.push(pl.name.clone());
+        if !skip_playlists {
+            let mut existing_playlists: HashMap<String, (String, i64)> = HashMap::new();
+            {
+                let mut stmt = self.conn.prepare(
+                    "SELECT playlist_uri, name, missed_polls FROM friend_public_playlists WHERE user_uri = ?1",
+                )?;
+                let rows = stmt.query_map(params![snapshot.user_uri], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+                for r in rows {
+                    let (uri, name, missed_polls) = r?;
+                    existing_playlists.insert(uri, (name, missed_polls));
+                }
             }
 
-            self.conn.execute(
-                "
-                INSERT INTO friend_public_playlists (
-                    user_uri, playlist_uri, name, owner_name, owner_uri,
-                    followers_count, image_url, first_seen_ms, last_seen_ms
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
-                ON CONFLICT(user_uri, playlist_uri) DO UPDATE SET
-                    name = excluded.name,
-                    owner_name = COALESCE(excluded.owner_name, friend_public_playlists.owner_name),
-                    owner_uri = COALESCE(excluded.owner_uri, friend_public_playlists.owner_uri),
-                    followers_count = COALESCE(excluded.followers_count, friend_public_playlists.followers_count),
-                    image_url = COALESCE(excluded.image_url, friend_public_playlists.image_url),
-                    last_seen_ms = excluded.last_seen_ms
-                ",
-                params![
-                    snapshot.user_uri,
-                    pl.uri,
-                    pl.name,
-                    pl.owner_name,
-                    pl.owner_uri,
-                    pl.followers_count,
-                    pl.image_url,
-                    now_ms,
-                ],
-            )?;
-        }
+            let mut incoming_playlist_uris: HashSet<String> = HashSet::new();
+            for pl in &snapshot.public_playlists {
+                if pl.uri.is_empty() {
+                    continue;
+                }
+                incoming_playlist_uris.insert(pl.uri.clone());
+                if existing.is_some() && !existing_playlists.contains_key(&pl.uri) {
+                    diff.new_playlists.push(pl.name.clone());
+                }
 
-        if existing.is_some() {
-            let mut removed: Vec<(String, String)> = existing_playlists
-                .into_iter()
-                .filter(|(uri, _)| !incoming_playlist_uris.contains(uri))
-                .collect();
-            removed.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-            for (uri, name) in removed {
-                let label = if !name.is_empty() { name } else { uri.clone() };
-                diff.removed_playlists.push(label);
                 self.conn.execute(
-                    "DELETE FROM friend_public_playlists WHERE user_uri = ?1 AND playlist_uri = ?2",
-                    params![snapshot.user_uri, uri],
+                    "
+                    INSERT INTO friend_public_playlists (
+                        user_uri, playlist_uri, name, owner_name, owner_uri,
+                        followers_count, image_url, first_seen_ms, last_seen_ms, missed_polls
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0)
+                    ON CONFLICT(user_uri, playlist_uri) DO UPDATE SET
+                        name = excluded.name,
+                        owner_name = COALESCE(excluded.owner_name, friend_public_playlists.owner_name),
+                        owner_uri = COALESCE(excluded.owner_uri, friend_public_playlists.owner_uri),
+                        followers_count = COALESCE(excluded.followers_count, friend_public_playlists.followers_count),
+                        image_url = COALESCE(excluded.image_url, friend_public_playlists.image_url),
+                        last_seen_ms = excluded.last_seen_ms,
+                        missed_polls = 0
+                    ",
+                    params![
+                        snapshot.user_uri,
+                        pl.uri,
+                        pl.name,
+                        pl.owner_name,
+                        pl.owner_uri,
+                        pl.followers_count,
+                        pl.image_url,
+                        now_ms,
+                    ],
                 )?;
             }
 
+            if existing.is_some() {
+                let is_total_wipeout =
+                    incoming_playlist_uris.is_empty() && !existing_playlists.is_empty();
+                let miss_threshold: i64 = if is_total_wipeout { 3 } else { 2 };
+
+                let mut missing: Vec<(String, String, i64)> = existing_playlists
+                    .into_iter()
+                    .filter(|(uri, _)| !incoming_playlist_uris.contains(uri))
+                    .map(|(uri, (name, missed_polls))| (uri, name, missed_polls))
+                    .collect();
+                missing.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+                for (uri, name, missed_polls) in missing {
+                    if missed_polls + 1 >= miss_threshold {
+                        let label = if !name.is_empty() { name } else { uri.clone() };
+                        diff.removed_playlists.push(label);
+                        self.conn.execute(
+                            "DELETE FROM friend_public_playlists WHERE user_uri = ?1 AND playlist_uri = ?2",
+                            params![snapshot.user_uri, uri],
+                        )?;
+                    } else {
+                        self.conn.execute(
+                            "UPDATE friend_public_playlists SET missed_polls = missed_polls + 1 WHERE user_uri = ?1 AND playlist_uri = ?2",
+                            params![snapshot.user_uri, uri],
+                        )?;
+                    }
+                }
+            }
+        }
+
+        if existing.is_some() {
             // Record profile changelog events for already-seen users.
             if let Some(old_name) = &diff.renamed_from {
                 self.insert_profile_event(
@@ -258,7 +297,7 @@ impl Database {
         Ok(diff)
     }
 
-    fn insert_profile_event(
+    pub(super) fn insert_profile_event(
         &self,
         detected_at_ms: i64,
         user_uri: &str,
@@ -434,6 +473,109 @@ impl Database {
 
         Ok(profiles)
     }
+}
+
+fn extract_quoted_playlist_name(summary: &str) -> Option<&str> {
+    let start = summary.find('\'')?;
+    let end = summary.rfind('\'')?;
+    if end > start + 1 {
+        Some(&summary[start + 1..end])
+    } else {
+        None
+    }
+}
+
+pub(super) fn repair_v6_phantom_playlist_churn(conn: &rusqlite::Connection) -> Result<usize> {
+    const SIX_HOURS_MS: i64 = 6 * 60 * 60 * 1000;
+
+    struct RawPlaylistEvent {
+        id: i64,
+        detected_at_ms: i64,
+        event_type: String,
+    }
+
+    let mut groups: HashMap<(String, String), Vec<RawPlaylistEvent>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "
+            SELECT id, detected_at_ms, user_uri, event_type, summary
+            FROM profile_events
+            WHERE event_type IN ('playlist_removed', 'playlist_added')
+            ORDER BY detected_at_ms ASC, id ASC
+            ",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        for r in rows {
+            let (id, detected_at_ms, user_uri, event_type, summary) = r?;
+            if let Some(pl_name) = extract_quoted_playlist_name(&summary) {
+                groups
+                    .entry((user_uri.to_lowercase(), pl_name.to_string()))
+                    .or_default()
+                    .push(RawPlaylistEvent {
+                        id,
+                        detected_at_ms,
+                        event_type,
+                    });
+            }
+        }
+    }
+
+    let mut ids_to_delete: Vec<i64> = Vec::new();
+    for events in groups.values() {
+        let mut removed_events: Vec<(i64, i64)> = Vec::new();
+        let mut added_events: Vec<(i64, i64)> = Vec::new();
+        for ev in events {
+            if ev.event_type == "playlist_removed" {
+                removed_events.push((ev.id, ev.detected_at_ms));
+            } else if ev.event_type == "playlist_added" {
+                added_events.push((ev.id, ev.detected_at_ms));
+            }
+        }
+
+        let mut used_added: HashSet<i64> = HashSet::new();
+        for (rem_id, rem_ts) in removed_events {
+            // Prefer an unmatched playlist_added at or after the removal within 6h,
+            // falling back to any unmatched playlist_added within +/- 6h.
+            let matched = added_events
+                .iter()
+                .find(|(add_id, add_ts)| {
+                    !used_added.contains(add_id)
+                        && *add_ts >= rem_ts
+                        && (*add_ts - rem_ts) <= SIX_HOURS_MS
+                })
+                .or_else(|| {
+                    added_events.iter().find(|(add_id, add_ts)| {
+                        !used_added.contains(add_id) && (*add_ts - rem_ts).abs() <= SIX_HOURS_MS
+                    })
+                });
+
+            if let Some(&(add_id, _)) = matched {
+                used_added.insert(add_id);
+                ids_to_delete.push(rem_id);
+                ids_to_delete.push(add_id);
+            }
+        }
+    }
+
+    if ids_to_delete.is_empty() {
+        return Ok(0);
+    }
+
+    let mut deleted = 0usize;
+    let mut del_stmt = conn.prepare("DELETE FROM profile_events WHERE id = ?1")?;
+    for id in ids_to_delete {
+        deleted += del_stmt.execute(params![id])?;
+    }
+
+    Ok(deleted)
 }
 
 fn row_to_stored_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredProfile> {

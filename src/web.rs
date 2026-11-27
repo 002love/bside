@@ -25,7 +25,8 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use crate::db::{
     ContextSummary, Database, FriendSummary, ListenRecord, OverlapReport, ProfileEvent,
-    RebuiltTrack, StatsSummary, StoredProfile, spotify_uri_to_url,
+    RebuiltTrack, SocialNetworkSummary, StatsSummary, StoredProfile, UserSocialReport,
+    spotify_uri_to_url,
 };
 use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongManager, ListenAlongPlayCommand,
@@ -36,8 +37,9 @@ use crate::listen_along::{
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, PlayRequest, PlayerDevice,
     PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, StreamConfig, TransportPreference,
-    connect_cached, enrich_activity, fetch_user_profile, login_oauth, open_cache,
-    player as spotify_player, spawn_activity_stream_with_targets,
+    connect_cached, enrich_activity, fetch_user_followers, fetch_user_following,
+    fetch_user_profile, login_oauth, open_cache, player as spotify_player,
+    spawn_activity_stream_with_targets,
 };
 use crate::tracker::PlayTracker;
 
@@ -849,6 +851,20 @@ struct ChangesQuery {
     limit: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct SocialQuery {
+    user: Option<String>,
+    days: Option<String>,
+    include_artists: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SocialNetworkQuery {
+    users: Option<String>,
+    friend: Option<String>,
+    days: Option<String>,
+}
+
 fn clean_opt_str(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
@@ -1147,6 +1163,59 @@ async fn api_changes(
     .await?;
 
     Ok(Json(events))
+}
+
+async fn api_social(
+    State(state): State<AppState>,
+    Query(query): Query<SocialQuery>,
+) -> Result<Json<UserSocialReport>, (StatusCode, Json<ApiError>)> {
+    let days = parse_opt_i64(query.days);
+    let include_artists = parse_bool(query.include_artists);
+    let target_user = match clean_opt_str(query.user) {
+        Some(u) => u,
+        None => {
+            let acct_uri = state
+                .account_profile
+                .read()
+                .await
+                .as_ref()
+                .map(|p| p.user_uri.clone());
+            match acct_uri {
+                Some(u) => u,
+                None => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        Json(ApiError {
+                            error: "Missing required 'user' query parameter".to_string(),
+                            code: Some("invalid_input".to_string()),
+                        }),
+                    ));
+                }
+            }
+        }
+    };
+
+    let report = run_db(state.db_path, move |db| {
+        db.query_user_social(&target_user, days, include_artists)
+    })
+    .await?;
+
+    Ok(Json(report))
+}
+
+async fn api_social_network(
+    State(state): State<AppState>,
+    Query(query): Query<SocialNetworkQuery>,
+) -> Result<Json<SocialNetworkSummary>, (StatusCode, Json<ApiError>)> {
+    let users = parse_users_filter(query.friend, query.users);
+    let days = parse_opt_i64(query.days);
+
+    let summary = run_db(state.db_path, move |db| {
+        db.query_social_network(&users, days)
+    })
+    .await?;
+
+    Ok(Json(summary))
 }
 
 fn snapshot_to_sse_event(snapshot: &LiveSnapshot) -> Event {
@@ -2134,6 +2203,51 @@ async fn prepare_own_activity(
     Some(enriched)
 }
 
+async fn sync_user_social_relations(
+    session: &Session,
+    db_path: &Path,
+    user_uri: &str,
+    user_name: &str,
+) {
+    match fetch_user_followers(session, user_uri).await {
+        Ok(social_snap) => {
+            let db_path_clone = db_path.to_path_buf();
+            let owner_name = user_name.to_string();
+            let res = tokio::task::spawn_blocking(move || -> Result<()> {
+                let db = Database::open(&db_path_clone)?;
+                let _ = db.upsert_social_relations(&owner_name, &social_snap)?;
+                Ok(())
+            })
+            .await;
+            if let Ok(Err(e)) = res {
+                eprintln!("[warn] upsert_social_relations (followers) failed for {user_uri}: {e}");
+            }
+        }
+        Err(e) => {
+            eprintln!("[warn] Followers sync failed for {user_uri}: {e}");
+        }
+    }
+
+    match fetch_user_following(session, user_uri).await {
+        Ok(social_snap) => {
+            let db_path_clone = db_path.to_path_buf();
+            let owner_name = user_name.to_string();
+            let res = tokio::task::spawn_blocking(move || -> Result<()> {
+                let db = Database::open(&db_path_clone)?;
+                let _ = db.upsert_social_relations(&owner_name, &social_snap)?;
+                Ok(())
+            })
+            .await;
+            if let Ok(Err(e)) = res {
+                eprintln!("[warn] upsert_social_relations (following) failed for {user_uri}: {e}");
+            }
+        }
+        Err(e) => {
+            eprintln!("[warn] Following sync failed for {user_uri}: {e}");
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_live_stream(
     live: Arc<LiveHub>,
@@ -2264,6 +2378,10 @@ fn spawn_live_stream(
                             Ok(())
                         })
                         .await;
+                        if let Some(session) = own_session.as_ref() {
+                            sync_user_social_relations(session, &db_path, own_uri, &display_name)
+                                .await;
+                        }
                         Some(AccountProfile {
                             user_uri: own_uri.clone(),
                             username: username.clone(),
@@ -2589,12 +2707,20 @@ fn spawn_live_stream(
                                                 account_profile = Some(updated.clone());
                                                 live.set_account_profile(Some(updated)).await;
                                             }
+                                            let owner_name_for_social = snap.user_name.clone();
                                             let db_path_clone = db_path.clone();
                                             let _ = tokio::task::spawn_blocking(move || -> Result<()> {
                                                 let db = Database::open(&db_path_clone)?;
                                                 let _ = db.upsert_profile(&snap)?;
                                                 Ok(())
                                             })
+                                            .await;
+                                            sync_user_social_relations(
+                                                session,
+                                                &db_path,
+                                                &uri,
+                                                &owner_name_for_social,
+                                            )
                                             .await;
                                         }
                                     }
@@ -2754,6 +2880,8 @@ pub fn build_router_with_hubs(
         .route("/overlap", get(api_overlap))
         .route("/profiles", get(api_profiles))
         .route("/changes", get(api_changes))
+        .route("/social", get(api_social))
+        .route("/social/network", get(api_social_network))
         .route("/live", get(api_live))
         .route("/live/stream", get(api_live_stream))
         .route("/live/refresh", post(api_live_refresh))
@@ -3076,6 +3204,7 @@ mod tests {
                 followers_count: Some(3),
                 image_url: None,
             }],
+            ..Default::default()
         };
         let mut profile_v2 = profile_v1.clone();
         profile_v2.followers_count = Some(12);
@@ -4009,6 +4138,122 @@ mod tests {
         assert_eq!(stopped["active"], false);
         assert_eq!(stopped["status"], "idle");
         assert_eq!(*mock_adapter.paused.lock().await, 1);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn social_and_social_network_endpoints_return_expected_reports() {
+        use crate::spotify::{SocialProfileItem, SocialRelationSnapshot};
+
+        let db_path = make_temp_db_path("social_api");
+        {
+            let db = Database::open(&db_path).expect("open db");
+            for (uri, name) in [
+                ("spotify:user:alice", "Alice"),
+                ("spotify:user:bob", "Bob"),
+            ] {
+                db.upsert_profile(&UserProfileSnapshot {
+                    user_uri: uri.to_string(),
+                    user_name: name.to_string(),
+                    ..Default::default()
+                })
+                .expect("upsert profile");
+            }
+            db.upsert_social_relations(
+                "Alice",
+                &SocialRelationSnapshot {
+                    user_uri: "spotify:user:alice".to_string(),
+                    relation_type: "follower".to_string(),
+                    items: vec![SocialProfileItem {
+                        uri: "spotify:user:bob".to_string(),
+                        name: "Bob".to_string(),
+                        image_url: None,
+                        color: None,
+                        followers_count: None,
+                        following_count: None,
+                        target_type: "user".to_string(),
+                    }],
+                    list_present: true,
+                },
+            )
+            .expect("upsert alice followers");
+            db.upsert_social_relations(
+                "Alice",
+                &SocialRelationSnapshot {
+                    user_uri: "spotify:user:alice".to_string(),
+                    relation_type: "following".to_string(),
+                    items: vec![
+                        SocialProfileItem {
+                            uri: "spotify:user:bob".to_string(),
+                            name: "Bob".to_string(),
+                            image_url: None,
+                            color: None,
+                            followers_count: None,
+                            following_count: None,
+                            target_type: "user".to_string(),
+                        },
+                        SocialProfileItem {
+                            uri: "spotify:artist:daft".to_string(),
+                            name: "Daft Punk".to_string(),
+                            image_url: None,
+                            color: None,
+                            followers_count: None,
+                            following_count: None,
+                            target_type: "artist".to_string(),
+                        },
+                    ],
+                    list_present: true,
+                },
+            )
+            .expect("upsert alice following");
+            db.upsert_social_relations(
+                "Bob",
+                &SocialRelationSnapshot {
+                    user_uri: "spotify:user:bob".to_string(),
+                    relation_type: "following".to_string(),
+                    items: vec![SocialProfileItem {
+                        uri: "spotify:user:alice".to_string(),
+                        name: "Alice".to_string(),
+                        image_url: None,
+                        color: None,
+                        followers_count: None,
+                        following_count: None,
+                        target_type: "user".to_string(),
+                    }],
+                    list_present: true,
+                },
+            )
+            .expect("upsert bob following");
+        }
+
+        let live = Arc::new(LiveHub::new(15, true));
+        let app = build_router(db_path.clone(), live);
+
+        // Missing user param with no account_profile -> 400
+        let (status, _) = get_json(&app, "/api/social").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // GET /api/social?user=spotify:user:alice
+        let (status, social) = get_json(&app, "/api/social?user=spotify:user:alice").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(social["user_uri"], "spotify:user:alice");
+        assert_eq!(social["counts"]["followers_active"], 1);
+        assert_eq!(social["counts"]["following_active"], 1);
+        assert_eq!(social["counts"]["mutuals"], 1);
+
+        // include_artists=true includes Daft Punk
+        let (status, social_artists) =
+            get_json(&app, "/api/social?user=alice&include_artists=true").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(social_artists["counts"]["following_active"], 2);
+
+        // GET /api/social/network
+        let (status, network) = get_json(&app, "/api/social/network?days=30").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(network["tracked_user_count"], 2);
+        assert_eq!(network["connections"].as_array().unwrap().len(), 2);
+        assert!(network["connections"].as_array().unwrap().iter().all(|e| e["is_mutual"] == true));
 
         let _ = std::fs::remove_file(&db_path);
     }
