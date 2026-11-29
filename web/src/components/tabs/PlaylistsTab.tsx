@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   ArrowUpDown,
   Check,
@@ -41,6 +41,9 @@ import {
   formatDuration,
   formatRelativeTime,
   formatTotalTime,
+  isDjContext,
+  isLikedSongsContext,
+  isPersonalPrivateContext,
   isSingleTrackContext,
   spotifyUriToUrl,
 } from '@/lib/utils';
@@ -82,41 +85,6 @@ const SORT_OPTIONS: { id: SortOption; label: string }[] = [
   { id: 'tracks', label: 'Most tracks' },
   { id: 'name', label: 'Name A–Z' },
 ];
-
-const SPOTIFY_DJ_PLAYLIST_ID = '37i9dqzf1eykqdzj48dyyq';
-
-function isLikedSongsContext(
-  contextType?: string | null,
-  contextUri?: string | null,
-): boolean {
-  const t = (contextType ?? '').toLowerCase();
-  if (t === 'liked_songs' || t === 'collection') return true;
-  const u = (contextUri ?? '').toLowerCase();
-  return u === 'spotify:collection' || u.endsWith(':collection') || u.includes(':collection:');
-}
-
-function isDjContext(
-  contextType?: string | null,
-  contextUri?: string | null,
-): boolean {
-  const t = (contextType ?? '').toLowerCase();
-  if (t === 'dj') return true;
-  const u = (contextUri ?? '').toLowerCase();
-  return (
-    u === 'spotify:dj' ||
-    u.endsWith(':dj') ||
-    u.includes(':dj:') ||
-    u === `spotify:playlist:${SPOTIFY_DJ_PLAYLIST_ID}` ||
-    u.endsWith(`:playlist:${SPOTIFY_DJ_PLAYLIST_ID}`)
-  );
-}
-
-function isPersonalPrivateContext(
-  contextType?: string | null,
-  contextUri?: string | null,
-): boolean {
-  return isLikedSongsContext(contextType, contextUri) || isDjContext(contextType, contextUri);
-}
 
 function canonicalLiveContextUri(f: LiveFriendItem): string | null {
   if (!f.context_uri) return null;
@@ -223,7 +191,9 @@ function PlaylistRailItem({
   buttonRef,
 }: PlaylistRailItemProps) {
   const displayName = contextDisplayName(ctx);
-  const isPrivate = ctx.is_private || isPersonalPrivateContext(ctx.context_type, ctx.context_uri);
+  const isPersonalPrivate = isPersonalPrivateContext(ctx.context_type, ctx.context_uri, displayName);
+  const isPrivate = ctx.is_private || isPersonalPrivate;
+  const showPrivateLock = isPrivate && !isPersonalPrivate;
   const typeLabel = contextTypeLabel(ctx.context_type, ctx.context_uri);
   const itemPalette = useCoverAccent(isLive ? ctx.image_url : null, isLive ? itemKey : null);
 
@@ -250,6 +220,7 @@ function PlaylistRailItem({
           imageUrl={ctx.image_url}
           name={displayName}
           contextType={ctx.context_type}
+          contextUri={ctx.context_uri}
           isPrivate={isPrivate}
           size="md"
           hoverZoom
@@ -268,7 +239,7 @@ function PlaylistRailItem({
             >
               {displayName}
             </span>
-            {isPrivate && (
+            {showPrivateLock && (
               <Lock
                 aria-label="Private"
                 className="h-3 w-3 shrink-0 text-[var(--ink-muted)]"
@@ -306,7 +277,9 @@ function GalleryTile({
   onSelect,
 }: GalleryTileProps) {
   const displayName = contextDisplayName(ctx);
-  const isPrivate = ctx.is_private || isPersonalPrivateContext(ctx.context_type, ctx.context_uri);
+  const isPersonalPrivate = isPersonalPrivateContext(ctx.context_type, ctx.context_uri, displayName);
+  const isPrivate = ctx.is_private || isPersonalPrivate;
+  const showPrivateLock = isPrivate && !isPersonalPrivate;
   const ownerName = ctx.context_owner || ctx.user_name;
   const isLive = liveHere.length > 0;
   const listeners = resolveContextListeners(ctx);
@@ -324,6 +297,7 @@ function GalleryTile({
             imageUrl={ctx.image_url}
             name={displayName}
             contextType={ctx.context_type}
+            contextUri={ctx.context_uri}
             isPrivate={isPrivate}
             size="fluid"
             hoverZoom
@@ -337,7 +311,7 @@ function GalleryTile({
             </div>
           )}
 
-          {isPrivate && !isLive && (
+          {showPrivateLock && !isLive && (
             <div
               title="Private collection"
               className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-[var(--ink-secondary)] ring-1 ring-white/12 backdrop-blur-md"
@@ -464,16 +438,6 @@ export function PlaylistsTab({
         if (!active) return;
         const list = Array.isArray(data) ? data : [];
         setContexts(list);
-        if (list.length === 0) {
-          setSelectedKey(null);
-        } else {
-          setSelectedKey((prev) => {
-            if (prev && list.some((c) => contextKey(c) === prev)) {
-              return prev;
-            }
-            return contextKey(list[0]);
-          });
-        }
       })
       .catch(() => {
         if (active && isFilterChange) setContexts([]);
@@ -531,17 +495,14 @@ export function PlaylistsTab({
     });
   }, [contexts, typeFilter, playlistQuery, sortBy, liveByContext]);
 
-  // Ensure a valid playlist stays selected when filtering narrows the list
-  useEffect(() => {
-    if (externalContextUri) return;
-    if (sortedAndFilteredContexts.length === 0) return;
-    const stillVisible = selectedKey
-      ? sortedAndFilteredContexts.some((c) => contextKey(c) === selectedKey)
-      : false;
-    if (!stillVisible) {
-      setSelectedKey(contextKey(sortedAndFilteredContexts[0]));
+  // Derive active selection synchronously so there is never a stale or blank intermediate frame
+  const effectiveSelectedKey = useMemo(() => {
+    if (externalContextUri) return null;
+    if (selectedKey && sortedAndFilteredContexts.some((c) => contextKey(c) === selectedKey)) {
+      return selectedKey;
     }
-  }, [sortedAndFilteredContexts, selectedKey, externalContextUri]);
+    return sortedAndFilteredContexts[0] ? contextKey(sortedAndFilteredContexts[0]) : null;
+  }, [externalContextUri, selectedKey, sortedAndFilteredContexts]);
 
   // Handle external deep-linking via focusedContextUri
   useEffect(() => {
@@ -569,8 +530,11 @@ export function PlaylistsTab({
   }, [focusedContextUri, contexts, loadingContexts, onClearFocusedContext]);
 
   const selectedContext = useMemo(
-    () => (externalContextUri ? null : contexts.find((c) => contextKey(c) === selectedKey) ?? null),
-    [contexts, selectedKey, externalContextUri],
+    () =>
+      externalContextUri || !effectiveSelectedKey
+        ? null
+        : sortedAndFilteredContexts.find((c) => contextKey(c) === effectiveSelectedKey) ?? null,
+    [sortedAndFilteredContexts, effectiveSelectedKey, externalContextUri],
   );
 
   const activeContextUri = selectedContext?.context_uri || externalContextUri || null;
@@ -734,7 +698,7 @@ export function PlaylistsTab({
     }
   };
 
-  const inspectorKey = activeContextUri || selectedKey || 'empty';
+  const inspectorKey = activeContextUri || effectiveSelectedKey || 'empty';
 
   const heroTypeEyebrow = headerIsPrivate
     ? `Private · ${contextTypeLabel(headerContextType, activeContextUri)}`
@@ -1227,7 +1191,7 @@ export function PlaylistsTab({
           ) : (
             sortedAndFilteredContexts.map((ctx) => {
               const key = contextKey(ctx);
-              const isSelected = !externalContextUri && key === selectedKey;
+              const isSelected = !externalContextUri && key === effectiveSelectedKey;
               const liveHere = ctx.context_uri ? liveByContext.get(ctx.context_uri) ?? [] : [];
               const isLive = liveHere.length > 0;
 
@@ -1251,13 +1215,49 @@ export function PlaylistsTab({
 
       {/* Right Full-Bleed Playlist Stage */}
       <section className="flex-1 min-w-0 h-full overflow-y-auto bg-[#09090b]">
-        <AnimatePresence mode="wait" initial={false}>
+        {loadingContexts && contexts.length === 0 && !externalContextUri ? (
+          <div className="min-h-full animate-pulse">
+            <div className="relative w-full px-7 lg:px-9 pt-8 pb-7">
+              <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
+                <div className="h-44 w-44 shrink-0 rounded-[10px] bg-white/[0.05] ring-1 ring-inset ring-white/[0.06]" />
+                <div className="min-w-0 flex-1 space-y-3 pb-1">
+                  <div className="h-3 w-20 rounded bg-white/[0.05]" />
+                  <div className="h-9 w-64 max-w-[80%] rounded-md bg-white/[0.07]" />
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <div className="h-4 w-24 rounded bg-white/[0.05]" />
+                    <div className="h-4 w-16 rounded bg-white/[0.04]" />
+                    <div className="h-4 w-20 rounded bg-white/[0.04]" />
+                  </div>
+                </div>
+              </div>
+              <div className="mt-6 flex items-center gap-2">
+                <div className="h-8 w-20 rounded-full bg-white/[0.08]" />
+                <div className="h-8 w-32 rounded-full bg-white/[0.05]" />
+                <div className="h-8 w-16 rounded-[7px] bg-white/[0.04]" />
+                <div className="h-8 w-16 rounded-[7px] bg-white/[0.04]" />
+              </div>
+            </div>
+            <div className="px-7 lg:px-9 pb-10 space-y-2.5">
+              <div className="h-7 w-full border-b border-white/[0.06]" />
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="flex items-center gap-3 py-1.5">
+                  <div className="h-4 w-6 rounded bg-white/[0.04]" />
+                  <div className="h-10 w-10 shrink-0 rounded-[6px] bg-white/[0.05]" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="h-3.5 w-48 max-w-[60%] rounded bg-white/[0.06]" />
+                    <div className="h-3 w-32 max-w-[40%] rounded bg-white/[0.035]" />
+                  </div>
+                  <div className="h-3 w-12 rounded bg-white/[0.04]" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
           <motion.div
             key={inspectorKey}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
             className="min-h-full"
           >
             {/* Full-Bleed Spotify-Grade Hero */}
@@ -1269,6 +1269,7 @@ export function PlaylistsTab({
                   imageUrl={headerImageUrl}
                   name={headerTitle}
                   contextType={headerContextType}
+                  contextUri={activeContextUri}
                   isPrivate={headerIsPrivate}
                   size="fluid"
                   className="h-44 w-44 rounded-[10px] shadow-[var(--shadow-art)]"
@@ -1764,7 +1765,7 @@ export function PlaylistsTab({
               )}
             </div>
           </motion.div>
-        </AnimatePresence>
+        )}
       </section>
     </div>
   );
