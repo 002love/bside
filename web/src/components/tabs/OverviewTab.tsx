@@ -22,9 +22,9 @@ import {
 } from 'recharts';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
-import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { cn, formatContextLabel, formatRelativeTime, formatTotalTime } from '@/lib/utils';
@@ -153,11 +153,18 @@ export function OverviewTab({
   }, [stats]);
 
   const trackCoverLookup = useMemo(() => {
-    const map = new Map<string, { coverUrl: string | null; spotifyUrl: string }>();
+    const map = new Map<
+      string,
+      { coverUrl: string | null; spotifyUrl: string; trackUri: string }
+    >();
     for (const listen of data?.recent_listens ?? []) {
       const key = `${listen.artist_name.toLowerCase()}||${listen.track_name.toLowerCase()}`;
       if (!map.has(key)) {
-        map.set(key, { coverUrl: listen.cover_url, spotifyUrl: listen.spotify_url });
+        map.set(key, {
+          coverUrl: listen.cover_url,
+          spotifyUrl: listen.spotify_url,
+          trackUri: listen.track_uri,
+        });
       }
     }
     return map;
@@ -632,9 +639,10 @@ export function OverviewTab({
                           <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
-                          <CoverArt
+                          <PlayableCover
                             src={match?.coverUrl}
-                            alt={track}
+                            trackUri={match?.trackUri}
+                            trackName={track}
                             size="sm"
                             hoverZoom
                           />
@@ -956,9 +964,10 @@ export function OverviewTab({
                     <StaggerItem key={listen.id} index={idx}>
                       <div className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
                         <div className="flex min-w-0 items-center gap-3">
-                          <CoverArt
+                          <PlayableCover
                             src={listen.cover_url}
-                            alt={listen.track_name}
+                            trackUri={listen.track_uri}
+                            trackName={listen.track_name}
                             size="sm"
                             hoverZoom
                           />
@@ -1012,9 +1021,15 @@ export function OverviewTab({
                           </div>
                         </div>
 
-                        <span className="shrink-0 font-mono text-[11px] text-[var(--ink-muted)]">
-                          {formatRelativeTime(listen.played_at_ms)}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <QueueButton
+                            trackUri={listen.track_uri}
+                            trackName={listen.track_name}
+                          />
+                          <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                            {formatRelativeTime(listen.played_at_ms)}
+                          </span>
+                        </div>
                       </div>
                     </StaggerItem>
                   );

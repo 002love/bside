@@ -13,9 +13,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
-import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import {
@@ -55,7 +55,7 @@ const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
 ];
 
 const HISTORY_GRID_COLS =
-  'grid grid-cols-[minmax(0,1fr)_auto_28px] sm:grid-cols-[minmax(0,1fr)_136px_44px_76px_28px] md:grid-cols-[minmax(0,1fr)_136px_190px_44px_76px_28px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px_28px] items-center gap-3';
+  'grid grid-cols-[minmax(0,1fr)_auto_60px] sm:grid-cols-[minmax(0,1fr)_136px_44px_76px_60px] md:grid-cols-[minmax(0,1fr)_136px_190px_44px_76px_60px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px_60px] items-center gap-3';
 
 interface DayGroup {
   key: string;
@@ -450,9 +450,10 @@ export function HistoryTab({
                       >
                         {/* 1. Cover + Track / Artist */}
                         <div className="flex min-w-0 items-center gap-3">
-                          <CoverArt
+                          <PlayableCover
                             src={item.cover_url}
-                            alt={item.track_name}
+                            trackUri={item.track_uri}
+                            trackName={item.track_name}
                             size="sm"
                             hoverZoom
                           />
@@ -590,8 +591,12 @@ export function HistoryTab({
                           </InfoTooltip>
                         </div>
 
-                        {/* 7. Link */}
-                        <div className="flex justify-end">
+                        {/* 7. Queue + Link */}
+                        <div className="flex items-center justify-end gap-0.5">
+                          <QueueButton
+                            trackUri={item.track_uri}
+                            trackName={item.track_name}
+                          />
                           {trackUrl && (
                             <a
                               href={trackUrl}
