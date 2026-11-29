@@ -4,12 +4,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowUpRight,
   Check,
   Disc3,
   ExternalLink,
@@ -31,27 +33,31 @@ import {
   X,
 } from 'lucide-react';
 import { PopoverSurface } from '@/components/ui/popover';
-import { Switch } from '@/components/ui/switch';
+import { Input } from '@/components/ui/input';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { DeviceIcon } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongContext, usePlayerContext } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
+import {
+  formatListenAlongError,
+  formatListenAlongStatus,
+} from '@/lib/listenAlongUi';
 import { cn, formatDuration } from '@/lib/utils';
-import type { AvatarMap } from '@/types/api';
-import type { ListenAlongStatus } from '@/types/listenAlong';
+import type { AvatarMap, LiveFriendItem } from '@/types/api';
 import type { RepeatMode } from '@/types/player';
 
 export interface PlayerBarProps {
   avatarMap: AvatarMap;
+  liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
+  onOpenListenAlong?: () => void;
 }
 
-const LATENCY_OFFSETS_MS = [-500, -250, 0, 250, 500] as const;
-const DRIFT_THRESHOLDS_MS = [2000, 4000, 6000, 10000] as const;
 const PREVIOUS_RESTART_THRESHOLD_MS = 3_000;
 
 function formatFriendlyError(code: string, message: string): string {
@@ -78,59 +84,31 @@ function formatRepeatTooltip(mode: RepeatMode): string {
   }
 }
 
-function formatListenAlongStatus(
-  status: ListenAlongStatus,
-  driftMs: number | null,
-  lastError: string | null,
-): { label: string; tone: 'default' | 'accent' | 'warning' | 'danger' } {
-  switch (status) {
-    case 'synced': {
-      if (driftMs != null && Math.abs(driftMs) >= 600) {
-        const secs = (driftMs / 1000).toFixed(1);
-        const signed = driftMs > 0 ? `+${secs}s` : `${secs}s`;
-        return { label: `Synced · ${signed}`, tone: 'accent' };
-      }
-      return { label: 'Synced', tone: 'accent' };
-    }
-    case 'connecting':
-      return { label: 'Connecting…', tone: 'default' };
-    case 'syncing':
-      return { label: 'Syncing…', tone: 'default' };
-    case 'waiting':
-      return { label: 'Waiting for host', tone: 'default' };
-    case 'host_paused':
-      return { label: 'Host paused', tone: 'default' };
-    case 'diverged': {
-      if (driftMs != null && Math.abs(driftMs) >= 500) {
-        const secs = (Math.abs(driftMs) / 1000).toFixed(1);
-        return { label: `Out of sync · ${secs}s`, tone: 'warning' };
-      }
-      return { label: 'Out of sync', tone: 'warning' };
-    }
-    case 'error':
-      return { label: lastError || 'Sync error', tone: 'danger' };
-    default:
-      return { label: 'Idle', tone: 'default' };
-  }
-}
-
 function formatDeviceTypeLabel(deviceType: string): string {
   return deviceType
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
+export function PlayerBar({
+  avatarMap,
+  liveFriends = [],
+  onSelectPlaylist,
+  onOpenListenAlong,
+}: PlayerBarProps) {
   const player = usePlayerContext();
   const listenAlong = useListenAlongContext();
 
   const [queueOpen, setQueueOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
-  const [laSettingsOpen, setLaSettingsOpen] = useState(false);
+  const [laPopoverOpen, setLaPopoverOpen] = useState(false);
+  const [laPopoverTab, setLaPopoverTab] = useState<'hosts' | 'settings'>('hosts');
+  const [laCustomInput, setLaCustomInput] = useState('');
+  const [laCustomBusy, setLaCustomBusy] = useState(false);
 
   const queueBtnRef = useRef<HTMLButtonElement>(null);
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
-  const laSettingsBtnRef = useRef<HTMLButtonElement>(null);
+  const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
 
   // Seek scrub state
   const seekTrackRef = useRef<HTMLDivElement>(null);
@@ -375,12 +353,35 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
       return {
         source: 'listen_along' as const,
         code: listenAlong.error.code,
-        text: formatFriendlyError(listenAlong.error.code, listenAlong.error.message),
+        text: formatListenAlongError(listenAlong.error.code, listenAlong.error.message),
         clear: listenAlong.clearError,
       };
     }
     return null;
   }, [player.error, player.clearError, listenAlong.error, listenAlong.clearError]);
+
+  const liveHosts = useMemo(
+    () => liveFriends.filter((f) => f.playing && !f.is_self),
+    [liveFriends],
+  );
+
+  const handleQuickFollowSubmit = useCallback(
+    async (e: FormEvent) => {
+      e.preventDefault();
+      const trimmed = laCustomInput.trim();
+      if (!trimmed || laCustomBusy) return;
+      setLaCustomBusy(true);
+      try {
+        const res = await listenAlong.start(trimmed);
+        if (res) {
+          setLaCustomInput('');
+        }
+      } finally {
+        setLaCustomBusy(false);
+      }
+    },
+    [laCustomInput, laCustomBusy, listenAlong],
+  );
 
   const laStatusInfo = useMemo(
     () =>
@@ -437,44 +438,69 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2.5 text-xs">
-                <Headphones
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: hostPalette.accent }}
-                />
-
-                {listenAlong.target && (
-                  <UserAvatar
-                    name={listenAlong.target.user_name}
-                    imageUrl={hostAvatarUrl}
-                    size="xs"
-                    isLive={listenAlong.target.playing}
-                    ringColor={hostPalette.accent}
+              <div className="flex min-w-0 items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenListenAlong) {
+                      onOpenListenAlong();
+                    } else {
+                      setLaPopoverTab('hosts');
+                      setLaPopoverOpen(true);
+                    }
+                  }}
+                  title="Open Listen along view"
+                  className="tactile-press flex min-w-0 cursor-pointer items-center gap-2 rounded-[6px] py-0.5 pr-1.5 text-left transition-colors hover:bg-white/[0.06]"
+                >
+                  <Headphones
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: hostPalette.accent }}
                   />
-                )}
 
-                <span className="truncate text-[var(--ink-secondary)]">
-                  Listening along with{' '}
-                  <span className="font-semibold text-white">
-                    {listenAlong.target?.user_name || 'host'}
+                  {listenAlong.target && (
+                    <UserAvatar
+                      name={listenAlong.target.user_name}
+                      imageUrl={hostAvatarUrl}
+                      size="xs"
+                      isLive={listenAlong.target.playing}
+                      ringColor={hostPalette.accent}
+                    />
+                  )}
+
+                  <span className="truncate text-[var(--ink-secondary)]">
+                    Listening along with{' '}
+                    <span className="font-semibold text-white">
+                      {listenAlong.target?.user_name || 'host'}
+                    </span>
                   </span>
-                </span>
 
-                {listenAlong.target?.playing && listenAlong.status === 'synced' && (
-                  <PixelEq active color={hostPalette.accent} className="h-2.5 shrink-0" />
-                )}
+                  {listenAlong.target?.playing && listenAlong.status === 'synced' && (
+                    <PixelEq active color={hostPalette.accent} className="h-2.5 shrink-0" />
+                  )}
+                </button>
 
                 <span
                   className={cn(
-                    'hidden truncate font-mono text-[11px] tabular-nums sm:inline',
+                    'truncate font-mono text-[11px] tabular-nums',
                     laStatusInfo.tone === 'accent' && 'text-white/80',
                     laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
                     laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
                     laStatusInfo.tone === 'default' && 'text-[var(--ink-muted)]',
                   )}
                 >
-                  &middot; {laStatusInfo.label}
+                  &middot;{' '}
+                  <span className="sm:hidden">{laStatusInfo.shortLabel}</span>
+                  <span className="hidden sm:inline">{laStatusInfo.label}</span>
                 </span>
+
+                {listenAlong.target?.track_name &&
+                  (listenAlong.diverged ||
+                    listenAlong.status === 'host_paused' ||
+                    (track && track.uri !== listenAlong.target.track_uri)) && (
+                    <span className="hidden max-w-[240px] truncate text-[11.5px] text-white/70 lg:inline">
+                      &middot; Host: {listenAlong.target.track_name}
+                    </span>
+                  )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
@@ -496,20 +522,24 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
                         listenAlong.pendingAction === 'resync' && 'animate-spin',
                       )}
                     />
-                    <span>Resync</span>
+                    <span>{listenAlong.diverged ? 'Rejoin' : 'Resync'}</span>
                   </button>
                 </InfoTooltip>
 
                 <InfoTooltip content="Listen along settings" side="top">
                   <button
-                    ref={laSettingsBtnRef}
                     type="button"
-                    onClick={() => setLaSettingsOpen((v) => !v)}
-                    aria-expanded={laSettingsOpen}
+                    onClick={() => {
+                      setQueueOpen(false);
+                      setDevicesOpen(false);
+                      setLaPopoverTab('settings');
+                      setLaPopoverOpen((v) => !(v && laPopoverTab === 'settings'));
+                    }}
+                    aria-expanded={laPopoverOpen && laPopoverTab === 'settings'}
                     aria-label="Listen along settings"
                     className={cn(
                       'tactile-press inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] transition-colors',
-                      laSettingsOpen
+                      laPopoverOpen && laPopoverTab === 'settings'
                         ? 'bg-white/[0.12] text-white'
                         : 'text-[var(--ink-secondary)] hover:bg-white/[0.08] hover:text-white',
                     )}
@@ -805,8 +835,53 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
           </div>
         </div>
 
-        {/* RIGHT: Queue, Devices, Volume */}
+        {/* RIGHT: Listen Along, Queue, Devices, Volume */}
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 lg:w-[30%]">
+          {/* Listen Along Trigger Button (always accessible) */}
+          <InfoTooltip
+            content={
+              listenAlong.active
+                ? `Listening along with ${listenAlong.target?.user_name || 'host'} · ${laStatusInfo.label}`
+                : liveHosts.length > 0
+                  ? `Listen along (${liveHosts.length} live)`
+                  : 'Listen along'
+            }
+            side="top"
+          >
+            <button
+              ref={laTriggerBtnRef}
+              type="button"
+              onClick={() => {
+                setQueueOpen(false);
+                setDevicesOpen(false);
+                setLaPopoverTab('hosts');
+                setLaPopoverOpen((v) => !v);
+              }}
+              aria-label="Listen along"
+              aria-expanded={laPopoverOpen}
+              style={
+                listenAlong.active
+                  ? { color: hostPalette.accent }
+                  : laPopoverOpen
+                    ? { color: palette.accent }
+                    : undefined
+              }
+              className={cn(
+                'tactile-press relative inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors',
+                laPopoverOpen || listenAlong.active
+                  ? 'bg-white/[0.1] text-white'
+                  : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+              )}
+            >
+              <Headphones className="h-4 w-4 shrink-0" />
+              {!listenAlong.active && liveHosts.length > 0 && (
+                <span className="hidden font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)] xl:inline">
+                  {liveHosts.length}
+                </span>
+              )}
+            </button>
+          </InfoTooltip>
+
           {/* Queue Button */}
           <InfoTooltip content="Queue" side="top">
             <button
@@ -815,6 +890,7 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
               onClick={() => {
                 setQueueOpen((v) => !v);
                 setDevicesOpen(false);
+                setLaPopoverOpen(false);
               }}
               aria-label="Playback queue"
               aria-expanded={queueOpen}
@@ -845,6 +921,7 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
               onClick={() => {
                 setDevicesOpen((v) => !v);
                 setQueueOpen(false);
+                setLaPopoverOpen(false);
               }}
               aria-label="Spotify devices"
               aria-expanded={devicesOpen}
@@ -1156,182 +1233,331 @@ export function PlayerBar({ avatarMap, onSelectPlaylist }: PlayerBarProps) {
         </div>
       </PopoverSurface>
 
-      {/* Listen Along Settings Popover */}
+      {/* Listen Along Popover (Session / Hosts + Settings) */}
       <PopoverSurface
-        open={laSettingsOpen}
-        onClose={() => setLaSettingsOpen(false)}
-        anchorRef={laSettingsBtnRef}
-        preferredWidth={304}
+        open={laPopoverOpen}
+        onClose={() => setLaPopoverOpen(false)}
+        anchorRef={laTriggerBtnRef}
+        preferredWidth={340}
         align="end"
-        aria-label="Listen along settings"
+        aria-label="Listen along"
         className="flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-white">Listen along settings</span>
-          {listenAlong.target?.spotify_url && (
-            <a
-              href={listenAlong.target.spotify_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-muted)] hover:text-white"
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <Headphones
+              className="h-3.5 w-3.5"
+              style={listenAlong.active ? { color: hostPalette.accent } : undefined}
+            />
+            <span className="text-xs font-semibold text-white">Listen along</span>
+          </div>
+
+          <div className="flex items-center gap-1 rounded-[7px] bg-white/[0.05] p-0.5 ring-1 ring-inset ring-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => setLaPopoverTab('hosts')}
+              className={cn(
+                'cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-medium transition-colors',
+                laPopoverTab === 'hosts'
+                  ? 'bg-white/[0.14] text-white'
+                  : 'text-[var(--ink-muted)] hover:text-white',
+              )}
             >
-              <span>Host track</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
+              Session
+            </button>
+            <button
+              type="button"
+              onClick={() => setLaPopoverTab('settings')}
+              className={cn(
+                'cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-medium transition-colors',
+                laPopoverTab === 'settings'
+                  ? 'bg-white/[0.14] text-white'
+                  : 'text-[var(--ink-muted)] hover:text-white',
+              )}
+            >
+              Settings
+            </button>
+          </div>
+        </div>
+
+        <div className="max-h-[430px] overflow-y-auto p-3 text-xs">
+          {laPopoverTab === 'hosts' ? (
+            <div className="space-y-3.5">
+              {/* Active Session Card */}
+              {listenAlong.active && listenAlong.target && (
+                <div
+                  className="space-y-2.5 rounded-[9px] border border-white/[0.09] p-2.5"
+                  style={{
+                    background: `linear-gradient(135deg, rgba(${hostPalette.rgb}, 0.16) 0%, rgba(12, 12, 15, 0.9) 100%)`,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <UserAvatar
+                        name={listenAlong.target.user_name}
+                        imageUrl={hostAvatarUrl}
+                        size="xs"
+                        isLive={listenAlong.target.playing}
+                        ringColor={hostPalette.accent}
+                      />
+                      <span className="truncate font-semibold text-white">
+                        {listenAlong.target.user_name}
+                      </span>
+                    </div>
+                    <span
+                      className={cn(
+                        'shrink-0 font-mono text-[10.5px] tabular-nums',
+                        laStatusInfo.tone === 'accent' && 'text-white/85',
+                        laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
+                        laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
+                        laStatusInfo.tone === 'default' && 'text-[var(--ink-muted)]',
+                      )}
+                    >
+                      {laStatusInfo.shortLabel}
+                    </span>
+                  </div>
+
+                  {listenAlong.target.track_name ? (
+                    <div className="flex items-center gap-2.5">
+                      <CoverArt
+                        src={listenAlong.target.cover_url}
+                        alt={listenAlong.target.track_name}
+                        size="sm"
+                        className="h-9 w-9 shrink-0 rounded-[6px]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-white">
+                            {listenAlong.target.track_name}
+                          </span>
+                          {listenAlong.target.spotify_url && (
+                            <a
+                              href={listenAlong.target.spotify_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="shrink-0 text-white/55 hover:text-white"
+                              title="Open host track in Spotify"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                          {listenAlong.target.all_artists}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[11.5px] text-[var(--ink-secondary)]">
+                      Waiting for {listenAlong.target.user_name} to play a track…
+                    </div>
+                  )}
+
+                  {listenAlong.target.playing &&
+                    listenAlong.hostProgress != null &&
+                    listenAlong.target.duration_ms != null && (
+                      <div className="space-y-1">
+                        <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.12]">
+                          <div
+                            className="h-full rounded-full transition-[width] duration-500 ease-linear"
+                            style={{
+                              width: `${listenAlong.hostProgress * 100}%`,
+                              backgroundColor: hostPalette.accent,
+                            }}
+                          />
+                        </div>
+                        <div className="flex justify-between font-mono text-[10px] tabular-nums text-white/60">
+                          <span>
+                            {listenAlong.estimatedHostPositionMs != null
+                              ? formatDuration(listenAlong.estimatedHostPositionMs)
+                              : '--:--'}
+                          </span>
+                          <span>{formatDuration(listenAlong.target.duration_ms)}</span>
+                        </div>
+                      </div>
+                    )}
+
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void listenAlong.resync()}
+                      disabled={listenAlong.pendingAction === 'resync'}
+                      className={cn(
+                        'tactile-press inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] text-[11.5px] font-medium transition-colors disabled:opacity-50',
+                        listenAlong.diverged || listenAlong.status === 'error'
+                          ? 'bg-[var(--warning)] text-[#09090b] hover:bg-[#f5c470]'
+                          : 'bg-white/[0.12] text-white hover:bg-white/[0.18]',
+                      )}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'h-3 w-3',
+                          listenAlong.pendingAction === 'resync' && 'animate-spin',
+                        )}
+                      />
+                      <span>{listenAlong.diverged ? 'Rejoin' : 'Resync'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void listenAlong.stop()}
+                      disabled={listenAlong.pendingAction === 'stop'}
+                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] border border-white/[0.1] bg-black/30 px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void listenAlong.stop({ pause_playback: true })}
+                      disabled={listenAlong.pendingAction === 'stop'}
+                      title="Stop listen along and pause Spotify playback"
+                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] border border-white/[0.1] bg-black/30 px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+                    >
+                      <Pause className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Friends Quick Picker */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                  <span>Live friends</span>
+                  {liveHosts.length > 0 && (
+                    <span className="font-mono tabular-nums">{liveHosts.length}</span>
+                  )}
+                </div>
+
+                {liveHosts.length === 0 ? (
+                  <div className="rounded-[8px] border border-white/[0.06] bg-white/[0.02] px-3 py-3 text-center text-[11.5px] text-[var(--ink-muted)]">
+                    No friends playing right now. Follow someone below to auto-join when they start.
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {liveHosts.map((friend) => {
+                      const following = listenAlong.isFollowing(friend.user_uri);
+                      const fAvatar =
+                        friend.user_image_url ??
+                        lookupAvatar(avatarMap, friend.user_uri, friend.user_name);
+                      return (
+                        <button
+                          key={friend.user_uri}
+                          type="button"
+                          onClick={() => void listenAlong.toggle(friend.user_uri)}
+                          disabled={listenAlong.pendingAction === 'start'}
+                          className={cn(
+                            'tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors',
+                            following
+                              ? 'bg-white/[0.1] text-white'
+                              : 'hover:bg-white/[0.06]',
+                          )}
+                        >
+                          <UserAvatar
+                            name={friend.user_name}
+                            imageUrl={fAvatar}
+                            size="sm"
+                            isLive
+                            ringColor={following ? hostPalette.accent : undefined}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-medium text-white">
+                              {friend.user_name}
+                            </div>
+                            <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                              {friend.track_name} · {friend.all_artists}
+                            </div>
+                          </div>
+                          {following ? (
+                            <PixelEq
+                              active
+                              color={hostPalette.accent}
+                              className="h-2.5 shrink-0"
+                            />
+                          ) : (
+                            <Headphones className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Follow Custom Spotify User */}
+              <form
+                onSubmit={(e) => void handleQuickFollowSubmit(e)}
+                className="space-y-1.5 border-t border-white/[0.07] pt-3"
+              >
+                <label className="block text-[11px] font-medium text-[var(--ink-muted)]">
+                  Follow any Spotify user
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={laCustomInput}
+                    onChange={(e) => setLaCustomInput(e.target.value)}
+                    placeholder="Username, URI, or profile link"
+                    aria-label="Spotify username, URI, or profile link"
+                    className="h-7.5 flex-1 text-[11.5px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!laCustomInput.trim() || laCustomBusy}
+                    className="tactile-press inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-white px-2.5 text-[11.5px] font-semibold text-[#09090b] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    {laCustomBusy ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <span>Follow</span>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <ListenAlongSettingsFields
+                compact
+                accentColor={listenAlong.active ? hostPalette.accent : undefined}
+              />
+
+              {listenAlong.active && (
+                <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLaPopoverOpen(false);
+                      void listenAlong.stop({ pause_playback: true });
+                    }}
+                    className="tactile-press flex-1 cursor-pointer rounded-[7px] border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-center text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white"
+                  >
+                    Stop &amp; pause playback
+                  </button>
+                  {listenAlong.syncCount > 0 && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
+                      <Check className="h-3 w-3 text-[var(--accent-sage)]" />
+                      {listenAlong.syncCount}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        <div className="space-y-3.5 p-3.5 text-xs">
-          {/* Device selector */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="listen-along-device-select"
-              className="block text-[11px] font-medium text-[var(--ink-secondary)]"
-            >
-              Playback device
-            </label>
-            <select
-              id="listen-along-device-select"
-              value={listenAlong.settings.device_id ?? ''}
-              onChange={(e) =>
-                void listenAlong.updateSettings({
-                  device_id: e.target.value ? e.target.value : null,
-                })
-              }
-              className="h-8 w-full rounded-[7px] border border-white/[0.1] bg-[var(--bg-inset)] px-2.5 text-xs text-white focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
-            >
-              <option value="" className="bg-[#121216] text-white">
-                Auto (active device)
-              </option>
-              {player.devices.map((d) => (
-                <option key={d.id} value={d.id} className="bg-[#121216] text-white">
-                  {d.name}
-                  {d.is_active ? ' (Active)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Toggle switches */}
-          <div className="space-y-2.5 border-t border-white/[0.07] pt-3">
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-[var(--ink-secondary)]">Pause when host pauses</span>
-              <Switch
-                checked={listenAlong.settings.sync_pause}
-                onCheckedChange={(checked) =>
-                  void listenAlong.updateSettings({ sync_pause: checked })
-                }
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-[var(--ink-secondary)]">Auto-resync on drift</span>
-              <Switch
-                checked={listenAlong.settings.auto_resync}
-                onCheckedChange={(checked) =>
-                  void listenAlong.updateSettings({ auto_resync: checked })
-                }
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-[var(--ink-secondary)]">Stop on manual skip</span>
-              <Switch
-                checked={listenAlong.settings.auto_stop_on_manual_change}
-                onCheckedChange={(checked) =>
-                  void listenAlong.updateSettings({
-                    auto_stop_on_manual_change: checked,
-                  })
-                }
-              />
-            </label>
-          </div>
-
-          {/* Latency Offset */}
-          <div className="space-y-1.5 border-t border-white/[0.07] pt-3">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[var(--ink-secondary)]">Latency offset</span>
-              <span className="font-mono tabular-nums text-white">
-                {listenAlong.settings.latency_offset_ms > 0 ? '+' : ''}
-                {listenAlong.settings.latency_offset_ms}ms
-              </span>
-            </div>
-            <div className="grid grid-cols-5 gap-1">
-              {LATENCY_OFFSETS_MS.map((ms) => {
-                const active = listenAlong.settings.latency_offset_ms === ms;
-                return (
-                  <button
-                    key={ms}
-                    type="button"
-                    onClick={() =>
-                      void listenAlong.updateSettings({ latency_offset_ms: ms })
-                    }
-                    className={cn(
-                      'tactile-press h-6 cursor-pointer rounded-[5px] font-mono text-[10.5px] tabular-nums transition-colors',
-                      active
-                        ? 'bg-white/[0.16] text-white font-semibold'
-                        : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.09] hover:text-white',
-                    )}
-                  >
-                    {ms > 0 ? `+${ms}` : ms}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Drift Threshold */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[var(--ink-secondary)]">Drift threshold</span>
-              <span className="font-mono tabular-nums text-white">
-                {(listenAlong.settings.drift_threshold_ms / 1000).toFixed(0)}s
-              </span>
-            </div>
-            <div className="grid grid-cols-4 gap-1">
-              {DRIFT_THRESHOLDS_MS.map((ms) => {
-                const active = listenAlong.settings.drift_threshold_ms === ms;
-                return (
-                  <button
-                    key={ms}
-                    type="button"
-                    onClick={() =>
-                      void listenAlong.updateSettings({ drift_threshold_ms: ms })
-                    }
-                    className={cn(
-                      'tactile-press h-6 cursor-pointer rounded-[5px] font-mono text-[10.5px] tabular-nums transition-colors',
-                      active
-                        ? 'bg-white/[0.16] text-white font-semibold'
-                        : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.09] hover:text-white',
-                    )}
-                  >
-                    {ms / 1000}s
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Stop & Pause */}
-          <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+        {onOpenListenAlong && (
+          <div className="border-t border-white/[0.08] bg-white/[0.02] px-3 py-2">
             <button
               type="button"
               onClick={() => {
-                setLaSettingsOpen(false);
-                void listenAlong.stop({ pause_playback: true });
+                setLaPopoverOpen(false);
+                onOpenListenAlong();
               }}
-              className="tactile-press flex-1 cursor-pointer rounded-[7px] border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-center text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
             >
-              Stop & pause playback
+              <span>Open Listen along workspace</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
-            {listenAlong.syncCount > 0 && (
-              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
-                <Check className="h-3 w-3 text-[var(--accent-sage)]" />
-                {listenAlong.syncCount}
-              </span>
-            )}
           </div>
-        </div>
+        )}
       </PopoverSurface>
     </footer>
   );

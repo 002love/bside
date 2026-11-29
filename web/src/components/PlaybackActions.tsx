@@ -264,6 +264,8 @@ export interface ListenAlongButtonProps {
   accentColor?: string;
   variant?: 'pill' | 'compact' | 'icon';
   alwaysVisible?: boolean;
+  subtleVisible?: boolean;
+  isIdleTarget?: boolean;
   className?: string;
 }
 
@@ -273,6 +275,8 @@ export function ListenAlongButton({
   accentColor,
   variant = 'pill',
   alwaysVisible = false,
+  subtleVisible = false,
+  isIdleTarget = false,
   className,
 }: ListenAlongButtonProps) {
   const listenAlong = useListenAlongContext();
@@ -295,9 +299,27 @@ export function ListenAlongButton({
     [busy, listenAlong, userUri],
   );
 
+  const activeLabel = following
+    ? listenAlong.status === 'waiting'
+      ? 'Waiting for host'
+      : listenAlong.status === 'connecting' || listenAlong.status === 'syncing'
+        ? 'Syncing…'
+        : listenAlong.status === 'diverged'
+          ? 'Out of sync'
+          : listenAlong.status === 'host_paused'
+            ? 'Host paused'
+            : listenAlong.status === 'error'
+              ? 'Sync error'
+              : 'Listening along'
+    : isIdleTarget
+      ? 'Wait & listen'
+      : 'Listen along';
+
   const tooltipText = following
     ? `Stop listening along with ${userName}`
-    : `Listen along with ${userName}`;
+    : isIdleTarget
+      ? `Wait and listen along when ${userName} starts playing`
+      : `Listen along with ${userName}`;
 
   if (variant === 'icon') {
     return (
@@ -319,7 +341,11 @@ export function ListenAlongButton({
               ? 'opacity-100 bg-white/[0.1] text-[var(--accent-ember)]'
               : cn(
                   'text-[var(--ink-muted)] hover:bg-white/[0.1] hover:text-white',
-                  !alwaysVisible && 'opacity-0 group-hover:opacity-100',
+                  alwaysVisible
+                    ? 'opacity-100'
+                    : subtleVisible
+                      ? 'opacity-65 group-hover:opacity-100'
+                      : 'opacity-0 group-hover:opacity-100',
                 ),
             className,
           )}
@@ -352,7 +378,7 @@ export function ListenAlongButton({
               : undefined
           }
           className={cn(
-            'tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2 text-[11.5px] font-medium transition-colors',
+            'tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[11.5px] font-medium transition-colors',
             following
               ? 'border-[var(--accent-ember)]/60 bg-[var(--accent-ember-soft)] text-[var(--accent-ember)]'
               : 'border-white/[0.08] bg-white/[0.04] text-[var(--ink-secondary)] hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white',
@@ -364,7 +390,7 @@ export function ListenAlongButton({
           ) : (
             <Headphones className="h-3 w-3" />
           )}
-          <span>{following ? 'Listening along' : 'Listen along'}</span>
+          <span>{activeLabel}</span>
         </button>
       </InfoTooltip>
     );
@@ -399,7 +425,7 @@ export function ListenAlongButton({
         ) : (
           <Headphones className="h-3.5 w-3.5" />
         )}
-        <span>{following ? 'Listening along' : 'Listen along'}</span>
+        <span>{activeLabel}</span>
       </button>
     </InfoTooltip>
   );

@@ -3,6 +3,7 @@ import {
   BarChart3,
   Clock,
   GitCompare,
+  Headphones,
   ListMusic,
   Menu,
   Radio,
@@ -26,6 +27,7 @@ import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
+import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
@@ -41,10 +43,11 @@ import type {
   TimeframeKey,
 } from '@/types/api';
 
-type NavKey = 'live' | 'overview' | 'history' | 'playlists' | 'overlap' | 'profiles';
+type NavKey = 'live' | 'listen-along' | 'overview' | 'history' | 'playlists' | 'overlap' | 'profiles';
 
 const NAV_ITEMS: { key: NavKey; label: string; icon: typeof Radio }[] = [
   { key: 'live', label: 'Live', icon: Radio },
+  { key: 'listen-along', label: 'Listen along', icon: Headphones },
   { key: 'overview', label: 'Overview', icon: BarChart3 },
   { key: 'history', label: 'History', icon: Clock },
   { key: 'playlists', label: 'Playlists', icon: ListMusic },
@@ -121,6 +124,7 @@ function SidebarLiveRow({
           userName={friend.user_name}
           accentColor={palette.accent}
           variant="icon"
+          subtleVisible
           className="h-6 w-6 shrink-0"
         />
       )}
@@ -378,6 +382,11 @@ function AppShell() {
     liveFriends[0]?.track_uri || liveFriends[0]?.track_name,
   );
 
+  const listenAlongAccent = useCoverAccent(
+    listenAlong.target?.cover_url,
+    listenAlong.target?.track_uri || listenAlong.target?.user_uri,
+  );
+
   const connectionSubtitle = useMemo(() => {
     if (!live.snapshot) return 'Archive';
     if (live.snapshot.connected && live.snapshot.status === 'live') {
@@ -454,6 +463,16 @@ function AppShell() {
                   >
                     {liveSpinningCount}
                   </span>
+                )}
+                {item.key === 'listen-along' && listenAlong.active && (
+                  <PixelEq
+                    active={
+                      listenAlong.status === 'synced' &&
+                      Boolean(listenAlong.target?.playing)
+                    }
+                    color={listenAlongAccent.accent}
+                    className="relative z-10 h-2.5 shrink-0"
+                  />
                 )}
               </button>
             );
@@ -723,6 +742,18 @@ function AppShell() {
                   </PageTransition>
                 )}
 
+                {activeTab === 'listen-along' && (
+                  <PageTransition key="listen-along" className="w-full">
+                    <ListenAlongTab
+                      live={live}
+                      friends={friends}
+                      avatarMap={avatarMap}
+                      onSelectPlaylist={handleSelectPlaylist}
+                      onFilterByUser={handleFilterByUser}
+                    />
+                  </PageTransition>
+                )}
+
                 {activeTab === 'overview' && (
                   <PageTransition key="overview" className="w-full">
                     <OverviewTab
@@ -805,7 +836,15 @@ function AppShell() {
           </div>
 
           {/* Persistent Full-Width Studio Player Dock */}
-          <PlayerBar avatarMap={avatarMap} onSelectPlaylist={handleSelectPlaylist} />
+          <PlayerBar
+            avatarMap={avatarMap}
+            liveFriends={liveFriends}
+            onSelectPlaylist={handleSelectPlaylist}
+            onOpenListenAlong={() => {
+              setActiveTab('listen-along');
+              setMobileNavOpen(false);
+            }}
+          />
         </div>
       </TooltipProvider>
     </MotionConfig>

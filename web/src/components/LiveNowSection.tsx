@@ -29,9 +29,10 @@ import {
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { usePlayerContext } from '@/headless';
+import { useListenAlongContext, usePlayerContext } from '@/headless';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
+import { formatListenAlongStatus } from '@/lib/listenAlongUi';
 import { cn, formatContextLabel, formatDuration, formatRelativeTime } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem, LiveSnapshot } from '@/types/api';
 
@@ -301,6 +302,7 @@ function CompactLiveTrack({
                   userName={friend.user_name}
                   accentColor={palette.accent}
                   variant="icon"
+                  subtleVisible
                   className="h-6 w-6"
                 />
               )}
@@ -497,6 +499,7 @@ function LiveTrackRow({
               userName={friend.user_name}
               accentColor={rowPalette.accent}
               variant="icon"
+              subtleVisible
             />
           )}
           <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
@@ -530,6 +533,7 @@ export function LiveNowSection({
   const [loggingIn, setLoggingIn] = useState(false);
   const [spotlightUserUri, setSpotlightUserUri] = useState<string | null>(null);
   const player = usePlayerContext();
+  const listenAlong = useListenAlongContext();
 
   const { snapshot, loading, polling, now, pollNow } = live;
 
@@ -1036,12 +1040,43 @@ export function LiveNowSection({
                       </button>
 
                       {!spotlightFriend.is_self && (
-                        <ListenAlongButton
-                          userUri={spotlightFriend.user_uri}
-                          userName={spotlightFriend.user_name}
-                          accentColor={spotlightPalette.accent}
-                          variant="pill"
-                        />
+                        <>
+                          <ListenAlongButton
+                            userUri={spotlightFriend.user_uri}
+                            userName={spotlightFriend.user_name}
+                            accentColor={spotlightPalette.accent}
+                            variant="pill"
+                          />
+                          {listenAlong.isFollowing(spotlightFriend.user_uri) && (
+                            <>
+                              <span className="font-mono text-[11px] tabular-nums text-white/75">
+                                {
+                                  formatListenAlongStatus(
+                                    listenAlong.status,
+                                    listenAlong.driftMs,
+                                    listenAlong.state?.last_error ?? null,
+                                  ).label
+                                }
+                              </span>
+                              {(listenAlong.diverged || listenAlong.status === 'error') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void listenAlong.resync()}
+                                  disabled={listenAlong.pendingAction === 'resync'}
+                                  className="tactile-press inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-[var(--warning)] px-2.5 text-[11px] font-semibold text-[#09090b] transition-colors hover:bg-[#f5c470] disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={cn(
+                                      'h-3 w-3',
+                                      listenAlong.pendingAction === 'resync' && 'animate-spin',
+                                    )}
+                                  />
+                                  <span>Resync</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </>
                       )}
 
                       <QueueButton
@@ -1299,11 +1334,19 @@ export function LiveNowSection({
                     )}
                   </div>
 
-                  {/* Relative time + queue + hover Spotify link */}
+                  {/* Relative time + listen along (wait) + queue + hover Spotify link */}
                   <div className="flex shrink-0 items-center gap-1">
                     <span className="mr-1 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
                       {formatRelativeTime(friend.timestamp_ms)}
                     </span>
+                    {!friend.is_self && (
+                      <ListenAlongButton
+                        userUri={friend.user_uri}
+                        userName={friend.user_name}
+                        variant="icon"
+                        isIdleTarget
+                      />
+                    )}
                     <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
                     <a
                       href={friend.spotify_url}
