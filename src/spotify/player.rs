@@ -373,6 +373,8 @@ fn normalize_spotify_image_url(raw: &str) -> Option<String> {
         }
     } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         Some(trimmed.to_string())
+    } else if trimmed.len() >= 16 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("https://i.scdn.co/image/{trimmed}"))
     } else {
         None
     }

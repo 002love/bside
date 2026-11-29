@@ -139,6 +139,17 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
   const mountedRef = useRef(true);
   const snapshotRef = useRef<PlayerSnapshot | null>(null);
   const actionSeqRef = useRef(0);
+  const optimisticSeekRef = useRef<{
+    targetMs: number;
+    setAtMs: number;
+    expiresAtMs: number;
+    trackUri: string | null;
+  } | null>(null);
+  const optimisticVolumeRef = useRef<{
+    targetPercent: number;
+    deviceId: string | null;
+    expiresAtMs: number;
+  } | null>(null);
 
   snapshotRef.current = snapshot;
 
@@ -149,12 +160,65 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
     };
   }, []);
 
-  const applySnapshot = useCallback((next: PlayerSnapshot) => {
+  const applySnapshot = useCallback((rawNext: PlayerSnapshot) => {
     if (!mountedRef.current) return;
+    const nowMs = Date.now();
+    let next = rawNext;
+
+    const seekGuard = optimisticSeekRef.current;
+    if (seekGuard) {
+      if (nowMs >= seekGuard.expiresAtMs || next.track?.uri !== seekGuard.trackUri) {
+        optimisticSeekRef.current = null;
+      } else {
+        const speed =
+          Number.isFinite(next.playback_speed) && next.playback_speed > 0
+            ? next.playback_speed
+            : 1;
+        const expectedPos =
+          next.is_playing && !next.is_paused && !next.is_buffering
+            ? seekGuard.targetMs + Math.max(0, nowMs - seekGuard.setAtMs) * speed
+            : seekGuard.targetMs;
+        const incomingPos = computeInterpolatedPositionMs(next, nowMs);
+        if (Math.abs(incomingPos - expectedPos) <= 2_500) {
+          optimisticSeekRef.current = null;
+        } else {
+          next = {
+            ...next,
+            position_ms: seekGuard.targetMs,
+            position_timestamp_ms: seekGuard.setAtMs,
+          };
+        }
+      }
+    }
+
+    const volGuard = optimisticVolumeRef.current;
+    if (volGuard) {
+      if (nowMs >= volGuard.expiresAtMs) {
+        optimisticVolumeRef.current = null;
+      } else {
+        const targetId = volGuard.deviceId ?? next.active_device_id;
+        const matched = next.devices.find(
+          (d) => (targetId ? d.id === targetId : d.is_active),
+        );
+        if (matched && Math.abs(matched.volume_percent - volGuard.targetPercent) <= 2) {
+          optimisticVolumeRef.current = null;
+        } else if (matched) {
+          next = {
+            ...next,
+            devices: next.devices.map((d) =>
+              d.id === matched.id
+                ? { ...d, volume_percent: volGuard.targetPercent }
+                : d,
+            ),
+          };
+        }
+      }
+    }
+
     snapshotRef.current = next;
     setSnapshot(next);
     setLoading(false);
-    setNow(Date.now());
+    setNow(nowMs);
   }, []);
 
   const fetchSnapshot = useCallback(async (): Promise<PlayerSnapshot | null> => {
@@ -371,25 +435,85 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
   );
 
   const seek = useCallback(
-    (positionMs: number, deviceId?: string) =>
-      runCommand('seek', () =>
+    (positionMs: number, deviceId?: string) => {
+      const targetMs = Math.max(0, Math.round(positionMs));
+      const nowMs = Date.now();
+      const prev = snapshotRef.current;
+      const clampedMs =
+        prev && prev.duration_ms > 0 ? Math.min(targetMs, prev.duration_ms) : targetMs;
+
+      optimisticSeekRef.current = {
+        targetMs: clampedMs,
+        setAtMs: nowMs,
+        expiresAtMs: nowMs + 2_200,
+        trackUri: prev?.track?.uri ?? null,
+      };
+      if (prev) {
+        const optimistic: PlayerSnapshot = {
+          ...prev,
+          position_ms: clampedMs,
+          position_timestamp_ms: nowMs,
+        };
+        snapshotRef.current = optimistic;
+        setSnapshot(optimistic);
+        setNow(nowMs);
+      }
+
+      return runCommand('seek', () =>
         apiSeekTo({
-          position_ms: Math.max(0, Math.round(positionMs)),
+          position_ms: clampedMs,
           ...(deviceId ? { device_id: deviceId } : {}),
         }),
-      ),
-    [runCommand],
+      ).then((res) => {
+        if (!res) {
+          optimisticSeekRef.current = null;
+          void fetchSnapshot();
+        }
+        return res;
+      });
+    },
+    [runCommand, fetchSnapshot],
   );
 
   const setVolume = useCallback(
-    (volumePercent: number, deviceId?: string) =>
-      runCommand('setVolume', () =>
+    (volumePercent: number, deviceId?: string) => {
+      const clampedPct = Math.min(100, Math.max(0, Math.round(volumePercent)));
+      const nowMs = Date.now();
+      const prev = snapshotRef.current;
+      const targetId = deviceId ?? prev?.active_device_id ?? null;
+
+      optimisticVolumeRef.current = {
+        targetPercent: clampedPct,
+        deviceId: targetId,
+        expiresAtMs: nowMs + 2_200,
+      };
+      if (prev) {
+        const optimistic: PlayerSnapshot = {
+          ...prev,
+          devices: prev.devices.map((d) =>
+            (targetId ? d.id === targetId : d.is_active)
+              ? { ...d, volume_percent: clampedPct }
+              : d,
+          ),
+        };
+        snapshotRef.current = optimistic;
+        setSnapshot(optimistic);
+      }
+
+      return runCommand('setVolume', () =>
         apiSetVolume({
-          volume_percent: Math.min(100, Math.max(0, Math.round(volumePercent))),
+          volume_percent: clampedPct,
           ...(deviceId ? { device_id: deviceId } : {}),
         }),
-      ),
-    [runCommand],
+      ).then((res) => {
+        if (!res) {
+          optimisticVolumeRef.current = null;
+          void fetchSnapshot();
+        }
+        return res;
+      });
+    },
+    [runCommand, fetchSnapshot],
   );
 
   const setShuffle = useCallback(

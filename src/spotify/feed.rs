@@ -17,6 +17,7 @@ use super::models::{
     TrackContext, canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context,
     normalize_context_uri, playlist_id_from_uri, user_id_from_uri,
 };
+use super::player::PlayerSnapshot;
 use super::{BUDDYLIST_ENDPOINT, LISTENING_ACTIVITY_ENDPOINT, LISTENING_ACTIVITY_LIMIT};
 
 #[allow(dead_code)]
@@ -562,6 +563,168 @@ pub async fn enrich_activity(
                     .cover_url
                     .clone()
                     .or_else(|| activity.track.image_url.clone());
+            }
+        }
+    }
+}
+
+fn is_enrichable_item_uri(uri: &str) -> bool {
+    uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:")
+}
+
+fn format_friend_track_artists(track: &FriendTrack) -> String {
+    let joined = track
+        .artists
+        .iter()
+        .map(|a| a.name.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !joined.is_empty() {
+        return joined;
+    }
+    track
+        .artist
+        .as_ref()
+        .map(|a| a.name.trim().to_string())
+        .unwrap_or_default()
+}
+
+pub async fn enrich_player_snapshot(
+    session: &Session,
+    snapshot: &mut PlayerSnapshot,
+    name_cache: &mut NameCache,
+) {
+    let mut missing_uris: Vec<String> = Vec::new();
+
+    if let Some(track) = snapshot.track.as_ref()
+        && is_enrichable_item_uri(&track.uri)
+        && name_cache.get_track(&track.uri).is_none()
+    {
+        missing_uris.push(track.uri.clone());
+    }
+
+    for item in &snapshot.queue_next {
+        if is_enrichable_item_uri(&item.uri) && name_cache.get_track(&item.uri).is_none() {
+            missing_uris.push(item.uri.clone());
+        }
+    }
+
+    if !missing_uris.is_empty()
+        && let Ok(items) = fetch_items_metadata(session, &missing_uris).await
+    {
+        for (uri, meta) in items {
+            let built = match meta {
+                ItemMetadata::Track(t) => build_track_from_proto(&uri, &t),
+                ItemMetadata::Episode(ep) => build_episode_from_proto(&uri, &ep),
+            };
+            name_cache.insert_track(uri, built);
+        }
+    }
+
+    if let Some(track) = snapshot.track.as_mut()
+        && let Some(meta) = name_cache.get_track(&track.uri)
+    {
+        if !meta.name.trim().is_empty() && !meta.name.starts_with("spotify:") {
+            track.name = meta.name.clone();
+        }
+        if !meta.artists.is_empty() {
+            track.artists = meta.artists.clone();
+        }
+        let all_artists = format_friend_track_artists(&meta);
+        if !all_artists.is_empty() {
+            track.all_artists = all_artists;
+        }
+        if meta.album.is_some() {
+            track.album = meta.album.clone();
+        }
+        if let Some(cover) = meta.cover_url.clone().or(meta.image_url.clone()) {
+            track.cover_url = Some(cover);
+        }
+        if let Some(dur) = meta.duration_ms.filter(|&d| d > 0) {
+            if track.duration_ms <= 0 {
+                track.duration_ms = dur;
+            }
+            if snapshot.duration_ms <= 0 {
+                snapshot.duration_ms = dur;
+            }
+        }
+    }
+
+    for item in &mut snapshot.queue_next {
+        if let Some(meta) = name_cache.get_track(&item.uri) {
+            if !meta.name.trim().is_empty() && !meta.name.starts_with("spotify:") {
+                item.name = meta.name.clone();
+            }
+            let all_artists = format_friend_track_artists(&meta);
+            if !all_artists.is_empty() {
+                item.artist_name = all_artists;
+            }
+            if let Some(album) = meta.album.as_ref()
+                && !album.name.trim().is_empty()
+            {
+                item.album_name = Some(album.name.clone());
+            }
+            if let Some(cover) = meta.cover_url.clone().or(meta.image_url.clone()) {
+                item.cover_url = Some(cover);
+            }
+            if item.duration_ms.is_none() {
+                item.duration_ms = meta.duration_ms.filter(|&d| d > 0);
+            }
+        }
+    }
+
+    if let Some(ctx) = snapshot.context.as_ref()
+        && !is_spotify_dj_context(Some(&ctx.uri), Some(&ctx.context_type))
+        && let Some(pid) = playlist_id_from_uri(&ctx.uri)
+        && !name_cache.playlists.contains_key(&pid)
+    {
+        let entry = LiveEntry {
+            user_uri: String::new(),
+            track_uri: snapshot
+                .track
+                .as_ref()
+                .map(|t| t.uri.clone())
+                .unwrap_or_default(),
+            context_uri: Some(ctx.uri.clone()),
+            playing: snapshot.is_playing,
+            timestamp_ms: snapshot.updated_at_ms,
+        };
+        resolve_missing_names(session, &[entry], name_cache).await;
+    }
+
+    if let Some(ctx) = snapshot.context.as_mut() {
+        if let Some(pid) = playlist_id_from_uri(&ctx.uri)
+            && let Some(info) = name_cache.playlists.get(&pid)
+        {
+            if !info.name.trim().is_empty() {
+                ctx.name = Some(info.name.clone());
+            }
+            if ctx.image_url.is_none() && info.image_url.is_some() {
+                ctx.image_url = info.image_url.clone();
+            }
+        } else if let Some(track) = snapshot.track.as_ref() {
+            let is_album_ctx = track
+                .album
+                .as_ref()
+                .is_some_and(|a| a.uri == ctx.uri);
+            if ctx.name.as_deref().is_none_or(|n| n.trim().is_empty()) {
+                if is_album_ctx {
+                    ctx.name = track
+                        .album
+                        .as_ref()
+                        .map(|a| a.name.clone())
+                        .filter(|s| !s.is_empty());
+                } else if let Some(artist) = track.artists.iter().find(|a| a.uri == ctx.uri)
+                    && !artist.name.is_empty()
+                {
+                    ctx.name = Some(artist.name.clone());
+                } else if track.uri == ctx.uri {
+                    ctx.name = Some(track.name.clone());
+                }
+            }
+            if ctx.image_url.is_none() && is_album_ctx {
+                ctx.image_url = track.cover_url.clone();
             }
         }
     }
