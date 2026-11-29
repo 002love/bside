@@ -24,7 +24,11 @@ import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motio
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
+import {
+  ListenAlongButton,
+  PlayableCover,
+  QueueButton,
+} from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -854,53 +858,67 @@ export function OverviewTab({
 
                   return (
                     <StaggerItem key={friend.user_uri} index={idx}>
-                      <button
-                        type="button"
-                        onClick={() => onFilterByUser?.(friend.user_uri)}
+                      <div
                         className={cn(
-                          'tactile-press -mx-2.5 flex w-[calc(100%+1.25rem)] items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors cursor-pointer',
+                          'group -mx-2.5 flex items-center justify-between gap-2 rounded-[8px] pr-1.5 transition-colors',
                           isActive
                             ? 'bg-[var(--accent-ember-soft)]'
                             : 'hover:bg-white/[0.055]',
                         )}
                       >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <UserAvatar
-                            name={friend.user_name}
-                            imageUrl={avatarUrl}
-                            size="sm"
-                            isLive={friend.is_live}
-                            isSelf={friend.is_self}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={cn(
-                                  'truncate text-[13px] font-medium',
-                                  isActive ? 'text-[var(--accent-ember)]' : 'text-white',
+                        <button
+                          type="button"
+                          onClick={() => onFilterByUser?.(friend.user_uri)}
+                          className="tactile-press flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 rounded-[8px] py-2.5 pr-1 pl-2.5 text-left"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <UserAvatar
+                              name={friend.user_name}
+                              imageUrl={avatarUrl}
+                              size="sm"
+                              isLive={friend.is_live}
+                              isSelf={friend.is_self}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    'truncate text-[13px] font-medium',
+                                    isActive ? 'text-[var(--accent-ember)]' : 'text-white',
+                                  )}
+                                >
+                                  {friend.user_name}
+                                </span>
+                                {friend.is_self && (
+                                  <span className="text-[11px] text-[var(--ink-muted)]">· You</span>
                                 )}
-                              >
-                                {friend.user_name}
-                              </span>
-                              {friend.is_self && (
-                                <span className="text-[11px] text-[var(--ink-muted)]">· You</span>
-                              )}
-                            </div>
-                            <div className="truncate text-xs text-[var(--ink-secondary)]">
-                              {friend.latest_track_name} · {friend.latest_artist_name}
+                              </div>
+                              <div className="truncate text-xs text-[var(--ink-secondary)]">
+                                {friend.latest_track_name} · {friend.latest_artist_name}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="shrink-0 text-right">
-                          <div className="text-xs font-medium text-white tabular-nums">
-                            {friend.total_plays.toLocaleString()}
+                          <div className="shrink-0 text-right">
+                            <div className="text-xs font-medium text-white tabular-nums">
+                              {friend.total_plays.toLocaleString()}
+                            </div>
+                            <div className="font-mono text-[11px] text-[var(--ink-muted)]">
+                              {formatRelativeTime(friend.last_active_ms)}
+                            </div>
                           </div>
-                          <div className="font-mono text-[11px] text-[var(--ink-muted)]">
-                            {formatRelativeTime(friend.last_active_ms)}
-                          </div>
-                        </div>
-                      </button>
+                        </button>
+
+                        {!friend.is_self && (
+                          <ListenAlongButton
+                            userUri={friend.user_uri}
+                            userName={friend.user_name}
+                            variant="icon"
+                            isIdleTarget={!friend.is_live}
+                            subtleVisible={friend.is_live}
+                          />
+                        )}
+                      </div>
                     </StaggerItem>
                   );
                 })}

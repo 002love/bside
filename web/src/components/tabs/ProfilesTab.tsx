@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ExternalLink,
   Filter,
+  Headphones,
   History,
   ListMusic,
   Network,
@@ -17,6 +18,7 @@ import {
   StaggerItem,
 } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
+import { ListenAlongButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import {
@@ -24,6 +26,7 @@ import {
   type SocialSubTab,
 } from '@/components/SocialConnectionsSection';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useListenAlongContext } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
 import {
@@ -99,6 +102,8 @@ function FriendPortraitButton({
   onSelect,
 }: FriendPortraitButtonProps) {
   const palette = useCoverAccent(avatarUrl, profile.user_uri, profile.color);
+  const listenAlong = useListenAlongContext();
+  const following = !profile.is_self && listenAlong.isFollowing(profile.user_uri);
 
   return (
     <button
@@ -109,7 +114,7 @@ function FriendPortraitButton({
         active ? 'bg-white/[0.04]' : 'hover:bg-white/[0.035]',
       )}
       aria-pressed={active}
-      title={profile.user_name}
+      title={following ? `${profile.user_name} · Listening along` : profile.user_name}
     >
       <div className="relative">
         <UserAvatar
@@ -117,12 +122,24 @@ function FriendPortraitButton({
           imageUrl={avatarUrl}
           size="lg"
           isSelf={profile.is_self}
-          ringColor={active ? palette.accent : `rgba(${palette.rgb}, 0.55)`}
+          ringColor={
+            active || following ? palette.accent : `rgba(${palette.rgb}, 0.55)`
+          }
           className={cn(
             'transition-transform duration-200',
-            active ? 'scale-[1.03]' : 'opacity-85 group-hover:opacity-100 group-hover:scale-[1.03]',
+            active || following
+              ? 'scale-[1.03]'
+              : 'opacity-85 group-hover:opacity-100 group-hover:scale-[1.03]',
           )}
         />
+        {following && (
+          <span
+            className="absolute -right-0.5 -bottom-0.5 inline-flex h-4.5 w-4.5 items-center justify-center rounded-full bg-[#09090b] ring-1 ring-white/15"
+            style={{ color: palette.accent }}
+          >
+            <Headphones className="h-2.5 w-2.5" />
+          </span>
+        )}
       </div>
 
       <span
@@ -361,6 +378,15 @@ function FriendSpotlightStage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {!profile.is_self && (
+              <ListenAlongButton
+                userUri={profile.user_uri}
+                userName={profile.user_name}
+                accentColor={palette.accent}
+                variant="pill"
+              />
+            )}
+
             {onFilterByUser && (
               <button
                 type="button"

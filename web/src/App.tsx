@@ -3,6 +3,7 @@ import {
   BarChart3,
   Clock,
   GitCompare,
+  Headphones,
   ListMusic,
   Menu,
   Radio,
@@ -24,6 +25,7 @@ import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
+import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
@@ -39,10 +41,11 @@ import type {
   TimeframeKey,
 } from '@/types/api';
 
-type NavKey = 'live' | 'overview' | 'history' | 'playlists' | 'overlap' | 'profiles';
+type NavKey = 'live' | 'listen-along' | 'overview' | 'history' | 'playlists' | 'overlap' | 'profiles';
 
 const NAV_ITEMS: { key: NavKey; label: string; icon: typeof Radio }[] = [
   { key: 'live', label: 'Live', icon: Radio },
+  { key: 'listen-along', label: 'Listen along', icon: Headphones },
   { key: 'overview', label: 'Overview', icon: BarChart3 },
   { key: 'history', label: 'History', icon: Clock },
   { key: 'playlists', label: 'Playlists', icon: ListMusic },
@@ -119,6 +122,7 @@ function SidebarLiveRow({
           userName={friend.user_name}
           accentColor={palette.accent}
           variant="icon"
+          subtleVisible
           className="h-6 w-6 shrink-0"
         />
       )}
@@ -138,6 +142,7 @@ function AppShell() {
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
   const live = useLiveFeed();
+  const listenAlong = useListenAlongContext();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
   const handleSelectPlaylist = useCallback((contextUri: string) => {
     setFocusedContextUri(contextUri);
@@ -458,6 +463,11 @@ function AppShell() {
       allLiveFriends[0]?.track_name,
   );
 
+  const listenAlongAccent = useCoverAccent(
+    listenAlong.target?.cover_url,
+    listenAlong.target?.track_uri || listenAlong.target?.user_uri,
+  );
+
   const connectionSubtitle = useMemo(() => {
     if (!live.snapshot) return 'Archive';
     if (live.snapshot.connected && live.snapshot.status === 'live') {
@@ -534,6 +544,16 @@ function AppShell() {
                   >
                     <RollingNumber value={liveSpinningCount} />
                   </span>
+                )}
+                {item.key === 'listen-along' && listenAlong.active && (
+                  <PixelEq
+                    active={
+                      listenAlong.status === 'synced' &&
+                      Boolean(listenAlong.target?.playing)
+                    }
+                    color={listenAlongAccent.accent}
+                    className="relative z-10 h-2.5 shrink-0"
+                  />
                 )}
               </button>
             );
@@ -744,7 +764,7 @@ function AppShell() {
                   onOpenChange={setFilterPopoverOpen}
                 />
 
-                {activeTab !== 'live' && (
+                {activeTab !== 'live' && activeTab !== 'listen-along' && (
                   <InfoTooltip
                     content="Scopes analytics, history, playlists, overlap, and profile changes."
                     side="bottom"
@@ -799,6 +819,18 @@ function AppShell() {
                       live={live}
                       mode="full"
                       selectedUsers={selectedUsers}
+                      avatarMap={avatarMap}
+                      onSelectPlaylist={handleSelectPlaylist}
+                      onFilterByUser={handleFilterByUser}
+                    />
+                  </PageTransition>
+                )}
+
+                {activeTab === 'listen-along' && (
+                  <PageTransition key="listen-along" className="w-full">
+                    <ListenAlongTab
+                      live={live}
+                      friends={friends}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
                       onFilterByUser={handleFilterByUser}
@@ -888,7 +920,15 @@ function AppShell() {
           </div>
 
           {/* Persistent Full-Width Studio Player Dock */}
-          <PlayerBar avatarMap={avatarMap} onSelectPlaylist={handleSelectPlaylist} />
+          <PlayerBar
+            avatarMap={avatarMap}
+            liveFriends={allLiveFriends}
+            onSelectPlaylist={handleSelectPlaylist}
+            onOpenListenAlong={() => {
+              setActiveTab('listen-along');
+              setMobileNavOpen(false);
+            }}
+          />
         </div>
       </TooltipProvider>
     </MotionConfig>
