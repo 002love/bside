@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Award, ChevronDown, ChevronUp, ExternalLink, GitCompare, Users } from 'lucide-react';
+import { Award, ChevronDown, ChevronUp, Compass, ExternalLink, GitCompare, Users } from 'lucide-react';
 import { EASE_OUT_EXPO, SPRING_SMOOTH, StaggerItem } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -11,6 +11,7 @@ import {
   type AvatarMap,
   type FriendPairOverlap,
   type OverlapReport,
+  type TasteBridge,
 } from '@/types/api';
 
 export interface OverlapTabProps {
@@ -89,6 +90,205 @@ function ListenerAvatarStack({
   );
 }
 
+function hasBridgeItems(bridge?: TasteBridge): boolean {
+  return Boolean(
+    bridge && (bridge.shared_artist_tracks.length > 0 || bridge.core_artists.length > 0),
+  );
+}
+
+function TasteBridgePanel({
+  pair,
+  direction,
+  onChangeDirection,
+}: {
+  pair: FriendPairOverlap;
+  direction: 'a' | 'b';
+  onChangeDirection: (next: 'a' | 'b') => void;
+}) {
+  const listenerName = direction === 'a' ? pair.friend_a : pair.friend_b;
+  const targetName = direction === 'a' ? pair.friend_b : pair.friend_a;
+  const bridge = direction === 'a' ? pair.bridge_for_a : pair.bridge_for_b;
+  const sharedTracks = bridge?.shared_artist_tracks ?? [];
+  const coreArtists = bridge?.core_artists ?? [];
+  const empty = sharedTracks.length === 0 && coreArtists.length === 0;
+
+  return (
+    <div className="mt-3 rounded-[10px] border border-white/[0.08] bg-white/[0.025] p-3.5 space-y-3.5">
+      {/* Direction switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Taste bridge direction"
+          className="inline-flex max-w-full rounded-full border border-white/[0.08] bg-black/30 p-0.5 text-[11px]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={direction === 'a'}
+            onClick={() => onChangeDirection('a')}
+            className={cn(
+              'tactile-press max-w-[140px] truncate rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer',
+              direction === 'a'
+                ? 'bg-[var(--accent-ember)]/20 text-white ring-1 ring-[var(--accent-ember)]/40'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+            )}
+          >
+            For {pair.friend_a}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={direction === 'b'}
+            onClick={() => onChangeDirection('b')}
+            className={cn(
+              'tactile-press max-w-[140px] truncate rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer',
+              direction === 'b'
+                ? 'bg-[var(--accent-ember)]/20 text-white ring-1 ring-[var(--accent-ember)]/40'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+            )}
+          >
+            For {pair.friend_b}
+          </button>
+        </div>
+
+        <span className="text-[11px] text-[var(--ink-muted)]">
+          To get closer to <span className="text-[var(--ink-secondary)]">{targetName}</span>
+        </span>
+      </div>
+
+      {empty ? (
+        <p className="py-1 text-xs text-[var(--ink-muted)]">
+          {listenerName} already listens to everything in {targetName}&apos;s rotation for this
+          timeframe.
+        </p>
+      ) : (
+        <div className="space-y-3.5">
+          {sharedTracks.length > 0 && (
+            <div className="space-y-1.5">
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--accent-ember)]">
+                  From shared artists
+                </div>
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  {targetName}&apos;s favorite tracks by artists you both already play
+                </p>
+              </div>
+              <div className="divide-y divide-white/[0.05] rounded-[8px] border border-white/[0.06] bg-black/20">
+                {sharedTracks.map((rec) => {
+                  const url = spotifyUriToUrl(rec.track_uri);
+                  return (
+                    <div
+                      key={rec.track_uri}
+                      className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        {url ? (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block truncate font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
+                          >
+                            {rec.track_name}
+                          </a>
+                        ) : (
+                          <div className="truncate font-medium text-white">{rec.track_name}</div>
+                        )}
+                        <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                          {rec.artist_name}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                          {rec.target_plays} {rec.target_plays === 1 ? 'play' : 'plays'}
+                        </span>
+                        {url && (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Open ${rec.track_name} in Spotify`}
+                            aria-label={`Open ${rec.track_name} in Spotify`}
+                            className="tactile-press inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {coreArtists.length > 0 && (
+            <div className="space-y-1.5">
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-secondary)]">
+                  Core artists to try
+                </div>
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  {targetName}&apos;s most-played artists new to {listenerName}
+                </p>
+              </div>
+              <div className="divide-y divide-white/[0.05] rounded-[8px] border border-white/[0.06] bg-black/20">
+                {coreArtists.map((rec) => {
+                  const url = spotifyUriToUrl(rec.sample_track_uri);
+                  return (
+                    <div
+                      key={`${rec.artist_name}-${rec.sample_track_uri}`}
+                      className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-white">{rec.artist_name}</div>
+                        <div className="flex items-center gap-1 truncate text-[11px] text-[var(--ink-muted)]">
+                          <span className="shrink-0">Start with</span>
+                          {url ? (
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="truncate text-[var(--ink-secondary)] transition-colors hover:text-[var(--accent-ember)]"
+                            >
+                              {rec.sample_track_name}
+                            </a>
+                          ) : (
+                            <span className="truncate text-[var(--ink-secondary)]">
+                              {rec.sample_track_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="text-[11px] text-[var(--ink-secondary)] tabular-nums">
+                          {rec.target_plays} {rec.target_plays === 1 ? 'play' : 'plays'}
+                        </span>
+                        {url && (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`Open ${rec.sample_track_name} in Spotify`}
+                            aria-label={`Open ${rec.sample_track_name} in Spotify`}
+                            className="tactile-press inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PairRow({
   pair,
   avatarMap,
@@ -103,8 +303,14 @@ function PairRow({
   muted?: boolean;
 }) {
   const scorePct = Math.round(pair.compatibility_score * 100);
-  const artistPct = Math.round(pair.artist_jaccard * 100);
-  const trackPct = Math.round(pair.track_jaccard * 100);
+  const artistPct = Math.round((pair.artist_similarity ?? pair.artist_jaccard) * 100);
+  const trackPct = Math.round((pair.track_similarity ?? pair.track_jaccard) * 100);
+  const topSharedArtists = pair.top_shared_artists ?? [];
+  const hasBridge = hasBridgeItems(pair.bridge_for_a) || hasBridgeItems(pair.bridge_for_b);
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [bridgeDirection, setBridgeDirection] = useState<'a' | 'b'>(() =>
+    hasBridgeItems(pair.bridge_for_a) ? 'a' : 'b',
+  );
 
   const uriA = findUserUri(avatarMap, pair.friend_a);
   const uriB = findUserUri(avatarMap, pair.friend_b);
@@ -116,7 +322,7 @@ function PairRow({
       <div
         className={cn(
           'border-b border-white/[0.07] py-4 transition-colors',
-          muted ? 'opacity-65' : 'hover:bg-white/[0.03] -mx-3 px-3 rounded-[8px]',
+          muted && !bridgeOpen ? 'opacity-65' : 'hover:bg-white/[0.03] -mx-3 px-3 rounded-[8px]',
         )}
       >
         <div className="flex items-start justify-between gap-3">
@@ -183,7 +389,7 @@ function PairRow({
               <span>Match</span>
               <InfoTooltip
                 iconOnly
-                content="Weighted Jaccard similarity combining shared artists and shared tracks between two listeners."
+                content="Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens and wider libraries aren't penalized."
               />
             </div>
           </div>
@@ -205,33 +411,76 @@ function PairRow({
           />
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-secondary)] tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            <span>Artists</span>
-            <InfoTooltip
-              iconOnly
-              content="Number of unique artists listened to by both people in the selected timeframe."
-            />
-            <span className="font-medium text-white">{artistPct}%</span>
-            <span className="text-[var(--ink-muted)]">
-              ({pair.shared_artists}/{pair.total_union_artists})
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs text-[var(--ink-secondary)] tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1">
+              <span>Artists</span>
+              <InfoTooltip
+                iconOnly
+                content="Play-weighted cosine similarity across artists in the selected timeframe, weighted by log(1 + plays)."
+              />
+              <span className="font-medium text-white">{artistPct}%</span>
             </span>
-          </span>
-          <span className="text-white/20" aria-hidden="true">
-            ·
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span>Tracks</span>
-            <InfoTooltip
-              iconOnly
-              content="Number of unique tracks listened to by both people in the selected timeframe."
-            />
-            <span className="font-medium text-white">{trackPct}%</span>
-            <span className="text-[var(--ink-muted)]">
-              ({pair.shared_tracks}/{pair.total_union_tracks})
+            <span className="text-white/20" aria-hidden="true">
+              ·
             </span>
-          </span>
+            <span className="inline-flex items-center gap-1">
+              <span>Tracks</span>
+              <InfoTooltip
+                iconOnly
+                content="Play-weighted cosine similarity across tracks in the selected timeframe, weighted by log(1 + plays)."
+              />
+              <span className="font-medium text-white">{trackPct}%</span>
+            </span>
+          </div>
+
+          {hasBridge && (
+            <button
+              type="button"
+              aria-expanded={bridgeOpen}
+              onClick={() => setBridgeOpen((open) => !open)}
+              className={cn(
+                'tactile-press inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                bridgeOpen
+                  ? 'border-[var(--accent-ember)]/40 bg-[var(--accent-ember)]/15 text-white'
+                  : 'border-white/[0.1] bg-white/[0.03] text-[var(--ink-secondary)] hover:border-white/[0.2] hover:text-white',
+              )}
+            >
+              <Compass className="h-3 w-3 text-[var(--accent-ember)]" />
+              <span>Bridge taste</span>
+              {bridgeOpen ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          )}
         </div>
+
+        {topSharedArtists.length > 0 && (
+          <div className="mt-1.5 truncate text-[11px] text-[var(--ink-muted)]">
+            <span>Top shared: </span>
+            <span className="text-[var(--ink-secondary)]">{topSharedArtists.join(' · ')}</span>
+          </div>
+        )}
+
+        <AnimatePresence initial={false}>
+          {bridgeOpen && hasBridge && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={SPRING_SMOOTH}
+              className="overflow-hidden"
+            >
+              <TasteBridgePanel
+                pair={pair}
+                direction={bridgeDirection}
+                onChangeDirection={setBridgeDirection}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </StaggerItem>
   );
@@ -377,7 +626,7 @@ export function OverlapTab({
                 </h2>
                 <InfoTooltip
                   iconOnly
-                  content="Weighted Jaccard similarity combining shared artists and shared tracks between two listeners."
+                  content="Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens and wider libraries aren't penalized."
                 />
               </div>
               <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
@@ -397,7 +646,7 @@ export function OverlapTab({
               description="Try widening the timeframe or selecting more friends to discover shared music."
             />
           ) : (
-            <div className="grid grid-cols-1 gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
               {activePairs.map((pair, idx) => (
                 <PairRow
                   key={`${pair.friend_a}-${pair.friend_b}`}
@@ -441,7 +690,7 @@ export function OverlapTab({
                     transition={SPRING_SMOOTH}
                     className="overflow-hidden"
                   >
-                    <div className="mt-4 grid grid-cols-1 gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
+                    <div className="mt-4 grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
                       {zeroPairs.map((pair, idx) => (
                         <PairRow
                           key={`${pair.friend_a}-${pair.friend_b}`}

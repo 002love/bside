@@ -20,7 +20,10 @@ pub use contexts::{ContextListener, ContextSummary, RebuiltTrack};
 #[allow(unused_imports)]
 pub use listens::{FriendSummary, LatestUserListen, ListenRecord, PaginatedHistory, RepairReport};
 #[allow(unused_imports)]
-pub use overlap::{FriendPairOverlap, OverlapReport, SharedItem, TrendsetterTrack};
+pub use overlap::{
+    BridgeArtistRecommendation, BridgeTrackRecommendation, FriendPairOverlap, OverlapReport,
+    SharedItem, TasteBridge, TrendsetterTrack,
+};
 #[allow(unused_imports)]
 pub use profiles::{ProfileDiff, ProfileEvent, StoredProfile};
 #[allow(unused_imports)]
