@@ -13,8 +13,8 @@ use crate::format::{
     render_hourly_chart, render_weekday_chart, spotify_uri_to_url, truncate_ellipsis,
 };
 use crate::spotify::{
-    NameCache, connect_cached, fetch_buddylist, fetch_buddylist_raw, fetch_user_profile,
-    login_oauth,
+    NameCache, connect_cached, fetch_buddylist, fetch_buddylist_raw, fetch_user_followers,
+    fetch_user_following, fetch_user_profile, login_oauth,
 };
 
 use super::watch::print_profile_diff;
@@ -167,10 +167,36 @@ pub(super) async fn run_profiles(
             println!("Refreshing {} friend profile(s)...", uris.len());
             for uri in &uris {
                 match fetch_user_profile(&session, uri).await {
-                    Ok(snap) => match db.upsert_profile(&snap) {
-                        Ok(diff) => print_profile_diff(&snap.user_name, &diff),
-                        Err(e) => eprintln!("[error] upsert_profile failed: {e}"),
-                    },
+                    Ok(snap) => {
+                        match db.upsert_profile(&snap) {
+                            Ok(diff) => print_profile_diff(&snap.user_name, &diff),
+                            Err(e) => eprintln!("[error] upsert_profile failed: {e}"),
+                        }
+                        match fetch_user_followers(&session, uri).await {
+                            Ok(social_snap) => {
+                                if let Err(e) =
+                                    db.upsert_social_relations(&snap.user_name, &social_snap)
+                                {
+                                    eprintln!("[warn] upsert_social_relations (followers) failed for {uri}: {e}");
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[warn] Failed to fetch followers for {uri}: {e}");
+                            }
+                        }
+                        match fetch_user_following(&session, uri).await {
+                            Ok(social_snap) => {
+                                if let Err(e) =
+                                    db.upsert_social_relations(&snap.user_name, &social_snap)
+                                {
+                                    eprintln!("[warn] upsert_social_relations (following) failed for {uri}: {e}");
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[warn] Failed to fetch following for {uri}: {e}");
+                            }
+                        }
+                    }
                     Err(e) => eprintln!("[warn] Failed to fetch profile for {uri}: {e}"),
                 }
             }
@@ -260,6 +286,10 @@ pub(super) fn run_changes(
             "playlist_added" => "+PLAYLIST",
             "playlist_removed" => "-PLAYLIST",
             "recent_artist" => "ARTIST",
+            "follower_added" => "+FOLLOWER",
+            "follower_removed" => "-FOLLOWER",
+            "following_added" => "+FOLLOW",
+            "following_removed" => "-FOLLOW",
             other => other,
         };
         println!(

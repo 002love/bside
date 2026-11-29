@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -20,18 +20,29 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
+import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
+import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { cn, formatContextLabel, formatRelativeTime, formatTotalTime } from '@/lib/utils';
-import { buildUsersParam, type AvatarMap, type OverviewResponse } from '@/types/api';
+import {
+  cn,
+  formatContextLabel,
+  formatMinutesTotal,
+  formatRelativeTime,
+  formatTotalTime,
+} from '@/lib/utils';
+import {
+  buildUsersParam,
+  type AvatarMap,
+  type OverviewResponse,
+  type TopTrackStat,
+} from '@/types/api';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
 type RhythmMode = 'charts' | 'heatmap';
 
@@ -43,15 +54,6 @@ export interface OverviewTabProps {
   liveStrip?: ReactNode;
   onSelectPlaylist?: (contextUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
-}
-
-function heatCellColor(count: number, max: number): string {
-  if (count <= 0 || max <= 0) return 'var(--heat-0)';
-  const ratio = count / max;
-  if (ratio < 0.25) return 'var(--heat-1)';
-  if (ratio < 0.5) return 'var(--heat-2)';
-  if (ratio < 0.75) return 'var(--heat-3)';
-  return 'var(--heat-4)';
 }
 
 interface CustomTooltipPayloadItem {
@@ -93,25 +95,34 @@ export function OverviewTab({
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
+  const hasDataRef = useRef(false);
 
   const usersParam = buildUsersParam(selectedUsers);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    if (!hasDataRef.current) {
+      setLoading(true);
+    }
 
     const params = new URLSearchParams();
     if (usersParam) params.set('users', usersParam);
     if (days != null) params.set('days', String(days));
 
     fetch(`/api/overview?${params.toString()}`)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((json: OverviewResponse) => {
         if (!active) return;
+        hasDataRef.current = true;
         setData(json);
       })
       .catch(() => {
-        if (active) setData(null);
+        if (active && !hasDataRef.current) {
+          setData(null);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -141,17 +152,6 @@ export function OverviewTab({
     }));
   }, [stats]);
 
-  const heatmapMax = useMemo(() => {
-    if (!stats) return 0;
-    let max = 0;
-    for (const row of stats.heatmap_grid) {
-      for (const val of row) {
-        if (val > max) max = val;
-      }
-    }
-    return max;
-  }, [stats]);
-
   const trackCoverLookup = useMemo(() => {
     const map = new Map<
       string,
@@ -169,6 +169,24 @@ export function OverviewTab({
     }
     return map;
   }, [data?.recent_listens]);
+
+  const topTracks = useMemo<TopTrackStat[]>(() => {
+    if (!stats) return [];
+    if (stats.top_tracks_detailed && stats.top_tracks_detailed.length > 0) {
+      return stats.top_tracks_detailed;
+    }
+    return stats.top_tracks.map(([artist, track, plays]) => {
+      const match = trackCoverLookup.get(`${artist.toLowerCase()}||${track.toLowerCase()}`);
+      return {
+        track_uri: '',
+        track_name: track,
+        artist_name: artist,
+        cover_url: match?.coverUrl ?? null,
+        spotify_url: match?.spotifyUrl ?? '',
+        play_count: plays,
+      };
+    });
+  }, [stats, trackCoverLookup]);
 
   const selectedSet = useMemo(
     () => new Set(selectedUsers.map((u) => u.toLowerCase())),
@@ -232,7 +250,7 @@ export function OverviewTab({
 
   const judgedPlays = stats.skipped_plays + stats.completed_plays;
   const completionRate = judgedPlays > 0 ? (stats.completed_plays / judgedPlays) * 100 : null;
-  const maxTopTrack = stats.top_tracks[0]?.[2] ?? 1;
+  const maxTopTrack = topTracks[0]?.play_count ?? 1;
   const maxTopArtist = stats.top_artists[0]?.[1] ?? 1;
   const maxContext = stats.context_breakdown[0]?.[1] ?? 1;
   const maxDecade = stats.release_decades[0]?.[1] ?? 1;
@@ -245,27 +263,46 @@ export function OverviewTab({
   const friendsSummary = data?.friends_summary ?? [];
   const recentListens = data?.recent_listens ?? [];
 
-  const kpiItems = [
+  const heatmapSubtitle =
+    days === 7
+      ? 'Hourly listening density across the last 7 days'
+      : days === 30
+        ? 'Daily listening calendar across the last 30 days'
+        : days === 90
+          ? 'Contribution activity across the last 90 days'
+          : 'All-time daily listening activity';
+
+  const kpiItems: {
+    id: string;
+    label: string;
+    value: string | number;
+    subtext: string;
+    tooltip: string;
+    icon: typeof Activity;
+  }[] = [
     {
+      id: 'plays',
       label: 'Total plays',
-      value: stats.total_plays.toLocaleString(),
+      value: stats.total_plays,
       subtext: `${stats.active_days} active ${stats.active_days === 1 ? 'day' : 'days'} · ${stats.session_count.toLocaleString()} sessions`,
       tooltip:
         'Total deduplicated track listens recorded in the selected time window and listener filter.',
       icon: Activity,
     },
     {
+      id: 'time',
       label: 'Listening time',
       value: formatTotalTime(stats.total_listened_ms),
       subtext: stats.avg_session_ms
-        ? `Avg session ${formatTotalTime(stats.avg_session_ms)}`
-        : 'Average session unavailable',
+        ? `Avg session ${formatTotalTime(stats.avg_session_ms)} · ${formatMinutesTotal(stats.total_listened_ms)}`
+        : `${formatMinutesTotal(stats.total_listened_ms)} total`,
       tooltip: 'Estimated total playback time based on actual listened duration per play.',
       icon: Clock,
     },
     {
+      id: 'tracks',
       label: 'Unique tracks',
-      value: stats.unique_tracks.toLocaleString(),
+      value: stats.unique_tracks,
       subtext:
         stats.avg_popularity != null
           ? `${stats.unique_artists.toLocaleString()} artists · Avg pop ${Math.round(stats.avg_popularity)}/100`
@@ -275,6 +312,7 @@ export function OverviewTab({
       icon: Disc3,
     },
     {
+      id: 'completion',
       label: completionRate != null ? 'Completion & streak' : 'Listening streak',
       value:
         completionRate != null
@@ -317,7 +355,7 @@ export function OverviewTab({
             const Icon = item.icon;
             return (
               <StaggerItem
-                key={item.label}
+                key={item.id}
                 index={index}
                 className={cn(
                   'flex flex-col justify-between py-6',
@@ -336,7 +374,7 @@ export function OverviewTab({
                 </div>
 
                 <div className="mt-3.5 text-[32px] font-semibold leading-none tracking-[-0.03em] text-white tabular-nums">
-                  {item.value}
+                  <RollingNumber value={item.value} />
                 </div>
 
                 <p className="mt-2.5 truncate text-xs text-[var(--ink-muted)] tabular-nums">
@@ -358,7 +396,7 @@ export function OverviewTab({
             <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
               {rhythmMode === 'charts'
                 ? 'Hourly cadence and weekday volume in local time'
-                : '7×24 listening density across weekdays and hours'}
+                : heatmapSubtitle}
             </p>
           </div>
 
@@ -370,7 +408,7 @@ export function OverviewTab({
             {(
               [
                 { id: 'charts', label: 'Activity' },
-                { id: 'heatmap', label: '7×24 Heatmap' },
+                { id: 'heatmap', label: 'Heatmap' },
               ] as const
             ).map((tab) => {
               const active = rhythmMode === tab.id;
@@ -410,10 +448,10 @@ export function OverviewTab({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-              className="grid grid-cols-1 gap-8 lg:grid-cols-2"
+              className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-0"
             >
               {/* Hourly Area Chart */}
-              <div>
+              <div className="lg:pr-8">
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-[13px] font-medium text-white">
                     Plays by hour
@@ -527,82 +565,13 @@ export function OverviewTab({
             </motion.div>
           ) : (
             <motion.div
-              key="heatmap"
+              key={`heatmap-${days ?? 'all'}`}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
             >
-              <div className="mb-3 flex items-center justify-end gap-1.5 text-[11px] text-[var(--ink-muted)]">
-                <span>Less</span>
-                {[
-                  'var(--heat-0)',
-                  'var(--heat-1)',
-                  'var(--heat-2)',
-                  'var(--heat-3)',
-                  'var(--heat-4)',
-                ].map((color, idx) => (
-                  <span
-                    key={idx}
-                    className="h-3 w-3 rounded-[3px] ring-1 ring-inset ring-white/[0.06]"
-                    style={{ backgroundColor: color }}
-                  />
-                ))}
-                <span>More</span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <div className="min-w-[620px]">
-                  <div className="mb-2 grid grid-cols-[44px_repeat(24,minmax(0,1fr))] gap-1.5 font-mono text-[10px] text-[var(--ink-muted)]">
-                    <div />
-                    {HOURS.map((h) => (
-                      <div key={h} className="text-center">
-                        {h % 3 === 0 ? String(h).padStart(2, '0') : ''}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {WEEKDAYS.map((day, dIdx) => (
-                      <div
-                        key={day}
-                        className="grid grid-cols-[44px_repeat(24,minmax(0,1fr))] items-center gap-1.5"
-                      >
-                        <span className="text-[11px] font-medium text-[var(--ink-secondary)]">
-                          {day}
-                        </span>
-                        {HOURS.map((h) => {
-                          const count = stats.heatmap_grid[dIdx]?.[h] ?? 0;
-                          return (
-                            <Tooltip key={h}>
-                              <TooltipTrigger asChild>
-                                <div
-                                  className="h-6 rounded-[4px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.14] hover:ring-white/30"
-                                  style={{
-                                    backgroundColor: heatCellColor(count, heatmapMax),
-                                  }}
-                                />
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                <div className="text-xs font-medium text-white">
-                                  {day} ·{' '}
-                                  <span className="font-mono">
-                                    {String(h).padStart(2, '0')}:00–
-                                    {String((h + 1) % 24).padStart(2, '0')}:00
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
-                                  {count} {count === 1 ? 'play' : 'plays'}
-                                </div>
-                              </TooltipContent>
-                            </Tooltip>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <ActivityHeatmap stats={stats} days={days} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -622,17 +591,16 @@ export function OverviewTab({
           </div>
 
           <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-            {stats.top_tracks.length === 0 ? (
+            {topTracks.length === 0 ? (
               <p className="py-8 text-xs text-[var(--ink-muted)]">No tracks yet.</p>
             ) : (
-              stats.top_tracks.map(([artist, track, plays], idx) => {
-                const match = trackCoverLookup.get(
-                  `${artist.toLowerCase()}||${track.toLowerCase()}`,
-                );
-                const pct = Math.max(4, (plays / maxTopTrack) * 100);
+              topTracks.map((track, idx) => {
+                const pct = Math.max(4, (track.play_count / maxTopTrack) * 100);
+                const rowKey =
+                  track.track_uri || `${track.artist_name}-${track.track_name}-${idx}`;
 
                 return (
-                  <StaggerItem key={`${artist}-${track}-${idx}`} index={idx}>
+                  <StaggerItem key={rowKey} index={idx}>
                     <div className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
@@ -640,35 +608,35 @@ export function OverviewTab({
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <PlayableCover
-                            src={match?.coverUrl}
-                            trackUri={match?.trackUri}
-                            trackName={track}
+                            src={track.cover_url}
+                            trackUri={track.track_uri || undefined}
+                            trackName={track.track_name}
                             size="sm"
                             hoverZoom
                           />
                           <div className="min-w-0">
-                            {match?.spotifyUrl ? (
+                            {track.spotify_url ? (
                               <a
-                                href={match.spotifyUrl}
+                                href={track.spotify_url}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="block truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
                               >
-                                {track}
+                                {track.track_name}
                               </a>
                             ) : (
                               <div className="truncate text-[13px] font-medium text-white">
-                                {track}
+                                {track.track_name}
                               </div>
                             )}
                             <div className="truncate text-xs text-[var(--ink-secondary)]">
-                              {artist}
+                              {track.artist_name}
                             </div>
                           </div>
                         </div>
 
                         <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                          {plays.toLocaleString()}
+                          <RollingNumber value={track.play_count} />
                         </span>
                       </div>
 
@@ -710,7 +678,7 @@ export function OverviewTab({
               stats.top_artists.map(([artist, plays], idx) => {
                 const pct = Math.max(4, (plays / maxTopArtist) * 100);
                 return (
-                  <StaggerItem key={`${artist}-${idx}`} index={idx}>
+                  <StaggerItem key={artist} index={idx}>
                     <div className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
@@ -722,7 +690,7 @@ export function OverviewTab({
                           </span>
                         </div>
                         <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                          {plays.toLocaleString()}
+                          <RollingNumber value={plays} />
                         </span>
                       </div>
 

@@ -419,6 +419,8 @@ export function PlaylistsTab({
   const [copiedUri, setCopiedUri] = useState(false);
 
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const lastContextFilterKeyRef = useRef<string | null>(null);
+  const lastTrackFilterKeyRef = useRef<string | null>(null);
 
   const privateOnly = typeFilter === 'private';
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
@@ -444,7 +446,13 @@ export function PlaylistsTab({
   // Fetch discovered contexts
   useEffect(() => {
     let active = true;
-    setLoadingContexts(true);
+    const filterKey = `${usersParam ?? ''}|${days ?? 'all'}|${privateOnly ? '1' : '0'}`;
+    const isFilterChange = lastContextFilterKeyRef.current !== filterKey;
+    lastContextFilterKeyRef.current = filterKey;
+
+    if (isFilterChange) {
+      setLoadingContexts(true);
+    }
     const params = new URLSearchParams();
     if (usersParam) params.set('users', usersParam);
     if (days != null) params.set('days', String(days));
@@ -468,7 +476,7 @@ export function PlaylistsTab({
         }
       })
       .catch(() => {
-        if (active) setContexts([]);
+        if (active && isFilterChange) setContexts([]);
       })
       .finally(() => {
         if (active) setLoadingContexts(false);
@@ -600,7 +608,13 @@ export function PlaylistsTab({
     }
 
     let active = true;
-    setLoadingTracks(true);
+    const trackKey = `${targetContext}|${selectedContext?.user_uri ?? ''}|${usersParam ?? ''}|${days ?? 'all'}`;
+    const isSelectionChange = lastTrackFilterKeyRef.current !== trackKey;
+    lastTrackFilterKeyRef.current = trackKey;
+
+    if (isSelectionChange) {
+      setLoadingTracks(true);
+    }
     const params = new URLSearchParams();
     if (
       selectedContext &&
@@ -626,7 +640,7 @@ export function PlaylistsTab({
         if (active) setTracks(Array.isArray(data) ? data : []);
       })
       .catch(() => {
-        if (active) setTracks([]);
+        if (active && isSelectionChange) setTracks([]);
       })
       .finally(() => {
         if (active) setLoadingTracks(false);

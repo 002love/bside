@@ -11,8 +11,8 @@ use crate::db::{Database, ProfileDiff, format_timestamp_local};
 use crate::format::format_duration_ms;
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, StreamConfig,
-    TransportPreference, connect_cached, enrich_activity, fetch_user_profile,
-    spawn_activity_stream,
+    TransportPreference, connect_cached, enrich_activity, fetch_user_followers,
+    fetch_user_following, fetch_user_profile, spawn_activity_stream,
 };
 use crate::tracker::{ActivityOutcome, OfflineNotice, PlayTracker, RepeatNotice};
 
@@ -187,6 +187,26 @@ async fn sync_profiles_once(
                     Ok(diff) => print_profile_diff(&snap.user_name, &diff),
                     Err(e) => {
                         eprintln!("[error] upsert_profile failed: {e}");
+                    }
+                }
+                match fetch_user_followers(session, uri).await {
+                    Ok(social_snap) => {
+                        if let Err(e) = db.upsert_social_relations(&snap.user_name, &social_snap) {
+                            eprintln!("[warn] upsert_social_relations (followers) failed for {uri}: {e}");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[warn] Followers sync failed for {uri}: {e}");
+                    }
+                }
+                match fetch_user_following(session, uri).await {
+                    Ok(social_snap) => {
+                        if let Err(e) = db.upsert_social_relations(&snap.user_name, &social_snap) {
+                            eprintln!("[warn] upsert_social_relations (following) failed for {uri}: {e}");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[warn] Following sync failed for {uri}: {e}");
                     }
                 }
             }

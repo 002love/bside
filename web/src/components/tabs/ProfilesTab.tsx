@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ExternalLink, Filter, History, ListMusic, Sparkles } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  ExternalLink,
+  Filter,
+  History,
+  ListMusic,
+  Network,
+  Sparkles,
+} from 'lucide-react';
 import {
   AmbientArtGlow,
   EASE_OUT_EXPO,
@@ -9,13 +18,20 @@ import {
 } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
 import { PlaylistCover } from '@/components/PlaylistCover';
+import { RollingNumber } from '@/components/RollingNumber';
+import {
+  SocialConnectionsSection,
+  type SocialSubTab,
+} from '@/components/SocialConnectionsSection';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
 import {
   buildUsersParam,
   type AvatarMap,
+  type CircleConnection,
   type ProfileEvent,
+  type SocialNetworkSummary,
   type StoredProfile,
 } from '@/types/api';
 
@@ -38,15 +54,35 @@ function eventNodeColor(eventType: string): string {
       return 'bg-[var(--warning)]';
     case 'followers':
       return 'bg-[var(--accent-blue)]';
+    case 'follower_added':
+      return 'bg-[var(--accent-sage)]';
+    case 'follower_removed':
+      return 'bg-[var(--danger)]';
+    case 'following_added':
+      return 'bg-[var(--accent-blue)]';
+    case 'following_removed':
+      return 'bg-[var(--warning)]';
     default:
       return 'bg-[var(--ink-muted)]';
   }
 }
 
 function formatEventLabel(eventType: string): string {
-  const cleaned = eventType.replace(/_/g, ' ').trim();
-  if (!cleaned) return 'Update';
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  switch (eventType) {
+    case 'follower_added':
+      return 'New follower';
+    case 'follower_removed':
+      return 'Lost follower';
+    case 'following_added':
+      return 'Started following';
+    case 'following_removed':
+      return 'Unfollowed';
+    default: {
+      const cleaned = eventType.replace(/_/g, ' ').trim();
+      if (!cleaned) return 'Update';
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    }
+  }
 }
 
 interface FriendPortraitButtonProps {
@@ -195,31 +231,40 @@ interface FriendSpotlightStageProps {
   profile: StoredProfile;
   avatarMap: AvatarMap;
   events: ProfileEvent[];
+  days: number | null;
+  refreshTick: number;
   onSelectPlaylist?: (contextUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
+  onSelectFriend?: (userUri: string) => void;
 }
 
 function FriendSpotlightStage({
   profile,
   avatarMap,
   events,
+  days,
+  refreshTick,
   onSelectPlaylist,
   onFilterByUser,
+  onSelectFriend,
 }: FriendSpotlightStageProps) {
   const avatarUrl =
     profile.image_url ?? lookupAvatar(avatarMap, profile.user_uri, profile.user_name);
   const palette = useCoverAccent(avatarUrl, profile.user_uri, profile.color);
   const profileUrl = spotifyUriToUrl(profile.user_uri);
 
-  const statParts = [
-    profile.followers_count != null
-      ? `${profile.followers_count.toLocaleString()} ${profile.followers_count === 1 ? 'follower' : 'followers'}`
-      : 'Followers hidden',
-    profile.following_count != null
-      ? `${profile.following_count.toLocaleString()} following`
-      : null,
-    `Synced ${formatRelativeTime(profile.updated_at_ms)}`,
-  ].filter(Boolean);
+  const socialSectionRef = useRef<HTMLDivElement | null>(null);
+  const [requestedSubTab, setRequestedSubTab] = useState<{
+    tab: SocialSubTab;
+    seq: number;
+  } | null>(null);
+
+  const handleJumpToSocial = useCallback((tab: SocialSubTab) => {
+    setRequestedSubTab((prev) => ({ tab, seq: (prev?.seq ?? 0) + 1 }));
+    window.requestAnimationFrame(() => {
+      socialSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, []);
 
   const artistPillVars = {
     '--friend-soft': palette.soft,
@@ -275,9 +320,43 @@ function FriendSpotlightStage({
                 {profile.user_name}
               </h1>
 
-              <p className="mt-2 text-[13px] text-white/75 tabular-nums">
-                {statParts.join(' · ')}
-              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-white/75 tabular-nums">
+                {profile.followers_count != null ? (
+                  <button
+                    type="button"
+                    onClick={() => handleJumpToSocial('followers')}
+                    className="inline-flex items-center gap-1 transition-colors hover:text-white hover:underline cursor-pointer"
+                  >
+                    <RollingNumber value={profile.followers_count} />
+                    <span>{profile.followers_count === 1 ? 'follower' : 'followers'}</span>
+                  </button>
+                ) : (
+                  <span>Followers hidden</span>
+                )}
+
+                {profile.following_count != null && (
+                  <>
+                    <span className="text-white/35" aria-hidden="true">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToSocial('following')}
+                      className="inline-flex items-center gap-1 transition-colors hover:text-white hover:underline cursor-pointer"
+                    >
+                      <RollingNumber value={profile.following_count} />
+                      <span>following</span>
+                    </button>
+                  </>
+                )}
+
+                <span className="text-white/35" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-white/65">
+                  Synced {formatRelativeTime(profile.updated_at_ms)}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -435,6 +514,19 @@ function FriendSpotlightStage({
           </section>
         )}
 
+        {/* Followers & Following Explorer */}
+        <div ref={socialSectionRef} className="scroll-mt-6">
+          <SocialConnectionsSection
+            userUri={profile.user_uri}
+            userName={profile.user_name}
+            days={days}
+            refreshTick={refreshTick}
+            avatarMap={avatarMap}
+            requestedSubTab={requestedSubTab}
+            onSelectFriend={onSelectFriend}
+          />
+        </div>
+
         {/* Profile Changes Timeline */}
         <section className="space-y-4 border-t border-white/[0.07] pt-8">
           <div className="flex items-baseline justify-between gap-3">
@@ -463,6 +555,118 @@ function FriendSpotlightStage({
   );
 }
 
+interface CircleConnectionsSectionProps {
+  network: SocialNetworkSummary | null;
+  avatarMap: AvatarMap;
+  onSelectFriend: (userUri: string) => void;
+}
+
+function CircleConnectionsSection({
+  network,
+  avatarMap,
+  onSelectFriend,
+}: CircleConnectionsSectionProps) {
+  const dedupedConnections = useMemo<CircleConnection[]>(() => {
+    const raw = network?.connections ?? [];
+    const seenMutualPairs = new Set<string>();
+    const out: CircleConnection[] = [];
+
+    for (const conn of raw) {
+      if (conn.is_mutual) {
+        const pairKey = [conn.from_uri, conn.to_uri].sort().join('::');
+        if (seenMutualPairs.has(pairKey)) continue;
+        seenMutualPairs.add(pairKey);
+      }
+      out.push(conn);
+    }
+
+    // Mutuals first, then alphabetical
+    return out.sort((a, b) => {
+      if (a.is_mutual !== b.is_mutual) return a.is_mutual ? -1 : 1;
+      return a.from_name.localeCompare(b.from_name);
+    });
+  }, [network]);
+
+  if (!network || dedupedConnections.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="space-y-4 border-b border-white/[0.07] pb-8">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Network className="h-4 w-4 text-[var(--ink-muted)]" />
+          <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+            Circle connections
+          </h2>
+        </div>
+        <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+          {dedupedConnections.length}{' '}
+          {dedupedConnections.length === 1 ? 'connection' : 'connections'}
+        </span>
+      </div>
+
+      <div className="divide-y divide-white/[0.055]">
+        {dedupedConnections.map((conn, idx) => {
+          const fromAvatar =
+            conn.from_image_url ?? lookupAvatar(avatarMap, conn.from_uri, conn.from_name);
+          const toAvatar =
+            conn.to_image_url ?? lookupAvatar(avatarMap, conn.to_uri, conn.to_name);
+
+          return (
+            <StaggerItem key={`${conn.from_uri}-${conn.to_uri}`} index={idx}>
+              <div className="-mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onSelectFriend(conn.from_uri)}
+                    className="tactile-press inline-flex items-center gap-2 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
+                  >
+                    <UserAvatar name={conn.from_name} imageUrl={fromAvatar} size="xs" />
+                    <span className="truncate max-w-[160px]">{conn.from_name}</span>
+                  </button>
+
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 text-xs',
+                      conn.is_mutual ? 'text-[var(--accent-blue)]' : 'text-[var(--ink-muted)]',
+                    )}
+                    title={conn.is_mutual ? 'Mutual follow' : 'Follows'}
+                  >
+                    {conn.is_mutual ? (
+                      <ArrowLeftRight className="h-3.5 w-3.5" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectFriend(conn.to_uri)}
+                    className="tactile-press inline-flex items-center gap-2 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
+                  >
+                    <UserAvatar name={conn.to_name} imageUrl={toAvatar} size="xs" />
+                    <span className="truncate max-w-[160px]">{conn.to_name}</span>
+                  </button>
+                </div>
+
+                <span
+                  className={cn(
+                    'shrink-0 text-[11.5px] font-medium',
+                    conn.is_mutual ? 'text-[var(--accent-blue)]' : 'text-[var(--ink-muted)]',
+                  )}
+                >
+                  {conn.is_mutual ? 'Mutual' : 'Follows'}
+                </span>
+              </div>
+            </StaggerItem>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function ProfilesTab({
   selectedUsers,
   days,
@@ -473,15 +677,20 @@ export function ProfilesTab({
 }: ProfilesTabProps) {
   const [profiles, setProfiles] = useState<StoredProfile[]>([]);
   const [events, setEvents] = useState<ProfileEvent[]>([]);
+  const [network, setNetwork] = useState<SocialNetworkSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeUri, setActiveUri] = useState<string | null>(null);
   const [showAllActivity, setShowAllActivity] = useState(false);
 
+  const hasLoadedRef = useRef(false);
   const usersParam = buildUsersParam(selectedUsers);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const isInitial = !hasLoadedRef.current;
+    if (isInitial) {
+      setLoading(true);
+    }
 
     const profileParams = new URLSearchParams();
     if (usersParam) profileParams.set('users', usersParam);
@@ -497,13 +706,16 @@ export function ProfilesTab({
     ])
       .then(([pData, cData]) => {
         if (!active) return;
+        hasLoadedRef.current = true;
         setProfiles(Array.isArray(pData) ? pData : []);
         setEvents(Array.isArray(cData) ? cData : []);
       })
       .catch(() => {
         if (!active) return;
-        setProfiles([]);
-        setEvents([]);
+        if (isInitial) {
+          setProfiles([]);
+          setEvents([]);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -513,6 +725,36 @@ export function ProfilesTab({
       active = false;
     };
   }, [usersParam, days, refreshTick]);
+
+  // Silently fetch circle-wide social network when viewing All activity (or on refreshTick)
+  useEffect(() => {
+    if (!showAllActivity && profiles.length > 0) return;
+    let active = true;
+
+    const params = new URLSearchParams();
+    if (days != null) params.set('days', String(days));
+
+    fetch(`/api/social/network${params.toString() ? `?${params.toString()}` : ''}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: SocialNetworkSummary | null) => {
+        if (!active) return;
+        if (data && typeof data === 'object') {
+          setNetwork(data);
+        }
+      })
+      .catch(() => {
+        // Keep previous network snapshot on failure
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [showAllActivity, profiles.length, days, refreshTick]);
+
+  const handleSelectFriend = useCallback((uri: string) => {
+    setActiveUri(uri);
+    setShowAllActivity(false);
+  }, []);
 
   // Keep active friend synchronized with loaded profiles and single-user filter
   useEffect(() => {
@@ -680,7 +922,13 @@ export function ProfilesTab({
               </span>
             </div>
 
-            <div className="px-6 py-7 lg:px-9">
+            <div className="space-y-8 px-6 py-7 lg:px-9">
+              <CircleConnectionsSection
+                network={network}
+                avatarMap={avatarMap}
+                onSelectFriend={handleSelectFriend}
+              />
+
               <EventsTimelineList
                 events={events}
                 avatarMap={avatarMap}
@@ -695,8 +943,11 @@ export function ProfilesTab({
             profile={activeProfile}
             avatarMap={avatarMap}
             events={activeProfileEvents}
+            days={days}
+            refreshTick={refreshTick}
             onSelectPlaylist={onSelectPlaylist}
             onFilterByUser={onFilterByUser}
+            onSelectFriend={handleSelectFriend}
           />
         )}
       </AnimatePresence>
