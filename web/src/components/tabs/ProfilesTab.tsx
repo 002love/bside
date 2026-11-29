@@ -43,6 +43,8 @@ export interface ProfilesTabProps {
   days: number | null;
   refreshTick: number;
   avatarMap: AvatarMap;
+  focusedFriendUri?: string | null;
+  onSelectFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
 }
@@ -698,6 +700,8 @@ export function ProfilesTab({
   days,
   refreshTick,
   avatarMap,
+  focusedFriendUri,
+  onSelectFriend,
   onSelectPlaylist,
   onFilterByUser,
 }: ProfilesTabProps) {
@@ -777,16 +781,39 @@ export function ProfilesTab({
     };
   }, [showAllActivity, profiles.length, days, refreshTick]);
 
-  const handleSelectFriend = useCallback((uri: string) => {
-    setActiveUri(uri);
-    setShowAllActivity(false);
-  }, []);
+  const handleSelectFriend = useCallback(
+    (uri: string) => {
+      setActiveUri(uri);
+      setShowAllActivity(false);
+      onSelectFriend?.(uri);
+    },
+    [onSelectFriend],
+  );
 
-  // Keep active friend synchronized with loaded profiles and single-user filter
+  const prevFocusedFriendRef = useRef<string | null | undefined>(focusedFriendUri);
+
+  // Keep active friend synchronized with route param, loaded profiles, and single-user filter
   useEffect(() => {
+    const prevFocused = prevFocusedFriendRef.current;
+    prevFocusedFriendRef.current = focusedFriendUri;
+
     if (profiles.length === 0) {
       setActiveUri(null);
       return;
+    }
+
+    if (focusedFriendUri) {
+      const target = focusedFriendUri.toLowerCase();
+      const matched = profiles.find(
+        (p) =>
+          p.user_uri.toLowerCase() === target ||
+          p.user_name.toLowerCase() === target,
+      );
+      if (matched) {
+        setActiveUri(matched.user_uri);
+        setShowAllActivity(false);
+        return;
+      }
     }
 
     if (selectedUsers.length === 1) {
@@ -803,13 +830,19 @@ export function ProfilesTab({
       }
     }
 
+    if (prevFocused && !focusedFriendUri) {
+      setActiveUri(profiles[0].user_uri);
+      setShowAllActivity(false);
+      return;
+    }
+
     setActiveUri((prev) => {
       if (prev && profiles.some((p) => p.user_uri === prev)) {
         return prev;
       }
       return profiles[0].user_uri;
     });
-  }, [profiles, selectedUsers]);
+  }, [profiles, selectedUsers, focusedFriendUri]);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.user_uri === activeUri) ?? profiles[0] ?? null,
@@ -886,10 +919,7 @@ export function ProfilesTab({
                     profile={profile}
                     avatarUrl={avatarUrl}
                     active={isSelected}
-                    onSelect={() => {
-                      setActiveUri(profile.user_uri);
-                      setShowAllActivity(false);
-                    }}
+                    onSelect={() => handleSelectFriend(profile.user_uri)}
                   />
                 );
               })}
