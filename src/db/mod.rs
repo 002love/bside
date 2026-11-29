@@ -3,6 +3,7 @@ mod listens;
 mod overlap;
 mod profiles;
 mod schema;
+mod social;
 mod stats;
 
 #[cfg(test)]
@@ -23,7 +24,12 @@ pub use overlap::{FriendPairOverlap, OverlapReport, SharedItem, TrendsetterTrack
 #[allow(unused_imports)]
 pub use profiles::{ProfileDiff, ProfileEvent, StoredProfile};
 #[allow(unused_imports)]
-pub use stats::StatsSummary;
+pub use social::{
+    SocialCounts, SocialDiff, SocialEdgeItem, SocialNetworkEdge, SocialNetworkSummary,
+    UserSocialReport,
+};
+#[allow(unused_imports)]
+pub use stats::{DailyHourlyRow, DailyPlayCount, StatsSummary, TopTrackStat};
 
 pub struct Database {
     pub(super) conn: Connection,

@@ -17,6 +17,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
+import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import {
   cn,
@@ -107,6 +108,7 @@ export function HistoryTab({
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef<number>(0);
+  const lastFilterKeyRef = useRef<string | null>(null);
 
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
 
@@ -116,12 +118,14 @@ export function HistoryTab({
   }, [query]);
 
   const fetchPage = useCallback(
-    async (nextOffset: number, replace: boolean) => {
+    async (nextOffset: number, replace: boolean, silent = false) => {
       const reqId = ++requestIdRef.current;
-      if (replace) {
-        setLoading(true);
-      } else {
-        setLoadingMore(true);
+      if (!silent) {
+        if (replace) {
+          setLoading(true);
+        } else {
+          setLoadingMore(true);
+        }
       }
 
       const params = new URLSearchParams();
@@ -138,33 +142,50 @@ export function HistoryTab({
 
         if (Array.isArray(data)) {
           setItems((prev) => {
-            if (replace) return data;
+            if (replace && !silent) return data;
+            if (replace && silent) {
+              if (prev.length <= PAGE_SIZE) return data;
+              const freshIds = new Set(data.map((r) => r.id));
+              return [...data, ...prev.filter((r) => !freshIds.has(r.id))];
+            }
             const seen = new Set(prev.map((r) => r.id));
             return [...prev, ...data.filter((r) => !seen.has(r.id))];
           });
           setTotal((prev) => (replace ? data.length : prev + data.length));
-          setOffset(nextOffset);
-          setHasMore(false);
+          if (!silent) {
+            setOffset(nextOffset);
+            setHasMore(false);
+          }
         } else {
           const pageItems = Array.isArray(data.items) ? data.items : [];
+          const nextTotal = typeof data.total === 'number' ? data.total : pageItems.length;
           setItems((prev) => {
-            if (replace) return pageItems;
+            if (replace && !silent) return pageItems;
+            if (replace && silent) {
+              if (prev.length <= PAGE_SIZE) return pageItems;
+              const freshIds = new Set(pageItems.map((r) => r.id));
+              return [...pageItems, ...prev.filter((r) => !freshIds.has(r.id))];
+            }
             const seen = new Set(prev.map((r) => r.id));
             return [...prev, ...pageItems.filter((r) => !seen.has(r.id))];
           });
-          setTotal(typeof data.total === 'number' ? data.total : pageItems.length);
-          setOffset(typeof data.offset === 'number' ? data.offset : nextOffset);
-          setHasMore(Boolean(data.has_more));
+          setTotal(nextTotal);
+          if (!silent) {
+            setOffset(typeof data.offset === 'number' ? data.offset : nextOffset);
+            setHasMore(Boolean(data.has_more));
+          } else {
+            setHasMore((prevHasMore) => prevHasMore || Boolean(data.has_more));
+          }
         }
       } catch {
         if (reqId !== requestIdRef.current) return;
-        if (replace) {
+        if (replace && !silent) {
           setItems([]);
           setTotal(0);
           setHasMore(false);
         }
       } finally {
-        if (reqId === requestIdRef.current) {
+        if (reqId === requestIdRef.current && !silent) {
           setLoading(false);
           setLoadingMore(false);
         }
@@ -173,13 +194,21 @@ export function HistoryTab({
     [usersParam, days, debouncedQuery],
   );
 
-  // Reset and load first page whenever filters/search/refresh change
+  // Full reset only when filters/search actually change; silent merge on background refreshTick
   useEffect(() => {
-    setItems([]);
-    setOffset(0);
-    setHasMore(false);
-    void fetchPage(0, true);
-  }, [fetchPage, refreshTick]);
+    const filterKey = `${usersParam ?? ''}|${days ?? 'all'}|${debouncedQuery}`;
+    const filtersChanged = lastFilterKeyRef.current !== filterKey;
+    lastFilterKeyRef.current = filterKey;
+
+    if (filtersChanged) {
+      setItems([]);
+      setOffset(0);
+      setHasMore(false);
+      void fetchPage(0, true, false);
+    } else {
+      void fetchPage(0, true, true);
+    }
+  }, [fetchPage, usersParam, days, debouncedQuery, refreshTick]);
 
   const handleLoadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
@@ -293,7 +322,7 @@ export function HistoryTab({
             History
           </h1>
           <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            {countLabel}
+            <RollingNumber value={countLabel} />
           </span>
         </div>
 
