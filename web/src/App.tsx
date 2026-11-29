@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Clock,
@@ -7,13 +7,10 @@ import {
   ListMusic,
   Menu,
   Radio,
-  RefreshCw,
-  Timer,
   Users,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { EASE_OUT_EXPO, PageTransition, SPRING_SNAPPY } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
@@ -22,6 +19,7 @@ import { FriendMultiSelect, type FriendOption } from '@/components/FriendMultiSe
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
 import { PixelEq } from '@/components/PixelEq';
+import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
@@ -107,21 +105,15 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavKey>('live');
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30');
-  const [autoRefresh, setAutoRefresh] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [focusedContextUri, setFocusedContextUri] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
-  const [loadingFriends, setLoadingFriends] = useState(false);
 
   const live = useLiveFeed();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
-
-  const triggerRefresh = useCallback(() => {
-    setRefreshTick((t) => t + 1);
-    void live.pollNow();
-  }, [live.pollNow]);
 
   const handleSelectPlaylist = useCallback((contextUri: string) => {
     setFocusedContextUri(contextUri);
@@ -138,17 +130,92 @@ export function App() {
     });
   }, []);
 
+  // Keyboard shortcut: press "f" (when not typing in a field) to open/toggle listener filter
   useEffect(() => {
-    if (!autoRefresh) return;
-    const id = window.setInterval(() => {
-      setRefreshTick((t) => t + 1);
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [autoRefresh]);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 'f') return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      event.preventDefault();
+      setFilterPopoverOpen((prev) => !prev);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
+  const liveFingerprint = useMemo(() => {
+    const list = live.snapshot?.friends;
+    if (!list) return null;
+    return list
+      .map((f) => `${f.user_uri}:${f.track_uri}:${f.timestamp_ms}:${f.playing ? 1 : 0}`)
+      .sort()
+      .join('|');
+  }, [live.snapshot]);
+
+  const lastFingerprintRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (liveFingerprint === null) return;
+    if (lastFingerprintRef.current === null) {
+      // Initial hydration — record baseline without triggering an extra refetch
+      lastFingerprintRef.current = liveFingerprint;
+      return;
+    }
+    if (liveFingerprint === lastFingerprintRef.current) return;
+
+    lastFingerprintRef.current = liveFingerprint;
+    const timerId = window.setTimeout(() => {
+      setRefreshTick((t) => t + 1);
+    }, 1500);
+
+    return () => window.clearTimeout(timerId);
+  }, [liveFingerprint]);
+
+  // Silent 30s background sync while tab is visible + refresh on return after >20s away
+  const hiddenAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setRefreshTick((t) => t + 1);
+      }
+    }, 30_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        const hiddenAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        if (hiddenAt !== null && Date.now() - hiddenAt > 20_000) {
+          setRefreshTick((t) => t + 1);
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  // Silently fetch /api/friends on refreshTick without disruptive loading flashes
+  useEffect(() => {
     let active = true;
-    setLoadingFriends(true);
 
     fetch('/api/friends')
       .then((res) => res.json())
@@ -160,9 +227,6 @@ export function App() {
       })
       .catch(() => {
         // Keep previous friend list if request fails
-      })
-      .finally(() => {
-        if (active) setLoadingFriends(false);
       });
 
     return () => {
@@ -335,18 +399,39 @@ export function App() {
     });
   }, [selectedUsers, friendOptions, avatarMap]);
 
-  const liveFriends = useMemo(
+  const allLiveFriends = useMemo(
     () => (live.snapshot?.friends ?? []).filter((f) => f.playing),
     [live.snapshot],
   );
 
-  const liveSpinningCount = live.snapshot
-    ? liveFriends.length
-    : friends.filter((f) => f.is_live).length;
+  const visibleLiveFriends = useMemo(() => {
+    if (selectedUsers.length === 0) return allLiveFriends;
+    const selectedLower = new Set(selectedUsers.map((u) => u.trim().toLowerCase()));
+    return allLiveFriends.filter(
+      (f) =>
+        selectedLower.has(f.user_uri.toLowerCase()) ||
+        selectedLower.has(f.user_name.toLowerCase()),
+    );
+  }, [allLiveFriends, selectedUsers]);
+
+  const liveSpinningCount = useMemo(() => {
+    if (live.snapshot) return visibleLiveFriends.length;
+    const fallbackLive = friends.filter((f) => f.is_live);
+    if (selectedUsers.length === 0) return fallbackLive.length;
+    const selectedLower = new Set(selectedUsers.map((u) => u.trim().toLowerCase()));
+    return fallbackLive.filter(
+      (f) =>
+        selectedLower.has(f.user_uri.toLowerCase()) ||
+        selectedLower.has(f.user_name.toLowerCase()),
+    ).length;
+  }, [live.snapshot, visibleLiveFriends.length, friends, selectedUsers]);
 
   const primaryLiveAccent = useCoverAccent(
-    liveFriends[0]?.cover_url,
-    liveFriends[0]?.track_uri || liveFriends[0]?.track_name,
+    visibleLiveFriends[0]?.cover_url ?? allLiveFriends[0]?.cover_url,
+    visibleLiveFriends[0]?.track_uri ||
+      visibleLiveFriends[0]?.track_name ||
+      allLiveFriends[0]?.track_uri ||
+      allLiveFriends[0]?.track_name,
   );
 
   const connectionSubtitle = useMemo(() => {
@@ -420,10 +505,10 @@ export function App() {
                 <span className="relative z-10 flex-1 text-left">{item.label}</span>
                 {item.key === 'live' && liveSpinningCount > 0 && (
                   <span
-                    className="relative z-10 tabular-nums text-[11px] font-semibold"
+                    className="relative z-10 text-[11px] font-semibold"
                     style={{ color: primaryLiveAccent.accent }}
                   >
-                    {liveSpinningCount}
+                    <RollingNumber value={liveSpinningCount} />
                   </span>
                 )}
               </button>
@@ -434,24 +519,58 @@ export function App() {
 
       {/* Active Circle / Listen Along Rail */}
       <div className="mt-6 flex min-h-0 flex-1 flex-col px-2.5">
-        <div className="mb-2 flex items-center justify-between px-2.5">
-          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
-            Active circle
-          </span>
-          {liveFriends.length > 0 && (
-            <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
-              {liveFriends.length}
+        <div className="mb-2 flex items-center justify-between gap-2 px-2.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+              Active circle
             </span>
-          )}
+            {selectedUsers.length > 0 && (
+              <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10px] font-medium text-[var(--ink-secondary)]">
+                Filtered
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {selectedUsers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedUsers([])}
+                className="text-[10.5px] font-medium text-[var(--ink-muted)] transition-colors hover:text-white cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+            {visibleLiveFriends.length > 0 && (
+              <RollingNumber
+                value={visibleLiveFriends.length}
+                className="text-[11px] text-[var(--ink-muted)]"
+              />
+            )}
+          </div>
         </div>
 
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5">
-          {liveFriends.length === 0 ? (
-            <div className="px-2.5 py-3 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
-              Quiet right now. Active listeners appear here.
-            </div>
+          {visibleLiveFriends.length === 0 ? (
+            selectedUsers.length > 0 && allLiveFriends.length > 0 ? (
+              <div className="space-y-2 px-2.5 py-3">
+                <p className="text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
+                  No selected listeners live right now
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedUsers([])}
+                  className="tactile-press inline-flex items-center rounded-[6px] border border-white/[0.1] bg-white/[0.05] px-2 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                >
+                  Show all ({allLiveFriends.length} live)
+                </button>
+              </div>
+            ) : (
+              <div className="px-2.5 py-3 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
+                Quiet right now. Active listeners appear here.
+              </div>
+            )
           ) : (
-            liveFriends.map((friend) => {
+            visibleLiveFriends.map((friend) => {
               const isSelected =
                 selectedUsers.length === 1 && selectedUsers[0] === friend.user_uri;
               return (
@@ -535,12 +654,12 @@ export function App() {
           {/* Full-Bleed Right Workspace */}
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
             {/* Single Unified Translucent Utility Bar (ZERO duplicate page title) */}
-            <header className="z-30 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#09090b]/80 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
+            <header className="z-30 flex h-[46px] shrink-0 items-center justify-between gap-3 border-b border-white/[0.05] bg-[#09090b]/80 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setMobileNavOpen(true)}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white lg:hidden cursor-pointer"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white lg:hidden cursor-pointer"
                   aria-label="Open navigation"
                 >
                   <Menu className="h-4 w-4" />
@@ -559,7 +678,7 @@ export function App() {
                       {selectedFriendObjects.map((friend) => (
                         <span
                           key={friend.user_uri}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.09] py-0.5 pr-1.5 pl-1 text-xs font-medium text-white"
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.07] py-0.5 pr-1.5 pl-1 text-[11.5px] font-medium text-white"
                         >
                           <UserAvatar
                             name={friend.user_name}
@@ -568,7 +687,7 @@ export function App() {
                             isLive={friend.is_live}
                             isSelf={friend.is_self}
                           />
-                          <span className="max-w-[120px] truncate">{friend.user_name}</span>
+                          <span className="max-w-[112px] truncate">{friend.user_name}</span>
                           <button
                             type="button"
                             onClick={() =>
@@ -576,10 +695,10 @@ export function App() {
                                 prev.filter((u) => u !== friend.user_uri),
                               )
                             }
-                            className="inline-flex h-4 w-4 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+                            className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
                             aria-label={`Remove ${friend.user_name} from filter`}
                           >
-                            <X className="h-3 w-3" />
+                            <X className="h-2.5 w-2.5" />
                           </button>
                         </span>
                       ))}
@@ -587,7 +706,7 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => setSelectedUsers([])}
-                          className="shrink-0 px-1.5 text-[11px] font-medium text-[var(--ink-muted)] hover:text-white cursor-pointer"
+                          className="shrink-0 px-1.5 text-[11px] font-medium text-[var(--ink-muted)] transition-colors hover:text-white cursor-pointer"
                         >
                           Clear
                         </button>
@@ -598,84 +717,53 @@ export function App() {
               </div>
 
               {/* Global Controls */}
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <FriendMultiSelect
                   friends={friendOptions}
                   selectedUsers={selectedUsers}
                   onChange={setSelectedUsers}
+                  open={filterPopoverOpen}
+                  onOpenChange={setFilterPopoverOpen}
                 />
 
-                <InfoTooltip
-                  content="Scopes analytics, history, playlists, overlap, and profile changes."
-                  side="bottom"
-                >
-                  <div
-                    role="group"
-                    aria-label="Timeframe"
-                    className="inline-flex h-8 items-center rounded-[8px] bg-white/[0.05] p-0.5 ring-1 ring-inset ring-white/[0.07]"
+                {activeTab !== 'live' && (
+                  <InfoTooltip
+                    content="Scopes analytics, history, playlists, overlap, and profile changes."
+                    side="bottom"
                   >
-                    {TIMEFRAMES.map((tf) => {
-                      const active = timeframe === tf.key;
-                      return (
-                        <button
-                          key={tf.key}
-                          type="button"
-                          onClick={() => setTimeframe(tf.key)}
-                          className={cn(
-                            'relative h-full rounded-[6px] px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
-                            active
-                              ? 'text-white'
-                              : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
-                          )}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="timeframe-pill"
-                              transition={SPRING_SNAPPY}
-                              className="absolute inset-0 rounded-[6px] bg-white/[0.13]"
-                            />
-                          )}
-                          <span className="relative z-10">{tf.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </InfoTooltip>
-
-                <InfoTooltip
-                  content={
-                    autoRefresh
-                      ? 'Auto-refreshing every 30s (click to pause)'
-                      : 'Enable 30s auto-refresh'
-                  }
-                  side="bottom"
-                >
-                  <Button
-                    variant={autoRefresh ? 'accent' : 'ghost'}
-                    size="icon"
-                    onClick={() => setAutoRefresh((v) => !v)}
-                    aria-label="Toggle 30 second auto-refresh"
-                    aria-pressed={autoRefresh}
-                  >
-                    <Timer className="h-3.5 w-3.5" />
-                  </Button>
-                </InfoTooltip>
-
-                <InfoTooltip content="Sync now and refresh data" side="bottom">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={triggerRefresh}
-                    aria-label="Refresh"
-                  >
-                    <RefreshCw
-                      className={cn(
-                        'h-3.5 w-3.5',
-                        (loadingFriends || live.polling) && 'animate-spin',
-                      )}
-                    />
-                  </Button>
-                </InfoTooltip>
+                    <div
+                      role="group"
+                      aria-label="Timeframe"
+                      className="inline-flex h-7 items-center rounded-[7px] bg-white/[0.03] p-0.5 ring-1 ring-inset ring-white/[0.06]"
+                    >
+                      {TIMEFRAMES.map((tf) => {
+                        const active = timeframe === tf.key;
+                        return (
+                          <button
+                            key={tf.key}
+                            type="button"
+                            onClick={() => setTimeframe(tf.key)}
+                            className={cn(
+                              'relative h-full rounded-[5px] px-2 text-[11px] font-medium transition-colors cursor-pointer select-none',
+                              active
+                                ? 'text-white'
+                                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                            )}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="timeframe-pill"
+                                transition={SPRING_SNAPPY}
+                                className="absolute inset-0 rounded-[5px] bg-white/[0.1]"
+                              />
+                            )}
+                            <span className="relative z-10">{tf.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </InfoTooltip>
+                )}
               </div>
             </header>
 

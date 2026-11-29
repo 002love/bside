@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Award, ChevronDown, ChevronUp, ExternalLink, GitCompare, Users } from 'lucide-react';
 import { EASE_OUT_EXPO, SPRING_SMOOTH, StaggerItem } from '@/components/ui/motion';
@@ -249,10 +249,18 @@ export function OverlapTab({
   const [showZeroPairs, setShowZeroPairs] = useState(false);
 
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
+  const lastFilterKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const filterKey = `${usersParam ?? ''}|${days ?? 'all'}`;
+    const isFilterChange = lastFilterKeyRef.current !== filterKey;
+    lastFilterKeyRef.current = filterKey;
+
+    if (isFilterChange) {
+      setLoading(true);
+    }
+
     const params = new URLSearchParams();
     if (usersParam) {
       params.set('users', usersParam);
@@ -266,7 +274,7 @@ export function OverlapTab({
         if (active) setReport(data);
       })
       .catch(() => {
-        if (active) setReport(null);
+        if (active && isFilterChange) setReport(null);
       })
       .finally(() => {
         if (active) setLoading(false);
