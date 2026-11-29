@@ -162,16 +162,41 @@ export interface RebuiltTrack {
   spotify_url: string;
 }
 
+export interface BridgeTrackRecommendation {
+  artist_name: string;
+  track_name: string;
+  track_uri: string;
+  target_plays: number;
+}
+
+export interface BridgeArtistRecommendation {
+  artist_name: string;
+  target_plays: number;
+  sample_track_name: string;
+  sample_track_uri: string;
+  sample_track_plays: number;
+}
+
+export interface TasteBridge {
+  shared_artist_tracks: BridgeTrackRecommendation[];
+  core_artists: BridgeArtistRecommendation[];
+}
+
 export interface FriendPairOverlap {
   friend_a: string;
   friend_b: string;
   shared_artists: number;
   total_union_artists: number;
   artist_jaccard: number;
+  artist_similarity: number;
   shared_tracks: number;
   total_union_tracks: number;
   track_jaccard: number;
+  track_similarity: number;
   compatibility_score: number;
+  top_shared_artists: string[];
+  bridge_for_a?: TasteBridge;
+  bridge_for_b?: TasteBridge;
 }
 
 export interface TrendsetterTrack {
