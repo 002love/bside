@@ -47,7 +47,13 @@ import {
   formatListenAlongError,
   formatListenAlongStatus,
 } from '@/lib/listenAlongUi';
-import { cn, formatDuration } from '@/lib/utils';
+import {
+  cn,
+  formatContextLabel,
+  formatDuration,
+  isInspectableContext,
+  isSingleTrackContext,
+} from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 import type { RepeatMode } from '@/types/player';
 
@@ -398,9 +404,17 @@ export function PlayerBar({
       lookupAvatar(avatarMap, listenAlong.target.user_uri, listenAlong.target.user_name)
     : null;
 
+  const contextLabel = player.context
+    ? isSingleTrackContext(player.context.context_type, player.context.uri)
+      ? 'Single track'
+      : player.context.name ||
+        (player.context.context_type ? formatContextLabel(player.context.context_type) : null)
+    : null;
+
   const canOpenContext = Boolean(
     player.context?.uri &&
       onSelectPlaylist &&
+      isInspectableContext(player.context.context_type, player.context.uri) &&
       (player.context.context_type === 'playlist' ||
         player.context.context_type === 'album' ||
         player.context.uri.includes(':playlist:') ||
@@ -640,21 +654,21 @@ export function PlayerBar({
 
                 <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
                   <span className="truncate">{track.all_artists}</span>
-                  {player.context?.name && (
+                  {contextLabel && (
                     <>
                       <span className="hidden text-[var(--ink-muted)] xl:inline">&middot;</span>
-                      {canOpenContext && player.context.uri ? (
+                      {canOpenContext && player.context?.uri ? (
                         <button
                           type="button"
                           onClick={() => onSelectPlaylist?.(player.context!.uri)}
                           className="hidden max-w-[140px] shrink-0 cursor-pointer truncate text-[11px] text-[var(--ink-muted)] transition-colors hover:text-white xl:inline"
-                          title={`Inspect ${player.context.name}`}
+                          title={`Inspect ${contextLabel}`}
                         >
-                          {player.context.name}
+                          {contextLabel}
                         </button>
                       ) : (
                         <span className="hidden max-w-[140px] shrink-0 truncate text-[11px] text-[var(--ink-muted)] xl:inline">
-                          {player.context.name}
+                          {contextLabel}
                         </span>
                       )}
                     </>

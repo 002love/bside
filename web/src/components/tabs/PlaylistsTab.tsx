@@ -41,6 +41,7 @@ import {
   formatDuration,
   formatRelativeTime,
   formatTotalTime,
+  isSingleTrackContext,
   spotifyUriToUrl,
 } from '@/lib/utils';
 import {
@@ -137,6 +138,16 @@ function canonicalLiveContextUri(f: LiveFriendItem): string | null {
 function contextTypeLabel(type?: string | null, uri?: string | null): string {
   if (isLikedSongsContext(type, uri)) return 'Liked Songs';
   if (isDjContext(type, uri)) return 'DJ';
+  if (isSingleTrackContext(type, uri)) return 'Single track';
+  if (!type && uri) {
+    const lower = uri.toLowerCase();
+    if (lower.startsWith('spotify:station:') || lower.startsWith('spotify:radio:')) {
+      return 'Radio';
+    }
+    if (lower.startsWith('spotify:search:')) {
+      return 'Search';
+    }
+  }
   return formatContextLabel(type);
 }
 
@@ -151,12 +162,21 @@ function contextDisplayName(c: ContextSummary): string {
   if (isDjContext(c.context_type, c.context_uri)) {
     return 'DJ';
   }
-  return (
-    c.context_name ||
-    (c.is_private
-      ? `Private ${formatContextLabel(c.context_type)}`
-      : c.context_uri || formatContextLabel(c.context_type))
-  );
+  if (isSingleTrackContext(c.context_type, c.context_uri)) {
+    return 'Single track';
+  }
+  if (c.context_name) {
+    return c.context_name;
+  }
+  const typeLabel = contextTypeLabel(c.context_type, c.context_uri);
+  if (c.is_private) {
+    return `Private ${typeLabel}`;
+  }
+  const t = (c.context_type ?? '').toLowerCase();
+  if (t === 'radio' || t === 'station' || t === 'other' || t === 'search') {
+    return typeLabel;
+  }
+  return c.context_uri || typeLabel;
 }
 
 function resolveContextListeners(ctx: ContextSummary): ContextListener[] {

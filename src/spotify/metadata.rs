@@ -7,8 +7,9 @@ use librespot_protocol::{
     extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery},
     extension_kind::ExtensionKind,
     metadata::{
-        Date as ProtoDate, Episode as ProtoEpisode, Image as ProtoImage, Track as ProtoTrack,
-        album::Type as ProtoAlbumType, image::Size as ProtoImageSize,
+        Album as ProtoAlbum, Artist as ProtoArtist, Date as ProtoDate, Episode as ProtoEpisode,
+        Image as ProtoImage, Track as ProtoTrack, album::Type as ProtoAlbumType,
+        image::Size as ProtoImageSize,
     },
     playlist4_external::{ListAttributes, SelectedListContent},
 };
@@ -249,6 +250,119 @@ pub(super) async fn resolve_missing_names(
             },
         };
         cache.playlists.insert(pid, info);
+    }
+
+    let mut missing_albums: BTreeSet<String> = BTreeSet::new();
+    let mut missing_artists: BTreeSet<String> = BTreeSet::new();
+    for entry in entries {
+        let Some(ctx_uri) = entry.context_uri.as_deref() else {
+            continue;
+        };
+        if ctx_uri.starts_with("spotify:album:") && !cache.albums.contains_key(ctx_uri) {
+            let satisfied_by_track = cache.tracks.get(&entry.track_uri).is_some_and(|t| {
+                t.album
+                    .as_ref()
+                    .is_some_and(|a| a.uri == ctx_uri && !a.name.is_empty())
+            });
+            if !satisfied_by_track {
+                missing_albums.insert(ctx_uri.to_string());
+            }
+        } else if ctx_uri.starts_with("spotify:artist:") && !cache.artists.contains_key(ctx_uri) {
+            let satisfied_by_track = cache.tracks.get(&entry.track_uri).is_some_and(|t| {
+                t.artists
+                    .iter()
+                    .any(|a| a.uri == ctx_uri && !a.name.is_empty())
+                    || t.artist
+                        .as_ref()
+                        .is_some_and(|a| a.uri == ctx_uri && !a.name.is_empty())
+            });
+            if !satisfied_by_track {
+                missing_artists.insert(ctx_uri.to_string());
+            }
+        }
+    }
+
+    if !missing_albums.is_empty() || !missing_artists.is_empty() {
+        let mut entity_request: Vec<EntityRequest> =
+            Vec::with_capacity(missing_albums.len() + missing_artists.len());
+        for uri in &missing_albums {
+            entity_request.push(EntityRequest {
+                entity_uri: uri.clone(),
+                query: vec![ExtensionQuery {
+                    extension_kind: EnumOrUnknown::new(ExtensionKind::ALBUM_V4),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        for uri in &missing_artists {
+            entity_request.push(EntityRequest {
+                entity_uri: uri.clone(),
+                query: vec![ExtensionQuery {
+                    extension_kind: EnumOrUnknown::new(ExtensionKind::ARTIST_V4),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+
+        let req = BatchedEntityRequest {
+            entity_request,
+            ..Default::default()
+        };
+
+        if let Ok(resp) = session.spclient().get_extended_metadata(req).await {
+            for array in resp.extended_metadata {
+                match array.extension_kind.enum_value() {
+                    Ok(ExtensionKind::ALBUM_V4) => {
+                        for data in array.extension_data {
+                            if !matches!(data.header.status_code, 0 | 200) {
+                                continue;
+                            }
+                            if let Some(any) = data.extension_data.as_ref()
+                                && let Ok(album) = ProtoAlbum::parse_from_bytes(&any.value)
+                            {
+                                let name = album.name().to_string();
+                                let cover_url = album
+                                    .cover_group
+                                    .as_ref()
+                                    .and_then(|g| extract_cover_url(&g.image))
+                                    .or_else(|| extract_cover_url(&album.cover));
+                                if !name.is_empty() {
+                                    cache
+                                        .albums
+                                        .insert(data.entity_uri.clone(), (name, cover_url));
+                                }
+                            }
+                        }
+                    }
+                    Ok(ExtensionKind::ARTIST_V4) => {
+                        for data in array.extension_data {
+                            if !matches!(data.header.status_code, 0 | 200) {
+                                continue;
+                            }
+                            if let Some(any) = data.extension_data.as_ref()
+                                && let Ok(artist) = ProtoArtist::parse_from_bytes(&any.value)
+                            {
+                                let name = artist.name().to_string();
+                                if !name.is_empty() {
+                                    cache.artists.insert(data.entity_uri.clone(), name);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // Avoid repeatedly refetching context URIs that returned no metadata.
+            for uri in missing_albums {
+                cache.albums.entry(uri).or_insert_with(|| (String::new(), None));
+            }
+            for uri in missing_artists {
+                cache.artists.entry(uri).or_default();
+            }
+        }
     }
 }
 

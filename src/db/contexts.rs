@@ -93,6 +93,13 @@ impl Database {
                   (l.context_uri IS NOT NULL AND l.context_uri != '')
                   OR (l.context_name IS NOT NULL AND l.context_name != '')
               )
+              AND LOWER(COALESCE(l.context_type, '')) NOT IN ('track', 'search')
+              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:track:%'
+              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:search:%'
+              AND NOT (
+                  LOWER(COALESCE(l.context_type, '')) = 'other'
+                  AND (l.context_name IS NULL OR l.context_name = '')
+              )
               AND (
                   ? = 0
                   OR l.context_is_private = 1
@@ -167,6 +174,13 @@ impl Database {
               AND (
                   (l.context_uri IS NOT NULL AND l.context_uri != '')
                   OR (l.context_name IS NOT NULL AND l.context_name != '')
+              )
+              AND LOWER(COALESCE(l.context_type, '')) NOT IN ('track', 'search')
+              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:track:%'
+              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:search:%'
+              AND NOT (
+                  LOWER(COALESCE(l.context_type, '')) = 'other'
+                  AND (l.context_name IS NULL OR l.context_name = '')
               )
               AND (
                   ? = 0

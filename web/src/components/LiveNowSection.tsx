@@ -33,7 +33,14 @@ import { useListenAlongContext, usePlayerContext } from '@/headless';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import { formatListenAlongStatus } from '@/lib/listenAlongUi';
-import { cn, formatContextLabel, formatDuration, formatRelativeTime } from '@/lib/utils';
+import {
+  cn,
+  formatContextLabel,
+  formatDuration,
+  formatRelativeTime,
+  isInspectableContext,
+  isSingleTrackContext,
+} from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem, LiveSnapshot } from '@/types/api';
 
 export interface LiveNowSectionProps {
@@ -144,6 +151,9 @@ export function formatTransportBadge(snapshot: LiveSnapshot | null): TransportBa
 }
 
 function formatContextTag(item: LiveFriendItem): string {
+  if (isSingleTrackContext(item.context_type, item.context_uri)) {
+    return 'Single track';
+  }
   const base =
     item.context_name ||
     (item.context_type ? formatContextLabel(item.context_type) : null);
@@ -350,7 +360,9 @@ function LiveTrackRow({
   const rowPalette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const { hasDuration, elapsed, pct } = computeProgress(friend, now);
   const contextLabel = formatContextTag(friend);
-  const canOpenPlaylist = Boolean(friend.context_uri && onSelectPlaylist);
+  const canOpenPlaylist = Boolean(
+    onSelectPlaylist && isInspectableContext(friend.context_type, friend.context_uri),
+  );
 
   return (
     <StaggerItem index={index}>
@@ -633,7 +645,9 @@ export function LiveNowSection({
 
   const renderContextButton = (friend: LiveFriendItem, compact = false) => {
     const label = formatContextTag(friend);
-    const canOpenPlaylist = Boolean(friend.context_uri && onSelectPlaylist);
+    const canOpenPlaylist = Boolean(
+      onSelectPlaylist && isInspectableContext(friend.context_type, friend.context_uri),
+    );
 
     const inner = (
       <>

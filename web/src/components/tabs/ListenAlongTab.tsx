@@ -38,7 +38,14 @@ import {
   formatSessionElapsed,
   formatSignedDrift,
 } from '@/lib/listenAlongUi';
-import { cn, formatContextLabel, formatDuration, formatRelativeTime } from '@/lib/utils';
+import {
+  cn,
+  formatContextLabel,
+  formatDuration,
+  formatRelativeTime,
+  isInspectableContext,
+  isSingleTrackContext,
+} from '@/lib/utils';
 import type { AvatarMap, FriendSummary, LiveFriendItem } from '@/types/api';
 
 export interface ListenAlongTabProps {
@@ -77,9 +84,13 @@ function LiveHostRow({
       ? Math.min(100, (elapsed / friend.duration_ms) * 100)
       : 0;
 
-  const contextLabel =
-    friend.context_name ||
-    (friend.context_type ? formatContextLabel(friend.context_type) : null);
+  const contextLabel = isSingleTrackContext(friend.context_type, friend.context_uri)
+    ? 'Single track'
+    : friend.context_name ||
+      (friend.context_type ? formatContextLabel(friend.context_type) : null);
+  const canOpenContext = Boolean(
+    onSelectPlaylist && isInspectableContext(friend.context_type, friend.context_uri),
+  );
 
   return (
     <StaggerItem index={index}>
@@ -134,10 +145,10 @@ function LiveHostRow({
         {/* Context */}
         <div className="hidden w-44 shrink-0 xl:block">
           {contextLabel ? (
-            friend.context_uri && onSelectPlaylist ? (
+            canOpenContext && friend.context_uri ? (
               <button
                 type="button"
-                onClick={() => onSelectPlaylist(friend.context_uri!)}
+                onClick={() => onSelectPlaylist?.(friend.context_uri!)}
                 className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-white/[0.07] hover:text-white"
               >
                 {friend.context_is_private && (
@@ -325,11 +336,16 @@ export function ListenAlongTab({
   );
 
   const hostContextLabel = target
-    ? target.context_name ||
-      (target.context_type ? formatContextLabel(target.context_type) : null)
+    ? isSingleTrackContext(target.context_type, target.context_uri)
+      ? 'Single track'
+      : target.context_name ||
+        (target.context_type ? formatContextLabel(target.context_type) : null)
     : null;
   const canOpenHostContext = Boolean(
-    target?.context_uri && !target.context_is_private && onSelectPlaylist,
+    target?.context_uri &&
+      !target.context_is_private &&
+      onSelectPlaylist &&
+      isInspectableContext(target.context_type, target.context_uri),
   );
 
   const hostDurationMs = target?.duration_ms ?? null;

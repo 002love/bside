@@ -26,6 +26,8 @@ import {
   formatContextLabel,
   formatDuration,
   formatRelativeTime,
+  isInspectableContext,
+  isSingleTrackContext,
   spotifyUriToUrl,
 } from '@/lib/utils';
 import {
@@ -276,9 +278,10 @@ export function HistoryTab({
     ];
     const rows = filteredItems.map((item) => {
       const artists = item.all_artists || item.artist_name;
-      const context =
-        item.context_name ||
-        (item.context_type ? formatContextLabel(item.context_type) : '');
+      const context = isSingleTrackContext(item.context_type, item.context_uri)
+        ? 'Single track'
+        : item.context_name ||
+          (item.context_type ? formatContextLabel(item.context_type) : '');
       const url =
         (item.spotify_url && item.spotify_url.startsWith('https://')
           ? item.spotify_url
@@ -461,13 +464,16 @@ export function HistoryTab({
                     (item.spotify_url && item.spotify_url.startsWith('https://')
                       ? item.spotify_url
                       : spotifyUriToUrl(item.track_uri)) ?? null;
-                  const contextLabel =
-                    item.context_name ||
-                    (item.context_type ? formatContextLabel(item.context_type) : null);
+                  const contextLabel = isSingleTrackContext(item.context_type, item.context_uri)
+                    ? 'Single track'
+                    : item.context_name ||
+                      (item.context_type ? formatContextLabel(item.context_type) : null);
                   const userAvatarUrl =
                     item.user_image_url ??
                     lookupAvatar(avatarMap, item.user_uri, item.user_name);
-                  const hasClickableContext = Boolean(item.context_uri && onSelectPlaylist);
+                  const hasClickableContext = Boolean(
+                    onSelectPlaylist && isInspectableContext(item.context_type, item.context_uri),
+                  );
 
                   return (
                     <StaggerItem key={item.id} index={idx}>

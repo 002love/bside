@@ -99,7 +99,41 @@ export function formatContextLabel(type: string | null | undefined): string {
       return 'Radio';
     case 'show':
       return 'Podcast';
-    default:
-      return type ? type.replace(/_/g, ' ') : 'Unknown';
+    case 'track':
+      return 'Single track';
+    case 'search':
+      return 'Search';
+    case 'other':
+      return 'Direct play';
+    default: {
+      if (!type) return 'Unknown';
+      const normalized = type.replace(/_/g, ' ');
+      return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    }
   }
+}
+
+export function isSingleTrackContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+): boolean {
+  return (
+    (contextType ?? '').toLowerCase() === 'track' ||
+    (contextUri ?? '').toLowerCase().startsWith('spotify:track:')
+  );
+}
+
+export function isInspectableContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+): boolean {
+  if (!contextUri) return false;
+  if (isSingleTrackContext(contextType, contextUri)) return false;
+  if (
+    (contextType ?? '').toLowerCase() === 'search' ||
+    (contextUri ?? '').toLowerCase().startsWith('spotify:search:')
+  ) {
+    return false;
+  }
+  return true;
 }
