@@ -45,7 +45,7 @@ export function normalizeSpotifyUserId(input: string): string {
   if (trimmed.startsWith('spotify:user:')) {
     return trimmed.slice('spotify:user:'.length).trim();
   }
-  const urlMatch = trimmed.match(/^https?:\/\/open\.spotify\.com\/user\/([^/?#]+)/);
+  const urlMatch = trimmed.match(/^https?:\/\/open\.spotify\.com\/(?:intl-[^/]+\/)?user\/([^/?#]+)/);
   if (urlMatch?.[1]) {
     return decodeURIComponent(urlMatch[1]).trim().toLowerCase();
   }

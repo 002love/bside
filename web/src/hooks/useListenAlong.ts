@@ -39,8 +39,8 @@ const DEFAULT_SETTINGS: ListenAlongSettings = {
   device_id: null,
   sync_pause: true,
   auto_resync: true,
-  drift_threshold_ms: 4_000,
-  latency_offset_ms: 0,
+  drift_threshold_ms: 5_000,
+  latency_offset_ms: 500,
   auto_stop_on_manual_change: false,
 };
 
