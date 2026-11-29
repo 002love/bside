@@ -18,7 +18,7 @@ export function TooltipContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          'z-50 max-w-[min(20rem,calc(100vw-1.5rem))] break-words bside-popover px-3 py-2 text-xs leading-relaxed text-[var(--ink-primary)]',
+          'z-50 max-w-[min(20rem,calc(100vw-1.5rem))] break-words rounded-[8px] bg-[#16161b]/95 px-2.5 py-1.5 text-[11.5px] leading-snug text-white/95 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.08] backdrop-blur-xl',
           className,
         )}
         {...props}

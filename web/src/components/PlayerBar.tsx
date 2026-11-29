@@ -33,7 +33,6 @@ import {
   X,
 } from 'lucide-react';
 import { PopoverSurface } from '@/components/ui/popover';
-import { Input } from '@/components/ui/input';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -115,6 +114,22 @@ export function PlayerBar({
   const queueBtnRef = useRef<HTMLButtonElement>(null);
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
+
+  const refreshPlayerRef = useRef(player.refresh);
+  refreshPlayerRef.current = player.refresh;
+
+  // Silently refresh player/devices/queue when Queue or Devices popover opens
+  useEffect(() => {
+    if (queueOpen) {
+      void refreshPlayerRef.current();
+    }
+  }, [queueOpen]);
+
+  useEffect(() => {
+    if (devicesOpen) {
+      void refreshPlayerRef.current();
+    }
+  }, [devicesOpen]);
 
   // Seek scrub state
   const seekTrackRef = useRef<HTMLDivElement>(null);
@@ -623,7 +638,7 @@ export function PlayerBar({
       {/* Main Player Row */}
       <div className="relative z-10 flex h-[74px] items-center justify-between gap-3 px-3 sm:gap-5 sm:px-5">
         {/* LEFT: Track info */}
-        <div className="flex min-w-0 flex-1 items-center gap-3 lg:w-[30%] lg:flex-none">
+        <div className="flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none">
           {track ? (
             <>
               <div className="group relative shrink-0">
@@ -700,7 +715,7 @@ export function PlayerBar({
         </div>
 
         {/* CENTER: Transport & Seek */}
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 lg:max-w-[540px]">
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 lg:max-w-[680px] xl:max-w-[760px]">
           {/* Transport Buttons */}
           <div className="flex items-center gap-2 sm:gap-3.5">
             <button
@@ -850,7 +865,7 @@ export function PlayerBar({
         </div>
 
         {/* RIGHT: Listen Along, Queue, Devices, Volume */}
-        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2 lg:w-[30%]">
+        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5 lg:w-[25%] xl:w-[24%]">
           {/* Listen Along Trigger Button (always accessible) */}
           <InfoTooltip
             content={
@@ -945,7 +960,7 @@ export function PlayerBar({
                   : undefined
               }
               className={cn(
-                'tactile-press inline-flex h-8 max-w-[155px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors',
+                'tactile-press inline-flex h-8 max-w-[110px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors 2xl:max-w-[155px]',
                 devicesOpen
                   ? 'bg-white/[0.1]'
                   : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
@@ -1010,7 +1025,7 @@ export function PlayerBar({
                 }
               }}
               className={cn(
-                'group/vol relative flex h-5 w-20 items-center touch-none focus-visible:outline-none xl:w-24',
+                'group/vol relative flex h-5 w-16 items-center touch-none focus-visible:outline-none lg:w-[72px] xl:w-20 2xl:w-24',
                 supportsVolume ? 'cursor-pointer' : 'cursor-default opacity-35',
               )}
             >
@@ -1053,38 +1068,28 @@ export function PlayerBar({
         aria-label="Playback queue"
         className="flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-white">Queue</span>
-            {player.queueNext.length > 0 && (
-              <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
-                {player.queueNext.length}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => void player.refresh()}
-            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white"
-            aria-label="Refresh queue"
-          >
-            <RefreshCw
-              className={cn(
-                'h-3 w-3',
-                player.pendingAction === 'refresh' && 'animate-spin',
-              )}
-            />
-          </button>
+        <div className="flex items-baseline justify-between px-4 pt-3.5 pb-1.5">
+          <span className="text-[13px] font-semibold tracking-tight text-white">Queue</span>
+          {player.queueNext.length > 0 && (
+            <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+              {player.queueNext.length}
+            </span>
+          )}
         </div>
 
-        <div className="max-h-[380px] overflow-y-auto p-2">
+        <div className="max-h-[380px] overflow-y-auto px-2 pb-2.5">
           {track && (
-            <div className="mb-2">
+            <div className="pb-2">
               <div className="px-2 pb-1 text-[11px] font-medium text-[var(--ink-muted)]">
                 Now playing
               </div>
-              <div className="flex items-center gap-2.5 rounded-[8px] bg-white/[0.05] px-2 py-2">
-                <CoverArt src={track.cover_url} alt={track.name} size="sm" />
+              <div className="flex items-center gap-2.5 rounded-[8px] px-2 py-1.5">
+                <CoverArt
+                  src={track.cover_url}
+                  alt={track.name}
+                  size="sm"
+                  className="h-9 w-9 rounded-[6px]"
+                />
                 <div className="min-w-0 flex-1">
                   <div
                     className="truncate text-xs font-semibold"
@@ -1096,19 +1101,25 @@ export function PlayerBar({
                     {track.all_artists}
                   </div>
                 </div>
-                <PixelEq active={isActivelyPlaying} color={palette.accent} className="h-2.5 shrink-0" />
+                <PixelEq
+                  active={isActivelyPlaying}
+                  color={palette.accent}
+                  className="h-2.5 shrink-0"
+                />
               </div>
             </div>
           )}
+
+          {track && <div className="mx-2 mb-2.5 h-px bg-white/[0.06]" />}
 
           <div>
             <div className="px-2 pb-1 text-[11px] font-medium text-[var(--ink-muted)]">
               Next up
             </div>
             {player.queueNext.length === 0 ? (
-              <div className="px-2 py-6 text-center text-xs text-[var(--ink-muted)]">
+              <p className="px-2 py-5 text-center text-xs text-[var(--ink-muted)]">
                 Queue is empty. Add tracks from Live, History, or Playlists.
-              </div>
+              </p>
             ) : (
               <div className="space-y-0.5">
                 {player.queueNext.map((item, idx) => (
@@ -1118,7 +1129,7 @@ export function PlayerBar({
                     onClick={() => {
                       void player.play({ track_uri: item.uri });
                     }}
-                    className="tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06]"
+                    className="tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06]"
                   >
                     <CoverArt
                       src={item.cover_url}
@@ -1152,31 +1163,18 @@ export function PlayerBar({
         open={devicesOpen}
         onClose={() => setDevicesOpen(false)}
         anchorRef={devicesBtnRef}
-        preferredWidth={296}
+        preferredWidth={292}
         align="end"
         aria-label="Spotify Connect devices"
         className="flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-white">Connect to a device</span>
-          <button
-            type="button"
-            onClick={() => void player.refresh()}
-            className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white"
-            aria-label="Refresh devices"
-          >
-            <RefreshCw
-              className={cn(
-                'h-3 w-3',
-                player.pendingAction === 'refresh' && 'animate-spin',
-              )}
-            />
-          </button>
+        <div className="px-4 pt-3.5 pb-1.5">
+          <span className="text-[13px] font-semibold tracking-tight text-white">Devices</span>
         </div>
 
-        <div className="max-h-[320px] overflow-y-auto p-2">
+        <div className="max-h-[320px] overflow-y-auto px-2 pb-2.5">
           {player.devices.length === 0 ? (
-            <div className="space-y-1.5 px-2.5 py-5 text-center">
+            <div className="space-y-1 px-2.5 py-5 text-center">
               <div className="text-xs font-medium text-white/85">No devices found</div>
               <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
                 Open Spotify on your computer, phone, or speaker to appear here.
@@ -1206,8 +1204,8 @@ export function PlayerBar({
                     className={cn(
                       'tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-45',
                       isActive
-                        ? 'bg-white/[0.08] text-white'
-                        : 'text-[var(--ink-secondary)] hover:bg-white/[0.055] hover:text-white',
+                        ? 'bg-white/[0.06] text-white'
+                        : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
                     )}
                   >
                     <DeviceIcon
@@ -1257,24 +1255,26 @@ export function PlayerBar({
         aria-label="Listen along"
         className="flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
           <div className="flex items-center gap-2">
             <Headphones
-              className="h-3.5 w-3.5"
+              className="h-3.5 w-3.5 text-[var(--ink-secondary)]"
               style={listenAlong.active ? { color: hostPalette.accent } : undefined}
             />
-            <span className="text-xs font-semibold text-white">Listen along</span>
+            <span className="text-[13px] font-semibold tracking-tight text-white">
+              Listen along
+            </span>
           </div>
 
-          <div className="flex items-center gap-1 rounded-[7px] bg-white/[0.05] p-0.5 ring-1 ring-inset ring-white/[0.07]">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setLaPopoverTab('hosts')}
               className={cn(
-                'cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-medium transition-colors',
+                'cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
                 laPopoverTab === 'hosts'
-                  ? 'bg-white/[0.14] text-white'
-                  : 'text-[var(--ink-muted)] hover:text-white',
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-white',
               )}
             >
               Session
@@ -1283,10 +1283,10 @@ export function PlayerBar({
               type="button"
               onClick={() => setLaPopoverTab('settings')}
               className={cn(
-                'cursor-pointer rounded-[5px] px-2 py-0.5 text-[11px] font-medium transition-colors',
+                'cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
                 laPopoverTab === 'settings'
-                  ? 'bg-white/[0.14] text-white'
-                  : 'text-[var(--ink-muted)] hover:text-white',
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-white',
               )}
             >
               Settings
@@ -1294,15 +1294,15 @@ export function PlayerBar({
           </div>
         </div>
 
-        <div className="max-h-[430px] overflow-y-auto p-3 text-xs">
+        <div className="max-h-[430px] overflow-y-auto px-3.5 pt-1 pb-3 text-xs">
           {laPopoverTab === 'hosts' ? (
-            <div className="space-y-3.5">
-              {/* Active Session Card */}
+            <div className="space-y-4">
+              {/* Active Session Section */}
               {listenAlong.active && listenAlong.target && (
                 <div
-                  className="space-y-2.5 rounded-[9px] border border-white/[0.09] p-2.5"
+                  className="space-y-2.5 rounded-[10px] p-3"
                   style={{
-                    background: `linear-gradient(135deg, rgba(${hostPalette.rgb}, 0.16) 0%, rgba(12, 12, 15, 0.9) 100%)`,
+                    background: `linear-gradient(135deg, rgba(${hostPalette.rgb}, 0.16) 0%, rgba(255, 255, 255, 0.03) 100%)`,
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1415,7 +1415,7 @@ export function PlayerBar({
                       type="button"
                       onClick={() => void listenAlong.stop()}
                       disabled={listenAlong.pendingAction === 'stop'}
-                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] border border-white/[0.1] bg-black/30 px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
                     >
                       Stop
                     </button>
@@ -1424,7 +1424,7 @@ export function PlayerBar({
                       onClick={() => void listenAlong.stop({ pause_playback: true })}
                       disabled={listenAlong.pendingAction === 'stop'}
                       title="Stop listen along and pause Spotify playback"
-                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] border border-white/[0.1] bg-black/30 px-2 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+                      className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
                     >
                       <Pause className="h-3 w-3" />
                     </button>
@@ -1442,11 +1442,11 @@ export function PlayerBar({
                 </div>
 
                 {liveHosts.length === 0 ? (
-                  <div className="rounded-[8px] border border-white/[0.06] bg-white/[0.02] px-3 py-3 text-center text-[11.5px] text-[var(--ink-muted)]">
-                    No friends playing right now. Follow someone below to auto-join when they start.
-                  </div>
+                  <p className="px-0.5 py-1 text-[11.5px] text-[var(--ink-muted)]">
+                    No friends playing right now. Follow someone below to join automatically.
+                  </p>
                 ) : (
-                  <div className="space-y-0.5">
+                  <div className="-mx-1.5 space-y-0.5">
                     {liveHosts.map((friend) => {
                       const following = listenAlong.isFollowing(friend.user_uri);
                       const fAvatar =
@@ -1461,7 +1461,7 @@ export function PlayerBar({
                           className={cn(
                             'tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors',
                             following
-                              ? 'bg-white/[0.1] text-white'
+                              ? 'bg-white/[0.08] text-white'
                               : 'hover:bg-white/[0.06]',
                           )}
                         >
@@ -1499,23 +1499,24 @@ export function PlayerBar({
               {/* Follow Custom Spotify User */}
               <form
                 onSubmit={(e) => void handleQuickFollowSubmit(e)}
-                className="space-y-1.5 border-t border-white/[0.07] pt-3"
+                className="space-y-2 border-t border-white/[0.06] pt-3.5"
               >
-                <label className="block text-[11px] font-medium text-[var(--ink-muted)]">
+                <label className="block px-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
                   Follow any Spotify user
                 </label>
                 <div className="flex items-center gap-1.5">
-                  <Input
+                  <input
+                    type="text"
                     value={laCustomInput}
                     onChange={(e) => setLaCustomInput(e.target.value)}
                     placeholder="Username, URI, or profile link"
                     aria-label="Spotify username, URI, or profile link"
-                    className="h-7.5 flex-1 text-[11.5px]"
+                    className="h-8 flex-1 rounded-[8px] border-0 bg-white/[0.05] px-2.5 text-[11.5px] text-white placeholder:text-[var(--ink-muted)] transition-colors focus:bg-white/[0.08] focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={!laCustomInput.trim() || laCustomBusy}
-                    className="tactile-press inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-white px-2.5 text-[11.5px] font-semibold text-[#09090b] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-45"
+                    className="tactile-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white px-3 text-[11.5px] font-semibold text-[#09090b] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-45"
                   >
                     {laCustomBusy ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -1527,21 +1528,21 @@ export function PlayerBar({
               </form>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3 pt-1">
               <ListenAlongSettingsFields
                 compact
                 accentColor={listenAlong.active ? hostPalette.accent : undefined}
               />
 
               {listenAlong.active && (
-                <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+                <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
                   <button
                     type="button"
                     onClick={() => {
                       setLaPopoverOpen(false);
                       void listenAlong.stop({ pause_playback: true });
                     }}
-                    className="tactile-press flex-1 cursor-pointer rounded-[7px] border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-center text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white"
+                    className="tactile-press flex-1 cursor-pointer rounded-[8px] bg-white/[0.06] px-2.5 py-1.5 text-center text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white"
                   >
                     Stop &amp; pause playback
                   </button>
@@ -1558,17 +1559,18 @@ export function PlayerBar({
         </div>
 
         {onOpenListenAlong && (
-          <div className="border-t border-white/[0.08] bg-white/[0.02] px-3 py-2">
+          <div className="px-2 pb-2">
+            <div className="mx-1.5 mb-1.5 h-px bg-white/[0.06]" />
             <button
               type="button"
               onClick={() => {
                 setLaPopoverOpen(false);
                 onOpenListenAlong();
               }}
-              className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+              className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <span>Open Listen along workspace</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             </button>
           </div>
         )}

@@ -193,21 +193,22 @@ export function AccountBadge({
         onClose={closePopover}
         anchorRef={containerRef}
         align={layout === 'sidebar' ? 'start' : 'end'}
-        preferredWidth={268}
+        preferredWidth={264}
         role="dialog"
         aria-label="Connected Spotify account"
-        className="overflow-y-auto p-3"
+        className="overflow-y-auto p-1.5"
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 px-2.5 py-2">
           <UserAvatar
             name={displayName}
             imageUrl={profile.image_url}
             size="lg"
             isSelf
             isLive={isListening}
+            ringColor={isListening ? livePalette.accent : undefined}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+            <div className="truncate text-[13px] font-semibold text-white">
               {displayName}
             </div>
             <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
@@ -217,72 +218,78 @@ export function AccountBadge({
         </div>
 
         {liveItem && (
-          <div className="mt-3 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
-              {isListening ? (
-                <>
-                  <PixelEq active className="h-2.5" />
-                  <span className="text-[var(--accent-ember)]">Playing now</span>
-                </>
-              ) : (
-                <span>Last played</span>
-              )}
+          <>
+            <div className="mx-2 my-1 h-px bg-white/[0.06]" />
+            <div className="px-2.5 py-2">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                {isListening ? (
+                  <>
+                    <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
+                    <span style={{ color: livePalette.accent }}>Playing now</span>
+                  </>
+                ) : (
+                  <span>Last played</span>
+                )}
+              </div>
+              <div className="mt-1 truncate text-xs font-medium text-white">
+                {liveItem.track_name}
+              </div>
+              <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                {liveItem.all_artists}
+              </div>
             </div>
-            <div className="mt-1 truncate text-xs font-medium text-[var(--ink-primary)]">
-              {liveItem.track_name}
-            </div>
-            <div className="truncate text-[11px] text-[var(--ink-secondary)]">
-              {liveItem.all_artists}
-            </div>
-          </div>
+          </>
         )}
 
-        <div className="mt-3 flex flex-col gap-1">
+        <div className="mx-2 my-1 h-px bg-white/[0.06]" />
+
+        <div className="flex flex-col gap-0.5">
           {onFilterSelf && (
-            <Button
+            <button
               type="button"
-              variant={isFilteredToSelf ? 'secondary' : 'primary'}
-              size="sm"
-              className="w-full justify-center"
               onClick={() => {
                 onFilterSelf();
                 setOpen(false);
               }}
+              className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/[0.07] hover:text-white"
             >
               {isFilteredToSelf ? (
                 <>
-                  <Users className="h-3.5 w-3.5" />
-                  Show everyone
+                  <Users className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
+                  <span>Show everyone</span>
                 </>
               ) : (
                 <>
-                  <Filter className="h-3.5 w-3.5" />
-                  Filter to my stats
+                  <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
+                  <span>Filter to my stats</span>
                 </>
               )}
-            </Button>
+            </button>
           )}
           <a
             href={profileUrl}
             target="_blank"
             rel="noreferrer"
-            className="tactile-press inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
+            className="tactile-press flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.07] hover:text-white"
           >
-            Open Spotify profile
-            <ExternalLink className="h-3 w-3" />
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+            <span>Open Spotify profile</span>
           </a>
+
+          <div className="mx-2 my-1 h-px bg-white/[0.06]" />
+
           <button
             type="button"
             onClick={() => void handleSignOut()}
             disabled={loggingOut}
-            className="tactile-press inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[7px] text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-45 cursor-pointer"
+            className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-45"
           >
             {loggingOut ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <LogOut className="h-3 w-3" />
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
             )}
-            Sign out
+            <span>Sign out</span>
           </button>
         </div>
       </PopoverSurface>

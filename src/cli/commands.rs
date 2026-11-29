@@ -620,21 +620,19 @@ pub(super) fn run_overlap(db_path: &Path, days: Option<i64>, friend: Vec<String>
     println!("=== Friend Taste Compatibility ===");
     for pair in &report.friend_pairs {
         let score_pct = (pair.compatibility_score * 100.0).round() as i64;
-        let artist_pct = pair.artist_jaccard * 100.0;
-        let track_pct = pair.track_jaccard * 100.0;
+        let artist_pct = pair.artist_similarity * 100.0;
+        let track_pct = pair.track_similarity * 100.0;
         let bar = render_bar(score_pct, 100, 20);
         println!(
-            "  {} <-> {}: {:>3}% {:<20} (artists: {:.1}% [{}/{}], tracks: {:.1}% [{}/{}])",
+            "  {} <-> {}: {:>3}% {:<20} (artists: {:.1}% [{} shared], tracks: {:.1}% [{} shared])",
             truncate_ellipsis(&pair.friend_a, 18),
             truncate_ellipsis(&pair.friend_b, 18),
             score_pct,
             bar,
             artist_pct,
             pair.shared_artists,
-            pair.total_union_artists,
             track_pct,
             pair.shared_tracks,
-            pair.total_union_tracks,
         );
     }
 

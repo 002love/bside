@@ -113,6 +113,56 @@ export function formatContextLabel(type: string | null | undefined): string {
   }
 }
 
+const SPOTIFY_DJ_PLAYLIST_ID = '37i9dqzf1eykqdzj48dyyq';
+
+export function isLikedSongsContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+  name?: string | null,
+): boolean {
+  const t = (contextType ?? '').trim().toLowerCase();
+  if (t === 'liked_songs' || t === 'collection') return true;
+  const u = (contextUri ?? '').trim().toLowerCase();
+  if (u === 'spotify:collection' || u.endsWith(':collection') || u.includes(':collection:')) {
+    return true;
+  }
+  const n = (name ?? '').trim().toLowerCase();
+  return n === 'liked songs';
+}
+
+export function isDjContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+  name?: string | null,
+): boolean {
+  const t = (contextType ?? '').trim().toLowerCase();
+  if (t === 'dj') return true;
+  const u = (contextUri ?? '').trim().toLowerCase();
+  if (
+    u === 'spotify:dj' ||
+    u.endsWith(':dj') ||
+    u.includes(':dj:') ||
+    u === `spotify:playlist:${SPOTIFY_DJ_PLAYLIST_ID}` ||
+    u.endsWith(`:playlist:${SPOTIFY_DJ_PLAYLIST_ID}`) ||
+    u.includes(SPOTIFY_DJ_PLAYLIST_ID)
+  ) {
+    return true;
+  }
+  const n = (name ?? '').trim().toLowerCase();
+  return n === 'dj';
+}
+
+export function isPersonalPrivateContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+  name?: string | null,
+): boolean {
+  return (
+    isLikedSongsContext(contextType, contextUri, name) ||
+    isDjContext(contextType, contextUri, name)
+  );
+}
+
 export function isSingleTrackContext(
   contextType?: string | null,
   contextUri?: string | null,
@@ -136,4 +186,21 @@ export function isInspectableContext(
     return false;
   }
   return true;
+}
+
+export function matchesSelectedUsers(
+  selectedUsers: readonly string[],
+  userUri?: string | null,
+  userName?: string | null,
+): boolean {
+  if (selectedUsers.length === 0) return true;
+  const uriLower = userUri?.trim().toLowerCase() ?? '';
+  const nameLower = userName?.trim().toLowerCase() ?? '';
+  for (const raw of selectedUsers) {
+    const target = raw.trim().toLowerCase();
+    if (!target) continue;
+    if (uriLower && uriLower === target) return true;
+    if (nameLower && nameLower === target) return true;
+  }
+  return false;
 }

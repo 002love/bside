@@ -7,22 +7,26 @@ import {
   ListMusic,
   Menu,
   Radio,
+  SlidersHorizontal,
   Users,
-  X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { EASE_OUT_EXPO, PageTransition, SPRING_SNAPPY } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
 import { BrandMark } from '@/components/BrandMark';
-import { FriendMultiSelect, type FriendOption } from '@/components/FriendMultiSelect';
+import {
+  ControlCenterPopover,
+  type ControlCenterSection,
+} from '@/components/ControlCenterPopover';
+import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
-import { ListenAlongButton } from '@/components/PlaybackActions';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
@@ -30,6 +34,7 @@ import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
 import { PlaybackProvider, useListenAlongContext } from '@/headless';
+import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
@@ -41,8 +46,6 @@ import type {
   TimeframeKey,
 } from '@/types/api';
 
-type NavKey = 'live' | 'listen-along' | 'overview' | 'history' | 'playlists' | 'overlap' | 'profiles';
-
 const NAV_ITEMS: { key: NavKey; label: string; icon: typeof Radio }[] = [
   { key: 'live', label: 'Live', icon: Radio },
   { key: 'listen-along', label: 'Listen along', icon: Headphones },
@@ -53,32 +56,31 @@ const NAV_ITEMS: { key: NavKey; label: string; icon: typeof Radio }[] = [
   { key: 'profiles', label: 'Friends', icon: Users },
 ];
 
-const TIMEFRAMES: { key: TimeframeKey; label: string }[] = [
-  { key: '7', label: '7d' },
-  { key: '30', label: '30d' },
-  { key: '90', label: '90d' },
-  { key: 'all', label: 'All' },
-];
-
 function SidebarLiveRow({
   friend,
   avatarUrl,
   isSelected,
   onClick,
+  onContextMenu,
 }: {
   friend: LiveFriendItem;
   avatarUrl: string | null;
   isSelected: boolean;
   onClick: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const listenAlong = useListenAlongContext();
   const following = !friend.is_self && listenAlong.isFollowing(friend.user_uri);
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      title={`${friend.user_name} · ${friend.track_name}`}
       className={cn(
-        'group flex w-full items-center gap-1 rounded-[8px] pr-1 transition-colors',
+        'tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors',
         isSelected
           ? 'bg-white/[0.11] text-white'
           : following
@@ -86,69 +88,68 @@ function SidebarLiveRow({
             : 'hover:bg-white/[0.055]',
       )}
     >
-      <button
-        type="button"
-        onClick={onClick}
-        title={`${friend.user_name} · ${friend.track_name}`}
-        className="tactile-press flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[8px] py-2 pl-2.5 pr-1 text-left"
-      >
-        <UserAvatar
-          name={friend.user_name}
-          imageUrl={avatarUrl}
-          size="sm"
-          isLive
-          isSelf={friend.is_self}
-          ringColor={palette.accent}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-1.5">
-            <span
-              className="truncate text-xs font-medium text-white"
-              style={following ? { color: palette.accent } : undefined}
-            >
-              {friend.user_name}
-            </span>
-            <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
-          </div>
-          <div className="truncate text-[11px] text-[var(--ink-muted)] group-hover:text-[var(--ink-secondary)]">
-            {friend.track_name}
-          </div>
+      <UserAvatar
+        name={friend.user_name}
+        imageUrl={avatarUrl}
+        size="sm"
+        isLive
+        isSelf={friend.is_self}
+        ringColor={palette.accent}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="truncate text-xs font-medium text-white"
+            style={following ? { color: palette.accent } : undefined}
+          >
+            {friend.user_name}
+          </span>
+          <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
         </div>
-      </button>
-
-      {!friend.is_self && (
-        <ListenAlongButton
-          userUri={friend.user_uri}
-          userName={friend.user_name}
-          accentColor={palette.accent}
-          variant="icon"
-          subtleVisible
-          className="h-6 w-6 shrink-0"
-        />
-      )}
-    </div>
+        <div className="truncate text-[11px] text-[var(--ink-muted)] group-hover:text-[var(--ink-secondary)]">
+          {friend.track_name}
+        </div>
+      </div>
+    </button>
   );
 }
 
 function AppShell() {
-  const [activeTab, setActiveTab] = useState<NavKey>('live');
+  const {
+    activeTab,
+    focusedContextUri,
+    focusedFriendUri,
+    navigateTab,
+    navigatePlaylist,
+    navigateFriend,
+    clearPlaylistContext,
+  } = useAppRouter();
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30');
   const [refreshTick, setRefreshTick] = useState(0);
-  const [focusedContextUri, setFocusedContextUri] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const [controlCenterOpen, setControlCenterOpen] = useState(false);
+  const [controlCenterSection, setControlCenterSection] =
+    useState<ControlCenterSection>('filters');
+  const [controlCenterAnchor, setControlCenterAnchor] = useState<'sidebar' | 'mobile'>(
+    'sidebar',
+  );
+  const sidebarControlsRef = useRef<HTMLButtonElement>(null);
+  const mobileControlsRef = useRef<HTMLButtonElement>(null);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
   const live = useLiveFeed();
   const listenAlong = useListenAlongContext();
+  const { openTrackMenu, contextMenu: sidebarContextMenu } = useTrackContextMenu();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
-  const handleSelectPlaylist = useCallback((contextUri: string) => {
-    setFocusedContextUri(contextUri);
-    setActiveTab('playlists');
-    setMobileNavOpen(false);
-  }, []);
+  const handleSelectPlaylist = useCallback(
+    (contextUri: string) => {
+      navigatePlaylist(contextUri);
+      setMobileNavOpen(false);
+    },
+    [navigatePlaylist],
+  );
 
   const handleFilterByUser = useCallback((userUri: string) => {
     setSelectedUsers((prev) => {
@@ -159,7 +160,7 @@ function AppShell() {
     });
   }, []);
 
-  // Keyboard shortcut: press "f" (when not typing in a field) to open/toggle listener filter
+  // Keyboard shortcut: press "f" (when not typing in a field) to open/toggle Control Center on Filters
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -177,7 +178,10 @@ function AppShell() {
         }
       }
       event.preventDefault();
-      setFilterPopoverOpen((prev) => !prev);
+      const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
+      setControlCenterAnchor(isDesktop ? 'sidebar' : 'mobile');
+      setControlCenterSection('filters');
+      setControlCenterOpen((prev) => !prev);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -412,22 +416,6 @@ function AppShell() {
     return map;
   }, [friends, live.snapshot, accountProfile]);
 
-  const selectedFriendObjects = useMemo(() => {
-    const byUri = new Map(friendOptions.map((f) => [f.user_uri, f]));
-    return selectedUsers.map((uri) => {
-      const found = byUri.get(uri);
-      return (
-        found ?? {
-          user_uri: uri,
-          user_name: avatarMap[uri]?.name ?? uri.split(':').pop() ?? uri,
-          image_url: lookupAvatar(avatarMap, uri),
-          is_self: false,
-          is_live: false,
-        }
-      );
-    });
-  }, [selectedUsers, friendOptions, avatarMap]);
-
   const allLiveFriends = useMemo(
     () => (live.snapshot?.friends ?? []).filter((f) => f.playing),
     [live.snapshot],
@@ -468,25 +456,16 @@ function AppShell() {
     listenAlong.target?.track_uri || listenAlong.target?.user_uri,
   );
 
-  const connectionSubtitle = useMemo(() => {
-    if (!live.snapshot) return 'Archive';
-    if (live.snapshot.connected && live.snapshot.status === 'live') {
-      if (live.snapshot.transport === 'dealer_push') return 'Realtime';
-      if (live.snapshot.transport === 'mercury_push') return 'Mercury';
-      if (live.snapshot.transport === 'http_polling') return 'Polling';
-      return 'Connected';
-    }
-    return live.snapshot.status === 'unauthenticated' ? 'Sign in' : 'Offline';
-  }, [live.snapshot]);
+  const showControlsIndicator = selectedUsers.length > 0 || listenAlong.active;
 
-  const sidebarContent = (
+  const renderSidebarContent = (isMobileDrawer: boolean) => (
     <div className="flex h-full flex-col bg-[var(--bg-rail)]">
       {/* Brand Header */}
       <div className="flex h-[54px] shrink-0 items-center justify-between px-4">
         <button
           type="button"
           onClick={() => {
-            setActiveTab('live');
+            navigateTab('live');
             setMobileNavOpen(false);
           }}
           className="group flex items-center gap-2.5 text-left transition-opacity hover:opacity-90 cursor-pointer"
@@ -497,9 +476,44 @@ function AppShell() {
           </span>
         </button>
 
-        <span className="text-[11px] font-medium text-[var(--ink-muted)]">
-          {connectionSubtitle}
-        </span>
+        <InfoTooltip content="Controls & filters (F)" side="right">
+          <button
+            ref={isMobileDrawer ? undefined : sidebarControlsRef}
+            type="button"
+            onClick={() => {
+              if (isMobileDrawer) {
+                setMobileNavOpen(false);
+                setControlCenterAnchor('mobile');
+                setControlCenterOpen(true);
+              } else {
+                setControlCenterAnchor('sidebar');
+                setControlCenterOpen((prev) =>
+                  controlCenterAnchor === 'sidebar' ? !prev : true,
+                );
+              }
+            }}
+            aria-expanded={!isMobileDrawer && controlCenterOpen && controlCenterAnchor === 'sidebar'}
+            aria-label="Controls and filters"
+            className={cn(
+              'tactile-press relative inline-flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors cursor-pointer',
+              !isMobileDrawer && controlCenterOpen
+                ? 'bg-white/[0.11] text-white'
+                : 'text-[var(--ink-muted)] hover:bg-white/[0.06] hover:text-white',
+            )}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {showControlsIndicator && (
+              <span
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full"
+                style={{
+                  backgroundColor: listenAlong.active
+                    ? listenAlongAccent.accent
+                    : 'var(--accent-ember)',
+                }}
+              />
+            )}
+          </button>
+        </InfoTooltip>
       </div>
 
       {/* Primary Navigation */}
@@ -513,7 +527,7 @@ function AppShell() {
                 key={item.key}
                 type="button"
                 onClick={() => {
-                  setActiveTab(item.key);
+                  navigateTab(item.key);
                   setMobileNavOpen(false);
                 }}
                 className={cn(
@@ -593,7 +607,7 @@ function AppShell() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5 pb-2">
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-2">
           {visibleLiveFriends.length === 0 ? (
             selectedUsers.length > 0 && allLiveFriends.length > 0 ? (
               <div className="space-y-2 px-2.5 py-3">
@@ -628,9 +642,24 @@ function AppShell() {
                   isSelected={isSelected}
                   onClick={() => {
                     handleFilterByUser(friend.user_uri);
-                    setActiveTab('live');
+                    navigateTab('live');
                     setMobileNavOpen(false);
                   }}
+                  onContextMenu={(e) =>
+                    openTrackMenu(e, {
+                      trackUri: friend.track_uri,
+                      trackName: friend.track_name,
+                      spotifyUrl: friend.spotify_url,
+                      userUri: friend.user_uri,
+                      userName: friend.user_name,
+                      isSelf: friend.is_self,
+                      contextUri: friend.context_uri,
+                      contextType: friend.context_type,
+                      contextLabel: friend.context_name,
+                      onFilterByUser: handleFilterByUser,
+                      onSelectPlaylist: handleSelectPlaylist,
+                    })
+                  }
                 />
               );
             })
@@ -661,7 +690,7 @@ function AppShell() {
           <div className="flex min-h-0 flex-1 overflow-hidden">
             {/* Desktop Pitch-Black Left Rail */}
             <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
-              {sidebarContent}
+              {renderSidebarContent(false)}
             </aside>
 
           {/* Mobile Drawer */}
@@ -683,7 +712,7 @@ function AppShell() {
                   transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                   className="fixed inset-y-0 left-0 z-50 w-[252px] border-r border-white/[0.08] lg:hidden"
                 >
-                  {sidebarContent}
+                  {renderSidebarContent(true)}
                 </motion.aside>
               </>
             )}
@@ -691,119 +720,60 @@ function AppShell() {
 
           {/* Full-Bleed Right Workspace */}
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-            {/* Single Unified Translucent Utility Bar (ZERO duplicate page title) */}
-            <header className="z-30 flex h-[46px] shrink-0 items-center justify-between gap-3 border-b border-white/[0.05] bg-[#09090b]/80 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+            {/* Minimal Mobile-Only Bar (Desktop is edge-to-edge with zero top header) */}
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#09090b]/90 px-4 backdrop-blur-xl lg:hidden">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setMobileNavOpen(true)}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white lg:hidden cursor-pointer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
                   aria-label="Open navigation"
                 >
                   <Menu className="h-4 w-4" />
                 </button>
-
-                {/* Active friend filters live inline in the top utility bar — zero extra banner row */}
-                <AnimatePresence initial={false}>
-                  {selectedUsers.length > 0 && (
-                    <motion.div
-                      initial={{ opacity: 0, x: -6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -6 }}
-                      transition={{ duration: 0.15 }}
-                      className="flex min-w-0 items-center gap-1.5 overflow-x-auto"
-                    >
-                      {selectedFriendObjects.map((friend) => (
-                        <span
-                          key={friend.user_uri}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.07] py-0.5 pr-1.5 pl-1 text-[11.5px] font-medium text-white"
-                        >
-                          <UserAvatar
-                            name={friend.user_name}
-                            imageUrl={friend.image_url}
-                            size="xs"
-                            isLive={friend.is_live}
-                            isSelf={friend.is_self}
-                          />
-                          <span className="max-w-[112px] truncate">{friend.user_name}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedUsers((prev) =>
-                                prev.filter((u) => u !== friend.user_uri),
-                              )
-                            }
-                            className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
-                            aria-label={`Remove ${friend.user_name} from filter`}
-                          >
-                            <X className="h-2.5 w-2.5" />
-                          </button>
-                        </span>
-                      ))}
-                      {selectedUsers.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedUsers([])}
-                          className="shrink-0 px-1.5 text-[11px] font-medium text-[var(--ink-muted)] transition-colors hover:text-white cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                <button
+                  type="button"
+                  onClick={() => navigateTab('live')}
+                  className="flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <BrandMark size={20} animated={liveSpinningCount > 0} />
+                  <span className="font-display text-[15.5px] font-bold tracking-[-0.035em] text-white">
+                    bside
+                  </span>
+                </button>
               </div>
 
-              {/* Global Controls */}
-              <div className="flex shrink-0 items-center gap-1.5">
-                <FriendMultiSelect
-                  friends={friendOptions}
-                  selectedUsers={selectedUsers}
-                  onChange={setSelectedUsers}
-                  open={filterPopoverOpen}
-                  onOpenChange={setFilterPopoverOpen}
-                />
-
-                {activeTab !== 'live' && activeTab !== 'listen-along' && (
-                  <InfoTooltip
-                    content="Scopes analytics, history, playlists, overlap, and profile changes."
-                    side="bottom"
-                  >
-                    <div
-                      role="group"
-                      aria-label="Timeframe"
-                      className="inline-flex h-7 items-center rounded-[7px] bg-white/[0.03] p-0.5 ring-1 ring-inset ring-white/[0.06]"
-                    >
-                      {TIMEFRAMES.map((tf) => {
-                        const active = timeframe === tf.key;
-                        return (
-                          <button
-                            key={tf.key}
-                            type="button"
-                            onClick={() => setTimeframe(tf.key)}
-                            className={cn(
-                              'relative h-full rounded-[5px] px-2 text-[11px] font-medium transition-colors cursor-pointer select-none',
-                              active
-                                ? 'text-white'
-                                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
-                            )}
-                          >
-                            {active && (
-                              <motion.span
-                                layoutId="timeframe-pill"
-                                transition={SPRING_SNAPPY}
-                                className="absolute inset-0 rounded-[5px] bg-white/[0.1]"
-                              />
-                            )}
-                            <span className="relative z-10">{tf.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </InfoTooltip>
+              <button
+                ref={mobileControlsRef}
+                type="button"
+                onClick={() => {
+                  setControlCenterAnchor('mobile');
+                  setControlCenterOpen((prev) =>
+                    controlCenterAnchor === 'mobile' ? !prev : true,
+                  );
+                }}
+                aria-expanded={controlCenterOpen && controlCenterAnchor === 'mobile'}
+                aria-label="Controls and filters"
+                className={cn(
+                  'tactile-press relative inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors cursor-pointer',
+                  controlCenterOpen
+                    ? 'bg-white/[0.11] text-white'
+                    : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
                 )}
-              </div>
-            </header>
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                {showControlsIndicator && (
+                  <span
+                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full"
+                    style={{
+                      backgroundColor: listenAlong.active
+                        ? listenAlongAccent.accent
+                        : 'var(--accent-ember)',
+                    }}
+                  />
+                )}
+              </button>
+            </div>
 
             {/* Full-Bleed View Stage (NO centered max-w webpage container!) */}
             <main
@@ -831,6 +801,7 @@ function AppShell() {
                     <ListenAlongTab
                       live={live}
                       friends={friends}
+                      selectedUsers={selectedUsers}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
                       onFilterByUser={handleFilterByUser}
@@ -847,13 +818,13 @@ function AppShell() {
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
                       onFilterByUser={handleFilterByUser}
-                      liveStrip={
+                        liveStrip={
                         <LiveNowSection
                           live={live}
                           mode="compact"
                           selectedUsers={selectedUsers}
                           avatarMap={avatarMap}
-                          onOpenFull={() => setActiveTab('live')}
+                          onOpenFull={() => navigateTab('live')}
                           onSelectPlaylist={handleSelectPlaylist}
                           onFilterByUser={handleFilterByUser}
                         />
@@ -884,7 +855,8 @@ function AppShell() {
                       liveSnapshot={live.snapshot}
                       avatarMap={avatarMap}
                       focusedContextUri={focusedContextUri}
-                      onClearFocusedContext={() => setFocusedContextUri(null)}
+                      onClearFocusedContext={clearPlaylistContext}
+                      onSelectContextUri={navigatePlaylist}
                       onFilterByUser={handleFilterByUser}
                     />
                   </PageTransition>
@@ -909,6 +881,8 @@ function AppShell() {
                       days={days}
                       refreshTick={refreshTick}
                       avatarMap={avatarMap}
+                      focusedFriendUri={focusedFriendUri}
+                      onSelectFriend={navigateFriend}
                       onSelectPlaylist={handleSelectPlaylist}
                       onFilterByUser={handleFilterByUser}
                     />
@@ -922,13 +896,32 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
-            liveFriends={allLiveFriends}
+            liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
-              setActiveTab('listen-along');
+              navigateTab('listen-along');
               setMobileNavOpen(false);
             }}
           />
+
+          <ControlCenterPopover
+            open={controlCenterOpen}
+            onClose={() => setControlCenterOpen(false)}
+            anchorRef={
+              controlCenterAnchor === 'sidebar' ? sidebarControlsRef : mobileControlsRef
+            }
+            align={controlCenterAnchor === 'sidebar' ? 'start' : 'end'}
+            section={controlCenterSection}
+            onSectionChange={setControlCenterSection}
+            timeframe={timeframe}
+            onTimeframeChange={setTimeframe}
+            friends={friendOptions}
+            selectedUsers={selectedUsers}
+            onSelectedUsersChange={setSelectedUsers}
+            liveFriends={visibleLiveFriends}
+            avatarMap={avatarMap}
+          />
+          {sidebarContextMenu}
         </div>
       </TooltipProvider>
     </MotionConfig>

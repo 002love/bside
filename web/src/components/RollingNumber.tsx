@@ -1,14 +1,6 @@
-import { motion, useReducedMotion } from 'motion/react';
+import NumberFlow, { NumberFlowGroup, type Format } from '@number-flow/react';
+import { useReducedMotion } from 'motion/react';
 import { cn } from '@/lib/utils';
-
-const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-
-const ROLL_SPRING = {
-  type: 'spring' as const,
-  stiffness: 280,
-  damping: 28,
-  mass: 0.7,
-};
 
 export interface RollingNumberProps {
   value: string | number;
@@ -17,75 +9,154 @@ export interface RollingNumberProps {
   format?: (n: number) => string;
 }
 
-function DigitReel({ digit, reducedMotion }: { digit: number; reducedMotion: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="relative inline-block h-[1em] overflow-hidden leading-none"
-    >
-      {/* Invisible spacer locks width to a single tabular digit with zero layout shift */}
-      <span className="invisible block h-[1em] leading-none select-none">0</span>
-      <motion.span
-        initial={false}
-        animate={{ y: `${-digit * 100}%` }}
-        transition={reducedMotion ? { duration: 0 } : ROLL_SPRING}
-        className="absolute inset-x-0 top-0 flex h-[1em] flex-col leading-none will-change-transform"
-      >
-        {DIGITS.map((d) => (
-          <span
-            key={d}
-            className="flex h-[1em] shrink-0 items-center justify-center leading-none"
-          >
-            {d}
-          </span>
-        ))}
-      </motion.span>
-    </span>
-  );
+type Segment =
+  | {
+      kind: 'number';
+      value: number;
+      suffix?: string;
+      format?: Format;
+      key: string;
+    }
+  | {
+      kind: 'text';
+      text: string;
+      key: string;
+    };
+
+// Matches numbers (optional leading minus at start/after whitespace, optional comma grouping,
+// optional decimals) plus any immediately-attached short unit suffix like "%", "d", "h", "m".
+const NUMBER_TOKEN_RE =
+  /((?:(?:^|(?<=\s))-)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)([^\s\d.,;:!?()[\]{}/-]*)/g;
+
+function tokenizeValue(input: string): Segment[] {
+  const segments: Segment[] = [];
+  const suffixCounts = new Map<string, number>();
+  let lastIndex = 0;
+  let textIdx = 0;
+
+  NUMBER_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = NUMBER_TOKEN_RE.exec(input)) !== null) {
+    const [fullMatch, rawNumber, rawSuffix] = match;
+    const matchStart = match.index;
+
+    if (matchStart > lastIndex) {
+      segments.push({
+        kind: 'text',
+        text: input.slice(lastIndex, matchStart),
+        key: `t-${textIdx++}`,
+      });
+    }
+
+    const numericValue = Number(rawNumber.replace(/,/g, ''));
+    if (Number.isFinite(numericValue)) {
+      const dotIdx = rawNumber.indexOf('.');
+      const fractionDigits = dotIdx === -1 ? 0 : rawNumber.length - dotIdx - 1;
+      const suffix = rawSuffix || undefined;
+      const suffixKey = suffix ?? '_';
+      const occurrence = suffixCounts.get(suffixKey) ?? 0;
+      suffixCounts.set(suffixKey, occurrence + 1);
+
+      segments.push({
+        kind: 'number',
+        value: numericValue,
+        suffix,
+        format:
+          fractionDigits > 0
+            ? {
+                minimumFractionDigits: fractionDigits,
+                maximumFractionDigits: fractionDigits,
+              }
+            : undefined,
+        key: `n-${suffixKey}-${occurrence}`,
+      });
+    } else {
+      segments.push({
+        kind: 'text',
+        text: fullMatch,
+        key: `t-${textIdx++}`,
+      });
+    }
+
+    lastIndex = matchStart + fullMatch.length;
+  }
+
+  if (lastIndex < input.length) {
+    segments.push({
+      kind: 'text',
+      text: input.slice(lastIndex),
+      key: `t-${textIdx++}`,
+    });
+  }
+
+  return segments;
 }
 
 export function RollingNumber({ value, className, format }: RollingNumberProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const animated = !prefersReducedMotion;
 
-  const formatted =
-    typeof value === 'number'
-      ? format
-        ? format(value)
-        : value.toLocaleString()
-      : value;
+  if (typeof value === 'number' && !format) {
+    if (!Number.isFinite(value)) {
+      return <span className={cn('tabular-nums', className)}>{String(value)}</span>;
+    }
 
-  const chars = Array.from(formatted);
+    return (
+      <NumberFlow
+        value={value}
+        animated={animated}
+        respectMotionPreference
+        willChange
+        className={cn('tabular-nums', className)}
+      />
+    );
+  }
+
+  const text = typeof value === 'number' && format ? format(value) : String(value);
+  const segments = tokenizeValue(text);
+  const hasNumber = segments.some((seg) => seg.kind === 'number');
+
+  if (!hasNumber) {
+    return <span className={cn('tabular-nums', className)}>{text}</span>;
+  }
+
+  if (segments.length === 1 && segments[0].kind === 'number') {
+    const seg = segments[0];
+    return (
+      <NumberFlow
+        value={seg.value}
+        suffix={seg.suffix}
+        format={seg.format}
+        animated={animated}
+        respectMotionPreference
+        willChange
+        className={cn('tabular-nums', className)}
+      />
+    );
+  }
 
   return (
-    <span
-      aria-label={formatted}
-      className={cn('inline-flex items-center leading-none tabular-nums', className)}
-    >
-      {chars.map((char, idx) => {
-        const rightIdx = chars.length - 1 - idx;
-        const code = char.charCodeAt(0);
-        const isDigit = code >= 48 && code <= 57;
-
-        if (isDigit) {
-          return (
-            <DigitReel
-              key={`d-${rightIdx}`}
-              digit={code - 48}
-              reducedMotion={prefersReducedMotion}
+    <NumberFlowGroup>
+      <span className={cn('inline-flex items-baseline tabular-nums', className)}>
+        {segments.map((seg) =>
+          seg.kind === 'number' ? (
+            <NumberFlow
+              key={seg.key}
+              value={seg.value}
+              suffix={seg.suffix}
+              format={seg.format}
+              animated={animated}
+              respectMotionPreference
+              willChange
             />
-          );
-        }
-
-        return (
-          <span
-            key={`c-${rightIdx}-${char}`}
-            aria-hidden="true"
-            className="inline-flex h-[1em] items-center leading-none whitespace-pre"
-          >
-            {char}
-          </span>
-        );
-      })}
-    </span>
+          ) : (
+            <span key={seg.key} className="whitespace-pre">
+              {seg.text.replace(/ /g, '\u00A0')}
+            </span>
+          ),
+        )}
+      </span>
+    </NumberFlowGroup>
   );
 }

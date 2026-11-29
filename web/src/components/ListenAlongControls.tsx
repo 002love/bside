@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { Minus, Plus, RefreshCw } from 'lucide-react';
+import { ChevronDown, Minus, Plus } from 'lucide-react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { Switch } from '@/components/ui/switch';
 import { useListenAlongContext, usePlayerContext } from '@/headless';
@@ -58,47 +58,37 @@ export function ListenAlongSettingsFields({
       <div className={cn(compact ? 'space-y-3.5' : 'space-y-5')}>
         {/* Target Playback Device */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor={selectId}
-              className="block text-xs font-medium text-[var(--ink-secondary)]"
-            >
-              Target Spotify device
-            </label>
-            <button
-              type="button"
-              onClick={() => void player.refresh()}
-              className="inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
-              title="Refresh Spotify Connect devices"
-            >
-              <RefreshCw
-                className={cn('h-3 w-3', player.pendingAction === 'refresh' && 'animate-spin')}
-              />
-              {!compact && <span>Refresh</span>}
-            </button>
-          </div>
-          <select
-            id={selectId}
-            value={settings.device_id ?? ''}
-            onChange={(e) =>
-              void listenAlong.updateSettings({
-                device_id: e.target.value ? e.target.value : null,
-              })
-            }
-            className="h-8 w-full rounded-[7px] border border-white/[0.1] bg-[var(--bg-inset)] px-2.5 text-xs text-white transition-colors hover:border-white/[0.18] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
+          <label
+            htmlFor={selectId}
+            className="block text-xs font-medium text-[var(--ink-secondary)]"
           >
-            <option value="" className="bg-[#121216] text-white">
-              Auto (active device)
-              {player.activeDevice ? ` · ${player.activeDevice.name}` : ''}
-            </option>
-            {player.devices.map((d) => (
-              <option key={d.id} value={d.id} className="bg-[#121216] text-white">
-                {d.name}
-                {d.is_active ? ' (Active)' : ''}
-                {d.is_restricted ? ' · Restricted' : ''}
+            Target Spotify device
+          </label>
+          <div className="relative">
+            <select
+              id={selectId}
+              value={settings.device_id ?? ''}
+              onChange={(e) =>
+                void listenAlong.updateSettings({
+                  device_id: e.target.value ? e.target.value : null,
+                })
+              }
+              className="h-8 w-full appearance-none rounded-[8px] border-0 bg-white/[0.06] px-2.5 pr-8 text-xs text-white transition-colors hover:bg-white/[0.09] focus-visible:bg-white/[0.1] focus-visible:outline-none cursor-pointer"
+            >
+              <option value="" className="bg-[#121216] text-white">
+                Auto (active device)
+                {player.activeDevice ? ` · ${player.activeDevice.name}` : ''}
               </option>
-            ))}
-          </select>
+              {player.devices.map((d) => (
+                <option key={d.id} value={d.id} className="bg-[#121216] text-white">
+                  {d.name}
+                  {d.is_active ? ' (Active)' : ''}
+                  {d.is_restricted ? ' · Restricted' : ''}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+          </div>
           {!compact && resolvedDevice && settings.device_id == null && (
             <p className="text-[11px] text-[var(--ink-muted)]">
               Currently syncing to <span className="text-[var(--ink-secondary)]">{resolvedDevice.name}</span>.
@@ -109,7 +99,7 @@ export function ListenAlongSettingsFields({
         {/* Behavior Switches */}
         <div
           className={cn(
-            'space-y-3 border-t border-white/[0.07]',
+            'space-y-3 border-t border-white/[0.06]',
             compact ? 'pt-3' : 'pt-4',
           )}
         >
@@ -175,8 +165,8 @@ export function ListenAlongSettingsFields({
       <div
         className={cn(
           compact
-            ? 'space-y-3.5 border-t border-white/[0.07] pt-3'
-            : 'space-y-5 lg:border-l lg:border-white/[0.07] lg:pl-8',
+            ? 'space-y-3.5 border-t border-white/[0.06] pt-3'
+            : 'space-y-5 lg:border-l lg:border-white/[0.06] lg:pl-8',
         )}
       >
         {/* Latency Offset */}
@@ -195,7 +185,7 @@ export function ListenAlongSettingsFields({
                 disabled={busy || settings.latency_offset_ms <= MIN_LISTEN_ALONG_LATENCY_OFFSET_MS}
                 onClick={() => adjustLatency(-250)}
                 aria-label="Decrease latency offset by 250ms"
-                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[6px] bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
               >
                 <Minus className="h-3 w-3" />
               </button>
@@ -207,14 +197,14 @@ export function ListenAlongSettingsFields({
                 disabled={busy || settings.latency_offset_ms >= MAX_LISTEN_ALONG_LATENCY_OFFSET_MS}
                 onClick={() => adjustLatency(250)}
                 aria-label="Increase latency offset by 250ms"
-                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[6px] bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
               >
                 <Plus className="h-3 w-3" />
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-5 gap-1.5">
             {LATENCY_OFFSET_PRESETS_MS.map((ms) => {
               const active = settings.latency_offset_ms === ms;
               return (
@@ -229,10 +219,10 @@ export function ListenAlongSettingsFields({
                       : undefined
                   }
                   className={cn(
-                    'tactile-press h-6.5 cursor-pointer rounded-[6px] font-mono text-[10.5px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[10.5px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
                     active
-                      ? 'bg-white/[0.16] font-semibold text-white'
-                      : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.09] hover:text-white',
+                      ? 'bg-white/[0.14] font-semibold text-white'
+                      : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white',
                   )}
                 >
                   {ms > 0 ? `+${ms}` : ms}
@@ -248,7 +238,7 @@ export function ListenAlongSettingsFields({
         </div>
 
         {/* Drift Threshold */}
-        <div className="space-y-2 border-t border-white/[0.07] pt-3">
+        <div className="space-y-2 border-t border-white/[0.06] pt-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-medium text-white/90">Drift threshold</span>
@@ -263,7 +253,7 @@ export function ListenAlongSettingsFields({
                 disabled={busy || settings.drift_threshold_ms <= MIN_LISTEN_ALONG_DRIFT_THRESHOLD_MS}
                 onClick={() => adjustDrift(-500)}
                 aria-label="Decrease drift threshold by 0.5 seconds"
-                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[6px] bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
               >
                 <Minus className="h-3 w-3" />
               </button>
@@ -275,14 +265,14 @@ export function ListenAlongSettingsFields({
                 disabled={busy || settings.drift_threshold_ms >= MAX_LISTEN_ALONG_DRIFT_THRESHOLD_MS}
                 onClick={() => adjustDrift(500)}
                 aria-label="Increase drift threshold by 0.5 seconds"
-                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                className="tactile-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-[6px] bg-white/[0.05] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white disabled:pointer-events-none disabled:opacity-35"
               >
                 <Plus className="h-3 w-3" />
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-5 gap-1.5">
             {DRIFT_THRESHOLD_PRESETS_MS.map((ms) => {
               const active = settings.drift_threshold_ms === ms;
               return (
@@ -297,10 +287,10 @@ export function ListenAlongSettingsFields({
                       : undefined
                   }
                   className={cn(
-                    'tactile-press h-6.5 cursor-pointer rounded-[6px] font-mono text-[10.5px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[10.5px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
                     active
-                      ? 'bg-white/[0.16] font-semibold text-white'
-                      : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.09] hover:text-white',
+                      ? 'bg-white/[0.14] font-semibold text-white'
+                      : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white',
                   )}
                 >
                   {formatDriftThresholdSeconds(ms)}

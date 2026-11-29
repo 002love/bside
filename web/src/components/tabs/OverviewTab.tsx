@@ -7,7 +7,6 @@ import {
   ExternalLink,
   Flame,
   Sparkles,
-  Users,
 } from 'lucide-react';
 import {
   Area,
@@ -20,15 +19,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import {
-  ListenAlongButton,
-  PlayableCover,
-  QueueButton,
-} from '@/components/PlaybackActions';
+import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -38,6 +34,7 @@ import {
   formatMinutesTotal,
   formatRelativeTime,
   formatTotalTime,
+  matchesSelectedUsers,
 } from '@/lib/utils';
 import {
   buildUsersParam,
@@ -100,6 +97,7 @@ export function OverviewTab({
   const [loading, setLoading] = useState(true);
   const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
   const hasDataRef = useRef(false);
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const usersParam = buildUsersParam(selectedUsers);
 
@@ -264,8 +262,12 @@ export function OverviewTab({
     (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
     null;
 
-  const friendsSummary = data?.friends_summary ?? [];
-  const recentListens = data?.recent_listens ?? [];
+  const friendsSummary = (data?.friends_summary ?? []).filter((f) =>
+    matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
+  );
+  const recentListens = (data?.recent_listens ?? []).filter((l) =>
+    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+  );
 
   const heatmapSubtitle =
     days === 7
@@ -605,7 +607,16 @@ export function OverviewTab({
 
                 return (
                   <StaggerItem key={rowKey} index={idx}>
-                    <div className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
+                    <div
+                      onContextMenu={(e) =>
+                        openTrackMenu(e, {
+                          trackUri: track.track_uri || undefined,
+                          trackName: track.track_name,
+                          spotifyUrl: track.spotify_url || undefined,
+                        })
+                      }
+                      className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
+                    >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
@@ -837,16 +848,13 @@ export function OverviewTab({
         <section className="grid grid-cols-1 gap-10 px-6 py-8 lg:grid-cols-2 lg:px-8">
           {friendsSummary.length > 0 && (
             <div className="flex flex-col">
-              <div className="flex items-center justify-between pb-4">
-                <div>
-                  <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-                    Listeners
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                    Select a listener to filter stats
-                  </p>
-                </div>
-                <Users className="h-4 w-4 text-[var(--ink-muted)]" />
+              <div className="pb-4">
+                <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+                  Listeners
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  Select a listener to filter stats
+                </p>
               </div>
 
               <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
@@ -858,67 +866,53 @@ export function OverviewTab({
 
                   return (
                     <StaggerItem key={friend.user_uri} index={idx}>
-                      <div
+                      <button
+                        type="button"
+                        onClick={() => onFilterByUser?.(friend.user_uri)}
                         className={cn(
-                          'group -mx-2.5 flex items-center justify-between gap-2 rounded-[8px] pr-1.5 transition-colors',
+                          'tactile-press -mx-2.5 flex w-[calc(100%+20px)] cursor-pointer items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors',
                           isActive
                             ? 'bg-[var(--accent-ember-soft)]'
                             : 'hover:bg-white/[0.055]',
                         )}
                       >
-                        <button
-                          type="button"
-                          onClick={() => onFilterByUser?.(friend.user_uri)}
-                          className="tactile-press flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 rounded-[8px] py-2.5 pr-1 pl-2.5 text-left"
-                        >
-                          <div className="flex min-w-0 items-center gap-3">
-                            <UserAvatar
-                              name={friend.user_name}
-                              imageUrl={avatarUrl}
-                              size="sm"
-                              isLive={friend.is_live}
-                              isSelf={friend.is_self}
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={cn(
-                                    'truncate text-[13px] font-medium',
-                                    isActive ? 'text-[var(--accent-ember)]' : 'text-white',
-                                  )}
-                                >
-                                  {friend.user_name}
-                                </span>
-                                {friend.is_self && (
-                                  <span className="text-[11px] text-[var(--ink-muted)]">· You</span>
-                                )}
-                              </div>
-                              <div className="truncate text-xs text-[var(--ink-secondary)]">
-                                {friend.latest_track_name} · {friend.latest_artist_name}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="shrink-0 text-right">
-                            <div className="text-xs font-medium text-white tabular-nums">
-                              {friend.total_plays.toLocaleString()}
-                            </div>
-                            <div className="font-mono text-[11px] text-[var(--ink-muted)]">
-                              {formatRelativeTime(friend.last_active_ms)}
-                            </div>
-                          </div>
-                        </button>
-
-                        {!friend.is_self && (
-                          <ListenAlongButton
-                            userUri={friend.user_uri}
-                            userName={friend.user_name}
-                            variant="icon"
-                            isIdleTarget={!friend.is_live}
-                            subtleVisible={friend.is_live}
+                        <div className="flex min-w-0 items-center gap-3">
+                          <UserAvatar
+                            name={friend.user_name}
+                            imageUrl={avatarUrl}
+                            size="sm"
+                            isLive={friend.is_live}
+                            isSelf={friend.is_self}
                           />
-                        )}
-                      </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  'truncate text-[13px] font-medium',
+                                  isActive ? 'text-[var(--accent-ember)]' : 'text-white',
+                                )}
+                              >
+                                {friend.user_name}
+                              </span>
+                              {friend.is_self && (
+                                <span className="text-[11px] text-[var(--ink-muted)]">· You</span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-[var(--ink-secondary)]">
+                              {friend.latest_track_name} · {friend.latest_artist_name}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <div className="text-xs font-medium text-white tabular-nums">
+                            {friend.total_plays.toLocaleString()}
+                          </div>
+                          <div className="font-mono text-[11px] text-[var(--ink-muted)]">
+                            {formatRelativeTime(friend.last_active_ms)}
+                          </div>
+                        </div>
+                      </button>
                     </StaggerItem>
                   );
                 })}
@@ -948,7 +942,23 @@ export function OverviewTab({
 
                   return (
                     <StaggerItem key={listen.id} index={idx}>
-                      <div className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
+                      <div
+                        onContextMenu={(e) =>
+                          openTrackMenu(e, {
+                            trackUri: listen.track_uri,
+                            trackName: listen.track_name,
+                            spotifyUrl: listen.spotify_url,
+                            userUri: listen.user_uri,
+                            userName: listen.user_name,
+                            contextUri: listen.context_uri,
+                            contextType: listen.context_type,
+                            contextLabel,
+                            onFilterByUser,
+                            onSelectPlaylist,
+                          })
+                        }
+                        className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
+                      >
                         <div className="flex min-w-0 items-center gap-3">
                           <PlayableCover
                             src={listen.cover_url}
@@ -996,6 +1006,7 @@ export function OverviewTab({
                                       name={contextLabel}
                                       imageUrl={listen.context_image_url}
                                       contextType={listen.context_type}
+                                      contextUri={listen.context_uri}
                                       isPrivate={listen.context_is_private}
                                       size="xs"
                                     />
@@ -1007,15 +1018,9 @@ export function OverviewTab({
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <QueueButton
-                            trackUri={listen.track_uri}
-                            trackName={listen.track_name}
-                          />
-                          <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                            {formatRelativeTime(listen.played_at_ms)}
-                          </span>
-                        </div>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                          {formatRelativeTime(listen.played_at_ms)}
+                        </span>
                       </div>
                     </StaggerItem>
                   );
@@ -1025,6 +1030,8 @@ export function OverviewTab({
           )}
         </section>
       )}
+
+      {contextMenu}
     </div>
   );
 }

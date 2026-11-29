@@ -122,6 +122,17 @@ export function paletteFromRgbInt(colorInt: number): AccentPalette {
 
 export function fallbackPaletteForSeed(seed?: string | null): AccentPalette {
   if (!seed) return DEFAULT_PALETTE;
+  const lower = seed.trim().toLowerCase();
+  if (lower.includes(':collection') || lower.includes('liked songs')) {
+    return buildPaletteFromHsl(256, 0.78, 0.64);
+  }
+  if (
+    lower.includes(':dj') ||
+    lower.includes('37i9dqzf1eykqdzj48dyyq') ||
+    lower === 'dj'
+  ) {
+    return buildPaletteFromHsl(224, 0.82, 0.62);
+  }
   const hue = FALLBACK_HUES[hashString(seed) % FALLBACK_HUES.length];
   return buildPaletteFromHsl(hue, 0.68, 0.62);
 }

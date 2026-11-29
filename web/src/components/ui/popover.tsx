@@ -16,6 +16,7 @@ export interface PopoverSurfaceProps {
   onClose: () => void;
   anchorRef: RefObject<HTMLElement | null>;
   preferredWidth?: number;
+  side?: 'auto' | 'top' | 'bottom' | 'right';
   sideOffset?: number;
   collisionPadding?: number;
   align?: 'start' | 'end';
@@ -39,6 +40,7 @@ export function PopoverSurface({
   onClose,
   anchorRef,
   preferredWidth = 288,
+  side = 'auto',
   sideOffset = 8,
   collisionPadding = 12,
   align = 'end',
@@ -65,16 +67,32 @@ export function PopoverSurface({
     const maxAvailableWidth = Math.max(0, viewportWidth - collisionPadding * 2);
     const width = Math.min(preferredWidth, maxAvailableWidth);
 
-    const preferredLeft = align === 'end' ? rect.right - width : rect.left;
     const minLeft = viewportLeft + collisionPadding;
     const maxLeft = Math.max(minLeft, viewportLeft + viewportWidth - width - collisionPadding);
+
+    if (side === 'right') {
+      const preferredLeft = rect.right + sideOffset;
+      const left = Math.max(minLeft, Math.min(preferredLeft, maxLeft));
+      const maxHeight = Math.max(120, Math.floor(viewportHeight - collisionPadding * 2));
+      const top = Math.max(
+        viewportTop + collisionPadding,
+        Math.min(rect.top, viewportTop + viewportHeight - collisionPadding - 120),
+      );
+      setCoords({ left, top, width, maxHeight });
+      return;
+    }
+
+    const preferredLeft = align === 'end' ? rect.right - width : rect.left;
     const left = Math.max(minLeft, Math.min(preferredLeft, maxLeft));
 
     const belowTop = rect.bottom + sideOffset;
     const spaceBelow = viewportTop + viewportHeight - belowTop - collisionPadding;
     const spaceAbove = rect.top - sideOffset - (viewportTop + collisionPadding);
 
-    if (spaceBelow < 180 && spaceAbove > spaceBelow) {
+    const placeAbove =
+      side === 'top' || (side === 'auto' && spaceBelow < 180 && spaceAbove > spaceBelow);
+
+    if (placeAbove) {
       setCoords({
         left,
         bottom: window.innerHeight - rect.top + sideOffset,
@@ -89,7 +107,7 @@ export function PopoverSurface({
         maxHeight: Math.max(120, Math.floor(spaceBelow)),
       });
     }
-  }, [anchorRef, preferredWidth, sideOffset, collisionPadding, align]);
+  }, [anchorRef, preferredWidth, side, sideOffset, collisionPadding, align]);
 
   useLayoutEffect(() => {
     if (!open) {

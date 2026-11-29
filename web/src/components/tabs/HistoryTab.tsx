@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Download,
-  ExternalLink,
   Loader2,
   Lock,
   Repeat,
@@ -11,11 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { Input } from '@/components/ui/input';
 import { SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
+import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -58,7 +58,16 @@ const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
 ];
 
 const HISTORY_GRID_COLS =
-  'grid grid-cols-[minmax(0,1fr)_auto_60px] sm:grid-cols-[minmax(0,1fr)_136px_44px_76px_60px] md:grid-cols-[minmax(0,1fr)_136px_190px_44px_76px_60px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px_60px] items-center gap-3';
+  'grid grid-cols-[minmax(0,1fr)_76px] sm:grid-cols-[minmax(0,1fr)_140px_48px_76px] md:grid-cols-[minmax(0,1fr)_140px_200px_48px_76px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px] items-center gap-3';
+
+function shouldShowPrivateLock(
+  isPrivate?: boolean | null,
+  contextType?: string | null,
+): boolean {
+  if (!isPrivate) return false;
+  const normalized = (contextType ?? '').toLowerCase();
+  return normalized !== 'dj' && normalized !== 'liked_songs' && normalized !== 'collection';
+}
 
 interface DayGroup {
   key: string;
@@ -107,6 +116,7 @@ export function HistoryTab({
   const [hasMore, setHasMore] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef<number>(0);
@@ -308,13 +318,11 @@ export function HistoryTab({
 
   const hasActiveLocalFilter = playbackFilter !== 'all';
 
-  const countLabel = loading
-    ? 'Loading...'
-    : hasActiveLocalFilter
-      ? `${filteredItems.length.toLocaleString()} of ${items.length.toLocaleString()} loaded`
-      : total > 0
-        ? `${total.toLocaleString()} ${total === 1 ? 'listen' : 'listens'}`
-        : `${items.length.toLocaleString()} ${items.length === 1 ? 'listen' : 'listens'}`;
+  const countLabel = hasActiveLocalFilter
+    ? `${filteredItems.length.toLocaleString()} of ${items.length.toLocaleString()} loaded`
+    : total > 0
+      ? `${total.toLocaleString()} ${total === 1 ? 'listen' : 'listens'}`
+      : `${items.length.toLocaleString()} ${items.length === 1 ? 'listen' : 'listens'}`;
 
   return (
     <div className="w-full bg-[#09090b] px-6 py-6 lg:px-8">
@@ -325,7 +333,7 @@ export function HistoryTab({
             History
           </h1>
           <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            <RollingNumber value={countLabel} />
+            {loading ? 'Loading...' : <RollingNumber value={countLabel} />}
           </span>
         </div>
 
@@ -440,7 +448,6 @@ export function HistoryTab({
             <div className="hidden text-right sm:block">Status</div>
             <div className="hidden text-right lg:block">Duration</div>
             <div className="text-right">When</div>
-            <div aria-hidden="true" />
           </div>
 
           {dayGroups.map((group) => (
@@ -474,10 +481,28 @@ export function HistoryTab({
                   const hasClickableContext = Boolean(
                     onSelectPlaylist && isInspectableContext(item.context_type, item.context_uri),
                   );
+                  const showPrivateLock = shouldShowPrivateLock(
+                    item.context_is_private,
+                    item.context_type,
+                  );
 
                   return (
                     <StaggerItem key={item.id} index={idx}>
                       <div
+                        onContextMenu={(e) =>
+                          openTrackMenu(e, {
+                            trackUri: item.track_uri,
+                            trackName: item.track_name,
+                            spotifyUrl: trackUrl,
+                            userUri: item.user_uri,
+                            userName: item.user_name,
+                            contextUri: item.context_uri,
+                            contextType: item.context_type,
+                            contextLabel,
+                            onFilterByUser,
+                            onSelectPlaylist,
+                          })
+                        }
                         className={cn(
                           HISTORY_GRID_COLS,
                           'group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150 hover:bg-white/[0.055]',
@@ -561,9 +586,10 @@ export function HistoryTab({
                                   imageUrl={item.context_image_url}
                                   name={contextLabel}
                                   contextType={item.context_type}
+                                  contextUri={item.context_uri}
                                   isPrivate={item.context_is_private}
                                 />
-                                {item.context_is_private && (
+                                {showPrivateLock && (
                                   <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/80" />
                                 )}
                                 <span className="truncate">{contextLabel}</span>
@@ -575,9 +601,10 @@ export function HistoryTab({
                                   imageUrl={item.context_image_url}
                                   name={contextLabel}
                                   contextType={item.context_type}
+                                  contextUri={item.context_uri}
                                   isPrivate={item.context_is_private}
                                 />
-                                {item.context_is_private && (
+                                {showPrivateLock && (
                                   <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/80" />
                                 )}
                                 <span className="truncate">{contextLabel}</span>
@@ -625,26 +652,6 @@ export function HistoryTab({
                             </span>
                           </InfoTooltip>
                         </div>
-
-                        {/* 7. Queue + Link */}
-                        <div className="flex items-center justify-end gap-0.5">
-                          <QueueButton
-                            trackUri={item.track_uri}
-                            trackName={item.track_name}
-                          />
-                          {trackUrl && (
-                            <a
-                              href={trackUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Open in Spotify"
-                              aria-label={`Open ${item.track_name} in Spotify`}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-all duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                        </div>
                       </div>
                     </StaggerItem>
                   );
@@ -683,6 +690,8 @@ export function HistoryTab({
           </div>
         </div>
       )}
+
+      {contextMenu}
     </div>
   );
 }

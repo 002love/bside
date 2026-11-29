@@ -625,8 +625,14 @@ fn computes_friend_overlap_and_trendsetters() {
     assert_eq!(report.friend_pairs[0].friend_a, "Alice");
     assert_eq!(report.friend_pairs[0].friend_b, "Bob");
     assert!((report.friend_pairs[0].artist_jaccard - 1.0).abs() < 1e-9);
+    assert!((report.friend_pairs[0].artist_similarity - 1.0).abs() < 1e-9);
     assert!((report.friend_pairs[0].track_jaccard - 1.0).abs() < 1e-9);
+    assert!((report.friend_pairs[0].track_similarity - 1.0).abs() < 1e-9);
     assert!((report.friend_pairs[0].compatibility_score - 1.0).abs() < 1e-9);
+    assert_eq!(
+        report.friend_pairs[0].top_shared_artists,
+        vec!["ArtistA".to_string(), "ArtistB".to_string()]
+    );
 
     assert_eq!(report.shared_artists.len(), 2);
     assert_eq!(report.shared_artists[0].0, "ArtistA");
@@ -650,6 +656,222 @@ fn computes_friend_overlap_and_trendsetters() {
     assert_eq!(filtered.friend_pairs.len(), 1);
     assert_eq!(filtered.shared_tracks.len(), 1);
     assert_eq!(filtered.shared_tracks[0].track_name, "Shared One");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlap_weighted_cosine_favors_core_taste_over_broad_tail() {
+    let (dir, db_path) = temp_db_path("overlap_weighted_cosine");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+
+    let mut ts = now_ms - 10_000_000;
+    let mut insert = |user_uri: &str, user_name: &str, artist: &str, track_uri: &str| {
+        ts += 1_000;
+        let mut a = sample_activity(ts, track_uri, track_uri);
+        a.user.uri = user_uri.to_string();
+        a.user.name = user_name.to_string();
+        a.track.artist = Some(NamedUri {
+            uri: format!("spotify:artist:{artist}"),
+            name: artist.to_string(),
+        });
+        a.track.artists = vec![NamedUri {
+            uri: format!("spotify:artist:{artist}"),
+            name: artist.to_string(),
+        }];
+        db.insert_listen(&a).unwrap();
+    };
+
+    // Alice & Roma share two core artists heavily played by both, even though Roma also has
+    // a wide tail of 20 one-off artists that would tank raw Jaccard.
+    for _ in 0..20 {
+        insert("spotify:user:alice", "Alice", "CoreA", "spotify:track:core_a1");
+        insert("spotify:user:roma", "Roma", "CoreA", "spotify:track:core_a1");
+    }
+    for _ in 0..10 {
+        insert("spotify:user:alice", "Alice", "CoreB", "spotify:track:core_b1");
+        insert("spotify:user:roma", "Roma", "CoreB", "spotify:track:core_b1");
+    }
+    for i in 0..20 {
+        let artist = format!("RomaTail{i}");
+        let track = format!("spotify:track:roma_tail_{i}");
+        insert("spotify:user:roma", "Roma", &artist, &track);
+    }
+
+    // Alice & Bob have tiny libraries and only share 1 single one-off artist/track.
+    insert("spotify:user:alice", "Alice", "OneOff", "spotify:track:oneoff");
+    insert("spotify:user:bob", "Bob", "OneOff", "spotify:track:oneoff");
+    insert("spotify:user:bob", "Bob", "BobOnly1", "spotify:track:bob1");
+    insert("spotify:user:bob", "Bob", "BobOnly2", "spotify:track:bob2");
+
+    let report = db.query_overlap(Some(7), &[]).unwrap();
+    let alice_roma = report
+        .friend_pairs
+        .iter()
+        .find(|p| {
+            (p.friend_a == "Alice" && p.friend_b == "Roma")
+                || (p.friend_a == "Roma" && p.friend_b == "Alice")
+        })
+        .expect("Alice & Roma pair");
+    let alice_bob = report
+        .friend_pairs
+        .iter()
+        .find(|p| {
+            (p.friend_a == "Alice" && p.friend_b == "Bob")
+                || (p.friend_a == "Bob" && p.friend_b == "Alice")
+        })
+        .expect("Alice & Bob pair");
+
+    // Raw Jaccard would mistakenly rank Alice & Bob higher than Alice & Roma!
+    assert!(alice_bob.artist_jaccard > alice_roma.artist_jaccard);
+    // Play-weighted cosine similarity ranks Alice & Roma much higher.
+    assert!(alice_roma.artist_similarity > alice_bob.artist_similarity);
+    assert!(alice_roma.compatibility_score > alice_bob.compatibility_score);
+    assert_eq!(
+        alice_roma.top_shared_artists,
+        vec!["CoreA".to_string(), "CoreB".to_string()]
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlap_builds_taste_bridge_recommendations_in_both_directions() {
+    let (dir, db_path) = temp_db_path("overlap_taste_bridge");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+
+    let mut ts = now_ms - 10_000_000;
+    let mut insert =
+        |user_uri: &str, user_name: &str, artist: &str, track_uri: &str, track_name: &str| {
+            ts += 1_000;
+            let mut a = sample_activity(ts, track_uri, track_name);
+            a.user.uri = user_uri.to_string();
+            a.user.name = user_name.to_string();
+            a.track.artist = Some(NamedUri {
+                uri: format!("spotify:artist:{artist}"),
+                name: artist.to_string(),
+            });
+            a.track.artists = vec![NamedUri {
+                uri: format!("spotify:artist:{artist}"),
+                name: artist.to_string(),
+            }];
+            db.insert_listen(&a).unwrap();
+        };
+
+    // Shared artist: Both Alice and Roma play SharedArtist, on SharedHit.
+    for _ in 0..8 {
+        insert(
+            "spotify:user:alice",
+            "Alice",
+            "SharedArtist",
+            "spotify:track:shared_hit",
+            "Shared Hit",
+        );
+        insert(
+            "spotify:user:roma",
+            "Roma",
+            "SharedArtist",
+            "spotify:track:shared_hit",
+            "Shared Hit",
+        );
+    }
+    // Roma also heavily plays two other tracks by SharedArtist that Alice hasn't heard.
+    for _ in 0..10 {
+        insert(
+            "spotify:user:roma",
+            "Roma",
+            "SharedArtist",
+            "spotify:track:roma_deep_cut",
+            "Roma Deep Cut",
+        );
+    }
+    for _ in 0..3 {
+        insert(
+            "spotify:user:roma",
+            "Roma",
+            "SharedArtist",
+            "spotify:track:roma_b_side",
+            "Roma B-Side",
+        );
+    }
+
+    // Roma's core artist completely new to Alice: RomaCore (6 plays on Signature, 2 on Secondary)
+    for _ in 0..6 {
+        insert(
+            "spotify:user:roma",
+            "Roma",
+            "RomaCore",
+            "spotify:track:roma_sig",
+            "Signature Anthem",
+        );
+    }
+    for _ in 0..2 {
+        insert(
+            "spotify:user:roma",
+            "Roma",
+            "RomaCore",
+            "spotify:track:roma_sec",
+            "Secondary Song",
+        );
+    }
+    // Minor unseen artist by Roma
+    insert(
+        "spotify:user:roma",
+        "Roma",
+        "RomaMinor",
+        "spotify:track:roma_minor",
+        "Minor Track",
+    );
+
+    // Alice's core artist completely new to Roma: AliceCore
+    for _ in 0..5 {
+        insert(
+            "spotify:user:alice",
+            "Alice",
+            "AliceCore",
+            "spotify:track:alice_sig",
+            "Alice Signature",
+        );
+    }
+
+    let report = db.query_overlap(Some(7), &[]).unwrap();
+    assert_eq!(report.friend_pairs.len(), 1);
+    let pair = &report.friend_pairs[0];
+    assert_eq!(pair.friend_a, "Alice");
+    assert_eq!(pair.friend_b, "Roma");
+
+    // Recommendations for Alice to get closer to Roma:
+    assert_eq!(pair.bridge_for_a.shared_artist_tracks.len(), 2);
+    assert_eq!(
+        pair.bridge_for_a.shared_artist_tracks[0].track_name,
+        "Roma Deep Cut"
+    );
+    assert_eq!(pair.bridge_for_a.shared_artist_tracks[0].target_plays, 10);
+    assert_eq!(
+        pair.bridge_for_a.shared_artist_tracks[1].track_name,
+        "Roma B-Side"
+    );
+
+    assert_eq!(pair.bridge_for_a.core_artists.len(), 2);
+    assert_eq!(pair.bridge_for_a.core_artists[0].artist_name, "RomaCore");
+    assert_eq!(pair.bridge_for_a.core_artists[0].target_plays, 8);
+    assert_eq!(
+        pair.bridge_for_a.core_artists[0].sample_track_name,
+        "Signature Anthem"
+    );
+    assert_eq!(pair.bridge_for_a.core_artists[0].sample_track_plays, 6);
+    assert_eq!(pair.bridge_for_a.core_artists[1].artist_name, "RomaMinor");
+
+    // Recommendations for Roma to get closer to Alice:
+    assert!(pair.bridge_for_b.shared_artist_tracks.is_empty());
+    assert_eq!(pair.bridge_for_b.core_artists.len(), 1);
+    assert_eq!(pair.bridge_for_b.core_artists[0].artist_name, "AliceCore");
+    assert_eq!(
+        pair.bridge_for_b.core_artists[0].sample_track_name,
+        "Alice Signature"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
