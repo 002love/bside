@@ -8,6 +8,8 @@ import {
   Loader2,
   Lock,
   LogIn,
+  Pause,
+  Play,
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
@@ -18,14 +20,27 @@ import {
   SPRING_SMOOTH,
   StaggerItem,
 } from '@/components/ui/motion';
-import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import {
+  ListenAlongButton,
+  PlayableCover,
+  QueueButton,
+} from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useListenAlongContext, usePlayerContext } from '@/headless';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
-import { cn, formatContextLabel, formatDuration, formatRelativeTime } from '@/lib/utils';
+import { formatListenAlongStatus } from '@/lib/listenAlongUi';
+import {
+  cn,
+  formatContextLabel,
+  formatDuration,
+  formatRelativeTime,
+  isInspectableContext,
+  isSingleTrackContext,
+} from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem, LiveSnapshot } from '@/types/api';
 
 export interface LiveNowSectionProps {
@@ -136,6 +151,9 @@ export function formatTransportBadge(snapshot: LiveSnapshot | null): TransportBa
 }
 
 function formatContextTag(item: LiveFriendItem): string {
+  if (isSingleTrackContext(item.context_type, item.context_uri)) {
+    return 'Single track';
+  }
   const base =
     item.context_name ||
     (item.context_type ? formatContextLabel(item.context_type) : null);
@@ -233,9 +251,11 @@ function CompactLiveTrack({
     <StaggerItem index={index}>
       <div className="group relative flex items-center gap-3.5 overflow-hidden rounded-[10px] bg-white/[0.025] p-2.5 ring-1 ring-inset ring-white/[0.06] transition-colors duration-150 hover:bg-white/[0.055] hover:ring-white/[0.11]">
         {/* Crisp 56x56 album art as the clear visual anchor */}
-        <CoverArt
+        <PlayableCover
           src={friend.cover_url}
-          alt={friend.track_name}
+          trackUri={friend.track_uri}
+          trackName={friend.track_name}
+          accentColor={palette.accent}
           size="md"
           className="h-14 w-14 shrink-0 rounded-[7px] shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
           hoverZoom
@@ -279,6 +299,24 @@ function CompactLiveTrack({
                 {friend.is_self ? ' · You' : ''}
               </span>
             </button>
+
+            <div className="flex shrink-0 items-center gap-0.5">
+              <QueueButton
+                trackUri={friend.track_uri}
+                trackName={friend.track_name}
+                className="h-6 w-6"
+              />
+              {!friend.is_self && (
+                <ListenAlongButton
+                  userUri={friend.user_uri}
+                  userName={friend.user_name}
+                  accentColor={palette.accent}
+                  variant="icon"
+                  subtleVisible
+                  className="h-6 w-6"
+                />
+              )}
+            </div>
           </div>
         </div>
 
@@ -322,7 +360,9 @@ function LiveTrackRow({
   const rowPalette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const { hasDuration, elapsed, pct } = computeProgress(friend, now);
   const contextLabel = formatContextTag(friend);
-  const canOpenPlaylist = Boolean(friend.context_uri && onSelectPlaylist);
+  const canOpenPlaylist = Boolean(
+    onSelectPlaylist && isInspectableContext(friend.context_type, friend.context_uri),
+  );
 
   return (
     <StaggerItem index={index}>
@@ -339,9 +379,11 @@ function LiveTrackRow({
         title={`Spotlight ${friend.user_name} · ${friend.track_name}`}
         className="tactile-press group -mx-2.5 flex cursor-pointer items-center gap-3.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150 hover:bg-white/[0.055]"
       >
-        <CoverArt
+        <PlayableCover
           src={friend.cover_url}
-          alt={friend.track_name}
+          trackUri={friend.track_uri}
+          trackName={friend.track_name}
+          accentColor={rowPalette.accent}
           size="sm"
           hoverZoom
         />
@@ -460,9 +502,19 @@ function LiveTrackRow({
           </div>
         </div>
 
-        {/* Dancing EQ + Hover Spotify Link */}
-        <div className="flex shrink-0 items-center gap-2.5">
-          <PixelEq active color={rowPalette.accent} />
+        {/* Dancing EQ + Playback & Listen Along Actions */}
+        <div className="flex shrink-0 items-center gap-1">
+          <PixelEq active color={rowPalette.accent} className="mr-1.5" />
+          {!friend.is_self && (
+            <ListenAlongButton
+              userUri={friend.user_uri}
+              userName={friend.user_name}
+              accentColor={rowPalette.accent}
+              variant="icon"
+              subtleVisible
+            />
+          )}
+          <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
           <a
             href={friend.spotify_url}
             target="_blank"
@@ -492,6 +544,8 @@ export function LiveNowSection({
   const [collapsed, setCollapsed] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
   const [spotlightUserUri, setSpotlightUserUri] = useState<string | null>(null);
+  const player = usePlayerContext();
+  const listenAlong = useListenAlongContext();
 
   const { snapshot, loading, polling, now, pollNow } = live;
 
@@ -591,7 +645,9 @@ export function LiveNowSection({
 
   const renderContextButton = (friend: LiveFriendItem, compact = false) => {
     const label = formatContextTag(friend);
-    const canOpenPlaylist = Boolean(friend.context_uri && onSelectPlaylist);
+    const canOpenPlaylist = Boolean(
+      onSelectPlaylist && isInspectableContext(friend.context_type, friend.context_uri),
+    );
 
     const inner = (
       <>
@@ -819,6 +875,11 @@ export function LiveNowSection({
   // FULL-BLEED LIVE NOW VIEW
   const spotlightProgress = spotlightFriend ? computeProgress(spotlightFriend, now) : null;
   const spotlightReleaseYear = spotlightFriend?.release_date?.slice(0, 4);
+  const spotlightIsPlayerTrack = Boolean(
+    spotlightFriend && player.track?.uri === spotlightFriend.track_uri,
+  );
+  const spotlightIsPlayerPlaying =
+    spotlightIsPlayerTrack && player.isPlaying && !player.isPaused;
 
   return (
     <div className="w-full bg-[#09090b]">
@@ -893,9 +954,11 @@ export function LiveNowSection({
                 transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                 className="group flex flex-col gap-6 sm:flex-row sm:items-stretch"
               >
-                <CoverArt
+                <PlayableCover
                   src={spotlightFriend.cover_url}
-                  alt={spotlightFriend.track_name}
+                  trackUri={spotlightFriend.track_uri}
+                  trackName={spotlightFriend.track_name}
+                  accentColor={spotlightPalette.accent}
                   size="xl"
                   className="h-44 w-44 shrink-0 self-start shadow-[var(--shadow-art)]"
                   hoverZoom
@@ -963,10 +1026,84 @@ export function LiveNowSection({
                     </div>
                   </div>
 
-                  {/* Bottom group: Context + Progress Bar flush with bottom of artwork */}
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {/* Bottom group: Playback actions + Context + Progress Bar flush with bottom of artwork */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (spotlightIsPlayerTrack) {
+                            void player.togglePlay();
+                          } else {
+                            void player.play({ track_uri: spotlightFriend.track_uri });
+                          }
+                        }}
+                        className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold tracking-[-0.01em] text-[#09090b] shadow-[0_4px_16px_rgba(0,0,0,0.35)] transition-colors hover:bg-white/90"
+                      >
+                        {spotlightIsPlayerPlaying ? (
+                          <>
+                            <Pause className="h-3.5 w-3.5 fill-current" />
+                            <span>Pause</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                            <span>Play</span>
+                          </>
+                        )}
+                      </button>
+
+                      {!spotlightFriend.is_self && (
+                        <>
+                          <ListenAlongButton
+                            userUri={spotlightFriend.user_uri}
+                            userName={spotlightFriend.user_name}
+                            accentColor={spotlightPalette.accent}
+                            variant="pill"
+                          />
+                          {listenAlong.isFollowing(spotlightFriend.user_uri) && (
+                            <>
+                              <span className="font-mono text-[11px] tabular-nums text-white/75">
+                                {
+                                  formatListenAlongStatus(
+                                    listenAlong.status,
+                                    listenAlong.driftMs,
+                                    listenAlong.state?.last_error ?? null,
+                                  ).label
+                                }
+                              </span>
+                              {(listenAlong.diverged || listenAlong.status === 'error') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void listenAlong.resync()}
+                                  disabled={listenAlong.pendingAction === 'resync'}
+                                  className="tactile-press inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-[var(--warning)] px-2.5 text-[11px] font-semibold text-[#09090b] transition-colors hover:bg-[#f5c470] disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={cn(
+                                      'h-3 w-3',
+                                      listenAlong.pendingAction === 'resync' && 'animate-spin',
+                                    )}
+                                  />
+                                  <span>Resync</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </>
+                      )}
+
+                      <QueueButton
+                        trackUri={spotlightFriend.track_uri}
+                        trackName={spotlightFriend.track_name}
+                        alwaysVisible
+                        className="h-8 w-8 rounded-full border border-white/15 bg-black/30 text-white/80 backdrop-blur-md hover:border-white/30 hover:bg-black/50 hover:text-white"
+                      />
+
+                      <span className="hidden h-4 w-px bg-white/15 sm:inline-block" />
+
                       {renderContextButton(spotlightFriend)}
+
                       <a
                         href={spotlightFriend.spotify_url}
                         target="_blank"
@@ -1161,9 +1298,10 @@ export function LiveNowSection({
             {recentFriends.map((friend, idx) => (
               <StaggerItem key={friend.user_uri} index={idx}>
                 <div className="group -mx-2.5 flex items-center gap-3.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150 hover:bg-white/[0.055]">
-                  <CoverArt
+                  <PlayableCover
                     src={friend.cover_url}
-                    alt={friend.track_name}
+                    trackUri={friend.track_uri}
+                    trackName={friend.track_name}
                     size="sm"
                     hoverZoom
                   />
@@ -1210,11 +1348,20 @@ export function LiveNowSection({
                     )}
                   </div>
 
-                  {/* Relative time + hover Spotify link */}
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                  {/* Relative time + listen along (wait) + queue + hover Spotify link */}
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className="mr-1 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
                       {formatRelativeTime(friend.timestamp_ms)}
                     </span>
+                    {!friend.is_self && (
+                      <ListenAlongButton
+                        userUri={friend.user_uri}
+                        userName={friend.user_name}
+                        variant="icon"
+                        isIdleTarget
+                      />
+                    )}
+                    <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
                     <a
                       href={friend.spotify_url}
                       target="_blank"

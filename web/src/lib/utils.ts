@@ -24,12 +24,18 @@ export function formatTotalTime(ms: number | null | undefined): string {
   const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
   const minutes = totalMinutes % 60;
   if (days > 0) {
-    return `${days}d ${hours}h`;
+    return `${days}d ${hours}h ${minutes}m`;
   }
   if (hours > 0) {
     return `${hours}h ${minutes}m`;
   }
   return `${minutes}m`;
+}
+
+export function formatMinutesTotal(ms: number | null | undefined): string {
+  if (ms == null || ms <= 0) return '0 min';
+  const totalMinutes = Math.floor(ms / 60000);
+  return `${totalMinutes.toLocaleString()} min`;
 }
 
 export function formatRelativeTime(ms: number | null | undefined): string {
@@ -93,7 +99,41 @@ export function formatContextLabel(type: string | null | undefined): string {
       return 'Radio';
     case 'show':
       return 'Podcast';
-    default:
-      return type ? type.replace(/_/g, ' ') : 'Unknown';
+    case 'track':
+      return 'Single track';
+    case 'search':
+      return 'Search';
+    case 'other':
+      return 'Direct play';
+    default: {
+      if (!type) return 'Unknown';
+      const normalized = type.replace(/_/g, ' ');
+      return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    }
   }
+}
+
+export function isSingleTrackContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+): boolean {
+  return (
+    (contextType ?? '').toLowerCase() === 'track' ||
+    (contextUri ?? '').toLowerCase().startsWith('spotify:track:')
+  );
+}
+
+export function isInspectableContext(
+  contextType?: string | null,
+  contextUri?: string | null,
+): boolean {
+  if (!contextUri) return false;
+  if (isSingleTrackContext(contextType, contextUri)) return false;
+  if (
+    (contextType ?? '').toLowerCase() === 'search' ||
+    (contextUri ?? '').toLowerCase().startsWith('spotify:search:')
+  ) {
+    return false;
+  }
+  return true;
 }

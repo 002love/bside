@@ -13,10 +13,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
-import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { PlayableCover, QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
+import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import {
   cn,
@@ -25,6 +26,8 @@ import {
   formatContextLabel,
   formatDuration,
   formatRelativeTime,
+  isInspectableContext,
+  isSingleTrackContext,
   spotifyUriToUrl,
 } from '@/lib/utils';
 import {
@@ -55,7 +58,7 @@ const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
 ];
 
 const HISTORY_GRID_COLS =
-  'grid grid-cols-[minmax(0,1fr)_auto_28px] sm:grid-cols-[minmax(0,1fr)_136px_44px_76px_28px] md:grid-cols-[minmax(0,1fr)_136px_190px_44px_76px_28px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px_28px] items-center gap-3';
+  'grid grid-cols-[minmax(0,1fr)_auto_60px] sm:grid-cols-[minmax(0,1fr)_136px_44px_76px_60px] md:grid-cols-[minmax(0,1fr)_136px_190px_44px_76px_60px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px_60px] items-center gap-3';
 
 interface DayGroup {
   key: string;
@@ -107,6 +110,7 @@ export function HistoryTab({
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef<number>(0);
+  const lastFilterKeyRef = useRef<string | null>(null);
 
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
 
@@ -116,12 +120,14 @@ export function HistoryTab({
   }, [query]);
 
   const fetchPage = useCallback(
-    async (nextOffset: number, replace: boolean) => {
+    async (nextOffset: number, replace: boolean, silent = false) => {
       const reqId = ++requestIdRef.current;
-      if (replace) {
-        setLoading(true);
-      } else {
-        setLoadingMore(true);
+      if (!silent) {
+        if (replace) {
+          setLoading(true);
+        } else {
+          setLoadingMore(true);
+        }
       }
 
       const params = new URLSearchParams();
@@ -138,33 +144,50 @@ export function HistoryTab({
 
         if (Array.isArray(data)) {
           setItems((prev) => {
-            if (replace) return data;
+            if (replace && !silent) return data;
+            if (replace && silent) {
+              if (prev.length <= PAGE_SIZE) return data;
+              const freshIds = new Set(data.map((r) => r.id));
+              return [...data, ...prev.filter((r) => !freshIds.has(r.id))];
+            }
             const seen = new Set(prev.map((r) => r.id));
             return [...prev, ...data.filter((r) => !seen.has(r.id))];
           });
           setTotal((prev) => (replace ? data.length : prev + data.length));
-          setOffset(nextOffset);
-          setHasMore(false);
+          if (!silent) {
+            setOffset(nextOffset);
+            setHasMore(false);
+          }
         } else {
           const pageItems = Array.isArray(data.items) ? data.items : [];
+          const nextTotal = typeof data.total === 'number' ? data.total : pageItems.length;
           setItems((prev) => {
-            if (replace) return pageItems;
+            if (replace && !silent) return pageItems;
+            if (replace && silent) {
+              if (prev.length <= PAGE_SIZE) return pageItems;
+              const freshIds = new Set(pageItems.map((r) => r.id));
+              return [...pageItems, ...prev.filter((r) => !freshIds.has(r.id))];
+            }
             const seen = new Set(prev.map((r) => r.id));
             return [...prev, ...pageItems.filter((r) => !seen.has(r.id))];
           });
-          setTotal(typeof data.total === 'number' ? data.total : pageItems.length);
-          setOffset(typeof data.offset === 'number' ? data.offset : nextOffset);
-          setHasMore(Boolean(data.has_more));
+          setTotal(nextTotal);
+          if (!silent) {
+            setOffset(typeof data.offset === 'number' ? data.offset : nextOffset);
+            setHasMore(Boolean(data.has_more));
+          } else {
+            setHasMore((prevHasMore) => prevHasMore || Boolean(data.has_more));
+          }
         }
       } catch {
         if (reqId !== requestIdRef.current) return;
-        if (replace) {
+        if (replace && !silent) {
           setItems([]);
           setTotal(0);
           setHasMore(false);
         }
       } finally {
-        if (reqId === requestIdRef.current) {
+        if (reqId === requestIdRef.current && !silent) {
           setLoading(false);
           setLoadingMore(false);
         }
@@ -173,13 +196,21 @@ export function HistoryTab({
     [usersParam, days, debouncedQuery],
   );
 
-  // Reset and load first page whenever filters/search/refresh change
+  // Full reset only when filters/search actually change; silent merge on background refreshTick
   useEffect(() => {
-    setItems([]);
-    setOffset(0);
-    setHasMore(false);
-    void fetchPage(0, true);
-  }, [fetchPage, refreshTick]);
+    const filterKey = `${usersParam ?? ''}|${days ?? 'all'}|${debouncedQuery}`;
+    const filtersChanged = lastFilterKeyRef.current !== filterKey;
+    lastFilterKeyRef.current = filterKey;
+
+    if (filtersChanged) {
+      setItems([]);
+      setOffset(0);
+      setHasMore(false);
+      void fetchPage(0, true, false);
+    } else {
+      void fetchPage(0, true, true);
+    }
+  }, [fetchPage, usersParam, days, debouncedQuery, refreshTick]);
 
   const handleLoadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
@@ -247,9 +278,10 @@ export function HistoryTab({
     ];
     const rows = filteredItems.map((item) => {
       const artists = item.all_artists || item.artist_name;
-      const context =
-        item.context_name ||
-        (item.context_type ? formatContextLabel(item.context_type) : '');
+      const context = isSingleTrackContext(item.context_type, item.context_uri)
+        ? 'Single track'
+        : item.context_name ||
+          (item.context_type ? formatContextLabel(item.context_type) : '');
       const url =
         (item.spotify_url && item.spotify_url.startsWith('https://')
           ? item.spotify_url
@@ -293,7 +325,7 @@ export function HistoryTab({
             History
           </h1>
           <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            {countLabel}
+            <RollingNumber value={countLabel} />
           </span>
         </div>
 
@@ -432,13 +464,16 @@ export function HistoryTab({
                     (item.spotify_url && item.spotify_url.startsWith('https://')
                       ? item.spotify_url
                       : spotifyUriToUrl(item.track_uri)) ?? null;
-                  const contextLabel =
-                    item.context_name ||
-                    (item.context_type ? formatContextLabel(item.context_type) : null);
+                  const contextLabel = isSingleTrackContext(item.context_type, item.context_uri)
+                    ? 'Single track'
+                    : item.context_name ||
+                      (item.context_type ? formatContextLabel(item.context_type) : null);
                   const userAvatarUrl =
                     item.user_image_url ??
                     lookupAvatar(avatarMap, item.user_uri, item.user_name);
-                  const hasClickableContext = Boolean(item.context_uri && onSelectPlaylist);
+                  const hasClickableContext = Boolean(
+                    onSelectPlaylist && isInspectableContext(item.context_type, item.context_uri),
+                  );
 
                   return (
                     <StaggerItem key={item.id} index={idx}>
@@ -450,9 +485,10 @@ export function HistoryTab({
                       >
                         {/* 1. Cover + Track / Artist */}
                         <div className="flex min-w-0 items-center gap-3">
-                          <CoverArt
+                          <PlayableCover
                             src={item.cover_url}
-                            alt={item.track_name}
+                            trackUri={item.track_uri}
+                            trackName={item.track_name}
                             size="sm"
                             hoverZoom
                           />
@@ -590,8 +626,12 @@ export function HistoryTab({
                           </InfoTooltip>
                         </div>
 
-                        {/* 7. Link */}
-                        <div className="flex justify-end">
+                        {/* 7. Queue + Link */}
+                        <div className="flex items-center justify-end gap-0.5">
+                          <QueueButton
+                            trackUri={item.track_uri}
+                            trackName={item.track_name}
+                          />
                           {trackUrl && (
                             <a
                               href={trackUrl}

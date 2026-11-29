@@ -5,6 +5,27 @@ export interface AccountProfile {
   image_url: string | null;
 }
 
+export interface TopTrackStat {
+  track_uri: string;
+  track_name: string;
+  artist_name: string;
+  cover_url: string | null;
+  spotify_url: string;
+  play_count: number;
+}
+
+export interface DailyPlayCount {
+  date: string; // "YYYY-MM-DD"
+  plays: number;
+  listened_ms: number;
+}
+
+export interface DailyHourlyRow {
+  date: string; // "YYYY-MM-DD"
+  weekday: number; // 0 = Mon .. 6 = Sun
+  hours: number[]; // length 24
+}
+
 export interface StatsSummary {
   total_plays: number;
   unique_tracks: number;
@@ -32,6 +53,9 @@ export interface StatsSummary {
   heatmap_grid: number[][];
   session_count: number;
   avg_session_ms: number | null;
+  top_tracks_detailed?: TopTrackStat[];
+  daily_plays?: DailyPlayCount[];
+  recent_hourly_grid?: DailyHourlyRow[];
 }
 
 export interface FriendSummary {
@@ -203,6 +227,60 @@ export interface ProfileEvent {
   user_name: string;
   event_type: string;
   summary: string;
+}
+
+export interface SocialEdgeItem {
+  target_uri: string;
+  target_name: string;
+  target_image_url: string | null;
+  target_type: 'user' | 'artist' | string;
+  status: 'active' | 'removed' | string;
+  first_seen_ms: number;
+  last_seen_ms: number;
+  removed_at_ms: number | null;
+  is_mutual: boolean;
+  is_new: boolean;
+  is_tracked_friend: boolean;
+}
+
+export interface SocialCounts {
+  followers_active: number;
+  following_active: number;
+  mutuals: number;
+  new_followers: number;
+  lost_followers: number;
+  new_following: number;
+  unfollowed: number;
+}
+
+export interface UserSocialReport {
+  user_uri: string;
+  user_name: string;
+  followers_synced_at_ms: number | null;
+  following_synced_at_ms: number | null;
+  initial_followers_sync_ms: number | null;
+  initial_following_sync_ms: number | null;
+  followers: SocialEdgeItem[];
+  following: SocialEdgeItem[];
+  recent_changes: ProfileEvent[];
+  counts: SocialCounts;
+}
+
+export interface CircleConnection {
+  from_uri: string;
+  from_name: string;
+  from_image_url: string | null;
+  to_uri: string;
+  to_name: string;
+  to_image_url: string | null;
+  is_mutual: boolean;
+  first_seen_ms: number;
+}
+
+export interface SocialNetworkSummary {
+  connections: CircleConnection[];
+  recent_changes: ProfileEvent[];
+  tracked_user_count: number;
 }
 
 export type TimeframeKey = '7' | '30' | '90' | 'all';

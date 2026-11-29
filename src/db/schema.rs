@@ -103,6 +103,7 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             image_url TEXT,
             first_seen_ms INTEGER NOT NULL,
             last_seen_ms INTEGER NOT NULL,
+            missed_polls INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_uri, playlist_uri)
         );
 
@@ -119,10 +120,35 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS user_social_edges (
+            owner_uri TEXT NOT NULL,
+            relation_type TEXT NOT NULL,
+            target_uri TEXT NOT NULL,
+            target_name TEXT NOT NULL,
+            target_image_url TEXT,
+            target_type TEXT NOT NULL DEFAULT 'user',
+            status TEXT NOT NULL DEFAULT 'active',
+            first_seen_ms INTEGER NOT NULL,
+            last_seen_ms INTEGER NOT NULL,
+            removed_at_ms INTEGER,
+            missed_polls INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (owner_uri, relation_type, target_uri)
+        );
+
+        CREATE TABLE IF NOT EXISTS user_social_sync_state (
+            owner_uri TEXT NOT NULL,
+            relation_type TEXT NOT NULL,
+            initial_sync_ms INTEGER NOT NULL,
+            last_sync_ms INTEGER NOT NULL,
+            sync_count INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (owner_uri, relation_type)
+        );
         ",
     )?;
 
     migrate_listens_table(conn)?;
+    migrate_friend_public_playlists_table(conn)?;
 
     conn.execute_batch(
         "
@@ -140,6 +166,10 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             ON friend_public_playlists(user_uri);
         CREATE INDEX IF NOT EXISTS idx_profile_events_time
             ON profile_events(detected_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_social_edges_owner
+            ON user_social_edges(owner_uri, relation_type, status);
+        CREATE INDEX IF NOT EXISTS idx_social_edges_target
+            ON user_social_edges(target_uri, relation_type, status);
         ",
     )?;
 
@@ -153,6 +183,7 @@ const REPAIR_V2_KEY: &str = "repair_v2_end_of_track_dedupe";
 const REPAIR_V3_KEY: &str = "repair_v3_per_user_liked_songs";
 const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
 const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
+const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
 
 fn run_one_time_repairs(conn: &Connection) -> Result<()> {
     let v5_done: bool = conn
@@ -209,6 +240,43 @@ fn run_one_time_repairs(conn: &Connection) -> Result<()> {
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, '1')",
             [REPAIR_V4_KEY],
         )?;
+    }
+
+    let v6_done: bool = conn
+        .query_row(
+            "SELECT 1 FROM schema_meta WHERE key = ?1 LIMIT 1",
+            [REPAIR_V6_KEY],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+
+    if !v6_done {
+        super::profiles::repair_v6_phantom_playlist_churn(conn)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [REPAIR_V6_KEY],
+        )?;
+    }
+
+    Ok(())
+}
+
+fn migrate_friend_public_playlists_table(conn: &Connection) -> Result<()> {
+    let mut existing_cols: HashSet<String> = HashSet::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(friend_public_playlists)")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        for col in rows {
+            existing_cols.insert(col?);
+        }
+    }
+
+    if !existing_cols.contains("missed_polls") {
+        conn.execute(
+            "ALTER TABLE friend_public_playlists ADD COLUMN missed_polls INTEGER NOT NULL DEFAULT 0",
+            [],
+        )
+        .context("Failed to migrate friend_public_playlists column `missed_polls`")?;
     }
 
     Ok(())

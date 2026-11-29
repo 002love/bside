@@ -8,6 +8,10 @@ fn default_item_type() -> String {
     "track".to_string()
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct BuddyListResponse {
     #[serde(default)]
@@ -147,8 +151,32 @@ pub struct UserProfileSnapshot {
     pub following_count: Option<i64>,
     #[serde(default)]
     pub public_playlists: Vec<PublicPlaylist>,
+    #[serde(default = "default_true")]
+    pub public_playlists_present: bool,
+    #[serde(default)]
+    pub total_public_playlists_count: Option<i64>,
     #[serde(default)]
     pub recently_played_artists: Vec<NamedUri>,
+    #[serde(default = "default_true")]
+    pub recently_played_artists_present: bool,
+}
+
+impl Default for UserProfileSnapshot {
+    fn default() -> Self {
+        Self {
+            user_uri: String::new(),
+            user_name: String::new(),
+            image_url: None,
+            color: None,
+            followers_count: None,
+            following_count: None,
+            public_playlists: Vec::new(),
+            public_playlists_present: true,
+            total_public_playlists_count: None,
+            recently_played_artists: Vec::new(),
+            recently_played_artists_present: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -166,12 +194,39 @@ pub struct PublicPlaylist {
     pub image_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SocialProfileItem {
+    pub uri: String,
+    pub name: String,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub color: Option<i64>,
+    #[serde(default)]
+    pub followers_count: Option<i64>,
+    #[serde(default)]
+    pub following_count: Option<i64>,
+    pub target_type: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SocialRelationSnapshot {
+    pub user_uri: String,
+    pub relation_type: String,
+    #[serde(default)]
+    pub items: Vec<SocialProfileItem>,
+    #[serde(default = "default_true")]
+    pub list_present: bool,
+}
+
 /// Cached display names and metadata for users, playlists, and tracks/episodes
 /// so polling and real-time push updates only fetch uncached metadata.
 #[derive(Default)]
 pub struct NameCache {
     pub(super) profiles: HashMap<String, (Option<String>, Option<String>)>,
     pub(super) playlists: HashMap<String, PlaylistInfo>,
+    pub(super) albums: HashMap<String, (String, Option<String>)>,
+    pub(super) artists: HashMap<String, String>,
     pub(super) tracks: HashMap<String, FriendTrack>,
     track_order: VecDeque<String>,
 }
@@ -382,6 +437,10 @@ pub fn classify_context_type(uri: &str, name: &str) -> &'static str {
         "track"
     } else if uri.contains(":show:") {
         "show"
+    } else if uri.contains(":station:") {
+        "radio"
+    } else if uri.starts_with("spotify:search:") {
+        "search"
     } else {
         "other"
     }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search, Users, X } from 'lucide-react';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PopoverSurface } from '@/components/ui/popover';
@@ -17,6 +17,8 @@ export interface FriendMultiSelectProps {
   friends: FriendOption[];
   selectedUsers: string[];
   onChange: (next: string[]) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
@@ -24,15 +26,49 @@ export function FriendMultiSelect({
   friends,
   selectedUsers,
   onChange,
+  open: controlledOpen,
+  onOpenChange,
   className,
 }: FriendMultiSelectProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
-  const closePopover = useCallback(() => setOpen(false), []);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+
+  const setOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved = typeof next === 'function' ? next(open) : next;
+      if (!isControlled) {
+        setInternalOpen(resolved);
+      }
+      onOpenChange?.(resolved);
+    },
+    [isControlled, onOpenChange, open],
+  );
+
+  const closePopover = useCallback(() => setOpen(false), [setOpen]);
+
+  const showSearch = friends.length > 4;
+
+  // Autofocus search when popover opens; reset query when it closes
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      return;
+    }
+    if (!showSearch) return;
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, showSearch]);
 
   const selectedSet = useMemo(() => new Set(selectedUsers), [selectedUsers]);
   const selfOption = useMemo(() => friends.find((f) => f.is_self) ?? null, [friends]);
+  const liveFriends = useMemo(() => friends.filter((f) => f.is_live), [friends]);
 
   const selectedFriends = useMemo(
     () => friends.filter((f) => selectedSet.has(f.user_uri)),
@@ -53,15 +89,32 @@ export function FriendMultiSelect({
     }
   };
 
+  const selectOnlyUser = (uri: string) => {
+    onChange([uri]);
+    closePopover();
+  };
+
   const selectAll = () => onChange([]);
   const selectOnlyMe = () => {
     if (selfOption) onChange([selfOption.user_uri]);
+  };
+  const selectLiveNow = () => {
+    if (liveFriends.length > 0) {
+      onChange(liveFriends.map((f) => f.user_uri));
+    }
   };
 
   const isOnlyMeActive =
     selfOption != null &&
     selectedUsers.length === 1 &&
     selectedUsers[0] === selfOption.user_uri;
+
+  const isLiveNowActive =
+    liveFriends.length > 0 &&
+    selectedUsers.length === liveFriends.length &&
+    liveFriends.every((f) => selectedSet.has(f.user_uri));
+
+  const isFiltered = selectedUsers.length > 0;
 
   return (
     <div ref={containerRef} className={cn('relative inline-block', className)}>
@@ -71,8 +124,12 @@ export function FriendMultiSelect({
         aria-expanded={open}
         aria-haspopup="listbox"
         className={cn(
-          'tactile-press inline-flex h-8 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] cursor-pointer',
-          open && 'border-[var(--border-strong)] bg-[var(--bg-elevated)]',
+          'tactile-press inline-flex h-7 items-center gap-1.5 rounded-[7px] border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] cursor-pointer',
+          isFiltered
+            ? 'border-white/[0.15] bg-white/[0.08] text-white hover:bg-white/[0.12]'
+            : open
+              ? 'border-white/[0.12] bg-white/[0.07] text-white'
+              : 'border-transparent bg-transparent text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
         )}
       >
         {selectedFriends.length === 0 ? (
@@ -85,7 +142,7 @@ export function FriendMultiSelect({
                     name={friend.user_name}
                     imageUrl={friend.image_url}
                     size="xs"
-                    className="ring-1 ring-[var(--bg-surface)]"
+                    className="ring-1 ring-[#09090b]"
                   />
                 ))}
               </span>
@@ -119,7 +176,7 @@ export function FriendMultiSelect({
                   name={friend.user_name}
                   imageUrl={friend.image_url}
                   size="xs"
-                  className="ring-1 ring-[var(--bg-surface)]"
+                  className="ring-1 ring-[#09090b]"
                 />
               ))}
             </span>
@@ -130,7 +187,7 @@ export function FriendMultiSelect({
         )}
         <ChevronDown
           className={cn(
-            'h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform duration-150',
+            'h-3 w-3 text-[var(--ink-muted)] transition-transform duration-150',
             open && 'rotate-180',
           )}
         />
@@ -140,18 +197,18 @@ export function FriendMultiSelect({
         open={open}
         onClose={closePopover}
         anchorRef={containerRef}
-        preferredWidth={280}
+        preferredWidth={296}
         role="listbox"
         aria-multiselectable="true"
         className="flex flex-col overflow-hidden p-2"
       >
-        <div className="flex shrink-0 items-center justify-between gap-1.5 pb-2">
-          <div className="flex items-center gap-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 pb-2">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={selectAll}
               className={cn(
-                'rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
                 selectedUsers.length === 0
                   ? 'bg-[var(--bg-active)] text-[var(--ink-primary)]'
                   : 'text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]',
@@ -164,7 +221,7 @@ export function FriendMultiSelect({
                 type="button"
                 onClick={selectOnlyMe}
                 className={cn(
-                  'rounded-[6px] px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                  'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
                   isOnlyMeActive
                     ? 'bg-[var(--bg-active)] text-[var(--ink-primary)]'
                     : 'text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]',
@@ -173,8 +230,24 @@ export function FriendMultiSelect({
                 Only me
               </button>
             )}
+            {liveFriends.length > 0 && (
+              <button
+                type="button"
+                onClick={selectLiveNow}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                  isLiveNowActive
+                    ? 'bg-[var(--bg-active)] text-[var(--accent-sage)]'
+                    : 'text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-sage)]',
+                )}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sage)]" />
+                <span>Live now</span>
+                <span className="tabular-nums opacity-75">{liveFriends.length}</span>
+              </button>
+            )}
           </div>
-          {selectedUsers.length > 0 && (
+          {isFiltered && (
             <button
               type="button"
               onClick={selectAll}
@@ -187,16 +260,27 @@ export function FriendMultiSelect({
           )}
         </div>
 
-        {friends.length > 6 && (
+        {showSearch && (
           <div className="relative mb-2 shrink-0">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search listeners..."
-              className="h-7 w-full rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] pr-2.5 pl-8 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-focus)] focus:outline-none"
+              className="h-7 w-full rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] pr-7 pl-8 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--border-focus)] focus:outline-none"
             />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear listener search"
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-white cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
         )}
 
@@ -209,62 +293,96 @@ export function FriendMultiSelect({
             filteredFriends.map((friend) => {
               const isSelected = selectedSet.has(friend.user_uri);
               return (
-                <button
+                <div
                   key={friend.user_uri}
-                  type="button"
                   role="option"
                   aria-selected={isSelected}
-                  onClick={() => toggleUser(friend.user_uri)}
                   className={cn(
-                    'flex w-full items-center gap-2.5 rounded-[7px] px-2 py-1.5 text-left transition-colors cursor-pointer',
+                    'group relative flex w-full items-center gap-1 rounded-[7px] pr-1.5 transition-colors',
                     isSelected
                       ? 'bg-[var(--bg-active)] text-[var(--ink-primary)]'
                       : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]',
                   )}
                 >
-                  <span
-                    className={cn(
-                      'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
-                      isSelected
-                        ? 'border-[var(--accent-cta)] bg-[var(--accent-cta)] text-[var(--ink-on-accent)]'
-                        : 'border-[var(--border-strong)] bg-transparent',
-                    )}
+                  <button
+                    type="button"
+                    onClick={() => toggleUser(friend.user_uri)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 py-1.5 pl-2 text-left cursor-pointer focus-visible:outline-none"
                   >
-                    {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                  </span>
-
-                  <UserAvatar
-                    name={friend.user_name}
-                    imageUrl={friend.image_url}
-                    size="sm"
-                    isLive={friend.is_live}
-                    isSelf={friend.is_self}
-                  />
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-medium text-[var(--ink-primary)]">
-                        {friend.user_name}
-                      </span>
-                      {friend.is_self && (
-                        <span className="text-[10px] text-[var(--ink-muted)]">You</span>
+                    <span
+                      className={cn(
+                        'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
+                        isSelected
+                          ? 'border-[var(--accent-cta)] bg-[var(--accent-cta)] text-[var(--ink-on-accent)]'
+                          : 'border-[var(--border-strong)] bg-transparent',
                       )}
-                    </div>
-                  </div>
-
-                  {typeof friend.play_count === 'number' && (
-                    <span className="shrink-0 tabular-nums text-[11px] text-[var(--ink-muted)]">
-                      {friend.play_count.toLocaleString()}
+                    >
+                      {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
                     </span>
-                  )}
-                </button>
+
+                    <UserAvatar
+                      name={friend.user_name}
+                      imageUrl={friend.image_url}
+                      size="sm"
+                      isLive={friend.is_live}
+                      isSelf={friend.is_self}
+                    />
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-medium text-[var(--ink-primary)]">
+                          {friend.user_name}
+                        </span>
+                        {friend.is_self && (
+                          <span className="text-[10px] text-[var(--ink-muted)]">You</span>
+                        )}
+                        {friend.is_live && (
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[var(--accent-sage)]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sage)]" />
+                            Live
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+
+                  <div className="relative flex shrink-0 items-center">
+                    {typeof friend.play_count === 'number' && (
+                      <span className="tabular-nums text-[11px] text-[var(--ink-muted)] group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity">
+                        {friend.play_count.toLocaleString()}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectOnlyUser(friend.user_uri);
+                      }}
+                      title={`Solo filter to ${friend.user_name}`}
+                      className={cn(
+                        'tactile-press rounded-[5px] border border-white/[0.12] bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-white transition-all hover:bg-white/[0.16] cursor-pointer',
+                        typeof friend.play_count === 'number'
+                          ? 'absolute right-0 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'
+                          : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto',
+                      )}
+                    >
+                      Only
+                    </button>
+                  </div>
+                </div>
               );
             })
           )}
         </div>
 
-        <div className="mt-2 shrink-0 border-t border-[var(--border-subtle)] pt-2 text-[11px] leading-snug text-[var(--ink-muted)]">
-          Filters current views only. Background tracking stays active.
+        <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-[11px] leading-snug text-[var(--ink-muted)]">
+          <span className="inline-flex items-center gap-1.5">
+            <span>Press</span>
+            <kbd className="rounded border border-white/[0.14] bg-white/[0.06] px-1 py-px font-mono text-[10px] text-[var(--ink-secondary)]">
+              F
+            </kbd>
+            <span>to filter · Filters views & sidebar</span>
+          </span>
         </div>
       </PopoverSurface>
     </div>

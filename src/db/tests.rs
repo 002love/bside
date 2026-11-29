@@ -387,6 +387,7 @@ fn tracks_profile_changes_and_public_playlists() {
             uri: "spotify:artist:a1".to_string(),
             name: "Daft Punk".to_string(),
         }],
+        ..Default::default()
     };
 
     let diff1 = db.upsert_profile(&snap1).unwrap();
@@ -429,6 +430,7 @@ fn tracks_profile_changes_and_public_playlists() {
                 name: "Justice".to_string(),
             },
         ],
+        ..Default::default()
     };
 
     let diff2 = db.upsert_profile(&snap2).unwrap();
@@ -743,6 +745,7 @@ fn records_profile_changelog_events() {
             uri: "spotify:artist:a1".to_string(),
             name: "Daft Punk".to_string(),
         }],
+        ..Default::default()
     };
 
     // First insert should not create changelog events.
@@ -753,7 +756,7 @@ fn records_profile_changelog_events() {
     assert!(diff1.new_recent_artists.is_empty());
     assert!(db.query_profile_events(None, None, None).unwrap().is_empty());
 
-    // Second snapshot: rename, follower delta -2, pl_old removed, pl2 added, new artist Justice.
+    // Second snapshot: rename, follower delta -2, pl_old missing (1st miss), pl2 added, new artist Justice.
     let snap2 = UserProfileSnapshot {
         user_uri: "spotify:user:bob".to_string(),
         user_name: "Bobby".to_string(),
@@ -789,14 +792,27 @@ fn records_profile_changelog_events() {
                 name: "Justice".to_string(),
             },
         ],
+        ..Default::default()
     };
 
+    // 1st missing poll for pl_old should NOT falsely remove it.
     let diff2 = db.upsert_profile(&snap2).unwrap();
     assert_eq!(diff2.renamed_from.as_deref(), Some("Bob"));
     assert_eq!(diff2.followers_delta, Some(-2));
     assert_eq!(diff2.new_playlists, vec!["Road Trip".to_string()]);
-    assert_eq!(diff2.removed_playlists, vec!["Old Mix".to_string()]);
+    assert!(diff2.removed_playlists.is_empty());
     assert_eq!(diff2.new_recent_artists, vec!["Justice".to_string()]);
+
+    let events_after_first_miss = db.query_profile_events(Some("bobby"), Some(1), Some(20)).unwrap();
+    assert_eq!(events_after_first_miss.len(), 4);
+
+    // 2nd consecutive missing poll for pl_old DOES confirm removal.
+    let diff3 = db.upsert_profile(&snap2).unwrap();
+    assert!(diff3.renamed_from.is_none());
+    assert!(diff3.followers_delta.is_none());
+    assert!(diff3.new_playlists.is_empty());
+    assert_eq!(diff3.removed_playlists, vec!["Old Mix".to_string()]);
+    assert!(diff3.new_recent_artists.is_empty());
 
     let events = db.query_profile_events(Some("bobby"), Some(1), Some(20)).unwrap();
     assert_eq!(events.len(), 5);
@@ -807,13 +823,13 @@ fn records_profile_changelog_events() {
     assert!(types.contains("playlist_removed"));
     assert!(types.contains("recent_artist"));
 
-    // Re-upserting identical snapshot should produce no new diffs or events.
-    let diff3 = db.upsert_profile(&snap2).unwrap();
-    assert!(diff3.renamed_from.is_none());
-    assert!(diff3.followers_delta.is_none());
-    assert!(diff3.new_playlists.is_empty());
-    assert!(diff3.removed_playlists.is_empty());
-    assert!(diff3.new_recent_artists.is_empty());
+    // Re-upserting identical snapshot after removal should produce no new diffs or events.
+    let diff4 = db.upsert_profile(&snap2).unwrap();
+    assert!(diff4.renamed_from.is_none());
+    assert!(diff4.followers_delta.is_none());
+    assert!(diff4.new_playlists.is_empty());
+    assert!(diff4.removed_playlists.is_empty());
+    assert!(diff4.new_recent_artists.is_empty());
     assert_eq!(db.query_profile_events(None, None, None).unwrap().len(), 5);
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -880,6 +896,7 @@ fn query_contexts_and_rebuild_for_users_support_days_covers_and_listeners() {
             image_url: Some("https://img/fpp_cover.jpg".to_string()),
         }],
         recently_played_artists: vec![],
+        ..Default::default()
     })
     .unwrap();
     db.upsert_profile(&UserProfileSnapshot {
@@ -891,6 +908,7 @@ fn query_contexts_and_rebuild_for_users_support_days_covers_and_listeners() {
         following_count: None,
         public_playlists: vec![],
         recently_played_artists: vec![],
+        ..Default::default()
     })
     .unwrap();
 
@@ -1004,6 +1022,7 @@ fn query_profiles_and_events_for_users() {
         following_count: None,
         public_playlists: vec![],
         recently_played_artists: vec![],
+        ..Default::default()
     };
 
     db.upsert_profile(&make_snap("spotify:user:alice", "Alice", 10)).unwrap();
@@ -1439,6 +1458,674 @@ fn repair_v4_migrates_legacy_shared_dj_rows_idempotently() {
         .unwrap();
     assert_eq!(bob_rebuilt.len(), 1);
     assert_eq!(bob_rebuilt[0].track_uri, "spotify:track:dj_b");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn query_contexts_excludes_track_search_and_unnamed_other_but_keeps_valid_contexts() {
+    let (dir, db_path) = temp_db_path("contexts_filter");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+
+    let make_ctx_play = |offset_ms: i64, track_uri: &str, ctx: TrackContext| {
+        let mut a = sample_activity(now_ms - offset_ms, track_uri, "Song");
+        a.track.context = Some(ctx);
+        a
+    };
+
+    // Should be EXCLUDED:
+    let track_ctx = make_ctx_play(
+        90_000,
+        "spotify:track:t_single",
+        TrackContext {
+            uri: "spotify:track:t_single".to_string(),
+            name: "Single Track".to_string(),
+            index: None,
+            context_type: "track".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let search_ctx = make_ctx_play(
+        85_000,
+        "spotify:track:t_search",
+        TrackContext {
+            uri: "spotify:search:daft+punk".to_string(),
+            name: String::new(),
+            index: None,
+            context_type: "search".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let unnamed_other = make_ctx_play(
+        80_000,
+        "spotify:track:t_other_unnamed",
+        TrackContext {
+            uri: "spotify:unknown:opaque123".to_string(),
+            name: String::new(),
+            index: None,
+            context_type: "other".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+
+    // Should be INCLUDED:
+    let public_playlist = make_ctx_play(
+        70_000,
+        "spotify:track:t_pub_pl",
+        TrackContext {
+            uri: "spotify:playlist:pub1".to_string(),
+            name: "Public Mix".to_string(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: Some("spotify".to_string()),
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let private_unnamed_playlist = make_ctx_play(
+        60_000,
+        "spotify:track:t_priv_pl",
+        TrackContext {
+            uri: "spotify:playlist:priv1".to_string(),
+            name: String::new(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: None,
+            is_private: true,
+            image_url: None,
+        },
+    );
+    let liked_songs = make_ctx_play(
+        50_000,
+        "spotify:track:t_liked",
+        TrackContext {
+            uri: "spotify:user:alice123:collection".to_string(),
+            name: "Liked Songs".to_string(),
+            index: None,
+            context_type: "liked_songs".to_string(),
+            owner: Some("Alice".to_string()),
+            is_private: true,
+            image_url: None,
+        },
+    );
+    let dj_ctx = make_ctx_play(
+        40_000,
+        "spotify:track:t_dj",
+        TrackContext {
+            uri: "spotify:user:alice123:dj".to_string(),
+            name: "DJ".to_string(),
+            index: None,
+            context_type: "dj".to_string(),
+            owner: Some("Alice".to_string()),
+            is_private: true,
+            image_url: None,
+        },
+    );
+    let album_ctx = make_ctx_play(
+        30_000,
+        "spotify:track:t_album",
+        TrackContext {
+            uri: "spotify:album:al1".to_string(),
+            name: "Great Album".to_string(),
+            index: None,
+            context_type: "album".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let artist_ctx = make_ctx_play(
+        20_000,
+        "spotify:track:t_artist",
+        TrackContext {
+            uri: "spotify:artist:ar1".to_string(),
+            name: "Great Artist".to_string(),
+            index: None,
+            context_type: "artist".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let named_other = make_ctx_play(
+        10_000,
+        "spotify:track:t_other_named",
+        TrackContext {
+            uri: "spotify:custom:named".to_string(),
+            name: "Custom Mix".to_string(),
+            index: None,
+            context_type: "other".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+
+    for a in [
+        &track_ctx,
+        &search_ctx,
+        &unnamed_other,
+        &public_playlist,
+        &private_unnamed_playlist,
+        &liked_songs,
+        &dj_ctx,
+        &album_ctx,
+        &artist_ctx,
+        &named_other,
+    ] {
+        db.insert_listen(a).unwrap();
+    }
+
+    let contexts = db.query_contexts_for_users(&[], None, false).unwrap();
+    let uris: HashSet<&str> = contexts.iter().map(|c| c.context_uri.as_str()).collect();
+
+    assert!(!uris.contains("spotify:track:t_single"));
+    assert!(!uris.contains("spotify:search:daft+punk"));
+    assert!(!uris.contains("spotify:unknown:opaque123"));
+
+    assert!(uris.contains("spotify:playlist:pub1"));
+    assert!(uris.contains("spotify:playlist:priv1"));
+    assert!(uris.contains("spotify:user:alice123:collection"));
+    assert!(uris.contains("spotify:user:alice123:dj"));
+    assert!(uris.contains("spotify:album:al1"));
+    assert!(uris.contains("spotify:artist:ar1"));
+    assert!(uris.contains("spotify:custom:named"));
+    assert_eq!(contexts.len(), 7);
+
+    // Every included context should also have its listener populated.
+    for ctx in &contexts {
+        assert_eq!(ctx.listeners.len(), 1, "missing listener for {}", ctx.context_uri);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn skips_playlist_and_artist_wipe_when_fields_missing_or_total_count_nonzero() {
+    let (dir, db_path) = temp_db_path("profile_missing_fields");
+    let db = Database::open(&db_path).unwrap();
+
+    let baseline = UserProfileSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        user_name: "Alice".to_string(),
+        public_playlists: vec![
+            PublicPlaylist {
+                uri: "spotify:playlist:p1".to_string(),
+                name: "Chill".to_string(),
+                owner_name: Some("Alice".to_string()),
+                owner_uri: Some("spotify:user:alice".to_string()),
+                followers_count: Some(2),
+                image_url: None,
+            },
+            PublicPlaylist {
+                uri: "spotify:playlist:p2".to_string(),
+                name: "Focus".to_string(),
+                owner_name: Some("Alice".to_string()),
+                owner_uri: Some("spotify:user:alice".to_string()),
+                followers_count: Some(4),
+                image_url: None,
+            },
+        ],
+        public_playlists_present: true,
+        total_public_playlists_count: Some(2),
+        recently_played_artists: vec![NamedUri {
+            uri: "spotify:artist:a1".to_string(),
+            name: "Daft Punk".to_string(),
+        }],
+        recently_played_artists_present: true,
+        ..Default::default()
+    };
+    db.upsert_profile(&baseline).unwrap();
+
+    // Poll with missing public_playlists and missing recently_played_artists
+    let missing_snap = UserProfileSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        user_name: "Alice".to_string(),
+        public_playlists: vec![],
+        public_playlists_present: false,
+        total_public_playlists_count: None,
+        recently_played_artists: vec![],
+        recently_played_artists_present: false,
+        ..Default::default()
+    };
+    let diff1 = db.upsert_profile(&missing_snap).unwrap();
+    assert!(diff1.removed_playlists.is_empty());
+    assert!(diff1.new_playlists.is_empty());
+
+    // Poll with public_playlists: [] but total_public_playlists_count: Some(2) and empty artists
+    let inconsistent_snap = UserProfileSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        user_name: "Alice".to_string(),
+        public_playlists: vec![],
+        public_playlists_present: true,
+        total_public_playlists_count: Some(2),
+        recently_played_artists: vec![],
+        recently_played_artists_present: true,
+        ..Default::default()
+    };
+    for _ in 0..5 {
+        let diff = db.upsert_profile(&inconsistent_snap).unwrap();
+        assert!(diff.removed_playlists.is_empty());
+    }
+
+    let stored = db.get_profile_by_uri("spotify:user:alice").unwrap().unwrap();
+    assert_eq!(stored.public_playlists.len(), 2);
+    assert_eq!(stored.recently_played_artists.len(), 1);
+    assert_eq!(stored.recently_played_artists[0].name, "Daft Punk");
+    assert!(db.query_profile_events(None, None, None).unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn transient_empty_playlist_wipeout_recovers_with_zero_events_and_confirms_on_third_miss() {
+    let (dir, db_path) = temp_db_path("profile_transient_wipeout");
+    let db = Database::open(&db_path).unwrap();
+
+    let full = UserProfileSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        user_name: "Alice".to_string(),
+        public_playlists: vec![
+            PublicPlaylist {
+                uri: "spotify:playlist:p1".to_string(),
+                name: "Chill".to_string(),
+                owner_name: Some("Alice".to_string()),
+                owner_uri: Some("spotify:user:alice".to_string()),
+                followers_count: None,
+                image_url: None,
+            },
+            PublicPlaylist {
+                uri: "spotify:playlist:p2".to_string(),
+                name: "Focus".to_string(),
+                owner_name: Some("Alice".to_string()),
+                owner_uri: Some("spotify:user:alice".to_string()),
+                followers_count: None,
+                image_url: None,
+            },
+        ],
+        ..Default::default()
+    };
+    let empty = UserProfileSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        user_name: "Alice".to_string(),
+        public_playlists: vec![],
+        ..Default::default()
+    };
+
+    db.upsert_profile(&full).unwrap();
+
+    // Two consecutive empty polls should NOT remove playlists or emit events
+    assert!(db.upsert_profile(&empty).unwrap().removed_playlists.is_empty());
+    assert!(db.upsert_profile(&empty).unwrap().removed_playlists.is_empty());
+    assert_eq!(
+        db.get_profile_by_uri("spotify:user:alice")
+            .unwrap()
+            .unwrap()
+            .public_playlists
+            .len(),
+        2
+    );
+
+    // Recovery poll resets missed_polls to 0 with 0 events emitted
+    let rec = db.upsert_profile(&full).unwrap();
+    assert!(rec.new_playlists.is_empty());
+    assert!(rec.removed_playlists.is_empty());
+    assert!(db.query_profile_events(None, None, None).unwrap().is_empty());
+
+    // Now 3 consecutive empty polls confirm total wipeout
+    assert!(db.upsert_profile(&empty).unwrap().removed_playlists.is_empty());
+    assert!(db.upsert_profile(&empty).unwrap().removed_playlists.is_empty());
+    let third = db.upsert_profile(&empty).unwrap();
+    assert_eq!(
+        third.removed_playlists,
+        vec!["Chill".to_string(), "Focus".to_string()]
+    );
+    assert!(
+        db.get_profile_by_uri("spotify:user:alice")
+            .unwrap()
+            .unwrap()
+            .public_playlists
+            .is_empty()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repair_v6_cleans_phantom_playlist_bounce_pairs_and_preserves_real_events() {
+    let (dir, db_path) = temp_db_path("repair_v6_churn");
+    let db = Database::open(&db_path).unwrap();
+    let base_ms = Utc::now().timestamp_millis() - 24 * 3_600_000;
+
+    // Bounce pair within 1 hour -> should BOTH be deleted
+    db.insert_profile_event(
+        base_ms,
+        "spotify:user:alice",
+        "Alice",
+        "playlist_removed",
+        "Removed public playlist 'Late Night'",
+    )
+    .unwrap();
+    db.insert_profile_event(
+        base_ms + 30 * 60_000,
+        "spotify:user:alice",
+        "Alice",
+        "playlist_added",
+        "Added public playlist 'Late Night'",
+    )
+    .unwrap();
+
+    // Real standalone removal -> preserved
+    db.insert_profile_event(
+        base_ms + 10_000,
+        "spotify:user:alice",
+        "Alice",
+        "playlist_removed",
+        "Removed public playlist 'Truly Deleted'",
+    )
+    .unwrap();
+
+    // Real removal and re-add 10 hours later (> 6h) -> both preserved
+    db.insert_profile_event(
+        base_ms,
+        "spotify:user:bob",
+        "Bob",
+        "playlist_removed",
+        "Removed public playlist 'Long Gap'",
+    )
+    .unwrap();
+    db.insert_profile_event(
+        base_ms + 10 * 3_600_000,
+        "spotify:user:bob",
+        "Bob",
+        "playlist_added",
+        "Added public playlist 'Long Gap'",
+    )
+    .unwrap();
+
+    // Standalone non-playlist event -> preserved
+    db.insert_profile_event(
+        base_ms + 20_000,
+        "spotify:user:alice",
+        "Alice",
+        "followers",
+        "Followers +2 (now 12)",
+    )
+    .unwrap();
+
+    // Reset schema_meta key and re-open DB to verify one-time migration executes
+    db.conn
+        .execute(
+            "DELETE FROM schema_meta WHERE key = 'repair_v6_phantom_playlist_churn'",
+            [],
+        )
+        .unwrap();
+    drop(db);
+
+    let db2 = Database::open(&db_path).unwrap();
+    let remaining = db2.query_profile_events(None, None, None).unwrap();
+    assert_eq!(remaining.len(), 4);
+    assert!(
+        remaining
+            .iter()
+            .all(|e| !e.summary.contains("Late Night")),
+        "phantom bounce pair should be removed"
+    );
+    assert!(
+        remaining
+            .iter()
+            .any(|e| e.summary.contains("Truly Deleted")),
+        "standalone removal should be preserved"
+    );
+    assert_eq!(
+        remaining
+            .iter()
+            .filter(|e| e.summary.contains("Long Gap"))
+            .count(),
+        2
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stats_summary_includes_top_track_covers_daily_plays_and_recent_hourly_grid() {
+    let (dir, db_path) = temp_db_path("stats_enriched");
+    let db = Database::open(&db_path).unwrap();
+
+    let now_local = Local::now();
+    let today_ms = now_local.timestamp_millis();
+    let yesterday_ms = (now_local - Duration::days(1)).timestamp_millis();
+    let old_ms = (now_local - Duration::days(20)).timestamp_millis();
+
+    // Track 1: older play (outside 7d window) HAS cover_url; recent plays lack cover_url -> should fall back to older cover_url
+    let mut t1_old = sample_activity(old_ms, "spotify:track:AAA", "Fallback Cover Song");
+    t1_old.track.cover_url = Some("https://i.scdn.co/image/fallback_aaa".to_string());
+    t1_old.track.duration_ms = Some(180_000);
+    db.insert_listen(&t1_old).unwrap();
+
+    let mut t1_recent1 = sample_activity(today_ms - 60_000, "spotify:track:AAA", "Fallback Cover Song");
+    t1_recent1.track.cover_url = None;
+    t1_recent1.track.duration_ms = Some(180_000);
+    db.insert_listen(&t1_recent1).unwrap();
+
+    let mut t1_recent2 = sample_activity(yesterday_ms, "spotify:track:AAA", "Fallback Cover Song");
+    t1_recent2.track.cover_url = None;
+    t1_recent2.track.duration_ms = Some(180_000);
+    db.insert_listen(&t1_recent2).unwrap();
+
+    // Track 2: direct cover_url on recent play
+    let mut t2_recent = sample_activity(today_ms - 120_000, "spotify:track:BBB", "Direct Cover Song");
+    t2_recent.track.cover_url = Some("https://i.scdn.co/image/direct_bbb".to_string());
+    t2_recent.track.duration_ms = Some(200_000);
+    db.insert_listen(&t2_recent).unwrap();
+
+    let stats = db.query_stats(None, Some(7)).unwrap();
+    assert_eq!(stats.top_tracks_detailed.len(), 2);
+    assert_eq!(stats.top_tracks_detailed[0].track_uri, "spotify:track:AAA");
+    assert_eq!(stats.top_tracks_detailed[0].play_count, 2);
+    assert_eq!(
+        stats.top_tracks_detailed[0].cover_url.as_deref(),
+        Some("https://i.scdn.co/image/fallback_aaa")
+    );
+    assert_eq!(
+        stats.top_tracks_detailed[0].spotify_url,
+        "https://open.spotify.com/track/AAA"
+    );
+    assert_eq!(
+        stats.top_tracks_detailed[1].cover_url.as_deref(),
+        Some("https://i.scdn.co/image/direct_bbb")
+    );
+
+    // daily_plays sorted ascending by local date
+    assert_eq!(stats.daily_plays.len(), 2);
+    let yday_str = (now_local - Duration::days(1)).format("%Y-%m-%d").to_string();
+    let today_str = now_local.format("%Y-%m-%d").to_string();
+    assert_eq!(stats.daily_plays[0].date, yday_str);
+    assert_eq!(stats.daily_plays[0].plays, 1);
+    assert_eq!(stats.daily_plays[0].listened_ms, 180_000);
+    assert_eq!(stats.daily_plays[1].date, today_str);
+    assert_eq!(stats.daily_plays[1].plays, 2);
+    assert_eq!(stats.daily_plays[1].listened_ms, 380_000);
+
+    // recent_hourly_grid always has 7 entries ending today
+    assert_eq!(stats.recent_hourly_grid.len(), 7);
+    assert_eq!(stats.recent_hourly_grid[6].date, today_str);
+    assert_eq!(stats.recent_hourly_grid[5].date, yday_str);
+    assert_eq!(stats.recent_hourly_grid[6].hours.iter().sum::<i64>(), 2);
+    assert_eq!(stats.recent_hourly_grid[5].hours.iter().sum::<i64>(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn social_relations_baseline_diff_antichurn_mutuals_and_network() {
+    use crate::spotify::{SocialProfileItem, SocialRelationSnapshot};
+
+    let (dir, db_path) = temp_db_path("social_tracking");
+    let db = Database::open(&db_path).unwrap();
+
+    // Seed tracked friend profiles (Alice, Bob, Carol)
+    for (uri, name) in [
+        ("spotify:user:alice", "Alice"),
+        ("spotify:user:bob", "Bob"),
+        ("spotify:user:carol", "Carol"),
+    ] {
+        db.upsert_profile(&UserProfileSnapshot {
+            user_uri: uri.to_string(),
+            user_name: name.to_string(),
+            image_url: Some(format!("https://img/{name}.jpg")),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+
+    let make_item = |uri: &str, name: &str, target_type: &str| SocialProfileItem {
+        uri: uri.to_string(),
+        name: name.to_string(),
+        image_url: None,
+        color: None,
+        followers_count: None,
+        following_count: None,
+        target_type: target_type.to_string(),
+    };
+
+    // Baseline sync for Alice's followers (Bob) & following (Bob + Daft Punk) -> 0 events emitted
+    let alice_followers_v1 = SocialRelationSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        relation_type: "follower".to_string(),
+        items: vec![make_item("spotify:user:bob", "Bob", "user")],
+        list_present: true,
+    };
+    let diff_base = db.upsert_social_relations("Alice", &alice_followers_v1).unwrap();
+    assert!(diff_base.is_baseline);
+    assert!(diff_base.added.is_empty());
+    assert!(db.query_profile_events(None, None, None).unwrap().is_empty());
+
+    let alice_following_v1 = SocialRelationSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        relation_type: "following".to_string(),
+        items: vec![
+            make_item("spotify:user:bob", "Bob", "user"),
+            make_item("spotify:artist:daft", "Daft Punk", "artist"),
+        ],
+        list_present: true,
+    };
+    db.upsert_social_relations("Alice", &alice_following_v1).unwrap();
+
+    // Missing list_present should be a complete no-op
+    let missing_snap = SocialRelationSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        relation_type: "follower".to_string(),
+        items: vec![],
+        list_present: false,
+    };
+    let diff_noop = db.upsert_social_relations("Alice", &missing_snap).unwrap();
+    assert!(!diff_noop.is_baseline);
+    assert!(diff_noop.removed.is_empty());
+
+    // Ensure subsequent sync timestamp is strictly > initial_sync_ms for is_new check
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    // Subsequent sync: Carol follows Alice, Dave (untracked) follows Alice, Bob is missing (1st miss -> not removed yet)
+    let alice_followers_v2 = SocialRelationSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        relation_type: "follower".to_string(),
+        items: vec![
+            make_item("spotify:user:carol", "Carol", "user"),
+            make_item("spotify:user:dave", "Dave", "user"),
+        ],
+        list_present: true,
+    };
+    let diff_f2 = db.upsert_social_relations("Alice", &alice_followers_v2).unwrap();
+    assert_eq!(diff_f2.added, vec!["Carol".to_string(), "Dave".to_string()]);
+    assert!(diff_f2.removed.is_empty());
+
+    // 2nd consecutive miss for Bob -> confirmed removed
+    let diff_f3 = db.upsert_social_relations("Alice", &alice_followers_v2).unwrap();
+    assert!(diff_f3.added.is_empty());
+    assert_eq!(diff_f3.removed, vec!["Bob".to_string()]);
+
+    // Alice also follows Carol -> Carol is now a mutual!
+    let alice_following_v2 = SocialRelationSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        relation_type: "following".to_string(),
+        items: vec![
+            make_item("spotify:user:bob", "Bob", "user"),
+            make_item("spotify:user:carol", "Carol", "user"),
+            make_item("spotify:artist:daft", "Daft Punk", "artist"),
+        ],
+        list_present: true,
+    };
+    db.upsert_social_relations("Alice", &alice_following_v2).unwrap();
+
+    // Carol follows Alice -> mutual edge in social network
+    let carol_following = SocialRelationSnapshot {
+        user_uri: "spotify:user:carol".to_string(),
+        relation_type: "following".to_string(),
+        items: vec![make_item("spotify:user:alice", "Alice", "user")],
+        list_present: true,
+    };
+    db.upsert_social_relations("Carol", &carol_following).unwrap();
+
+    // Query user social (excluding artists)
+    let report = db
+        .query_user_social("spotify:user:alice", Some(7), false)
+        .unwrap();
+    assert_eq!(report.counts.followers_active, 2); // Carol, Dave
+    assert_eq!(report.counts.lost_followers, 1); // Bob
+    assert_eq!(report.counts.new_followers, 2); // Carol, Dave
+    assert_eq!(report.counts.following_active, 2); // Bob, Carol (Daft Punk excluded)
+    assert_eq!(report.counts.mutuals, 1); // Carol
+
+    let carol_follower = report
+        .followers
+        .iter()
+        .find(|e| e.target_uri == "spotify:user:carol")
+        .unwrap();
+    assert!(carol_follower.is_mutual);
+    assert!(carol_follower.is_new);
+    assert!(carol_follower.is_tracked_friend);
+
+    let dave_follower = report
+        .followers
+        .iter()
+        .find(|e| e.target_uri == "spotify:user:dave")
+        .unwrap();
+    assert!(!dave_follower.is_tracked_friend);
+    assert!(!dave_follower.is_mutual);
+
+    // Include artists -> following_active becomes 3
+    let report_with_artists = db
+        .query_user_social("spotify:user:alice", Some(7), true)
+        .unwrap();
+    assert_eq!(report_with_artists.counts.following_active, 3);
+
+    // Query social network
+    let network = db.query_social_network(&[], Some(7)).unwrap();
+    assert_eq!(network.tracked_user_count, 3);
+    // Tracked following edges: Alice->Bob (non-mutual), Alice->Carol (mutual), Carol->Alice (mutual)
+    assert_eq!(network.connections.len(), 3);
+    let alice_to_carol = network
+        .connections
+        .iter()
+        .find(|e| e.from_uri == "spotify:user:alice" && e.to_uri == "spotify:user:carol")
+        .unwrap();
+    assert!(alice_to_carol.is_mutual);
+    let alice_to_bob = network
+        .connections
+        .iter()
+        .find(|e| e.from_uri == "spotify:user:alice" && e.to_uri == "spotify:user:bob")
+        .unwrap();
+    assert!(!alice_to_bob.is_mutual);
+    assert!(!network.recent_changes.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -418,6 +418,7 @@ pub(crate) fn cluster_to_activity(
     if track_uri.is_empty()
         || track_uri.starts_with("spotify:ad:")
         || track_uri.starts_with("spotify:delimiter")
+        || track_uri.starts_with("spotify:media:")
     {
         return idle_from_prev(prev, user_uri, user_name, user_image_url, now_ms);
     }
@@ -911,6 +912,60 @@ mod tests {
         .expect("should retain previous track as paused/idle");
         assert!(!idle_after_delim.playing);
         assert_eq!(idle_after_delim.track.uri, prev.track.uri);
+    }
+
+    #[test]
+    fn cluster_to_activity_ignores_dj_media_voice_breaks() {
+        let prev = cluster_to_activity(
+            &sample_cluster(
+                "spotify:track:1eyzqe2QqGZUmfcPZtrIyt",
+                true,
+                false,
+                1_700_000_050_000,
+                50_000,
+                "spotify:playlist:37i9dQZF1EYkqdzj48dyYq",
+            ),
+            "spotify:user:roma",
+            "Roma",
+            None,
+            None,
+            1_700_000_055_000,
+        )
+        .unwrap();
+
+        let media_cluster = sample_cluster(
+            "spotify:media:dj-voice-break-up-next-123",
+            true,
+            false,
+            1_700_000_060_000,
+            2_000,
+            "spotify:playlist:37i9dQZF1EYkqdzj48dyYq",
+        );
+
+        assert!(
+            cluster_to_activity(
+                &media_cluster,
+                "spotify:user:roma",
+                "Roma",
+                None,
+                None,
+                1_700_000_060_000,
+            )
+            .is_none()
+        );
+
+        let idle_after_media = cluster_to_activity(
+            &media_cluster,
+            "spotify:user:roma",
+            "Roma",
+            None,
+            Some(&prev),
+            1_700_000_060_000,
+        )
+        .expect("should retain previous track as paused/idle");
+        assert!(!idle_after_media.playing);
+        assert_eq!(idle_after_media.track.uri, prev.track.uri);
+        assert_eq!(idle_after_media.timestamp, 1_700_000_060_000);
     }
 
     #[test]
