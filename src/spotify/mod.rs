@@ -16,7 +16,7 @@ pub(super) const LISTENING_ACTIVITY_LIMIT: u32 = 100;
 pub use auth::{connect_cached, login_oauth, open_cache};
 #[allow(unused_imports)]
 pub use feed::{
-    WebApiAuthError, enrich_activity, fetch_buddylist, fetch_buddylist_raw,
+    WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
     fetch_own_currently_playing, fetch_own_recently_played, is_web_api_auth_error,
 };
 #[allow(unused_imports)]

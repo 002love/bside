@@ -37,8 +37,8 @@ use crate::listen_along::{
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, PlayRequest, PlayerDevice,
     PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, StreamConfig, TransportPreference,
-    connect_cached, enrich_activity, fetch_user_followers, fetch_user_following,
-    fetch_user_profile, login_oauth, open_cache, player as spotify_player,
+    connect_cached, enrich_activity, enrich_player_snapshot, fetch_user_followers,
+    fetch_user_following, fetch_user_profile, login_oauth, open_cache, player as spotify_player,
     spawn_activity_stream_with_targets,
 };
 use crate::tracker::PlayTracker;
@@ -362,6 +362,21 @@ impl PlayerHub {
         let _ = self.tx.send(snapshot);
     }
 
+    async fn update_optimistic(
+        &self,
+        mutator: impl FnOnce(&mut PlayerSnapshot, i64),
+    ) -> PlayerSnapshot {
+        let now_ms = Utc::now().timestamp_millis();
+        let next = {
+            let mut guard = self.latest.write().await;
+            mutator(&mut guard, now_ms);
+            guard.updated_at_ms = now_ms;
+            guard.clone()
+        };
+        let _ = self.tx.send(next.clone());
+        next
+    }
+
     pub async fn set_session(&self, session: Option<Session>) {
         let cleared = session.is_none();
         {
@@ -418,7 +433,16 @@ impl PlayerHub {
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         spotify_player::pause(&session, &target_device_id).await?;
-        Ok((target_device_id, self.snapshot().await))
+        let updated = self
+            .update_optimistic(|snap, now_ms| {
+                snap.position_ms = snap.estimated_position_ms(now_ms);
+                snap.position_timestamp_ms = now_ms;
+                snap.is_playing = false;
+                snap.is_paused = true;
+                snap.is_buffering = false;
+            })
+            .await;
+        Ok((target_device_id, updated))
     }
 
     pub async fn resume(
@@ -427,7 +451,15 @@ impl PlayerHub {
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         spotify_player::resume(&session, &target_device_id).await?;
-        Ok((target_device_id, self.snapshot().await))
+        let updated = self
+            .update_optimistic(|snap, now_ms| {
+                snap.position_timestamp_ms = now_ms;
+                snap.is_playing = true;
+                snap.is_paused = false;
+                snap.is_buffering = false;
+            })
+            .await;
+        Ok((target_device_id, updated))
     }
 
     pub async fn toggle(
@@ -436,14 +468,31 @@ impl PlayerHub {
     ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         let snap = self.snapshot().await;
-        let action = if snap.is_playing && !snap.is_paused {
+        let (action, updated) = if snap.is_playing && !snap.is_paused {
             spotify_player::pause(&session, &target_device_id).await?;
-            "paused"
+            let next = self
+                .update_optimistic(|s, now_ms| {
+                    s.position_ms = s.estimated_position_ms(now_ms);
+                    s.position_timestamp_ms = now_ms;
+                    s.is_playing = false;
+                    s.is_paused = true;
+                    s.is_buffering = false;
+                })
+                .await;
+            ("paused", next)
         } else {
             spotify_player::resume(&session, &target_device_id).await?;
-            "resumed"
+            let next = self
+                .update_optimistic(|s, now_ms| {
+                    s.position_timestamp_ms = now_ms;
+                    s.is_playing = true;
+                    s.is_paused = false;
+                    s.is_buffering = false;
+                })
+                .await;
+            ("resumed", next)
         };
-        Ok((action, target_device_id, self.snapshot().await))
+        Ok((action, target_device_id, updated))
     }
 
     pub async fn next(
@@ -482,7 +531,13 @@ impl PlayerHub {
             position_ms
         };
         spotify_player::seek(&session, &target_device_id, clamped).await?;
-        Ok((clamped, target_device_id, self.snapshot().await))
+        let updated = self
+            .update_optimistic(|s, now_ms| {
+                s.position_ms = clamped;
+                s.position_timestamp_ms = now_ms;
+            })
+            .await;
+        Ok((clamped, target_device_id, updated))
     }
 
     pub async fn set_volume(
@@ -498,7 +553,19 @@ impl PlayerHub {
         let pct = volume_percent as u8;
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         spotify_player::set_volume(&session, &target_device_id, pct).await?;
-        Ok((pct, target_device_id, self.snapshot().await))
+        let raw = spotify_player::percent_to_spotify_volume(pct);
+        let dev_id_clone = target_device_id.clone();
+        let updated = self
+            .update_optimistic(|s, _| {
+                for device in &mut s.devices {
+                    if device.id == dev_id_clone {
+                        device.volume_percent = pct;
+                        device.volume_raw = raw;
+                    }
+                }
+            })
+            .await;
+        Ok((pct, target_device_id, updated))
     }
 
     pub async fn set_shuffle(
@@ -508,7 +575,12 @@ impl PlayerHub {
     ) -> Result<(bool, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         spotify_player::set_shuffle(&session, &target_device_id, enabled).await?;
-        Ok((enabled, target_device_id, self.snapshot().await))
+        let updated = self
+            .update_optimistic(|s, _| {
+                s.shuffle = enabled;
+            })
+            .await;
+        Ok((enabled, target_device_id, updated))
     }
 
     pub async fn set_repeat(
@@ -518,7 +590,12 @@ impl PlayerHub {
     ) -> Result<(RepeatMode, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         spotify_player::set_repeat(&session, &target_device_id, mode).await?;
-        Ok((mode, target_device_id, self.snapshot().await))
+        let updated = self
+            .update_optimistic(|s, _| {
+                s.repeat_mode = mode;
+            })
+            .await;
+        Ok((mode, target_device_id, updated))
     }
 
     pub async fn add_to_queue(
@@ -2438,7 +2515,9 @@ fn spawn_live_stream(
                 let obs = OwnPlaybackObserver::spawn(session.clone(), own_name, own_image);
                 own_updates_rx = Some(obs.subscribe_updates());
                 own_player_rx = Some(obs.subscribe_player());
-                player_hub.publish(obs.latest_player()).await;
+                let mut initial_player = obs.latest_player();
+                enrich_player_snapshot(session, &mut initial_player, &mut own_name_cache).await;
+                player_hub.publish(initial_player).await;
                 own_observer = Some(obs);
             }
 
@@ -2519,7 +2598,10 @@ fn spawn_live_stream(
                     }
                     maybe_player = wait_own_player_update(&mut own_player_rx) => {
                         match maybe_player {
-                            Some(player_snap) => {
+                            Some(mut player_snap) => {
+                                if let Some(session) = own_session.as_ref() {
+                                    enrich_player_snapshot(session, &mut player_snap, &mut own_name_cache).await;
+                                }
                                 let now_ms = Utc::now().timestamp_millis();
                                 let obs = player_snapshot_to_observation(&player_snap, now_ms);
                                 player_hub.publish(player_snap).await;

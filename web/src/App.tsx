@@ -3,7 +3,6 @@ import {
   BarChart3,
   Clock,
   GitCompare,
-  Headphones,
   ListMusic,
   Menu,
   Radio,
@@ -18,6 +17,8 @@ import { BrandMark } from '@/components/BrandMark';
 import { FriendMultiSelect, type FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
+import { ListenAlongButton } from '@/components/PlaybackActions';
+import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -26,6 +27,7 @@ import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
+import { PlaybackProvider, useListenAlongContext } from '@/headless';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
@@ -67,41 +69,64 @@ function SidebarLiveRow({
   onClick: () => void;
 }) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
+  const listenAlong = useListenAlongContext();
+  const following = !friend.is_self && listenAlong.isFollowing(friend.user_uri);
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={`${friend.user_name} · ${friend.track_name}`}
+    <div
       className={cn(
-        'tactile-press group flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors cursor-pointer',
-        isSelected ? 'bg-white/[0.11] text-white' : 'hover:bg-white/[0.055]',
+        'group flex w-full items-center gap-1 rounded-[8px] pr-1 transition-colors',
+        isSelected
+          ? 'bg-white/[0.11] text-white'
+          : following
+            ? 'bg-white/[0.06] text-white'
+            : 'hover:bg-white/[0.055]',
       )}
     >
-      <UserAvatar
-        name={friend.user_name}
-        imageUrl={avatarUrl}
-        size="sm"
-        isLive
-        isSelf={friend.is_self}
-        ringColor={palette.accent}
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-1.5">
-          <span className="truncate text-xs font-medium text-white">
-            {friend.user_name}
-          </span>
-          <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
+      <button
+        type="button"
+        onClick={onClick}
+        title={`${friend.user_name} · ${friend.track_name}`}
+        className="tactile-press flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[8px] py-2 pl-2.5 pr-1 text-left"
+      >
+        <UserAvatar
+          name={friend.user_name}
+          imageUrl={avatarUrl}
+          size="sm"
+          isLive
+          isSelf={friend.is_self}
+          ringColor={palette.accent}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1.5">
+            <span
+              className="truncate text-xs font-medium text-white"
+              style={following ? { color: palette.accent } : undefined}
+            >
+              {friend.user_name}
+            </span>
+            <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
+          </div>
+          <div className="truncate text-[11px] text-[var(--ink-muted)] group-hover:text-[var(--ink-secondary)]">
+            {friend.track_name}
+          </div>
         </div>
-        <div className="truncate text-[11px] text-[var(--ink-muted)] group-hover:text-[var(--ink-secondary)]">
-          {friend.track_name}
-        </div>
-      </div>
-    </button>
+      </button>
+
+      {!friend.is_self && (
+        <ListenAlongButton
+          userUri={friend.user_uri}
+          userName={friend.user_name}
+          accentColor={palette.accent}
+          variant="icon"
+          className="h-6 w-6 shrink-0"
+        />
+      )}
+    </div>
   );
 }
 
-export function App() {
+function AppShell() {
   const [activeTab, setActiveTab] = useState<NavKey>('live');
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30');
@@ -114,7 +139,6 @@ export function App() {
 
   const live = useLiveFeed();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
-
   const handleSelectPlaylist = useCallback((contextUri: string) => {
     setFocusedContextUri(contextUri);
     setActiveTab('playlists');
@@ -549,7 +573,7 @@ export function App() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5">
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5 pb-2">
           {visibleLiveFriends.length === 0 ? (
             selectedUsers.length > 0 && allLiveFriends.length > 0 ? (
               <div className="space-y-2 px-2.5 py-3">
@@ -592,13 +616,6 @@ export function App() {
             })
           )}
         </div>
-
-        <div className="mt-2 px-2.5 pb-2">
-          <div className="flex items-center gap-2 rounded-[8px] border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11px] text-[var(--ink-muted)]">
-            <Headphones className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Listen along & player soon</span>
-          </div>
-        </div>
       </div>
 
       {/* Account Footer */}
@@ -620,11 +637,12 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <TooltipProvider delayDuration={180}>
-        <div className="flex h-screen w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-          {/* Desktop Pitch-Black Left Rail */}
-          <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
-            {sidebarContent}
-          </aside>
+        <div className="flex h-screen w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {/* Desktop Pitch-Black Left Rail */}
+            <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
+              {sidebarContent}
+            </aside>
 
           {/* Mobile Drawer */}
           <AnimatePresence>
@@ -867,9 +885,21 @@ export function App() {
               </AnimatePresence>
             </main>
           </div>
+          </div>
+
+          {/* Persistent Full-Width Studio Player Dock */}
+          <PlayerBar avatarMap={avatarMap} onSelectPlaylist={handleSelectPlaylist} />
         </div>
       </TooltipProvider>
     </MotionConfig>
+  );
+}
+
+export function App() {
+  return (
+    <PlaybackProvider>
+      <AppShell />
+    </PlaybackProvider>
   );
 }
 

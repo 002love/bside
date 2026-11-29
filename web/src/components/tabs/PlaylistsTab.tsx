@@ -12,6 +12,8 @@ import {
   ListMusic,
   Lock,
   PanelLeft,
+  Pause,
+  Play,
   Search,
   X,
 } from 'lucide-react';
@@ -25,9 +27,11 @@ import {
 } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
+import { QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
+import { usePlayerContext } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
   cn,
@@ -691,6 +695,24 @@ export function PlaylistsTab({
     headerImageUrl,
     selectedContext?.context_uri || activeContextUri || headerTitle,
   );
+  const player = usePlayerContext();
+  const playableContextUri = !headerIsPersonalPrivate && activeContextUri ? activeContextUri : null;
+  const isContextActiveInPlayer = Boolean(
+    playableContextUri && player.context?.uri === playableContextUri,
+  );
+  const isContextPlayingInPlayer =
+    isContextActiveInPlayer && player.isPlaying && !player.isPaused;
+  const canPlayCollection = Boolean(playableContextUri || filteredTracks[0]?.track_uri);
+
+  const handlePlayCollection = () => {
+    if (isContextActiveInPlayer) {
+      void player.togglePlay();
+    } else if (playableContextUri) {
+      void player.play({ context_uri: playableContextUri });
+    } else if (filteredTracks[0]?.track_uri) {
+      void player.play({ track_uri: filteredTracks[0].track_uri });
+    }
+  };
 
   const inspectorKey = activeContextUri || selectedKey || 'empty';
 
@@ -1354,6 +1376,25 @@ export function PlaylistsTab({
               {/* Clean Action Row & Right-Aligned Inline Track Filter */}
               <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!canPlayCollection}
+                    onClick={handlePlayCollection}
+                    className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold tracking-[-0.01em] text-[#09090b] shadow-[0_4px_16px_rgba(0,0,0,0.35)] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    {isContextPlayingInPlayer ? (
+                      <>
+                        <Pause className="h-3.5 w-3.5 fill-current" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                        <span>Play</span>
+                      </>
+                    )}
+                  </button>
+
                   {headerIsPersonalPrivate ? (
                     <span
                       title={
@@ -1366,7 +1407,7 @@ export function PlaylistsTab({
                       <button
                         type="button"
                         disabled
-                        className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-4 text-xs font-medium text-white/45 cursor-not-allowed"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/45 cursor-not-allowed"
                       >
                         <Lock className="h-3.5 w-3.5" />
                         Open in Spotify
@@ -1377,7 +1418,7 @@ export function PlaylistsTab({
                       href={headerSpotifyUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold tracking-[-0.01em] text-[#09090b] transition-colors hover:bg-white/90"
+                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3.5 text-xs font-medium tracking-[-0.01em] text-white backdrop-blur-md transition-colors hover:border-white/30 hover:bg-black/50"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       Open in Spotify
@@ -1480,7 +1521,7 @@ export function PlaylistsTab({
               ) : (
                 <div>
                   {/* Sticky subtle column header */}
-                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px_32px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px_32px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b]/95 py-2 text-xs text-[var(--ink-muted)] backdrop-blur-md">
+                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b]/95 py-2 text-xs text-[var(--ink-muted)] backdrop-blur-md">
                     <span className="text-center">#</span>
                     <span>Title</span>
                     <span className="hidden xl:block">Album</span>
@@ -1498,32 +1539,80 @@ export function PlaylistsTab({
                           : spotifyUriToUrl(track.track_uri)) ?? null;
                       const spinningNow = liveByTrackUri.get(track.track_uri) ?? [];
                       const isSpinning = spinningNow.length > 0;
+                      const isPlayerTrack = player.track?.uri === track.track_uri;
+                      const isPlayerTrackPlaying =
+                        isPlayerTrack && player.isPlaying && !player.isPaused;
+                      const isHighlighted = isSpinning || isPlayerTrack;
                       const playBarPct = Math.max(
                         8,
                         Math.round((track.play_count / maxTrackPlays) * 100),
                       );
 
+                      const handlePlayRow = () => {
+                        if (isPlayerTrack) {
+                          void player.togglePlay();
+                        } else if (playableContextUri) {
+                          void player.play({
+                            context_uri: playableContextUri,
+                            skip_to_uri: track.track_uri,
+                          });
+                        } else {
+                          void player.play({ track_uri: track.track_uri });
+                        }
+                      };
+
                       const rowContent = (
                         <div
                           style={
-                            isSpinning
+                            isHighlighted
                               ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
                               : undefined
                           }
                           className={cn(
-                            'group grid grid-cols-[36px_minmax(0,1fr)_96px_64px_32px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px_32px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
-                            !isSpinning && 'hover:bg-white/[0.06]',
+                            'group grid grid-cols-[36px_minmax(0,1fr)_96px_64px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px_64px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
+                            !isHighlighted && 'hover:bg-white/[0.06]',
                           )}
                         >
-                          {/* # Index or Live EQ */}
+                          {/* # Index / Play Toggle / Live EQ */}
                           <div className="flex items-center justify-center">
-                            {isSpinning ? (
-                              <PixelEq active color={selectedPalette.accent} className="h-3.5" />
-                            ) : (
-                              <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-                                {idx + 1}
-                              </span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={handlePlayRow}
+                              title={
+                                isPlayerTrackPlaying
+                                  ? `Pause ${track.track_name}`
+                                  : `Play ${track.track_name}`
+                              }
+                              aria-label={
+                                isPlayerTrackPlaying
+                                  ? `Pause ${track.track_name}`
+                                  : `Play ${track.track_name}`
+                              }
+                              className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
+                            >
+                              {isPlayerTrackPlaying ? (
+                                <>
+                                  <span className="flex items-center justify-center group-hover:hidden">
+                                    <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+                                  </span>
+                                  <Pause className="hidden h-3.5 w-3.5 fill-current group-hover:block" />
+                                </>
+                              ) : isSpinning ? (
+                                <>
+                                  <span className="flex items-center justify-center group-hover:hidden">
+                                    <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+                                  </span>
+                                  <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-xs text-[var(--ink-muted)] tabular-nums group-hover:hidden">
+                                    {idx + 1}
+                                  </span>
+                                  <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
+                                </>
+                              )}
+                            </button>
                           </div>
 
                           {/* 40x40 Cover + Title + Artist */}
@@ -1542,20 +1631,20 @@ export function PlaylistsTab({
                                   href={trackUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  style={isSpinning ? { color: selectedPalette.accent } : undefined}
+                                  style={isHighlighted ? { color: selectedPalette.accent } : undefined}
                                   className={cn(
                                     'block truncate text-[13.5px] font-medium leading-snug transition-colors hover:underline',
-                                    !isSpinning && 'text-white',
+                                    !isHighlighted && 'text-white',
                                   )}
                                 >
                                   {track.track_name}
                                 </a>
                               ) : (
                                 <div
-                                  style={isSpinning ? { color: selectedPalette.accent } : undefined}
+                                  style={isHighlighted ? { color: selectedPalette.accent } : undefined}
                                   className={cn(
                                     'truncate text-[13.5px] font-medium leading-snug',
-                                    !isSpinning && 'text-white',
+                                    !isHighlighted && 'text-white',
                                   )}
                                 >
                                   {track.track_name}
@@ -1603,10 +1692,10 @@ export function PlaylistsTab({
                               />
                             </div>
                             <span
-                              style={isSpinning ? { color: selectedPalette.accent } : undefined}
+                              style={isHighlighted ? { color: selectedPalette.accent } : undefined}
                               className={cn(
                                 'min-w-[22px] text-right text-xs font-medium tabular-nums',
-                                !isSpinning && 'text-[var(--ink-primary)]',
+                                !isHighlighted && 'text-[var(--ink-primary)]',
                               )}
                             >
                               {track.play_count}
@@ -1618,8 +1707,12 @@ export function PlaylistsTab({
                             {formatDuration(track.duration_ms)}
                           </div>
 
-                          {/* Hover-Revealed External Link */}
-                          <div className="flex items-center justify-end">
+                          {/* Hover-Revealed Queue + External Link */}
+                          <div className="flex items-center justify-end gap-0.5">
+                            <QueueButton
+                              trackUri={track.track_uri}
+                              trackName={track.track_name}
+                            />
                             {trackUrl && (
                               <a
                                 href={trackUrl}
