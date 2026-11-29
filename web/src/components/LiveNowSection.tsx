@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -14,12 +14,14 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import {
   AmbientArtGlow,
   EASE_OUT_EXPO,
   SPRING_SMOOTH,
   StaggerItem,
 } from '@/components/ui/motion';
+import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import {
   ListenAlongButton,
@@ -160,6 +162,18 @@ function formatContextTag(item: LiveFriendItem): string {
   if (!base) return item.context_is_private ? 'Private' : 'Direct play';
   return base;
 }
+
+function shouldShowPrivateLock(
+  isPrivate?: boolean | null,
+  contextType?: string | null,
+): boolean {
+  if (!isPrivate) return false;
+  const normalized = (contextType ?? '').toLowerCase();
+  return normalized !== 'dj' && normalized !== 'liked_songs' && normalized !== 'collection';
+}
+
+const RECENTLY_PLAYED_GRID_COLS =
+  'grid grid-cols-[minmax(0,1fr)_76px] sm:grid-cols-[minmax(0,1fr)_144px_76px] md:grid-cols-[minmax(0,1fr)_144px_184px_76px] items-center gap-3.5';
 
 function getStatusBanner(snapshot: LiveSnapshot | null, loading: boolean) {
   if (loading && !snapshot) {
@@ -346,6 +360,7 @@ interface LiveTrackRowProps {
   onSpotlight: (userUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
+  onContextMenu?: (event: MouseEvent, friend: LiveFriendItem) => void;
 }
 
 function LiveTrackRow({
@@ -356,12 +371,17 @@ function LiveTrackRow({
   onSpotlight,
   onFilterByUser,
   onSelectPlaylist,
+  onContextMenu,
 }: LiveTrackRowProps) {
   const rowPalette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const { hasDuration, elapsed, pct } = computeProgress(friend, now);
   const contextLabel = formatContextTag(friend);
   const canOpenPlaylist = Boolean(
     onSelectPlaylist && isInspectableContext(friend.context_type, friend.context_uri),
+  );
+  const showPrivateLock = shouldShowPrivateLock(
+    friend.context_is_private,
+    friend.context_type,
   );
 
   return (
@@ -370,6 +390,7 @@ function LiveTrackRow({
         role="button"
         tabIndex={0}
         onClick={() => onSpotlight(friend.user_uri)}
+        onContextMenu={(e) => onContextMenu?.(e, friend)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -459,7 +480,7 @@ function LiveTrackRow({
                   isPrivate={friend.context_is_private}
                   size="xs"
                 />
-                {friend.context_is_private && (
+                {showPrivateLock && (
                   <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
                 )}
                 <span className="truncate">{contextLabel}</span>
@@ -473,7 +494,7 @@ function LiveTrackRow({
                   isPrivate={friend.context_is_private}
                   size="xs"
                 />
-                {friend.context_is_private && (
+                {showPrivateLock && (
                   <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
                 )}
                 <span className="truncate">{contextLabel}</span>
@@ -546,6 +567,26 @@ export function LiveNowSection({
   const [spotlightUserUri, setSpotlightUserUri] = useState<string | null>(null);
   const player = usePlayerContext();
   const listenAlong = useListenAlongContext();
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+
+  const handleFriendContextMenu = useCallback(
+    (event: MouseEvent, friend: LiveFriendItem) => {
+      openTrackMenu(event, {
+        trackUri: friend.track_uri,
+        trackName: friend.track_name,
+        spotifyUrl: friend.spotify_url,
+        userUri: friend.user_uri,
+        userName: friend.user_name,
+        isSelf: friend.is_self,
+        contextUri: friend.context_uri,
+        contextType: friend.context_type,
+        contextLabel: formatContextTag(friend),
+        onFilterByUser,
+        onSelectPlaylist,
+      });
+    },
+    [openTrackMenu, onFilterByUser, onSelectPlaylist],
+  );
 
   const { snapshot, loading, polling, now, pollNow } = live;
 
@@ -658,7 +699,7 @@ export function LiveNowSection({
           isPrivate={friend.context_is_private}
           size="xs"
         />
-        {friend.context_is_private && (
+        {shouldShowPrivateLock(friend.context_is_private, friend.context_type) && (
           <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
         )}
         <span className="truncate">{label}</span>
@@ -754,27 +795,24 @@ export function LiveNowSection({
                 &middot; Filtered ({visibleFriends.length}/{allFriends.length})
               </span>
             )}
-            {snapshot?.updated_at_ms && (
+            {((isLive && transport.isPush) || snapshot?.updated_at_ms) && (
               <InfoTooltip content={transport.tooltip} side="bottom">
                 <span className="hidden cursor-default text-[var(--ink-muted)] sm:inline">
-                  &middot; {isLive ? transport.shortLabel : 'Offline'} &middot;{' '}
-                  <span className="font-mono text-[11px] tabular-nums">{lastSyncLabel}</span>
+                  &middot;{' '}
+                  {isLive ? (transport.isPush ? 'Realtime' : transport.shortLabel) : 'Offline'}
+                  {!(isLive && transport.isPush) && snapshot?.updated_at_ms && (
+                    <>
+                      {' '}
+                      &middot;{' '}
+                      <span className="font-mono text-[11px] tabular-nums">{lastSyncLabel}</span>
+                    </>
+                  )}
                 </span>
               </InfoTooltip>
             )}
           </div>
 
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={pollNow}
-              disabled={polling}
-              className="h-7 px-2 text-[11.5px]"
-            >
-              <RefreshCw className={cn('h-3 w-3', polling && 'animate-spin')} />
-              <span>{isLive && transport.isPush ? 'Sync' : 'Refresh'}</span>
-            </Button>
             {onOpenFull && (
               <Button
                 variant="ghost"
@@ -916,9 +954,9 @@ export function LiveNowSection({
                           isLive && transport.tone === 'amber' && 'text-[var(--warning)]',
                         )}
                       >
-                        {isLive ? transport.label : 'Offline'}
+                        {isLive ? (transport.isPush ? 'Realtime' : transport.label) : 'Offline'}
                       </span>
-                      {snapshot?.updated_at_ms && (
+                      {!(isLive && transport.isPush) && snapshot?.updated_at_ms && (
                         <>
                           {' '}
                           &middot;{' '}
@@ -931,17 +969,6 @@ export function LiveNowSection({
                   </InfoTooltip>
                 </div>
               </div>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={pollNow}
-                disabled={polling}
-                className="border-white/15 bg-black/30 text-white backdrop-blur-md hover:bg-black/45"
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', polling && 'animate-spin')} />
-                <span>{isLive && transport.isPush ? 'Sync' : 'Refresh'}</span>
-              </Button>
             </div>
 
             {/* Spotlight Content */}
@@ -954,14 +981,11 @@ export function LiveNowSection({
                 transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                 className="group flex flex-col gap-6 sm:flex-row sm:items-stretch"
               >
-                <PlayableCover
+                <CoverArt
                   src={spotlightFriend.cover_url}
-                  trackUri={spotlightFriend.track_uri}
-                  trackName={spotlightFriend.track_name}
-                  accentColor={spotlightPalette.accent}
+                  alt={spotlightFriend.track_name}
                   size="xl"
-                  className="h-44 w-44 shrink-0 self-start shadow-[var(--shadow-art)]"
-                  hoverZoom
+                  className="h-44 w-44 shrink-0 self-start rounded-[12px] shadow-[var(--shadow-art)]"
                 />
 
                 <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 py-0.5">
@@ -988,7 +1012,6 @@ export function LiveNowSection({
                         <span className="text-xs text-white/60">&middot; You</span>
                       )}
                     </button>
-                    <PixelEq active color={spotlightPalette.accent} />
                   </div>
 
                   {/* Huge Crisp Track Title + Artist & Album */}
@@ -998,10 +1021,9 @@ export function LiveNowSection({
                         href={spotlightFriend.spotify_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="group/title inline-flex max-w-full items-center gap-2 text-2xl font-bold leading-tight tracking-[-0.03em] text-white transition-opacity hover:opacity-90 sm:text-3xl"
+                        className="truncate text-2xl font-bold leading-tight tracking-[-0.03em] text-white transition-opacity hover:opacity-90 sm:text-3xl"
                       >
-                        <span className="truncate">{spotlightFriend.track_name}</span>
-                        <ExternalLink className="h-4 w-4 shrink-0 opacity-0 transition-opacity duration-150 group-hover/title:opacity-85" />
+                        {spotlightFriend.track_name}
                       </a>
                       {spotlightFriend.explicit && (
                         <InfoTooltip content="Explicit content" side="top">
@@ -1175,9 +1197,9 @@ export function LiveNowSection({
                         isLive && transport.tone === 'amber' && 'text-[var(--warning)]',
                       )}
                     >
-                      {isLive ? transport.label : 'Offline'}
+                      {isLive ? (transport.isPush ? 'Realtime' : transport.label) : 'Offline'}
                     </span>
-                    {snapshot?.updated_at_ms && (
+                    {!(isLive && transport.isPush) && snapshot?.updated_at_ms && (
                       <>
                         {' '}
                         &middot; Synced{' '}
@@ -1190,16 +1212,6 @@ export function LiveNowSection({
                 </InfoTooltip>
               </div>
             </div>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={pollNow}
-              disabled={polling}
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', polling && 'animate-spin')} />
-              <span>{isLive && transport.isPush ? 'Sync' : 'Refresh'}</span>
-            </Button>
           </div>
         </section>
       )}
@@ -1276,6 +1288,7 @@ export function LiveNowSection({
                 onSpotlight={setSpotlightUserUri}
                 onFilterByUser={onFilterByUser}
                 onSelectPlaylist={onSelectPlaylist}
+                onContextMenu={handleFriendContextMenu}
               />
             ))}
           </div>
@@ -1297,50 +1310,61 @@ export function LiveNowSection({
           <div className="divide-y divide-white/[0.06]">
             {recentFriends.map((friend, idx) => (
               <StaggerItem key={friend.user_uri} index={idx}>
-                <div className="group -mx-2.5 flex items-center gap-3.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150 hover:bg-white/[0.055]">
-                  <PlayableCover
-                    src={friend.cover_url}
-                    trackUri={friend.track_uri}
-                    trackName={friend.track_name}
-                    size="sm"
-                    hoverZoom
-                  />
+                <div
+                  onContextMenu={(e) => handleFriendContextMenu(e, friend)}
+                  className={cn(
+                    RECENTLY_PLAYED_GRID_COLS,
+                    'group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150 hover:bg-white/[0.055]',
+                  )}
+                >
+                  {/* 1. Cover + Track / Artist */}
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <PlayableCover
+                      src={friend.cover_url}
+                      trackUri={friend.track_uri}
+                      trackName={friend.track_name}
+                      size="sm"
+                      hoverZoom
+                    />
 
-                  <div className="min-w-0 flex-1">
-                    <a
-                      href={friend.spotify_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block truncate text-[13.5px] font-medium text-white transition-colors hover:underline"
-                    >
-                      {friend.track_name}
-                    </a>
-                    <div className="truncate text-xs text-[var(--ink-secondary)]">
-                      {friend.all_artists}
+                    <div className="min-w-0 flex-1">
+                      <a
+                        href={friend.spotify_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block truncate text-[13.5px] font-medium text-white transition-colors hover:underline"
+                      >
+                        {friend.track_name}
+                      </a>
+                      <div className="truncate text-xs text-[var(--ink-secondary)]">
+                        {friend.all_artists}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Listener */}
-                  <button
-                    type="button"
-                    onClick={() => onFilterByUser?.(friend.user_uri)}
-                    className="tactile-press hidden w-36 shrink-0 cursor-pointer items-center gap-2 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:text-white sm:inline-flex"
-                    title={`Filter analytics by ${friend.user_name}`}
-                  >
-                    <UserAvatar
-                      name={friend.user_name}
-                      imageUrl={resolveAvatar(friend)}
-                      size="xs"
-                      isSelf={friend.is_self}
-                    />
-                    <span className="truncate">
-                      {friend.user_name}
-                      {friend.is_self ? ' · You' : ''}
-                    </span>
-                  </button>
+                  {/* 2. Listener */}
+                  <div className="hidden min-w-0 sm:flex sm:items-center">
+                    <button
+                      type="button"
+                      onClick={() => onFilterByUser?.(friend.user_uri)}
+                      className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-2 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:text-white"
+                      title={`Filter analytics by ${friend.user_name}`}
+                    >
+                      <UserAvatar
+                        name={friend.user_name}
+                        imageUrl={resolveAvatar(friend)}
+                        size="xs"
+                        isSelf={friend.is_self}
+                      />
+                      <span className="truncate">
+                        {friend.user_name}
+                        {friend.is_self ? ' · You' : ''}
+                      </span>
+                    </button>
+                  </div>
 
-                  {/* Context */}
-                  <div className="hidden w-44 shrink-0 md:block">
+                  {/* 3. Context */}
+                  <div className="hidden min-w-0 md:flex md:items-center">
                     {friend.context_name || friend.context_uri ? (
                       renderContextButton(friend, true)
                     ) : (
@@ -1348,30 +1372,9 @@ export function LiveNowSection({
                     )}
                   </div>
 
-                  {/* Relative time + listen along (wait) + queue + hover Spotify link */}
-                  <div className="flex shrink-0 items-center gap-1">
-                    <span className="mr-1 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
-                      {formatRelativeTime(friend.timestamp_ms)}
-                    </span>
-                    {!friend.is_self && (
-                      <ListenAlongButton
-                        userUri={friend.user_uri}
-                        userName={friend.user_name}
-                        variant="icon"
-                        isIdleTarget
-                      />
-                    )}
-                    <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
-                    <a
-                      href={friend.spotify_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Open in Spotify"
-                      aria-label={`Open ${friend.track_name} in Spotify`}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-all duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                  {/* 4. Relative time — flush right */}
+                  <div className="text-right font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                    {formatRelativeTime(friend.timestamp_ms)}
                   </div>
                 </div>
               </StaggerItem>
@@ -1379,6 +1382,8 @@ export function LiveNowSection({
           </div>
         </section>
       )}
+
+      {contextMenu}
     </div>
   );
 }
