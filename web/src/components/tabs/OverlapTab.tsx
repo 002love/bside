@@ -5,7 +5,7 @@ import { EASE_OUT_EXPO, SPRING_SMOOTH, StaggerItem } from '@/components/ui/motio
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
+import { cn, formatRelativeTime, matchesSelectedUsers, spotifyUriToUrl } from '@/lib/utils';
 import {
   buildUsersParam,
   type AvatarMap,
@@ -493,7 +493,7 @@ export function OverlapTab({
   avatarMap,
   onFilterByUser,
 }: OverlapTabProps) {
-  const [report, setReport] = useState<OverlapReport | null>(null);
+  const [rawReport, setRawReport] = useState<OverlapReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [showZeroPairs, setShowZeroPairs] = useState(false);
 
@@ -520,10 +520,10 @@ export function OverlapTab({
     fetch(`/api/overlap?${params.toString()}`)
       .then((res) => res.json())
       .then((data: OverlapReport) => {
-        if (active) setReport(data);
+        if (active) setRawReport(data);
       })
       .catch(() => {
-        if (active && isFilterChange) setReport(null);
+        if (active && isFilterChange) setRawReport(null);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -533,6 +533,35 @@ export function OverlapTab({
       active = false;
     };
   }, [usersParam, days, refreshTick]);
+
+  const report = useMemo<OverlapReport | null>(() => {
+    if (!rawReport) return null;
+    if (selectedUsers.length === 0) return rawReport;
+    const isIncluded = (name: string) =>
+      matchesSelectedUsers(selectedUsers, findUserUri(avatarMap, name), name);
+    return {
+      ...rawReport,
+      friend_pairs: rawReport.friend_pairs.filter(
+        (pair) => isIncluded(pair.friend_a) && isIncluded(pair.friend_b),
+      ),
+      trendsetter_leaderboard: rawReport.trendsetter_leaderboard.filter(([name]) =>
+        isIncluded(name),
+      ),
+      shared_tracks: rawReport.shared_tracks
+        .map((t) => ({
+          ...t,
+          friends_who_played: t.friends_who_played.filter(isIncluded),
+        }))
+        .filter((t) => t.friends_who_played.length >= 2),
+      shared_artists: rawReport.shared_artists
+        .map(([artist, friendNames, plays]): [string, string[], number] => [
+          artist,
+          friendNames.filter(isIncluded),
+          plays,
+        ])
+        .filter(([, friendNames]) => friendNames.length >= 2),
+    };
+  }, [rawReport, selectedUsers, avatarMap]);
 
   const { activePairs, zeroPairs } = useMemo(() => {
     if (!report?.friend_pairs) return { activePairs: [], zeroPairs: [] };

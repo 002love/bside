@@ -28,6 +28,7 @@ import {
   QueueButton,
 } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
+import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongContext, usePlayerContext } from '@/headless';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
@@ -44,13 +45,16 @@ import {
   formatDuration,
   formatRelativeTime,
   isInspectableContext,
+  isPersonalPrivateContext,
   isSingleTrackContext,
+  matchesSelectedUsers,
 } from '@/lib/utils';
 import type { AvatarMap, FriendSummary, LiveFriendItem } from '@/types/api';
 
 export interface ListenAlongTabProps {
   live: UseLiveFeedResult;
   friends: FriendSummary[];
+  selectedUsers: string[];
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
@@ -151,16 +155,34 @@ function LiveHostRow({
                 onClick={() => onSelectPlaylist?.(friend.context_uri!)}
                 className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-white/[0.07] hover:text-white"
               >
-                {friend.context_is_private && (
-                  <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
-                )}
+                <PlaylistCover
+                  name={contextLabel}
+                  imageUrl={friend.context_image_url}
+                  contextType={friend.context_type}
+                  contextUri={friend.context_uri}
+                  isPrivate={friend.context_is_private}
+                  size="xs"
+                />
+                {friend.context_is_private &&
+                  !isPersonalPrivateContext(friend.context_type, friend.context_uri, contextLabel) && (
+                    <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
+                  )}
                 <span className="truncate">{contextLabel}</span>
               </button>
             ) : (
               <span className="inline-flex max-w-full items-center gap-1.5 text-xs text-[var(--ink-muted)]">
-                {friend.context_is_private && (
-                  <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
-                )}
+                <PlaylistCover
+                  name={contextLabel}
+                  imageUrl={friend.context_image_url}
+                  contextType={friend.context_type}
+                  contextUri={friend.context_uri}
+                  isPrivate={friend.context_is_private}
+                  size="xs"
+                />
+                {friend.context_is_private &&
+                  !isPersonalPrivateContext(friend.context_type, friend.context_uri, contextLabel) && (
+                    <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
+                  )}
                 <span className="truncate">{contextLabel}</span>
               </span>
             )
@@ -214,6 +236,7 @@ interface IdleCandidate {
 export function ListenAlongTab({
   live,
   friends,
+  selectedUsers,
   avatarMap,
   onSelectPlaylist,
   onFilterByUser,
@@ -234,9 +257,13 @@ export function ListenAlongTab({
   }, [listenAlong.active]);
 
   const allLiveFriends = live.snapshot?.friends ?? [];
+  const hasFilter = selectedUsers.length > 0;
   const liveHosts = useMemo(
-    () => allLiveFriends.filter((f) => f.playing && !f.is_self),
-    [allLiveFriends],
+    () =>
+      allLiveFriends.filter(
+        (f) => f.playing && !f.is_self && matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
+      ),
+    [allLiveFriends, selectedUsers],
   );
 
   const idleCandidates = useMemo<IdleCandidate[]>(() => {
@@ -245,6 +272,7 @@ export function ListenAlongTab({
 
     for (const f of allLiveFriends) {
       if (f.is_self || f.playing) continue;
+      if (!matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name)) continue;
       const key = f.user_uri.toLowerCase();
       if (activeUris.has(key)) continue;
       byUri.set(key, {
@@ -260,6 +288,7 @@ export function ListenAlongTab({
 
     for (const f of friends) {
       if (f.is_self) continue;
+      if (!matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name)) continue;
       const key = f.user_uri.toLowerCase();
       if (activeUris.has(key) || byUri.has(key)) continue;
       byUri.set(key, {
@@ -275,7 +304,7 @@ export function ListenAlongTab({
     return Array.from(byUri.values()).sort(
       (a, b) => (b.last_active_ms ?? 0) - (a.last_active_ms ?? 0),
     );
-  }, [allLiveFriends, friends, liveHosts, avatarMap]);
+  }, [allLiveFriends, friends, liveHosts, selectedUsers, avatarMap]);
 
   const handleFollowCustom = useCallback(
     async (e: FormEvent) => {
@@ -838,7 +867,9 @@ export function ListenAlongTab({
 
           {liveHosts.length === 0 ? (
             <p className="py-5 text-xs text-[var(--ink-muted)]">
-              No friends are actively playing right now. You can pick someone below to wait for their next track, or enter any Spotify username.
+              {hasFilter
+                ? 'None of the selected listeners are actively playing right now.'
+                : 'No friends are actively playing right now. You can pick someone below to wait for their next track, or enter any Spotify username.'}
             </p>
           ) : (
             <div className="divide-y divide-white/[0.06]">
@@ -881,7 +912,9 @@ export function ListenAlongTab({
 
             {idleCandidates.length === 0 ? (
               <p className="py-4 text-xs text-[var(--ink-muted)]">
-                Everyone in your circle is either live above or not yet tracked.
+                {hasFilter
+                  ? 'No idle listeners match your active filter.'
+                  : 'Everyone in your circle is either live above or not yet tracked.'}
               </p>
             ) : (
               <div className="divide-y divide-white/[0.06]">

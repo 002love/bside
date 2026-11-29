@@ -187,3 +187,20 @@ export function isInspectableContext(
   }
   return true;
 }
+
+export function matchesSelectedUsers(
+  selectedUsers: readonly string[],
+  userUri?: string | null,
+  userName?: string | null,
+): boolean {
+  if (selectedUsers.length === 0) return true;
+  const uriLower = userUri?.trim().toLowerCase() ?? '';
+  const nameLower = userName?.trim().toLowerCase() ?? '';
+  for (const raw of selectedUsers) {
+    const target = raw.trim().toLowerCase();
+    if (!target) continue;
+    if (uriLower && uriLower === target) return true;
+    if (nameLower && nameLower === target) return true;
+  }
+  return false;
+}

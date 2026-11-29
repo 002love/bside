@@ -34,6 +34,7 @@ import {
   formatMinutesTotal,
   formatRelativeTime,
   formatTotalTime,
+  matchesSelectedUsers,
 } from '@/lib/utils';
 import {
   buildUsersParam,
@@ -261,8 +262,12 @@ export function OverviewTab({
     (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
     null;
 
-  const friendsSummary = data?.friends_summary ?? [];
-  const recentListens = data?.recent_listens ?? [];
+  const friendsSummary = (data?.friends_summary ?? []).filter((f) =>
+    matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
+  );
+  const recentListens = (data?.recent_listens ?? []).filter((l) =>
+    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+  );
 
   const heatmapSubtitle =
     days === 7
@@ -1001,6 +1006,7 @@ export function OverviewTab({
                                       name={contextLabel}
                                       imageUrl={listen.context_image_url}
                                       contextType={listen.context_type}
+                                      contextUri={listen.context_uri}
                                       isPrivate={listen.context_is_private}
                                       size="xs"
                                     />

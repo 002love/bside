@@ -477,6 +477,7 @@ function LiveTrackRow({
                   name={contextLabel}
                   imageUrl={friend.context_image_url}
                   contextType={friend.context_type}
+                  contextUri={friend.context_uri}
                   isPrivate={friend.context_is_private}
                   size="xs"
                 />
@@ -491,6 +492,7 @@ function LiveTrackRow({
                   name={contextLabel}
                   imageUrl={friend.context_image_url}
                   contextType={friend.context_type}
+                  contextUri={friend.context_uri}
                   isPrivate={friend.context_is_private}
                   size="xs"
                 />
@@ -696,6 +698,7 @@ export function LiveNowSection({
           name={label}
           imageUrl={friend.context_image_url}
           contextType={friend.context_type}
+          contextUri={friend.context_uri}
           isPrivate={friend.context_is_private}
           size="xs"
         />

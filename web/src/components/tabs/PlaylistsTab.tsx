@@ -27,10 +27,10 @@ import {
 } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
-import { QueueButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { usePlayerContext } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
@@ -45,6 +45,7 @@ import {
   isLikedSongsContext,
   isPersonalPrivateContext,
   isSingleTrackContext,
+  matchesSelectedUsers,
   spotifyUriToUrl,
 } from '@/lib/utils';
 import {
@@ -65,6 +66,7 @@ export interface PlaylistsTabProps {
   avatarMap: AvatarMap;
   focusedContextUri?: string | null;
   onClearFocusedContext?: () => void;
+  onSelectContextUri?: (contextUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
 }
 
@@ -263,6 +265,7 @@ interface GalleryTileProps {
   ctx: ContextSummary;
   itemKey: string;
   liveHere: LiveFriendItem[];
+  selectedUsers: string[];
   avatarMap: AvatarMap;
   index: number;
   onSelect: () => void;
@@ -272,6 +275,7 @@ function GalleryTile({
   ctx,
   itemKey,
   liveHere,
+  selectedUsers,
   avatarMap,
   index,
   onSelect,
@@ -282,7 +286,9 @@ function GalleryTile({
   const showPrivateLock = isPrivate && !isPersonalPrivate;
   const ownerName = ctx.context_owner || ctx.user_name;
   const isLive = liveHere.length > 0;
-  const listeners = resolveContextListeners(ctx);
+  const listeners = resolveContextListeners(ctx).filter((l) =>
+    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+  );
   const tilePalette = useCoverAccent(isLive ? ctx.image_url : null, isLive ? itemKey : null);
 
   return (
@@ -375,9 +381,10 @@ export function PlaylistsTab({
   liveSnapshot,
   avatarMap,
   focusedContextUri,
-  onClearFocusedContext,
+  onSelectContextUri,
   onFilterByUser,
 }: PlaylistsTabProps) {
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('plays');
   const [viewMode, setViewMode] = useState<ViewMode>('library');
@@ -395,16 +402,18 @@ export function PlaylistsTab({
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const lastContextFilterKeyRef = useRef<string | null>(null);
   const lastTrackFilterKeyRef = useRef<string | null>(null);
+  const prevFocusedContextRef = useRef<string | null | undefined>(focusedContextUri);
 
   const privateOnly = typeFilter === 'private';
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
 
-  // Map canonical context_uri -> active live listeners
+  // Map canonical context_uri -> active live listeners (respecting selectedUsers filter)
   const liveByContext = useMemo(() => {
     const map = new Map<string, LiveFriendItem[]>();
     if (!liveSnapshot?.friends) return map;
     for (const f of liveSnapshot.friends) {
       if (!f.playing) continue;
+      if (!matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name)) continue;
       const uri = canonicalLiveContextUri(f);
       if (!uri) continue;
       const list = map.get(uri);
@@ -415,7 +424,7 @@ export function PlaylistsTab({
       }
     }
     return map;
-  }, [liveSnapshot]);
+  }, [liveSnapshot, selectedUsers]);
 
   // Fetch discovered contexts
   useEffect(() => {
@@ -504,30 +513,42 @@ export function PlaylistsTab({
     return sortedAndFilteredContexts[0] ? contextKey(sortedAndFilteredContexts[0]) : null;
   }, [externalContextUri, selectedKey, sortedAndFilteredContexts]);
 
-  // Handle external deep-linking via focusedContextUri
+  // Handle external deep-linking & browser Back/Forward via focusedContextUri
   useEffect(() => {
-    if (!focusedContextUri) return;
+    const prevFocused = prevFocusedContextRef.current;
+    prevFocusedContextRef.current = focusedContextUri;
+
+    if (!focusedContextUri) {
+      if (prevFocused) {
+        setExternalContextUri(null);
+        setSelectedKey(null);
+      }
+      return;
+    }
+
     const match = contexts.find((c) => c.context_uri === focusedContextUri);
     if (match) {
       const key = contextKey(match);
       setExternalContextUri(null);
-      setSelectedKey(key);
-      setTypeFilter('all');
-      setPlaylistQuery('');
-      setTrackQuery('');
-      setViewMode('library');
-      window.requestAnimationFrame(() => {
-        itemRefs.current[key]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      });
-      onClearFocusedContext?.();
+      setSelectedKey((prev) => (prev === key ? prev : key));
+      if (prevFocused !== focusedContextUri) {
+        setTypeFilter('all');
+        setPlaylistQuery('');
+        setTrackQuery('');
+        setViewMode('library');
+        window.requestAnimationFrame(() => {
+          itemRefs.current[key]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        });
+      }
     } else if (!loadingContexts) {
       setExternalContextUri(focusedContextUri);
       setSelectedKey(null);
-      setTrackQuery('');
-      setViewMode('library');
-      onClearFocusedContext?.();
+      if (prevFocused !== focusedContextUri) {
+        setTrackQuery('');
+        setViewMode('library');
+      }
     }
-  }, [focusedContextUri, contexts, loadingContexts, onClearFocusedContext]);
+  }, [focusedContextUri, contexts, loadingContexts]);
 
   const selectedContext = useMemo(
     () =>
@@ -666,7 +687,15 @@ export function PlaylistsTab({
     headerIsPersonalPrivate ||
     (selectedContext?.is_private ?? activeLiveListeners[0]?.context_is_private ?? false);
   const headerSpotifyUrl = headerIsPersonalPrivate ? null : spotifyUriToUrl(activeContextUri);
-  const headerListeners = selectedContext ? resolveContextListeners(selectedContext) : [];
+  const headerListeners = useMemo(
+    () =>
+      selectedContext
+        ? resolveContextListeners(selectedContext).filter((l) =>
+            matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+          )
+        : [],
+    [selectedContext, selectedUsers],
+  );
   const headerOwnerName =
     selectedContext?.context_owner ||
     selectedContext?.user_name ||
@@ -746,6 +775,9 @@ export function PlaylistsTab({
     setExternalContextUri(null);
     setSelectedKey(key);
     setTrackQuery('');
+    if (ctx.context_uri && ctx.context_uri !== focusedContextUri) {
+      onSelectContextUri?.(ctx.context_uri);
+    }
     if (switchToLibrary) {
       setViewMode('library');
       window.requestAnimationFrame(() => {
@@ -1021,6 +1053,7 @@ export function PlaylistsTab({
                   ctx={ctx}
                   itemKey={key}
                   liveHere={liveHere}
+                  selectedUsers={selectedUsers}
                   avatarMap={avatarMap}
                   index={idx}
                   onSelect={() => handleSelectContext(ctx, true)}
@@ -1542,13 +1575,12 @@ export function PlaylistsTab({
               ) : (
                 <div>
                   {/* Sticky subtle column header */}
-                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b]/95 py-2 text-xs text-[var(--ink-muted)] backdrop-blur-md">
+                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b]/95 py-2 text-xs text-[var(--ink-muted)] backdrop-blur-md">
                     <span className="text-center">#</span>
                     <span>Title</span>
                     <span className="hidden xl:block">Album</span>
                     <span className="text-right">Plays</span>
                     <span className="text-right">Time</span>
-                    <span />
                   </div>
 
                   {/* Track rows */}
@@ -1584,13 +1616,23 @@ export function PlaylistsTab({
 
                       const rowContent = (
                         <div
+                          onContextMenu={(e) =>
+                            openTrackMenu(e, {
+                              trackUri: track.track_uri,
+                              trackName: track.track_name,
+                              spotifyUrl: trackUrl,
+                              contextUri: playableContextUri,
+                              contextType: headerContextType,
+                              contextLabel: headerTitle,
+                            })
+                          }
                           style={
                             isHighlighted
                               ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
                               : undefined
                           }
                           className={cn(
-                            'group grid grid-cols-[36px_minmax(0,1fr)_96px_64px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px_64px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
+                            'group grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
                             !isHighlighted && 'hover:bg-white/[0.06]',
                           )}
                         >
@@ -1727,26 +1769,6 @@ export function PlaylistsTab({
                           <div className="text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums">
                             {formatDuration(track.duration_ms)}
                           </div>
-
-                          {/* Hover-Revealed Queue + External Link */}
-                          <div className="flex items-center justify-end gap-0.5">
-                            <QueueButton
-                              trackUri={track.track_uri}
-                              trackName={track.track_name}
-                            />
-                            {trackUrl && (
-                              <a
-                                href={trackUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="Open in Spotify"
-                                aria-label={`Open ${track.track_name} in Spotify`}
-                                className="tactile-press inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-all hover:bg-white/[0.08] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </a>
-                            )}
-                          </div>
                         </div>
                       );
 
@@ -1767,6 +1789,7 @@ export function PlaylistsTab({
           </motion.div>
         )}
       </section>
+      {contextMenu}
     </div>
   );
 }

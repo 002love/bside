@@ -28,7 +28,7 @@ import {
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongContext } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
-import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
+import { cn, formatRelativeTime, matchesSelectedUsers, spotifyUriToUrl } from '@/lib/utils';
 import {
   buildUsersParam,
   type AvatarMap,
@@ -460,6 +460,7 @@ function FriendSpotlightStage({
                           imageUrl={pl.image_url}
                           name={pl.name}
                           contextType="playlist"
+                          contextUri={pl.uri}
                           size="fluid"
                           hoverZoom
                           className="shadow-[var(--shadow-art)]"
@@ -585,12 +586,14 @@ function FriendSpotlightStage({
 
 interface CircleConnectionsSectionProps {
   network: SocialNetworkSummary | null;
+  selectedUsers: string[];
   avatarMap: AvatarMap;
   onSelectFriend: (userUri: string) => void;
 }
 
 function CircleConnectionsSection({
   network,
+  selectedUsers,
   avatarMap,
   onSelectFriend,
 }: CircleConnectionsSectionProps) {
@@ -600,6 +603,13 @@ function CircleConnectionsSection({
     const out: CircleConnection[] = [];
 
     for (const conn of raw) {
+      if (
+        selectedUsers.length > 0 &&
+        (!matchesSelectedUsers(selectedUsers, conn.from_uri, conn.from_name) ||
+          !matchesSelectedUsers(selectedUsers, conn.to_uri, conn.to_name))
+      ) {
+        continue;
+      }
       if (conn.is_mutual) {
         const pairKey = [conn.from_uri, conn.to_uri].sort().join('::');
         if (seenMutualPairs.has(pairKey)) continue;
@@ -613,7 +623,7 @@ function CircleConnectionsSection({
       if (a.is_mutual !== b.is_mutual) return a.is_mutual ? -1 : 1;
       return a.from_name.localeCompare(b.from_name);
     });
-  }, [network]);
+  }, [network, selectedUsers]);
 
   if (!network || dedupedConnections.length === 0) {
     return null;
@@ -737,8 +747,14 @@ export function ProfilesTab({
       .then(([pData, cData]) => {
         if (!active) return;
         hasLoadedRef.current = true;
-        setProfiles(Array.isArray(pData) ? pData : []);
-        setEvents(Array.isArray(cData) ? cData : []);
+        const rawProfiles = Array.isArray(pData) ? (pData as StoredProfile[]) : [];
+        const rawEvents = Array.isArray(cData) ? (cData as ProfileEvent[]) : [];
+        setProfiles(
+          rawProfiles.filter((p) => matchesSelectedUsers(selectedUsers, p.user_uri, p.user_name)),
+        );
+        setEvents(
+          rawEvents.filter((e) => matchesSelectedUsers(selectedUsers, e.user_uri, e.user_name)),
+        );
       })
       .catch(() => {
         if (!active) return;
@@ -981,6 +997,7 @@ export function ProfilesTab({
             <div className="space-y-8 px-6 py-7 lg:px-9">
               <CircleConnectionsSection
                 network={network}
+                selectedUsers={selectedUsers}
                 avatarMap={avatarMap}
                 onSelectFriend={handleSelectFriend}
               />

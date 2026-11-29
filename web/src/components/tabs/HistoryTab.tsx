@@ -586,6 +586,7 @@ export function HistoryTab({
                                   imageUrl={item.context_image_url}
                                   name={contextLabel}
                                   contextType={item.context_type}
+                                  contextUri={item.context_uri}
                                   isPrivate={item.context_is_private}
                                 />
                                 {showPrivateLock && (
@@ -600,6 +601,7 @@ export function HistoryTab({
                                   imageUrl={item.context_image_url}
                                   name={contextLabel}
                                   contextType={item.context_type}
+                                  contextUri={item.context_uri}
                                   isPrivate={item.context_is_private}
                                 />
                                 {showPrivateLock && (

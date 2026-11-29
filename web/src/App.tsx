@@ -22,11 +22,11 @@ import {
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
-import { ListenAlongButton } from '@/components/PlaybackActions';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
@@ -61,20 +61,26 @@ function SidebarLiveRow({
   avatarUrl,
   isSelected,
   onClick,
+  onContextMenu,
 }: {
   friend: LiveFriendItem;
   avatarUrl: string | null;
   isSelected: boolean;
   onClick: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const listenAlong = useListenAlongContext();
   const following = !friend.is_self && listenAlong.isFollowing(friend.user_uri);
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      title={`${friend.user_name} · ${friend.track_name}`}
       className={cn(
-        'group flex w-full items-center gap-1 rounded-[8px] pr-1 transition-colors',
+        'tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors',
         isSelected
           ? 'bg-white/[0.11] text-white'
           : following
@@ -82,47 +88,29 @@ function SidebarLiveRow({
             : 'hover:bg-white/[0.055]',
       )}
     >
-      <button
-        type="button"
-        onClick={onClick}
-        title={`${friend.user_name} · ${friend.track_name}`}
-        className="tactile-press flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[8px] py-2 pl-2.5 pr-1 text-left"
-      >
-        <UserAvatar
-          name={friend.user_name}
-          imageUrl={avatarUrl}
-          size="sm"
-          isLive
-          isSelf={friend.is_self}
-          ringColor={palette.accent}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-1.5">
-            <span
-              className="truncate text-xs font-medium text-white"
-              style={following ? { color: palette.accent } : undefined}
-            >
-              {friend.user_name}
-            </span>
-            <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
-          </div>
-          <div className="truncate text-[11px] text-[var(--ink-muted)] group-hover:text-[var(--ink-secondary)]">
-            {friend.track_name}
-          </div>
+      <UserAvatar
+        name={friend.user_name}
+        imageUrl={avatarUrl}
+        size="sm"
+        isLive
+        isSelf={friend.is_self}
+        ringColor={palette.accent}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="truncate text-xs font-medium text-white"
+            style={following ? { color: palette.accent } : undefined}
+          >
+            {friend.user_name}
+          </span>
+          <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
         </div>
-      </button>
-
-      {!friend.is_self && (
-        <ListenAlongButton
-          userUri={friend.user_uri}
-          userName={friend.user_name}
-          accentColor={palette.accent}
-          variant="icon"
-          subtleVisible
-          className="h-6 w-6 shrink-0"
-        />
-      )}
-    </div>
+        <div className="truncate text-[11px] text-[var(--ink-muted)] group-hover:text-[var(--ink-secondary)]">
+          {friend.track_name}
+        </div>
+      </div>
+    </button>
   );
 }
 
@@ -153,6 +141,7 @@ function AppShell() {
 
   const live = useLiveFeed();
   const listenAlong = useListenAlongContext();
+  const { openTrackMenu, contextMenu: sidebarContextMenu } = useTrackContextMenu();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
   const handleSelectPlaylist = useCallback(
     (contextUri: string) => {
@@ -618,7 +607,7 @@ function AppShell() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5 pb-2">
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-2">
           {visibleLiveFriends.length === 0 ? (
             selectedUsers.length > 0 && allLiveFriends.length > 0 ? (
               <div className="space-y-2 px-2.5 py-3">
@@ -656,6 +645,21 @@ function AppShell() {
                     navigateTab('live');
                     setMobileNavOpen(false);
                   }}
+                  onContextMenu={(e) =>
+                    openTrackMenu(e, {
+                      trackUri: friend.track_uri,
+                      trackName: friend.track_name,
+                      spotifyUrl: friend.spotify_url,
+                      userUri: friend.user_uri,
+                      userName: friend.user_name,
+                      isSelf: friend.is_self,
+                      contextUri: friend.context_uri,
+                      contextType: friend.context_type,
+                      contextLabel: friend.context_name,
+                      onFilterByUser: handleFilterByUser,
+                      onSelectPlaylist: handleSelectPlaylist,
+                    })
+                  }
                 />
               );
             })
@@ -797,6 +801,7 @@ function AppShell() {
                     <ListenAlongTab
                       live={live}
                       friends={friends}
+                      selectedUsers={selectedUsers}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
                       onFilterByUser={handleFilterByUser}
@@ -851,6 +856,7 @@ function AppShell() {
                       avatarMap={avatarMap}
                       focusedContextUri={focusedContextUri}
                       onClearFocusedContext={clearPlaylistContext}
+                      onSelectContextUri={navigatePlaylist}
                       onFilterByUser={handleFilterByUser}
                     />
                   </PageTransition>
@@ -890,7 +896,7 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
-            liveFriends={allLiveFriends}
+            liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
               navigateTab('listen-along');
@@ -912,9 +918,10 @@ function AppShell() {
             friends={friendOptions}
             selectedUsers={selectedUsers}
             onSelectedUsersChange={setSelectedUsers}
-            liveFriends={allLiveFriends}
+            liveFriends={visibleLiveFriends}
             avatarMap={avatarMap}
           />
+          {sidebarContextMenu}
         </div>
       </TooltipProvider>
     </MotionConfig>
