@@ -1442,3 +1442,188 @@ fn repair_v4_migrates_legacy_shared_dj_rows_idempotently() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn query_contexts_excludes_track_search_and_unnamed_other_but_keeps_valid_contexts() {
+    let (dir, db_path) = temp_db_path("contexts_filter");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+
+    let make_ctx_play = |offset_ms: i64, track_uri: &str, ctx: TrackContext| {
+        let mut a = sample_activity(now_ms - offset_ms, track_uri, "Song");
+        a.track.context = Some(ctx);
+        a
+    };
+
+    // Should be EXCLUDED:
+    let track_ctx = make_ctx_play(
+        90_000,
+        "spotify:track:t_single",
+        TrackContext {
+            uri: "spotify:track:t_single".to_string(),
+            name: "Single Track".to_string(),
+            index: None,
+            context_type: "track".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let search_ctx = make_ctx_play(
+        85_000,
+        "spotify:track:t_search",
+        TrackContext {
+            uri: "spotify:search:daft+punk".to_string(),
+            name: String::new(),
+            index: None,
+            context_type: "search".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let unnamed_other = make_ctx_play(
+        80_000,
+        "spotify:track:t_other_unnamed",
+        TrackContext {
+            uri: "spotify:unknown:opaque123".to_string(),
+            name: String::new(),
+            index: None,
+            context_type: "other".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+
+    // Should be INCLUDED:
+    let public_playlist = make_ctx_play(
+        70_000,
+        "spotify:track:t_pub_pl",
+        TrackContext {
+            uri: "spotify:playlist:pub1".to_string(),
+            name: "Public Mix".to_string(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: Some("spotify".to_string()),
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let private_unnamed_playlist = make_ctx_play(
+        60_000,
+        "spotify:track:t_priv_pl",
+        TrackContext {
+            uri: "spotify:playlist:priv1".to_string(),
+            name: String::new(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: None,
+            is_private: true,
+            image_url: None,
+        },
+    );
+    let liked_songs = make_ctx_play(
+        50_000,
+        "spotify:track:t_liked",
+        TrackContext {
+            uri: "spotify:user:alice123:collection".to_string(),
+            name: "Liked Songs".to_string(),
+            index: None,
+            context_type: "liked_songs".to_string(),
+            owner: Some("Alice".to_string()),
+            is_private: true,
+            image_url: None,
+        },
+    );
+    let dj_ctx = make_ctx_play(
+        40_000,
+        "spotify:track:t_dj",
+        TrackContext {
+            uri: "spotify:user:alice123:dj".to_string(),
+            name: "DJ".to_string(),
+            index: None,
+            context_type: "dj".to_string(),
+            owner: Some("Alice".to_string()),
+            is_private: true,
+            image_url: None,
+        },
+    );
+    let album_ctx = make_ctx_play(
+        30_000,
+        "spotify:track:t_album",
+        TrackContext {
+            uri: "spotify:album:al1".to_string(),
+            name: "Great Album".to_string(),
+            index: None,
+            context_type: "album".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let artist_ctx = make_ctx_play(
+        20_000,
+        "spotify:track:t_artist",
+        TrackContext {
+            uri: "spotify:artist:ar1".to_string(),
+            name: "Great Artist".to_string(),
+            index: None,
+            context_type: "artist".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+    let named_other = make_ctx_play(
+        10_000,
+        "spotify:track:t_other_named",
+        TrackContext {
+            uri: "spotify:custom:named".to_string(),
+            name: "Custom Mix".to_string(),
+            index: None,
+            context_type: "other".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        },
+    );
+
+    for a in [
+        &track_ctx,
+        &search_ctx,
+        &unnamed_other,
+        &public_playlist,
+        &private_unnamed_playlist,
+        &liked_songs,
+        &dj_ctx,
+        &album_ctx,
+        &artist_ctx,
+        &named_other,
+    ] {
+        db.insert_listen(a).unwrap();
+    }
+
+    let contexts = db.query_contexts_for_users(&[], None, false).unwrap();
+    let uris: HashSet<&str> = contexts.iter().map(|c| c.context_uri.as_str()).collect();
+
+    assert!(!uris.contains("spotify:track:t_single"));
+    assert!(!uris.contains("spotify:search:daft+punk"));
+    assert!(!uris.contains("spotify:unknown:opaque123"));
+
+    assert!(uris.contains("spotify:playlist:pub1"));
+    assert!(uris.contains("spotify:playlist:priv1"));
+    assert!(uris.contains("spotify:user:alice123:collection"));
+    assert!(uris.contains("spotify:user:alice123:dj"));
+    assert!(uris.contains("spotify:album:al1"));
+    assert!(uris.contains("spotify:artist:ar1"));
+    assert!(uris.contains("spotify:custom:named"));
+    assert_eq!(contexts.len(), 7);
+
+    // Every included context should also have its listener populated.
+    for ctx in &contexts {
+        assert_eq!(ctx.listeners.len(), 1, "missing listener for {}", ctx.context_uri);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

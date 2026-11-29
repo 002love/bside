@@ -100,7 +100,15 @@ mod tests {
             classify_context_type("spotify:show:4rOoJ6Egrf8K2IrywzwOMk", "Podcast"),
             "show"
         );
-        assert_eq!(classify_context_type("spotify:station:abc", "Radio"), "other");
+        assert_eq!(classify_context_type("spotify:station:abc", "Radio"), "radio");
+        assert_eq!(
+            classify_context_type("spotify:search:daft+punk", ""),
+            "search"
+        );
+        assert_eq!(
+            classify_context_type("spotify:unknown:xyz", "Custom"),
+            "other"
+        );
     }
 
     #[test]
@@ -1098,5 +1106,86 @@ mod tests {
             compute_subscription_renew_delay(Some(now_ms + 10_000), now_ms),
             std::time::Duration::from_secs(60)
         );
+    }
+
+    #[test]
+    fn materialize_live_entries_falls_back_to_cached_album_and_artist_contexts() {
+        let mut cache = NameCache::default();
+        cache
+            .profiles
+            .insert("alice".to_string(), (Some("Alice".to_string()), None));
+        cache
+            .profiles
+            .insert("bob".to_string(), (Some("Bob".to_string()), None));
+
+        let track_uri = "spotify:track:1111111111111111111111".to_string();
+        cache.insert_track(
+            track_uri.clone(),
+            FriendTrack {
+                uri: track_uri.clone(),
+                name: "Track One".to_string(),
+                album: Some(NamedUri {
+                    uri: "spotify:album:track_album".to_string(),
+                    name: "Track's Own Album".to_string(),
+                }),
+                artist: Some(NamedUri {
+                    uri: "spotify:artist:track_artist".to_string(),
+                    name: "Track's Own Artist".to_string(),
+                }),
+                artists: vec![NamedUri {
+                    uri: "spotify:artist:track_artist".to_string(),
+                    name: "Track's Own Artist".to_string(),
+                }],
+                cover_url: Some("https://i.scdn.co/image/track_cover".to_string()),
+                ..Default::default()
+            },
+        );
+
+        cache.albums.insert(
+            "spotify:album:mismatched_album".to_string(),
+            (
+                "Compilation Album".to_string(),
+                Some("https://i.scdn.co/image/comp_cover".to_string()),
+            ),
+        );
+        cache.artists.insert(
+            "spotify:artist:mismatched_artist".to_string(),
+            "Featured Artist".to_string(),
+        );
+
+        let activities = materialize_live_entries(
+            vec![
+                LiveEntry {
+                    user_uri: "spotify:user:alice".to_string(),
+                    track_uri: track_uri.clone(),
+                    context_uri: Some("spotify:album:mismatched_album".to_string()),
+                    playing: true,
+                    timestamp_ms: 1_700_000_001_000,
+                },
+                LiveEntry {
+                    user_uri: "spotify:user:bob".to_string(),
+                    track_uri: track_uri.clone(),
+                    context_uri: Some("spotify:artist:mismatched_artist".to_string()),
+                    playing: true,
+                    timestamp_ms: 1_700_000_002_000,
+                },
+            ],
+            &cache,
+        );
+
+        assert_eq!(activities.len(), 2);
+
+        assert_eq!(activities[0].context_uri(), Some("spotify:album:mismatched_album"));
+        assert_eq!(activities[0].context_type(), Some("album"));
+        assert_eq!(activities[0].context_name(), Some("Compilation Album"));
+        assert_eq!(
+            activities[0].context_image_url(),
+            Some("https://i.scdn.co/image/comp_cover")
+        );
+
+        assert_eq!(activities[1].context_uri(), Some("spotify:artist:mismatched_artist"));
+        assert_eq!(activities[1].context_type(), Some("artist"));
+        assert_eq!(activities[1].context_name(), Some("Featured Artist"));
+        assert!(activities[1].context_image_url().is_none());
     }
 }

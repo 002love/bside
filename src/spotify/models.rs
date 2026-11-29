@@ -172,6 +172,8 @@ pub struct PublicPlaylist {
 pub struct NameCache {
     pub(super) profiles: HashMap<String, (Option<String>, Option<String>)>,
     pub(super) playlists: HashMap<String, PlaylistInfo>,
+    pub(super) albums: HashMap<String, (String, Option<String>)>,
+    pub(super) artists: HashMap<String, String>,
     pub(super) tracks: HashMap<String, FriendTrack>,
     track_order: VecDeque<String>,
 }
@@ -382,6 +384,10 @@ pub fn classify_context_type(uri: &str, name: &str) -> &'static str {
         "track"
     } else if uri.contains(":show:") {
         "show"
+    } else if uri.contains(":station:") {
+        "radio"
+    } else if uri.starts_with("spotify:search:") {
+        "search"
     } else {
         "other"
     }
