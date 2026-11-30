@@ -13,13 +13,10 @@ export interface AccountBadgeProps {
   liveItem?: LiveFriendItem | null;
   isFilteredToSelf?: boolean;
   onFilterSelf?: () => void;
+  onConnectSpotify?: () => void;
+  onSignedOut?: () => void;
   layout?: 'compact' | 'sidebar';
   className?: string;
-}
-
-interface AuthStatusResponse {
-  authenticated: boolean;
-  in_progress: boolean;
 }
 
 export function AccountBadge({
@@ -27,63 +24,25 @@ export function AccountBadge({
   liveItem,
   isFilteredToSelf = false,
   onFilterSelf,
+  onConnectSpotify,
+  onSignedOut,
   layout = 'sidebar',
   className,
 }: AccountBadgeProps) {
   const [open, setOpen] = useState(false);
-  const [loggingIn, setLoggingIn] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (profile && !signedOut) {
-      setLoggingIn(false);
+    if (profile) {
+      setSignedOut(false);
     }
-  }, [profile, signedOut]);
+  }, [profile]);
 
-  useEffect(() => {
-    if (!loggingIn) return;
-    let active = true;
-
-    const pollStatus = async () => {
-      try {
-        const res = await fetch('/api/auth/status');
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as AuthStatusResponse;
-        if (data.authenticated) {
-          setSignedOut(false);
-          setLoggingIn(false);
-        } else if (!data.in_progress) {
-          setLoggingIn(false);
-        }
-      } catch {
-        // Ignore transient errors while waiting for browser OAuth
-      }
-    };
-
-    const id = window.setInterval(() => {
-      void pollStatus();
-    }, 2000);
-
-    return () => {
-      active = false;
-      window.clearInterval(id);
-    };
-  }, [loggingIn]);
-
-  const handleConnectSpotify = useCallback(async () => {
-    if (loggingIn) return;
-    setLoggingIn(true);
-    try {
-      const res = await fetch('/api/auth/login', { method: 'POST' });
-      if (!res.ok) {
-        setLoggingIn(false);
-      }
-    } catch {
-      setLoggingIn(false);
-    }
-  }, [loggingIn]);
+  const handleConnectSpotify = useCallback(() => {
+    onConnectSpotify?.();
+  }, [onConnectSpotify]);
 
   const handleSignOut = useCallback(async () => {
     if (loggingOut) return;
@@ -93,13 +52,14 @@ export function AccountBadge({
       if (res.ok) {
         setSignedOut(true);
         setOpen(false);
+        onSignedOut?.();
       }
     } catch {
       // Keep current state if logout request fails
     } finally {
       setLoggingOut(false);
     }
-  }, [loggingOut]);
+  }, [loggingOut, onSignedOut]);
 
   const closePopover = useCallback(() => setOpen(false), []);
   const livePalette = useCoverAccent(
@@ -113,24 +73,14 @@ export function AccountBadge({
         <Button
           type="button"
           size="md"
-          onClick={() => void handleConnectSpotify()}
-          disabled={loggingIn}
+          onClick={handleConnectSpotify}
           className={cn(
             'border-transparent bg-[#1db954] text-[#051209] hover:bg-[#22cc5e]',
             layout === 'sidebar' && 'w-full justify-center',
           )}
         >
-          {loggingIn ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Waiting for login…</span>
-            </>
-          ) : (
-            <>
-              <LogIn className="h-3.5 w-3.5" />
-              <span>Connect Spotify</span>
-            </>
-          )}
+          <LogIn className="h-3.5 w-3.5" />
+          <span>Connect Spotify</span>
         </Button>
       </div>
     );
