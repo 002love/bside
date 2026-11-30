@@ -1,6 +1,8 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 use axum::Json;
+use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
@@ -11,10 +13,11 @@ use super::error::ApiError;
 /// Middleware applied to every route (API, SSE and static assets) that rejects requests a foreign
 /// website could make the user's browser send. See [`check_local_request`] for the rules.
 pub(super) async fn local_request_guard(
+    State(allowed_hosts): State<AllowedHosts>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    match check_local_request(request.method(), request.headers()) {
+    match check_local_request(request.method(), request.headers(), &allowed_hosts) {
         Ok(()) => next.run(request).await,
         Err(rejection) => rejection.into_response(),
     }
@@ -22,27 +25,30 @@ pub(super) async fn local_request_guard(
 
 /// Decides whether a request may reach the app.
 ///
-/// 1. Host (every method and path): the `Host` header must name `localhost` or an IP literal.
-///    DNS rebinding needs an attacker-controlled domain name, and an IP literal can't be rebound,
-///    so LAN access via `--host 0.0.0.0` keeps working. Browsers always send `Host`, so a missing
-///    one is rejected too.
+/// 1. Host (every method and path): the `Host` header must name `localhost`, an IP literal or a
+///    host name the user allowed with `--allow-host`. DNS rebinding needs an attacker-controlled
+///    domain name, and an IP literal can't be rebound, so LAN access via `--host 0.0.0.0` keeps
+///    working; an allowed name (say, a Tailscale Serve address) is one the user vouched for.
+///    Browsers always send `Host`, so a missing one is rejected too.
 /// 2. Origin (every method except GET/HEAD/OPTIONS): a present `Origin` must equal the request's
-///    own origin, `http://{Host}`, compared by host and port (`null` never matches). Without
-///    `Origin`, a `Sec-Fetch-Site` of `cross-site`/`same-site` is rejected; requests with neither
-///    header come from non-browser clients (curl, scripts), which aren't a CSRF vector.
+///    own origin, `{scheme}://{Host}`, compared by host and port (`null` never matches). The
+///    scheme only matters for a `Host` without a port: it is http, this server's own protocol,
+///    unless a TLS-terminating proxy reports `X-Forwarded-Proto: https`. Without `Origin`, a
+///    `Sec-Fetch-Site` of `cross-site`/`same-site` is rejected; requests with neither header come
+///    from non-browser clients (curl, scripts), which aren't a CSRF vector.
 fn check_local_request(
     method: &Method,
     headers: &HeaderMap,
+    allowed_hosts: &AllowedHosts,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
-    // The server only speaks plain HTTP, so a Host without a port means port 80.
     let Some(own_origin) = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
-        .and_then(|host| parse_local_authority(host, 80))
+        .and_then(|host| parse_local_authority(host, implied_host_port(headers), allowed_hosts))
     else {
         return Err(request_forbidden(
             "forbidden_host",
-            "Host header must be localhost or an IP address",
+            "Host header must be localhost, an IP address or a host name allowed with --allow-host",
         ));
     };
 
@@ -54,7 +60,7 @@ fn check_local_request(
         Some(origin) => origin
             .to_str()
             .ok()
-            .and_then(parse_local_origin)
+            .and_then(|origin| parse_local_origin(origin, allowed_hosts))
             .is_some_and(|origin| origin == own_origin),
         None => !headers
             .get("sec-fetch-site")
@@ -73,6 +79,20 @@ fn check_local_request(
     }
 }
 
+/// The port a `Host` without one stands for. The server itself only speaks plain HTTP (port 80),
+/// but behind a TLS-terminating proxy such as Tailscale Serve the browser talked https (port
+/// 443), which the proxy reports in `X-Forwarded-Proto` (first entry when proxies are chained).
+/// A page can't attach this header to a cross-origin request without a CORS preflight, which
+/// this server never approves, so it can't be used to forge a matching origin.
+fn implied_host_port(headers: &HeaderMap) -> u16 {
+    let forwarded_https = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|protos| protos.split(',').next())
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
+    if forwarded_https { 443 } else { 80 }
+}
+
 fn request_forbidden(code: &str, message: &str) -> (StatusCode, Json<ApiError>) {
     (
         StatusCode::FORBIDDEN,
@@ -85,8 +105,8 @@ fn request_forbidden(code: &str, message: &str) -> (StatusCode, Json<ApiError>) 
 
 /// Parses an `Origin` header (`scheme://host[:port]`) into a normalized host and port, using the
 /// scheme's default port when none is given. Returns `None` for `null`, schemes other than
-/// http/https, and hosts that aren't `localhost` or an IP literal.
-fn parse_local_origin(origin: &str) -> Option<(String, u16)> {
+/// http/https, and hosts that aren't `localhost`, an IP literal or an allowed host name.
+fn parse_local_origin(origin: &str, allowed_hosts: &AllowedHosts) -> Option<(String, u16)> {
     let (scheme, authority) = origin.split_once("://")?;
     let default_port = if scheme.eq_ignore_ascii_case("http") {
         80
@@ -95,13 +115,18 @@ fn parse_local_origin(origin: &str) -> Option<(String, u16)> {
     } else {
         return None;
     };
-    parse_local_authority(authority, default_port)
+    parse_local_authority(authority, default_port, allowed_hosts)
 }
 
 /// Parses `host[:port]` into a normalized host and port. Returns `None` unless the host is
-/// `localhost` (any case) or an IP literal (IPv6 in brackets); anything else, including paths,
-/// userinfo or a malformed port, is rejected.
-fn parse_local_authority(authority: &str, default_port: u16) -> Option<(String, u16)> {
+/// `localhost` (any case), an IP literal (IPv6 in brackets) or one of `allowed_hosts` (any case,
+/// optional trailing dot); anything else, including paths, userinfo or a malformed port, is
+/// rejected.
+fn parse_local_authority(
+    authority: &str,
+    default_port: u16,
+    allowed_hosts: &AllowedHosts,
+) -> Option<(String, u16)> {
     let (host, port) = match authority.rfind(':') {
         // A colon after any closing bracket starts the port; one inside brackets is IPv6.
         Some(idx) if !authority[idx..].contains(']') => {
@@ -118,10 +143,79 @@ fn parse_local_authority(authority: &str, default_port: u16) -> Option<(String, 
         format!("[{}]", inner.parse::<Ipv6Addr>().ok()?)
     } else if host.eq_ignore_ascii_case("localhost") {
         "localhost".to_string()
+    } else if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        ip.to_string()
     } else {
-        host.parse::<Ipv4Addr>().ok()?.to_string()
+        let name = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+        allowed_hosts.contains(&name).then_some(name)?
     };
     Some((host, port))
+}
+
+/// Host names the request guard accepts in `Host` and `Origin` besides `localhost` and IP
+/// literals (`--allow-host` / `BSIDE_ALLOWED_HOSTS`), for reaching the dashboard through a
+/// reverse proxy that keeps the browser's `Host`, such as Tailscale Serve. Empty by default.
+#[derive(Clone, Debug, Default)]
+pub struct AllowedHosts(Arc<[String]>);
+
+impl AllowedHosts {
+    /// Validates and normalizes each name with [`normalize_allowed_host`], skipping empty ones.
+    pub fn new<I, S>(hosts: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut names = Vec::new();
+        for host in hosts {
+            let name = normalize_allowed_host(host.as_ref())?;
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        Ok(Self(names.into()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+
+    /// `name` must already be lowercase without a trailing dot.
+    fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|allowed| allowed == name)
+    }
+}
+
+/// Validates one `--allow-host` value and returns it the way the guard compares host names:
+/// trimmed, lowercase, without a trailing dot. Only a bare DNS name is accepted (ASCII letters,
+/// digits, `-` and `_` in non-empty dot-separated labels), so a URL, port, path or wildcard is an
+/// error rather than an entry that silently never matches. Blank input yields an empty string,
+/// which [`AllowedHosts::new`] skips, so an empty `BSIDE_ALLOWED_HOSTS` is a no-op.
+pub fn normalize_allowed_host(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let name = trimmed.strip_suffix('.').unwrap_or(trimmed);
+    let valid = name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    if valid {
+        Ok(name.to_ascii_lowercase())
+    } else {
+        Err(format!(
+            "invalid host name '{trimmed}': expected a bare host name such as \
+             my-pc.tailnet.ts.net (no scheme, port, path or wildcard)"
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -145,13 +239,22 @@ mod tests {
 
     /// Minimal router with the same guard wiring as `build_router_with_hubs`.
     fn guarded_test_router() -> Router {
+        guarded_test_router_allowing(&[])
+    }
+
+    /// [`guarded_test_router`] that also accepts the given `--allow-host` names.
+    fn guarded_test_router_allowing(hosts: &[&str]) -> Router {
         async fn ok() -> &'static str {
             "ok"
         }
+        let allowed_hosts = AllowedHosts::new(hosts).expect("valid allowed hosts");
         Router::new()
             .route("/api/action", get(ok).post(ok).patch(ok))
             .fallback(ok)
-            .layer(axum::middleware::from_fn(local_request_guard))
+            .layer(axum::middleware::from_fn_with_state(
+                allowed_hosts,
+                local_request_guard,
+            ))
     }
 
     /// Sends a request with exactly the given headers. For a 403 (except to HEAD, whose body is
@@ -454,5 +557,173 @@ mod tests {
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 
         let _ = std::fs::remove_file(&db_path);
+    }
+
+    // --- Allowed host names (reverse proxies such as Tailscale Serve) ---
+
+    const TS_HOST: &str = "bside.tail1234.ts.net";
+
+    #[test]
+    fn test_normalize_allowed_host_accepts_bare_host_names() {
+        for (raw, expected) in [
+            (TS_HOST, TS_HOST),
+            ("Bside.Tail1234.TS.net", TS_HOST),
+            ("bside.tail1234.ts.net.", TS_HOST),
+            ("  bside.tail1234.ts.net  ", TS_HOST),
+            ("my-pc", "my-pc"),
+            ("bside_web", "bside_web"),
+            // Empty entries (e.g. an unset BSIDE_ALLOWED_HOSTS in compose) are a no-op.
+            ("", ""),
+            ("   ", ""),
+        ] {
+            assert_eq!(
+                normalize_allowed_host(raw).as_deref(),
+                Ok(expected),
+                "raw={raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_normalize_allowed_host_rejects_urls_ports_and_wildcards() {
+        for raw in [
+            "https://bside.tail1234.ts.net",
+            "https://bside.tail1234.ts.net/",
+            "bside.tail1234.ts.net:443",
+            "bside.tail1234.ts.net/",
+            "user@bside.tail1234.ts.net",
+            "*.ts.net",
+            ".ts.net",
+            "bside..ts.net",
+            "bside.tail1234.ts.net..",
+            "[::1]",
+            "bside tail",
+            "bsíde.ts.net",
+        ] {
+            let err = normalize_allowed_host(raw).expect_err(raw);
+            assert!(err.contains(raw.trim()), "error names the value: {err}");
+        }
+    }
+
+    #[test]
+    fn test_allowed_hosts_skips_empty_entries() {
+        assert!(
+            AllowedHosts::new(["", " "])
+                .expect("empty entries")
+                .is_empty()
+        );
+        let hosts = AllowedHosts::new(["", "Bside.Tail1234.ts.net."]).expect("valid");
+        assert_eq!(hosts.iter().collect::<Vec<_>>(), [TS_HOST]);
+        assert!(AllowedHosts::new(["ok.example", "https://bad.example"]).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_guard_allows_configured_host_names() {
+        let app = guarded_test_router_allowing(&[TS_HOST]);
+        for host in [
+            TS_HOST,
+            "BSIDE.Tail1234.ts.net",
+            "bside.tail1234.ts.net.",
+            "bside.tail1234.ts.net:443",
+            "bside.tail1234.ts.net:8787",
+            // Built-in hosts keep working next to the allowlist.
+            "127.0.0.1:8787",
+            "localhost:8787",
+        ] {
+            for (method, uri) in [(Method::GET, "/api/action"), (Method::GET, "/")] {
+                let (status, _) = guarded_send(&app, method.clone(), uri, &[("host", host)]).await;
+                assert_eq!(status, StatusCode::OK, "{method} {uri} host={host}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_guard_rejects_host_names_outside_allowlist() {
+        let app = guarded_test_router_allowing(&[TS_HOST]);
+        for host in [
+            "other.tail1234.ts.net",
+            "evil.bside.tail1234.ts.net",
+            "bside.tail1234.ts.net.evil.example",
+            "bside.tail1234.ts.net..",
+            "user@bside.tail1234.ts.net",
+            "bside.tail1234.ts.net:",
+            "evil.example",
+        ] {
+            let (status, code) = guarded_send(&app, Method::GET, "/", &[("host", host)]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "host={host}");
+            assert_eq!(code.as_deref(), Some("forbidden_host"));
+        }
+
+        // Without --allow-host the same name is rejected.
+        let app = guarded_test_router();
+        let (status, code) = guarded_send(&app, Method::GET, "/", &[("host", TS_HOST)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+    }
+
+    #[tokio::test]
+    async fn test_guard_allows_same_origin_post_through_https_proxy() {
+        let app = guarded_test_router_allowing(&[TS_HOST]);
+        for (host, origin, forwarded_proto) in [
+            // Tailscale Serve: https on 443, Host kept, X-Forwarded-Proto: https.
+            (TS_HOST, "https://bside.tail1234.ts.net", Some("https")),
+            (TS_HOST, "https://bside.tail1234.ts.net:443", Some("HTTPS")),
+            (
+                TS_HOST,
+                "https://bside.tail1234.ts.net",
+                Some("https, http"),
+            ),
+            // A non-default https port is spelled out in Host, so no header is needed.
+            (
+                "bside.tail1234.ts.net:8443",
+                "https://bside.tail1234.ts.net:8443",
+                None,
+            ),
+            // Plain http through a proxy that still sets the header.
+            (TS_HOST, "http://bside.tail1234.ts.net", Some("http")),
+            // An IP-literal Host behind a TLS proxy.
+            ("127.0.0.1", "https://127.0.0.1", Some("https")),
+        ] {
+            let mut headers = vec![("host", host), ("origin", origin)];
+            if let Some(proto) = forwarded_proto {
+                headers.push(("x-forwarded-proto", proto));
+            }
+            for method in [Method::POST, Method::PATCH] {
+                let (status, _) = guarded_send(&app, method.clone(), "/api/action", &headers).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{method} host={host} origin={origin} proto={forwarded_proto:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_guard_rejects_cross_origin_post_through_https_proxy() {
+        let app = guarded_test_router_allowing(&[TS_HOST]);
+        for (origin, forwarded_proto) in [
+            ("https://evil.example", Some("https")),
+            ("https://other.tail1234.ts.net", Some("https")),
+            ("https://bside.tail1234.ts.net:8443", Some("https")),
+            ("null", Some("https")),
+            // Without X-Forwarded-Proto a port-less Host means this server's plain-HTTP port 80.
+            ("https://bside.tail1234.ts.net", None),
+            ("https://bside.tail1234.ts.net", Some("http")),
+            ("https://bside.tail1234.ts.net", Some("wss")),
+            ("http://bside.tail1234.ts.net", Some("https")),
+        ] {
+            let mut headers = vec![("host", TS_HOST), ("origin", origin)];
+            if let Some(proto) = forwarded_proto {
+                headers.push(("x-forwarded-proto", proto));
+            }
+            let (status, code) = guarded_send(&app, Method::POST, "/api/action", &headers).await;
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "origin={origin} proto={forwarded_proto:?}"
+            );
+            assert_eq!(code.as_deref(), Some("forbidden_origin"));
+        }
     }
 }

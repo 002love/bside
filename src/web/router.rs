@@ -30,7 +30,7 @@ use super::api::stats::{
     api_rebuild,
 };
 use super::error::api_not_found;
-use super::guard::local_request_guard;
+use super::guard::{AllowedHosts, local_request_guard};
 use super::live::{AccountProfile, LiveHub};
 use super::player_hub::{HubPlayerAdapter, PlayerHub};
 use super::static_files::serve_static;
@@ -61,7 +61,14 @@ pub fn build_router_with_cache(db_path: PathBuf, cache_dir: PathBuf, live: Arc<L
     let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
         Arc::clone(&player),
     ))));
-    build_router_with_hubs(db_path, cache_dir, live, player, listen_along)
+    build_router_with_hubs(
+        db_path,
+        cache_dir,
+        live,
+        player,
+        listen_along,
+        AllowedHosts::default(),
+    )
 }
 
 pub fn build_router_with_hubs(
@@ -70,6 +77,7 @@ pub fn build_router_with_hubs(
     live: Arc<LiveHub>,
     player: Arc<PlayerHub>,
     listen_along: Arc<ListenAlongManager>,
+    allowed_hosts: AllowedHosts,
 ) -> Router {
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
@@ -138,6 +146,9 @@ pub fn build_router_with_hubs(
     Router::new()
         .nest("/api", api_router)
         .fallback(serve_static)
-        .layer(axum::middleware::from_fn(local_request_guard))
+        .layer(axum::middleware::from_fn_with_state(
+            allowed_hosts,
+            local_request_guard,
+        ))
         .with_state(state)
 }

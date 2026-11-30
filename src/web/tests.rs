@@ -597,6 +597,7 @@ async fn test_live_endpoints_offline_and_contract() {
         log_to_db: false,
         transport: TransportPreference::Auto,
         debug_push: false,
+        allowed_hosts: AllowedHosts::default(),
     };
 
     let _ = std::fs::remove_file(&db_path);
@@ -720,6 +721,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         log_to_db: true,
         transport: TransportPreference::Auto,
         debug_push: false,
+        allowed_hosts: AllowedHosts::default(),
     })
     .await
     .expect("start embedded server");
@@ -727,6 +729,74 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
     handle.shutdown().await;
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+/// Sends a raw HTTP/1.0 request with the given `Host` to a running server and returns the status.
+async fn raw_status(addr: std::net::SocketAddr, method: &str, path: &str, headers: &str) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("connect to embedded server");
+    let request = format!("{method} {path} HTTP/1.0\r\n{headers}Content-Length: 0\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("send request");
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .await
+        .expect("read response");
+    let status_line = String::from_utf8_lossy(&response);
+    status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("HTTP status line")
+}
+
+#[tokio::test]
+async fn test_embedded_server_accepts_configured_allowed_hosts() {
+    let db_path = make_temp_db_path("allowed-hosts");
+    let handle = start_embedded_server(UiConfig {
+        cache_dir: db_path.with_extension("cache"),
+        db_path: db_path.clone(),
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        open_browser: false,
+        poll_interval_secs: 15,
+        offline: true,
+        log_to_db: false,
+        transport: TransportPreference::Auto,
+        debug_push: false,
+        allowed_hosts: AllowedHosts::new(["bside.tail1234.ts.net"]).expect("valid host"),
+    })
+    .await
+    .expect("start embedded server");
+    let addr = handle.addr;
+
+    let ts = "Host: bside.tail1234.ts.net\r\n";
+    assert_eq!(raw_status(addr, "GET", "/api/auth/status", ts).await, 200);
+    assert_eq!(
+        raw_status(addr, "GET", "/api/auth/status", "Host: other.ts.net\r\n").await,
+        403
+    );
+    // A same-origin POST through Tailscale Serve (https, Host kept) reaches the handler, which
+    // answers 503 because the player is offline; a cross-origin one is stopped by the guard.
+    let https_post =
+        format!("{ts}X-Forwarded-Proto: https\r\nOrigin: https://bside.tail1234.ts.net\r\n");
+    assert_eq!(
+        raw_status(addr, "POST", "/api/player/pause", &https_post).await,
+        503
+    );
+    let cross_post = format!("{ts}X-Forwarded-Proto: https\r\nOrigin: https://evil.example\r\n");
+    assert_eq!(
+        raw_status(addr, "POST", "/api/player/pause", &cross_post).await,
+        403
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&db_path);
 }
 
 async fn send_json_body(
@@ -869,6 +939,7 @@ async fn test_player_endpoints_and_sse_contract() {
         Arc::clone(&live),
         Arc::clone(&player),
         Arc::clone(&listen_along),
+        AllowedHosts::default(),
     );
 
     player
@@ -999,6 +1070,7 @@ async fn test_listen_along_endpoints_and_sse_flow() {
         Arc::clone(&live),
         Arc::clone(&player),
         Arc::clone(&listen_along),
+        AllowedHosts::default(),
     );
 
     // Initial state is idle
@@ -1352,6 +1424,7 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         log_to_db: false,
         transport: TransportPreference::Auto,
         debug_push: false,
+        allowed_hosts: AllowedHosts::default(),
     })
     .await
     .expect("start embedded server");

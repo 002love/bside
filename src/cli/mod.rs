@@ -248,6 +248,16 @@ enum Commands {
         /// Log raw Dealer/Mercury push messages to stderr for protocol debugging
         #[arg(long)]
         debug_push: bool,
+
+        /// Also accept this host name, e.g. a Tailscale Serve name (repeatable or comma-separated). Only localhost and IP addresses are accepted by default.
+        #[arg(
+            long = "allow-host",
+            value_name = "HOST",
+            env = "BSIDE_ALLOWED_HOSTS",
+            value_delimiter = ',',
+            value_parser = crate::web::normalize_allowed_host
+        )]
+        allow_host: Vec<String>,
     },
 
     /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
@@ -275,6 +285,16 @@ enum Commands {
         /// Live activity pace multiplier: higher means more skips, pauses and friends tuning in
         #[arg(long, default_value_t = 1.0)]
         live_pace: f64,
+
+        /// Also accept this host name, e.g. a Tailscale Serve name (repeatable or comma-separated). Only localhost and IP addresses are accepted by default.
+        #[arg(
+            long = "allow-host",
+            value_name = "HOST",
+            env = "BSIDE_ALLOWED_HOSTS",
+            value_delimiter = ',',
+            value_parser = crate::web::normalize_allowed_host
+        )]
+        allow_host: Vec<String>,
     },
 }
 
@@ -513,6 +533,7 @@ pub async fn run() -> Result<()> {
             no_log,
             transport,
             debug_push,
+            allow_host,
         } => {
             let config = crate::web::UiConfig {
                 cache_dir,
@@ -525,6 +546,8 @@ pub async fn run() -> Result<()> {
                 log_to_db: !no_log,
                 transport: transport.into(),
                 debug_push,
+                allowed_hosts: crate::web::AllowedHosts::new(allow_host)
+                    .map_err(anyhow::Error::msg)?,
             };
             crate::web::run_server(config).await?
         }
@@ -536,6 +559,7 @@ pub async fn run() -> Result<()> {
             seed,
             data_dir,
             live_pace,
+            allow_host,
         } => {
             if cli.db.is_some() || cli.cache_dir.is_some() {
                 eprintln!("note: --db and --cache-dir are ignored in demo mode (see --data-dir)");
@@ -547,10 +571,54 @@ pub async fn run() -> Result<()> {
                 seed,
                 data_dir,
                 live_pace,
+                allowed_hosts: crate::web::AllowedHosts::new(allow_host)
+                    .map_err(anyhow::Error::msg)?,
             })
             .await?
         }
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ui_allow_hosts(args: &[&str]) -> Result<Vec<String>, clap::Error> {
+        let cli = Cli::try_parse_from([&["bside", "ui"], args].concat())?;
+        match cli.command {
+            Commands::Ui { allow_host, .. } => Ok(allow_host),
+            _ => unreachable!("parsed the ui subcommand"),
+        }
+    }
+
+    #[test]
+    fn test_allow_host_flag_is_repeatable_comma_separated_and_normalized() {
+        let hosts = ui_allow_hosts(&[
+            "--allow-host",
+            "Bside.Tail1234.ts.net.,my-pc",
+            "--allow-host",
+            "nas.lan",
+        ])
+        .expect("valid --allow-host values");
+        assert_eq!(hosts, ["bside.tail1234.ts.net", "my-pc", "nas.lan"]);
+    }
+
+    #[test]
+    fn test_allow_host_flag_rejects_urls() {
+        let err = ui_allow_hosts(&["--allow-host", "https://bside.tail1234.ts.net"])
+            .expect_err("a URL is not a host name");
+        assert!(err.to_string().contains("https://bside.tail1234.ts.net"));
+    }
+
+    #[test]
+    fn test_demo_accepts_allow_host_flag() {
+        let cli = Cli::try_parse_from(["bside", "demo", "--allow-host", "demo.ts.net"])
+            .expect("demo --allow-host");
+        assert!(matches!(
+            cli.command,
+            Commands::Demo { ref allow_host, .. } if allow_host == &["demo.ts.net"]
+        ));
+    }
 }
