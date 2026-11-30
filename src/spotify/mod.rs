@@ -1,4 +1,5 @@
 mod auth;
+mod collection;
 mod feed;
 mod metadata;
 mod models;
@@ -14,6 +15,7 @@ pub(super) const LISTENING_ACTIVITY_LIMIT: u32 = 100;
 
 #[allow(unused_imports)]
 pub use auth::{connect_cached, login_oauth, open_cache};
+pub use collection::fetch_liked_track_uris;
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
