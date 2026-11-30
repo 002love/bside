@@ -8,6 +8,7 @@ import type {
   BridgeArtistRecommendation,
   BridgeTrackRecommendation,
   FriendPairOverlap,
+  PairGenreShare,
   TasteBridge,
 } from '@/types/api';
 
@@ -56,6 +57,19 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
       hint: 'play-weighted',
       fill: pct(pair.track_similarity ?? pair.track_jaccard),
     },
+    ...(pair.genre_similarity != null
+      ? [
+          {
+            label: 'Genres',
+            value: `${pct(pair.genre_similarity)}%`,
+            hint:
+              (pair.genre_weight ?? 0) > 0
+                ? `${pct(pair.genre_weight)}% of match`
+                : 'not scored yet',
+            fill: pct(pair.genre_similarity),
+          },
+        ]
+      : []),
     {
       label: 'Shared artists',
       value: `${pair.shared_artists}`,
@@ -139,7 +153,12 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
           </div>
 
           {/* Stat strip */}
-          <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+          <div
+            className={cn(
+              'mt-5 grid grid-cols-2 gap-x-6 gap-y-4',
+              stats.length > 4 ? 'sm:grid-cols-5' : 'sm:grid-cols-4',
+            )}
+          >
             {stats.map((stat) => (
               <div key={stat.label} className="min-w-0">
                 <div className="text-[11px] text-[var(--ink-muted)]">{stat.label}</div>
@@ -176,28 +195,132 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
           )}
         </header>
 
-        {/* Both directions side by side */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-2 md:divide-x md:divide-white/[0.07]">
-          <BridgeColumn
-            listenerName={pair.friend_a}
-            listenerAvatar={avatarA}
-            targetName={pair.friend_b}
-            bridge={pair.bridge_for_a}
-            onTrackMenu={openMenu}
-          />
-          <BridgeColumn
-            listenerName={pair.friend_b}
-            listenerAvatar={avatarB}
-            targetName={pair.friend_a}
-            bridge={pair.bridge_for_b}
-            onTrackMenu={openMenu}
-            className="border-t border-white/[0.07] md:border-t-0"
-          />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {(pair.genre_overlap?.length ?? 0) > 0 && (
+            <GenreMirror
+              rows={pair.genre_overlap ?? []}
+              nameA={pair.friend_a}
+              nameB={pair.friend_b}
+              avatarA={avatarA}
+              avatarB={avatarB}
+            />
+          )}
+
+          {/* Both directions side by side */}
+          <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-white/[0.07]">
+            <BridgeColumn
+              listenerName={pair.friend_a}
+              listenerAvatar={avatarA}
+              targetName={pair.friend_b}
+              bridge={pair.bridge_for_a}
+              onTrackMenu={openMenu}
+            />
+            <BridgeColumn
+              listenerName={pair.friend_b}
+              listenerAvatar={avatarB}
+              targetName={pair.friend_a}
+              bridge={pair.bridge_for_b}
+              onTrackMenu={openMenu}
+              className="border-t border-white/[0.07] md:border-t-0"
+            />
+          </div>
         </div>
       </div>
       {contextMenu}
     </div>,
     document.body,
+  );
+}
+
+function formatGenreShare(share: number): string {
+  const value = share * 100;
+  if (value <= 0) return '';
+  if (value < 1) return '<1%';
+  return `${Math.round(value)}%`;
+}
+
+function barWidth(share: number, maxShare: number): number {
+  return share > 0 ? Math.max(3, (share / maxShare) * 100) : 0;
+}
+
+/**
+ * Mirrored bars: each genre's share of friend A's tagged plays grows left, friend B's grows
+ * right, so common ground reads as a balanced row and one-sided taste as a lopsided one.
+ */
+function GenreMirror({
+  rows,
+  nameA,
+  nameB,
+  avatarA,
+  avatarB,
+}: {
+  rows: PairGenreShare[];
+  nameA: string;
+  nameB: string;
+  avatarA: string | null;
+  avatarB: string | null;
+}) {
+  const maxShare = Math.max(0.0001, ...rows.flatMap((r) => [r.share_a, r.share_b]));
+  return (
+    <section className="border-b border-white/[0.07] px-6 py-5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[12px] font-semibold text-white">Genre map</span>
+        <span className="truncate text-[11px] text-[var(--ink-muted)]">
+          Share of each friend&apos;s genre-tagged plays
+        </span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-[1fr_minmax(96px,168px)_1fr] items-center gap-x-3 text-[11.5px]">
+        <div className="flex min-w-0 items-center justify-end gap-1.5 pb-1.5 text-[var(--ink-secondary)]">
+          <span className="truncate">{nameA}</span>
+          <UserAvatar name={nameA} imageUrl={avatarA} size="xs" />
+        </div>
+        <div />
+        <div className="flex min-w-0 items-center gap-1.5 pb-1.5 text-[var(--ink-secondary)]">
+          <UserAvatar name={nameB} imageUrl={avatarB} size="xs" />
+          <span className="truncate">{nameB}</span>
+        </div>
+
+        {rows.map((row) => {
+          const shared = row.share_a > 0 && row.share_b > 0;
+          return (
+            <div key={row.genre} className="contents">
+              <div className="flex h-6 items-center justify-end gap-1.5">
+                <span className="shrink-0 text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                  {formatGenreShare(row.share_a)}
+                </span>
+                <div className="flex h-[6px] w-full max-w-[220px] justify-end overflow-hidden rounded-full bg-white/[0.05]">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent-ember)]"
+                    style={{ width: `${barWidth(row.share_a, maxShare)}%` }}
+                  />
+                </div>
+              </div>
+              <div
+                className={cn(
+                  'truncate text-center',
+                  shared ? 'font-medium text-white' : 'text-[var(--ink-muted)]',
+                )}
+                title={row.genre}
+              >
+                {row.genre}
+              </div>
+              <div className="flex h-6 items-center gap-1.5">
+                <div className="flex h-[6px] w-full max-w-[220px] overflow-hidden rounded-full bg-white/[0.05]">
+                  <div
+                    className="h-full rounded-full bg-white/75"
+                    style={{ width: `${barWidth(row.share_b, maxShare)}%` }}
+                  />
+                </div>
+                <span className="shrink-0 text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                  {formatGenreShare(row.share_b)}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

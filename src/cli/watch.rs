@@ -273,6 +273,12 @@ pub(super) async fn run_watch(
         debug_push,
     };
 
+    let genre_handle = crate::genre_sync::spawn_genre_sync(
+        cache_dir.to_path_buf(),
+        db_path.to_path_buf(),
+        shutdown_rx.clone(),
+    );
+
     let (mut event_rx, stream_handle) = spawn_activity_stream(
         cache_dir.to_path_buf(),
         stream_config,
@@ -492,6 +498,11 @@ pub(super) async fn run_watch(
     let _ = tokio::time::timeout(
         Duration::from_secs(STREAM_SHUTDOWN_TIMEOUT_SECS),
         stream_handle,
+    )
+    .await;
+    let _ = tokio::time::timeout(
+        Duration::from_secs(STREAM_SHUTDOWN_TIMEOUT_SECS),
+        genre_handle,
     )
     .await;
 

@@ -3027,6 +3027,16 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
     ))));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
+    // Genres are only worth fetching for a process that writes listens; with `--no-log`
+    // the background `bside service` keeps the cache filled instead.
+    if !config.offline && config.log_to_db {
+        drop(crate::genre_sync::spawn_genre_sync(
+            config.cache_dir.clone(),
+            config.db_path.clone(),
+            shutdown_rx.clone(),
+        ));
+    }
+
     let stream_handle = if !config.offline {
         Some(spawn_live_stream(
             Arc::clone(&live),

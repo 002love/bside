@@ -1,5 +1,6 @@
 mod auth;
 mod feed;
+mod genres;
 mod metadata;
 mod models;
 mod own_observer;
@@ -18,6 +19,11 @@ pub use auth::{connect_cached, login_oauth, open_cache};
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
     fetch_own_currently_playing, fetch_own_recently_played, is_web_api_auth_error,
+};
+#[allow(unused_imports)]
+pub use genres::{
+    ARTIST_BATCH_LIMIT, ArtistGenres, GenreFetchError, GenreFetchErrorKind, GenreFetchResult,
+    fetch_artist_genres, normalize_genres,
 };
 #[allow(unused_imports)]
 pub use metadata::format_proto_date;

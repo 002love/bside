@@ -2351,3 +2351,184 @@ fn social_relations_baseline_diff_antichurn_mutuals_and_network() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn insert_artist_listen(
+    db: &Database,
+    ts: i64,
+    user_uri: &str,
+    user_name: &str,
+    artist_id: &str,
+    track_id: &str,
+) {
+    let mut a = sample_activity(ts, &format!("spotify:track:{track_id}"), track_id);
+    a.user.uri = user_uri.to_string();
+    a.user.name = user_name.to_string();
+    let artist = NamedUri {
+        uri: format!("spotify:artist:{artist_id}"),
+        name: artist_id.to_string(),
+    };
+    a.track.artist = Some(artist.clone());
+    a.track.artists = vec![artist];
+    db.insert_listen(&a).unwrap();
+}
+
+fn artist_genres(artist_id: &str, genres: &[&str]) -> crate::spotify::ArtistGenres {
+    crate::spotify::ArtistGenres {
+        artist_uri: format!("spotify:artist:{artist_id}"),
+        artist_name: Some(artist_id.to_string()),
+        genres: genres.iter().map(|g| g.to_string()).collect(),
+    }
+}
+
+#[test]
+fn genre_cache_tracks_pending_refresh_and_missing_artists() {
+    let (dir, db_path) = temp_db_path("genre_cache");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+
+    let mut ts = now_ms - 1_000_000;
+    for _ in 0..3 {
+        ts += 1_000;
+        insert_artist_listen(&db, ts, "spotify:user:a", "A", "Popular", "p1");
+    }
+    ts += 1_000;
+    insert_artist_listen(&db, ts, "spotify:user:a", "A", "Rare", "r1");
+    ts += 1_000;
+    insert_artist_listen(&db, ts, "spotify:user:a", "A", "Ghost", "g1");
+
+    // Never-fetched artists come back most-played first.
+    let pending = db.pending_genre_artists(now_ms, 10).unwrap();
+    let uris: Vec<&str> = pending.iter().map(|p| p.artist_uri.as_str()).collect();
+    assert_eq!(uris[0], "spotify:artist:Popular");
+    assert_eq!(pending[0].plays, 3);
+    assert_eq!(pending.len(), 3);
+
+    db.store_artist_genres(
+        &[artist_genres("Popular", &["indie pop"]), artist_genres("Rare", &[])],
+        &["spotify:artist:Ghost".to_string()],
+        now_ms,
+    )
+    .unwrap();
+    assert!(db.pending_genre_artists(now_ms, 10).unwrap().is_empty());
+
+    // Missing artists retry after a week; fetched ones only after the refresh window.
+    let week_later = now_ms + GENRE_MISSING_RETRY_AFTER_MS + 1;
+    let retry: Vec<String> = db
+        .pending_genre_artists(week_later, 10)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.artist_uri)
+        .collect();
+    assert_eq!(retry, vec!["spotify:artist:Ghost".to_string()]);
+    let stale = db
+        .pending_genre_artists(now_ms + GENRE_REFRESH_AFTER_MS + 1, 10)
+        .unwrap();
+    assert_eq!(stale.len(), 3);
+
+    // A transient miss on refresh keeps previously known genres.
+    db.store_artist_genres(&[], &["spotify:artist:Popular".to_string()], now_ms + 5)
+        .unwrap();
+    let states = db.artist_genre_states_since(0).unwrap();
+    assert_eq!(
+        states.get("spotify:artist:Popular"),
+        Some(&ArtistGenreState::Known(vec!["indie pop".to_string()]))
+    );
+    assert_eq!(
+        states.get("spotify:artist:Rare"),
+        Some(&ArtistGenreState::Known(Vec::new()))
+    );
+    assert_eq!(
+        states.get("spotify:artist:Ghost"),
+        Some(&ArtistGenreState::Missing)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlap_uses_genres_to_match_friends_without_shared_artists() {
+    let (dir, db_path) = temp_db_path("overlap_genres");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+    let mut ts = now_ms - 5_000_000;
+    let mut play = |user: &str, name: &str, artist: &str, track: &str, n: usize| {
+        for _ in 0..n {
+            ts += 1_000;
+            insert_artist_listen(&db, ts, user, name, artist, track);
+        }
+    };
+
+    // Alice and Bob never share an artist, but both live in shoegaze / dream pop.
+    play("spotify:user:alice", "Alice", "Slowdive", "s1", 6);
+    play("spotify:user:alice", "Alice", "Beach House", "bh1", 4);
+    play("spotify:user:bob", "Bob", "Ride", "r1", 5);
+    play("spotify:user:bob", "Bob", "Cocteau Twins", "ct1", 5);
+    // Carol shares nothing with either of them, genre-wise or otherwise.
+    play("spotify:user:carol", "Carol", "Metallica", "m1", 8);
+    play("spotify:user:carol", "Carol", "Untagged Local Band", "u1", 2);
+
+    let before = db.query_overlap(Some(7), &[]).unwrap();
+    let ab_before = before
+        .friend_pairs
+        .iter()
+        .find(|p| p.friend_a == "Alice" && p.friend_b == "Bob")
+        .unwrap();
+    assert_eq!(ab_before.compatibility_score, 0.0);
+    assert!(ab_before.genre_similarity.is_none());
+    assert_eq!(before.genre_map.coverage.artists_pending, 6);
+    assert!(before.genre_map.friends.is_empty());
+
+    db.store_artist_genres(
+        &[
+            artist_genres("Slowdive", &["shoegaze", "dream pop"]),
+            artist_genres("Beach House", &["dream pop", "indie pop"]),
+            artist_genres("Ride", &["shoegaze", "britpop"]),
+            artist_genres("Cocteau Twins", &["dream pop", "ethereal wave"]),
+            artist_genres("Metallica", &["thrash metal", "hard rock"]),
+            artist_genres("Untagged Local Band", &[]),
+        ],
+        &[],
+        now_ms,
+    )
+    .unwrap();
+
+    let report = db.query_overlap(Some(7), &[]).unwrap();
+    let pair = |a: &str, b: &str| {
+        report
+            .friend_pairs
+            .iter()
+            .find(|p| p.friend_a == a && p.friend_b == b)
+            .unwrap()
+            .clone()
+    };
+    let ab = pair("Alice", "Bob");
+    let ac = pair("Alice", "Carol");
+
+    assert_eq!(ab.shared_artists, 0);
+    assert!(ab.genre_similarity.unwrap() > 0.4);
+    assert!(ab.genre_weight > 0.0);
+    assert!(ab.compatibility_score > 0.0);
+    assert_eq!(ab.top_shared_genres[0], "dream pop");
+    assert!(ab.top_shared_genres.contains(&"shoegaze".to_string()));
+    assert!(ab.genre_overlap.iter().any(|g| g.genre == "dream pop"
+        && g.share_a > 0.0
+        && g.share_b > 0.0));
+    assert!(ab.compatibility_score > ac.compatibility_score);
+    assert_eq!(ac.genre_similarity, Some(0.0));
+    assert!(ac.top_shared_genres.is_empty());
+
+    let map = &report.genre_map;
+    assert_eq!(map.coverage.artists_total, 6);
+    assert_eq!(map.coverage.artists_tagged, 5);
+    assert_eq!(map.coverage.artists_untagged, 1);
+    assert_eq!(map.coverage.artists_pending, 0);
+    assert_eq!(map.genres[0], "dream pop");
+    let carol = map.friends.iter().find(|f| f.friend == "Carol").unwrap();
+    assert!((carol.coverage - 0.8).abs() < 1e-9);
+    assert_eq!(carol.top_genres[0].top_artists, vec!["Metallica".to_string()]);
+    for profile in &map.friends {
+        assert_eq!(profile.shares.len(), map.genres.len());
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

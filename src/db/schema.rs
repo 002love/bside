@@ -136,6 +136,14 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             PRIMARY KEY (owner_uri, relation_type, target_uri)
         );
 
+        CREATE TABLE IF NOT EXISTS artist_genres (
+            artist_uri TEXT PRIMARY KEY,
+            artist_name TEXT,
+            genres_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'ok',
+            fetched_at_ms INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS user_social_sync_state (
             owner_uri TEXT NOT NULL,
             relation_type TEXT NOT NULL,
@@ -160,6 +168,8 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             ON listens(context_uri, context_type);
         CREATE INDEX IF NOT EXISTS idx_listens_track
             ON listens(track_uri);
+        CREATE INDEX IF NOT EXISTS idx_listens_artist
+            ON listens(artist_uri);
         CREATE INDEX IF NOT EXISTS idx_sessions_user
             ON presence_sessions(user_uri, started_at_ms DESC);
         CREATE INDEX IF NOT EXISTS idx_public_playlists_user
