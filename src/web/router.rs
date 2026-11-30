@@ -15,6 +15,10 @@ use super::api::listen_along::{
     api_listen_along_state, api_listen_along_stop, api_listen_along_stream,
 };
 use super::api::live::{api_live, api_live_refresh, api_live_stream};
+use super::api::notifications::{
+    api_notifications_liked_sync, api_notifications_settings, api_notifications_test,
+    api_notifications_update,
+};
 use super::api::player::{
     api_player_devices, api_player_next, api_player_pause, api_player_play, api_player_previous,
     api_player_queue, api_player_repeat, api_player_resume, api_player_seek, api_player_shuffle,
@@ -123,6 +127,12 @@ pub fn build_router_with_hubs(
             "/listen-along/settings",
             patch(api_listen_along_settings).post(api_listen_along_settings),
         )
+        .route(
+            "/notifications/settings",
+            get(api_notifications_settings).put(api_notifications_update),
+        )
+        .route("/notifications/test", post(api_notifications_test))
+        .route("/notifications/liked/sync", post(api_notifications_liked_sync))
         .fallback(api_not_found);
 
     Router::new()

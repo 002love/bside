@@ -1,3 +1,4 @@
+mod liked_sync;
 mod poll;
 
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use serde::Serialize;
 use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 
 use super::MIN_POLL_INTERVAL_SECS;
+use crate::notify::NotificationHub;
 use crate::spotify::FriendActivity;
 
 pub(super) use poll::spawn_live_stream;
@@ -118,6 +120,7 @@ pub struct LiveHub {
     auth_in_progress: Arc<AtomicBool>,
     last_manual_refresh: Mutex<Option<Instant>>,
     offline: bool,
+    notifications: Arc<NotificationHub>,
 }
 
 impl LiveHub {
@@ -161,7 +164,17 @@ impl LiveHub {
             auth_in_progress: Arc::new(AtomicBool::new(false)),
             last_manual_refresh: Mutex::new(None),
             offline,
+            notifications: Arc::new(NotificationHub::default()),
         }
+    }
+
+    pub fn with_notifications(mut self, notifications: Arc<NotificationHub>) -> Self {
+        self.notifications = notifications;
+        self
+    }
+
+    pub fn notifications(&self) -> Arc<NotificationHub> {
+        Arc::clone(&self.notifications)
     }
 
     pub fn notify_auth_changed(&self) {

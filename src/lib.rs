@@ -4,6 +4,7 @@ pub mod demo;
 pub mod format;
 pub mod genre_sync;
 pub mod listen_along;
+pub mod notify;
 pub mod service;
 pub mod spotify;
 pub mod tracker;

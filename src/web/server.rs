@@ -1,5 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use super::player_hub::{HubPlayerAdapter, PlayerHub};
 use super::router::build_router_with_hubs;
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
+use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
 use crate::spotify::TransportPreference;
 
 pub struct UiConfig {
@@ -49,6 +50,7 @@ impl UiConfig {
 
 pub struct EmbeddedServerHandle {
     pub addr: std::net::SocketAddr,
+    pub notifications: Arc<NotificationHub>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -58,6 +60,22 @@ impl EmbeddedServerHandle {
         let _ = self.shutdown_tx.send(true);
         let _ = self.task.await;
     }
+}
+
+/// Builds the notification hub from persisted settings and the stored Liked Songs set,
+/// falling back to defaults when the database cannot be read.
+pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
+    let Ok(db) = Database::open(db_path) else {
+        return NotificationHub::default();
+    };
+    let settings: NotificationSettings = db
+        .get_setting_json(SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let liked = db.liked_track_uris().unwrap_or_default();
+    let synced_at_ms: Option<i64> = db.get_setting_json(LIKED_SYNCED_AT_KEY).ok().flatten();
+    NotificationHub::new(settings, liked, synced_at_ms)
 }
 
 pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedServerHandle> {
@@ -78,7 +96,11 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         .context("Failed to read local address for embedded web server")?;
 
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
-    let live = Arc::new(LiveHub::new(poll_interval_secs, config.offline));
+    let notifications = Arc::new(load_notification_hub(&config.db_path));
+    let live = Arc::new(
+        LiveHub::new(poll_interval_secs, config.offline)
+            .with_notifications(Arc::clone(&notifications)),
+    );
     let player = Arc::new(PlayerHub::new(config.offline));
     let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
         Arc::clone(&player),
@@ -136,6 +158,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
 
     Ok(EmbeddedServerHandle {
         addr,
+        notifications,
         shutdown_tx,
         task,
     })

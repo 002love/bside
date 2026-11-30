@@ -1,0 +1,61 @@
+use std::collections::HashSet;
+
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+use serde::{Serialize, de::DeserializeOwned};
+
+use super::Database;
+
+impl Database {
+    /// Reads a JSON value stored under `key`. Missing keys and values that no longer
+    /// deserialize into `T` both yield `Ok(None)` so callers can fall back to defaults.
+    pub fn get_setting_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn set_setting_json<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
+        let json = serde_json::to_string(value)?;
+        self.conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, json],
+        )?;
+        Ok(())
+    }
+
+    /// Replaces the stored set of the account's own Liked Songs in one transaction.
+    pub fn replace_liked_tracks(&self, uris: &[String], synced_at_ms: i64) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM own_liked_tracks", [])?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO own_liked_tracks (track_uri, synced_at_ms) VALUES (?1, ?2)",
+            )?;
+            for uri in uris {
+                stmt.execute(params![uri, synced_at_ms])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn liked_track_uris(&self) -> Result<HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_uri FROM own_liked_tracks")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = HashSet::new();
+        for uri in rows {
+            out.insert(uri?);
+        }
+        Ok(out)
+    }
+}

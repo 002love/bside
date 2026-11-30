@@ -1,6 +1,7 @@
 pub(super) mod auth;
 pub(super) mod listen_along;
 pub(super) mod live;
+pub(super) mod notifications;
 pub(super) mod player;
 mod query;
 pub(super) mod social;

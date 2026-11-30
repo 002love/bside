@@ -1,4 +1,5 @@
 mod auth;
+mod collection;
 mod feed;
 mod genres;
 mod metadata;
@@ -19,6 +20,7 @@ pub use auth::{
     connect_with_access_token, exchange_oauth_code, login_oauth, open_cache,
     parse_auth_completion_input,
 };
+pub use collection::fetch_liked_track_uris;
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,

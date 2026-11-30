@@ -8,8 +8,9 @@ use chrono::Utc;
 use librespot_core::session::Session;
 use tokio::sync::{broadcast, watch};
 
+use super::liked_sync::spawn_liked_sync;
 use super::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot, sort_live_friends};
-use crate::db::{Database, StoredProfile};
+use crate::db::{Database, ProfileDiff, StoredProfile};
 use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, PlayerSnapshot, StreamConfig,
@@ -17,7 +18,7 @@ use crate::spotify::{
     fetch_user_followers, fetch_user_following, fetch_user_profile, open_cache,
     spawn_activity_stream_with_targets,
 };
-use crate::tracker::PlayTracker;
+use crate::tracker::{ActivityOutcome, PlayTracker};
 use crate::web::MIN_POLL_INTERVAL_SECS;
 use crate::web::api::auth::has_cached_credentials;
 use crate::web::player_hub::{
@@ -69,19 +70,20 @@ fn log_poll_activities_to_db(
     tracker: &mut PlayTracker,
     now_ms: i64,
     check_missed_polls: bool,
-) -> Result<()> {
+) -> Result<Vec<ActivityOutcome>> {
     let db = Database::open(db_path)?;
 
-    if check_missed_polls {
-        let _ = tracker.handle_full_snapshot(&db, activities, now_ms);
+    let outcomes = if check_missed_polls {
+        tracker.handle_full_snapshot(&db, activities, now_ms).0
     } else {
-        for item in activities {
-            let _ = tracker.handle_friend_updated(&db, item, now_ms);
-        }
-    }
+        activities
+            .into_iter()
+            .map(|item| tracker.handle_friend_updated(&db, item, now_ms))
+            .collect()
+    };
 
     let _ = tracker.check_maintenance(&db, now_ms);
-    Ok(())
+    Ok(outcomes)
 }
 
 async fn log_activities_with_state(
@@ -91,9 +93,9 @@ async fn log_activities_with_state(
     now_ms: i64,
     grace_ms: i64,
     check_missed_polls: bool,
-) {
+) -> Vec<ActivityOutcome> {
     if activities.is_empty() && !check_missed_polls {
-        return;
+        return Vec::new();
     }
     let db_path_clone = db_path.to_path_buf();
     let mut tracker_for_task = std::mem::replace(
@@ -112,15 +114,18 @@ async fn log_activities_with_state(
     })
     .await;
     match log_res {
-        Ok((returned_tracker, Ok(()))) => {
+        Ok((returned_tracker, Ok(outcomes))) => {
             *tracker = returned_tracker;
+            outcomes
         }
         Ok((returned_tracker, Err(err))) => {
             *tracker = returned_tracker;
             eprintln!("[warn] Failed to log live listens to SQLite: {err:#}");
+            Vec::new()
         }
         Err(err) => {
             eprintln!("[warn] Live DB logging task panicked: {err}");
+            Vec::new()
         }
     }
 }
@@ -353,6 +358,14 @@ pub(in crate::web) fn spawn_live_stream(
                 }
             };
             player_hub.set_session(own_session.clone()).await;
+            // Dropped (and aborted) whenever this connection's iteration of the loop ends.
+            let _liked_sync = if log_to_db {
+                own_session.as_ref().map(|session| {
+                    spawn_liked_sync(session.clone(), db_path.clone(), live.notifications())
+                })
+            } else {
+                None
+            };
 
             let mut current_account: Option<String> = own_session
                 .as_ref()
@@ -571,7 +584,7 @@ pub(in crate::web) fn spawn_live_stream(
                             friends_map.insert(own_activity.user.uri.clone(), own_activity.clone());
 
                             if log_to_db {
-                                log_activities_with_state(
+                                let outcomes = log_activities_with_state(
                                     &db_path,
                                     vec![own_activity],
                                     &mut play_tracker,
@@ -580,6 +593,8 @@ pub(in crate::web) fn spawn_live_stream(
                                     false,
                                 )
                                 .await;
+                                live.notifications()
+                                    .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
                             }
 
                             let prev = live.snapshot().await;
@@ -661,7 +676,7 @@ pub(in crate::web) fn spawn_live_stream(
                                 }
 
                                 if log_to_db {
-                                    log_activities_with_state(
+                                    let outcomes = log_activities_with_state(
                                         &db_path,
                                         friends,
                                         &mut play_tracker,
@@ -670,6 +685,8 @@ pub(in crate::web) fn spawn_live_stream(
                                         true,
                                     )
                                     .await;
+                                    live.notifications()
+                                        .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
                                 }
 
                                 let sorted =
@@ -732,12 +749,19 @@ pub(in crate::web) fn spawn_live_stream(
                                             }
                                             let owner_name_for_social = snap.user_name.clone();
                                             let db_path_clone = db_path.clone();
-                                            let _ = tokio::task::spawn_blocking(move || -> Result<()> {
+                                            let diff = tokio::task::spawn_blocking(move || -> Result<ProfileDiff> {
                                                 let db = Database::open(&db_path_clone)?;
-                                                let _ = db.upsert_profile(&snap)?;
-                                                Ok(())
+                                                db.upsert_profile(&snap)
                                             })
                                             .await;
+                                            if let Ok(Ok(diff)) = diff {
+                                                live.notifications().handle_profile_diff(
+                                                    account_uri.as_deref(),
+                                                    &uri,
+                                                    &owner_name_for_social,
+                                                    &diff,
+                                                );
+                                            }
                                             sync_user_social_relations(
                                                 session,
                                                 &db_path,
@@ -760,7 +784,7 @@ pub(in crate::web) fn spawn_live_stream(
                                 friends_map.insert(activity.user.uri.clone(), activity.clone());
 
                                 if log_to_db {
-                                    log_activities_with_state(
+                                    let outcomes = log_activities_with_state(
                                         &db_path,
                                         vec![activity],
                                         &mut play_tracker,
@@ -769,6 +793,8 @@ pub(in crate::web) fn spawn_live_stream(
                                         false,
                                     )
                                     .await;
+                                    live.notifications()
+                                        .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
                                 }
 
                                 let sorted =
@@ -857,4 +883,44 @@ pub(in crate::web) fn spawn_live_stream(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::spotify::{FriendTrack, FriendUser};
+    use crate::web::tests::make_temp_db_path;
+
+    #[test]
+    fn log_poll_activities_returns_tracker_outcomes() {
+        let db_path = make_temp_db_path("log-poll-outcomes");
+        let mut tracker = PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, 25_000);
+        let now_ms = Utc::now().timestamp_millis();
+        let activity = FriendActivity {
+            timestamp: now_ms - 5_000,
+            playing: true,
+            user: FriendUser {
+                uri: "spotify:user:alice".to_string(),
+                name: "Alice".to_string(),
+                image_url: None,
+            },
+            track: FriendTrack {
+                uri: "spotify:track:t1".to_string(),
+                name: "Song".to_string(),
+                duration_ms: Some(200_000),
+                item_type: "track".to_string(),
+                ..Default::default()
+            },
+        };
+
+        let outcomes =
+            log_poll_activities_to_db(&db_path, vec![activity], &mut tracker, now_ms, false)
+                .expect("log activities");
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].user_uri.as_deref(), Some("spotify:user:alice"));
+        assert_eq!(outcomes[0].inserted_live.len(), 1);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
 }

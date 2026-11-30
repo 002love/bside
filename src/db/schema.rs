@@ -136,6 +136,16 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             PRIMARY KEY (owner_uri, relation_type, target_uri)
         );
 
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS own_liked_tracks (
+            track_uri TEXT PRIMARY KEY,
+            synced_at_ms INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS artist_genres (
             artist_uri TEXT PRIMARY KEY,
             artist_name TEXT,

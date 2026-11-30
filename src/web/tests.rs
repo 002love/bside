@@ -15,11 +15,13 @@ use tower::ServiceExt;
 
 use super::live::sort_live_friends;
 use super::player_hub::HubPlayerAdapter;
+use super::server::load_notification_hub;
 use crate::db::Database;
 use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongManager, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, OwnPlayerObservation,
 };
+use crate::notify::{NotificationSettings, SETTINGS_KEY};
 use crate::spotify::{
     FriendActivity, FriendTrack, FriendUser, NamedUri, PlayerDevice, PlayerSnapshot,
     PublicPlaylist, RepeatMode, TrackContext, TransportMode, TransportPreference,
@@ -1275,6 +1277,109 @@ async fn social_and_social_network_endpoints_return_expected_reports() {
     assert_eq!(network["tracked_user_count"], 2);
     assert_eq!(network["connections"].as_array().unwrap().len(), 2);
     assert!(network["connections"].as_array().unwrap().iter().all(|e| e["is_mutual"] == true));
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
+fn notifications_app(db_path: &Path) -> Router {
+    let hub = Arc::new(load_notification_hub(db_path));
+    let live = Arc::new(LiveHub::new(15, true).with_notifications(hub));
+    build_router(db_path.to_path_buf(), live)
+}
+
+#[tokio::test]
+async fn notifications_settings_get_defaults_and_put_patch() {
+    let db_path = make_temp_db_path("notifications-settings");
+    let _ = Database::open(&db_path).expect("open db");
+    let app = notifications_app(&db_path);
+
+    let (status, body) = get_json(&app, "/api/notifications/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["settings"]["enabled"], true);
+    assert_eq!(body["settings"]["friend_started"], true);
+    assert_eq!(body["settings"]["started_cooldown_min"], 30);
+    assert_eq!(body["settings"]["playlist_removed"], true);
+    assert_eq!(body["settings"]["liked_track"], true);
+    assert_eq!(body["settings"]["muted_users"], serde_json::json!([]));
+    assert_eq!(body["delivery_available"], false);
+    assert_eq!(body["liked"]["count"], 0);
+    assert_eq!(body["liked"]["syncing"], false);
+
+    let (status, body) = send_json_body(
+        &app,
+        Method::PUT,
+        "/api/notifications/settings",
+        serde_json::json!({ "friend_started": false, "started_cooldown_min": 60 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["settings"]["friend_started"], false);
+    assert_eq!(body["settings"]["started_cooldown_min"], 60);
+    assert_eq!(body["settings"]["liked_track"], true);
+
+    let reopened = notifications_app(&db_path);
+    let (_, body) = get_json(&reopened, "/api/notifications/settings").await;
+    assert_eq!(body["settings"]["friend_started"], false);
+    assert_eq!(body["settings"]["started_cooldown_min"], 60);
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+async fn embedded_server_exposes_persisted_notification_hub() {
+    let db_path = make_temp_db_path("notifications-embedded");
+    {
+        let db = Database::open(&db_path).expect("open db");
+        db.set_setting_json(
+            SETTINGS_KEY,
+            &NotificationSettings {
+                friend_started: false,
+                ..Default::default()
+            },
+        )
+        .expect("store settings");
+        db.replace_liked_tracks(&["spotify:track:a".to_string()], 1_000)
+            .expect("store liked");
+    }
+    let handle = start_embedded_server(UiConfig {
+        cache_dir: db_path.with_extension("cache"),
+        db_path: db_path.clone(),
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        open_browser: false,
+        poll_interval_secs: 15,
+        offline: true,
+        log_to_db: false,
+        transport: TransportPreference::Auto,
+        debug_push: false,
+    })
+    .await
+    .expect("start embedded server");
+
+    let hub = Arc::clone(&handle.notifications);
+    assert!(!hub.settings().friend_started);
+    assert_eq!(hub.liked_status().count, 1);
+    assert!(!hub.delivery_available());
+    let _rx = hub.subscribe();
+    assert!(hub.delivery_available());
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+async fn notifications_test_endpoint_reports_no_receiver() {
+    let db_path = make_temp_db_path("notifications-test");
+    let _ = Database::open(&db_path).expect("open db");
+    let app = notifications_app(&db_path);
+
+    let (status, body) = post_json(&app, "/api/notifications/test").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["delivered"], false);
+
+    let (status, body) = post_json(&app, "/api/notifications/liked/sync").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["liked"]["count"], 0);
 
     let _ = std::fs::remove_file(&db_path);
 }
