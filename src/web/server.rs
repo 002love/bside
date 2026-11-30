@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use tokio::sync::watch;
 
 use super::MIN_POLL_INTERVAL_SECS;
+use super::guard::AllowedHosts;
 use super::live::{LiveHub, spawn_live_stream};
 use super::player_hub::{HubPlayerAdapter, PlayerHub};
 use super::router::build_router_with_hubs;
@@ -26,6 +27,8 @@ pub struct UiConfig {
     pub log_to_db: bool,
     pub transport: TransportPreference,
     pub debug_push: bool,
+    /// Host names accepted in `Host`/`Origin` besides localhost and IP literals (`--allow-host`).
+    pub allowed_hosts: AllowedHosts,
 }
 
 impl UiConfig {
@@ -44,6 +47,7 @@ impl UiConfig {
             log_to_db: true,
             transport: TransportPreference::Auto,
             debug_push: false,
+            allowed_hosts: AllowedHosts::default(),
         }
     }
 }
@@ -134,7 +138,14 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         None
     };
 
-    let app = build_router_with_hubs(config.db_path, config.cache_dir, live, player, listen_along);
+    let app = build_router_with_hubs(
+        config.db_path,
+        config.cache_dir,
+        live,
+        player,
+        listen_along,
+        config.allowed_hosts,
+    );
     let mut server_shutdown_rx = shutdown_rx;
     let task = tokio::spawn(async move {
         let shutdown_fut = async move {
@@ -170,6 +181,7 @@ pub async fn run_server(config: UiConfig) -> Result<()> {
     let log_to_db = config.log_to_db;
     let transport = config.transport;
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
+    let allowed_hosts = config.allowed_hosts.clone();
 
     let handle = start_embedded_server(config).await?;
     let ip = handle.addr.ip();
@@ -183,6 +195,7 @@ pub async fn run_server(config: UiConfig) -> Result<()> {
     };
     let url = format!("http://{display_host}:{port}");
     println!("bside UI running at {url}");
+    print_allowed_hosts(&allowed_hosts);
     if offline {
         println!("Mode: offline archive only");
     } else {
@@ -203,6 +216,14 @@ pub async fn run_server(config: UiConfig) -> Result<()> {
 
     println!("\nbside UI stopped.");
     Ok(())
+}
+
+/// Startup banner line listing the `--allow-host` names, if any.
+pub(crate) fn print_allowed_hosts(allowed_hosts: &AllowedHosts) {
+    if !allowed_hosts.is_empty() {
+        let names: Vec<&str> = allowed_hosts.iter().collect();
+        println!("Also accepting host names: {}", names.join(", "));
+    }
 }
 
 pub(crate) async fn shutdown_signal() {

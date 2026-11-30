@@ -219,7 +219,7 @@ async fn start_runtime(label: &str) -> (PathBuf, DemoRuntime) {
 #[tokio::test]
 async fn demo_api_endpoints_return_rich_wellformed_data() {
     let (dir, rt) = start_runtime("api").await;
-    let app = rt.router();
+    let app = rt.router(AllowedHosts::default());
     let owner = rt.catalog.owner().clone();
 
     let auth = get(&app, "/api/auth/status").await;
@@ -464,7 +464,7 @@ async fn demo_api_endpoints_return_rich_wellformed_data() {
 #[tokio::test]
 async fn demo_player_listen_along_and_auth_are_simulated() {
     let (dir, rt) = start_runtime("interactive").await;
-    let app = rt.router();
+    let app = rt.router(AllowedHosts::default());
 
     // Auth never reaches Spotify: login is a no-op and sign-out is refused.
     let (status, login) = post(&app, "/api/auth/login", json!({})).await;

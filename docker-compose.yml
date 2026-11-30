@@ -18,6 +18,8 @@
 #   BSIDE_BIND       host address the ports are published on (default: 127.0.0.1)
 #   BSIDE_PORT       host port for the dashboard (default: 8787)
 #   BSIDE_DEMO_PORT  host port for the demo (default: 8788)
+#   BSIDE_ALLOWED_HOSTS  host names to accept besides localhost/IPs, comma-separated, for a
+#                    reverse proxy such as Tailscale Serve (e.g. my-pc.tailnet.ts.net)
 #   TZ               time zone for stats/heatmaps, e.g. Europe/Berlin (default: UTC)
 
 x-bside: &bside
@@ -26,6 +28,7 @@ x-bside: &bside
     context: .
   environment:
     TZ: ${TZ:-UTC}
+    BSIDE_ALLOWED_HOSTS: ${BSIDE_ALLOWED_HOSTS:-}
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
