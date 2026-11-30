@@ -537,18 +537,6 @@ function LiveTrackRow({
               subtleVisible
             />
           )}
-          <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
-          <a
-            href={friend.spotify_url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            title="Open in Spotify"
-            aria-label={`Open ${friend.track_name} in Spotify`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-all duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
         </div>
       </div>
     </StaggerItem>
