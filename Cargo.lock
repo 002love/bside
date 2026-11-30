@@ -221,8 +221,10 @@ dependencies = [
  "librespot-oauth",
  "librespot-protocol",
  "mime_guess",
+ "oauth2",
  "open",
  "protobuf",
+ "reqwest",
  "rusqlite",
  "rust-embed",
  "serde",
@@ -230,6 +232,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+ "url",
 ]
 
 [[package]]
