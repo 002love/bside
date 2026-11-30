@@ -18,6 +18,7 @@ import {
   StaggerItem,
 } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
+import { InfoTooltip } from '@/components/InfoTooltip';
 import { ListenAlongButton } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
@@ -113,12 +114,12 @@ function FriendPortraitButton({
       onClick={onSelect}
       className={cn(
         'tactile-press group relative flex w-[76px] shrink-0 flex-col items-center gap-2 rounded-[10px] px-1.5 pt-1.5 pb-2.5 text-center transition-colors cursor-pointer',
-        active ? 'bg-white/[0.04]' : 'hover:bg-white/[0.035]',
+        !active && 'hover:bg-white/[0.04]',
       )}
       aria-pressed={active}
       title={following ? `${profile.user_name} · Listening along` : profile.user_name}
     >
-      <div className="relative">
+      <div className="relative flex">
         <UserAvatar
           name={profile.user_name}
           imageUrl={avatarUrl}
@@ -164,6 +165,67 @@ function FriendPortraitButton({
     </button>
   );
 }
+
+function ActivityPortraitButton({
+  active,
+  count,
+  onSelect,
+}: {
+  active: boolean;
+  count: number;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={active}
+      title="Profile activity across your circle"
+      className={cn(
+        'tactile-press group relative flex w-[76px] shrink-0 flex-col items-center gap-2 rounded-[10px] px-1.5 pt-1.5 pb-2.5 text-center transition-colors cursor-pointer',
+        !active && 'hover:bg-white/[0.04]',
+      )}
+    >
+      <div className="relative flex">
+        <span
+          className={cn(
+            'inline-flex h-11 w-11 items-center justify-center rounded-full ring-1 transition-colors duration-200',
+            active
+              ? 'bg-white text-[#050507] ring-white'
+              : 'bg-white/[0.06] text-[var(--ink-secondary)] ring-white/[0.12] group-hover:bg-white/[0.1] group-hover:text-white',
+          )}
+        >
+          <History className="h-[18px] w-[18px]" />
+        </span>
+        {count > 0 && (
+          <span className="absolute -top-1 -right-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--accent-ember)] px-1 text-[10px] font-semibold leading-none text-[#050507] tabular-nums ring-2 ring-[#09090b]">
+            {count > 99 ? '99+' : count}
+          </span>
+        )}
+      </div>
+
+      <span
+        className={cn(
+          'w-full truncate text-[12px] font-medium leading-tight transition-colors',
+          active ? 'text-white' : 'text-[var(--ink-secondary)] group-hover:text-white',
+        )}
+      >
+        Activity
+      </span>
+
+      {active && (
+        <motion.span
+          layoutId="active-friend-tab"
+          transition={SPRING_SNAPPY}
+          className="absolute inset-x-3 bottom-0 h-[2.5px] rounded-full bg-white"
+        />
+      )}
+    </button>
+  );
+}
+
+const HERO_ACTION_CLASS =
+  'h-8 rounded-full border-transparent bg-white/[0.08] px-3.5 text-xs font-medium text-white backdrop-blur-none transition-colors hover:border-transparent hover:bg-white/[0.15]';
 
 interface EventsTimelineListProps {
   events: ProfileEvent[];
@@ -299,54 +361,56 @@ function FriendSpotlightStage({
       transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
       className="w-full"
     >
-      {/* Edge-to-Edge Artist-Page Hero */}
-      <section className="relative w-full overflow-hidden border-b border-white/[0.07] px-6 pt-8 pb-8 lg:px-9">
-        <AmbientArtGlow palette={palette} intensity="vivid" />
+      {/* Profile hero — shares the header glow painted by ProfilesTab */}
+      <section className="relative w-full border-b border-white/[0.07] px-6 pt-4 pb-7 lg:px-9">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-6">
+          <div className="shrink-0 rounded-full shadow-[var(--shadow-art)]">
+            <UserAvatar
+              name={profile.user_name}
+              imageUrl={avatarUrl}
+              size="2xl"
+              isSelf={profile.is_self}
+              ringColor={palette.accent}
+            />
+          </div>
 
-        <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-            <div className="shrink-0 rounded-full shadow-[var(--shadow-art)]">
-              <UserAvatar
-                name={profile.user_name}
-                imageUrl={avatarUrl}
-                size="2xl"
-                isSelf={profile.is_self}
-                ringColor={palette.accent}
-              />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-white/70">
+              <span className="font-medium text-white/80">
+                {profile.is_self ? 'Your profile' : 'Friend profile'}
+              </span>
+              {profile.public_playlists.length > 0 && (
+                <>
+                  <span className="text-white/30" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="tabular-nums">
+                    {profile.public_playlists.length}{' '}
+                    {profile.public_playlists.length === 1 ? 'public playlist' : 'public playlists'}
+                  </span>
+                </>
+              )}
+              <span className="text-white/30" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-white/60">Synced {formatRelativeTime(profile.updated_at_ms)}</span>
             </div>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="text-xs font-medium text-white/75">
-                  {profile.is_self ? 'Your profile' : 'Friend profile'}
-                </span>
-                {profile.public_playlists.length > 0 && (
-                  <>
-                    <span className="text-white/30" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="text-xs text-white/70 tabular-nums">
-                      {profile.public_playlists.length}{' '}
-                      {profile.public_playlists.length === 1
-                        ? 'public playlist'
-                        : 'public playlists'}
-                    </span>
-                  </>
-                )}
-              </div>
+            <h1 className="mt-1 truncate text-3xl font-bold tracking-[-0.03em] text-white sm:text-[40px] sm:leading-[1.1]">
+              {profile.user_name}
+            </h1>
 
-              <h1 className="mt-1.5 truncate text-3xl font-bold tracking-[-0.03em] text-white sm:text-4xl">
-                {profile.user_name}
-              </h1>
-
-              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-white/75 tabular-nums">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-white/75 tabular-nums">
                 {profile.followers_count != null ? (
                   <button
                     type="button"
                     onClick={() => handleJumpToSocial('followers')}
-                    className="inline-flex items-center gap-1 transition-colors hover:text-white hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 transition-colors hover:text-white cursor-pointer"
                   >
-                    <RollingNumber value={profile.followers_count} />
+                    <span className="font-semibold text-white">
+                      <RollingNumber value={profile.followers_count} />
+                    </span>
                     <span>{profile.followers_count === 1 ? 'follower' : 'followers'}</span>
                   </button>
                 ) : (
@@ -361,56 +425,56 @@ function FriendSpotlightStage({
                     <button
                       type="button"
                       onClick={() => handleJumpToSocial('following')}
-                      className="inline-flex items-center gap-1 transition-colors hover:text-white hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 transition-colors hover:text-white cursor-pointer"
                     >
-                      <RollingNumber value={profile.following_count} />
+                      <span className="font-semibold text-white">
+                        <RollingNumber value={profile.following_count} />
+                      </span>
                       <span>following</span>
                     </button>
                   </>
                 )}
+              </div>
 
-                <span className="text-white/35" aria-hidden="true">
-                  ·
-                </span>
-                <span className="text-white/65">
-                  Synced {formatRelativeTime(profile.updated_at_ms)}
-                </span>
+              <span className="hidden h-4 w-px bg-white/15 sm:block" aria-hidden="true" />
+
+              <div className="flex items-center gap-1.5">
+                {!profile.is_self && (
+                  <ListenAlongButton
+                    userUri={profile.user_uri}
+                    userName={profile.user_name}
+                    accentColor={palette.accent}
+                    variant="pill"
+                    className={HERO_ACTION_CLASS}
+                  />
+                )}
+
+                {onFilterByUser && (
+                  <button
+                    type="button"
+                    onClick={() => onFilterByUser(profile.user_uri)}
+                    className={cn(HERO_ACTION_CLASS, 'tactile-press inline-flex items-center gap-1.5 cursor-pointer')}
+                  >
+                    <Filter className="h-3.5 w-3.5" />
+                    <span>Filter stats</span>
+                  </button>
+                )}
+
+                {profileUrl && (
+                  <InfoTooltip content="Open in Spotify" side="top">
+                    <a
+                      href={profileUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Open ${profile.user_name} in Spotify`}
+                      className="tactile-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.15] hover:text-white"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </InfoTooltip>
+                )}
               </div>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {!profile.is_self && (
-              <ListenAlongButton
-                userUri={profile.user_uri}
-                userName={profile.user_name}
-                accentColor={palette.accent}
-                variant="pill"
-              />
-            )}
-
-            {onFilterByUser && (
-              <button
-                type="button"
-                onClick={() => onFilterByUser(profile.user_uri)}
-                className="tactile-press inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#050507] transition-colors hover:bg-[#e6e6eb] cursor-pointer"
-              >
-                <Filter className="h-3.5 w-3.5" />
-                <span>Filter stats</span>
-              </button>
-            )}
-
-            {profileUrl && (
-              <a
-                href={profileUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="tactile-press inline-flex items-center gap-2 rounded-full border border-white/[0.15] bg-white/[0.08] px-4 py-2 text-xs font-medium text-white backdrop-blur-sm transition-colors hover:bg-white/[0.14]"
-              >
-                <span>Open in Spotify</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
           </div>
         </div>
       </section>
@@ -865,6 +929,17 @@ export function ProfilesTab({
     [profiles, activeUri],
   );
 
+  const activeAvatarUrl = activeProfile
+    ? (activeProfile.image_url ??
+      lookupAvatar(avatarMap, activeProfile.user_uri, activeProfile.user_name))
+    : null;
+  const headerPalette = useCoverAccent(
+    activeAvatarUrl,
+    activeProfile?.user_uri,
+    activeProfile?.color,
+  );
+  const showProfileGlow = !showAllActivity && Boolean(activeProfile);
+
   const activeProfileEvents = useMemo(() => {
     if (!activeProfile) return [];
     const targetUri = activeProfile.user_uri.toLowerCase();
@@ -874,7 +949,7 @@ export function ProfilesTab({
   if (loading && profiles.length === 0 && events.length === 0) {
     return (
       <div className="w-full">
-        <div className="flex items-center gap-4 border-b border-white/[0.07] bg-[#060608]/70 px-6 py-4 lg:px-8">
+        <div className="flex items-center gap-4 px-6 pt-5 pb-3 lg:px-8">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="flex w-[76px] flex-col items-center gap-2">
               <div className="h-11 w-11 rounded-full bg-white/[0.06]" />
@@ -882,7 +957,7 @@ export function ProfilesTab({
             </div>
           ))}
         </div>
-        <div className="border-b border-white/[0.07] px-6 py-10 lg:px-9">
+        <div className="border-b border-white/[0.07] px-6 pt-4 pb-7 lg:px-9">
           <div className="flex items-center gap-6">
             <div className="h-28 w-28 rounded-full bg-white/[0.06]" />
             <div className="space-y-3">
@@ -917,113 +992,105 @@ export function ProfilesTab({
   }
 
   return (
-    <div className="w-full">
-      {/* Top Interactive Friend Portrait Strip */}
+    <div className="relative w-full">
+      {/* One continuous header glow behind the friend switcher and the profile hero */}
+      {showProfileGlow && (
+        <AmbientArtGlow
+          palette={headerPalette}
+          intensity="vivid"
+          className="bottom-auto h-[360px]"
+        />
+      )}
+
+      {/* Friend switcher */}
       {profiles.length > 0 && (
-        <div className="w-full border-b border-white/[0.07] bg-[#060608]/70 px-6 py-4 lg:px-8">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5">
-              {profiles.map((profile) => {
-                const avatarUrl =
-                  profile.image_url ??
-                  lookupAvatar(avatarMap, profile.user_uri, profile.user_name);
-                const isSelected = !showAllActivity && activeProfile?.user_uri === profile.user_uri;
+        <div className="relative z-10 w-full px-6 pt-4 pb-1 lg:px-8">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5">
+            <ActivityPortraitButton
+              active={showAllActivity}
+              count={events.length}
+              onSelect={() => setShowAllActivity((prev) => !prev)}
+            />
 
-                return (
-                  <FriendPortraitButton
-                    key={profile.user_uri}
-                    profile={profile}
-                    avatarUrl={avatarUrl}
-                    active={isSelected}
-                    onSelect={() => handleSelectFriend(profile.user_uri)}
-                  />
-                );
-              })}
-            </div>
+            <span className="mx-1.5 h-10 w-px shrink-0 bg-white/[0.1]" aria-hidden="true" />
 
-            <div className="shrink-0 pl-2">
-              <button
-                type="button"
-                onClick={() => setShowAllActivity((prev) => !prev)}
-                aria-pressed={showAllActivity}
-                className={cn(
-                  'tactile-press relative inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer',
-                  showAllActivity
-                    ? 'border-white/25 bg-white text-[#050507]'
-                    : 'border-white/[0.1] bg-white/[0.04] text-[var(--ink-secondary)] hover:border-white/[0.18] hover:text-white',
-                )}
-              >
-                <History className="h-3.5 w-3.5" />
-                <span>All activity</span>
-                <span
-                  className={cn(
-                    'tabular-nums',
-                    showAllActivity ? 'text-[#050507]/70' : 'text-[var(--ink-muted)]',
-                  )}
-                >
-                  ({events.length})
-                </span>
-              </button>
-            </div>
+            {profiles.map((profile) => {
+              const avatarUrl =
+                profile.image_url ??
+                lookupAvatar(avatarMap, profile.user_uri, profile.user_name);
+              const isSelected = !showAllActivity && activeProfile?.user_uri === profile.user_uri;
+
+              return (
+                <FriendPortraitButton
+                  key={profile.user_uri}
+                  profile={profile}
+                  avatarUrl={avatarUrl}
+                  active={isSelected}
+                  onSelect={() => handleSelectFriend(profile.user_uri)}
+                />
+              );
+            })}
           </div>
         </div>
       )}
 
       {/* Full-Bleed Friend Spotlight Stage or All-Circle Activity Changelog */}
-      <AnimatePresence mode="wait">
-        {showAllActivity || !activeProfile ? (
-          <motion.div
-            key="all-activity"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-            className="w-full"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-white/[0.07] px-6 pt-7 pb-6 lg:px-9">
-              <div>
-                <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">
-                  Profile activity
-                </h1>
-                <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                  Renames, follower changes, public playlist updates, and new artists across your circle
-                </p>
+      <div className="relative z-10">
+        <AnimatePresence mode="wait">
+          {showAllActivity || !activeProfile ? (
+            <motion.div
+              key="all-activity"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+              className="w-full"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-white/[0.07] px-6 pt-7 pb-6 lg:px-9">
+                <div>
+                  <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">
+                    Profile activity
+                  </h1>
+                  <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                    Renames, follower changes, public playlist updates, and new artists across your circle
+                  </p>
+                </div>
+                <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+                  {events.length} {events.length === 1 ? 'event' : 'events'}
+                </span>
               </div>
-              <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-                {events.length} {events.length === 1 ? 'event' : 'events'}
-              </span>
-            </div>
 
-            <div className="space-y-8 px-6 py-7 lg:px-9">
-              <CircleConnectionsSection
-                network={network}
-                selectedUsers={selectedUsers}
-                avatarMap={avatarMap}
-                onSelectFriend={handleSelectFriend}
-              />
+              <div className="space-y-8 px-6 py-7 lg:px-9">
+                <CircleConnectionsSection
+                  network={network}
+                  selectedUsers={selectedUsers}
+                  avatarMap={avatarMap}
+                  onSelectFriend={handleSelectFriend}
+                />
 
-              <EventsTimelineList
-                events={events}
-                avatarMap={avatarMap}
-                onFilterByUser={onFilterByUser}
-                emptyMessage="No profile changes detected in this timeframe."
-              />
-            </div>
-          </motion.div>
-        ) : (
-          <FriendSpotlightStage
-            key={activeProfile.user_uri}
-            profile={activeProfile}
-            avatarMap={avatarMap}
-            events={activeProfileEvents}
-            days={days}
-            refreshTick={refreshTick}
-            onSelectPlaylist={onSelectPlaylist}
-            onFilterByUser={onFilterByUser}
-            onSelectFriend={handleSelectFriend}
-          />
-        )}
-      </AnimatePresence>
+                <EventsTimelineList
+                  events={events}
+                  avatarMap={avatarMap}
+                  onFilterByUser={onFilterByUser}
+                  emptyMessage="No profile changes detected in this timeframe."
+                />
+              </div>
+            </motion.div>
+          ) : (
+            <FriendSpotlightStage
+              key={activeProfile.user_uri}
+              profile={activeProfile}
+              avatarMap={avatarMap}
+              events={activeProfileEvents}
+              days={days}
+              refreshTick={refreshTick}
+              onSelectPlaylist={onSelectPlaylist}
+              onFilterByUser={onFilterByUser}
+              onSelectFriend={handleSelectFriend}
+            />
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }
