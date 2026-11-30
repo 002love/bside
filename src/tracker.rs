@@ -84,6 +84,9 @@ pub struct ActivityOutcome {
     pub session_started: bool,
     /// The activity that opened the session when `session_started` is set.
     pub session_item: Option<FriendActivity>,
+    /// True when this user had no tracked state in this run yet (app start, re-login),
+    /// so whatever they are playing was already in progress rather than a fresh event.
+    pub first_sighting: bool,
 }
 
 pub struct PlayTracker {
@@ -139,6 +142,7 @@ impl PlayTracker {
         // Cold-start path: rehydrate from the user's latest DB row so restarts
         // never create duplicate rows or lose pause-resume state.
         if !self.active_plays.contains_key(&user_uri) {
+            outcome.first_sighting = true;
             if self.try_cold_start_rehydrate(db, &user_uri, &item, now_ms) {
                 return outcome;
             }
@@ -1073,6 +1077,30 @@ mod tests {
         let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
         let rehydrated = restarted.handle_friend_updated(&db, item, T0 + 2_000);
         assert!(!rehydrated.session_started);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn first_sighting_flag_marks_users_not_yet_tracked_in_this_run() {
+        let db_path = make_temp_db_path("first-sighting-flag");
+        let db = Database::open(&db_path).expect("open db");
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+
+        let first = make_activity("alice", "Alice", "t1", "Song One", T0, true, Some(200_000));
+        let out = tracker.handle_friend_updated(&db, first, T0 + 1_000);
+        assert!(out.first_sighting);
+        assert_eq!(out.inserted_live.len(), 1);
+
+        let next = make_activity("alice", "Alice", "t2", "Song Two", T0 + 60_000, true, Some(200_000));
+        let out = tracker.handle_friend_updated(&db, next, T0 + 60_500);
+        assert!(!out.first_sighting);
+
+        // Restart while the friend moved on to a track that is not in the DB yet.
+        let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
+        let moved_on = make_activity("alice", "Alice", "t3", "Song Three", T0 + 120_000, true, Some(200_000));
+        let out = restarted.handle_friend_updated(&db, moved_on, T0 + 120_500);
+        assert!(out.first_sighting);
 
         let _ = std::fs::remove_file(&db_path);
     }

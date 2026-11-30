@@ -157,7 +157,9 @@ impl NotificationEngine {
         now_ms: i64,
     ) -> Vec<Notification> {
         let mut out = Vec::new();
-        if !settings.enabled {
+        // First sighting (app start, re-login): the friend was already listening, so
+        // nothing here is news; toasting it would burst on every launch.
+        if !settings.enabled || outcome.first_sighting {
             return out;
         }
         let Some(user_uri) = outcome.user_uri.as_deref() else {
@@ -537,6 +539,17 @@ mod tests {
         assert_eq!(out[0].title, "Alice is playing a song you liked");
         assert_eq!(out[0].body, "Song t1 — Artist");
         assert_eq!(out[0].track_uri.as_deref(), Some("spotify:track:t1"));
+    }
+
+    #[test]
+    fn first_sighting_never_notifies() {
+        let settings = NotificationSettings::default();
+        let mut engine = NotificationEngine::new();
+        let mut outcome = started(item("alice", "Alice", "t1", true));
+        outcome.first_sighting = true;
+        assert!(engine
+            .on_activity(&settings, &liked(&["t1"]), None, &outcome, T0)
+            .is_empty());
     }
 
     #[test]
