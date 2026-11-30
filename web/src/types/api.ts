@@ -193,10 +193,52 @@ export interface FriendPairOverlap {
   total_union_tracks: number;
   track_jaccard: number;
   track_similarity: number;
+  /** Genre-vector similarity; null until both friends have genre-tagged artists. */
+  genre_similarity?: number | null;
+  /** Share of the match score taken by genres (0 when coverage is too thin). */
+  genre_weight?: number;
+  /** The weaker friend's share of music plays with genre tags. */
+  genre_coverage?: number;
   compatibility_score: number;
   top_shared_artists: string[];
+  top_shared_genres?: string[];
+  genre_overlap?: PairGenreShare[];
   bridge_for_a?: TasteBridge;
   bridge_for_b?: TasteBridge;
+}
+
+export interface PairGenreShare {
+  genre: string;
+  share_a: number;
+  share_b: number;
+}
+
+export interface GenreShare {
+  genre: string;
+  /** Fraction of the friend's genre-tagged plays. */
+  share: number;
+  top_artists: string[];
+}
+
+export interface FriendGenreProfile {
+  friend: string;
+  coverage: number;
+  /** Shares aligned with GenreMap.genres. */
+  shares: number[];
+  top_genres: GenreShare[];
+}
+
+export interface GenreCoverage {
+  artists_total: number;
+  artists_tagged: number;
+  artists_untagged: number;
+  artists_pending: number;
+}
+
+export interface GenreMap {
+  genres: string[];
+  friends: FriendGenreProfile[];
+  coverage: GenreCoverage;
 }
 
 export interface TrendsetterTrack {
@@ -214,6 +256,7 @@ export interface OverlapReport {
   shared_artists: [string, string[], number][];
   shared_tracks: TrendsetterTrack[];
   trendsetter_leaderboard: [string, number][];
+  genre_map?: GenreMap;
 }
 
 export interface NamedUri {

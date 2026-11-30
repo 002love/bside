@@ -1,0 +1,167 @@
+# Running bside with Docker
+
+The image `ghcr.io/002love/bside` contains the single `bside` binary with the web
+dashboard embedded. It is published for `linux/amd64` and `linux/arm64`.
+
+| Tag            | Meaning                                         |
+| -------------- | ----------------------------------------------- |
+| `latest`       | newest release                                  |
+| `0.7.0`, `0.7` | a specific release / newest patch of a minor    |
+| `edge`         | latest commit on `dev`                          |
+| `sha-abc1234`  | a specific commit                               |
+
+The default command is `ui --host 0.0.0.0 --no-open` (dashboard plus live logging on
+port 8787). Any other subcommand works the same way as the native binary:
+`docker run ... ghcr.io/002love/bside <subcommand> [flags]`.
+
+## Quick start (Docker Compose)
+
+From a checkout of this repository (or just a copy of `docker-compose.yml`):
+
+```sh
+docker compose up -d
+# log in to Spotify once (see "Spotify login" below), then:
+docker compose restart bside
+```
+
+Open <http://127.0.0.1:8787>.
+
+## Try the demo (no Spotify account needed)
+
+```sh
+docker compose --profile demo up bside-demo        # http://127.0.0.1:8788
+# or without compose:
+docker run --rm -p 127.0.0.1:8787:8787 ghcr.io/002love/bside demo --host 0.0.0.0 --no-open
+```
+
+## Spotify login
+
+`bside login` uses Spotify's OAuth flow. Normally it starts a callback listener on
+`127.0.0.1:8898`, but inside a container that address is the container's own
+loopback interface: it is not reachable through `-p 8898:8898`, and the container
+cannot open your browser. Both ways below finish the login by pasting the redirect
+URL instead.
+
+### Easiest: Connect Spotify in the dashboard
+
+1. Open the dashboard (<http://127.0.0.1:8787>) and click **Connect Spotify**.
+2. Open the authorization link from the dialog and approve access.
+3. The browser is redirected to `http://127.0.0.1:8898/login?code=...` and shows a
+   "can't connect" error page. That is expected.
+4. Copy the full URL from the address bar and paste it into the dialog. The code is
+   single-use and expires after a few minutes.
+
+### From the command line: paste the redirect URL
+
+Using a redirect URI without a port makes bside ask for the redirect URL on stdin
+instead of listening for it (the same headless mode librespot uses for
+`--oauth-port 0`):
+
+```sh
+docker compose run --rm bside login --no-browser --redirect-uri http://127.0.0.1/login
+# without compose:
+docker run --rm -it -v bside-data:/data ghcr.io/002love/bside \
+  login --no-browser --redirect-uri http://127.0.0.1/login
+```
+
+1. bside prints `Browse to: https://accounts.spotify.com/authorize?...` and then
+   `Provide redirect URL`.
+2. Open that URL in a browser on any machine and approve access.
+3. The browser is redirected to `http://127.0.0.1/login?code=...` and shows a
+   "can't connect" error page. That is expected.
+4. Copy the full URL from the address bar, paste it into the terminal and press Enter.
+   Do it promptly: the code is single-use and expires after a few minutes.
+
+You should see `Logged in as '...' — credentials saved to /data/bside/cache`. A
+running dashboard does not notice new credentials on its own, so restart it with
+`docker compose restart bside`.
+
+### Alternative (Linux only): host networking
+
+With `--network host` the container shares the host's loopback interface, so the
+normal callback listener works if your browser runs on the Docker host itself:
+
+```sh
+docker run --rm -it --network host -v bside-data:/data ghcr.io/002love/bside login --no-browser
+```
+
+Open the printed URL in a browser on the same machine. For a remote server, forward
+the port first with `ssh -L 8898:127.0.0.1:8898 your-server`. This does not work
+reliably on Docker Desktop (macOS/Windows), so use the paste flow there.
+
+### Alternative: reuse credentials from a native install
+
+If you have already logged in with the native binary, copy its
+`cache/credentials.json` (Linux: `~/.local/share/bside/cache/`, macOS:
+`~/Library/Application Support/bside/cache/`) into the volume:
+
+```sh
+docker compose run --rm -T --entrypoint sh bside \
+  -c 'mkdir -p /data/bside/cache && cat > /data/bside/cache/credentials.json' \
+  < ~/.local/share/bside/cache/credentials.json
+docker compose restart bside
+```
+
+## Data
+
+| Path in container               | Contents                        |
+| ------------------------------- | ------------------------------- |
+| `/data/bside/history.db`        | SQLite listening history        |
+| `/data/bside/cache/`            | Spotify credentials             |
+
+`/data` is a volume (`bside-data` in the compose file). The layout matches the
+native data directory (`~/.local/share/bside/` on Linux), so you can move an
+existing install over by copying that directory's contents into `/data/bside/`.
+`--db` and `--cache-dir` still work, before or after the subcommand.
+
+The container runs as the unprivileged user `bside` (UID/GID 10001). Named volumes
+need no setup. For a bind mount, make the directory writable for that UID, or run
+the container as your own user:
+
+```sh
+mkdir -p ./bside-data && sudo chown 10001:10001 ./bside-data
+# or: docker run --user "$(id -u):$(id -g)" -v "$PWD/bside-data:/data" ...
+```
+
+Stats, streaks and the heatmap use local time. The container defaults to UTC, so set
+`TZ`, for example `TZ=Europe/Berlin docker compose up -d` or `-e TZ=Europe/Berlin`.
+
+Backup:
+
+```sh
+docker compose run --rm -T --entrypoint sh bside -c 'tar -C /data -cf - bside' > bside-backup.tar
+```
+
+## Other commands
+
+```sh
+docker compose run --rm bside stats --days 30
+docker compose run --rm bside history --limit 50
+docker compose run --rm -T bside export --format csv > listens.csv   # -T: no TTY, clean output
+```
+
+To log listens without the dashboard, run `watch` as the long-running command
+instead, e.g. `command: ["watch"]` in a compose override. `docker stop` sends
+SIGINT, which `watch` handles to close open listening sessions cleanly.
+
+## Network exposure
+
+The dashboard has no authentication and can control your Spotify playback. The
+compose file therefore publishes it on `127.0.0.1` only. To reach it from other
+devices on a trusted network, set `BSIDE_BIND=0.0.0.0` (and optionally
+`BSIDE_PORT`). For anything beyond that, put it behind a reverse proxy with
+authentication.
+
+## Building the image yourself
+
+```sh
+docker build -t bside .
+# or
+docker compose build
+```
+
+The Dockerfile uses BuildKit features (cache mounts), so it needs Docker 23+ with
+the buildx plugin, or Docker Desktop. It builds the web UI with Node 22, compiles
+the binary with `cargo build --release --locked`, and ships it on
+`debian:trixie-slim`. Build arguments: `RUST_VERSION` (default `1`),
+`NODE_VERSION` (`22`), `DEBIAN_RELEASE` (`trixie`).

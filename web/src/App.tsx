@@ -15,6 +15,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { EASE_OUT_EXPO, PageTransition, SPRING_SNAPPY } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
 import { BrandMark } from '@/components/BrandMark';
+import { SpotifyConnectModal } from '@/components/SpotifyConnectModal';
 import {
   ControlCenterPopover,
   type ControlCenterSection,
@@ -128,6 +129,8 @@ function AppShell() {
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30');
   const [refreshTick, setRefreshTick] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const autoPromptedAuthRef = useRef(false);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
   const [controlCenterSection, setControlCenterSection] =
     useState<ControlCenterSection>('filters');
@@ -141,6 +144,34 @@ function AppShell() {
 
   const live = useLiveFeed();
   const listenAlong = useListenAlongContext();
+
+  // First-visit onboarding: open Spotify Connect modal once when the server is unauthenticated
+  useEffect(() => {
+    const status = live.snapshot?.status;
+    if (status === 'live') {
+      autoPromptedAuthRef.current = false;
+      return;
+    }
+    if (status === 'unauthenticated' && !autoPromptedAuthRef.current) {
+      autoPromptedAuthRef.current = true;
+      setConnectModalOpen(true);
+    }
+  }, [live.snapshot?.status]);
+
+  const handleOpenConnectSpotify = useCallback(() => {
+    setMobileNavOpen(false);
+    setConnectModalOpen(true);
+  }, []);
+
+  const handleSpotifyConnected = useCallback(() => {
+    void live.pollNow();
+    setRefreshTick((t) => t + 1);
+  }, [live]);
+
+  const handleSignedOut = useCallback(() => {
+    autoPromptedAuthRef.current = true;
+    void live.pollNow();
+  }, [live]);
   const { openTrackMenu, contextMenu: sidebarContextMenu } = useTrackContextMenu();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
   const handleSelectPlaylist = useCallback(
@@ -674,6 +705,8 @@ function AppShell() {
           liveItem={selfLiveItem}
           isFilteredToSelf={isFilteredToSelf}
           onFilterSelf={handleFilterSelf}
+          onConnectSpotify={handleOpenConnectSpotify}
+          onSignedOut={handleSignedOut}
           layout="sidebar"
         />
       </div>
@@ -792,6 +825,7 @@ function AppShell() {
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
                       onFilterByUser={handleFilterByUser}
+                      onConnectSpotify={handleOpenConnectSpotify}
                     />
                   </PageTransition>
                 )}
@@ -827,6 +861,7 @@ function AppShell() {
                           onOpenFull={() => navigateTab('live')}
                           onSelectPlaylist={handleSelectPlaylist}
                           onFilterByUser={handleFilterByUser}
+                          onConnectSpotify={handleOpenConnectSpotify}
                         />
                       }
                     />
@@ -920,6 +955,11 @@ function AppShell() {
             onSelectedUsersChange={setSelectedUsers}
             liveFriends={visibleLiveFriends}
             avatarMap={avatarMap}
+          />
+          <SpotifyConnectModal
+            open={connectModalOpen}
+            onClose={() => setConnectModalOpen(false)}
+            onConnected={handleSpotifyConnected}
           />
           {sidebarContextMenu}
         </div>

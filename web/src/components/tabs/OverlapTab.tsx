@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Award, ChevronDown, ChevronRight, ChevronUp, Compass, ExternalLink, GitCompare, Users } from 'lucide-react';
 import { EASE_OUT_EXPO, SPRING_SMOOTH, StaggerItem } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
+import { GenreTasteMap } from '@/components/GenreTasteMap';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { TasteBridgeDialog } from '@/components/TasteBridgeDialog';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -11,6 +12,7 @@ import {
   buildUsersParam,
   type AvatarMap,
   type FriendPairOverlap,
+  type GenreMap,
   type OverlapReport,
   type TasteBridge,
 } from '@/types/api';
@@ -91,6 +93,18 @@ function ListenerAvatarStack({
   );
 }
 
+const MATCH_EXPLAINER =
+  "Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens. Once enough of both friends' artists have Spotify genres, genre similarity is blended in for up to 30% of the score, so different artists from the same scene still count as common taste.";
+
+function genreStatTooltip(pair: FriendPairOverlap): string {
+  const coverage = Math.round((pair.genre_coverage ?? 0) * 100);
+  const weight = Math.round((pair.genre_weight ?? 0) * 100);
+  if (weight > 0) {
+    return `Similarity of Spotify artist genres, weighted by log(1 + plays). ${coverage}% of the lighter-tagged friend's plays have genres, so genres count for ${weight}% of the match.`;
+  }
+  return `Similarity of Spotify artist genres. Only ${coverage}% of one friend's plays have genres so far, so it isn't counted in the match yet.`;
+}
+
 function hasBridgeItems(bridge?: TasteBridge): boolean {
   return Boolean(
     bridge && (bridge.shared_artist_tracks.length > 0 || bridge.core_artists.length > 0),
@@ -113,8 +127,15 @@ function PairRow({
   const scorePct = Math.round(pair.compatibility_score * 100);
   const artistPct = Math.round((pair.artist_similarity ?? pair.artist_jaccard) * 100);
   const trackPct = Math.round((pair.track_similarity ?? pair.track_jaccard) * 100);
+  const genrePct =
+    pair.genre_similarity != null ? Math.round(pair.genre_similarity * 100) : null;
+  const genreScored = (pair.genre_weight ?? 0) > 0;
   const topSharedArtists = pair.top_shared_artists ?? [];
-  const hasBridge = hasBridgeItems(pair.bridge_for_a) || hasBridgeItems(pair.bridge_for_b);
+  const topSharedGenres = pair.top_shared_genres ?? [];
+  const hasBridge =
+    hasBridgeItems(pair.bridge_for_a) ||
+    hasBridgeItems(pair.bridge_for_b) ||
+    (pair.genre_overlap?.length ?? 0) > 0;
   const [bridgeOpen, setBridgeOpen] = useState(false);
   const closeBridge = useCallback(() => setBridgeOpen(false), []);
 
@@ -193,10 +214,7 @@ function PairRow({
             </div>
             <div className="mt-1 flex items-center justify-end gap-1 text-[11px] text-[var(--ink-muted)]">
               <span>Match</span>
-              <InfoTooltip
-                iconOnly
-                content="Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens and wider libraries aren't penalized."
-              />
+              <InfoTooltip iconOnly content={MATCH_EXPLAINER} />
             </div>
           </div>
         </div>
@@ -238,6 +256,25 @@ function PairRow({
               />
               <span className="font-medium text-white">{trackPct}%</span>
             </span>
+            {genrePct != null && (
+              <>
+                <span className="text-white/20" aria-hidden="true">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span>Genres</span>
+                  <InfoTooltip iconOnly content={genreStatTooltip(pair)} />
+                  <span
+                    className={cn(
+                      'font-medium',
+                      genreScored ? 'text-white' : 'text-[var(--ink-muted)]',
+                    )}
+                  >
+                    {genrePct}%
+                  </span>
+                </span>
+              </>
+            )}
           </div>
 
           {hasBridge && (
@@ -260,6 +297,12 @@ function PairRow({
             <span className="text-[var(--ink-secondary)]">{topSharedArtists.join(' · ')}</span>
           </div>
         )}
+        {topSharedGenres.length > 0 && (
+          <div className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
+            <span>Shared genres: </span>
+            <span className="text-[var(--ink-secondary)]">{topSharedGenres.join(' · ')}</span>
+          </div>
+        )}
 
         {bridgeOpen && hasBridge && (
           <TasteBridgeDialog
@@ -272,6 +315,19 @@ function PairRow({
       </div>
     </StaggerItem>
   );
+}
+
+/** Drops excluded friends and any genre column left empty by that filter. */
+function filterGenreMap(map: GenreMap, isIncluded: (name: string) => boolean): GenreMap {
+  const friends = map.friends.filter((f) => isIncluded(f.friend));
+  const keep = map.genres
+    .map((_, idx) => idx)
+    .filter((idx) => friends.some((f) => (f.shares[idx] ?? 0) > 0));
+  return {
+    ...map,
+    genres: keep.map((idx) => map.genres[idx]),
+    friends: friends.map((f) => ({ ...f, shares: keep.map((idx) => f.shares[idx] ?? 0) })),
+  };
 }
 
 export function OverlapTab({
@@ -329,6 +385,9 @@ export function OverlapTab({
       matchesSelectedUsers(selectedUsers, findUserUri(avatarMap, name), name);
     return {
       ...rawReport,
+      genre_map: rawReport.genre_map
+        ? filterGenreMap(rawReport.genre_map, isIncluded)
+        : undefined,
       friend_pairs: rawReport.friend_pairs.filter(
         (pair) => isIncluded(pair.friend_a) && isIncluded(pair.friend_b),
       ),
@@ -441,13 +500,10 @@ export function OverlapTab({
                 <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
                   Friend compatibility
                 </h2>
-                <InfoTooltip
-                  iconOnly
-                  content="Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens and wider libraries aren't penalized."
-                />
+                <InfoTooltip iconOnly content={MATCH_EXPLAINER} />
               </div>
               <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                Ranked taste overlap across shared artists and tracks
+                Ranked taste overlap across shared artists, tracks, and genres
               </p>
             </div>
             {activePairs.length > 0 && (
@@ -598,6 +654,15 @@ export function OverlapTab({
           </div>
         </div>
       </section>
+
+      {report.genre_map && (
+        <GenreTasteMap
+          genreMap={report.genre_map}
+          avatarMap={avatarMap}
+          findUserUri={(name) => findUserUri(avatarMap, name)}
+          onFilterByUser={onFilterByUser}
+        />
+      )}
 
       {/* Shared Tracks */}
       <section className="space-y-4 border-b border-white/[0.07] pb-10">

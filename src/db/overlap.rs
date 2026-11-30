@@ -5,6 +5,11 @@ use chrono::{Duration, Utc};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use serde::Serialize;
 
+use super::taste_map::{
+    ArtistGenreLookup, GenreCoverage, GenreMap, PairGenreShare, UserGenreVector,
+    build_genre_map, build_user_genre_vector, genre_blend_weight, genre_similarity,
+    pair_genre_overlap, resolve_artist_lookup, top_shared_genres,
+};
 use super::{Database, build_users_filter_sql};
 
 const ARTIST_SIMILARITY_WEIGHT: f64 = 0.75;
@@ -53,6 +58,10 @@ fn weighted_cosine_similarity(a: &HashMap<String, u64>, b: &HashMap<String, u64>
                 .map(|&count_b| play_weight(count_a) * play_weight(count_b))
         })
         .sum();
+    // An empty f64 sum is -0.0; keep "no overlap" a clean 0.0.
+    if dot <= 0.0 {
+        return 0.0;
+    }
 
     (dot / denom).clamp(0.0, 1.0)
 }
@@ -289,8 +298,16 @@ pub struct FriendPairOverlap {
     pub total_union_tracks: usize,
     pub track_jaccard: f64,
     pub track_similarity: f64,
+    /// Genre-vector similarity; `None` until both friends have genre-tagged artists.
+    pub genre_similarity: Option<f64>,
+    /// Share of the match score taken by genres (0 when coverage is too thin).
+    pub genre_weight: f64,
+    /// The weaker friend's share of music plays with genre tags.
+    pub genre_coverage: f64,
     pub compatibility_score: f64,
     pub top_shared_artists: Vec<String>,
+    pub top_shared_genres: Vec<String>,
+    pub genre_overlap: Vec<PairGenreShare>,
     pub bridge_for_a: TasteBridge,
     pub bridge_for_b: TasteBridge,
 }
@@ -322,6 +339,7 @@ pub struct OverlapReport {
     pub shared_artists: Vec<(String, Vec<String>, i64)>,
     pub shared_tracks: Vec<TrendsetterTrack>,
     pub trendsetter_leaderboard: Vec<(String, i64)>,
+    pub genre_map: GenreMap,
 }
 
 impl Database {
@@ -341,7 +359,7 @@ impl Database {
 
         let sql = format!(
             "
-            SELECT user_uri, user_name, artist_name, track_uri, track_name, played_at_ms
+            SELECT user_uri, user_name, artist_name, track_uri, track_name, played_at_ms, artist_uri
             FROM listens
             WHERE played_at_ms >= ?
               AND {user_clause}
@@ -353,6 +371,8 @@ impl Database {
         let mut friend_names: HashMap<String, String> = HashMap::new();
         let mut friend_artists: HashMap<String, HashMap<String, u64>> = HashMap::new();
         let mut friend_tracks: HashMap<String, HashMap<String, u64>> = HashMap::new();
+        // artist_name -> artist_uri (first non-empty seen), used to look up cached genres.
+        let mut artist_uris: HashMap<String, String> = HashMap::new();
 
         // artist_name -> (set of user_uris, total plays)
         let mut artist_agg: HashMap<String, (BTreeSet<String>, i64)> = HashMap::new();
@@ -376,11 +396,16 @@ impl Database {
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, i64>(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         })?;
 
         for row in rows {
-            let (user_uri, user_name, artist_name, track_uri, track_name, played_at_ms) = row?;
+            let (user_uri, user_name, artist_name, track_uri, track_name, played_at_ms, artist_uri) =
+                row?;
+            if let Some(uri) = artist_uri.filter(|u| !u.is_empty()) {
+                artist_uris.entry(artist_name.clone()).or_insert(uri);
+            }
 
             // Rows are ordered by played_at_ms ASC, so inserting keeps the latest known display name.
             friend_names.insert(user_uri.clone(), user_name);
@@ -439,6 +464,43 @@ impl Database {
             })
             .collect();
 
+        let genre_states = self.artist_genre_states_since(since_ms)?;
+        let mut genre_coverage = GenreCoverage::default();
+        let artist_lookups: HashMap<String, ArtistGenreLookup> = artist_agg
+            .keys()
+            .map(|artist| {
+                let lookup =
+                    resolve_artist_lookup(artist_uris.get(artist).map(String::as_str), &genre_states);
+                match &lookup {
+                    ArtistGenreLookup::Tagged(_) => genre_coverage.artists_tagged += 1,
+                    ArtistGenreLookup::Untagged => genre_coverage.artists_untagged += 1,
+                    ArtistGenreLookup::Pending => genre_coverage.artists_pending += 1,
+                    ArtistGenreLookup::NotMusic => {}
+                }
+                (artist.clone(), lookup)
+            })
+            .collect();
+        genre_coverage.artists_total = genre_coverage.artists_tagged
+            + genre_coverage.artists_untagged
+            + genre_coverage.artists_pending;
+
+        let genre_vectors: HashMap<String, UserGenreVector> = user_uris
+            .iter()
+            .map(|uri| {
+                (
+                    uri.clone(),
+                    build_user_genre_vector(&friend_artists[uri], &artist_lookups),
+                )
+            })
+            .collect();
+        let genre_map = {
+            let ordered: Vec<(&str, &UserGenreVector)> = user_uris
+                .iter()
+                .map(|uri| (friend_names[uri].as_str(), &genre_vectors[uri]))
+                .collect();
+            build_genre_map(&ordered, genre_coverage)
+        };
+
         let mut friend_pairs = Vec::new();
         for i in 0..user_uris.len() {
             for j in (i + 1)..user_uris.len() {
@@ -464,12 +526,25 @@ impl Database {
                 };
                 let track_similarity = weighted_cosine_similarity(tracks_a, tracks_b);
 
-                let compatibility_score = if union_t > 0 {
+                let listening_score = if union_t > 0 {
                     ARTIST_SIMILARITY_WEIGHT * artist_similarity
                         + TRACK_SIMILARITY_WEIGHT * track_similarity
                 } else {
                     artist_similarity
                 };
+
+                let genres_a = &genre_vectors[ua];
+                let genres_b = &genre_vectors[ub];
+                let genre_sim = genre_similarity(genres_a, genres_b);
+                let genre_coverage = genres_a.coverage.min(genres_b.coverage);
+                let genre_weight = if genre_sim.is_some() {
+                    genre_blend_weight(genres_a.coverage, genres_b.coverage)
+                } else {
+                    0.0
+                };
+                let compatibility_score = ((1.0 - genre_weight) * listening_score
+                    + genre_weight * genre_sim.unwrap_or(0.0))
+                .clamp(0.0, 1.0);
                 let top_shared = top_shared_artists(artists_a, artists_b, TOP_SHARED_ARTISTS_LIMIT);
                 let bridge_for_a = build_taste_bridge(
                     artists_a,
@@ -499,8 +574,13 @@ impl Database {
                     total_union_tracks: union_t,
                     track_jaccard,
                     track_similarity,
+                    genre_similarity: genre_sim,
+                    genre_weight,
+                    genre_coverage,
                     compatibility_score,
                     top_shared_artists: top_shared,
+                    top_shared_genres: top_shared_genres(genres_a, genres_b),
+                    genre_overlap: pair_genre_overlap(genres_a, genres_b),
                     bridge_for_a,
                     bridge_for_b,
                 });
@@ -582,6 +662,7 @@ impl Database {
             shared_artists,
             shared_tracks,
             trendsetter_leaderboard,
+            genre_map,
         })
     }
 }

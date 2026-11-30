@@ -1,0 +1,352 @@
+//! `bside demo`: the real dashboard and API over a generated archive.
+//!
+//! * [`dataset`] — real artists, albums and tracks (`catalog.json`), invented people and
+//!   playlists (seeded).
+//! * [`seed`] — writes ~90 days of history, profiles, changelog and social graph through the
+//!   regular `Database` APIs.
+//! * [`art`] — real covers and artist photos (downloaded and cached), embedded profile
+//!   pictures, served same-origin under `/demo-art/`.
+//! * [`live`] — simulated On Air feed driving `LiveHub`, `ListenAlongManager` and `PlayTracker`.
+//! * [`player`] — simulated Spotify Connect player plus a demo-only middleware answering the
+//!   endpoints that would otherwise call Spotify.
+//!
+//! Demo mode never opens a Spotify session and never touches the real data directory or
+//! credentials cache.
+
+pub mod art;
+pub mod dataset;
+pub mod live;
+pub mod player;
+pub mod rng;
+pub mod seed;
+
+#[cfg(test)]
+mod tests;
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use axum::Router;
+use axum::routing::get;
+use chrono::Utc;
+use tokio::sync::{Notify, watch};
+
+use crate::db::Database;
+use crate::listen_along::ListenAlongManager;
+use crate::web::{LiveHub, PlayerHub, build_router_with_hubs, shutdown_signal};
+
+use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
+use dataset::Catalog;
+use live::LiveSim;
+use player::{DemoListenAlongAdapter, DemoPlayer, InterceptState, intercept_spotify_calls};
+use seed::{DEMO_MARKER_KEY, SeedReport, local_date, write_dataset};
+
+/// Seed used when `--seed` is not given (tuned for good-looking README screenshots).
+pub const DEFAULT_SEED: u64 = 1;
+
+pub struct DemoConfig {
+    pub host: String,
+    pub port: u16,
+    pub open_browser: bool,
+    pub seed: u64,
+    pub data_dir: Option<PathBuf>,
+    pub live_pace: f64,
+}
+
+/// A generated archive plus everything needed to serve it.
+pub struct DemoDataset {
+    pub catalog: Arc<Catalog>,
+    pub report: SeedReport,
+    pub art: Arc<ArtRegistry>,
+    /// Where remote artwork comes from; offline (generated fallbacks only) by default.
+    pub images: Arc<RemoteImages>,
+}
+
+/// Generates the demo archive into `db_path` (which must not exist yet).
+pub fn generate_dataset(db_path: &Path, seed: u64, anchor_ms: i64) -> Result<DemoDataset> {
+    let catalog = Arc::new(Catalog::generate(seed, local_date(anchor_ms)));
+    let db = Database::open(db_path)?;
+    let report = write_dataset(&db, &catalog, anchor_ms)?;
+    let art = Arc::new(ArtRegistry::build(&catalog));
+    Ok(DemoDataset {
+        catalog,
+        report,
+        art,
+        images: Arc::new(RemoteImages::offline()),
+    })
+}
+
+pub struct DemoRuntime {
+    pub catalog: Arc<Catalog>,
+    pub db_path: PathBuf,
+    pub cache_dir: PathBuf,
+    pub live: Arc<LiveHub>,
+    pub player_hub: Arc<PlayerHub>,
+    pub player: Arc<DemoPlayer>,
+    pub listen_along: Arc<ListenAlongManager>,
+    pub sim: Arc<LiveSim>,
+    art: Arc<ArtState>,
+    wake: Arc<Notify>,
+}
+
+impl DemoRuntime {
+    /// Wires the simulated live layer and publishes the initial On Air / player state.
+    pub async fn start(
+        dataset: DemoDataset,
+        db_path: PathBuf,
+        cache_dir: PathBuf,
+        live_pace: f64,
+    ) -> Self {
+        let now_ms = Utc::now().timestamp_millis();
+        let catalog = dataset.catalog;
+        let live = Arc::new(LiveHub::new(15, false));
+        let player_hub = Arc::new(PlayerHub::new(false));
+        let player = DemoPlayer::new(Arc::clone(&catalog), Arc::clone(&player_hub), now_ms);
+        let listen_along = Arc::new(ListenAlongManager::new(Arc::new(
+            DemoListenAlongAdapter::new(Arc::clone(&player)),
+        )));
+        let wake = Arc::new(Notify::new());
+        let sim = LiveSim::new(
+            Arc::clone(&catalog),
+            Arc::clone(&live),
+            Arc::clone(&player),
+            Arc::clone(&listen_along),
+            db_path.clone(),
+            &dataset.report.last_plays,
+            live_pace,
+            Arc::clone(&wake),
+            now_ms,
+        );
+
+        live.set_account_profile(Some(sim.account().clone())).await;
+        player.publish().await;
+        sim.step(now_ms).await;
+
+        Self {
+            catalog,
+            db_path,
+            cache_dir,
+            live,
+            player_hub,
+            player,
+            listen_along,
+            sim,
+            art: Arc::new(ArtState {
+                registry: dataset.art,
+                images: dataset.images,
+            }),
+            wake,
+        }
+    }
+
+    /// The real dashboard router plus `/demo-art/*` and the demo-only Spotify stand-ins.
+    /// Downloads every cover and artist photo in the background.
+    pub fn prefetch_art(&self) -> tokio::task::JoinHandle<()> {
+        let urls = self.art.registry.remote_urls();
+        tokio::spawn(Arc::clone(&self.art.images).prefetch(urls))
+    }
+
+    pub fn router(&self) -> Router {
+        let api = build_router_with_hubs(
+            self.db_path.clone(),
+            self.cache_dir.clone(),
+            Arc::clone(&self.live),
+            Arc::clone(&self.player_hub),
+            Arc::clone(&self.listen_along),
+        );
+        let art_routes = Router::new()
+            .route("/demo-art/{kind}/{file}", get(art_handler))
+            .with_state(Arc::clone(&self.art));
+        let intercept = InterceptState {
+            live: Arc::clone(&self.live),
+            player: Arc::clone(&self.player),
+            listen_along: Arc::clone(&self.listen_along),
+            wake: Arc::clone(&self.wake),
+        };
+        art_routes
+            .merge(api)
+            .layer(axum::middleware::from_fn_with_state(
+                intercept,
+                intercept_spotify_calls,
+            ))
+    }
+}
+
+/// Removes the temporary demo directory when dropped.
+struct TempDirGuard(Option<PathBuf>);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+fn unique_temp_dir() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    std::env::temp_dir().join(format!("bside-demo-{}-{nanos}", std::process::id()))
+}
+
+/// Makes sure `db_path` can be (re)generated: missing, or an earlier demo archive.
+/// Anything else is refused so a real archive is never overwritten.
+pub fn prepare_db_path(db_path: &Path) -> Result<()> {
+    if !db_path.exists() {
+        return Ok(());
+    }
+    let is_demo = rusqlite::Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .and_then(|conn| {
+        conn.query_row(
+            "SELECT 1 FROM schema_meta WHERE key = ?1",
+            [DEMO_MARKER_KEY],
+            |_| Ok(()),
+        )
+    })
+    .is_ok();
+    if !is_demo {
+        bail!(
+            "{} exists and is not a bside demo archive; refusing to overwrite it. \
+             Point --data-dir at an empty directory.",
+            db_path.display()
+        );
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = db_path.as_os_str().to_owned();
+        p.push(suffix);
+        let p = PathBuf::from(p);
+        if p.exists() {
+            std::fs::remove_file(&p)
+                .with_context(|| format!("Failed to remove previous demo file {}", p.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn run_demo(config: DemoConfig) -> Result<()> {
+    let ip: IpAddr = config
+        .host
+        .parse()
+        .with_context(|| format!("Invalid bind host IP address: '{}'", config.host))?;
+
+    let (dir, temp_guard) = match &config.data_dir {
+        Some(dir) => (dir.clone(), TempDirGuard(None)),
+        None => {
+            let dir = unique_temp_dir();
+            (dir.clone(), TempDirGuard(Some(dir)))
+        }
+    };
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("Failed to create demo directory {}", dir.display()))?;
+    let db_path = dir.join("history.db");
+    // A dedicated folder name the real app never uses, so no real credentials are ever read.
+    let cache_dir = dir.join("demo-cache");
+    prepare_db_path(&db_path)?;
+
+    let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, config.port))
+        .await
+        .with_context(|| {
+            format!(
+                "Failed to bind demo server on {}:{}",
+                config.host, config.port
+            )
+        })?;
+    let addr = listener.local_addr()?;
+
+    println!(
+        "Generating demo listening archive (seed {})...",
+        config.seed
+    );
+    let started = std::time::Instant::now();
+    let anchor_ms = Utc::now().timestamp_millis();
+    let seed = config.seed;
+    let gen_path = db_path.clone();
+    let mut dataset =
+        tokio::task::spawn_blocking(move || generate_dataset(&gen_path, seed, anchor_ms))
+            .await
+            .context("Demo dataset generation panicked")??;
+    // Covers and artist photos outlive the (usually temporary) archive.
+    let image_dir = match &config.data_dir {
+        Some(dir) => dir.join("demo-images"),
+        None => dirs::cache_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("bside")
+            .join("demo-images"),
+    };
+    dataset.images = Arc::new(RemoteImages::new(Some(image_dir)));
+    let summary = format!(
+        "{} listeners · {} tracks · {} plays over {} days · {} profile changes",
+        dataset.catalog.people.len(),
+        dataset.catalog.tracks.len(),
+        dataset.report.listens,
+        dataset::HISTORY_DAYS,
+        dataset.report.profile_events,
+    );
+
+    let runtime = DemoRuntime::start(dataset, db_path.clone(), cache_dir, config.live_pace).await;
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let sim_handle = runtime.sim.spawn(shutdown_rx.clone());
+    let prefetch = runtime.prefetch_art();
+    let app = runtime.router();
+    let mut server_shutdown = shutdown_rx;
+    let server = tokio::spawn(async move {
+        let shutdown = async move {
+            if !*server_shutdown.borrow() {
+                let _ = server_shutdown.changed().await;
+            }
+        };
+        if let Err(err) = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await
+        {
+            eprintln!("[error] demo server exited with error: {err:#}");
+        }
+    });
+
+    let display_host = match addr.ip() {
+        IpAddr::V4(v4) if v4.is_unspecified() => "127.0.0.1".to_string(),
+        IpAddr::V6(v6) if v6.is_unspecified() => "[::1]".to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+        IpAddr::V4(v4) => v4.to_string(),
+    };
+    let url = format!("http://{display_host}:{}", addr.port());
+    println!();
+    println!("bside demo running at {url}");
+    println!(
+        "Demo mode: no Spotify account. The music is real; every listener and their plays are made up."
+    );
+    println!(
+        "Dataset: {summary} (generated in {:.1}s)",
+        started.elapsed().as_secs_f64()
+    );
+    match &config.data_dir {
+        Some(_) => println!("Archive: {} (kept after exit)", db_path.display()),
+        None => println!("Archive: temporary, removed on exit"),
+    }
+    println!("Press Ctrl+C to stop.");
+
+    if config.open_browser
+        && let Err(err) = open::that(&url)
+    {
+        eprintln!("Could not open browser automatically: {err}");
+    }
+
+    shutdown_signal().await;
+    let _ = shutdown_tx.send(true);
+    // Open SSE streams never finish on their own, so don't wait on them forever.
+    let _ = tokio::time::timeout(Duration::from_secs(3), server).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), sim_handle).await;
+    prefetch.abort();
+    drop(runtime);
+    drop(temp_guard);
+    println!("\nbside demo stopped.");
+    Ok(())
+}

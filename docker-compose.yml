@@ -1,0 +1,62 @@
+# bside with Docker Compose. Full guide: docs/docker.md
+#
+#   docker compose up -d                                  # dashboard + live logging on http://127.0.0.1:8787
+#   docker compose run --rm bside login --no-browser --redirect-uri http://127.0.0.1/login
+#   docker compose restart bside                          # pick up the new Spotify credentials
+#   docker compose run --rm bside stats                   # any other subcommand
+#   docker compose --profile demo up bside-demo           # demo with synthetic data on http://127.0.0.1:8788
+#
+# The image is pulled from GHCR; if that fails, or with `docker compose up --build`,
+# it is built from the local Dockerfile instead.
+#
+# The dashboard has no authentication and can control your Spotify playback, so it
+# is published on 127.0.0.1 only. Set BSIDE_BIND=0.0.0.0 to reach it from your LAN
+# (trusted networks only).
+#
+# Optional variables (shell environment or a .env file next to this file):
+#   BSIDE_TAG        image tag (default: latest; e.g. 0.7.0 or edge)
+#   BSIDE_BIND       host address the ports are published on (default: 127.0.0.1)
+#   BSIDE_PORT       host port for the dashboard (default: 8787)
+#   BSIDE_DEMO_PORT  host port for the demo (default: 8788)
+#   TZ               time zone for stats/heatmaps, e.g. Europe/Berlin (default: UTC)
+
+x-bside: &bside
+  image: ghcr.io/002love/bside:${BSIDE_TAG:-latest}
+  build:
+    context: .
+  environment:
+    TZ: ${TZ:-UTC}
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  bside:
+    <<: *bside
+    command: ["ui", "--host", "0.0.0.0", "--no-open"]
+    ports:
+      - "${BSIDE_BIND:-127.0.0.1}:${BSIDE_PORT:-8787}:8787"
+    volumes:
+      - bside-data:/data
+    restart: unless-stopped
+    healthcheck:
+      # bash + /dev/tcp: no curl/wget in the image.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8787 && printf 'GET /api/auth/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 && head -c 12 <&3 | grep -q ' 200'
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  # Synthetic data, no Spotify account and no volume needed.
+  bside-demo:
+    <<: *bside
+    profiles: ["demo"]
+    command: ["demo", "--host", "0.0.0.0", "--no-open"]
+    ports:
+      - "${BSIDE_BIND:-127.0.0.1}:${BSIDE_DEMO_PORT:-8788}:8787"
+
+volumes:
+  bside-data:

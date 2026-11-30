@@ -1,0 +1,1014 @@
+//! Simulated Spotify Connect player for demo mode.
+//!
+//! The real `PlayerHub` keeps serving `GET /api/player`, `/api/player/stream` and
+//! `/api/player/devices`; this module publishes snapshots into it. Player *commands* (which
+//! would normally go to Spotify) are answered by [`intercept_spotify_calls`], a middleware
+//! that only runs on the demo router, so production code paths are untouched.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::{Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::Mutex;
+
+use crate::db::spotify_uri_to_url;
+use crate::listen_along::{
+    BoxFuture, ListenAlongError, ListenAlongManager, ListenAlongPlayCommand,
+    ListenAlongPlayerAdapter, OwnPlayerObservation,
+};
+use crate::spotify::player::percent_to_spotify_volume;
+use crate::spotify::{
+    NamedUri, PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem,
+    PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
+};
+use crate::web::{
+    LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
+    player_snapshot_to_observation,
+};
+
+use super::dataset::{Catalog, HISTORY_DAYS, OWNER, weighted_sample};
+use super::rng::Rng;
+use super::seed::PlayContext;
+
+const QUEUE_PREVIEW: usize = 12;
+
+struct PlayerState {
+    devices: Vec<PlayerDevice>,
+    active_device: Option<String>,
+    track: Option<usize>,
+    context: Option<PlayContext>,
+    context_queue: VecDeque<usize>,
+    user_queue: VecDeque<usize>,
+    history: Vec<usize>,
+    is_playing: bool,
+    position_ms: i64,
+    position_ts: i64,
+    shuffle: bool,
+    repeat: RepeatMode,
+    rng: Rng,
+}
+
+pub struct DemoPlayer {
+    cat: Arc<Catalog>,
+    hub: Arc<PlayerHub>,
+    state: Mutex<PlayerState>,
+}
+
+fn device(id: &str, name: &str, device_type: &str, volume: u8, active: bool) -> PlayerDevice {
+    PlayerDevice {
+        id: id.to_string(),
+        name: name.to_string(),
+        device_type: device_type.to_string(),
+        is_active: active,
+        is_private_session: false,
+        is_restricted: false,
+        is_offline: false,
+        volume_percent: volume,
+        volume_raw: percent_to_spotify_volume(volume),
+        supports_volume: true,
+        volume_steps: 64,
+    }
+}
+
+impl DemoPlayer {
+    pub fn new(cat: Arc<Catalog>, hub: Arc<PlayerHub>, now_ms: i64) -> Arc<Self> {
+        let mut rng = Rng::derive(cat.seed, "player");
+        let owner = &cat.people[OWNER];
+        let day = HISTORY_DAYS - 1;
+        // Start on the owner's most colorful public playlist, mid-song.
+        let playlist = owner
+            .playlists
+            .iter()
+            .copied()
+            .find(|p| cat.playlists[*p].public && cat.playlists[*p].name == "golden hour")
+            .or_else(|| owner.playlists.first().copied());
+        let ctx = playlist
+            .map(PlayContext::Playlist)
+            .unwrap_or(PlayContext::Liked(OWNER));
+        let mut queue: VecDeque<usize> = cat.pick_sequence(OWNER, &ctx, 30, day, &mut rng).into();
+        let first = queue.pop_front().or_else(|| owner.liked.first().copied());
+        let position = first
+            .map(|t| (cat.tracks[t].duration_ms as f64 * 0.38) as i64)
+            .unwrap_or(0);
+
+        let state = PlayerState {
+            devices: vec![
+                device("demo-dev-macbook", "MacBook Pro", "computer", 64, true),
+                device("demo-dev-living-room", "Living Room", "speaker", 38, false),
+                device("demo-dev-phone", "Phone", "smartphone", 80, false),
+            ],
+            active_device: Some("demo-dev-macbook".to_string()),
+            track: first,
+            context: Some(ctx),
+            context_queue: queue,
+            user_queue: VecDeque::new(),
+            history: Vec::new(),
+            is_playing: first.is_some(),
+            position_ms: position,
+            position_ts: now_ms,
+            shuffle: true,
+            repeat: RepeatMode::Context,
+            rng,
+        };
+        Arc::new(Self {
+            cat,
+            hub,
+            state: Mutex::new(state),
+        })
+    }
+
+    pub fn hub(&self) -> &Arc<PlayerHub> {
+        &self.hub
+    }
+
+    fn estimated_position(st: &PlayerState, dur: i64, now_ms: i64) -> i64 {
+        let pos = if st.is_playing {
+            st.position_ms + (now_ms - st.position_ts).max(0)
+        } else {
+            st.position_ms
+        };
+        pos.clamp(0, dur.max(0))
+    }
+
+    fn build_snapshot(&self, st: &PlayerState, now_ms: i64) -> PlayerSnapshot {
+        let cat = &self.cat;
+        let track = st.track.map(|t| {
+            let tr = &cat.tracks[t];
+            let album = &cat.albums[tr.album];
+            let mut artists = vec![NamedUri {
+                uri: cat.artists[tr.artist].uri.clone(),
+                name: cat.artists[tr.artist].name.clone(),
+            }];
+            for &f in &tr.featured {
+                artists.push(NamedUri {
+                    uri: cat.artists[f].uri.clone(),
+                    name: cat.artists[f].name.clone(),
+                });
+            }
+            PlayerTrack {
+                uri: tr.uri.clone(),
+                name: tr.name.clone(),
+                all_artists: cat.all_artists_display(t),
+                artists,
+                album: Some(NamedUri {
+                    uri: album.uri.clone(),
+                    name: album.name.clone(),
+                }),
+                cover_url: Some(cat.track_cover_url(t)),
+                duration_ms: tr.duration_ms,
+                item_type: "track".to_string(),
+                spotify_url: spotify_uri_to_url(&tr.uri),
+            }
+        });
+        let context = st.context.as_ref().map(|ctx| {
+            let tc = cat.context_for(ctx);
+            PlayerContext {
+                uri: tc.uri,
+                name: Some(tc.name),
+                context_type: tc.context_type,
+                image_url: tc.image_url,
+            }
+        });
+        let queue_next = st
+            .user_queue
+            .iter()
+            .chain(st.context_queue.iter())
+            .take(QUEUE_PREVIEW)
+            .map(|t| {
+                let tr = &cat.tracks[*t];
+                PlayerQueueItem {
+                    uri: tr.uri.clone(),
+                    name: tr.name.clone(),
+                    artist_name: cat.all_artists_display(*t),
+                    album_name: Some(cat.albums[tr.album].name.clone()),
+                    cover_url: Some(cat.track_cover_url(*t)),
+                    duration_ms: Some(tr.duration_ms),
+                    item_type: "track".to_string(),
+                }
+            })
+            .collect();
+        let duration = st.track.map(|t| cat.tracks[t].duration_ms).unwrap_or(0);
+        let has_track = st.track.is_some();
+        PlayerSnapshot {
+            connected: true,
+            updated_at_ms: now_ms,
+            active_device_id: st.active_device.clone(),
+            devices: st
+                .devices
+                .iter()
+                .map(|d| PlayerDevice {
+                    is_active: st.active_device.as_deref() == Some(d.id.as_str()),
+                    ..d.clone()
+                })
+                .collect(),
+            is_playing: has_track && st.is_playing,
+            is_paused: has_track && !st.is_playing,
+            is_buffering: false,
+            playback_speed: 1.0,
+            position_ms: Self::estimated_position(st, duration, now_ms),
+            position_timestamp_ms: now_ms,
+            duration_ms: duration,
+            shuffle: st.shuffle,
+            repeat_mode: st.repeat,
+            track,
+            context,
+            queue_next,
+            restrictions: PlayerRestrictions::default(),
+        }
+    }
+
+    /// Publishes the current state to the shared `PlayerHub` (SSE + GET endpoints).
+    pub async fn publish(&self) -> PlayerSnapshot {
+        let now_ms = Utc::now().timestamp_millis();
+        let snap = {
+            let st = self.state.lock().await;
+            self.build_snapshot(&st, now_ms)
+        };
+        self.hub.publish(snap.clone()).await;
+        snap
+    }
+
+    fn resolve_device(st: &PlayerState, requested: Option<&str>) -> Result<String, PlayerError> {
+        match requested.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) if st.devices.iter().any(|d| d.id == id) => Ok(id.to_string()),
+            Some(id) => Err(PlayerError::invalid_input(format!("Unknown device '{id}'"))),
+            None => st
+                .active_device
+                .clone()
+                .or_else(|| st.devices.first().map(|d| d.id.clone()))
+                .ok_or_else(|| PlayerError::no_active_device("No active device")),
+        }
+    }
+
+    /// Owner's current playback as (track, context, started_at_ms, playing).
+    pub async fn owner_playback(
+        &self,
+        now_ms: i64,
+    ) -> Option<(usize, Option<PlayContext>, i64, bool)> {
+        let st = self.state.lock().await;
+        let track = st.track?;
+        let dur = self.cat.tracks[track].duration_ms;
+        let started = now_ms - Self::estimated_position(&st, dur, now_ms);
+        let started = if st.is_playing {
+            started
+        } else {
+            st.position_ts - st.position_ms
+        };
+        Some((track, st.context.clone(), started, st.is_playing))
+    }
+
+    fn context_from_uri(&self, uri: &str) -> Option<PlayContext> {
+        let cat = &self.cat;
+        let lower = uri.trim().to_ascii_lowercase();
+        if lower.ends_with(":collection") {
+            let person = cat
+                .people
+                .iter()
+                .position(|p| lower.starts_with(&p.uri.to_ascii_lowercase()))
+                .unwrap_or(OWNER);
+            return Some(PlayContext::Liked(person));
+        }
+        if let Some(a) = cat
+            .albums
+            .iter()
+            .position(|a| a.uri.eq_ignore_ascii_case(uri))
+        {
+            return Some(PlayContext::Album(a));
+        }
+        if let Some(p) = cat
+            .playlists
+            .iter()
+            .position(|p| p.uri.eq_ignore_ascii_case(uri))
+        {
+            return Some(PlayContext::Playlist(p));
+        }
+        if let Some(a) = cat
+            .artists
+            .iter()
+            .position(|a| a.uri.eq_ignore_ascii_case(uri))
+        {
+            return Some(PlayContext::Artist(a));
+        }
+        None
+    }
+
+    fn context_track_list(&self, ctx: &PlayContext) -> Vec<usize> {
+        let cat = &self.cat;
+        match ctx {
+            PlayContext::Album(a) => cat.albums[*a].tracks.clone(),
+            PlayContext::Playlist(p) => cat.playlists[*p].tracks.clone(),
+            PlayContext::Liked(p) => cat.people[*p].liked.clone(),
+            PlayContext::Artist(a) => (0..cat.tracks.len())
+                .filter(|t| cat.tracks[*t].artist == *a)
+                .collect(),
+            PlayContext::Dj(_) | PlayContext::Show(_) => Vec::new(),
+        }
+    }
+
+    fn refill_queue(&self, st: &mut PlayerState) {
+        if !st.context_queue.is_empty() {
+            return;
+        }
+        let day = HISTORY_DAYS - 1;
+        let mut next: Vec<usize> = match st.context.clone() {
+            Some(ctx @ PlayContext::Album(_)) if !st.shuffle => self.context_track_list(&ctx),
+            Some(ctx) => self.cat.pick_sequence(OWNER, &ctx, 30, day, &mut st.rng),
+            None => Vec::new(),
+        };
+        if next.is_empty() {
+            // Autoplay: keep going with tracks the owner loves.
+            let weights = self.cat.people[OWNER].affinity.clone();
+            next = weighted_sample(&weights, 20, &mut st.rng);
+        }
+        st.context_queue.extend(next);
+    }
+
+    fn start_track(st: &mut PlayerState, track: usize, position_ms: i64, start_ts: i64) {
+        if let Some(prev) = st.track
+            && prev != track
+        {
+            st.history.push(prev);
+            if st.history.len() > 50 {
+                st.history.remove(0);
+            }
+        }
+        st.track = Some(track);
+        st.position_ms = position_ms.max(0);
+        st.position_ts = start_ts;
+    }
+
+    fn advance(&self, st: &mut PlayerState, start_ts: i64) {
+        if st.repeat == RepeatMode::Track && st.track.is_some() {
+            st.position_ms = 0;
+            st.position_ts = start_ts;
+            return;
+        }
+        let next = st.user_queue.pop_front().or_else(|| {
+            self.refill_queue(st);
+            st.context_queue.pop_front()
+        });
+        if let Some(next) = next {
+            Self::start_track(st, next, 0, start_ts);
+        }
+    }
+
+    /// Advances to the next track when the current one ends. With `hold`, the player waits
+    /// at the end of the track instead (Listen Along drives the next track).
+    pub async fn tick(&self, now_ms: i64, hold: bool) -> bool {
+        let mut st = self.state.lock().await;
+        let Some(track) = st.track else {
+            return false;
+        };
+        if !st.is_playing || hold {
+            return false;
+        }
+        let dur = self.cat.tracks[track].duration_ms;
+        let end_ts = st.position_ts + (dur - st.position_ms);
+        if now_ms < end_ts {
+            return false;
+        }
+        self.advance(&mut st, end_ts);
+        drop(st);
+        self.publish().await;
+        true
+    }
+
+    pub async fn play(&self, req: PlayRequest) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut st = self.state.lock().await;
+            let device_id = Self::resolve_device(&st, req.device_id.as_deref())?;
+            let ctx = req
+                .context_uri
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|uri| self.context_from_uri(uri));
+            let explicit_track = req
+                .track_uri
+                .as_deref()
+                .or(req.skip_to_uri.as_deref())
+                .filter(|s| !s.trim().is_empty());
+
+            let track = match explicit_track {
+                Some(uri) => Some(self.cat.track_by_uri(uri.trim()).ok_or_else(|| {
+                    PlayerError::invalid_input(format!("'{uri}' is not in the demo catalog"))
+                })?),
+                None => match &ctx {
+                    Some(c) => {
+                        let list = self.context_track_list(c);
+                        let idx = req.skip_to_index.map(|i| i as usize).unwrap_or(0);
+                        list.get(idx).or(list.first()).copied()
+                    }
+                    None => None,
+                },
+            };
+
+            if track.is_none() && ctx.is_none() {
+                // Plain "play" resumes the current item.
+                if st.track.is_some() {
+                    st.position_ts = now_ms;
+                    st.is_playing = !req.initially_paused.unwrap_or(false);
+                }
+            } else if let Some(track) = track {
+                match ctx {
+                    Some(c) => {
+                        let list = self.context_track_list(&c);
+                        let after: Vec<usize> = match list.iter().position(|t| *t == track) {
+                            Some(pos) => list[pos + 1..].to_vec(),
+                            None => Vec::new(),
+                        };
+                        st.context = Some(c);
+                        st.context_queue = after.into();
+                    }
+                    None if st.context_queue.contains(&track) => {
+                        // Jumping ahead inside the current context.
+                        while let Some(t) = st.context_queue.pop_front() {
+                            if t == track {
+                                break;
+                            }
+                        }
+                    }
+                    None => {
+                        st.context = None;
+                        st.context_queue.clear();
+                    }
+                }
+                st.context_queue.retain(|t| *t != track);
+                Self::start_track(&mut st, track, req.position_ms.unwrap_or(0), now_ms);
+                st.is_playing = !req.initially_paused.unwrap_or(false);
+                self.refill_queue(&mut st);
+            }
+            st.active_device = Some(device_id);
+        }
+        let snap = self.publish().await;
+        Ok((snap.active_device_id.clone().unwrap_or_default(), snap))
+    }
+
+    async fn set_playing(
+        &self,
+        device_id: Option<&str>,
+        playing: bool,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            if let Some(t) = st.track {
+                let dur = self.cat.tracks[t].duration_ms;
+                st.position_ms = Self::estimated_position(&st, dur, now_ms);
+                st.position_ts = now_ms;
+                st.is_playing = playing;
+            }
+            device
+        };
+        Ok((device, self.publish().await))
+    }
+
+    pub async fn pause(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        self.set_playing(device_id, false).await
+    }
+
+    pub async fn resume(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        self.set_playing(device_id, true).await
+    }
+
+    pub async fn toggle(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
+        let playing = self.state.lock().await.is_playing;
+        if playing {
+            let (d, s) = self.pause(device_id).await?;
+            Ok(("paused", d, s))
+        } else {
+            let (d, s) = self.resume(device_id).await?;
+            Ok(("resumed", d, s))
+        }
+    }
+
+    pub async fn next(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            let repeat = st.repeat;
+            if repeat == RepeatMode::Track {
+                st.repeat = RepeatMode::Context;
+            }
+            self.advance(&mut st, now_ms);
+            st.repeat = repeat;
+            st.is_playing = true;
+            device
+        };
+        Ok((device, self.publish().await))
+    }
+
+    pub async fn previous(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            let dur = st
+                .track
+                .map(|t| self.cat.tracks[t].duration_ms)
+                .unwrap_or(0);
+            let pos = Self::estimated_position(&st, dur, now_ms);
+            if pos > 3_000 || st.history.is_empty() {
+                st.position_ms = 0;
+                st.position_ts = now_ms;
+            } else if let Some(prev) = st.history.pop() {
+                if let Some(cur) = st.track {
+                    st.context_queue.push_front(cur);
+                }
+                st.track = Some(prev);
+                st.position_ms = 0;
+                st.position_ts = now_ms;
+            }
+            st.is_playing = true;
+            device
+        };
+        Ok((device, self.publish().await))
+    }
+
+    pub async fn seek(
+        &self,
+        position_ms: i64,
+        device_id: Option<&str>,
+    ) -> Result<(i64, String, PlayerSnapshot), PlayerError> {
+        if position_ms < 0 {
+            return Err(PlayerError::invalid_input(
+                "position_ms must be non-negative",
+            ));
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        let (clamped, device) = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            let dur = st
+                .track
+                .map(|t| self.cat.tracks[t].duration_ms)
+                .unwrap_or(0);
+            let clamped = if dur > 0 {
+                position_ms.min(dur)
+            } else {
+                position_ms
+            };
+            st.position_ms = clamped;
+            st.position_ts = now_ms;
+            (clamped, device)
+        };
+        Ok((clamped, device, self.publish().await))
+    }
+
+    pub async fn set_volume(
+        &self,
+        volume_percent: u16,
+        device_id: Option<&str>,
+    ) -> Result<(u8, String, PlayerSnapshot), PlayerError> {
+        if volume_percent > 100 {
+            return Err(PlayerError::invalid_input(
+                "volume_percent must be between 0 and 100",
+            ));
+        }
+        let pct = volume_percent as u8;
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            for d in st.devices.iter_mut().filter(|d| d.id == device) {
+                d.volume_percent = pct;
+                d.volume_raw = percent_to_spotify_volume(pct);
+            }
+            device
+        };
+        Ok((pct, device, self.publish().await))
+    }
+
+    pub async fn set_shuffle(
+        &self,
+        enabled: bool,
+        device_id: Option<&str>,
+    ) -> Result<(bool, String, PlayerSnapshot), PlayerError> {
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            st.shuffle = enabled;
+            let mut rest: Vec<usize> = st.context_queue.drain(..).collect();
+            if enabled {
+                st.rng.shuffle(&mut rest);
+            }
+            st.context_queue = rest.into();
+            device
+        };
+        Ok((enabled, device, self.publish().await))
+    }
+
+    pub async fn set_repeat(
+        &self,
+        mode: RepeatMode,
+        device_id: Option<&str>,
+    ) -> Result<(RepeatMode, String, PlayerSnapshot), PlayerError> {
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            st.repeat = mode;
+            device
+        };
+        Ok((mode, device, self.publish().await))
+    }
+
+    pub async fn add_to_queue(
+        &self,
+        track_uri: &str,
+        device_id: Option<&str>,
+    ) -> Result<(String, String, PlayerSnapshot), PlayerError> {
+        let uri = track_uri.trim();
+        if uri.is_empty() {
+            return Err(PlayerError::invalid_input("track_uri must not be empty"));
+        }
+        let track = self.cat.track_by_uri(uri).ok_or_else(|| {
+            PlayerError::invalid_input(format!("'{uri}' is not in the demo catalog"))
+        })?;
+        let device = {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, device_id)?;
+            st.user_queue.push_back(track);
+            device
+        };
+        Ok((uri.to_string(), device, self.publish().await))
+    }
+
+    pub async fn transfer(
+        &self,
+        device_id: &str,
+        play: Option<bool>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let target = device_id.trim();
+        if target.is_empty() {
+            return Err(PlayerError::invalid_input("device_id must not be empty"));
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut st = self.state.lock().await;
+            let device = Self::resolve_device(&st, Some(target))?;
+            if let Some(t) = st.track {
+                let dur = self.cat.tracks[t].duration_ms;
+                st.position_ms = Self::estimated_position(&st, dur, now_ms);
+                st.position_ts = now_ms;
+            }
+            if let Some(p) = play {
+                st.is_playing = p;
+            }
+            st.active_device = Some(device);
+        }
+        Ok((target.to_string(), self.publish().await))
+    }
+
+    pub async fn observation(&self, now_ms: i64) -> OwnPlayerObservation {
+        let snap = {
+            let st = self.state.lock().await;
+            self.build_snapshot(&st, now_ms)
+        };
+        player_snapshot_to_observation(&snap, now_ms)
+    }
+}
+
+/// Listen Along drives the simulated player directly.
+pub struct DemoListenAlongAdapter {
+    player: Arc<DemoPlayer>,
+}
+
+impl DemoListenAlongAdapter {
+    pub fn new(player: Arc<DemoPlayer>) -> Self {
+        Self { player }
+    }
+}
+
+fn la_err(err: PlayerError) -> ListenAlongError {
+    player_error_to_listen_along_error(err)
+}
+
+impl ListenAlongPlayerAdapter for DemoListenAlongAdapter {
+    fn play(&self, cmd: ListenAlongPlayCommand) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        Box::pin(async move {
+            let req = PlayRequest {
+                track_uri: Some(cmd.track_uri),
+                context_uri: cmd.context_uri,
+                position_ms: Some(cmd.position_ms),
+                skip_to_uri: None,
+                skip_to_index: None,
+                initially_paused: Some(false),
+                device_id: cmd.device_id,
+            };
+            self.player.play(req).await.map(|(d, _)| d).map_err(la_err)
+        })
+    }
+
+    fn pause(&self, device_id: Option<&str>) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        let device = device_id.map(str::to_string);
+        Box::pin(async move {
+            self.player
+                .pause(device.as_deref())
+                .await
+                .map(|(d, _)| d)
+                .map_err(la_err)
+        })
+    }
+
+    fn resume(&self, device_id: Option<&str>) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        let device = device_id.map(str::to_string);
+        Box::pin(async move {
+            self.player
+                .resume(device.as_deref())
+                .await
+                .map(|(d, _)| d)
+                .map_err(la_err)
+        })
+    }
+
+    fn seek(
+        &self,
+        position_ms: i64,
+        device_id: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        let device = device_id.map(str::to_string);
+        Box::pin(async move {
+            self.player
+                .seek(position_ms, device.as_deref())
+                .await
+                .map(|(_, d, _)| d)
+                .map_err(la_err)
+        })
+    }
+
+    fn current_observation(&self, now_ms: i64) -> BoxFuture<'_, OwnPlayerObservation> {
+        Box::pin(async move { self.player.observation(now_ms).await })
+    }
+}
+
+/// Shared handles for the demo-only middleware.
+#[derive(Clone)]
+pub struct InterceptState {
+    pub live: Arc<LiveHub>,
+    pub player: Arc<DemoPlayer>,
+    pub listen_along: Arc<ListenAlongManager>,
+    pub wake: Arc<tokio::sync::Notify>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct DeviceBody {
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SeekBody {
+    position_ms: i64,
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VolumeBody {
+    volume_percent: u16,
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShuffleBody {
+    enabled: bool,
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RepeatBody {
+    mode: RepeatMode,
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct QueueBody {
+    track_uri: String,
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TransferBody {
+    device_id: String,
+    #[serde(default)]
+    play: Option<bool>,
+}
+
+const PLAYER_COMMANDS: &[&str] = &[
+    "play", "pause", "resume", "toggle", "next", "previous", "seek", "volume", "shuffle", "repeat",
+    "queue", "transfer",
+];
+
+fn bad_body(err: impl std::fmt::Display) -> Response {
+    player_error_response(PlayerError::invalid_input(format!(
+        "Invalid request body: {err}"
+    )))
+    .into_response()
+}
+
+fn parse_body<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, String> {
+    let raw: &[u8] = if bytes.iter().all(u8::is_ascii_whitespace) {
+        b"{}"
+    } else {
+        bytes
+    };
+    serde_json::from_slice(raw).map_err(|e| e.to_string())
+}
+
+fn command_response(
+    device_id: String,
+    player: PlayerSnapshot,
+    extra: &[(&str, Value)],
+) -> Response {
+    let mut map = Map::new();
+    map.insert("ok".into(), Value::Bool(true));
+    map.insert("device_id".into(), Value::String(device_id));
+    map.insert(
+        "player".into(),
+        serde_json::to_value(player).unwrap_or(Value::Null),
+    );
+    for (k, v) in extra {
+        map.insert((*k).to_string(), v.clone());
+    }
+    Json(Value::Object(map)).into_response()
+}
+
+async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> Response {
+    let player = &state.player;
+    let result: Result<Response, PlayerError> = async {
+        Ok(match cmd {
+            "play" => {
+                let req: PlayRequest = match parse_body(body) {
+                    Ok(r) => r,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (d, s) = player.play(req).await?;
+                command_response(d, s, &[])
+            }
+            "pause" | "resume" | "toggle" | "next" | "previous" => {
+                let b: DeviceBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let dev = b.device_id.as_deref();
+                match cmd {
+                    "pause" => {
+                        let (d, s) = player.pause(dev).await?;
+                        command_response(d, s, &[("action", json!("paused"))])
+                    }
+                    "resume" => {
+                        let (d, s) = player.resume(dev).await?;
+                        command_response(d, s, &[("action", json!("resumed"))])
+                    }
+                    "toggle" => {
+                        let (a, d, s) = player.toggle(dev).await?;
+                        command_response(d, s, &[("action", json!(a))])
+                    }
+                    "next" => {
+                        let (d, s) = player.next(dev).await?;
+                        command_response(d, s, &[])
+                    }
+                    _ => {
+                        let (d, s) = player.previous(dev).await?;
+                        command_response(d, s, &[])
+                    }
+                }
+            }
+            "seek" => {
+                let b: SeekBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (pos, d, s) = player.seek(b.position_ms, b.device_id.as_deref()).await?;
+                command_response(d, s, &[("position_ms", json!(pos))])
+            }
+            "volume" => {
+                let b: VolumeBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (v, d, s) = player
+                    .set_volume(b.volume_percent, b.device_id.as_deref())
+                    .await?;
+                command_response(d, s, &[("volume_percent", json!(v))])
+            }
+            "shuffle" => {
+                let b: ShuffleBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (e, d, s) = player
+                    .set_shuffle(b.enabled, b.device_id.as_deref())
+                    .await?;
+                command_response(d, s, &[("enabled", json!(e))])
+            }
+            "repeat" => {
+                let b: RepeatBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (m, d, s) = player.set_repeat(b.mode, b.device_id.as_deref()).await?;
+                command_response(d, s, &[("mode", json!(m))])
+            }
+            "queue" => {
+                let b: QueueBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (uri, d, s) = player
+                    .add_to_queue(&b.track_uri, b.device_id.as_deref())
+                    .await?;
+                command_response(d, s, &[("track_uri", json!(uri))])
+            }
+            _ => {
+                let b: TransferBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (d, s) = player.transfer(&b.device_id, b.play).await?;
+                command_response(d, s, &[])
+            }
+        })
+    }
+    .await;
+
+    match result {
+        Ok(resp) => {
+            if resp.status().is_success() {
+                let now_ms = Utc::now().timestamp_millis();
+                let obs = player.observation(now_ms).await;
+                state.listen_along.on_player_update(obs, now_ms).await;
+                state.wake.notify_one();
+            }
+            resp
+        }
+        Err(err) => player_error_response(err).into_response(),
+    }
+}
+
+/// Answers the handful of endpoints that would otherwise talk to Spotify. Everything else
+/// falls through to the real API router untouched.
+pub async fn intercept_spotify_calls(
+    State(state): State<InterceptState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    if req.method() != Method::POST {
+        return next.run(req).await;
+    }
+    let path = req.uri().path().to_string();
+    if let Some(cmd) = path.strip_prefix("/api/player/")
+        && PLAYER_COMMANDS.contains(&cmd)
+    {
+        let cmd = cmd.to_string();
+        let body = match to_bytes(req.into_body(), 64 * 1024).await {
+            Ok(b) => b,
+            Err(err) => return bad_body(err),
+        };
+        return run_player_command(&state, &cmd, &body).await;
+    }
+    match path.as_str() {
+        // No OAuth in demo mode: the made-up account is always signed in.
+        "/api/auth/login" => {
+            Json(json!({ "started": false, "in_progress": false })).into_response()
+        }
+        "/api/auth/logout" => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "Signing out is disabled in demo mode",
+                "code": "demo_mode"
+            })),
+        )
+            .into_response(),
+        "/api/live/refresh" => Json(state.live.snapshot().await).into_response(),
+        _ => next.run(req).await,
+    }
+}

@@ -1,0 +1,244 @@
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use tokio::sync::watch;
+
+use super::MIN_POLL_INTERVAL_SECS;
+use super::live::{LiveHub, spawn_live_stream};
+use super::player_hub::{HubPlayerAdapter, PlayerHub};
+use super::router::build_router_with_hubs;
+use crate::db::Database;
+use crate::listen_along::ListenAlongManager;
+use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
+use crate::spotify::TransportPreference;
+
+pub struct UiConfig {
+    pub cache_dir: PathBuf,
+    pub db_path: PathBuf,
+    pub host: String,
+    pub port: u16,
+    pub open_browser: bool,
+    pub poll_interval_secs: u64,
+    pub offline: bool,
+    pub log_to_db: bool,
+    pub transport: TransportPreference,
+    pub debug_push: bool,
+}
+
+impl UiConfig {
+    pub fn desktop_default() -> Self {
+        let data_dir = dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("bside");
+        Self {
+            cache_dir: data_dir.join("cache"),
+            db_path: data_dir.join("history.db"),
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            open_browser: false,
+            poll_interval_secs: 15,
+            offline: false,
+            log_to_db: true,
+            transport: TransportPreference::Auto,
+            debug_push: false,
+        }
+    }
+}
+
+pub struct EmbeddedServerHandle {
+    pub addr: std::net::SocketAddr,
+    pub notifications: Arc<NotificationHub>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl EmbeddedServerHandle {
+    pub async fn shutdown(self) {
+        let _ = self.shutdown_tx.send(true);
+        let _ = self.task.await;
+    }
+}
+
+/// Builds the notification hub from persisted settings and the stored Liked Songs set,
+/// falling back to defaults when the database cannot be read.
+pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
+    let Ok(db) = Database::open(db_path) else {
+        return NotificationHub::default();
+    };
+    let settings: NotificationSettings = db
+        .get_setting_json(SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let liked = db.liked_track_uris().unwrap_or_default();
+    let synced_at_ms: Option<i64> = db.get_setting_json(LIKED_SYNCED_AT_KEY).ok().flatten();
+    NotificationHub::new(settings, liked, synced_at_ms)
+}
+
+pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedServerHandle> {
+    // Ensure database file and schema are initialized up front
+    let _ = Database::open(&config.db_path)?;
+
+    let ip: IpAddr = config
+        .host
+        .parse()
+        .with_context(|| format!("Invalid bind host IP address: '{}'", config.host))?;
+    let bind_addr = SocketAddr::new(ip, config.port);
+
+    let listener = tokio::net::TcpListener::bind(bind_addr)
+        .await
+        .with_context(|| format!("Failed to bind web server on {bind_addr}"))?;
+    let addr = listener
+        .local_addr()
+        .context("Failed to read local address for embedded web server")?;
+
+    let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
+    let notifications = Arc::new(load_notification_hub(&config.db_path));
+    let live = Arc::new(
+        LiveHub::new(poll_interval_secs, config.offline)
+            .with_notifications(Arc::clone(&notifications)),
+    );
+    let player = Arc::new(PlayerHub::new(config.offline));
+    let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
+        Arc::clone(&player),
+    ))));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    // Genres are only worth fetching for a process that writes listens; with `--no-log`
+    // the background `bside service` keeps the cache filled instead.
+    if !config.offline && config.log_to_db {
+        drop(crate::genre_sync::spawn_genre_sync(
+            config.cache_dir.clone(),
+            config.db_path.clone(),
+            shutdown_rx.clone(),
+        ));
+    }
+
+    let stream_handle = if !config.offline {
+        Some(spawn_live_stream(
+            Arc::clone(&live),
+            Arc::clone(&player),
+            Arc::clone(&listen_along),
+            config.cache_dir.clone(),
+            config.db_path.clone(),
+            poll_interval_secs,
+            config.transport,
+            config.debug_push,
+            config.log_to_db,
+            shutdown_rx.clone(),
+        ))
+    } else {
+        None
+    };
+
+    let app = build_router_with_hubs(config.db_path, config.cache_dir, live, player, listen_along);
+    let mut server_shutdown_rx = shutdown_rx;
+    let task = tokio::spawn(async move {
+        let shutdown_fut = async move {
+            if *server_shutdown_rx.borrow() {
+                return;
+            }
+            let _ = server_shutdown_rx.changed().await;
+        };
+
+        if let Err(err) = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_fut)
+            .await
+        {
+            eprintln!("[error] Embedded web server exited with error: {err:#}");
+        }
+
+        if let Some(handle) = stream_handle {
+            let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
+        }
+    });
+
+    Ok(EmbeddedServerHandle {
+        addr,
+        notifications,
+        shutdown_tx,
+        task,
+    })
+}
+
+pub async fn run_server(config: UiConfig) -> Result<()> {
+    let open_browser = config.open_browser;
+    let offline = config.offline;
+    let log_to_db = config.log_to_db;
+    let transport = config.transport;
+    let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
+
+    let handle = start_embedded_server(config).await?;
+    let ip = handle.addr.ip();
+    let port = handle.addr.port();
+
+    let display_host = match ip {
+        IpAddr::V4(v4) if v4.is_unspecified() => "127.0.0.1".to_string(),
+        IpAddr::V6(v6) if v6.is_unspecified() => "[::1]".to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+        IpAddr::V4(v4) => v4.to_string(),
+    };
+    let url = format!("http://{display_host}:{port}");
+    println!("bside UI running at {url}");
+    if offline {
+        println!("Mode: offline archive only");
+    } else {
+        println!(
+            "Mode: {} (SQLite logging: {})",
+            format_transport_banner(transport, poll_interval_secs),
+            if log_to_db { "on" } else { "off" }
+        );
+    }
+    println!("Press Ctrl+C to stop.");
+
+    if open_browser && let Err(err) = open::that(&url) {
+        eprintln!("Could not open browser automatically: {err}");
+    }
+
+    shutdown_signal().await;
+    handle.shutdown().await;
+
+    println!("\nbside UI stopped.");
+    Ok(())
+}
+
+pub(crate) async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
+
+fn format_transport_banner(transport: TransportPreference, poll_interval_secs: u64) -> String {
+    match transport {
+        TransportPreference::Auto => {
+            format!("auto (realtime push -> {poll_interval_secs}s poll fallback)")
+        }
+        TransportPreference::Dealer => {
+            format!("dealer (Dealer WS push -> {poll_interval_secs}s poll fallback)")
+        }
+        TransportPreference::Mercury => {
+            format!("mercury (Mercury push -> {poll_interval_secs}s poll fallback)")
+        }
+        TransportPreference::Poll => format!("poll ({poll_interval_secs}s HTTP polling)"),
+    }
+}

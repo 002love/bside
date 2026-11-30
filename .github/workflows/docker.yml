@@ -1,0 +1,195 @@
+name: Docker
+
+# Publishes ghcr.io/002love/bside as a multi-arch (linux/amd64 + linux/arm64) image.
+#
+# Triggers:
+# - workflow_call from release.yml after `prepare` (release tags). release.yml creates
+#   and pushes the version tag with GITHUB_TOKEN, and events created by GITHUB_TOKEN
+#   do not trigger other workflows, so an `on: push: tags` trigger would never fire.
+# - push to dev (the integration branch; main only receives release merges, which
+#   release.yml already publishes): `edge` + `sha-<short>` tags.
+# - workflow_dispatch: manual (re)build of any ref, optionally as a release version.
+#
+# Each architecture is compiled natively (no QEMU) on its own runner and pushed by
+# digest; the `merge` job then combines the digests into one tagged manifest list.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit SHA or ref to build"
+        type: string
+        required: true
+      version:
+        description: "Release tag (e.g. v0.8.0). Empty publishes an edge/sha-only build."
+        type: string
+        required: false
+        default: ""
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA or ref to build (default: the selected branch)"
+        type: string
+        required: false
+        default: ""
+      version:
+        description: "Publish as release version, e.g. v0.7.0 (tags 0.7.0, 0.7, latest). Empty = edge/sha only."
+        type: string
+        required: false
+        default: ""
+  push:
+    branches: [dev]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "src-tauri/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ inputs.version || github.ref }}
+  cancel-in-progress: ${{ !inputs.version }}
+
+env:
+  IMAGE: ghcr.io/002love/bside
+  # Shared by both metadata steps so labels and tags agree.
+  META_TAGS: |
+    type=semver,pattern={{version}},value=${{ inputs.version }},enable=${{ inputs.version != '' }}
+    type=semver,pattern={{major}}.{{minor}},value=${{ inputs.version }},enable=${{ inputs.version != '' }}
+    type=raw,value=latest,enable=${{ inputs.version != '' && !contains(inputs.version, '-') }}
+    type=raw,value=edge,enable=${{ inputs.version == '' && github.ref == 'refs/heads/dev' }}
+    type=sha,prefix=sha-,format=short
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            slug: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            slug: arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          # Read SHA/revision from the checked-out commit, not the triggering event
+          # (release.yml builds its version-bump commit).
+          context: git
+          flavor: latest=false
+          tags: ${{ env.META_TAGS }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          # Path context: build the checkout above, not the event's default git context.
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=bside-${{ matrix.slug }}
+          cache-to: type=gha,mode=max,scope=bside-${{ matrix.slug }},ignore-error=true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST_DIR: ${{ runner.temp }}/digests
+        run: |
+          mkdir -p "${DIGEST_DIR}"
+          touch "${DIGEST_DIR}/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-digests-${{ matrix.slug }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish multi-arch manifest
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: docker-digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        env:
+          # Index-level annotations are what GHCR shows for multi-arch images.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+        with:
+          images: ${{ env.IMAGE }}
+          context: git
+          flavor: latest=false
+          tags: ${{ env.META_TAGS }}
+
+      - name: Create manifest list and push
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do args+=(-t "${tag}"); done \
+            < <(jq -r '.tags[]' <<< "${DOCKER_METADATA_OUTPUT_JSON}")
+          while IFS= read -r annotation; do args+=(--annotation "${annotation}"); done \
+            < <(jq -r '.annotations[]' <<< "${DOCKER_METADATA_OUTPUT_JSON}")
+          for digest in *; do args+=("${IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${args[@]}"
+
+      - name: Inspect image
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect "${IMAGE}:${VERSION}"

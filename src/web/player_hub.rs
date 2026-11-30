@@ -1,0 +1,459 @@
+use std::sync::Arc;
+
+use chrono::Utc;
+use librespot_core::session::Session;
+use tokio::sync::{RwLock, broadcast};
+
+use super::live::LiveFriendItem;
+use crate::listen_along::{
+    BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand,
+    ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
+};
+use crate::spotify::{
+    PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, player as spotify_player,
+};
+
+pub struct PlayerHub {
+    latest: RwLock<PlayerSnapshot>,
+    tx: broadcast::Sender<PlayerSnapshot>,
+    session: RwLock<Option<Session>>,
+    offline: bool,
+}
+
+impl PlayerHub {
+    pub fn new(offline: bool) -> Self {
+        let (tx, _rx) = broadcast::channel(32);
+        Self {
+            latest: RwLock::new(PlayerSnapshot::default()),
+            tx,
+            session: RwLock::new(None),
+            offline,
+        }
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.offline
+    }
+
+    pub async fn snapshot(&self) -> PlayerSnapshot {
+        self.latest.read().await.clone()
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<PlayerSnapshot> {
+        self.tx.subscribe()
+    }
+
+    pub async fn publish(&self, snapshot: PlayerSnapshot) {
+        {
+            let mut guard = self.latest.write().await;
+            *guard = snapshot.clone();
+        }
+        let _ = self.tx.send(snapshot);
+    }
+
+    async fn update_optimistic(
+        &self,
+        mutator: impl FnOnce(&mut PlayerSnapshot, i64),
+    ) -> PlayerSnapshot {
+        let now_ms = Utc::now().timestamp_millis();
+        let next = {
+            let mut guard = self.latest.write().await;
+            mutator(&mut guard, now_ms);
+            guard.updated_at_ms = now_ms;
+            guard.clone()
+        };
+        let _ = self.tx.send(next.clone());
+        next
+    }
+
+    pub async fn set_session(&self, session: Option<Session>) {
+        let cleared = session.is_none();
+        {
+            let mut guard = self.session.write().await;
+            *guard = session;
+        }
+        if cleared {
+            self.publish(PlayerSnapshot::default()).await;
+        }
+    }
+
+    async fn resolve_session_only(&self) -> Result<Session, PlayerError> {
+        if self.offline {
+            return Err(PlayerError::offline(
+                "Playback control is unavailable in offline archive mode",
+            ));
+        }
+        let guard = self.session.read().await;
+        match guard.as_ref() {
+            Some(session) if !session.is_invalid() => Ok(session.clone()),
+            _ => Err(PlayerError::unauthenticated(
+                "Connect your Spotify account to control playback",
+            )),
+        }
+    }
+
+    async fn resolve_session_and_device(
+        &self,
+        requested_device_id: Option<&str>,
+    ) -> Result<(Session, String), PlayerError> {
+        let session = self.resolve_session_only().await?;
+        let snap = self.snapshot().await;
+        let device_id = snap
+            .resolve_target_device_id(requested_device_id)
+            .ok_or_else(|| {
+                PlayerError::no_active_device(
+                    "No active Spotify device found. Open Spotify on any device and try again.",
+                )
+            })?;
+        Ok((session, device_id))
+    }
+
+    pub async fn play(&self, req: PlayRequest) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let (session, device_id) = self
+            .resolve_session_and_device(req.device_id.as_deref())
+            .await?;
+        spotify_player::play_with_context_fallback(&session, &device_id, &req).await?;
+        Ok((device_id, self.snapshot().await))
+    }
+
+    pub async fn pause(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::pause(&session, &target_device_id).await?;
+        let updated = self
+            .update_optimistic(|snap, now_ms| {
+                snap.position_ms = snap.estimated_position_ms(now_ms);
+                snap.position_timestamp_ms = now_ms;
+                snap.is_playing = false;
+                snap.is_paused = true;
+                snap.is_buffering = false;
+            })
+            .await;
+        Ok((target_device_id, updated))
+    }
+
+    pub async fn resume(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::resume(&session, &target_device_id).await?;
+        let updated = self
+            .update_optimistic(|snap, now_ms| {
+                snap.position_timestamp_ms = now_ms;
+                snap.is_playing = true;
+                snap.is_paused = false;
+                snap.is_buffering = false;
+            })
+            .await;
+        Ok((target_device_id, updated))
+    }
+
+    pub async fn toggle(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let snap = self.snapshot().await;
+        let (action, updated) = if snap.is_playing && !snap.is_paused {
+            spotify_player::pause(&session, &target_device_id).await?;
+            let next = self
+                .update_optimistic(|s, now_ms| {
+                    s.position_ms = s.estimated_position_ms(now_ms);
+                    s.position_timestamp_ms = now_ms;
+                    s.is_playing = false;
+                    s.is_paused = true;
+                    s.is_buffering = false;
+                })
+                .await;
+            ("paused", next)
+        } else {
+            spotify_player::resume(&session, &target_device_id).await?;
+            let next = self
+                .update_optimistic(|s, now_ms| {
+                    s.position_timestamp_ms = now_ms;
+                    s.is_playing = true;
+                    s.is_paused = false;
+                    s.is_buffering = false;
+                })
+                .await;
+            ("resumed", next)
+        };
+        Ok((action, target_device_id, updated))
+    }
+
+    pub async fn next(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::skip_next(&session, &target_device_id).await?;
+        Ok((target_device_id, self.snapshot().await))
+    }
+
+    pub async fn previous(
+        &self,
+        device_id: Option<&str>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::skip_prev(&session, &target_device_id).await?;
+        Ok((target_device_id, self.snapshot().await))
+    }
+
+    pub async fn seek(
+        &self,
+        position_ms: i64,
+        device_id: Option<&str>,
+    ) -> Result<(i64, String, PlayerSnapshot), PlayerError> {
+        if position_ms < 0 {
+            return Err(PlayerError::invalid_input(
+                "position_ms must be non-negative",
+            ));
+        }
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let snap = self.snapshot().await;
+        let clamped = if snap.duration_ms > 0 {
+            position_ms.min(snap.duration_ms)
+        } else {
+            position_ms
+        };
+        spotify_player::seek(&session, &target_device_id, clamped).await?;
+        let updated = self
+            .update_optimistic(|s, now_ms| {
+                s.position_ms = clamped;
+                s.position_timestamp_ms = now_ms;
+            })
+            .await;
+        Ok((clamped, target_device_id, updated))
+    }
+
+    pub async fn set_volume(
+        &self,
+        volume_percent: u16,
+        device_id: Option<&str>,
+    ) -> Result<(u8, String, PlayerSnapshot), PlayerError> {
+        if volume_percent > 100 {
+            return Err(PlayerError::invalid_input(
+                "volume_percent must be between 0 and 100",
+            ));
+        }
+        let pct = volume_percent as u8;
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::set_volume(&session, &target_device_id, pct).await?;
+        let raw = spotify_player::percent_to_spotify_volume(pct);
+        let dev_id_clone = target_device_id.clone();
+        let updated = self
+            .update_optimistic(|s, _| {
+                for device in &mut s.devices {
+                    if device.id == dev_id_clone {
+                        device.volume_percent = pct;
+                        device.volume_raw = raw;
+                    }
+                }
+            })
+            .await;
+        Ok((pct, target_device_id, updated))
+    }
+
+    pub async fn set_shuffle(
+        &self,
+        enabled: bool,
+        device_id: Option<&str>,
+    ) -> Result<(bool, String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::set_shuffle(&session, &target_device_id, enabled).await?;
+        let updated = self
+            .update_optimistic(|s, _| {
+                s.shuffle = enabled;
+            })
+            .await;
+        Ok((enabled, target_device_id, updated))
+    }
+
+    pub async fn set_repeat(
+        &self,
+        mode: RepeatMode,
+        device_id: Option<&str>,
+    ) -> Result<(RepeatMode, String, PlayerSnapshot), PlayerError> {
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::set_repeat(&session, &target_device_id, mode).await?;
+        let updated = self
+            .update_optimistic(|s, _| {
+                s.repeat_mode = mode;
+            })
+            .await;
+        Ok((mode, target_device_id, updated))
+    }
+
+    pub async fn add_to_queue(
+        &self,
+        track_uri: &str,
+        device_id: Option<&str>,
+    ) -> Result<(String, String, PlayerSnapshot), PlayerError> {
+        let uri = track_uri.trim();
+        if uri.is_empty() {
+            return Err(PlayerError::invalid_input("track_uri must not be empty"));
+        }
+        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
+        Ok((uri.to_string(), target_device_id, self.snapshot().await))
+    }
+
+    pub async fn transfer(
+        &self,
+        device_id: &str,
+        play: Option<bool>,
+    ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        let target_device_id = device_id.trim();
+        if target_device_id.is_empty() {
+            return Err(PlayerError::invalid_input("device_id must not be empty"));
+        }
+        let session = self.resolve_session_only().await?;
+        spotify_player::transfer(&session, target_device_id, play).await?;
+        Ok((target_device_id.to_string(), self.snapshot().await))
+    }
+}
+
+pub(crate) fn player_error_to_listen_along_error(err: PlayerError) -> ListenAlongError {
+    let code = match err.code {
+        PlayerErrorCode::NoActiveDevice => ListenAlongErrorCode::NoActiveDevice,
+        PlayerErrorCode::Unauthenticated => ListenAlongErrorCode::Unauthenticated,
+        PlayerErrorCode::Offline => ListenAlongErrorCode::Offline,
+        PlayerErrorCode::InvalidInput => ListenAlongErrorCode::InvalidInput,
+        PlayerErrorCode::CommandFailed => ListenAlongErrorCode::CommandFailed,
+    };
+    ListenAlongError::new(code, err.message)
+}
+
+pub(crate) fn player_snapshot_to_observation(snap: &PlayerSnapshot, now_ms: i64) -> OwnPlayerObservation {
+    let has_playable_device = snap.active_device_id.is_some()
+        || snap
+            .devices
+            .iter()
+            .any(|d| !d.is_offline && !d.is_restricted);
+    OwnPlayerObservation {
+        connected: snap.connected,
+        active_device_id: snap.active_device_id.clone(),
+        has_playable_device,
+        is_playing: snap.is_playing,
+        is_paused: snap.is_paused,
+        track_uri: snap.track.as_ref().map(|t| t.uri.clone()),
+        estimated_position_ms: snap.estimated_position_ms(now_ms),
+    }
+}
+
+fn non_empty_string(s: &str) -> Option<String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub(crate) fn live_friend_to_observation(item: &LiveFriendItem) -> LiveTargetObservation {
+    LiveTargetObservation {
+        user_uri: item.user_uri.clone(),
+        user_name: item.user_name.clone(),
+        user_image_url: item.user_image_url.clone(),
+        playing: item.playing,
+        timestamp_ms: item.timestamp_ms,
+        track_uri: non_empty_string(&item.track_uri),
+        track_name: non_empty_string(&item.track_name),
+        all_artists: non_empty_string(&item.all_artists),
+        album_name: item.album_name.clone(),
+        cover_url: item.cover_url.clone(),
+        duration_ms: item.duration_ms,
+        context_uri: item.context_uri.clone(),
+        context_name: item.context_name.clone(),
+        context_type: item.context_type.clone(),
+        context_is_private: item.context_is_private,
+        spotify_url: non_empty_string(&item.spotify_url),
+    }
+}
+
+pub(super) struct HubPlayerAdapter {
+    player: Arc<PlayerHub>,
+}
+
+impl HubPlayerAdapter {
+    pub(super) fn new(player: Arc<PlayerHub>) -> Self {
+        Self { player }
+    }
+}
+
+impl ListenAlongPlayerAdapter for HubPlayerAdapter {
+    fn play(
+        &self,
+        cmd: ListenAlongPlayCommand,
+    ) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        Box::pin(async move {
+            let req = PlayRequest {
+                track_uri: Some(cmd.track_uri),
+                context_uri: cmd.context_uri,
+                position_ms: Some(cmd.position_ms),
+                skip_to_uri: None,
+                skip_to_index: None,
+                initially_paused: Some(false),
+                device_id: cmd.device_id,
+            };
+            self.player
+                .play(req)
+                .await
+                .map(|(device_id, _)| device_id)
+                .map_err(player_error_to_listen_along_error)
+        })
+    }
+
+    fn pause(
+        &self,
+        device_id: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        let device = device_id.map(str::to_string);
+        Box::pin(async move {
+            self.player
+                .pause(device.as_deref())
+                .await
+                .map(|(dev_id, _)| dev_id)
+                .map_err(player_error_to_listen_along_error)
+        })
+    }
+
+    fn resume(
+        &self,
+        device_id: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        let device = device_id.map(str::to_string);
+        Box::pin(async move {
+            self.player
+                .resume(device.as_deref())
+                .await
+                .map(|(dev_id, _)| dev_id)
+                .map_err(player_error_to_listen_along_error)
+        })
+    }
+
+    fn seek(
+        &self,
+        position_ms: i64,
+        device_id: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, ListenAlongError>> {
+        let device = device_id.map(str::to_string);
+        Box::pin(async move {
+            self.player
+                .seek(position_ms, device.as_deref())
+                .await
+                .map(|(_, dev_id, _)| dev_id)
+                .map_err(player_error_to_listen_along_error)
+        })
+    }
+
+    fn current_observation(&self, now_ms: i64) -> BoxFuture<'_, OwnPlayerObservation> {
+        Box::pin(async move {
+            let snap = self.player.snapshot().await;
+            player_snapshot_to_observation(&snap, now_ms)
+        })
+    }
+}

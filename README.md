@@ -6,32 +6,87 @@
 
 <p align="center">
   <a href="https://github.com/002love/bside/actions/workflows/ci.yml"><img src="https://github.com/002love/bside/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/002love/bside/releases/latest"><img src="https://img.shields.io/github/v/release/002love/bside?sort=semver&label=release" alt="Latest release" /></a>
+  <a href="https://github.com/002love/bside/pkgs/container/bside"><img src="https://img.shields.io/badge/ghcr.io-002love%2Fbside-2496ED?logo=docker&logoColor=white" alt="Docker image: ghcr.io/002love/bside" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
 </p>
 
-The flip side of Spotify — a lightweight, single-binary Rust CLI & embedded local web dashboard for continuous friend-circle listening analytics, skip/repeat tracking, profile change logs, and hidden playlist reconstruction. Built on [`librespot`](https://github.com/librespot-org/librespot) and embedded SQLite.
+<p align="center">
+  <strong>The flip side of Spotify: see what your friends play, play along, and rebuild what they keep private.</strong><br />
+  One Rust binary that streams your Spotify Friend Activity in real time and keeps every play in a local database.
+</p>
 
-**No `sp_dc` cookies. No headless browser. No external database.**
+- **Friend Activity**: a realtime feed of what your friends are playing, pushed over Spotify's Dealer WebSocket, with every play, skip and repeat logged.
+- **Listen Along**: follow a friend and your Spotify jumps to their track and position, then stays in sync through track changes, pauses and drift.
+- **Hidden Playlist Rebuild**: reconstruct friends' Liked Songs and private playlists from observed plays, then export them as Spotify links, M3U8, CSV or JSON.
+- **Zero `sp_dc` cookies**: sign in with Spotify's OAuth flow through [`librespot`](https://github.com/librespot-org/librespot). No cookie scraping, no headless browser, no developer app to register.
+- **Local-first**: one binary with embedded SQLite and an embedded web UI. Your data never leaves your machine.
+
+<p align="center">
+  <img src="docs/assets/demo.gif" width="100%" alt="bside dashboard demo: live friend feed, Listen Along, playlist rebuild and stats" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/screenshots/on-air.png" width="100%" alt="Live view listing friends who are playing right now, with Listen Along controls" />
+      <p align="center"><b>Live feed + Listen Along</b><br /><sub>Who is playing right now, one click to sync to them</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/screenshots/overlap.png" width="100%" alt="Taste overlap view with compatibility scores, taste bridges and trendsetters" />
+      <p align="center"><b>Taste overlap</b><br /><sub>Weighted compatibility, taste bridges, trendsetters</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/screenshots/playlists-rebuild.png" width="100%" alt="Playlists view showing a friend's private playlist rebuilt from observed plays" />
+      <p align="center"><b>Hidden playlist rebuild</b><br /><sub>Liked Songs and private playlists, reconstructed from plays</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/assets/screenshots/heatmap.png" width="100%" alt="Seven-by-twenty-four weekday and hour listening heatmap" />
+      <p align="center"><b>Listening heatmap</b><br /><sub>7×24 weekday-by-hour activity in local time</sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <a href="#try-it-in-10-seconds">Demo</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#docker">Docker</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#data--privacy">Privacy</a> ·
+  <a href="#how-it-works">How it works</a>
+</p>
 
 ---
 
-## Highlights
+## Try it in 10 seconds
 
-- **Zero-cookie OAuth via `librespot`** — authenticates once in your browser, caches reusable credentials locally, and streams Friend Activity in realtime over Spotify's Dealer WebSocket / Mercury push channels with automatic fallback to `spclient` HTTP polling.
-- **Full track & podcast metadata** — resolves batched protobuf metadata (`TRACK_V4` & `EPISODE_V4`) for all artists, duration, popularity, explicit flag, release date, album/show info, ISRC, cover art, and playback source context.
-- **Sessions, skips & repeat loops** — tracks live `isPlaying` transitions to separate skips from full plays, measure real listening time, and infer consecutive loops when a track plays continuously past its duration.
-- **Hidden playlist reconstruction** — captures playback contexts including **Liked Songs** (`:collection`) and inaccessible private playlists, then rebuilds observed tracklists into a table, paste-ready Spotify URLs, `.m3u8`, CSV, or JSON.
-- **Profile & playlist changelog** — snapshots friend profiles (followers, public playlists, recently played artists) and records a chronological audit log (`changes`) of display name changes, follower deltas, and added/removed playlists.
-- **Embedded local Web UI (`bside ui`)** — dark editorial dashboard bundled directly inside the single binary (`axum` + `rust-embed`) with a realtime **On Air** live feed (SSE), spinning vinyl sleeves, interactive 7×24 activity heatmaps, charts, searchable history with cover art, one-click playlist rebuild exports, and taste overlap views.
-- **Cross-platform background daemon (`bside service`)** — one-command persistent background logging via `launchd` (macOS), `systemd --user` (Linux), and Task Scheduler (Windows).
+No Spotify account needed. `bside demo` serves the full dashboard on <http://127.0.0.1:8787> with a made-up friend circle listening to real albums, a simulated live feed, a working player and Listen Along. Cover art and artist photos are downloaded on first run and cached; offline, the demo falls back to generated artwork.
+
+```bash
+bside demo
+```
+
+Without installing anything:
+
+```bash
+docker run --rm -p 8787:8787 ghcr.io/002love/bside demo --host 0.0.0.0 --no-open
+```
+
+Then open <http://127.0.0.1:8787>. Pass `--seed <N>` to get a different dataset. The same seed always produces the same data.
 
 ## Install
 
-### macOS & Linux
+### macOS and Linux
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.sh | sh
 ```
+
+Downloads the latest release for your platform (x86_64 or arm64), verifies its SHA-256 checksum, and installs `bside` to `~/.local/bin`. Set `BSIDE_VERSION=v0.7.0` to pin a version or `BSIDE_INSTALL_DIR` to change the destination.
 
 ### Windows (PowerShell)
 
@@ -39,112 +94,358 @@ curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.
 irm https://raw.githubusercontent.com/002love/bside/main/scripts/install.ps1 | iex
 ```
 
-### Desktop app (Tauri)
+Installs `bside.exe` to `%LOCALAPPDATA%\bside\bin` and adds it to your user `PATH`. The same environment variables apply.
 
-Prebuilt desktop installers (`.dmg`, `.msi`, `-setup.exe`, `.deb`, `.rpm`, `.AppImage`, and `-linux-desktop.tar.gz`) are attached to each [GitHub Release](https://github.com/002love/bside/releases).
+### Desktop app
 
-- **macOS**: Drag `bside.app` into `/Applications`. Because releases are ad-hoc signed rather than Apple-notarized, macOS Gatekeeper marks browser-downloaded `.dmg` files as quarantined and shows *"bside is damaged and can't be opened"*. Clear the quarantine attribute once after copying to `/Applications`:
+Installers are attached to every [GitHub Release](https://github.com/002love/bside/releases): `.dmg` for macOS (Apple Silicon and Intel), `.msi` and `-setup.exe` for Windows, and `.deb`, `.rpm`, `.AppImage` and `-linux-desktop.tar.gz` for Linux x86_64.
+
+- **macOS**: drag `bside.app` into `/Applications`. Releases are ad-hoc signed rather than Apple-notarized, so Gatekeeper quarantines browser-downloaded `.dmg` files and reports *"bside is damaged and can't be opened"*. Clear the quarantine attribute once after copying:
   ```bash
   xattr -cr /Applications/bside.app
   ```
-- **Arch Linux**: Use the standalone `bside-*-x86_64-linux-desktop.tar.gz` archive (avoids Ubuntu AppImage FUSE2 / Mesa library conflicts) with `webkit2gtk-4.1` (and optionally `libayatana-appindicator` for the system tray icon):
+- **Arch Linux**: use the standalone `bside-*-x86_64-linux-desktop.tar.gz` archive (it avoids Ubuntu-built AppImage FUSE2 and Mesa conflicts) and run `./bside-desktop`. It needs `webkit2gtk-4.1`, plus `libayatana-appindicator` for the tray icon:
   ```bash
   sudo pacman -S webkit2gtk-4.1 libayatana-appindicator
   ```
-  If using the `.AppImage` on Arch, install `fuse2` or launch with `--appimage-extract-and-run`.
+  If you use the `.AppImage` on Arch, install `fuse2` or launch it with `--appimage-extract-and-run`.
+
+### Docker image
+
+`ghcr.io/002love/bside` is published for `linux/amd64` and `linux/arm64`. See [Docker](#docker).
 
 ### Build from source
+
+Requires Rust 1.88+ and Node.js 22.
 
 ```bash
 git clone https://github.com/002love/bside.git
 cd bside
-(cd web && npm ci && npm run build)
-cargo build --release
+(cd web && npm ci && npm run build)   # the dashboard is embedded into the binary at compile time
+cargo build --release                  # binary at target/release/bside
 ```
 
 ## Quickstart
 
 ```bash
-# 1. Authorize once in your browser (credentials cached locally)
+# 1. Sign in once in your browser (credentials are cached locally)
 bside login
 
-# 2. Check who is sharing activity right now
+# 2. See who is sharing activity right now
 bside friends
 
-# 3. Run continuously in the background (auto-starts on login)
+# 3. Log continuously in the background (starts automatically when you log in)
 bside service install
 
-# 4. Open the local web dashboard at http://127.0.0.1:8787
-bside ui
+# 4. Open the dashboard at http://127.0.0.1:8787 (the service is already logging)
+bside ui --no-log
 ```
 
-Credentials and the SQLite database live in your OS data directory by default (`~/Library/Application Support/bside/` on macOS, `~/.local/share/bside/` on Linux, `%LOCALAPPDATA%\bside\` on Windows). Override with `--cache-dir <DIR>` and `--db <PATH>`.
+You can also run `bside ui` and click **Connect Spotify** in the dashboard. It runs the same OAuth flow.
+
+**Headless server or VPS**: `bside login --no-browser` prints the authorization URL instead of opening a browser. The OAuth callback goes to `127.0.0.1:8898` on the machine running bside, so open the URL on your own computer while an SSH tunnel is up: `ssh -L 8898:127.0.0.1:8898 you@server`. The same works for the dashboard (`-L 8787:127.0.0.1:8787`). On Linux, run `loginctl enable-linger $USER` so the systemd user service keeps running after you log out.
+
+## Docker
+
+```bash
+docker compose up -d
+```
+
+The Compose file defines a `bside` service that runs `ghcr.io/002love/bside:latest` with `ui --host 0.0.0.0 --no-open` and publishes port 8787. A named volume is mounted at `/data`, and bside keeps its data in `/data/bside/` (`history.db`, `cache/`). Open <http://127.0.0.1:8787>.
+
+The image's entrypoint is `bside`, so any subcommand works, for example `docker compose run --rm bside stats -d 30`. The full guide (time zones, bind mounts, backups, LAN access) is in [docs/docker.md](docs/docker.md).
+
+Without Compose:
+
+```bash
+docker run -d --name bside --restart unless-stopped \
+  -p 127.0.0.1:8787:8787 -v bside-data:/data \
+  ghcr.io/002love/bside:latest ui --host 0.0.0.0 --no-open
+```
+
+The demo has its own profile and runs on port 8788, so it never clashes with your real dashboard:
+
+```bash
+docker compose --profile demo up bside-demo   # http://127.0.0.1:8788
+```
+
+| Tag | Contents |
+| --- | --- |
+| `latest` | Newest release |
+| `X.Y.Z` (for example `0.7.0`) | A specific release |
+| `edge` | Latest commit on the `dev` branch; may break |
+
+All tags are multi-arch (`linux/amd64`, `linux/arm64`).
+
+> [!WARNING]
+> The dashboard has no authentication and can control your Spotify playback. The container must bind `0.0.0.0`, so publish the port on localhost only (`127.0.0.1:8787:8787`), or put it behind a reverse proxy that handles authentication.
+
+### Signing in to Spotify from a container
+
+Inside a container, the usual OAuth callback listener on `127.0.0.1:8898` is the container's own loopback, unreachable through `-p`. Finish the login by pasting the redirect URL instead:
+
+1. Open the dashboard, click **Connect Spotify** and approve access with the link from the dialog.
+2. The browser lands on a "can't connect" page at `http://127.0.0.1:8898/login?code=...`. That is expected.
+3. Copy the full URL from the address bar and paste it into the dialog (the code is single-use and expires within minutes).
+
+The same paste flow works from the command line:
+
+```bash
+docker compose run --rm bside login --no-browser --redirect-uri http://127.0.0.1/login
+docker compose restart bside   # the running dashboard picks up the new credentials
+```
+
+Alternatives (host networking on Linux, or reusing `credentials.json` from a native install) are covered in [docs/docker.md](docs/docker.md#spotify-login).
+
+## Features
+
+### Friend Activity, in realtime
+
+- **Transport ladder** (`--transport auto`): Dealer WebSocket push (listening-activity and presence topics), then Mercury presence subscriptions (up to 50 friends), then spclient HTTP polling every `--interval` seconds (default 15, minimum 10). Push transports resync the whole feed every 60 s. While stuck on polling, bside retries push every 5 minutes. Errors back off exponentially, up to 10 minutes for polling and 60 s for reconnects. Pin one transport with `--transport dealer|mercury|poll`, and dump raw frames with `--debug-push`.
+- **Full metadata**: batched extended-metadata lookups (`TRACK_V4`, `EPISODE_V4`, album, artist) fill in all artists, album, duration, popularity, explicit flag, release date, label, ISRC and cover art. Podcast episodes are tracked too.
+- **Context for every play**: Liked Songs, public and private playlists (with owner when known), albums, artists, radio and DJ.
+- **You, too**: a hidden Spotify Connect observer device reports your own playback, so you appear in the feed and in your own stats.
+
+### Listen Along
+
+Follow a friend from the live feed, or enter a username, `spotify:user:` URI or profile link, and bside drives your Spotify to match them:
+
+- Starts their current track at their estimated position: time since they started it plus a latency offset (default +500 ms). It plays inside their playlist or album when that context can be shared.
+- Follows track changes in real time and pauses when they pause (optional). It re-seeks automatically when drift exceeds a threshold (default 5 s, adjustable from 1.5 to 60 s, with a 15 s cooldown).
+- If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
+- You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
+- It is available from the Listen along tab, the player bar's quick-follow popover and the live feed (follow and manual resync).
+
+### Hidden playlist rebuild and exports
+
+- Each logged play stores its context URI, type, owner and a private flag. Liked Songs appear as `spotify:user:<id>:collection`. A private playlist appears as a URI whose name and tracklist Spotify won't give you.
+- `bside contexts --private-only` lists them. `bside rebuild` turns one into a deduplicated tracklist with play counts and first and last seen times.
+- Formats: `table`, `urls` (one paste-ready `open.spotify.com` link per line), `m3u8`, `csv` and `json`. The Playlists view does the same with copy-links, copy-URI, M3U8 and CSV buttons, and can play the context.
+
+### Sessions, skips and repeats
+
+A per-listener state machine turns raw "now playing" presence into clean plays:
+
+- **One row per real listen.** After a restart or reconnect, in-progress plays are rehydrated from the database instead of being counted twice. Resuming the same track within 12 hours continues the same play, and listened time accumulates across pause/resume segments.
+- **Skipped**: a track of 30 s or longer that stopped before its halfway point. **Completed**: at least 80% listened.
+- **Repeats**: a genuine back-to-back replay counts as a second play once it has run for about half the track (at least 30 s), which rules out end-of-track heartbeats. Timer-inferred loops are off by default (`--max-inferred-repeats`).
+- **Stuck presence**: a feed stuck on "playing" is closed once, after the track length plus 5 minutes (15 minutes minimum). It never produces extra plays.
+- **Sessions**: one continuous listening stretch per person, ended by a pause or by going offline.
+- `bside repair` merges duplicate listens and clears false-positive skip flags left by older versions.
+
+### Stats, heatmap and taste overlap
+
+- **Stats** (`bside stats` and the Overview view): plays, listening time, unique tracks and artists, active days, current and longest streak, sessions and average session length, skip rate, average popularity with the most obscure and most mainstream track, top tracks and artists, most-skipped tracks, listening sources, release decades, weekday and hour charts, and a **7×24 weekday-by-hour heatmap** in local time.
+- **Genre taste map** (`bside genres` and the Overlap view): artist genres are fetched in the background and cached, giving a friends × genres map. Genre similarity is blended into the match score, so two friends who play different artists from the same scene still match.
+- **Compatibility**: artist and track similarity (`0.75 × artists + 0.25 × tracks`), with genre similarity blended in once enough of both friends' plays are tagged. Each similarity is a **weighted cosine similarity** over play counts, with each count weighted by `ln(1 + plays)`. Heavy rotation counts for more, but a single looped song can't dominate.
+- **Taste bridges**: for each pair, in each direction, up to 4 tracks by artists you already share that the other person plays and you haven't heard (at most 2 per artist), plus up to 4 of their core artists you have never played, each with a starter track.
+- **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays.
+
+### Profiles, changelog and social graph
+
+- **Profile snapshots** every 30 minutes (`--profile-interval`), or on demand with `bside profiles --refresh`. Each snapshot records display name, avatar, follower and following counts, public playlists and recently played artists.
+- **Changelog** (`bside changes` and the Friends view) records renames, follower count changes, public playlists added and removed, new recently played artists, followers gained and lost, and follows and unfollows.
+- **Social graph**: follower and following lists for you and every tracked friend, with first-seen dates, mutuals, who in your circle follows whom, and new and removed connections over time.
+
+### Web dashboard
+
+`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/live`, `/listen-along`, `/overview`, `/history`, `/playlists?context=…`, `/overlap`, `/friends?friend=…`).
+
+| View | What's there |
+| --- | --- |
+| **Live** | Everyone playing right now, with track, context (private and Liked Songs included), progress, and play, follow and open-in-Spotify actions. Updates arrive over SSE. |
+| **Listen along** | Follow a host, live sync status, drift and latency controls, device choice |
+| **Overview** | Summary tiles, activity charts and heatmap, top tracks with cover art, top artists, listening sources, release decades |
+| **History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
+| **Playlists** | Every discovered playlist, album, Liked Songs and private context, as a library or cover gallery, with rebuilt tracklists and exports |
+| **Overlap** | Ranked friend pairs with match score, top shared artists, taste bridges, trendsetters |
+| **Friends** | Profiles, public playlists, recent artists, changelog, and a followers, following and mutuals explorer |
+
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a **control center** with a global friend filter and a 7d/30d/90d/All timeframe that apply everywhere, a track context menu (play, add to queue, open in Spotify, copy link, filter by listener), and sign-in/sign-out.
+
+### Desktop app (Tauri)
+
+A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. The app is single-instance and opens external links in your browser. It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
+
+### Background service
+
+`bside service install` registers `bside watch` with your flags, plus any `--db` or `--cache-dir`, as a per-user service that starts at login:
+
+| OS | Mechanism |
+| --- | --- |
+| macOS | LaunchAgent `~/Library/LaunchAgents/dev.bside.watch.plist` |
+| Linux | `systemd --user` unit `~/.config/systemd/user/bside.service`, restarted on failure |
+| Windows | Task Scheduler task `bside-watch`, triggered at logon |
+
+Output goes to `bside.log` in the data directory. Read it with `bside service logs`.
 
 ## Commands
 
-| Command | Description |
-| --- | --- |
-| `bside login` | One-time browser OAuth via `librespot` (`--no-browser` for headless/VPS) |
-| `bside friends` | Live Friend Activity snapshot (`--friend`, `--raw`) |
-| `bside watch` | Foreground logger with realtime Dealer/Mercury push (+ polling fallback), skip/repeat/session tracking & profile sync (`--transport`, `--debug-push`) |
-| `bside service` | Background daemon (`install`, `start`, `stop`, `status`, `logs`, `uninstall`) |
-| `bside ui` | Launch the embedded local web dashboard with realtime SSE live feed (`--port 8787`, `--transport`, `--debug-push`, `--no-log`, `--offline`) |
-| `bside profiles` | View or refresh (`--refresh`) friend profiles, followers & public playlists |
-| `bside changes` | Chronological audit log of profile, follower & playlist changes |
-| `bside contexts` | List all discovered contexts (`--private-only` for Liked Songs & private playlists) |
-| `bside rebuild` | Reconstruct a playlist/context into `table`, `urls`, `m3u8`, `csv`, or `json` |
-| `bside stats` | Listening overview, streaks, skip rate, charts & 7×24 activity heatmap |
-| `bside overlap` | Pairwise friend taste compatibility, shared tracks & trendsetter leaderboard |
-| `bside history` | Recent listening log with duration, skip & repeat badges |
-| `bside export` | Export full enriched listening history to CSV or JSON |
+Global options work with every command: `--db <PATH>` (SQLite file) and `--cache-dir <DIR>` (credentials). Run `bside <command> --help` for details.
+
+| Command | Description | Options (defaults) |
+| --- | --- | --- |
+| `bside login` | Browser OAuth via librespot. Credentials are cached for future runs. | `--no-browser` (print the URL only), `--redirect-uri <URI>` (`http://127.0.0.1:8898/login`) |
+| `bside friends` | One-shot snapshot of everyone visible in Friend Activity | `-f, --friend <NAME\|URI>` (repeatable), `--raw` (raw spclient JSON) |
+| `bside watch` | Foreground logger: realtime feed, plays, skips, repeats, sessions, profile sync | `-f, --friend` (repeatable), `-i, --interval <SECS>` (15, min 10), `--profile-interval <SECS>` (1800, `0` disables), `--max-inferred-repeats <N>` (0 = off), `--transport <auto\|dealer\|mercury\|poll>` (auto), `--debug-push` |
+| `bside ui` | Local web dashboard with live feed, player and Listen Along. Logs to SQLite unless told not to. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--poll-interval <SECS>` (15), `--offline` (archive only), `--no-log`, `--transport`, `--debug-push` |
+| `bside demo` | Full dashboard over a made-up friend circle and real albums, with a simulated live feed, player and Listen Along. No Spotify account needed. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--seed <N>` (1), `--data-dir <DIR>` (keep the generated archive instead of a temp dir), `--live-pace <X>` (1.0; higher means more track changes and friends tuning in) |
+| `bside service` | Background logger (launchd, systemd `--user`, Task Scheduler) | `install` (`-f`, `-i`, `--profile-interval`, `--max-inferred-repeats`), `uninstall`, `start`, `stop`, `status`, `logs` (`-n, --lines <N>`, 50) |
+| `bside profiles` | Stored profiles: followers, public playlists, recently played artists | `-f, --friend`, `--refresh` (fetch fresh snapshots first) |
+| `bside changes` | Changelog of profile, follower and playlist changes | `-f, --friend`, `-d, --days <N>`, `-l, --limit <N>` (30) |
+| `bside contexts` | Every context seen: Liked Songs, private and public playlists, albums, artists | `-f, --friend`, `--private-only` |
+| `bside rebuild` | Reconstruct a playlist or Liked Songs from logged plays | `-c, --context <NAME\|URI\|TYPE>` (required), `-f, --friend`, `--format <table\|urls\|m3u8\|csv\|json>` (table), `-o, --out <FILE>` |
+| `bside stats` | Totals, streaks, skip rate, top lists, sources, decades, charts, 7×24 heatmap | `-f, --friend`, `-d, --days <N>` |
+| `bside overlap` | Pairwise compatibility (artists, tracks and genres), shared artists and tracks, trendsetter leaderboard | `-d, --days <N>`, `-f, --friend` (repeatable) |
+| `bside genres` | Per-friend genre taste map and genre similarity | `-d, --days <N>`, `-f, --friend`, `--refresh` (fetch missing artist genres first) |
+| `bside history` | Recent listens with duration, skip and repeat badges | `-f, --friend`, `-d, --days <N>`, `-l, --limit <N>` (30) |
+| `bside export` | Full enriched history (22 columns in CSV) | `-f, --format <csv\|json>` (csv), `-F, --friend`, `-d, --days <N>`, `-o, --out <FILE>` |
+| `bside repair` | Merge duplicate listens and clear false-positive skip flags | none |
+
+Friend filters match a display-name substring or a Spotify user URI or ID, case-insensitively. Note that `export` uses `-f` for `--format` and `-F` for `--friend`.
 
 ### Examples
 
 ```bash
-# Run in foreground with automatic realtime push (Dealer WS -> Mercury -> 15s HTTP poll fallback)
-bside watch --interval 15
+# Explore the dashboard on fake data, on another port, without opening a browser
+bside demo --port 9000 --no-open
 
-# Override transport mode (auto, dealer, mercury, poll) or inspect raw push frames
-bside watch --transport dealer --debug-push
-bside watch --transport poll --interval 15
+# Log only two friends, pin the Dealer transport and print raw push frames
+bside watch -f alice -f spotify:user:bob123 --transport dealer --debug-push
 
-# Manage background daemon
+# Plain HTTP polling every 20 seconds
+bside watch --transport poll --interval 20
+
+# Background service
 bside service install --interval 15
 bside service status
-bside service logs -n 50
+bside service logs -n 100
 
-# Launch embedded local web UI (live feed + logging, or --no-log if `bside service` is running)
-bside ui --port 8787
-bside ui --transport auto
-bside ui --no-log
-bside ui --offline
+# Dashboard variants
+bside ui                  # live feed + logging
+bside ui --no-log         # browse while `bside service` does the logging
+bside ui --offline        # read the archive only, no Spotify connection
 
-# Inspect all private contexts (Liked Songs & private playlists)
+# Find private contexts, then rebuild them
 bside contexts --private-only
+bside rebuild -f alice -c liked_songs --format urls
+bside rebuild -f alice -c spotify:playlist:PLAYLIST_ID --format m3u8 -o hidden.m3u8
+bside rebuild -f alice -c "Late Night" --format csv -o late-night.csv
 
-# Rebuild a friend's Liked Songs as paste-ready Spotify URLs
-bside rebuild --friend "Alice" --context "liked_songs" --format urls
+# Stats and taste overlap for the last 30 days
+bside stats -d 30
+bside stats -f alice -d 30
+bside overlap -d 30
+bside genres -d 30 --refresh
 
-# Export a reconstructed playlist as M3U8
-bside rebuild --friend "Alice" --context "Late Night" --format m3u8 --out late-night.m3u8
+# Profile and playlist changes
+bside profiles --refresh
+bside changes -d 30
 
-# Terminal Wrapped & 7x24 heatmap for the last 30 days
-bside stats --days 30
-bside stats --friend "Alice" --days 30
+# History and export
+bside history -f alice -l 50
+bside export -f json -F alice -d 90 -o alice-90d.json
 
-# Compare taste across your friend circle
-bside overlap --days 30
-
-# Check profile & playlist changes over time
-bside changes --days 30
+# Keep data somewhere else
+bside --db ~/bside/history.db --cache-dir ~/bside/cache ui
 ```
 
-## Notes & Limitations
+## Data & privacy
 
-- **Realtime transport & polling fallback**: `watch` and `ui` default to `--transport auto`, which prefers Spotify's realtime Dealer WebSocket push, falls back to Mercury presence subscriptions, and finally falls back to `spclient` HTTP polling (`--interval` / `--poll-interval`, default 15s, minimum enforced 10s) with exponential backoff on transient or rate-limit errors. Use `--transport <auto|dealer|mercury|poll>` to pin a transport and `--debug-push` to log raw push frames to stderr. Avoid running multiple watchers on the same account.
-- **Visibility**: Only friends who have enabled **"Share my listening activity on Spotify"** appear in the feed — the same data visible in the official Spotify desktop app.
-- **Hidden playlist reconstruction**: Only tracks actually played while `bside watch` is running can be captured; unplayed tracks in private playlists or Liked Songs are never accessible.
-- **Unofficial API**: `bside` relies on `librespot` and Spotify's internal `spclient` endpoints, which are undocumented and may change without notice. Use responsibly.
+Everything bside records lives in one directory on your machine:
+
+| OS | Default data directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/bside/` |
+| Linux | `~/.local/share/bside/` (respects `$XDG_DATA_HOME`) |
+| Windows | `%LOCALAPPDATA%\bside\` |
+
+| File | Contents |
+| --- | --- |
+| `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
+| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens, sessions, contexts, profiles, changelog, social graph |
+| `bside.log` | Output of the background service |
+
+- Override the locations with `--cache-dir <DIR>` and `--db <PATH>`. `bside service install` writes them into the service definition. The desktop app always uses the defaults, so it shares data with the CLI.
+- To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
+- bside talks only to Spotify: OAuth, the access point, spclient, Dealer and Mercury. There is no telemetry, no analytics and no bside server. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts.
+- The dashboard binds to `127.0.0.1` by default and has **no authentication**. Anyone who can reach the port can read your history and control your playback. Only use `--host 0.0.0.0` on a trusted network or behind an authenticating proxy.
+
+## How it works
+
+```mermaid
+flowchart LR
+    L["bside login<br/>(librespot OAuth)"] --> S["librespot session"]
+    S --> D["Dealer WebSocket push"]
+    S --> M["Mercury presence"]
+    S --> P["spclient polling"]
+    S --> O["Own playback observer<br/>(hidden Connect device)"]
+    D & M & P --> F["Activity stream<br/>+ metadata enrichment"]
+    F --> T["Play tracker<br/>plays · skips · repeats · sessions"]
+    O --> T
+    T --> DB[("SQLite")]
+    DB --> API["axum JSON API"]
+    F --> SSE["SSE streams<br/>live · player · listen-along"]
+    API & SSE --> UI["Embedded React UI"]
+    UI --> B["Browser"] & W["Tauri desktop shell"]
+```
+
+bside runs as a single tokio process. A librespot session, restored from cached OAuth credentials, feeds an activity stream that picks the best available transport and enriches each event with extended metadata. A per-listener play tracker turns those events into plays, skips, repeats and sessions, and writes them to SQLite in WAL mode. `bside ui` serves an axum JSON API over the database plus three Server-Sent Event streams, and the React UI is compiled into the binary with `rust-embed`. The player bar and Listen Along send Spotify Connect commands through the same session. The desktop app links the same library and runs the server behind a Tauri window.
+
+<details>
+<summary>HTTP API</summary>
+
+All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a comma-separated list of names or URIs) where it applies.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /overview` | Stats, per-friend summary, recent listens |
+| `GET /history` | Paginated history (`q`, `limit`, `offset`) |
+| `GET /contexts`, `GET /rebuild?context=…` | Discovered contexts (`private_only`), rebuilt tracklists |
+| `GET /overlap` | Compatibility pairs, taste bridges, shared items, trendsetters |
+| `GET /profiles`, `/changes`, `/social`, `/social/network` | Profiles, changelog, followers and following, circle graph |
+| `GET /live`, `GET /live/stream` (SSE), `POST /live/refresh` | Live friend snapshot |
+| `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
+| `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
+| `GET /listen-along`, `GET /listen-along/stream` (SSE), `POST /listen-along/{start,stop,resync}`, `PATCH /listen-along/settings` | Listen Along |
+| `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
+
+</details>
+
+## Notes & limitations
+
+- **Visibility.** Only friends who have enabled *Share my listening activity on Spotify* show up. This is the same data as the Friend Activity panel in Spotify's desktop app.
+- **Rebuilds only see what was played.** bside captures only tracks that were actually played while a logger was running (`watch`, `service`, `ui` or the desktop app). It never sees unplayed tracks in a private playlist or Liked Songs. Rebuilt lists are ordered by play count, not by the original playlist order. Without `--friend`, a query like `-c liked_songs` merges everyone's Liked Songs.
+- **Unofficial API.** bside relies on librespot and Spotify's internal endpoints (spclient, Dealer, Mercury, connect-state). These are undocumented and may change without notice. Use them responsibly.
+- **One logger per account.** Each `watch`, `service`, logging `ui` and desktop app opens its own Spotify session and writes to the database. Run one at a time, and use `bside ui --no-log` to browse while the service logs.
+- **Playback control needs an open Spotify client.** The player bar and Listen Along send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
+- **Polling floor.** HTTP polling is clamped to a 10-second minimum.
+- **Genres.** Spotify no longer ships genres in its protobuf metadata, so bside looks them up from Web API artist objects (batches of 50, with your session token) and caches them. Many smaller artists have no genres; their plays are left out of the genre map. Spotify deprecated audio features (energy, tempo) in November 2024, so they aren't used.
+
+## Development
+
+```bash
+# Backend: synthetic data, no Spotify account needed
+cargo run -- demo --no-open
+# ...or your real data
+cargo run -- ui --no-open
+
+# Frontend with hot reload on http://localhost:5173 (Vite proxies /api to 127.0.0.1:8787)
+cd web && npm ci && npm run dev
+```
+
+```bash
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
+(cd web && npm run build)                          # type-check and bundle into web/dist
+cargo check --manifest-path src-tauri/Cargo.toml   # desktop crate
+```
+
+- The binary embeds `web/dist` at compile time. Build the web UI before `cargo build --release`, or the dashboard won't load.
+- Desktop builds need the Tauri CLI v2 (`npm install -g @tauri-apps/cli@^2`), then `tauri build` inside `src-tauri/`. On Linux, also install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev` and `pkg-config`.
+- UI conventions are documented in [DESIGN.md](DESIGN.md).
+- README screenshots and the demo GIF are generated from `bside demo`, so they never contain real listening data: build the web UI and binary, then run `cd scripts/media && npm install && npm run capture` (needs Chrome or Chromium and `ffmpeg`). The demo's music catalog (`src/demo/catalog.json`) is rebuilt from Deezer's public API with `node scripts/media/catalog.mjs`. It also writes a full-quality `scripts/media/out/demo.mp4`.
+- Feature branches start from `dev` and pull requests target `dev`. Merging `dev` into `main` cuts a release automatically (binaries, desktop installers and the `ghcr.io/002love/bside` image). The version bump follows Conventional Commits: `feat:` bumps the minor version, `BREAKING CHANGE` the major, anything else the patch.
 
 ## License
 

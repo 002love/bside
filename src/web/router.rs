@@ -1,0 +1,143 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use axum::Router;
+use axum::routing::{get, patch, post};
+use tokio::sync::{Mutex, RwLock};
+
+use super::api::auth::{
+    PendingAuthFlow, api_auth_cancel, api_auth_complete, api_auth_login, api_auth_logout,
+    api_auth_status,
+};
+use super::api::listen_along::{
+    api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
+    api_listen_along_state, api_listen_along_stop, api_listen_along_stream,
+};
+use super::api::live::{api_live, api_live_refresh, api_live_stream};
+use super::api::notifications::{
+    api_notifications_liked_sync, api_notifications_settings, api_notifications_test,
+    api_notifications_update,
+};
+use super::api::player::{
+    api_player_devices, api_player_next, api_player_pause, api_player_play, api_player_previous,
+    api_player_queue, api_player_repeat, api_player_resume, api_player_seek, api_player_shuffle,
+    api_player_state, api_player_stream, api_player_toggle, api_player_transfer, api_player_volume,
+};
+use super::api::social::{api_social, api_social_network};
+use super::api::stats::{
+    api_changes, api_contexts, api_friends, api_history, api_overlap, api_overview, api_profiles,
+    api_rebuild,
+};
+use super::error::api_not_found;
+use super::guard::local_request_guard;
+use super::live::{AccountProfile, LiveHub};
+use super::player_hub::{HubPlayerAdapter, PlayerHub};
+use super::static_files::serve_static;
+use crate::listen_along::ListenAlongManager;
+
+#[derive(Clone)]
+pub(super) struct AppState {
+    pub(super) db_path: Arc<PathBuf>,
+    pub(super) cache_dir: Arc<PathBuf>,
+    pub(super) live: Arc<LiveHub>,
+    pub(super) player: Arc<PlayerHub>,
+    pub(super) listen_along: Arc<ListenAlongManager>,
+    pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
+    pub(super) auth_in_progress: Arc<AtomicBool>,
+    pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
+}
+
+pub fn build_router(db_path: PathBuf, live: Arc<LiveHub>) -> Router {
+    let cache_dir = db_path
+        .parent()
+        .map(|p| p.join("cache"))
+        .unwrap_or_else(|| PathBuf::from("cache"));
+    build_router_with_cache(db_path, cache_dir, live)
+}
+
+pub fn build_router_with_cache(db_path: PathBuf, cache_dir: PathBuf, live: Arc<LiveHub>) -> Router {
+    let player = Arc::new(PlayerHub::new(live.is_offline()));
+    let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
+        Arc::clone(&player),
+    ))));
+    build_router_with_hubs(db_path, cache_dir, live, player, listen_along)
+}
+
+pub fn build_router_with_hubs(
+    db_path: PathBuf,
+    cache_dir: PathBuf,
+    live: Arc<LiveHub>,
+    player: Arc<PlayerHub>,
+    listen_along: Arc<ListenAlongManager>,
+) -> Router {
+    let account_profile = live.account_profile_handle();
+    let auth_in_progress = live.auth_in_progress_handle();
+    let state = AppState {
+        db_path: Arc::new(db_path),
+        cache_dir: Arc::new(cache_dir),
+        live,
+        player,
+        listen_along,
+        account_profile,
+        auth_in_progress,
+        pending_auth: Arc::new(Mutex::new(None)),
+    };
+
+    let api_router = Router::new()
+        .route("/overview", get(api_overview))
+        .route("/friends", get(api_friends))
+        .route("/history", get(api_history))
+        .route("/contexts", get(api_contexts))
+        .route("/rebuild", get(api_rebuild))
+        .route("/overlap", get(api_overlap))
+        .route("/profiles", get(api_profiles))
+        .route("/changes", get(api_changes))
+        .route("/social", get(api_social))
+        .route("/social/network", get(api_social_network))
+        .route("/live", get(api_live))
+        .route("/live/stream", get(api_live_stream))
+        .route("/live/refresh", post(api_live_refresh))
+        .route("/auth/status", get(api_auth_status))
+        .route("/auth/login", post(api_auth_login))
+        .route("/auth/complete", post(api_auth_complete))
+        .route("/auth/cancel", post(api_auth_cancel))
+        .route("/auth/logout", post(api_auth_logout))
+        .route("/player", get(api_player_state))
+        .route("/player/stream", get(api_player_stream))
+        .route("/player/devices", get(api_player_devices))
+        .route("/player/play", post(api_player_play))
+        .route("/player/pause", post(api_player_pause))
+        .route("/player/resume", post(api_player_resume))
+        .route("/player/toggle", post(api_player_toggle))
+        .route("/player/next", post(api_player_next))
+        .route("/player/previous", post(api_player_previous))
+        .route("/player/seek", post(api_player_seek))
+        .route("/player/volume", post(api_player_volume))
+        .route("/player/shuffle", post(api_player_shuffle))
+        .route("/player/repeat", post(api_player_repeat))
+        .route("/player/queue", post(api_player_queue))
+        .route("/player/transfer", post(api_player_transfer))
+        .route("/listen-along", get(api_listen_along_state))
+        .route("/listen-along/stream", get(api_listen_along_stream))
+        .route("/listen-along/start", post(api_listen_along_start))
+        .route("/listen-along/stop", post(api_listen_along_stop))
+        .route("/listen-along/resync", post(api_listen_along_resync))
+        .route(
+            "/listen-along/settings",
+            patch(api_listen_along_settings).post(api_listen_along_settings),
+        )
+        .route(
+            "/notifications/settings",
+            get(api_notifications_settings).put(api_notifications_update),
+        )
+        .route("/notifications/test", post(api_notifications_test))
+        .route("/notifications/liked/sync", post(api_notifications_liked_sync))
+        .fallback(api_not_found);
+
+    Router::new()
+        .nest("/api", api_router)
+        .fallback(serve_static)
+        .layer(axum::middleware::from_fn(local_request_guard))
+        .with_state(state)
+}

@@ -1,0 +1,926 @@
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use chrono::Utc;
+use librespot_core::session::Session;
+use tokio::sync::{broadcast, watch};
+
+use super::liked_sync::spawn_liked_sync;
+use super::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot, sort_live_friends};
+use crate::db::{Database, ProfileDiff, StoredProfile};
+use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
+use crate::spotify::{
+    ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, PlayerSnapshot, StreamConfig,
+    TransportPreference, connect_cached, enrich_activity, enrich_player_snapshot,
+    fetch_user_followers, fetch_user_following, fetch_user_profile, open_cache,
+    spawn_activity_stream_with_targets,
+};
+use crate::tracker::{ActivityOutcome, PlayTracker};
+use crate::web::MIN_POLL_INTERVAL_SECS;
+use crate::web::api::auth::has_cached_credentials;
+use crate::web::player_hub::{
+    PlayerHub, live_friend_to_observation, player_snapshot_to_observation,
+};
+
+const DEFAULT_RESYNC_INTERVAL_SECS: u64 = 60;
+const PROFILE_SYNC_INTERVAL: Duration = Duration::from_secs(1800);
+const MAX_INFERRED_REPEATS: u32 = 0;
+
+fn enrich_own_context_from_db(db_path: &Path, activity: &mut FriendActivity) {
+    let Some(ctx) = activity.track.context.as_mut() else {
+        return;
+    };
+    let needs_name = ctx.name.is_empty();
+    let needs_image = ctx.image_url.as_deref().is_none_or(str::is_empty);
+    if !needs_name && !needs_image {
+        return;
+    }
+    let Ok(db) = Database::open(db_path) else {
+        return;
+    };
+    let Ok(profiles) = db.query_profiles(None) else {
+        return;
+    };
+    for profile in profiles {
+        if let Some(pl) = profile
+            .public_playlists
+            .into_iter()
+            .find(|p| p.uri.eq_ignore_ascii_case(&ctx.uri))
+        {
+            if needs_name && !pl.name.is_empty() {
+                ctx.name = pl.name;
+            }
+            if ctx.owner.is_none() {
+                ctx.owner = pl.owner_name;
+            }
+            if needs_image && pl.image_url.as_deref().is_some_and(|s| !s.is_empty()) {
+                ctx.image_url = pl.image_url;
+            }
+            break;
+        }
+    }
+}
+
+fn log_poll_activities_to_db(
+    db_path: &Path,
+    activities: Vec<FriendActivity>,
+    tracker: &mut PlayTracker,
+    now_ms: i64,
+    check_missed_polls: bool,
+) -> Result<Vec<ActivityOutcome>> {
+    let db = Database::open(db_path)?;
+
+    let outcomes = if check_missed_polls {
+        tracker.handle_full_snapshot(&db, activities, now_ms).0
+    } else {
+        activities
+            .into_iter()
+            .map(|item| tracker.handle_friend_updated(&db, item, now_ms))
+            .collect()
+    };
+
+    let _ = tracker.check_maintenance(&db, now_ms);
+    Ok(outcomes)
+}
+
+async fn log_activities_with_state(
+    db_path: &Path,
+    activities: Vec<FriendActivity>,
+    tracker: &mut PlayTracker,
+    now_ms: i64,
+    grace_ms: i64,
+    check_missed_polls: bool,
+) -> Vec<ActivityOutcome> {
+    if activities.is_empty() && !check_missed_polls {
+        return Vec::new();
+    }
+    let db_path_clone = db_path.to_path_buf();
+    let mut tracker_for_task = std::mem::replace(
+        tracker,
+        PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, grace_ms),
+    );
+    let log_res = tokio::task::spawn_blocking(move || {
+        let res = log_poll_activities_to_db(
+            &db_path_clone,
+            activities,
+            &mut tracker_for_task,
+            now_ms,
+            check_missed_polls,
+        );
+        (tracker_for_task, res)
+    })
+    .await;
+    match log_res {
+        Ok((returned_tracker, Ok(outcomes))) => {
+            *tracker = returned_tracker;
+            outcomes
+        }
+        Ok((returned_tracker, Err(err))) => {
+            *tracker = returned_tracker;
+            eprintln!("[warn] Failed to log live listens to SQLite: {err:#}");
+            Vec::new()
+        }
+        Err(err) => {
+            eprintln!("[warn] Live DB logging task panicked: {err}");
+            Vec::new()
+        }
+    }
+}
+
+async fn close_open_sessions(db_path: &Path, tracker: &mut PlayTracker, grace_ms: i64) {
+    if tracker
+        .active_plays()
+        .values()
+        .all(|state| state.session_id.is_none())
+    {
+        return;
+    }
+    let db_path_owned = db_path.to_path_buf();
+    let end_now_ms = Utc::now().timestamp_millis();
+    let mut tracker_for_task = std::mem::replace(
+        tracker,
+        PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, grace_ms),
+    );
+    let res = tokio::task::spawn_blocking(move || {
+        if let Ok(db) = Database::open(&db_path_owned) {
+            tracker_for_task.close_all_sessions(&db, end_now_ms);
+        }
+        tracker_for_task
+    })
+    .await;
+    if let Ok(returned) = res {
+        *tracker = returned;
+    }
+}
+
+fn build_sorted_live_friends(
+    friends_map: &HashMap<String, FriendActivity>,
+    account_uri: Option<&str>,
+) -> Vec<LiveFriendItem> {
+    let mut friends: Vec<LiveFriendItem> = friends_map
+        .values()
+        .map(|a| {
+            let mut item = LiveFriendItem::from(a);
+            item.is_self =
+                account_uri.is_some_and(|u| item.user_uri.eq_ignore_ascii_case(u));
+            item
+        })
+        .collect();
+    sort_live_friends(&mut friends);
+    friends
+}
+
+async fn wait_own_update(rx: &mut Option<watch::Receiver<u64>>) -> bool {
+    match rx {
+        Some(r) => r.changed().await.is_ok(),
+        None => std::future::pending().await,
+    }
+}
+
+async fn wait_own_player_update(
+    rx: &mut Option<broadcast::Receiver<PlayerSnapshot>>,
+) -> Option<PlayerSnapshot> {
+    match rx {
+        Some(r) => loop {
+            match r.recv().await {
+                Ok(snap) => return Some(snap),
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        },
+        None => std::future::pending().await,
+    }
+}
+
+async fn prepare_own_activity(
+    own_observer: Option<&OwnPlaybackObserver>,
+    own_session: Option<&librespot_core::session::Session>,
+    own_name_cache: &mut NameCache,
+    account_uri: Option<&str>,
+    play_tracker: &PlayTracker,
+    db_path: &Path,
+) -> Option<FriendActivity> {
+    let mut own_activity = own_observer?.latest()?;
+    if let Some(session) = own_session {
+        enrich_activity(session, &mut own_activity, own_name_cache).await;
+    }
+    if own_activity.playing
+        && let Some(own_uri) = account_uri
+        && let Some(prev) = play_tracker.active_plays().get(own_uri)
+        && prev.is_playing
+        && prev.track_uri == own_activity.track.uri
+        && (own_activity.timestamp - prev.cycle_started_at_ms).abs() <= 20_000
+    {
+        own_activity.timestamp = prev.cycle_started_at_ms;
+    }
+    let db_path_clone = db_path.to_path_buf();
+    let enriched = tokio::task::spawn_blocking(move || {
+        enrich_own_context_from_db(&db_path_clone, &mut own_activity);
+        own_activity
+    })
+    .await
+    .ok()?;
+    Some(enriched)
+}
+
+async fn sync_user_social_relations(
+    session: &Session,
+    db_path: &Path,
+    user_uri: &str,
+    user_name: &str,
+) {
+    match fetch_user_followers(session, user_uri).await {
+        Ok(social_snap) => {
+            let db_path_clone = db_path.to_path_buf();
+            let owner_name = user_name.to_string();
+            let res = tokio::task::spawn_blocking(move || -> Result<()> {
+                let db = Database::open(&db_path_clone)?;
+                let _ = db.upsert_social_relations(&owner_name, &social_snap)?;
+                Ok(())
+            })
+            .await;
+            if let Ok(Err(e)) = res {
+                eprintln!("[warn] upsert_social_relations (followers) failed for {user_uri}: {e}");
+            }
+        }
+        Err(e) => {
+            eprintln!("[warn] Followers sync failed for {user_uri}: {e}");
+        }
+    }
+
+    match fetch_user_following(session, user_uri).await {
+        Ok(social_snap) => {
+            let db_path_clone = db_path.to_path_buf();
+            let owner_name = user_name.to_string();
+            let res = tokio::task::spawn_blocking(move || -> Result<()> {
+                let db = Database::open(&db_path_clone)?;
+                let _ = db.upsert_social_relations(&owner_name, &social_snap)?;
+                Ok(())
+            })
+            .await;
+            if let Ok(Err(e)) = res {
+                eprintln!("[warn] upsert_social_relations (following) failed for {user_uri}: {e}");
+            }
+        }
+        Err(e) => {
+            eprintln!("[warn] Following sync failed for {user_uri}: {e}");
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::web) fn spawn_live_stream(
+    live: Arc<LiveHub>,
+    player_hub: Arc<PlayerHub>,
+    listen_along: Arc<ListenAlongManager>,
+    cache_dir: PathBuf,
+    db_path: PathBuf,
+    poll_interval_secs: u64,
+    transport_pref: TransportPreference,
+    debug_push: bool,
+    log_to_db: bool,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let interval_secs = poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
+    let grace_ms = ((interval_secs as i64) * 1000).max(25_000);
+
+    tokio::spawn(async move {
+        let mut own_name_cache = NameCache::default();
+        let mut play_tracker = PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, grace_ms);
+        let mut known_friend_uris: BTreeSet<String> = BTreeSet::new();
+        let mut last_profile_sync: Option<Instant> = None;
+
+        loop {
+            if *shutdown_rx.borrow() {
+                listen_along.handle_disconnect_or_logout().await;
+                player_hub.set_session(None).await;
+                close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
+                return;
+            }
+
+            // Register wakeup before checking credentials so a concurrent login notify is never missed.
+            let auth_notified = live.auth_notify.notified();
+            tokio::pin!(auth_notified);
+            auth_notified.as_mut().enable();
+
+            let cache_dir_check = cache_dir.clone();
+            let has_credentials =
+                tokio::task::spawn_blocking(move || has_cached_credentials(&cache_dir_check))
+                    .await
+                    .unwrap_or(false);
+
+            if !has_credentials {
+                listen_along.handle_disconnect_or_logout().await;
+                player_hub.set_session(None).await;
+                close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
+                play_tracker.clear();
+                live.set_account_profile(None).await;
+                let prev = live.snapshot().await;
+                if prev.status != "unauthenticated" || prev.connected || prev.account.is_some() {
+                    live.publish(LiveSnapshot {
+                        connected: false,
+                        status: "unauthenticated".to_string(),
+                        transport: None,
+                        message: Some(
+                            "Connect your Spotify account to enable live activity".to_string(),
+                        ),
+                        account: None,
+                        account_uri: None,
+                        account_profile: None,
+                        updated_at_ms: Some(Utc::now().timestamp_millis()),
+                        poll_interval_secs: interval_secs,
+                        friends: Vec::new(),
+                    })
+                    .await;
+                }
+
+                tokio::select! {
+                    _ = auth_notified => {}
+                    _ = shutdown_rx.changed() => {
+                        return;
+                    }
+                }
+                continue;
+            }
+
+            let own_session = match connect_cached(&cache_dir).await {
+                Ok(session) => Some(session),
+                Err(err) => {
+                    let err_msg = format!("{err:#}");
+                    if err_msg.contains("No cached Spotify credentials") {
+                        continue;
+                    }
+                    eprintln!("[warn] Own playback observer session connect failed: {err_msg}");
+                    None
+                }
+            };
+            player_hub.set_session(own_session.clone()).await;
+            // Dropped (and aborted) whenever this connection's iteration of the loop ends.
+            let _liked_sync = if log_to_db {
+                own_session.as_ref().map(|session| {
+                    spawn_liked_sync(session.clone(), db_path.clone(), live.notifications())
+                })
+            } else {
+                None
+            };
+
+            let mut current_account: Option<String> = own_session
+                .as_ref()
+                .map(|s| s.username())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    open_cache(&cache_dir)
+                        .ok()
+                        .and_then(|cache| cache.credentials())
+                        .and_then(|creds| creds.username)
+                        .filter(|s| !s.is_empty())
+                });
+            let mut account_uri = current_account
+                .as_ref()
+                .map(|u| format!("spotify:user:{u}"));
+            if let Some(uri) = &account_uri {
+                known_friend_uris.insert(uri.clone());
+            }
+
+            let mut account_profile: Option<AccountProfile> = if let (Some(username), Some(own_uri)) =
+                (&current_account, &account_uri)
+            {
+                let fetched = if let Some(session) = own_session.as_ref() {
+                    fetch_user_profile(session, own_uri).await.ok()
+                } else {
+                    None
+                };
+                match fetched {
+                    Some(snap) => {
+                        let display_name = if snap.user_name.trim().is_empty() {
+                            username.clone()
+                        } else {
+                            snap.user_name.clone()
+                        };
+                        let image_url = snap.image_url.clone();
+                        let db_path_clone = db_path.clone();
+                        let snap_clone = snap.clone();
+                        let _ = tokio::task::spawn_blocking(move || -> Result<()> {
+                            let db = Database::open(&db_path_clone)?;
+                            let _ = db.upsert_profile(&snap_clone)?;
+                            Ok(())
+                        })
+                        .await;
+                        if let Some(session) = own_session.as_ref() {
+                            sync_user_social_relations(session, &db_path, own_uri, &display_name)
+                                .await;
+                        }
+                        Some(AccountProfile {
+                            user_uri: own_uri.clone(),
+                            username: username.clone(),
+                            display_name,
+                            image_url,
+                        })
+                    }
+                    None => {
+                        let db_path_clone = db_path.clone();
+                        let own_uri_clone = own_uri.clone();
+                        let stored = tokio::task::spawn_blocking(move || -> Option<StoredProfile> {
+                            Database::open(&db_path_clone)
+                                .ok()
+                                .and_then(|db| db.get_profile_by_uri(&own_uri_clone).ok().flatten())
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+
+                        match stored {
+                            Some(p) => Some(AccountProfile {
+                                user_uri: own_uri.clone(),
+                                username: username.clone(),
+                                display_name: if p.user_name.trim().is_empty() {
+                                    username.clone()
+                                } else {
+                                    p.user_name
+                                },
+                                image_url: p.image_url,
+                            }),
+                            None => Some(AccountProfile {
+                                user_uri: own_uri.clone(),
+                                username: username.clone(),
+                                display_name: username.clone(),
+                                image_url: None,
+                            }),
+                        }
+                    }
+                }
+            } else {
+                None
+            };
+
+            live.set_account_profile(account_profile.clone()).await;
+
+            let mut own_observer: Option<OwnPlaybackObserver> = None;
+            let mut own_updates_rx: Option<watch::Receiver<u64>> = None;
+            let mut own_player_rx: Option<broadcast::Receiver<PlayerSnapshot>> = None;
+            if let Some(session) = own_session.as_ref() {
+                let (own_name, own_image) = match &account_profile {
+                    Some(p) => (p.display_name.clone(), p.image_url.clone()),
+                    None => (session.username(), None),
+                };
+                let obs = OwnPlaybackObserver::spawn(session.clone(), own_name, own_image);
+                own_updates_rx = Some(obs.subscribe_updates());
+                own_player_rx = Some(obs.subscribe_player());
+                let mut initial_player = obs.latest_player();
+                enrich_player_snapshot(session, &mut initial_player, &mut own_name_cache).await;
+                player_hub.publish(initial_player).await;
+                own_observer = Some(obs);
+            }
+
+            let mut friends_map: HashMap<String, FriendActivity> = HashMap::new();
+            let mut current_transport: Option<String> = None;
+
+            let (stream_shutdown_tx, stream_shutdown_rx) = watch::channel(false);
+            let stream_config = StreamConfig {
+                poll_interval_secs: interval_secs,
+                resync_interval_secs: DEFAULT_RESYNC_INTERVAL_SECS,
+                transport: transport_pref,
+                debug_push,
+            };
+
+            let (mut event_rx, stream_handle) = spawn_activity_stream_with_targets(
+                cache_dir.clone(),
+                stream_config,
+                Arc::clone(&live.refresh_notify),
+                stream_shutdown_rx,
+                listen_along.subscribe_extra_targets(),
+            );
+
+            loop {
+                if *shutdown_rx.borrow() {
+                    let _ = stream_shutdown_tx.send(true);
+                    let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
+                    listen_along.handle_disconnect_or_logout().await;
+                    player_hub.set_session(None).await;
+                    close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
+                    if let Some(obs) = own_observer.take() {
+                        obs.shutdown().await;
+                    }
+                    if let Some(session) = own_session {
+                        session.shutdown();
+                    }
+                    return;
+                }
+
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            let _ = stream_shutdown_tx.send(true);
+                            let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
+                            listen_along.handle_disconnect_or_logout().await;
+                            player_hub.set_session(None).await;
+                            close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
+                            if let Some(obs) = own_observer.take() {
+                                obs.shutdown().await;
+                            }
+                            if let Some(session) = own_session {
+                                session.shutdown();
+                            }
+                            return;
+                        }
+                    }
+                    _ = live.auth_notify.notified() => {
+                        let cache_dir_check = cache_dir.clone();
+                        let still_auth = tokio::task::spawn_blocking(move || {
+                            has_cached_credentials(&cache_dir_check)
+                        })
+                        .await
+                        .unwrap_or(true);
+                        if !still_auth {
+                            let _ = stream_shutdown_tx.send(true);
+                            let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
+                            listen_along.handle_disconnect_or_logout().await;
+                            player_hub.set_session(None).await;
+                            close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
+                            play_tracker.clear();
+                            if let Some(obs) = own_observer.take() {
+                                obs.shutdown().await;
+                            }
+                            if let Some(session) = own_session {
+                                session.shutdown();
+                            }
+                            break;
+                        }
+                    }
+                    maybe_player = wait_own_player_update(&mut own_player_rx) => {
+                        match maybe_player {
+                            Some(mut player_snap) => {
+                                if let Some(session) = own_session.as_ref() {
+                                    enrich_player_snapshot(session, &mut player_snap, &mut own_name_cache).await;
+                                }
+                                let now_ms = Utc::now().timestamp_millis();
+                                let obs = player_snapshot_to_observation(&player_snap, now_ms);
+                                player_hub.publish(player_snap).await;
+                                listen_along.on_player_update(obs, now_ms).await;
+                            }
+                            None => {
+                                own_player_rx = None;
+                            }
+                        }
+                    }
+                    updated = wait_own_update(&mut own_updates_rx) => {
+                        if !updated {
+                            own_updates_rx = None;
+                        } else if let Some(own_activity) = prepare_own_activity(
+                            own_observer.as_ref(),
+                            own_session.as_ref(),
+                            &mut own_name_cache,
+                            account_uri.as_deref(),
+                            &play_tracker,
+                            &db_path,
+                        )
+                        .await
+                        {
+                            let now_ms = Utc::now().timestamp_millis();
+                            known_friend_uris.insert(own_activity.user.uri.clone());
+                            friends_map.insert(own_activity.user.uri.clone(), own_activity.clone());
+
+                            if log_to_db {
+                                let outcomes = log_activities_with_state(
+                                    &db_path,
+                                    vec![own_activity],
+                                    &mut play_tracker,
+                                    now_ms,
+                                    grace_ms,
+                                    false,
+                                )
+                                .await;
+                                live.notifications()
+                                    .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
+                            }
+
+                            let prev = live.snapshot().await;
+                            if prev.connected && prev.status == "live" {
+                                let sorted =
+                                    build_sorted_live_friends(&friends_map, account_uri.as_deref());
+                                live.publish(LiveSnapshot {
+                                    connected: true,
+                                    status: "live".to_string(),
+                                    transport: current_transport.clone().or(prev.transport),
+                                    message: None,
+                                    account: current_account.clone(),
+                                    account_uri: account_uri.clone(),
+                                    account_profile: account_profile.clone(),
+                                    updated_at_ms: Some(now_ms),
+                                    poll_interval_secs: interval_secs,
+                                    friends: sorted,
+                                })
+                                .await;
+                            }
+                        }
+                    }
+                    ev = event_rx.recv() => {
+                        let Some(event) = ev else {
+                            let _ = stream_shutdown_tx.send(true);
+                            let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
+                            player_hub.set_session(None).await;
+                            if let Some(obs) = own_observer.take() {
+                                obs.shutdown().await;
+                            }
+                            if let Some(session) = own_session {
+                                session.shutdown();
+                            }
+                            break;
+                        };
+
+                        match event {
+                            ActivityEvent::SessionReconnected { account } => {
+                                if let Some(acc) = account {
+                                    account_uri = Some(format!("spotify:user:{acc}"));
+                                    current_account = Some(acc);
+                                }
+                            }
+                            ActivityEvent::TransportChanged { mode, .. } => {
+                                current_transport = Some(mode.as_str().to_string());
+                                let prev = live.snapshot().await;
+                                if prev.connected && prev.status == "live" {
+                                    live.publish(LiveSnapshot {
+                                        transport: current_transport.clone(),
+                                        ..prev
+                                    })
+                                    .await;
+                                }
+                            }
+                            ActivityEvent::FullSnapshot { mut friends, transport } => {
+                                let now_ms = Utc::now().timestamp_millis();
+                                current_transport = Some(transport.as_str().to_string());
+
+                                if let Some(own_activity) = prepare_own_activity(
+                                    own_observer.as_ref(),
+                                    own_session.as_ref(),
+                                    &mut own_name_cache,
+                                    account_uri.as_deref(),
+                                    &play_tracker,
+                                    &db_path,
+                                )
+                                .await
+                                {
+                                    friends.retain(|a| {
+                                        !a.user.uri.eq_ignore_ascii_case(&own_activity.user.uri)
+                                    });
+                                    friends.push(own_activity);
+                                }
+
+                                friends_map.clear();
+                                for item in &friends {
+                                    known_friend_uris.insert(item.user.uri.clone());
+                                    friends_map.insert(item.user.uri.clone(), item.clone());
+                                }
+
+                                if log_to_db {
+                                    let outcomes = log_activities_with_state(
+                                        &db_path,
+                                        friends,
+                                        &mut play_tracker,
+                                        now_ms,
+                                        grace_ms,
+                                        true,
+                                    )
+                                    .await;
+                                    live.notifications()
+                                        .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
+                                }
+
+                                let sorted =
+                                    build_sorted_live_friends(&friends_map, account_uri.as_deref());
+                                let observations: Vec<LiveTargetObservation> =
+                                    sorted.iter().map(live_friend_to_observation).collect();
+                                live.publish(LiveSnapshot {
+                                    connected: true,
+                                    status: "live".to_string(),
+                                    transport: current_transport.clone(),
+                                    message: None,
+                                    account: current_account.clone(),
+                                    account_uri: account_uri.clone(),
+                                    account_profile: account_profile.clone(),
+                                    updated_at_ms: Some(now_ms),
+                                    poll_interval_secs: interval_secs,
+                                    friends: sorted,
+                                })
+                                .await;
+                                listen_along.on_live_update(&observations, now_ms).await;
+
+                                // Periodic profile sync (every 30 min) when logging to SQLite
+                                if log_to_db
+                                    && !known_friend_uris.is_empty()
+                                    && last_profile_sync
+                                        .is_none_or(|t| t.elapsed() >= PROFILE_SYNC_INTERVAL)
+                                    && let Some(session) = own_session.as_ref().filter(|s| !s.is_invalid())
+                                {
+                                    let uris_to_sync: Vec<String> =
+                                        known_friend_uris.iter().cloned().collect();
+                                    for uri in uris_to_sync {
+                                        if *shutdown_rx.borrow() {
+                                            break;
+                                        }
+                                        if let Ok(snap) = fetch_user_profile(session, &uri).await {
+                                            if account_uri
+                                                .as_deref()
+                                                .is_some_and(|own| own.eq_ignore_ascii_case(&uri))
+                                                && let Some(username) = &current_account
+                                            {
+                                                let display_name = if snap.user_name.trim().is_empty() {
+                                                    username.clone()
+                                                } else {
+                                                    snap.user_name.clone()
+                                                };
+                                                let updated = AccountProfile {
+                                                    user_uri: uri.clone(),
+                                                    username: username.clone(),
+                                                    display_name: display_name.clone(),
+                                                    image_url: snap.image_url.clone(),
+                                                };
+                                                if let Some(obs) = own_observer.as_ref() {
+                                                    obs.update_profile(
+                                                        display_name,
+                                                        snap.image_url.clone(),
+                                                    );
+                                                }
+                                                account_profile = Some(updated.clone());
+                                                live.set_account_profile(Some(updated)).await;
+                                            }
+                                            let owner_name_for_social = snap.user_name.clone();
+                                            let db_path_clone = db_path.clone();
+                                            let diff = tokio::task::spawn_blocking(move || -> Result<ProfileDiff> {
+                                                let db = Database::open(&db_path_clone)?;
+                                                db.upsert_profile(&snap)
+                                            })
+                                            .await;
+                                            if let Ok(Ok(diff)) = diff {
+                                                live.notifications().handle_profile_diff(
+                                                    account_uri.as_deref(),
+                                                    &uri,
+                                                    &owner_name_for_social,
+                                                    &diff,
+                                                );
+                                            }
+                                            sync_user_social_relations(
+                                                session,
+                                                &db_path,
+                                                &uri,
+                                                &owner_name_for_social,
+                                            )
+                                            .await;
+                                        }
+                                    }
+                                    last_profile_sync = Some(Instant::now());
+                                }
+                            }
+                            ActivityEvent::FriendUpdated {
+                                activity,
+                                transport,
+                            } => {
+                                let now_ms = Utc::now().timestamp_millis();
+                                current_transport = Some(transport.as_str().to_string());
+                                known_friend_uris.insert(activity.user.uri.clone());
+                                friends_map.insert(activity.user.uri.clone(), activity.clone());
+
+                                if log_to_db {
+                                    let outcomes = log_activities_with_state(
+                                        &db_path,
+                                        vec![activity],
+                                        &mut play_tracker,
+                                        now_ms,
+                                        grace_ms,
+                                        false,
+                                    )
+                                    .await;
+                                    live.notifications()
+                                        .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
+                                }
+
+                                let sorted =
+                                    build_sorted_live_friends(&friends_map, account_uri.as_deref());
+                                let observations: Vec<LiveTargetObservation> =
+                                    sorted.iter().map(live_friend_to_observation).collect();
+                                live.publish(LiveSnapshot {
+                                    connected: true,
+                                    status: "live".to_string(),
+                                    transport: current_transport.clone(),
+                                    message: None,
+                                    account: current_account.clone(),
+                                    account_uri: account_uri.clone(),
+                                    account_profile: account_profile.clone(),
+                                    updated_at_ms: Some(now_ms),
+                                    poll_interval_secs: interval_secs,
+                                    friends: sorted,
+                                })
+                                .await;
+                                listen_along.on_live_update(&observations, now_ms).await;
+                            }
+                            ActivityEvent::Error {
+                                message,
+                                consecutive_errors,
+                            } => {
+                                if message.contains("No cached Spotify credentials") {
+                                    let _ = stream_shutdown_tx.send(true);
+                                    let _ = tokio::time::timeout(
+                                        Duration::from_secs(2),
+                                        stream_handle,
+                                    )
+                                    .await;
+                                    listen_along.handle_disconnect_or_logout().await;
+                                    player_hub.set_session(None).await;
+                                    close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
+                                    play_tracker.clear();
+                                    if let Some(obs) = own_observer.take() {
+                                        obs.shutdown().await;
+                                    }
+                                    if let Some(session) = own_session {
+                                        session.shutdown();
+                                    }
+                                    live.set_account_profile(None).await;
+                                    live.publish(LiveSnapshot {
+                                        connected: false,
+                                        status: "unauthenticated".to_string(),
+                                        transport: None,
+                                        message: Some(
+                                            "Connect your Spotify account to enable live activity"
+                                                .to_string(),
+                                        ),
+                                        account: None,
+                                        account_uri: None,
+                                        account_profile: None,
+                                        updated_at_ms: Some(Utc::now().timestamp_millis()),
+                                        poll_interval_secs: interval_secs,
+                                        friends: Vec::new(),
+                                    })
+                                    .await;
+                                    break;
+                                }
+
+                                eprintln!(
+                                    "[warn] Live feed stream error (#{consecutive_errors}): {message}"
+                                );
+                                let prev = live.snapshot().await;
+                                live.publish(LiveSnapshot {
+                                    connected: false,
+                                    status: "error".to_string(),
+                                    transport: prev.transport,
+                                    message: Some(format!("Stream error: {message}")),
+                                    account: prev.account.or_else(|| current_account.clone()),
+                                    account_uri: prev.account_uri.or_else(|| account_uri.clone()),
+                                    account_profile: prev
+                                        .account_profile
+                                        .or_else(|| account_profile.clone()),
+                                    updated_at_ms: prev.updated_at_ms,
+                                    poll_interval_secs: interval_secs,
+                                    friends: prev.friends,
+                                })
+                                .await;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::spotify::{FriendTrack, FriendUser};
+    use crate::web::tests::make_temp_db_path;
+
+    #[test]
+    fn log_poll_activities_returns_tracker_outcomes() {
+        let db_path = make_temp_db_path("log-poll-outcomes");
+        let mut tracker = PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, 25_000);
+        let now_ms = Utc::now().timestamp_millis();
+        let activity = FriendActivity {
+            timestamp: now_ms - 5_000,
+            playing: true,
+            user: FriendUser {
+                uri: "spotify:user:alice".to_string(),
+                name: "Alice".to_string(),
+                image_url: None,
+            },
+            track: FriendTrack {
+                uri: "spotify:track:t1".to_string(),
+                name: "Song".to_string(),
+                duration_ms: Some(200_000),
+                item_type: "track".to_string(),
+                ..Default::default()
+            },
+        };
+
+        let outcomes =
+            log_poll_activities_to_db(&db_path, vec![activity], &mut tracker, now_ms, false)
+                .expect("log activities");
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].user_uri.as_deref(), Some("spotify:user:alice"));
+        assert_eq!(outcomes[0].inserted_live.len(), 1);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+}

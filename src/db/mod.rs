@@ -1,11 +1,13 @@
 mod app_settings;
 mod contexts;
+mod genres;
 mod listens;
 mod overlap;
 mod profiles;
 mod schema;
 mod social;
 mod stats;
+mod taste_map;
 
 #[cfg(test)]
 mod tests;
@@ -19,11 +21,19 @@ use rusqlite::{Connection, types::Value as SqlValue};
 #[allow(unused_imports)]
 pub use contexts::{ContextListener, ContextSummary, RebuiltTrack};
 #[allow(unused_imports)]
+pub use genres::{
+    ArtistGenreState, GENRE_MISSING_RETRY_AFTER_MS, GENRE_REFRESH_AFTER_MS, PendingGenreArtist,
+};
+#[allow(unused_imports)]
 pub use listens::{FriendSummary, LatestUserListen, ListenRecord, PaginatedHistory, RepairReport};
 #[allow(unused_imports)]
 pub use overlap::{
     BridgeArtistRecommendation, BridgeTrackRecommendation, FriendPairOverlap, OverlapReport,
     SharedItem, TasteBridge, TrendsetterTrack,
+};
+#[allow(unused_imports)]
+pub use taste_map::{
+    FriendGenreProfile, GenreCoverage, GenreMap, GenreShare, PairGenreShare,
 };
 #[allow(unused_imports)]
 pub use profiles::{ProfileDiff, ProfileEvent, StoredProfile};

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MouseEvent } from 'react';
+import { useCallback, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -53,6 +53,7 @@ export interface LiveNowSectionProps {
   onOpenFull?: () => void;
   onSelectPlaylist?: (contextUri: string) => void;
   onFilterByUser?: (userUri: string) => void;
+  onConnectSpotify?: () => void;
 }
 
 interface TransportBadgeInfo {
@@ -525,18 +526,10 @@ function LiveTrackRow({
           </div>
         </div>
 
-        {/* Dancing EQ + Playback & Listen Along Actions */}
+        {/* Dancing EQ. Listen Along lives in the row's right-click menu, so every row
+            (yours included) keeps the same column widths. */}
         <div className="flex shrink-0 items-center gap-1">
           <PixelEq active color={rowPalette.accent} className="mr-1.5" />
-          {!friend.is_self && (
-            <ListenAlongButton
-              userUri={friend.user_uri}
-              userName={friend.user_name}
-              accentColor={rowPalette.accent}
-              variant="icon"
-              subtleVisible
-            />
-          )}
         </div>
       </div>
     </StaggerItem>
@@ -551,9 +544,9 @@ export function LiveNowSection({
   onOpenFull,
   onSelectPlaylist,
   onFilterByUser,
+  onConnectSpotify,
 }: LiveNowSectionProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const [loggingIn, setLoggingIn] = useState(false);
   const [spotlightUserUri, setSpotlightUserUri] = useState<string | null>(null);
   const player = usePlayerContext();
   const listenAlong = useListenAlongContext();
@@ -580,54 +573,12 @@ export function LiveNowSection({
 
   const { snapshot, loading, polling, now, pollNow } = live;
 
-  useEffect(() => {
-    if (snapshot?.connected) {
-      setLoggingIn(false);
-    }
-  }, [snapshot?.connected]);
-
-  useEffect(() => {
-    if (!loggingIn) return;
-    let active = true;
-
-    const pollAuthStatus = async () => {
-      try {
-        const res = await fetch('/api/auth/status');
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as { authenticated?: boolean; in_progress?: boolean };
-        if (data.authenticated || !data.in_progress) {
-          setLoggingIn(false);
-        }
-      } catch {
-        // Ignore transient errors while waiting for browser OAuth
-      }
-    };
-
-    const id = window.setInterval(() => {
-      void pollAuthStatus();
-    }, 2000);
-
-    return () => {
-      active = false;
-      window.clearInterval(id);
-    };
-  }, [loggingIn]);
-
-  const handleConnectSpotify = useCallback(async () => {
-    if (loggingIn) return;
-    setLoggingIn(true);
-    try {
-      const res = await fetch('/api/auth/login', { method: 'POST' });
-      if (!res.ok) {
-        setLoggingIn(false);
-      }
-    } catch {
-      setLoggingIn(false);
-    }
-  }, [loggingIn]);
+  const handleConnectSpotify = useCallback(() => {
+    onConnectSpotify?.();
+  }, [onConnectSpotify]);
 
   const isUnauthenticated = snapshot?.status === 'unauthenticated';
-  const showConnectCta = !snapshot?.connected && (isUnauthenticated || loggingIn);
+  const showConnectCta = !snapshot?.connected && isUnauthenticated;
 
   const allFriends = snapshot?.friends ?? [];
   const hasFilter = selectedUsers.length > 0;
@@ -727,21 +678,11 @@ export function LiveNowSection({
     <Button
       type="button"
       size={size}
-      onClick={() => void handleConnectSpotify()}
-      disabled={loggingIn}
+      onClick={handleConnectSpotify}
       className="border-transparent bg-[#1db954] font-medium text-[#051209] hover:bg-[#1ed760]"
     >
-      {loggingIn ? (
-        <>
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          <span>Waiting for browser login...</span>
-        </>
-      ) : (
-        <>
-          <LogIn className="h-3.5 w-3.5" />
-          <span>Connect Spotify</span>
-        </>
-      )}
+      <LogIn className="h-3.5 w-3.5" />
+      <span>Connect Spotify</span>
     </Button>
   );
 

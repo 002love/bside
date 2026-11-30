@@ -1,0 +1,37 @@
+# Keep the build context small and the layer cache stable.
+# Only Cargo.toml, Cargo.lock, src/ and web/ (sources) are needed.
+
+.git
+.github
+.gitignore
+.dockerignore
+Dockerfile
+docker-compose.yml
+compose.yml
+*.md
+
+# Rust build output
+target
+**/target
+
+# Desktop (Tauri) crate is not part of the image
+src-tauri
+
+# Web: dependencies and build output are produced inside the image
+web/node_modules
+web/dist
+**/*.tsbuildinfo
+
+# Docs, media and helper scripts are not part of the image
+docs
+scripts
+
+# Local data, credentials and OS noise
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+**/.DS_Store
+.idea
+.vscode

@@ -1,6 +1,7 @@
 mod auth;
 mod collection;
 mod feed;
+mod genres;
 mod metadata;
 mod models;
 mod own_observer;
@@ -14,12 +15,21 @@ pub(super) const BUDDYLIST_ENDPOINT: &str = "/presence-view/v1/buddylist";
 pub(super) const LISTENING_ACTIVITY_LIMIT: u32 = 100;
 
 #[allow(unused_imports)]
-pub use auth::{connect_cached, login_oauth, open_cache};
+pub use auth::{
+    AuthCompletionInput, PendingOAuthSession, begin_oauth_session, connect_cached,
+    connect_with_access_token, exchange_oauth_code, login_oauth, open_cache,
+    parse_auth_completion_input,
+};
 pub use collection::fetch_liked_track_uris;
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
     fetch_own_currently_playing, fetch_own_recently_played, is_web_api_auth_error,
+};
+#[allow(unused_imports)]
+pub use genres::{
+    ARTIST_BATCH_LIMIT, ArtistGenres, GenreFetchError, GenreFetchErrorKind, GenreFetchResult,
+    fetch_artist_genres, normalize_genres,
 };
 #[allow(unused_imports)]
 pub use metadata::format_proto_date;

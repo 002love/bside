@@ -157,6 +157,21 @@ enum Commands {
         friend: Vec<String>,
     },
 
+    /// Show each friend's genre taste map built from cached Spotify artist genres
+    Genres {
+        /// Only include listens from the last N days
+        #[arg(short, long)]
+        days: Option<i64>,
+
+        /// Filter to specific friend(s) by name or Spotify URI (repeatable)
+        #[arg(short, long)]
+        friend: Vec<String>,
+
+        /// Fetch genres for artists that are missing or stale before displaying
+        #[arg(long)]
+        refresh: bool,
+    },
+
     /// Show logged listening history from SQLite
     History {
         /// Filter by friend name or URI substring
@@ -233,6 +248,33 @@ enum Commands {
         /// Log raw Dealer/Mercury push messages to stderr for protocol debugging
         #[arg(long)]
         debug_push: bool,
+    },
+
+    /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
+    Demo {
+        /// Bind host address (default: 127.0.0.1; use 0.0.0.0 inside containers)
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+
+        /// Port to listen on (default: 8787)
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+
+        /// Do not auto-open the dashboard in your default browser
+        #[arg(long)]
+        no_open: bool,
+
+        /// Seed for the generated history (same seed, same listening history)
+        #[arg(long, default_value_t = crate::demo::DEFAULT_SEED)]
+        seed: u64,
+
+        /// Keep the generated archive in this directory instead of a temporary one (only ever overwrites an earlier demo archive)
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+
+        /// Live activity pace multiplier: higher means more skips, pauses and friends tuning in
+        #[arg(long, default_value_t = 1.0)]
+        live_pace: f64,
     },
 }
 
@@ -413,6 +455,12 @@ pub async fn run() -> Result<()> {
 
         Commands::Overlap { days, friend } => commands::run_overlap(&db_path, days, friend)?,
 
+        Commands::Genres {
+            days,
+            friend,
+            refresh,
+        } => commands::run_genres(&cache_dir, &db_path, days, friend, refresh).await?,
+
         Commands::History {
             friend,
             days,
@@ -479,6 +527,28 @@ pub async fn run() -> Result<()> {
                 debug_push,
             };
             crate::web::run_server(config).await?
+        }
+
+        Commands::Demo {
+            host,
+            port,
+            no_open,
+            seed,
+            data_dir,
+            live_pace,
+        } => {
+            if cli.db.is_some() || cli.cache_dir.is_some() {
+                eprintln!("note: --db and --cache-dir are ignored in demo mode (see --data-dir)");
+            }
+            crate::demo::run_demo(crate::demo::DemoConfig {
+                host,
+                port,
+                open_browser: !no_open,
+                seed,
+                data_dir,
+                live_pace,
+            })
+            .await?
         }
     }
 

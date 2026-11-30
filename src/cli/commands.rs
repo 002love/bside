@@ -12,6 +12,7 @@ use crate::format::{
     format_spotify_urls, format_total_duration_ms, render_activity_heatmap, render_bar,
     render_hourly_chart, render_weekday_chart, spotify_uri_to_url, truncate_ellipsis,
 };
+use crate::genre_sync::sync_genres_once;
 use crate::spotify::{
     NameCache, connect_cached, fetch_buddylist, fetch_buddylist_raw, fetch_user_followers,
     fetch_user_following, fetch_user_profile, login_oauth,
@@ -623,8 +624,13 @@ pub(super) fn run_overlap(db_path: &Path, days: Option<i64>, friend: Vec<String>
         let artist_pct = pair.artist_similarity * 100.0;
         let track_pct = pair.track_similarity * 100.0;
         let bar = render_bar(score_pct, 100, 20);
+        let genres = match pair.genre_similarity {
+            Some(sim) if pair.genre_weight > 0.0 => format!(", genres: {:.1}%", sim * 100.0),
+            Some(sim) => format!(", genres: {:.1}% [low coverage, not scored]", sim * 100.0),
+            None => String::new(),
+        };
         println!(
-            "  {} <-> {}: {:>3}% {:<20} (artists: {:.1}% [{} shared], tracks: {:.1}% [{} shared])",
+            "  {} <-> {}: {:>3}% {:<20} (artists: {:.1}% [{} shared], tracks: {:.1}% [{} shared]{genres})",
             truncate_ellipsis(&pair.friend_a, 18),
             truncate_ellipsis(&pair.friend_b, 18),
             score_pct,
@@ -634,6 +640,9 @@ pub(super) fn run_overlap(db_path: &Path, days: Option<i64>, friend: Vec<String>
             track_pct,
             pair.shared_tracks,
         );
+        if !pair.top_shared_genres.is_empty() {
+            println!("      shared genres: {}", pair.top_shared_genres.join(", "));
+        }
     }
 
     if !report.trendsetter_leaderboard.is_empty() {
@@ -680,6 +689,119 @@ pub(super) fn run_overlap(db_path: &Path, days: Option<i64>, friend: Vec<String>
                 t.first_player_name,
                 format_timestamp_local(t.first_played_ms),
                 spotify_uri_to_url(&t.track_uri),
+            );
+        }
+    }
+
+    Ok(())
+}
+
+const GENRE_REFRESH_CYCLE: usize = 200;
+const GENRE_REFRESH_MAX_CYCLES: usize = 10;
+
+pub(super) async fn run_genres(
+    cache_dir: &Path,
+    db_path: &Path,
+    days: Option<i64>,
+    friend: Vec<String>,
+    refresh: bool,
+) -> Result<()> {
+    if refresh {
+        let session = connect_cached(cache_dir).await?;
+        let mut resolved = 0usize;
+        for _ in 0..GENRE_REFRESH_MAX_CYCLES {
+            let report = sync_genres_once(&session, db_path, GENRE_REFRESH_CYCLE).await;
+            let report = match report {
+                Ok(report) => report,
+                Err(e) => {
+                    session.shutdown();
+                    return Err(e);
+                }
+            };
+            let done = report.tagged + report.untagged + report.missing;
+            resolved += done;
+            if done > 0 {
+                println!(
+                    "Fetched genres for {done} artists ({} tagged, {} without genres, {} unknown)",
+                    report.tagged, report.untagged, report.missing
+                );
+            }
+            if let Some((_, message)) = report.error {
+                eprintln!("[warn] Genre fetch stopped early: {message}");
+                break;
+            }
+            if !report.more_pending {
+                break;
+            }
+        }
+        session.shutdown();
+        if resolved == 0 {
+            println!("Artist genres are already up to date.");
+        }
+        println!();
+    }
+
+    let db = Database::open(db_path)?;
+    let report = db.query_overlap(days, &friend)?;
+    let map = &report.genre_map;
+    let cov = &map.coverage;
+
+    println!("=== Genre Taste Map ===");
+    println!(
+        "Artists: {} total · {} with genres · {} without genres · {} not fetched yet",
+        cov.artists_total, cov.artists_tagged, cov.artists_untagged, cov.artists_pending
+    );
+    if cov.artists_pending > 0 && !refresh {
+        println!("Run `bside genres --refresh` (or keep `bside watch` running) to fetch the rest.");
+    }
+
+    if map.friends.is_empty() {
+        println!("\nNo genre-tagged listens in this timeframe yet.");
+        return Ok(());
+    }
+
+    for profile in &map.friends {
+        println!(
+            "\n{} ({:.0}% of plays tagged)",
+            profile.friend,
+            profile.coverage * 100.0
+        );
+        let max_share = profile
+            .top_genres
+            .first()
+            .map(|g| (g.share * 1000.0).round() as i64)
+            .unwrap_or(1)
+            .max(1);
+        for genre in &profile.top_genres {
+            let share = (genre.share * 1000.0).round() as i64;
+            println!(
+                "  {:<26} {:>5.1}% {:<16} {}",
+                truncate_ellipsis(&genre.genre, 26),
+                genre.share * 100.0,
+                render_bar(share, max_share, 16),
+                truncate_ellipsis(&genre.top_artists.join(", "), 48),
+            );
+        }
+    }
+
+    let scored: Vec<_> = report
+        .friend_pairs
+        .iter()
+        .filter_map(|p| p.genre_similarity.map(|sim| (p, sim)))
+        .collect();
+    if !scored.is_empty() {
+        println!("\nGenre similarity:");
+        for (pair, sim) in scored {
+            println!(
+                "  {} <-> {}: {:>5.1}%{}",
+                truncate_ellipsis(&pair.friend_a, 18),
+                truncate_ellipsis(&pair.friend_b, 18),
+                sim * 100.0,
+                if pair.top_shared_genres.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", pair.top_shared_genres.join(", "))
+                },
             );
         }
     }

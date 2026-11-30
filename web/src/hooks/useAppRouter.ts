@@ -54,12 +54,12 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/profiles': 'profiles',
 };
 
-function normalizePathname(rawPathname: string): string {
+export function normalizePathname(rawPathname: string): string {
   const trimmed = rawPathname.replace(/\/+$/, '');
   return trimmed === '' ? '/' : trimmed.toLowerCase();
 }
 
-function parseLocation(pathname: string, search: string): AppRouteState {
+export function parseLocation(pathname: string, search: string): AppRouteState {
   const normalized = normalizePathname(pathname);
   const activeTab = PATH_TO_TAB[normalized] ?? 'live';
   const params = new URLSearchParams(search);
@@ -74,7 +74,7 @@ function parseLocation(pathname: string, search: string): AppRouteState {
   };
 }
 
-function buildUrl(route: AppRouteState): string {
+export function buildUrl(route: AppRouteState): string {
   const path = TAB_TO_PATH[route.activeTab];
   const params = new URLSearchParams();
 
