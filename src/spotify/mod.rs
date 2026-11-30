@@ -14,7 +14,11 @@ pub(super) const BUDDYLIST_ENDPOINT: &str = "/presence-view/v1/buddylist";
 pub(super) const LISTENING_ACTIVITY_LIMIT: u32 = 100;
 
 #[allow(unused_imports)]
-pub use auth::{connect_cached, login_oauth, open_cache};
+pub use auth::{
+    AuthCompletionInput, PendingOAuthSession, begin_oauth_session, connect_cached,
+    connect_with_access_token, exchange_oauth_code, login_oauth, open_cache,
+    parse_auth_completion_input,
+};
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,

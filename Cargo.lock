@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "bside"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -221,8 +221,10 @@ dependencies = [
  "librespot-oauth",
  "librespot-protocol",
  "mime_guess",
+ "oauth2",
  "open",
  "protobuf",
+ "reqwest",
  "rusqlite",
  "rust-embed",
  "serde",
@@ -230,6 +232,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+ "url",
 ]
 
 [[package]]

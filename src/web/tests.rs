@@ -633,6 +633,67 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
     assert_eq!(auth_status["in_progress"], false);
     assert!(auth_status["account"].is_null());
 
+    // Starting login returns an interactive Spotify PKCE auth_url and marks in_progress
+    let (status, login_resp) = post_json(&app, "/api/auth/login").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(login_resp["started"], true);
+    assert_eq!(login_resp["in_progress"], true);
+    let auth_url = login_resp["auth_url"].as_str().expect("auth_url string");
+    assert!(auth_url.starts_with("https://accounts.spotify.com/authorize?"));
+    assert_eq!(login_resp["redirect_uri"], "http://127.0.0.1:8898/login");
+
+    // Second login call without restart reuses the active PKCE session
+    let (status, login_resp_2) = post_json(&app, "/api/auth/login").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(login_resp_2["started"], false);
+    assert_eq!(login_resp_2["auth_url"], auth_url);
+
+    // Status exposes active auth_url while in progress
+    let (status, auth_status_2) = get_json(&app, "/api/auth/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(auth_status_2["in_progress"], true);
+    assert_eq!(auth_status_2["auth_url"], auth_url);
+
+    // Completing with a mismatched state returns 400 Bad Request
+    let (status, bad_complete) = send_json_body(
+        &app,
+        Method::POST,
+        "/api/auth/complete",
+        serde_json::json!({
+            "input": "http://127.0.0.1:8898/login?code=AQTestCode&state=wrong-state"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        bad_complete["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("does not match")
+    );
+
+    // Cancelling clears pending session and releases port 8898
+    let (status, cancel_resp) = post_json(&app, "/api/auth/cancel").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cancel_resp["ok"], true);
+    assert_eq!(cancel_resp["in_progress"], false);
+
+    // Completing with a code after cancel returns 400 (no active session)
+    let (status, no_session) = send_json_body(
+        &app,
+        Method::POST,
+        "/api/auth/complete",
+        serde_json::json!({ "input": "AQTestCode" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        no_session["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("No active Spotify login session")
+    );
+
     // Write dummy credentials.json and verify logout removes it and sets unauthenticated
     let cred_file = cache_dir.join("credentials.json");
     std::fs::write(&cred_file, b"{}").expect("write dummy cred");

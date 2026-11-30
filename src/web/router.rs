@@ -4,9 +4,12 @@ use std::sync::atomic::AtomicBool;
 
 use axum::Router;
 use axum::routing::{get, patch, post};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
-use super::api::auth::{api_auth_login, api_auth_logout, api_auth_status};
+use super::api::auth::{
+    PendingAuthFlow, api_auth_cancel, api_auth_complete, api_auth_login, api_auth_logout,
+    api_auth_status,
+};
 use super::api::listen_along::{
     api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
     api_listen_along_state, api_listen_along_stop, api_listen_along_stream,
@@ -38,6 +41,7 @@ pub(super) struct AppState {
     pub(super) listen_along: Arc<ListenAlongManager>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
+    pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
 }
 
 pub fn build_router(db_path: PathBuf, live: Arc<LiveHub>) -> Router {
@@ -73,6 +77,7 @@ pub fn build_router_with_hubs(
         listen_along,
         account_profile,
         auth_in_progress,
+        pending_auth: Arc::new(Mutex::new(None)),
     };
 
     let api_router = Router::new()
@@ -91,6 +96,8 @@ pub fn build_router_with_hubs(
         .route("/live/refresh", post(api_live_refresh))
         .route("/auth/status", get(api_auth_status))
         .route("/auth/login", post(api_auth_login))
+        .route("/auth/complete", post(api_auth_complete))
+        .route("/auth/cancel", post(api_auth_cancel))
         .route("/auth/logout", post(api_auth_logout))
         .route("/player", get(api_player_state))
         .route("/player/stream", get(api_player_stream))
