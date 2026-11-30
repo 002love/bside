@@ -24,7 +24,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use crate::db::{
-    ContextSummary, Database, FriendSummary, ListenRecord, OverlapReport, ProfileEvent,
+    ContextSummary, Database, FriendSummary, ListenRecord, OverlapReport, ProfileDiff, ProfileEvent,
     RebuiltTrack, SocialNetworkSummary, StatsSummary, StoredProfile, UserSocialReport,
     spotify_uri_to_url,
 };
@@ -41,7 +41,11 @@ use crate::spotify::{
     fetch_user_following, fetch_user_profile, login_oauth, open_cache, player as spotify_player,
     spawn_activity_stream_with_targets,
 };
-use crate::tracker::PlayTracker;
+use crate::notify::{
+    LIKED_SYNCED_AT_KEY, LikedSyncStatus, NotificationHub, NotificationSettings,
+    NotificationSettingsPatch, SETTINGS_KEY,
+};
+use crate::tracker::{ActivityOutcome, PlayTracker};
 
 const MIN_POLL_INTERVAL_SECS: u64 = 10;
 const DEFAULT_RESYNC_INTERVAL_SECS: u64 = 60;
@@ -91,6 +95,7 @@ impl UiConfig {
 
 pub struct EmbeddedServerHandle {
     pub addr: std::net::SocketAddr,
+    pub notifications: Arc<NotificationHub>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -205,6 +210,7 @@ pub struct LiveHub {
     auth_in_progress: Arc<AtomicBool>,
     last_manual_refresh: Mutex<Option<Instant>>,
     offline: bool,
+    notifications: Arc<NotificationHub>,
 }
 
 impl LiveHub {
@@ -248,7 +254,17 @@ impl LiveHub {
             auth_in_progress: Arc::new(AtomicBool::new(false)),
             last_manual_refresh: Mutex::new(None),
             offline,
+            notifications: Arc::new(NotificationHub::default()),
         }
+    }
+
+    pub fn with_notifications(mut self, notifications: Arc<NotificationHub>) -> Self {
+        self.notifications = notifications;
+        self
+    }
+
+    pub fn notifications(&self) -> Arc<NotificationHub> {
+        Arc::clone(&self.notifications)
     }
 
     pub fn notify_auth_changed(&self) {
@@ -2025,6 +2041,61 @@ async fn api_listen_along_settings(
     Ok(Json(la_state))
 }
 
+#[derive(Debug, Serialize)]
+struct NotificationSettingsResponse {
+    settings: NotificationSettings,
+    delivery_available: bool,
+    liked: LikedSyncStatus,
+}
+
+#[derive(Debug, Serialize)]
+struct TestNotificationResponse {
+    delivered: bool,
+}
+
+fn notification_settings_response(hub: &NotificationHub) -> Json<NotificationSettingsResponse> {
+    Json(NotificationSettingsResponse {
+        settings: hub.settings(),
+        delivery_available: hub.delivery_available(),
+        liked: hub.liked_status(),
+    })
+}
+
+async fn api_notifications_settings(
+    State(state): State<AppState>,
+) -> Json<NotificationSettingsResponse> {
+    notification_settings_response(&state.live.notifications())
+}
+
+async fn api_notifications_update(
+    State(state): State<AppState>,
+    Json(patch): Json<NotificationSettingsPatch>,
+) -> Result<Json<NotificationSettingsResponse>, (StatusCode, Json<ApiError>)> {
+    let hub = state.live.notifications();
+    let next = hub.settings().apply(patch);
+    let to_store = next.clone();
+    run_db(Arc::clone(&state.db_path), move |db| {
+        db.set_setting_json(SETTINGS_KEY, &to_store)
+    })
+    .await?;
+    hub.set_settings(next);
+    Ok(notification_settings_response(&hub))
+}
+
+async fn api_notifications_test(State(state): State<AppState>) -> Json<TestNotificationResponse> {
+    Json(TestNotificationResponse {
+        delivered: state.live.notifications().send_test(),
+    })
+}
+
+async fn api_notifications_liked_sync(
+    State(state): State<AppState>,
+) -> Json<NotificationSettingsResponse> {
+    let hub = state.live.notifications();
+    hub.request_liked_sync();
+    notification_settings_response(&hub)
+}
+
 async fn api_not_found() -> (StatusCode, Json<ApiError>) {
     (
         StatusCode::NOT_FOUND,
@@ -2113,19 +2184,20 @@ fn log_poll_activities_to_db(
     tracker: &mut PlayTracker,
     now_ms: i64,
     check_missed_polls: bool,
-) -> Result<()> {
+) -> Result<Vec<ActivityOutcome>> {
     let db = Database::open(db_path)?;
 
-    if check_missed_polls {
-        let _ = tracker.handle_full_snapshot(&db, activities, now_ms);
+    let outcomes = if check_missed_polls {
+        tracker.handle_full_snapshot(&db, activities, now_ms).0
     } else {
-        for item in activities {
-            let _ = tracker.handle_friend_updated(&db, item, now_ms);
-        }
-    }
+        activities
+            .into_iter()
+            .map(|item| tracker.handle_friend_updated(&db, item, now_ms))
+            .collect()
+    };
 
     let _ = tracker.check_maintenance(&db, now_ms);
-    Ok(())
+    Ok(outcomes)
 }
 
 async fn log_activities_with_state(
@@ -2135,9 +2207,9 @@ async fn log_activities_with_state(
     now_ms: i64,
     grace_ms: i64,
     check_missed_polls: bool,
-) {
+) -> Vec<ActivityOutcome> {
     if activities.is_empty() && !check_missed_polls {
-        return;
+        return Vec::new();
     }
     let db_path_clone = db_path.to_path_buf();
     let mut tracker_for_task = std::mem::replace(
@@ -2156,15 +2228,18 @@ async fn log_activities_with_state(
     })
     .await;
     match log_res {
-        Ok((returned_tracker, Ok(()))) => {
+        Ok((returned_tracker, Ok(outcomes))) => {
             *tracker = returned_tracker;
+            outcomes
         }
         Ok((returned_tracker, Err(err))) => {
             *tracker = returned_tracker;
             eprintln!("[warn] Failed to log live listens to SQLite: {err:#}");
+            Vec::new()
         }
         Err(err) => {
             eprintln!("[warn] Live DB logging task panicked: {err}");
+            Vec::new()
         }
     }
 }
@@ -2630,7 +2705,7 @@ fn spawn_live_stream(
                             friends_map.insert(own_activity.user.uri.clone(), own_activity.clone());
 
                             if log_to_db {
-                                log_activities_with_state(
+                                let outcomes = log_activities_with_state(
                                     &db_path,
                                     vec![own_activity],
                                     &mut play_tracker,
@@ -2639,6 +2714,8 @@ fn spawn_live_stream(
                                     false,
                                 )
                                 .await;
+                                live.notifications()
+                                    .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
                             }
 
                             let prev = live.snapshot().await;
@@ -2720,7 +2797,7 @@ fn spawn_live_stream(
                                 }
 
                                 if log_to_db {
-                                    log_activities_with_state(
+                                    let outcomes = log_activities_with_state(
                                         &db_path,
                                         friends,
                                         &mut play_tracker,
@@ -2729,6 +2806,8 @@ fn spawn_live_stream(
                                         true,
                                     )
                                     .await;
+                                    live.notifications()
+                                        .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
                                 }
 
                                 let sorted =
@@ -2791,12 +2870,19 @@ fn spawn_live_stream(
                                             }
                                             let owner_name_for_social = snap.user_name.clone();
                                             let db_path_clone = db_path.clone();
-                                            let _ = tokio::task::spawn_blocking(move || -> Result<()> {
+                                            let diff = tokio::task::spawn_blocking(move || -> Result<ProfileDiff> {
                                                 let db = Database::open(&db_path_clone)?;
-                                                let _ = db.upsert_profile(&snap)?;
-                                                Ok(())
+                                                db.upsert_profile(&snap)
                                             })
                                             .await;
+                                            if let Ok(Ok(diff)) = diff {
+                                                live.notifications().handle_profile_diff(
+                                                    account_uri.as_deref(),
+                                                    &uri,
+                                                    &owner_name_for_social,
+                                                    &diff,
+                                                );
+                                            }
                                             sync_user_social_relations(
                                                 session,
                                                 &db_path,
@@ -2819,7 +2905,7 @@ fn spawn_live_stream(
                                 friends_map.insert(activity.user.uri.clone(), activity.clone());
 
                                 if log_to_db {
-                                    log_activities_with_state(
+                                    let outcomes = log_activities_with_state(
                                         &db_path,
                                         vec![activity],
                                         &mut play_tracker,
@@ -2828,6 +2914,8 @@ fn spawn_live_stream(
                                         false,
                                     )
                                     .await;
+                                    live.notifications()
+                                        .handle_activity(account_uri.as_deref(), &outcomes, now_ms);
                                 }
 
                                 let sorted =
@@ -2918,6 +3006,22 @@ fn spawn_live_stream(
     })
 }
 
+/// Builds the notification hub from persisted settings and the stored Liked Songs set,
+/// falling back to defaults when the database cannot be read.
+pub fn load_notification_hub(db_path: &Path) -> NotificationHub {
+    let Ok(db) = Database::open(db_path) else {
+        return NotificationHub::default();
+    };
+    let settings: NotificationSettings = db
+        .get_setting_json(SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let liked = db.liked_track_uris().unwrap_or_default();
+    let synced_at_ms: Option<i64> = db.get_setting_json(LIKED_SYNCED_AT_KEY).ok().flatten();
+    NotificationHub::new(settings, liked, synced_at_ms)
+}
+
 pub fn build_router(db_path: PathBuf, live: Arc<LiveHub>) -> Router {
     let cache_dir = db_path
         .parent()
@@ -2994,6 +3098,12 @@ pub fn build_router_with_hubs(
             "/listen-along/settings",
             patch(api_listen_along_settings).post(api_listen_along_settings),
         )
+        .route(
+            "/notifications/settings",
+            get(api_notifications_settings).put(api_notifications_update),
+        )
+        .route("/notifications/test", post(api_notifications_test))
+        .route("/notifications/liked/sync", post(api_notifications_liked_sync))
         .fallback(api_not_found);
 
     Router::new()
@@ -3020,7 +3130,11 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         .context("Failed to read local address for embedded web server")?;
 
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
-    let live = Arc::new(LiveHub::new(poll_interval_secs, config.offline));
+    let notifications = Arc::new(load_notification_hub(&config.db_path));
+    let live = Arc::new(
+        LiveHub::new(poll_interval_secs, config.offline)
+            .with_notifications(Arc::clone(&notifications)),
+    );
     let player = Arc::new(PlayerHub::new(config.offline));
     let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
         Arc::clone(&player),
@@ -3068,6 +3182,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
 
     Ok(EmbeddedServerHandle {
         addr,
+        notifications,
         shutdown_tx,
         task,
     })
@@ -3335,6 +3450,162 @@ mod tests {
             .expect("read body");
         let json: Value = serde_json::from_slice(&bytes).expect("valid json");
         (status, json)
+    }
+
+    async fn send_json(app: &Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .expect("router response");
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .expect("read body");
+        let json: Value = serde_json::from_slice(&bytes).expect("valid json");
+        (status, json)
+    }
+
+    fn notifications_app(db_path: &Path) -> Router {
+        let hub = Arc::new(load_notification_hub(db_path));
+        let live = Arc::new(LiveHub::new(15, true).with_notifications(hub));
+        build_router(db_path.to_path_buf(), live)
+    }
+
+    #[tokio::test]
+    async fn notifications_settings_get_defaults_and_put_patch() {
+        let db_path = make_temp_db_path("notifications-settings");
+        let _ = Database::open(&db_path).expect("open db");
+        let app = notifications_app(&db_path);
+
+        let (status, body) = get_json(&app, "/api/notifications/settings").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["settings"]["enabled"], true);
+        assert_eq!(body["settings"]["friend_started"], true);
+        assert_eq!(body["settings"]["started_cooldown_min"], 30);
+        assert_eq!(body["settings"]["playlist_removed"], true);
+        assert_eq!(body["settings"]["liked_track"], true);
+        assert_eq!(body["settings"]["muted_users"], serde_json::json!([]));
+        assert_eq!(body["delivery_available"], false);
+        assert_eq!(body["liked"]["count"], 0);
+        assert_eq!(body["liked"]["syncing"], false);
+
+        let (status, body) = send_json(
+            &app,
+            Method::PUT,
+            "/api/notifications/settings",
+            serde_json::json!({ "friend_started": false, "started_cooldown_min": 60 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["settings"]["friend_started"], false);
+        assert_eq!(body["settings"]["started_cooldown_min"], 60);
+        assert_eq!(body["settings"]["liked_track"], true);
+
+        let reopened = notifications_app(&db_path);
+        let (_, body) = get_json(&reopened, "/api/notifications/settings").await;
+        assert_eq!(body["settings"]["friend_started"], false);
+        assert_eq!(body["settings"]["started_cooldown_min"], 60);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn embedded_server_exposes_persisted_notification_hub() {
+        let db_path = make_temp_db_path("notifications-embedded");
+        {
+            let db = Database::open(&db_path).expect("open db");
+            db.set_setting_json(
+                SETTINGS_KEY,
+                &NotificationSettings {
+                    friend_started: false,
+                    ..Default::default()
+                },
+            )
+            .expect("store settings");
+            db.replace_liked_tracks(&["spotify:track:a".to_string()], 1_000)
+                .expect("store liked");
+        }
+        let handle = start_embedded_server(UiConfig {
+            cache_dir: db_path.with_extension("cache"),
+            db_path: db_path.clone(),
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            open_browser: false,
+            poll_interval_secs: 15,
+            offline: true,
+            log_to_db: false,
+            transport: TransportPreference::Auto,
+            debug_push: false,
+        })
+        .await
+        .expect("start embedded server");
+
+        let hub = Arc::clone(&handle.notifications);
+        assert!(!hub.settings().friend_started);
+        assert_eq!(hub.liked_status().count, 1);
+        assert!(!hub.delivery_available());
+        let _rx = hub.subscribe();
+        assert!(hub.delivery_available());
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn log_poll_activities_returns_tracker_outcomes() {
+        let db_path = make_temp_db_path("log-poll-outcomes");
+        let mut tracker = PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, 25_000);
+        let now_ms = Utc::now().timestamp_millis();
+        let activity = FriendActivity {
+            timestamp: now_ms - 5_000,
+            playing: true,
+            user: FriendUser {
+                uri: "spotify:user:alice".to_string(),
+                name: "Alice".to_string(),
+                image_url: None,
+            },
+            track: FriendTrack {
+                uri: "spotify:track:t1".to_string(),
+                name: "Song".to_string(),
+                duration_ms: Some(200_000),
+                item_type: "track".to_string(),
+                ..Default::default()
+            },
+        };
+
+        let outcomes =
+            log_poll_activities_to_db(&db_path, vec![activity], &mut tracker, now_ms, false)
+                .expect("log activities");
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].user_uri.as_deref(), Some("spotify:user:alice"));
+        assert_eq!(outcomes[0].inserted_live.len(), 1);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn notifications_test_endpoint_reports_no_receiver() {
+        let db_path = make_temp_db_path("notifications-test");
+        let _ = Database::open(&db_path).expect("open db");
+        let app = notifications_app(&db_path);
+
+        let (status, body) = post_json(&app, "/api/notifications/test").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["delivered"], false);
+
+        let (status, body) = post_json(&app, "/api/notifications/liked/sync").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["liked"]["count"], 0);
+
+        let _ = std::fs::remove_file(&db_path);
     }
 
     #[tokio::test]
