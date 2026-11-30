@@ -15,6 +15,8 @@ use tauri::{
     AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_notification::NotificationExt;
+use tokio::sync::broadcast::error::RecvError;
 use url::Url;
 
 struct AppState {
@@ -44,6 +46,32 @@ fn shutdown_server(app: &AppHandle) {
     if let Some(handle) = handle {
         tauri::async_runtime::block_on(handle.shutdown());
     }
+}
+
+/// Shows every notification the embedded server emits as a native desktop toast.
+fn spawn_notification_forwarder(
+    app: AppHandle,
+    mut rx: tokio::sync::broadcast::Receiver<bside::notify::Notification>,
+) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(notification) => {
+                    if let Err(err) = app
+                        .notification()
+                        .builder()
+                        .title(&notification.title)
+                        .body(&notification.body)
+                        .show()
+                    {
+                        eprintln!("[warn] Failed to show notification: {err}");
+                    }
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -133,6 +161,7 @@ fn main() {
             MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_notification::init())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
@@ -149,6 +178,7 @@ fn main() {
             let server = tauri::async_runtime::block_on(start_embedded_server(config))
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             let url = Url::parse(&format!("http://127.0.0.1:{}", server.addr.port()))?;
+            spawn_notification_forwarder(app.handle().clone(), server.notifications.subscribe());
 
             app.manage(AppState {
                 server: Arc::new(Mutex::new(Some(server))),
