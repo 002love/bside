@@ -46,7 +46,7 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
 
   const d = max - min;
   const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
+  let h: number;
   switch (max) {
     case rn:
       h = (gn - bn) / d + (gn < bn ? 6 : 0);
@@ -67,9 +67,9 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
   const m = l - c / 2;
 
-  let rp = 0;
-  let gp = 0;
-  let bp = 0;
+  let rp: number;
+  let gp: number;
+  let bp: number;
 
   if (hn < 60) [rp, gp, bp] = [c, x, 0];
   else if (hn < 120) [rp, gp, bp] = [x, c, 0];
