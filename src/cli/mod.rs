@@ -157,6 +157,21 @@ enum Commands {
         friend: Vec<String>,
     },
 
+    /// Show each friend's genre taste map built from cached Spotify artist genres
+    Genres {
+        /// Only include listens from the last N days
+        #[arg(short, long)]
+        days: Option<i64>,
+
+        /// Filter to specific friend(s) by name or Spotify URI (repeatable)
+        #[arg(short, long)]
+        friend: Vec<String>,
+
+        /// Fetch genres for artists that are missing or stale before displaying
+        #[arg(long)]
+        refresh: bool,
+    },
+
     /// Show logged listening history from SQLite
     History {
         /// Filter by friend name or URI substring
@@ -412,6 +427,12 @@ pub async fn run() -> Result<()> {
         Commands::Stats { friend, days } => commands::run_stats(&db_path, friend, days)?,
 
         Commands::Overlap { days, friend } => commands::run_overlap(&db_path, days, friend)?,
+
+        Commands::Genres {
+            days,
+            friend,
+            refresh,
+        } => commands::run_genres(&cache_dir, &db_path, days, friend, refresh).await?,
 
         Commands::History {
             friend,

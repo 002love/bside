@@ -22,6 +22,7 @@ The flip side of Spotify — a lightweight, single-binary Rust CLI & embedded lo
 - **Sessions, skips & repeat loops** — tracks live `isPlaying` transitions to separate skips from full plays, measure real listening time, and infer consecutive loops when a track plays continuously past its duration.
 - **Hidden playlist reconstruction** — captures playback contexts including **Liked Songs** (`:collection`) and inaccessible private playlists, then rebuilds observed tracklists into a table, paste-ready Spotify URLs, `.m3u8`, CSV, or JSON.
 - **Profile & playlist changelog** — snapshots friend profiles (followers, public playlists, recently played artists) and records a chronological audit log (`changes`) of display name changes, follower deltas, and added/removed playlists.
+- **Genre taste map** — fetches Spotify artist genres in the background, builds a friends × genres map, and blends genre similarity into overlap scores so friends who play different artists from the same scene still match.
 - **Embedded local Web UI (`bside ui`)** — dark editorial dashboard bundled directly inside the single binary (`axum` + `rust-embed`) with a realtime **On Air** live feed (SSE), spinning vinyl sleeves, interactive 7×24 activity heatmaps, charts, searchable history with cover art, one-click playlist rebuild exports, and taste overlap views.
 - **Cross-platform background daemon (`bside service`)** — one-command persistent background logging via `launchd` (macOS), `systemd --user` (Linux), and Task Scheduler (Windows).
 
@@ -94,7 +95,8 @@ Credentials and the SQLite database live in your OS data directory by default (`
 | `bside contexts` | List all discovered contexts (`--private-only` for Liked Songs & private playlists) |
 | `bside rebuild` | Reconstruct a playlist/context into `table`, `urls`, `m3u8`, `csv`, or `json` |
 | `bside stats` | Listening overview, streaks, skip rate, charts & 7×24 activity heatmap |
-| `bside overlap` | Pairwise friend taste compatibility, shared tracks & trendsetter leaderboard |
+| `bside overlap` | Pairwise friend taste compatibility (artists, tracks & genres), shared tracks & trendsetter leaderboard |
+| `bside genres` | Per-friend genre taste map & genre similarity (`--refresh` fetches missing artist genres now) |
 | `bside history` | Recent listening log with duration, skip & repeat badges |
 | `bside export` | Export full enriched listening history to CSV or JSON |
 
@@ -135,6 +137,9 @@ bside stats --friend "Alice" --days 30
 # Compare taste across your friend circle
 bside overlap --days 30
 
+# Genre taste map (fetch any missing artist genres first)
+bside genres --days 30 --refresh
+
 # Check profile & playlist changes over time
 bside changes --days 30
 ```
@@ -144,6 +149,7 @@ bside changes --days 30
 - **Realtime transport & polling fallback**: `watch` and `ui` default to `--transport auto`, which prefers Spotify's realtime Dealer WebSocket push, falls back to Mercury presence subscriptions, and finally falls back to `spclient` HTTP polling (`--interval` / `--poll-interval`, default 15s, minimum enforced 10s) with exponential backoff on transient or rate-limit errors. Use `--transport <auto|dealer|mercury|poll>` to pin a transport and `--debug-push` to log raw push frames to stderr. Avoid running multiple watchers on the same account.
 - **Visibility**: Only friends who have enabled **"Share my listening activity on Spotify"** appear in the feed — the same data visible in the official Spotify desktop app.
 - **Hidden playlist reconstruction**: Only tracks actually played while `bside watch` is running can be captured; unplayed tracks in private playlists or Liked Songs are never accessible.
+- **Genres**: Spotify no longer ships genres in its protobuf metadata, so `watch` and `ui` look them up from the Web API artist objects (batches of 50, with your session token) in the background and cache them in SQLite. Many smaller artists have no genres; their plays are left out of the genre map, and genres only count toward the match score once enough of both friends' plays are tagged. Spotify deprecated the Web API audio-features endpoint (energy, tempo, etc.) in November 2024, so audio features aren't used.
 - **Unofficial API**: `bside` relies on `librespot` and Spotify's internal `spclient` endpoints, which are undocumented and may change without notice. Use responsibly.
 
 ## License
