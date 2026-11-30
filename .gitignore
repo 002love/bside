@@ -7,3 +7,5 @@ web/node_modules
 web/dist/*
 !web/dist/.gitkeep
 *.tsbuildinfo
+scripts/media/node_modules
+scripts/media/out

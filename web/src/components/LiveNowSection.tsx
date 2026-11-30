@@ -526,18 +526,10 @@ function LiveTrackRow({
           </div>
         </div>
 
-        {/* Dancing EQ + Playback & Listen Along Actions */}
+        {/* Dancing EQ. Listen Along lives in the row's right-click menu, so every row
+            (yours included) keeps the same column widths. */}
         <div className="flex shrink-0 items-center gap-1">
           <PixelEq active color={rowPalette.accent} className="mr-1.5" />
-          {!friend.is_self && (
-            <ListenAlongButton
-              userUri={friend.user_uri}
-              userName={friend.user_name}
-              accentColor={rowPalette.accent}
-              variant="icon"
-              subtleVisible
-            />
-          )}
         </div>
       </div>
     </StaggerItem>
