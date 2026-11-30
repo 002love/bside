@@ -117,9 +117,18 @@ fn main() {
     }
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
-        }))
+        .plugin(
+            tauri_plugin_single_instance::Builder::new()
+                .callback(|app, _args, _cwd| {
+                    show_main_window(app);
+                })
+                // On Linux the plugin registers a D-Bus well-known name derived from the bundle
+                // identifier. `io.github.002love.bside` contains an element starting with a digit,
+                // which D-Bus rejects ("Invalid well-known name") and aborts startup. Use a valid
+                // name instead; elements may start with an underscore but never a digit.
+                .dbus_id("io.github._002love.bside")
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None,
