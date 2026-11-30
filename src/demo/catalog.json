@@ -1,0 +1,7144 @@
+{
+ "source": "Deezer API",
+ "scenes": [
+  "indie_rock",
+  "bedroom",
+  "hip_hop",
+  "rnb",
+  "pop",
+  "electronic",
+  "alt_rock",
+  "throwbacks"
+ ],
+ "artists": [
+  {
+   "name": "Arctic Monkeys",
+   "scene": "indie_rock",
+   "popularity": 86,
+   "genres": [
+    "indie rock",
+    "garage rock",
+    "sheffield indie"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/6c03e4c7c36800897fd468633286db24/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "AM",
+     "album_type": "album",
+     "release_date": "2013-09-06",
+     "label": "Domino Recording Co",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/64e54e307bd5e2bdb27ffeb662fd910d/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Do I Wanna Know?",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 272000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "R U Mine?",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 201000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "One For The Road",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 206000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Arabella",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 207000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "I Want It All",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 185000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "No. 1 Party Anthem",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 243000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Mad Sounds",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 215000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Fireside",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 181000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Why'd You Only Call Me When You're High?",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 161000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Snap Out Of It",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 193000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Knee Socks",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 257000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Wanna Be Yours",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Favourite Worst Nightmare",
+     "album_type": "album",
+     "release_date": "2007-04-22",
+     "label": "Domino Recording Co",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/d7a4f9f1af8736457de34f28d50ef496/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Brianstorm",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 172000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Teddy Picker",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 165000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "D is for Dangerous",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 138000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Balaclava",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 171000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Fluorescent Adolescent",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Only Ones Who Know",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 184000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Do Me a Favour",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 209000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "This House is a Circus",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 191000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "If You Were There, Beware",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 276000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Bad Thing",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 145000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Old Yellow Bricks",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 193000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "505",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 253000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "The Strokes",
+   "scene": "indie_rock",
+   "popularity": 76,
+   "genres": [
+    "indie rock",
+    "garage rock revival"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/88e8ecd06aae5cd69d414af57a67f339/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Is This It",
+     "album_type": "album",
+     "release_date": "2001-07-25",
+     "label": "RCA Records Label",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/700f0375d5ac8570f16a2c7eb128303f/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Is This It",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 150000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Modern Age",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 207000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Soma",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 153000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Barely Legal",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 234000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Someday",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Alone, Together",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 188000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Last Nite",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 192000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Hard To Explain",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 223000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "New York City Cops",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 210000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Trying Your Luck",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 202000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Take It Or Leave It",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 194000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Tame Impala",
+   "scene": "indie_rock",
+   "popularity": 81,
+   "genres": [
+    "psychedelic rock",
+    "neo-psychedelic"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/879015e713cc6ad6ffaeec154c027505/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Currents",
+     "album_type": "album",
+     "release_date": "2015-07-17",
+     "label": "Universal Music Australia Pty. Ltd",
+     "total_tracks": 13,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/de5b9b704cd4ec36f8bf49beb3e17ba2/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Let It Happen",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 469000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Nangs",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 106000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Moment",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 255000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Yes I'm Changing",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 270000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Eventually",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 319000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "The Less I Know The Better",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 217000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Past Life",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 227000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Disciples",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 106000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "'Cause I'm A Man",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 243000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Reality In Motion",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 251000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Love/Paranoia",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 184000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "New Person, Same Old Mistakes",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 362000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "The Slow Rush",
+     "album_type": "album",
+     "release_date": "2020-02-14",
+     "label": "Universal Music Australia Pty. Ltd",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/d8eb61bd4becf79a602a75b69eebde7d/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "One More Year",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 322000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Instant Destiny",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 194000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Borderline",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 238000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Posthumous Forgiveness",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 366000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Breathe Deeper",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 373000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Tomorrow's Dust",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 327000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "On Track",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 302000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Lost In Yesterday",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 250000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Is It True",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 238000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "It Might Be Time",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 273000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Glimmer",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 129000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "One More Hour",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 433000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Mac DeMarco",
+   "scene": "indie_rock",
+   "popularity": 71,
+   "genres": [
+    "slacker rock",
+    "jangle pop",
+    "indie"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/b468329467ac01256a85e0925026715d/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Salad Days",
+     "album_type": "album",
+     "release_date": "2014-04-01",
+     "label": "Captured Tracks",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/fc8f82cf0eba7408386e365e538df8b2/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Salad Days",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 146000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Blue Boy",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 126000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Brother",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 213000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Let Her Go",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Goodbye Weekend",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 180000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Let My Baby Stay",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 248000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Passing Out Pieces",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 167000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Treat Her Better",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 229000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Chamber Of Reflection",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 232000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Go Easy",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Jonny's Odyssey",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 158000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "2",
+     "album_type": "album",
+     "release_date": "2012-10-16",
+     "label": "Captured Tracks",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/b080f20f839a022ecd60c8f2e6dcd776/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Cooking Up Something Good",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 161000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Dreaming",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 147000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Freaking Out the Neighborhood",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 173000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Annie",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 191000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Ode to Viceroy",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 234000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Robson Girl",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 176000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Stars Keep On Calling My Name",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 143000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "My Kind of Woman",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 191000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Boe Zaah",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 101000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sherrill",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 150000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Still Together",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 219000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "The Neighbourhood",
+   "scene": "indie_rock",
+   "popularity": 80,
+   "genres": [
+    "alternative",
+    "indie pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/8fdcc9f74aa9f930c28f5b9ea0da0fd4/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "I Love You.",
+     "album_type": "album",
+     "release_date": "2013-04-19",
+     "label": "Columbia",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/6f55ff3cc5c478510c948024e95cf8d6/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "How",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 313000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Afraid",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 250000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Everybody's Watching Me (Uh Oh)",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 236000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sweater Weather",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 240000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Let It Go",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 199000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Alleyways",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 268000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "W.D.Y.W.F.M?",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 259000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Flawless",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 244000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Female Robbery",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 209000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Staying Up",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 266000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Float",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 261000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Mitski",
+   "scene": "bedroom",
+   "popularity": 82,
+   "genres": [
+    "indie rock",
+    "bedroom pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/95f0e0a39d7dd9eda8239c96d054527a/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Be the Cowboy",
+     "album_type": "album",
+     "release_date": "2018-08-17",
+     "label": "Dead Oceans",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/b899e98957cab00d900ada4611c39f7f/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Geyser",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 144000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Why Didn't You Stop Me?",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 142000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Old Friend",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 113000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "A Pearl",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 156000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Lonesome Love",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 111000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Remember My Name",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 135000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Me and My Husband",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 137000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Come into the Water",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 92000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Nobody",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 193000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Pink in the Night",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 137000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "A Horse Named Cold Air",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 123000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Washing Machine Heart",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 128000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    },
+    {
+     "title": "The Land Is Inhospitable and So Are We",
+     "album_type": "album",
+     "release_date": "2023-09-15",
+     "label": "Dead Oceans",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/db69f7d3ea280f1155256705735648cd/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Bug Like an Angel",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 212000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Buffalo Replaced",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 160000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Heaven",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 224000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "I Don't Like My Mind",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 145000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Deal",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 232000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "When Memories Snow",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 104000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "My Love Mine All Mine",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 138000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "The Frost",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 168000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Star",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 179000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I'm Your Man",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 210000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Love Me After You",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 169000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Phoebe Bridgers",
+   "scene": "bedroom",
+   "popularity": 73,
+   "genres": [
+    "indie folk",
+    "indie rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/aaf9a93b5b4dc7a2368d375201cc58e1/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Punisher",
+     "album_type": "album",
+     "release_date": "2020-06-12",
+     "label": "Dead Oceans",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/9eb3062eebc26c7a131ad6984f53137c/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Garden Song",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Kyoto",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 185000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Punisher",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 190000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Halloween",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 271000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Chinese Satellite",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 217000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Moon Song",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 278000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Savior Complex",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 242000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "ICU",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 190000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Graceland Too",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 236000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Know The End",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 345000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Clairo",
+   "scene": "bedroom",
+   "popularity": 77,
+   "genres": [
+    "bedroom pop",
+    "indie pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/933a9fcd1f1b4eae73e3f75bdf5fd3a0/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Charm",
+     "album_type": "album",
+     "release_date": "2024-07-12",
+     "label": "Clairo",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/6dfa4ea965a74b93870a85daa74b7ca3/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Nomad",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 225000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sexy to Someone",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 207000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Second Nature",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 227000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Slow Dance",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 234000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Thank You",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Terrapin",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 180000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Juna",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 195000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Add Up My Love",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Echo",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 229000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Glory of the Snow",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 170000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pier 4",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Immunity",
+     "album_type": "album",
+     "release_date": "2019-08-02",
+     "label": "FADER Label",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/ce9daf5b5d41cf2c8e1076b2a1e07787/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Alewife",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 213000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Impossible",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 230000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Closer To You",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 184000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "North",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 213000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Bags",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 260000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Softly",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 185000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sofia",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 188000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "White Flag",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 181000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Feel Something",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 176000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sinking",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 190000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Wouldn't Ask You",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 416000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "beabadoobee",
+   "scene": "bedroom",
+   "popularity": 76,
+   "genres": [
+    "bedroom pop",
+    "indie rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/9a677342b08c4ce2ed2d75e8ebfd5b85/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Beatopia",
+     "album_type": "album",
+     "release_date": "2022-07-15",
+     "label": "Dirty Hit",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/61e1093dfaafa599e459ddf4c665e985/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Beatopia Cultsong",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 151000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "10:36",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 195000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sunny day",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 160000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "See you Soon",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 206000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Ripples",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 187000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "the perfect pair",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 177000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "broken cd",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 170000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Talk",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 158000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Lovesong",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 245000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pictures of Us",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 279000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "fairy song",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 164000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Don’t get the deal",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Lana Del Rey",
+   "scene": "bedroom",
+   "popularity": 88,
+   "genres": [
+    "art pop",
+    "dream pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/8994d3be1a59a72f887f1f8afd2d4c6c/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Born To Die",
+     "album_type": "album",
+     "release_date": "2012-01-27",
+     "label": "Polydor Records",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/4c2c6143c3e83a01ea73517c57d1d138/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Born To Die",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 286000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Off To The Races",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 301000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Blue Jeans",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 209000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Video Games",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 282000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Diet Mountain Dew",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 223000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "National Anthem",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 229000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Dark Paradise",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 244000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Radio",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 215000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Carmen",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 249000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Million Dollar Man",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 230000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Summertime Sadness",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 265000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "This Is What Makes Us Girls",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 240000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Norman Fucking Rockwell!",
+     "album_type": "album",
+     "release_date": "2019-08-30",
+     "label": "Polydor Records",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/c0f4f022fa51f13e877aae2e758e241d/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Norman fucking Rockwell",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 248000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Mariners Apartment Complex",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 246000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Venice Bitch",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 576000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Fuck it I love you",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 218000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Doin' Time",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 202000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Love song",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 229000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Cinnamon Girl",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 300000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "How to disappear",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "California",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 305000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Next Best American Record",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 349000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The greatest",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 300000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Bartender",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 263000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Cigarettes After Sex",
+   "scene": "bedroom",
+   "popularity": 81,
+   "genres": [
+    "dream pop",
+    "ambient pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/78a73789b4017103858b9261b8a701d5/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Cigarettes After Sex",
+     "album_type": "album",
+     "release_date": "2017-06-09",
+     "label": "Partisan Records",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/2db20377876da16feb8ec9652e835a81/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "K.",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 319000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Each Time You Fall in Love",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 290000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Sunsetz",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 214000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Apocalypse",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 290000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Flash",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 274000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sweet",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 291000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Opera House",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 364000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Truly",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 243000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "John Wayne",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Young & Dumb",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 273000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Kendrick Lamar",
+   "scene": "hip_hop",
+   "popularity": 92,
+   "genres": [
+    "hip hop",
+    "west coast hip hop",
+    "conscious hip hop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/be0a7c550567f4af0ed202d7235b74d6/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "GNX",
+     "album_type": "album",
+     "release_date": "2024-11-22",
+     "label": "pgLang",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/da5256ff8cacfe9ad90521f6e3792259/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "wacced out murals",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 317000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "squabble up",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 158000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "luther",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 178000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "man at the garden",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 233000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "hey now",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 217000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "reincarnated",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 276000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "tv off",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 221000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "dodger blue",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 131000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "peekaboo",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 156000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "heart pt. 6",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 292000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "gnx",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 194000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "gloria",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 288000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "good kid, m.A.A.d city",
+     "album_type": "album",
+     "release_date": "2013-06-17",
+     "label": "Aftermath",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/beaffccb372735044f4b8252b0cd9c2b/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Sherane a.k.a Master Splinter’s Daughter",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 273000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Bitch, Don’t Kill My Vibe",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 311000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Backseat Freestyle",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 213000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "The Art of Peer Pressure",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 325000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Money Trees",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 387000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Poetic Justice",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 300000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "good kid",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 214000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "m.A.A.d city",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 350000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Swimming Pools (Drank) (Extended Version)",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 314000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Sing About Me, I'm Dying Of Thirst",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 724000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Real",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 443000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Compton",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 248000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Tyler, The Creator",
+   "scene": "hip_hop",
+   "popularity": 88,
+   "genres": [
+    "alternative hip hop",
+    "hip hop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/5eceecd683beab6dd901a7931294a121/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "CHROMAKOPIA",
+     "album_type": "album",
+     "release_date": "2024-10-28",
+     "label": "Columbia",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/19a7a4edb2016527577dbb8427bdd724/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "St. Chroma",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 197000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "Daniel Caesar"
+       ]
+      },
+      {
+       "name": "Rah Tah Tah",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 165000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Noid",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 284000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Darling, I",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 253000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "Teezo Touchdown"
+       ]
+      },
+      {
+       "name": "Hey Jane",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 240000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "I Killed You",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 168000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Judge Judy",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 269000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Sticky",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 255000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "GloRilla",
+        "Sexyy Red",
+        "Lil Wayne"
+       ]
+      },
+      {
+       "name": "Take Your Mask Off",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 253000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Daniel Caesar",
+        "LaToiya Williams"
+       ]
+      },
+      {
+       "name": "Tomorrow",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 182000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Thought I Was Dead",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 207000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "ScHoolboy Q",
+        "Santigold"
+       ]
+      },
+      {
+       "name": "Like Him",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 278000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Lola Young"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Flower Boy",
+     "album_type": "album",
+     "release_date": "2017-07-21",
+     "label": "Columbia",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/a7a16b8f63b1ec0e9fbd327619966737/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Foreword",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 194000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Rex Orange County"
+       ]
+      },
+      {
+       "name": "Where This Flower Blooms",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 194000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Frank Ocean"
+       ]
+      },
+      {
+       "name": "See You Again",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 180000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "Kali Uchis"
+       ]
+      },
+      {
+       "name": "Who Dat Boy",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 205000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "A$AP Rocky"
+       ]
+      },
+      {
+       "name": "Pothole",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 237000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Jaden Smith"
+       ]
+      },
+      {
+       "name": "Garden Shed",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 223000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Estelle"
+       ]
+      },
+      {
+       "name": "Boredom",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 320000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Rex Orange County",
+        "Anna of the North"
+       ]
+      },
+      {
+       "name": "I Ain't Got Time!",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 206000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "911 / Mr. Lonely",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 255000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "Frank Ocean",
+        "Steve Lacy"
+       ]
+      },
+      {
+       "name": "November",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 225000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Glitter",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 224000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Enjoy Right Now, Today",
+       "disc": 1,
+       "number": 14,
+       "duration_ms": 236000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Travis Scott",
+   "scene": "hip_hop",
+   "popularity": 90,
+   "genres": [
+    "rap",
+    "trap"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/8d8316146026d7e6ce377e314536df62/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "ASTROWORLD",
+     "album_type": "album",
+     "release_date": "2018-08-03",
+     "label": "Cactus Jack / Epic",
+     "total_tracks": 17,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/0b08015216f975dc7fb5be3d5dcc4d88/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "STARGAZING",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 270000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "CAROUSEL",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 180000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "SICKO MODE",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 312000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "R.I.P. SCREW",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 185000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "STOP TRYING TO BE GOD",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 338000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "NO BYSTANDERS",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 218000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "SKELETONS",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 145000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "WAKE UP",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 231000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "5% TINT",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 196000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "NC-17",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 156000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "ASTROTHUNDER",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 143000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "BUTTERFLY EFFECT",
+       "disc": 1,
+       "number": 15,
+       "duration_ms": 190000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    },
+    {
+     "title": "UTOPIA",
+     "album_type": "album",
+     "release_date": "2023-07-28",
+     "label": "Cactus Jack/Epic",
+     "total_tracks": 19,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/6d7164fecb39ddee0cb15952e750d907/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "HYAENA",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 222000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "THANK GOD",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 184000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "MODERN JAM",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 255000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Teezo Touchdown"
+       ]
+      },
+      {
+       "name": "MY EYES",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 251000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "GOD'S COUNTRY",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 128000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "SIRENS",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 204000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "MELTDOWN",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 246000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Drake"
+       ]
+      },
+      {
+       "name": "FE!N",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 191000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "Playboi Carti"
+       ]
+      },
+      {
+       "name": "DELRESTO (ECHOES)",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 274000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Beyoncé"
+       ]
+      },
+      {
+       "name": "I KNOW ?",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 211000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "TOPIA TWINS",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 223000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Rob49",
+        "21 Savage"
+       ]
+      },
+      {
+       "name": "CIRCUS MAXIMUS",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 258000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "The Weeknd",
+        "Swae Lee"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Playboi Carti",
+   "scene": "hip_hop",
+   "popularity": 86,
+   "genres": [
+    "rage rap",
+    "trap"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/b90097972a60d9d8598a79a786be1a3a/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Whole Lotta Red",
+     "album_type": "album",
+     "release_date": "2020-12-25",
+     "label": "AWGE/Interscope Records",
+     "total_tracks": 24,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/3c5f5f3f5f41ff96f961afd7df7eb4d9/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Rockstar Made",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 194000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Go2DaMoon",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 119000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Stop Breathing",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 218000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Beno!",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 153000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "JumpOutTheHouse",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 93000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "M3tamorphosis",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 312000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Slay3r",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 164000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "No Sl33p",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 88000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "New Tank",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 89000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Teen X",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 205000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Sky",
+       "disc": 1,
+       "number": 19,
+       "duration_ms": 193000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "ILoveUIHateU",
+       "disc": 1,
+       "number": 21,
+       "duration_ms": 135000,
+       "explicit": true,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Mac Miller",
+   "scene": "hip_hop",
+   "popularity": 80,
+   "genres": [
+    "hip hop",
+    "pittsburgh rap"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/d868d87e47d0597e6ba36d49eadec848/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Swimming",
+     "album_type": "album",
+     "release_date": "2018-08-03",
+     "label": "Warner Records",
+     "total_tracks": 13,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/5c5774a43a421d37f58ae170df87b9e8/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Come Back to Earth",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 161000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Hurt Feelings",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 245000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "What's the Use?",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 288000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Perfecto",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 215000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Self Care",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 345000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Wings",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 250000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Ladders",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 287000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Small Worlds",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 271000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Conversation Pt. 1",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 210000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Dunno",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 237000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Jet Fuel",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 345000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "2009",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 348000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Circles",
+     "album_type": "album",
+     "release_date": "2020-01-17",
+     "label": "Warner Records",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/f775144a9c375ada83e1e014920a4d9a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Circles",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 170000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Complicated",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 232000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Blue World",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 209000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Good News",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 342000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "I Can See",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Everybody",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 256000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Woods",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 286000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Hand Me Downs",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 298000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "That's On Me",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 217000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Hands",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 199000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Surf",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 330000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Once A Day",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 160000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Frank Ocean",
+   "scene": "rnb",
+   "popularity": 85,
+   "genres": [
+    "alternative r&b",
+    "neo soul"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/882155c08dc31d6464d6d580083c968c/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Blonde",
+     "album_type": "album",
+     "release_date": "2016-08-20",
+     "label": "Boys Don't Cry",
+     "total_tracks": 17,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/aa7e6de00b0810f5051aa60b489f58d8/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Nikes",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 314000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Ivy",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 249000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Pink + White",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 184000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Be Yourself",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 86000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Solo",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 257000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Skyline To",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 184000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Self Control",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 249000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Nights",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 307000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Solo (Reprise)",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 78000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pretty Sweet",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 158000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Close to You",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 85000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "White Ferrari",
+       "disc": 1,
+       "number": 14,
+       "duration_ms": 248000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    },
+    {
+     "title": "channel ORANGE",
+     "album_type": "album",
+     "release_date": "2012-07-10",
+     "label": "Red Zone Entertainment / IDJ",
+     "total_tracks": 17,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/519400e29d268f449cf00af879e71af6/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Thinkin Bout You",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 202000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Sierra Leone",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 149000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Sweet Life",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 263000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Super Rich Kids",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 305000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Pilot Jones",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 184000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Crack Rock",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 224000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Pyramids",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 593000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Lost",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 234000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "White",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 76000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Monks",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 200000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Bad Religion",
+       "disc": 1,
+       "number": 14,
+       "duration_ms": 175000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pink Matter",
+       "disc": 1,
+       "number": 15,
+       "duration_ms": 269000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "SZA",
+   "scene": "rnb",
+   "popularity": 90,
+   "genres": [
+    "r&b",
+    "alternative r&b"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/8ced041da2bed70d5715f0860956169b/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "SOS",
+     "album_type": "album",
+     "release_date": "2022-12-09",
+     "label": "Top Dawg Entertainment/RCA Records",
+     "total_tracks": 23,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/328d68300e654b21831b261e413780e0/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "SOS",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 117000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Kill Bill",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 153000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Seek & Destroy",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 203000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Low",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 181000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Love Language",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 183000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Blind",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 150000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Used",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 146000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Don Toliver"
+       ]
+      },
+      {
+       "name": "Snooze",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 201000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Notice Me",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 160000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Gone Girl",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 244000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Nobody Gets Me",
+       "disc": 1,
+       "number": 14,
+       "duration_ms": 180000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Good Days",
+       "disc": 1,
+       "number": 22,
+       "duration_ms": 279000,
+       "explicit": true,
+       "hit": true
+      }
+     ]
+    },
+    {
+     "title": "Ctrl",
+     "album_type": "album",
+     "release_date": "2017-06-09",
+     "label": "Top Dawg Entertainment/RCA Records",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/c2431a6ddfeaaea69562b7448e82d714/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Supermodel",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 181000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Love Galore",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 275000,
+       "explicit": true,
+       "hit": true,
+       "featured": [
+        "Travis Scott"
+       ]
+      },
+      {
+       "name": "Doves In The Wind",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 266000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Kendrick Lamar"
+       ]
+      },
+      {
+       "name": "Drew Barrymore",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 231000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Prom",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 196000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "The Weekend",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 272000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Go Gina",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 161000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Garden (Say It Like Dat)",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 208000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Broken Clocks",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 231000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Anything",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 149000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Wavy (Interlude)",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 75000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "James Fauntleroy"
+       ]
+      },
+      {
+       "name": "Normal Girl",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 253000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Daniel Caesar",
+   "scene": "rnb",
+   "popularity": 80,
+   "genres": [
+    "canadian contemporary r&b"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/973809864ad1c52d8c61238662400089/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Freudian",
+     "album_type": "album",
+     "release_date": "2017-09-08",
+     "label": "HV Recordings",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/282e45bef1995c2c6f2901e34c4ab560/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Get You",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 278000,
+       "explicit": false,
+       "hit": true,
+       "featured": [
+        "Kali Uchis"
+       ]
+      },
+      {
+       "name": "Best Part",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 209000,
+       "explicit": false,
+       "hit": true,
+       "featured": [
+        "H.E.R."
+       ]
+      },
+      {
+       "name": "Hold Me Down",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 231000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Neu Roses (Transgressor's Song)",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 181000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Loose",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 185000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "We Find Love",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 254000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Blessed",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 241000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Take Me Away",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 226000,
+       "explicit": true,
+       "hit": false,
+       "featured": [
+        "Syd"
+       ]
+      },
+      {
+       "name": "Transform",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 280000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Charlotte Day Wilson"
+       ]
+      },
+      {
+       "name": "Freudian",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 602000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Steve Lacy",
+   "scene": "rnb",
+   "popularity": 77,
+   "genres": [
+    "alternative r&b",
+    "bedroom soul"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/1ddf70d9445da4439a16bfea909d77f6/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Gemini Rights",
+     "album_type": "album",
+     "release_date": "2022-07-15",
+     "label": "L-M Records/RCA Records",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/3b60918205a5bb30e2b2427714ec3162/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Static",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 157000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Helmet",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 202000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Mercury",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 298000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Buttons",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 181000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Bad Habit",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 232000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Cody Freestyle",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 240000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Amber",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 174000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sunshine",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 293000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Fousheé"
+       ]
+      },
+      {
+       "name": "Give You the World",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 274000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "The Weeknd",
+   "scene": "rnb",
+   "popularity": 94,
+   "genres": [
+    "canadian pop",
+    "r&b"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/581693b4724a7fcfa754455101e13a44/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "After Hours",
+     "album_type": "album",
+     "release_date": "2020-03-20",
+     "label": "Republic Records",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/f520bf0be2e3cfc476824e75d20a164a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Alone Again",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 252000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Too Late",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 239000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Hardest To Love",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 211000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Scared To Live",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 191000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Snowchild",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 247000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Escape From LA",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 355000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Heartless",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 200000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Faith",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 283000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Blinding Lights",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 200000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "In Your Eyes",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 237000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Save Your Tears",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 215000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "After Hours",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 362000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    },
+    {
+     "title": "Starboy",
+     "album_type": "album",
+     "release_date": "2016-11-25",
+     "label": "The Weeknd/Lyric",
+     "total_tracks": 18,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/134778e4c4f19ea71c82408300925a9a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Starboy",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 230000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Party Monster",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 251000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "False Alarm",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Reminder",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 219000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Rockin’",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 233000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Secrets",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 265000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "True Colors",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 206000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Stargirl Interlude",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 111000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sidewalks",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 231000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Six Feet Under",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 237000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Die For You",
+       "disc": 1,
+       "number": 17,
+       "duration_ms": 260000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "I Feel It Coming",
+       "disc": 1,
+       "number": 18,
+       "duration_ms": 269000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Billie Eilish",
+   "scene": "pop",
+   "popularity": 94,
+   "genres": [
+    "art pop",
+    "pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/8eab1a9a644889aabaca1e193e05f984/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "HIT ME HARD AND SOFT",
+     "album_type": "album",
+     "release_date": "2024-05-17",
+     "label": "Darkroom/Interscope Records",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/5d284b31cb9ddeb1a0c79aede5a94e1c/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "SKINNY",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "LUNCH",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 180000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "CHIHIRO",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 303000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "BIRDS OF A FEATHER",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 210000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "WILDFLOWER",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 261000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "THE GREATEST",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 294000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "L’AMOUR DE MA VIE",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 334000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "THE DINER",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 186000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "BITTERSUITE",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 298000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "BLUE",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 343000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Happier Than Ever",
+     "album_type": "album",
+     "release_date": "2021-07-30",
+     "label": "Darkroom/Interscope Records",
+     "total_tracks": 16,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/bb2880548dd3bc71fb97def2eedec130/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Getting Older",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 244000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Didn't Change My Number",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 158000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Billie Bossa Nova",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 196000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "my future",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 208000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Oxytocin",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 210000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "GOLDWING",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 151000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Lost Cause",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 212000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Halley's Comet",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 234000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Not My Responsibility",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 227000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "OverHeated",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 214000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "NDA",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 195000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Happier Than Ever",
+       "disc": 1,
+       "number": 15,
+       "duration_ms": 298000,
+       "explicit": true,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Charli xcx",
+   "scene": "pop",
+   "popularity": 84,
+   "genres": [
+    "hyperpop",
+    "art pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/5a4f593c65c71292b4389e871f76c023/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "BRAT",
+     "album_type": "album",
+     "release_date": "2024-06-07",
+     "label": "Atlantic Records",
+     "total_tracks": 15,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/de9e79511cda59914de9add50946e43c/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "360",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 133000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Club classics",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 153000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sympathy is a knife",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 151000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "I might say something stupid",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 109000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Talk talk",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 161000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Von dutch",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 164000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Everything is romantic",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 203000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Rewind",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 168000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "So I",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 211000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Girl, so confusing",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 174000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Apple",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 151000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "365",
+       "disc": 1,
+       "number": 15,
+       "duration_ms": 203000,
+       "explicit": true,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Sabrina Carpenter",
+   "scene": "pop",
+   "popularity": 92,
+   "genres": [
+    "pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/4a9cdc7737e2a0e59b4917b47884b859/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Short n' Sweet",
+     "album_type": "album",
+     "release_date": "2024-08-23",
+     "label": "Island Records",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/0fd6e3b346b959a8781ccfa89b63607a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Taste",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 157000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Please Please Please",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 186000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Good Graces",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 185000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Sharpest Tool",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 218000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Coincidence",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 164000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Bed Chem",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 171000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Espresso",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 175000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Dumb & Poetic",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 133000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Slim Pickins",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 152000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Juno",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 223000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Lie To Girls",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 202000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Don’t Smile",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 206000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Olivia Rodrigo",
+   "scene": "pop",
+   "popularity": 88,
+   "genres": [
+    "pop",
+    "pop rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/2c9e480317183c037eaebcd7ba96daf4/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "GUTS",
+     "album_type": "album",
+     "release_date": "2023-09-08",
+     "label": "Olivia Rodrigo PS",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/4bb79214365c0049e031f5e2caae4752/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "all-american bitch",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 166000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "bad idea right?",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 184000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "vampire",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 220000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "lacy",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 177000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "ballad of a homeschooled girl",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 203000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "making the bed",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 199000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "logical",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 232000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "get him back!",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 211000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "love is embarrassing",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 155000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "the grudge",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 189000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "pretty isn’t pretty",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 199000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "teenage dream",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 222000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "SOUR",
+     "album_type": "album",
+     "release_date": "2021-05-21",
+     "label": "Olivia Rodrigo PS",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/e68da86fd7976135c2d2d1715afaef7c/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "brutal",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 144000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "traitor",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 229000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "drivers license",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 242000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "1 step forward, 3 steps back",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 164000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "deja vu",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 215000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "good 4 u",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 178000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "enough for you",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 203000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "happier",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 176000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "jealousy, jealousy",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 173000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "favorite crime",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 153000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "hope ur ok",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 209000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Chappell Roan",
+   "scene": "pop",
+   "popularity": 88,
+   "genres": [
+    "indie pop",
+    "pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/14ca3aea25950189f30efe0fa79ac4f9/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "The Rise and Fall of a Midwest Princess",
+     "album_type": "album",
+     "release_date": "2023-09-22",
+     "label": "Chappell Roan PS/ Island",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/71486ce8b24f612c4887efa0f79a9f66/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Femininomenon",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 220000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Red Wine Supernova",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 193000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "After Midnight",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 204000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Coffee",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Casual",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 232000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Super Graphic Ultra Modern Girl",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "HOT TO GO!",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 184000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "My Kink Is Karma",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 222000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Picture You",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 187000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Kaleidoscope",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 222000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pink Pony Club",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Naked In Manhattan",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 211000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Fred again..",
+   "scene": "electronic",
+   "popularity": 80,
+   "genres": [
+    "house",
+    "uk dance"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/3f0a4f39334266aa963038d95bbb267f/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Actual Life 3 (January 1 - September 9 2022)",
+     "album_type": "album",
+     "release_date": "2022-10-28",
+     "label": "Atlantic Records UK",
+     "total_tracks": 13,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/0c79babffc5400d88fc40db5806858a6/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Eyelar (shutters)",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 210000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Delilah (pull me out of this)",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 250000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Kammy (like i do)",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 238000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Berwyn (all that i got is you)",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 220000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Bleu (better with time)",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 196000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Nathan (still breathing)",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 163000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Danielle (smile on my face)",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 201000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Kelly (end of a nightmare)",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 257000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Mustafa (time to move you)",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 154000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Clara (the night is dark)",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 278000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Winnie (end of me)",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 242000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "ten days",
+     "album_type": "album",
+     "release_date": "2024-09-06",
+     "label": "Atlantic Records UK",
+     "total_tracks": 20,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/5651bc10ce0fa4d75df6ad4321afef7c/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "adore u",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "ten",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 181000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "fear less",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 214000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "just stand there",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 261000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "places to be",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 224000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "glow",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 453000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "i saw you",
+       "disc": 1,
+       "number": 14,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "where will i be",
+       "disc": 1,
+       "number": 16,
+       "duration_ms": 200000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "peace u need",
+       "disc": 1,
+       "number": 18,
+       "duration_ms": 344000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "backseat",
+       "disc": 1,
+       "number": 20,
+       "duration_ms": 314000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Daft Punk",
+   "scene": "electronic",
+   "popularity": 84,
+   "genres": [
+    "french house",
+    "electronic"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/638e69b9caaf9f9f3f8826febea7b543/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Random Access Memories",
+     "album_type": "album",
+     "release_date": "2013-05-17",
+     "label": "Columbia",
+     "total_tracks": 13,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/311bba0fc112d15f72c8b5a65f0456c1/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Give Life Back to Music",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 274000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Game of Love",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 321000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Giorgio by Moroder",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 544000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Within",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Instant Crush",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 337000,
+       "explicit": false,
+       "hit": true,
+       "featured": [
+        "Julian Casablancas"
+       ]
+      },
+      {
+       "name": "Lose Yourself to Dance",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 353000,
+       "explicit": false,
+       "hit": true,
+       "featured": [
+        "Pharrell Williams"
+       ]
+      },
+      {
+       "name": "Touch",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 498000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Paul Williams"
+       ]
+      },
+      {
+       "name": "Get Lucky",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 367000,
+       "explicit": false,
+       "hit": true,
+       "featured": [
+        "Pharrell Williams",
+        "Nile Rodgers"
+       ]
+      },
+      {
+       "name": "Beyond",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 290000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Motherboard",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 341000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Fragments of Time",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 279000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Todd Edwards"
+       ]
+      },
+      {
+       "name": "Doin' it Right",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 251000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Panda Bear"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Discovery",
+     "album_type": "album",
+     "release_date": "2001-03-12",
+     "label": "Daft Life Ltd./ADA France",
+     "total_tracks": 14,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/5718f7c81c27e0b2417e2a4c45224f8a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "One More Time",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 320000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Aerodynamic",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 212000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Digital Love",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 301000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Harder, Better, Faster, Stronger",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 226000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Crescendolls",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 211000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Nightvision",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 104000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Superheroes",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 237000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "High Life",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 201000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Something About Us",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 232000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Voyager",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 227000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Veridis Quo",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 345000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Short Circuit",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 206000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Jamie xx",
+   "scene": "electronic",
+   "popularity": 69,
+   "genres": [
+    "uk house",
+    "electronic"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/70dbe25ea73d45141c79192872c5b3e8/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "In Colour",
+     "album_type": "album",
+     "release_date": "2015-06-01",
+     "label": "Young",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/0e24b8c4e5ace3a84fce519f36f8c9d4/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Gosh",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 291000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Sleep Sound",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 232000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "SeeSaw",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 268000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Obvs",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 231000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Just Saying",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 83000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Stranger in a Room",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 177000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Hold Tight",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 243000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Loud Places",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 283000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "I Know There's Gonna Be (Good Times)",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 213000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "The Rest Is Noise",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 298000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Girl",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 245000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "In Waves",
+     "album_type": "album",
+     "release_date": "2024-09-20",
+     "label": "Young",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/c7f33de976b4c3465e2a5b230906c98e/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Wanna",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 135000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Treat Each Other Right",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 240000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Waited All Night",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 208000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Baddy On The Floor",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 222000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "Dafodil",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 212000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Still Summer",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Life",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 202000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "The Feeling I Get From You",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 222000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Breather",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 376000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "All You Children",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 254000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Falling Together",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 337000,
+       "explicit": true,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Disclosure",
+   "scene": "electronic",
+   "popularity": 74,
+   "genres": [
+    "uk garage",
+    "house"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/83aa8d9bb361fe039ee1caf0488eb0c1/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Settle (Deluxe Version)",
+     "album_type": "album",
+     "release_date": "2013-06-03",
+     "label": "Universal-Island Records Ltd",
+     "total_tracks": 18,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/852c5b27f0d710e29c7be01a33608747/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "When A Fire Starts To Burn",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 284000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Latch",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 257000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "F For You",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 269000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "White Noise",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 278000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Defeated No More",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 368000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Stimulation",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 320000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Voices",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 249000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Second Chance",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 151000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Grab Her!",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 313000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "You & Me",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 266000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "January",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 355000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Confess To Me",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 250000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "KAYTRANADA",
+   "scene": "electronic",
+   "popularity": 74,
+   "genres": [
+    "electronic",
+    "alternative r&b"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/419700a883e298d30cfbada1fabda5a1/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "99.9%",
+     "album_type": "album",
+     "release_date": "2016-05-06",
+     "label": "XL Recordings",
+     "total_tracks": 15,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/3a6bd4ef02a0de57d81b137324ac0e03/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "TRACK UNO",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 344000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "BUS RIDE",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 133000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "GOT IT GOOD",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "TOGETHER",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 197000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "DRIVE ME CRAZY",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 277000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "WEIGHT OFF",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 155000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "ONE TOO MANY",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 218000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "DESPITE THE WEATHER",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 121000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "GLOWED UP",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 298000,
+       "explicit": true,
+       "hit": true
+      },
+      {
+       "name": "BREAKDANCE LESSON N.1",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 268000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "YOU'RE THE ONE",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 227000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "LITE SPOTS",
+       "disc": 1,
+       "number": 13,
+       "duration_ms": 230000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Deftones",
+   "scene": "alt_rock",
+   "popularity": 82,
+   "genres": [
+    "alternative metal",
+    "nu metal",
+    "shoegaze"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/a4fab59f82dc48f2c636ce8497282e67/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "White Pony",
+     "album_type": "album",
+     "release_date": "2000-06-20",
+     "label": "Rhino",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/c2942294fe29f749ca9ed2d1b25bb247/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Back to School (Mini Maggit)",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 237000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Feiticeira",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 189000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Digital Bath",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 255000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Elite",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 241000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Rx Queen",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 268000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Street Carp",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 161000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Teenager",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 200000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Knife Prty",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 289000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Korea",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 203000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Passenger",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 368000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Change (In the House of Flies)",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 299000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Pink Maggit",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 454000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Diamond Eyes",
+     "album_type": "album",
+     "release_date": "2010-04-23",
+     "label": "Reprise",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/1e4053ff58942026723d2fbdeb9f3ced/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Diamond Eyes",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 188000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Royal",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 212000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "CMND/CTRL",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 145000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "You've Seen the Butcher",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 211000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Beauty School",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 287000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Prince",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 216000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Rocket Skates",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 254000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Sextape",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 241000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Risk",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 218000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "976-EVIL",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 272000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "This Place Is Death",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Radiohead",
+   "scene": "alt_rock",
+   "popularity": 82,
+   "genres": [
+    "art rock",
+    "alternative rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/0d58cfbc90f2e776608bcdc0c45a4711/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "In Rainbows",
+     "album_type": "album",
+     "release_date": "2007-12-28",
+     "label": "XL Recordings",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/a175af9b7d329bc678cb4d26fc13d6de/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "15 Step",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 237000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Bodysnatchers",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 242000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Nude",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 255000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Weird Fishes / Arpeggi",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 318000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "All I Need",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Faust Arp",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 129000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Reckoner",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 290000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "House Of Cards",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 328000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Jigsaw Falling Into Place",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 248000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Videotape",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 279000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "OK Computer",
+     "album_type": "album",
+     "release_date": "1997-06-17",
+     "label": "XL Recordings",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/05a186e0a859a36f9cd51cdae2158fe1/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Airbag",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 287000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Paranoid Android",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 387000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Subterranean Homesick Alien",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 267000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Exit Music (For A Film)",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 267000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Let Down",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 299000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Karma Police",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 264000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Fitter Happier",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 117000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Electioneering",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 230000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Climbing Up the Walls",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 285000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "No Surprises",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 229000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Lucky",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Tourist",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 326000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Nirvana",
+   "scene": "alt_rock",
+   "popularity": 81,
+   "genres": [
+    "grunge",
+    "alternative rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/3ec5542ff520ee74e2befdaba32ef2ef/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Nevermind (Remastered)",
+     "album_type": "album",
+     "release_date": "1991-09-24",
+     "label": "Geffen",
+     "total_tracks": 13,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/f0282817b697279e56df13909962a54a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Smells Like Teen Spirit",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 301000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "In Bloom",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 254000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Come As You Are",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 218000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Breed",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Lithium",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 255000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Polly",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 174000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Territorial Pissings",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 142000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Drain You",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 224000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Lounge Act",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 156000,
+       "explicit": true,
+       "hit": false
+      },
+      {
+       "name": "Stay Away",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 211000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "On A Plain",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 194000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Something In The Way",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 231000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Slowdive",
+   "scene": "alt_rock",
+   "popularity": 69,
+   "genres": [
+    "shoegaze",
+    "dream pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/16417737fe6efb615f826ef4902e7faf/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Souvlaki",
+     "album_type": "album",
+     "release_date": "1993-05-17",
+     "label": "Creation Records",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/4e045f8b3ff1cfc02bbd6211b87497d8/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Alison",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 230000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Machine Gun",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 262000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "40 Days",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 191000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Sing",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 288000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Here She Comes",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 137000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Souvlaki Space Station",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 356000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "When the Sun Hits",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 285000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Altogether",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 220000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Melon Yellow",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 229000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Dagger",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 218000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Beach House",
+   "scene": "alt_rock",
+   "popularity": 76,
+   "genres": [
+    "dream pop",
+    "indie"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/bab7f5aedc71370b598262e065d3a0ef/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Depression Cherry",
+     "album_type": "album",
+     "release_date": "2015-08-28",
+     "label": "Bella Union",
+     "total_tracks": 9,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/399cffa2434760d22746a10a44c80bc2/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Levitation",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 354000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Sparks",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 321000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Space Song",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 320000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Beyond Love",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 265000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "10:37",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "PPP",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 368000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Wildflower",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 219000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Bluebird",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 235000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Days of Candy",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 375000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Bloom",
+     "album_type": "album",
+     "release_date": "2012-05-15",
+     "label": "Bella Union",
+     "total_tracks": 10,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/0616ef61572cbc0fb5d35e039e3022a3/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Myth",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Wild",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 298000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Lazuli",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 301000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Other People",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 264000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Hours",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 247000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Troublemaker",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 295000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "New Year",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 322000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Wishes",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 279000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "On the Sea",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 332000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Irene",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 1017000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Fleetwood Mac",
+   "scene": "throwbacks",
+   "popularity": 84,
+   "genres": [
+    "classic rock",
+    "soft rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/ef23278cf3a67a3ca8404ddaa38699d4/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Rumours",
+     "album_type": "album",
+     "release_date": "1977-02-04",
+     "label": "Rhino/Warner Records",
+     "total_tracks": 11,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/9732751ce91d786dcf30069853697078/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Second Hand News",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 176000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Dreams",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 257000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Never Going Back Again",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 134000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Don't Stop",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 193000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Go Your Own Way",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 223000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Songbird",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 200000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Chain",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 268000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "You Make Loving Fun",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 213000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Don't Want to Know",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 196000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Oh Daddy",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 236000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Gold Dust Woman",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 295000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Michael Jackson",
+   "scene": "throwbacks",
+   "popularity": 87,
+   "genres": [
+    "pop",
+    "r&b",
+    "soul"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/97fae13b2b30e4aec2e8c9e0c7839d92/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Thriller",
+     "album_type": "album",
+     "release_date": "1982-11-30",
+     "label": "Epic",
+     "total_tracks": 9,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/f01e09ceb8ad1e96707c1b4aadb5911b/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Wanna Be Startin' Somethin'",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 363000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Baby Be Mine",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 260000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Girl Is Mine",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 222000,
+       "explicit": false,
+       "hit": false,
+       "featured": [
+        "Paul McCartney"
+       ]
+      },
+      {
+       "name": "Thriller",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 358000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Beat It",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Billie Jean",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 293000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Human Nature",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 245000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "P.Y.T. (Pretty Young Thing)",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 238000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Lady in My Life",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 298000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Mariya Takeuchi",
+   "scene": "throwbacks",
+   "popularity": 62,
+   "genres": [
+    "city pop",
+    "j-pop"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/8fb6e312181306ff70914fc627188c49/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "VARIETY (30th Anniversary Edition)",
+     "album_type": "album",
+     "release_date": "1984-04-25",
+     "label": "WM Japan",
+     "total_tracks": 18,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/6b242094079d2068423204d0fdb5275c/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Mouichido",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 250000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Plastic Love",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 294000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Honkide Only You (Let's Get Married)",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 235000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "One Night Stand",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 241000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Broken Heart",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 239000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Amphitheater No Yoru",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 215000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Todokanuomoi",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 216000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Mersey Beat De Utawasete",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 200000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Mizu To Anata To Taiyou To",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 211000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Futari Wa Steady",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 209000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Shetland Ni Hoho Wo Uzumete",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 228000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Akano Enamel (Previously Unreleased)",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 174000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Stevie Wonder",
+   "scene": "throwbacks",
+   "popularity": 77,
+   "genres": [
+    "soul",
+    "motown",
+    "funk"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/b8138428e7b0ce78843106b4b83d4e77/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Songs In The Key Of Life",
+     "album_type": "album",
+     "release_date": "1976-09-28",
+     "label": "UNI/MOTOWN",
+     "total_tracks": 21,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/a2bc9d70554ea9e26f0856cdf4687ffa/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Love's In Need Of Love Today",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 425000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Have A Talk With God",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 162000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Village Ghetto Land",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 205000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Contusion",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 226000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Sir Duke",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 233000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "I Wish",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 252000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Knocks Me Off My Feet",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 216000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pastime Paradise",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 207000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Summer Soft",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 254000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Ordinary Pain",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 382000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Isn't She Lovely",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 394000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "As",
+       "disc": 1,
+       "number": 16,
+       "duration_ms": 428000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Talking Heads",
+   "scene": "throwbacks",
+   "popularity": 71,
+   "genres": [
+    "new wave",
+    "art punk"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/cc36269657d82833d0d0f1432501e0d5/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Remain in Light",
+     "album_type": "album",
+     "release_date": "1980-10-08",
+     "label": "Warner Records",
+     "total_tracks": 8,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/875f5b50833ff9d7950934bf1792a43a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Born Under Punches (The Heat Goes On)",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 348000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Crosseyed and Painless",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 287000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Great Curve",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 387000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Once in a Lifetime",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Houses in Motion",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 273000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Seen and Not Seen",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 204000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Listening Wind",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 283000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Overload",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 360000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    },
+    {
+     "title": "Speaking in Tongues",
+     "album_type": "album",
+     "release_date": "1983-05-31",
+     "label": "Warner Records",
+     "total_tracks": 9,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/10516db7c1f01deaebaa5037e927b7f3/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Burning Down the House",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 243000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Making Flippy Floppy",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 354000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Girlfriend Is Better",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 345000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Slippery People",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 306000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "I Get Wild / Wild Gravity",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 316000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Swamp",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 316000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Moon Rocks",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 345000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Pull up the Roots",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 309000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "This Must Be the Place (Naive Melody)",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 295000,
+       "explicit": false,
+       "hit": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Kate Bush",
+   "scene": "throwbacks",
+   "popularity": 77,
+   "genres": [
+    "art pop",
+    "art rock"
+   ],
+   "picture": "https://cdn-images.dzcdn.net/images/artist/ccbaf14c0164d376285f6500944fba21/640x640-000000-80-0-0.jpg",
+   "albums": [
+    {
+     "title": "Hounds Of Love",
+     "album_type": "album",
+     "release_date": "1985-09-16",
+     "label": "Fish People",
+     "total_tracks": 12,
+     "cover": "https://cdn-images.dzcdn.net/images/cover/22fedaf5d2b0ac8977b93bc1db7a4a2a/640x640-000000-80-0-0.jpg",
+     "tracks": [
+      {
+       "name": "Running Up That Hill (A Deal With God)",
+       "disc": 1,
+       "number": 1,
+       "duration_ms": 298000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "Hounds Of Love",
+       "disc": 1,
+       "number": 2,
+       "duration_ms": 183000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "The Big Sky (Special Single Mix)",
+       "disc": 1,
+       "number": 3,
+       "duration_ms": 278000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Mother Stands For Comfort",
+       "disc": 1,
+       "number": 4,
+       "duration_ms": 188000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Cloudbusting",
+       "disc": 1,
+       "number": 5,
+       "duration_ms": 310000,
+       "explicit": false,
+       "hit": true
+      },
+      {
+       "name": "And Dream Of Sheep",
+       "disc": 1,
+       "number": 6,
+       "duration_ms": 165000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Under Ice",
+       "disc": 1,
+       "number": 7,
+       "duration_ms": 141000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Waking The Witch",
+       "disc": 1,
+       "number": 8,
+       "duration_ms": 258000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Watching You Without Me",
+       "disc": 1,
+       "number": 9,
+       "duration_ms": 247000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Jig Of Life",
+       "disc": 1,
+       "number": 10,
+       "duration_ms": 244000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "Hello Earth",
+       "disc": 1,
+       "number": 11,
+       "duration_ms": 373000,
+       "explicit": false,
+       "hit": false
+      },
+      {
+       "name": "The Morning Fog",
+       "disc": 1,
+       "number": 12,
+       "duration_ms": 157000,
+       "explicit": false,
+       "hit": false
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "shows": [
+  {
+   "name": "Song Exploder",
+   "publisher": "Hrishikesh Hirway",
+   "cover": "https://cdn-images.dzcdn.net/images/talk/702958e35b979f90584edf3a41531f33/640x640-000000-80-0-0.jpg",
+   "episodes": [
+    {
+     "name": "Erykah Badu and The Alchemist - I Just Play a Part",
+     "duration_ms": 1598000
+    },
+    {
+     "name": "Mastodon - Your Ghost Again",
+     "duration_ms": 1738000
+    },
+    {
+     "name": "Jason Mantzoukas & Hrishikesh Hirway on 'In the Last Hour of Light'",
+     "duration_ms": 2617000
+    },
+    {
+     "name": "Allison Russell - The Returner",
+     "duration_ms": 1342000
+    },
+    {
+     "name": "DJ Shadow - Mutual Slump",
+     "duration_ms": 962000
+    },
+    {
+     "name": "Elvis Costello - Alison",
+     "duration_ms": 1640000
+    },
+    {
+     "name": "Olivia Rodrigo - The Cure",
+     "duration_ms": 1577000
+    },
+    {
+     "name": "Natalie Merchant - Sister Tilly",
+     "duration_ms": 1506000
+    }
+   ]
+  },
+  {
+   "name": "Switched on Pop",
+   "publisher": "Vulture",
+   "cover": "https://cdn-images.dzcdn.net/images/talk/90ad83d939244b1ae6b9fc5162ee01a3/640x640-000000-80-0-0.jpg",
+   "episodes": [
+    {
+     "name": "Are you a lyric person or a music person?",
+     "duration_ms": 1969000
+    },
+    {
+     "name": "Amy Winehouse matters now more than ever (ft. Rachel Chinouriri)",
+     "duration_ms": 2494000
+    },
+    {
+     "name": "The Gen-Z writing style (with Bella Kay)",
+     "duration_ms": 2630000
+    },
+    {
+     "name": "A unified popstar theory from Tinashe",
+     "duration_ms": 2804000
+    },
+    {
+     "name": "The 'bummer hope' of midwest emo (ft. Yvette Young and Mike Kinsella)",
+     "duration_ms": 1820000
+    },
+    {
+     "name": "The rise of surrealist pop: KATSEYE and ADÉLA",
+     "duration_ms": 2916000
+    },
+    {
+     "name": "Why we need bad music",
+     "duration_ms": 3704000
+    },
+    {
+     "name": "Has Taylor Swift jumped the shark?",
+     "duration_ms": 2875000
+    }
+   ]
+  }
+ ]
+}

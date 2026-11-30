@@ -316,7 +316,7 @@ impl PlayerHub {
     }
 }
 
-fn player_error_to_listen_along_error(err: PlayerError) -> ListenAlongError {
+pub(crate) fn player_error_to_listen_along_error(err: PlayerError) -> ListenAlongError {
     let code = match err.code {
         PlayerErrorCode::NoActiveDevice => ListenAlongErrorCode::NoActiveDevice,
         PlayerErrorCode::Unauthenticated => ListenAlongErrorCode::Unauthenticated,
@@ -327,7 +327,7 @@ fn player_error_to_listen_along_error(err: PlayerError) -> ListenAlongError {
     ListenAlongError::new(code, err.message)
 }
 
-pub(super) fn player_snapshot_to_observation(snap: &PlayerSnapshot, now_ms: i64) -> OwnPlayerObservation {
+pub(crate) fn player_snapshot_to_observation(snap: &PlayerSnapshot, now_ms: i64) -> OwnPlayerObservation {
     let has_playable_device = snap.active_device_id.is_some()
         || snap
             .devices
@@ -353,7 +353,7 @@ fn non_empty_string(s: &str) -> Option<String> {
     }
 }
 
-pub(super) fn live_friend_to_observation(item: &LiveFriendItem) -> LiveTargetObservation {
+pub(crate) fn live_friend_to_observation(item: &LiveFriendItem) -> LiveTargetObservation {
     LiveTargetObservation {
         user_uri: item.user_uri.clone(),
         user_name: item.user_name.clone(),

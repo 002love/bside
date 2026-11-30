@@ -630,3 +630,15 @@ jobs:
             dist/*.rpm
             dist/*-desktop.tar.gz
             dist/SHA256SUMS.txt
+
+  docker:
+    name: Publish Docker image (GHCR)
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      version: ${{ needs.prepare.outputs.tag }}

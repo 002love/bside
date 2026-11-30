@@ -6,7 +6,7 @@ use crate::listen_along::{ListenAlongError, ListenAlongErrorCode};
 use crate::spotify::{PlayerError, PlayerErrorCode};
 
 #[derive(Debug, Serialize)]
-pub(super) struct ApiError {
+pub(crate) struct ApiError {
     pub(super) error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) code: Option<String>,
@@ -22,7 +22,7 @@ pub(super) fn internal_error(err: anyhow::Error) -> (StatusCode, Json<ApiError>)
     )
 }
 
-pub(super) fn player_error_response(err: PlayerError) -> (StatusCode, Json<ApiError>) {
+pub(crate) fn player_error_response(err: PlayerError) -> (StatusCode, Json<ApiError>) {
     let status = match err.code {
         PlayerErrorCode::InvalidInput => StatusCode::BAD_REQUEST,
         PlayerErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,

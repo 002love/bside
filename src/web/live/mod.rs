@@ -100,7 +100,7 @@ pub struct LiveSnapshot {
     pub friends: Vec<LiveFriendItem>,
 }
 
-pub(super) fn sort_live_friends(friends: &mut [LiveFriendItem]) {
+pub(crate) fn sort_live_friends(friends: &mut [LiveFriendItem]) {
     friends.sort_by(|a, b| {
         b.playing
             .cmp(&a.playing)

@@ -1,0 +1,12 @@
+{
+  "name": "bside-media",
+  "private": true,
+  "type": "module",
+  "description": "Captures README screenshots and the demo GIF from `bside demo` (synthetic data only).",
+  "scripts": {
+    "capture": "node capture.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

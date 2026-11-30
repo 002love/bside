@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod db;
+pub mod demo;
 pub mod format;
 pub mod genre_sync;
 pub mod listen_along;
