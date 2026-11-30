@@ -3,6 +3,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const API_TARGET = 'http://127.0.0.1:8787';
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -14,8 +16,20 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8787',
+        target: API_TARGET,
         changeOrigin: true,
+        // changeOrigin rewrites Host but not Origin, and the backend rejects POST/PATCH requests
+        // whose Origin doesn't match Host (CSRF protection). Present requests made by this dev
+        // page as same-origin; leave any other Origin as-is so the backend still rejects
+        // cross-site requests sent through the dev server.
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            const { origin, host } = req.headers;
+            if (origin && host && origin.replace(/^https?:\/\//, '') === host) {
+              proxyReq.setHeader('origin', API_TARGET);
+            }
+          });
+        },
       },
     },
   },

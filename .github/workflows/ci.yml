@@ -19,6 +19,12 @@ jobs:
       - name: Build web UI
         working-directory: web
         run: npm ci && npm run build
+      - name: Lint web UI
+        working-directory: web
+        run: npm run lint
+      - name: Test web UI
+        working-directory: web
+        run: npm test
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

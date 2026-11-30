@@ -86,7 +86,7 @@ function tokenizeValue(input: string): Segment[] {
     segments.push({
       kind: 'text',
       text: input.slice(lastIndex),
-      key: `t-${textIdx++}`,
+      key: `t-${textIdx}`,
     });
   }
 
