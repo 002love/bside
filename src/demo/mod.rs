@@ -36,7 +36,9 @@ use tokio::sync::{Notify, watch};
 
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
-use crate::web::{LiveHub, PlayerHub, build_router_with_hubs, shutdown_signal};
+use crate::web::{
+    AllowedHosts, LiveHub, PlayerHub, build_router_with_hubs, print_allowed_hosts, shutdown_signal,
+};
 
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
 use dataset::Catalog;
@@ -54,6 +56,8 @@ pub struct DemoConfig {
     pub seed: u64,
     pub data_dir: Option<PathBuf>,
     pub live_pace: f64,
+    /// Host names accepted in `Host`/`Origin` besides localhost and IP literals (`--allow-host`).
+    pub allowed_hosts: AllowedHosts,
 }
 
 /// A generated archive plus everything needed to serve it.
@@ -149,13 +153,14 @@ impl DemoRuntime {
         tokio::spawn(Arc::clone(&self.art.images).prefetch(urls))
     }
 
-    pub fn router(&self) -> Router {
+    pub fn router(&self, allowed_hosts: AllowedHosts) -> Router {
         let api = build_router_with_hubs(
             self.db_path.clone(),
             self.cache_dir.clone(),
             Arc::clone(&self.live),
             Arc::clone(&self.player_hub),
             Arc::clone(&self.listen_along),
+            allowed_hosts,
         );
         let art_routes = Router::new()
             .route("/demo-art/{kind}/{file}", get(art_handler))
@@ -295,7 +300,7 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let sim_handle = runtime.sim.spawn(shutdown_rx.clone());
     let prefetch = runtime.prefetch_art();
-    let app = runtime.router();
+    let app = runtime.router(config.allowed_hosts.clone());
     let mut server_shutdown = shutdown_rx;
     let server = tokio::spawn(async move {
         let shutdown = async move {
@@ -320,6 +325,7 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     let url = format!("http://{display_host}:{}", addr.port());
     println!();
     println!("bside demo running at {url}");
+    print_allowed_hosts(&config.allowed_hosts);
     println!(
         "Demo mode: no Spotify account. The music is real; every listener and their plays are made up."
     );

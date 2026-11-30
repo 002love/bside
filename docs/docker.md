@@ -152,6 +152,20 @@ devices on a trusted network, set `BSIDE_BIND=0.0.0.0` (and optionally
 `BSIDE_PORT`). For anything beyond that, put it behind a reverse proxy with
 authentication.
 
+The dashboard only answers requests whose `Host` is `localhost` or an IP
+address (a DNS-rebinding guard). To open it under a host name through a reverse
+proxy, such as Tailscale Serve on the Docker host (`tailscale serve --bg 8787`),
+allow that name with `BSIDE_ALLOWED_HOSTS` (comma-separated), e.g. in `.env`:
+
+```sh
+BSIDE_ALLOWED_HOSTS=my-pc.tailnet.ts.net
+```
+
+The proxy must keep the browser's `Host` header and, when it terminates TLS,
+send `X-Forwarded-Proto: https` (Tailscale Serve and Caddy do both by default;
+nginx needs `proxy_set_header Host $host;` and
+`proxy_set_header X-Forwarded-Proto $scheme;`).
+
 ## Building the image yourself
 
 ```sh
