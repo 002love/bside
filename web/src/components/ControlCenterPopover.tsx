@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from 'react';
 import {
+  Bell,
   Check,
   Headphones,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
+import { NotificationSettingsPanel } from '@/components/NotificationSettingsPanel';
 import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PopoverSurface } from '@/components/ui/popover';
@@ -26,7 +28,7 @@ import { formatListenAlongStatus } from '@/lib/listenAlongUi';
 import { cn } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem, TimeframeKey } from '@/types/api';
 
-export type ControlCenterSection = 'filters' | 'listen-along';
+export type ControlCenterSection = 'filters' | 'listen-along' | 'notifications';
 
 export interface ControlCenterPopoverProps {
   open: boolean;
@@ -166,7 +168,7 @@ export function ControlCenterPopover({
         <div
           role="tablist"
           aria-label="Control center sections"
-          className="grid flex-1 grid-cols-2 gap-1 rounded-[8px] bg-white/[0.04] p-0.5"
+          className="grid flex-1 grid-cols-3 gap-1 rounded-[8px] bg-white/[0.04] p-0.5"
         >
           <button
             type="button"
@@ -210,10 +212,28 @@ export function ControlCenterPopover({
               />
             )}
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'notifications'}
+            onClick={() => onSectionChange('notifications')}
+            className={cn(
+              'tactile-press inline-flex h-7 items-center justify-center gap-1.5 rounded-[6px] text-xs font-medium transition-colors cursor-pointer select-none',
+              section === 'notifications'
+                ? 'bg-white/[0.11] text-white'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+            )}
+          >
+            <Bell className="h-3.5 w-3.5" />
+            <span>Alerts</span>
+          </button>
         </div>
       </div>
 
-      {section === 'filters' ? (
+      {section === 'notifications' ? (
+        <NotificationSettingsPanel friends={friends} />
+      ) : section === 'filters' ? (
         <div className="flex min-h-0 flex-1 flex-col space-y-3.5 pt-0.5">
           {/* Timeframe */}
           <div className="shrink-0 space-y-1.5">
