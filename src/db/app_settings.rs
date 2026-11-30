@@ -48,7 +48,9 @@ impl Database {
     }
 
     pub fn liked_track_uris(&self) -> Result<HashSet<String>> {
-        let mut stmt = self.conn.prepare("SELECT track_uri FROM own_liked_tracks")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_uri FROM own_liked_tracks")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         let mut out = HashSet::new();
         for uri in rows {
