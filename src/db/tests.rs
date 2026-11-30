@@ -2351,3 +2351,64 @@ fn social_relations_baseline_diff_antichurn_mutuals_and_network() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn app_settings_round_trip_and_missing_key() {
+    let (dir, db_path) = temp_db_path("app_settings_round_trip");
+    let db = Database::open(&db_path).unwrap();
+
+    db.set_setting_json("k", &serde_json::json!({ "a": 1 })).unwrap();
+    let value: Option<serde_json::Value> = db.get_setting_json("k").unwrap();
+    assert_eq!(value, Some(serde_json::json!({ "a": 1 })));
+
+    db.set_setting_json("k", &serde_json::json!({ "a": 2 })).unwrap();
+    let value: Option<serde_json::Value> = db.get_setting_json("k").unwrap();
+    assert_eq!(value, Some(serde_json::json!({ "a": 2 })));
+
+    let missing: Option<serde_json::Value> = db.get_setting_json("nope").unwrap();
+    assert_eq!(missing, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn app_settings_unparsable_value_returns_none() {
+    let (dir, db_path) = temp_db_path("app_settings_unparsable");
+    let db = Database::open(&db_path).unwrap();
+
+    db.conn
+        .execute(
+            "INSERT INTO app_settings (key, value) VALUES ('k', '{not json')",
+            [],
+        )
+        .unwrap();
+    let value: Option<serde_json::Value> = db.get_setting_json("k").unwrap();
+    assert_eq!(value, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replace_liked_tracks_replaces_whole_set() {
+    let (dir, db_path) = temp_db_path("replace_liked_tracks");
+    let db = Database::open(&db_path).unwrap();
+
+    let first = vec![
+        "spotify:track:a".to_string(),
+        "spotify:track:b".to_string(),
+        "spotify:track:b".to_string(),
+    ];
+    db.replace_liked_tracks(&first, 1_000).unwrap();
+    let uris = db.liked_track_uris().unwrap();
+    assert_eq!(
+        uris,
+        HashSet::from(["spotify:track:a".to_string(), "spotify:track:b".to_string()])
+    );
+
+    db.replace_liked_tracks(&["spotify:track:c".to_string()], 2_000)
+        .unwrap();
+    let uris = db.liked_track_uris().unwrap();
+    assert_eq!(uris, HashSet::from(["spotify:track:c".to_string()]));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
