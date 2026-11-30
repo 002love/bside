@@ -84,6 +84,9 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          # metadata-action@v6 (context: git) needs a branch or tag containing the commit,
+          # and a bare SHA checkout fetches none ("Cannot infer ref from detached HEAD").
+          fetch-depth: 0
 
       - name: Docker metadata
         id: meta
@@ -147,6 +150,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          fetch-depth: 0 # see the build job's checkout
 
       - name: Download digests
         uses: actions/download-artifact@v8
