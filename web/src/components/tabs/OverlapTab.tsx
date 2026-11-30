@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Award, ChevronDown, ChevronUp, Compass, ExternalLink, GitCompare, Users } from 'lucide-react';
+import { Award, ChevronDown, ChevronRight, ChevronUp, Compass, ExternalLink, GitCompare, Users } from 'lucide-react';
 import { EASE_OUT_EXPO, SPRING_SMOOTH, StaggerItem } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { TasteBridgeDialog } from '@/components/TasteBridgeDialog';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { cn, formatRelativeTime, matchesSelectedUsers, spotifyUriToUrl } from '@/lib/utils';
 import {
@@ -96,199 +97,6 @@ function hasBridgeItems(bridge?: TasteBridge): boolean {
   );
 }
 
-function TasteBridgePanel({
-  pair,
-  direction,
-  onChangeDirection,
-}: {
-  pair: FriendPairOverlap;
-  direction: 'a' | 'b';
-  onChangeDirection: (next: 'a' | 'b') => void;
-}) {
-  const listenerName = direction === 'a' ? pair.friend_a : pair.friend_b;
-  const targetName = direction === 'a' ? pair.friend_b : pair.friend_a;
-  const bridge = direction === 'a' ? pair.bridge_for_a : pair.bridge_for_b;
-  const sharedTracks = bridge?.shared_artist_tracks ?? [];
-  const coreArtists = bridge?.core_artists ?? [];
-  const empty = sharedTracks.length === 0 && coreArtists.length === 0;
-
-  return (
-    <div className="mt-3 rounded-[10px] border border-white/[0.08] bg-white/[0.025] p-3.5 space-y-3.5">
-      {/* Direction switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="tablist"
-          aria-label="Taste bridge direction"
-          className="inline-flex max-w-full rounded-full border border-white/[0.08] bg-black/30 p-0.5 text-[11px]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={direction === 'a'}
-            onClick={() => onChangeDirection('a')}
-            className={cn(
-              'tactile-press max-w-[140px] truncate rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer',
-              direction === 'a'
-                ? 'bg-[var(--accent-ember)]/20 text-white ring-1 ring-[var(--accent-ember)]/40'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
-            )}
-          >
-            For {pair.friend_a}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={direction === 'b'}
-            onClick={() => onChangeDirection('b')}
-            className={cn(
-              'tactile-press max-w-[140px] truncate rounded-full px-2.5 py-1 font-medium transition-colors cursor-pointer',
-              direction === 'b'
-                ? 'bg-[var(--accent-ember)]/20 text-white ring-1 ring-[var(--accent-ember)]/40'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
-            )}
-          >
-            For {pair.friend_b}
-          </button>
-        </div>
-
-        <span className="text-[11px] text-[var(--ink-muted)]">
-          To get closer to <span className="text-[var(--ink-secondary)]">{targetName}</span>
-        </span>
-      </div>
-
-      {empty ? (
-        <p className="py-1 text-xs text-[var(--ink-muted)]">
-          {listenerName} already listens to everything in {targetName}&apos;s rotation for this
-          timeframe.
-        </p>
-      ) : (
-        <div className="space-y-3.5">
-          {sharedTracks.length > 0 && (
-            <div className="space-y-1.5">
-              <div>
-                <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--accent-ember)]">
-                  From shared artists
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  {targetName}&apos;s favorite tracks by artists you both already play
-                </p>
-              </div>
-              <div className="divide-y divide-white/[0.05] rounded-[8px] border border-white/[0.06] bg-black/20">
-                {sharedTracks.map((rec) => {
-                  const url = spotifyUriToUrl(rec.track_uri);
-                  return (
-                    <div
-                      key={rec.track_uri}
-                      className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        {url ? (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="block truncate font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                          >
-                            {rec.track_name}
-                          </a>
-                        ) : (
-                          <div className="truncate font-medium text-white">{rec.track_name}</div>
-                        )}
-                        <div className="truncate text-[11px] text-[var(--ink-muted)]">
-                          {rec.artist_name}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-[11px] text-[var(--ink-secondary)] tabular-nums">
-                          {rec.target_plays} {rec.target_plays === 1 ? 'play' : 'plays'}
-                        </span>
-                        {url && (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={`Open ${rec.track_name} in Spotify`}
-                            aria-label={`Open ${rec.track_name} in Spotify`}
-                            className="tactile-press inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {coreArtists.length > 0 && (
-            <div className="space-y-1.5">
-              <div>
-                <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-secondary)]">
-                  Core artists to try
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  {targetName}&apos;s most-played artists new to {listenerName}
-                </p>
-              </div>
-              <div className="divide-y divide-white/[0.05] rounded-[8px] border border-white/[0.06] bg-black/20">
-                {coreArtists.map((rec) => {
-                  const url = spotifyUriToUrl(rec.sample_track_uri);
-                  return (
-                    <div
-                      key={`${rec.artist_name}-${rec.sample_track_uri}`}
-                      className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-white">{rec.artist_name}</div>
-                        <div className="flex items-center gap-1 truncate text-[11px] text-[var(--ink-muted)]">
-                          <span className="shrink-0">Start with</span>
-                          {url ? (
-                            <a
-                              href={url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="truncate text-[var(--ink-secondary)] transition-colors hover:text-[var(--accent-ember)]"
-                            >
-                              {rec.sample_track_name}
-                            </a>
-                          ) : (
-                            <span className="truncate text-[var(--ink-secondary)]">
-                              {rec.sample_track_name}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-[11px] text-[var(--ink-secondary)] tabular-nums">
-                          {rec.target_plays} {rec.target_plays === 1 ? 'play' : 'plays'}
-                        </span>
-                        {url && (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={`Open ${rec.sample_track_name} in Spotify`}
-                            aria-label={`Open ${rec.sample_track_name} in Spotify`}
-                            className="tactile-press inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function PairRow({
   pair,
   avatarMap,
@@ -308,9 +116,7 @@ function PairRow({
   const topSharedArtists = pair.top_shared_artists ?? [];
   const hasBridge = hasBridgeItems(pair.bridge_for_a) || hasBridgeItems(pair.bridge_for_b);
   const [bridgeOpen, setBridgeOpen] = useState(false);
-  const [bridgeDirection, setBridgeDirection] = useState<'a' | 'b'>(() =>
-    hasBridgeItems(pair.bridge_for_a) ? 'a' : 'b',
-  );
+  const closeBridge = useCallback(() => setBridgeOpen(false), []);
 
   const uriA = findUserUri(avatarMap, pair.friend_a);
   const uriB = findUserUri(avatarMap, pair.friend_b);
@@ -322,7 +128,7 @@ function PairRow({
       <div
         className={cn(
           'border-b border-white/[0.07] py-4 transition-colors',
-          muted && !bridgeOpen ? 'opacity-65' : 'hover:bg-white/[0.03] -mx-3 px-3 rounded-[8px]',
+          muted ? 'opacity-65' : 'hover:bg-white/[0.03] -mx-3 px-3 rounded-[8px]',
         )}
       >
         <div className="flex items-start justify-between gap-3">
@@ -437,22 +243,13 @@ function PairRow({
           {hasBridge && (
             <button
               type="button"
-              aria-expanded={bridgeOpen}
-              onClick={() => setBridgeOpen((open) => !open)}
-              className={cn(
-                'tactile-press inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-                bridgeOpen
-                  ? 'border-[var(--accent-ember)]/40 bg-[var(--accent-ember)]/15 text-white'
-                  : 'border-white/[0.1] bg-white/[0.03] text-[var(--ink-secondary)] hover:border-white/[0.2] hover:text-white',
-              )}
+              aria-haspopup="dialog"
+              onClick={() => setBridgeOpen(true)}
+              className="tactile-press inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
             >
-              <Compass className="h-3 w-3 text-[var(--accent-ember)]" />
+              <Compass className="h-3.5 w-3.5 text-[var(--accent-ember)]" />
               <span>Bridge taste</span>
-              {bridgeOpen ? (
-                <ChevronUp className="h-3 w-3" />
-              ) : (
-                <ChevronDown className="h-3 w-3" />
-              )}
+              <ChevronRight className="h-3 w-3 text-[var(--ink-muted)]" />
             </button>
           )}
         </div>
@@ -464,23 +261,14 @@ function PairRow({
           </div>
         )}
 
-        <AnimatePresence initial={false}>
-          {bridgeOpen && hasBridge && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={SPRING_SMOOTH}
-              className="overflow-hidden"
-            >
-              <TasteBridgePanel
-                pair={pair}
-                direction={bridgeDirection}
-                onChangeDirection={setBridgeDirection}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {bridgeOpen && hasBridge && (
+          <TasteBridgeDialog
+            pair={pair}
+            avatarA={avatarA}
+            avatarB={avatarB}
+            onClose={closeBridge}
+          />
+        )}
       </div>
     </StaggerItem>
   );
