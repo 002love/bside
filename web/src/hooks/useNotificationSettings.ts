@@ -19,7 +19,8 @@ export interface UseNotificationSettingsResult {
   data: NotificationSettingsResponse | null;
   error: PlaybackApiError | null;
   pendingAction: 'test' | 'sync' | null;
-  update: (patch: NotificationSettingsPatch) => Promise<void>;
+  /** Optimistically applies the patch; resolves `false` (and rolls back) when saving fails. */
+  update: (patch: NotificationSettingsPatch) => Promise<boolean>;
   sendTest: () => Promise<boolean | null>;
   syncLiked: () => Promise<void>;
 }
@@ -68,7 +69,7 @@ export function useNotificationSettings(enabled: boolean): UseNotificationSettin
   }, [enabled, data, pollUntil, refresh]);
 
   const update = useCallback(
-    async (patch: NotificationSettingsPatch) => {
+    async (patch: NotificationSettingsPatch): Promise<boolean> => {
       const previous = dataRef.current;
       if (previous) {
         apply({ ...previous, settings: { ...previous.settings, ...patch } });
@@ -76,9 +77,11 @@ export function useNotificationSettings(enabled: boolean): UseNotificationSettin
       try {
         apply(await updateNotificationSettings(patch));
         if (mountedRef.current) setError(null);
+        return true;
       } catch (err) {
         if (previous) apply(previous);
         if (mountedRef.current) setError(toPlaybackApiError(err));
+        return false;
       }
     },
     [apply],

@@ -7,6 +7,7 @@ import {
   ListMusic,
   Menu,
   Radio,
+  Settings,
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
@@ -16,13 +17,12 @@ import { EASE_OUT_EXPO, PageTransition, SPRING_SNAPPY } from '@/components/ui/mo
 import { AccountBadge } from '@/components/AccountBadge';
 import { BrandMark } from '@/components/BrandMark';
 import { SpotifyConnectModal } from '@/components/SpotifyConnectModal';
-import {
-  ControlCenterPopover,
-  type ControlCenterSection,
-} from '@/components/ControlCenterPopover';
+import { DEFAULT_TIMEFRAME, FiltersPopover } from '@/components/FiltersPopover';
+import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
+import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
@@ -39,6 +39,14 @@ import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useCoverAccent } from '@/lib/extractColor';
+import { isNowPlayingHotkey } from '@/lib/nowPlaying';
+import {
+  currentSettingsShortcutLabel,
+  isEditableTarget,
+  isFiltersShortcut,
+  isSettingsShortcut,
+  type SettingsTab,
+} from '@/lib/settingsUi';
 import { cn } from '@/lib/utils';
 import type {
   AccountProfile,
@@ -127,19 +135,24 @@ function AppShell() {
     clearPlaylistContext,
   } = useAppRouter();
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
-  const [timeframe, setTimeframe] = useState<TimeframeKey>('30');
+  const [timeframe, setTimeframe] = useState<TimeframeKey>(DEFAULT_TIMEFRAME);
   const [refreshTick, setRefreshTick] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const autoPromptedAuthRef = useRef(false);
-  const [controlCenterOpen, setControlCenterOpen] = useState(false);
-  const [controlCenterSection, setControlCenterSection] =
-    useState<ControlCenterSection>('filters');
-  const [controlCenterAnchor, setControlCenterAnchor] = useState<'sidebar' | 'mobile'>(
-    'sidebar',
-  );
-  const sidebarControlsRef = useRef<HTMLButtonElement>(null);
-  const mobileControlsRef = useRef<HTMLButtonElement>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersAnchor, setFiltersAnchor] = useState<'sidebar' | 'mobile'>('sidebar');
+  const sidebarFiltersRef = useRef<HTMLButtonElement>(null);
+  const mobileFiltersRef = useRef<HTMLButtonElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('account');
+  // Signing out leaves the archived self-profile in the friends list, so remember it here
+  // until Spotify is connected again.
+  const [signedOutLocally, setSignedOutLocally] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingChromeVisible, setNowPlayingChromeVisible] = useState(true);
+  const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
+  const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
@@ -168,16 +181,28 @@ function AppShell() {
 
   const handleOpenConnectSpotify = useCallback(() => {
     setMobileNavOpen(false);
+    setSettingsOpen(false);
+    setNowPlayingOpen(false);
     setConnectModalOpen(true);
   }, []);
 
+  const openSettings = useCallback((tab?: SettingsTab) => {
+    setMobileNavOpen(false);
+    setFiltersOpen(false);
+    setNowPlayingOpen(false);
+    if (tab) setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
   const handleSpotifyConnected = useCallback(() => {
+    setSignedOutLocally(false);
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
 
   const handleSignedOut = useCallback(() => {
     autoPromptedAuthRef.current = true;
+    setSignedOutLocally(true);
     void live.pollNow();
   }, [live]);
   const { openTrackMenu, contextMenu: sidebarContextMenu } = useTrackContextMenu();
@@ -199,33 +224,35 @@ function AppShell() {
     });
   }, []);
 
-  // Keyboard shortcut: press "f" (when not typing in a field) to open/toggle Control Center on Filters
+  // Keyboard shortcuts: Ctrl/Cmd+, opens settings; outside text fields, "Shift+F" toggles
+  // fullscreen now-playing and a bare "f" toggles filters.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() !== 'f') return;
-      const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          target.isContentEditable
-        ) {
-          return;
-        }
+      if (isSettingsShortcut(event)) {
+        event.preventDefault();
+        if (!connectModalOpen) openSettings();
+        return;
       }
+      if (isEditableTarget(event.target)) return;
+      if (settingsOpen || connectModalOpen) return;
+      if (isNowPlayingHotkey(event)) {
+        event.preventDefault();
+        setFiltersOpen(false);
+        setNowPlayingOpen((prev) => !prev);
+        return;
+      }
+      if (!isFiltersShortcut(event)) return;
+      // Filters live behind the fullscreen view; don't open them there.
+      if (nowPlayingOpen) return;
       event.preventDefault();
       const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
-      setControlCenterAnchor(isDesktop ? 'sidebar' : 'mobile');
-      setControlCenterSection('filters');
-      setControlCenterOpen((prev) => !prev);
+      setFiltersAnchor(isDesktop ? 'sidebar' : 'mobile');
+      setFiltersOpen((prev) => !prev);
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [openSettings, settingsOpen, connectModalOpen, nowPlayingOpen]);
 
   // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
   const liveFingerprint = useMemo(() => {
@@ -495,7 +522,13 @@ function AppShell() {
     listenAlong.target?.track_uri || listenAlong.target?.user_uri,
   );
 
-  const showControlsIndicator = selectedUsers.length > 0 || listenAlong.active;
+  const hasActiveFilters = selectedUsers.length > 0 || timeframe !== DEFAULT_TIMEFRAME;
+  const visibleAccountProfile =
+    signedOutLocally && live.snapshot?.status !== 'live' ? null : accountProfile;
+  const settingsShortcut = useMemo(() => {
+    const keys = currentSettingsShortcutLabel().split(' ');
+    return keys.join(keys[0] === '⌘' ? '' : '+');
+  }, []);
 
   const renderSidebarContent = (isMobileDrawer: boolean) => (
     <div className="flex h-full flex-col bg-[var(--bg-rail)]">
@@ -515,44 +548,54 @@ function AppShell() {
           </span>
         </button>
 
-        <InfoTooltip content="Controls & filters (F)" side="right">
-          <button
-            ref={isMobileDrawer ? undefined : sidebarControlsRef}
-            type="button"
-            onClick={() => {
-              if (isMobileDrawer) {
-                setMobileNavOpen(false);
-                setControlCenterAnchor('mobile');
-                setControlCenterOpen(true);
-              } else {
-                setControlCenterAnchor('sidebar');
-                setControlCenterOpen((prev) =>
-                  controlCenterAnchor === 'sidebar' ? !prev : true,
-                );
-              }
-            }}
-            aria-expanded={!isMobileDrawer && controlCenterOpen && controlCenterAnchor === 'sidebar'}
-            aria-label="Controls and filters"
-            className={cn(
-              'tactile-press relative inline-flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors cursor-pointer',
-              !isMobileDrawer && controlCenterOpen
-                ? 'bg-white/[0.11] text-white'
-                : 'text-[var(--ink-muted)] hover:bg-white/[0.06] hover:text-white',
-            )}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {showControlsIndicator && (
-              <span
-                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full"
-                style={{
-                  backgroundColor: listenAlong.active
-                    ? listenAlongAccent.accent
-                    : 'var(--accent-ember)',
-                }}
-              />
-            )}
-          </button>
-        </InfoTooltip>
+        <div className="flex items-center gap-0.5">
+          <InfoTooltip content="Filters (F)" side="bottom">
+            <button
+              ref={isMobileDrawer ? undefined : sidebarFiltersRef}
+              type="button"
+              onClick={() => {
+                if (isMobileDrawer) {
+                  setMobileNavOpen(false);
+                  setFiltersAnchor('mobile');
+                  setFiltersOpen(true);
+                } else {
+                  setFiltersAnchor('sidebar');
+                  setFiltersOpen((prev) => (filtersAnchor === 'sidebar' ? !prev : true));
+                }
+              }}
+              aria-expanded={!isMobileDrawer && filtersOpen && filtersAnchor === 'sidebar'}
+              aria-haspopup="dialog"
+              aria-label={hasActiveFilters ? 'Filters (active)' : 'Filters'}
+              className={cn(
+                'tactile-press relative inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+                !isMobileDrawer && filtersOpen
+                  ? 'bg-[var(--surface-raised)] text-white'
+                  : 'text-[var(--ink-body)] hover:bg-[var(--surface-group)] hover:text-white',
+              )}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              {hasActiveFilters && (
+                <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent-ember)] ring-2 ring-[var(--bg-rail)]" />
+              )}
+            </button>
+          </InfoTooltip>
+          <InfoTooltip content={`Settings (${settingsShortcut})`} side="bottom">
+            <button
+              type="button"
+              onClick={() => openSettings()}
+              aria-haspopup="dialog"
+              aria-label="Settings"
+              className={cn(
+                'tactile-press group inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+                settingsOpen
+                  ? 'bg-[var(--surface-raised)] text-white'
+                  : 'text-[var(--ink-body)] hover:bg-[var(--surface-group)] hover:text-white',
+              )}
+            >
+              <Settings className="h-4 w-4 transition-transform duration-500 ease-out group-hover:rotate-45" />
+            </button>
+          </InfoTooltip>
+        </div>
       </div>
 
       {/* Primary Navigation */}
@@ -709,12 +752,13 @@ function AppShell() {
       {/* Account Footer */}
       <div className="shrink-0 border-t border-white/[0.07] p-2.5">
         <AccountBadge
-          profile={accountProfile}
+          profile={visibleAccountProfile}
           liveItem={selfLiveItem}
           isFilteredToSelf={isFilteredToSelf}
           onFilterSelf={handleFilterSelf}
           onConnectSpotify={handleOpenConnectSpotify}
           onSignedOut={handleSignedOut}
+          onOpenSettings={() => openSettings('account')}
           layout="sidebar"
         />
       </div>
@@ -784,36 +828,39 @@ function AppShell() {
                 </button>
               </div>
 
-              <button
-                ref={mobileControlsRef}
-                type="button"
-                onClick={() => {
-                  setControlCenterAnchor('mobile');
-                  setControlCenterOpen((prev) =>
-                    controlCenterAnchor === 'mobile' ? !prev : true,
-                  );
-                }}
-                aria-expanded={controlCenterOpen && controlCenterAnchor === 'mobile'}
-                aria-label="Controls and filters"
-                className={cn(
-                  'tactile-press relative inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors cursor-pointer',
-                  controlCenterOpen
-                    ? 'bg-white/[0.11] text-white'
-                    : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-                )}
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-                {showControlsIndicator && (
-                  <span
-                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full"
-                    style={{
-                      backgroundColor: listenAlong.active
-                        ? listenAlongAccent.accent
-                        : 'var(--accent-ember)',
-                    }}
-                  />
-                )}
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  ref={mobileFiltersRef}
+                  type="button"
+                  onClick={() => {
+                    setFiltersAnchor('mobile');
+                    setFiltersOpen((prev) => (filtersAnchor === 'mobile' ? !prev : true));
+                  }}
+                  aria-expanded={filtersOpen && filtersAnchor === 'mobile'}
+                  aria-haspopup="dialog"
+                  aria-label={hasActiveFilters ? 'Filters (active)' : 'Filters'}
+                  className={cn(
+                    'tactile-press relative inline-flex h-9 w-9 items-center justify-center rounded-[9px] transition-colors cursor-pointer',
+                    filtersOpen
+                      ? 'bg-[var(--surface-raised)] text-white'
+                      : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-group)] hover:text-white',
+                  )}
+                >
+                  <SlidersHorizontal className="h-[18px] w-[18px]" />
+                  {hasActiveFilters && (
+                    <span className="absolute top-2 right-2 h-1.5 w-1.5 rounded-full bg-[var(--accent-ember)] ring-2 ring-[#09090b]" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSettings()}
+                  aria-haspopup="dialog"
+                  aria-label="Settings"
+                  className="tactile-press inline-flex h-9 w-9 items-center justify-center rounded-[9px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-group)] hover:text-white cursor-pointer"
+                >
+                  <Settings className="h-[18px] w-[18px]" />
+                </button>
+              </div>
             </div>
 
             {/* Full-Bleed View Stage (NO centered max-w webpage container!) */}
@@ -939,6 +986,14 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
+            onToggleNowPlaying={() => {
+              setFiltersOpen(false);
+              setNowPlayingOpen((prev) => !prev);
+            }}
+            immersive={nowPlayingOpen}
+            immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
+            immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
+            onPopoverOpenChange={setPlayerPopoverOpen}
             liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
@@ -947,22 +1002,27 @@ function AppShell() {
             }}
           />
 
-          <ControlCenterPopover
-            open={controlCenterOpen}
-            onClose={() => setControlCenterOpen(false)}
-            anchorRef={
-              controlCenterAnchor === 'sidebar' ? sidebarControlsRef : mobileControlsRef
-            }
-            align={controlCenterAnchor === 'sidebar' ? 'start' : 'end'}
-            section={controlCenterSection}
-            onSectionChange={setControlCenterSection}
+          <FiltersPopover
+            open={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            anchorRef={filtersAnchor === 'sidebar' ? sidebarFiltersRef : mobileFiltersRef}
+            align={filtersAnchor === 'sidebar' ? 'start' : 'end'}
             timeframe={timeframe}
             onTimeframeChange={setTimeframe}
             friends={friendOptions}
             selectedUsers={selectedUsers}
             onSelectedUsersChange={setSelectedUsers}
-            liveFriends={visibleLiveFriends}
-            avatarMap={avatarMap}
+          />
+          <SettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            tab={settingsTab}
+            onTabChange={setSettingsTab}
+            profile={visibleAccountProfile}
+            selfLiveItem={selfLiveItem ?? null}
+            friends={friendOptions}
+            onConnectSpotify={handleOpenConnectSpotify}
+            onSignedOut={handleSignedOut}
           />
           <SpotifyConnectModal
             open={connectModalOpen}
@@ -970,6 +1030,14 @@ function AppShell() {
             onConnected={handleSpotifyConnected}
           />
           {sidebarContextMenu}
+          <NowPlayingFullscreen
+            open={nowPlayingOpen}
+            onClose={() => setNowPlayingOpen(false)}
+            avatarMap={avatarMap}
+            onChromeVisibleChange={setNowPlayingChromeVisible}
+            topActionsRef={setNowPlayingTopSlot}
+            keepChrome={playerPopoverOpen}
+          />
         </div>
       </TooltipProvider>
     </MotionConfig>
