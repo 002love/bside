@@ -32,5 +32,10 @@
    - NO ALL-CAPS monospace UI labels/buttons. Use Sentence case sans-serif; reserve `font-mono tabular-nums` strictly for durations (`03:42`), timestamps, and CLI commands.
    - NO badge/pill soup.
 
+7. **Floating Surfaces Are Solid, Never Stacked Glass**:
+   - Modals and popovers use the solid surface tokens in `index.css` (`--surface-overlay` → `--surface-group` → `--surface-raised`), each step a little lighter, separated by `--hairline` borders.
+   - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
+   - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. View filters (time range, listeners) stay in the lightweight `FiltersPopover` because they are changed while looking at the data.
+
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for stage switches, `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).

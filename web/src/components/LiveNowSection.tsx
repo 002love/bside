@@ -232,6 +232,14 @@ function getStatusBanner(snapshot: LiveSnapshot | null, loading: boolean) {
   }
 }
 
+/** Swap of the spotlight's text when the spotlighted track changes. */
+const SPOTLIGHT_SWAP = {
+  initial: { opacity: 0, y: 8 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: -6 },
+  transition: { duration: 0.22, ease: EASE_OUT_EXPO },
+};
+
 function computeProgress(friend: LiveFriendItem, now: number) {
   const hasDuration = friend.duration_ms != null && friend.duration_ms > 0;
   const elapsed = hasDuration
@@ -339,7 +347,7 @@ function CompactLiveTrack({
         {hasDuration && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.06]">
             <div
-              className="h-full transition-[width] duration-1000 ease-linear"
+              className="h-full transition-[width,background-color,box-shadow] duration-1000 ease-linear"
               style={{
                 width: `${pct}%`,
                 backgroundColor: palette.accent,
@@ -512,7 +520,7 @@ function LiveTrackRow({
         <div className="hidden w-32 shrink-0 flex-col gap-1 md:flex">
           <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.08]">
             <div
-              className="h-full rounded-full transition-[width] duration-1000 ease-linear"
+              className="h-full rounded-full transition-[width,background-color,box-shadow] duration-1000 ease-linear"
               style={{
                 width: hasDuration ? `${pct}%` : '100%',
                 backgroundColor: rowPalette.accent,
@@ -610,6 +618,9 @@ export function LiveNowSection({
     ? spinningFriends.filter((f) => f.user_uri !== spotlightFriend.user_uri)
     : [];
 
+  const spotlightKey = spotlightFriend
+    ? `${spotlightFriend.user_uri}:${spotlightFriend.track_uri}`
+    : '';
   const spotlightPalette = useCoverAccent(
     spotlightFriend?.cover_url,
     spotlightFriend?.track_uri || spotlightFriend?.track_name,
@@ -903,51 +914,45 @@ export function LiveNowSection({
               </div>
             </div>
 
-            {/* Spotlight Content */}
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={`${spotlightFriend.user_uri}:${spotlightFriend.track_uri}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                className="group flex flex-col gap-6 sm:flex-row sm:items-stretch"
-              >
-                <CoverArt
-                  src={spotlightFriend.cover_url}
-                  alt={spotlightFriend.track_name}
-                  size="xl"
-                  className="h-44 w-44 shrink-0 self-start rounded-[12px] shadow-[var(--shadow-art)]"
-                />
+            {/* Spotlight Content. The cover and the listener stay mounted and crossfade
+                to the new art themselves; only the text swaps, with a short fade. */}
+            <div className="group flex flex-col gap-6 sm:flex-row sm:items-stretch">
+              <CoverArt
+                src={spotlightFriend.cover_url}
+                alt={spotlightFriend.track_name}
+                size="xl"
+                className="h-44 w-44 shrink-0 self-start rounded-[12px] shadow-[var(--shadow-art)]"
+              />
 
-                <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 py-0.5">
-                  {/* Listener row — flush with top of artwork */}
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onFilterByUser?.(spotlightFriend.user_uri)}
-                      className="tactile-press inline-flex cursor-pointer items-center gap-2 text-left"
-                      title={`Filter analytics by ${spotlightFriend.user_name}`}
-                    >
-                      <UserAvatar
-                        name={spotlightFriend.user_name}
-                        imageUrl={resolveAvatar(spotlightFriend)}
-                        size="sm"
-                        isLive
-                        isSelf={spotlightFriend.is_self}
-                        ringColor={spotlightPalette.accent}
-                      />
-                      <span className="text-[13.5px] font-semibold text-white transition-opacity hover:opacity-85">
-                        {spotlightFriend.user_name}
-                      </span>
-                      {spotlightFriend.is_self && (
-                        <span className="text-xs text-white/60">&middot; You</span>
-                      )}
-                    </button>
-                  </div>
+              <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5 py-0.5">
+                {/* Listener row — flush with top of artwork */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onFilterByUser?.(spotlightFriend.user_uri)}
+                    className="tactile-press inline-flex cursor-pointer items-center gap-2 text-left"
+                    title={`Filter analytics by ${spotlightFriend.user_name}`}
+                  >
+                    <UserAvatar
+                      name={spotlightFriend.user_name}
+                      imageUrl={resolveAvatar(spotlightFriend)}
+                      size="sm"
+                      isLive
+                      isSelf={spotlightFriend.is_self}
+                      ringColor={spotlightPalette.accent}
+                    />
+                    <span className="text-[13.5px] font-semibold text-white transition-opacity hover:opacity-85">
+                      {spotlightFriend.user_name}
+                    </span>
+                    {spotlightFriend.is_self && (
+                      <span className="text-xs text-white/60">&middot; You</span>
+                    )}
+                  </button>
+                </div>
 
-                  {/* Huge Crisp Track Title + Artist & Album */}
-                  <div className="space-y-1">
+                {/* Huge Crisp Track Title + Artist & Album */}
+                <AnimatePresence mode="wait">
+                  <motion.div key={spotlightKey} {...SPOTLIGHT_SWAP} className="space-y-1">
                     <div className="flex items-center gap-2">
                       <a
                         href={spotlightFriend.spotify_url}
@@ -978,10 +983,12 @@ export function LiveNowSection({
                         </span>
                       )}
                     </div>
-                  </div>
+                  </motion.div>
+                </AnimatePresence>
 
-                  {/* Bottom group: Playback actions + Context + Progress Bar flush with bottom of artwork */}
-                  <div className="space-y-3">
+                {/* Bottom group: Playback actions + Context + Progress Bar flush with bottom of artwork */}
+                <AnimatePresence mode="wait">
+                  <motion.div key={spotlightKey} {...SPOTLIGHT_SWAP} className="space-y-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -1073,7 +1080,7 @@ export function LiveNowSection({
                       <div className="max-w-2xl space-y-1">
                         <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/[0.12]">
                           <div
-                            className="h-full rounded-full transition-[width] duration-1000 ease-linear"
+                            className="h-full rounded-full transition-[width,background-color,box-shadow] duration-1000 ease-linear"
                             style={{
                               width: spotlightProgress.hasDuration
                                 ? `${spotlightProgress.pct}%`
@@ -1097,10 +1104,10 @@ export function LiveNowSection({
                         </div>
                       </div>
                     )}
-                  </div>
-                </div>
-              </motion.div>
-            </AnimatePresence>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            </div>
           </div>
         </section>
       ) : (

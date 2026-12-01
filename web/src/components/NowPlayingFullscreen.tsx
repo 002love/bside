@@ -1,0 +1,344 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ChevronDown, Disc3, Headphones } from 'lucide-react';
+import { CoverArt } from '@/components/CoverArt';
+import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useCoverAccent } from '@/lib/extractColor';
+import { getContextLabel } from '@/lib/nowPlaying';
+import { cn } from '@/lib/utils';
+import type { AvatarMap } from '@/types/api';
+
+/** How long the pointer/keyboard must be still before the controls fade out. */
+const CHROME_IDLE_MS = 3_000;
+
+export interface NowPlayingFullscreenProps {
+  open: boolean;
+  onClose: () => void;
+  avatarMap: AvatarMap;
+  /**
+   * Reports whether the controls should be showing. The player bar sits on top of this view
+   * (it is not part of it) and uses this to fade out together with the rest of the chrome.
+   */
+  onChromeVisibleChange?: (visible: boolean) => void;
+  /** Receives the top-right element the player bar portals its secondary buttons into. */
+  topActionsRef?: (node: HTMLDivElement | null) => void;
+  /** Keep the chrome up regardless of activity (e.g. a player-bar popover is open). */
+  keepChrome?: boolean;
+}
+
+/**
+ * Fullscreen "now playing" view. It covers the app (z-45) but stays under popovers and
+ * tooltips (z-50); the regular player bar is raised above it to provide all the controls.
+ * Lyrics will later live beside the cover.
+ */
+export function NowPlayingFullscreen({
+  open,
+  onClose,
+  avatarMap,
+  onChromeVisibleChange,
+  topActionsRef,
+  keepChrome,
+}: NowPlayingFullscreenProps) {
+  return (
+    <AnimatePresence>
+      {open && (
+        <NowPlayingView
+          key="now-playing"
+          onClose={onClose}
+          avatarMap={avatarMap}
+          onChromeVisibleChange={onChromeVisibleChange}
+          topActionsRef={topActionsRef}
+          keepChrome={keepChrome}
+        />
+      )}
+    </AnimatePresence>
+  );
+}
+
+/**
+ * Asks the browser for real fullscreen while the view is mounted (best effort: the overlay
+ * works without it) and closes the view when the user leaves browser fullscreen with Esc.
+ */
+function useDocumentFullscreen(onExit: () => void) {
+  const onExitRef = useRef(onExit);
+  useEffect(() => {
+    onExitRef.current = onExit;
+  }, [onExit]);
+
+  useEffect(() => {
+    let entered = false;
+    let disposed = false;
+    const root = document.documentElement;
+
+    const handleChange = () => {
+      if (document.fullscreenElement) {
+        entered = true;
+      } else if (entered) {
+        entered = false;
+        if (!disposed) onExitRef.current();
+      }
+    };
+    document.addEventListener('fullscreenchange', handleChange);
+
+    if (document.fullscreenEnabled && !document.fullscreenElement && root.requestFullscreen) {
+      try {
+        root.requestFullscreen().catch(() => {});
+      } catch {
+        // Unsupported (some webviews): the overlay alone is the fullscreen view.
+      }
+    }
+
+    return () => {
+      disposed = true;
+      document.removeEventListener('fullscreenchange', handleChange);
+      if (entered && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
+}
+
+/**
+ * Touch screens have no idle pointer to hide the controls from, so they stay put there.
+ * Keyed on a coarse (finger) pointer rather than `hover: none`, which some desktop webviews
+ * report even with a mouse.
+ */
+function shouldAutoHide(): boolean {
+  return typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches;
+}
+
+/** True while the user has recently moved the pointer or pressed a key. */
+function useRecentActivity(idleMs: number): boolean {
+  const [active, setActive] = useState(true);
+
+  useEffect(() => {
+    let timer = window.setTimeout(() => setActive(false), idleMs);
+    const wake = () => {
+      setActive(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setActive(false), idleMs);
+    };
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
+    window.addEventListener('keydown', wake);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake);
+      window.removeEventListener('keydown', wake);
+    };
+  }, [idleMs]);
+
+  return active;
+}
+
+function NowPlayingView({
+  onClose,
+  avatarMap,
+  onChromeVisibleChange,
+  topActionsRef,
+  keepChrome = false,
+}: Omit<NowPlayingFullscreenProps, 'open'>) {
+  const player = usePlayerContext();
+  const listenAlong = useListenAlongContext();
+
+  const track = player.track;
+  const activeDevice = player.activeDevice;
+  const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
+  const hostPalette = useCoverAccent(
+    listenAlong.target?.cover_url,
+    listenAlong.target?.track_uri || listenAlong.target?.user_uri,
+  );
+  const contextLabel = getContextLabel(player.context);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
+  const [autoHide] = useState(shouldAutoHide);
+  const isActivelyPlaying = player.isPlaying && !player.isPaused;
+  // Keep the controls up while paused or a popover is open; hide them during playback when idle.
+  const chromeVisible = !autoHide || recentlyActive || !isActivelyPlaying || keepChrome;
+
+  useEffect(() => {
+    onChromeVisibleChange?.(chromeVisible);
+  }, [chromeVisible, onChromeVisibleChange]);
+  // Leaving the view must never leave the player bar hidden.
+  useEffect(() => () => onChromeVisibleChange?.(true), [onChromeVisibleChange]);
+
+  const close = useCallback(() => onClose(), [onClose]);
+  useDocumentFullscreen(close);
+
+  // Focus the view itself (not a button) so Space keeps toggling playback.
+  useEffect(() => {
+    containerRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      // An open popover (queue, devices…) takes this Esc for itself. Listening in the capture
+      // phase lets us see the popover before its own handler closes and unmounts it.
+      if (document.querySelector('.bside-popover')) return;
+      event.preventDefault();
+      close();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [close]);
+
+  const hostAvatarUrl = listenAlong.target
+    ? listenAlong.target.user_image_url ??
+      lookupAvatar(avatarMap, listenAlong.target.user_uri, listenAlong.target.user_name)
+    : null;
+
+  const idleHint = activeDevice
+    ? `Ready on ${activeDevice.name}`
+    : player.devices.length > 0
+      ? 'Pick a device from the player to start'
+      : 'Open Spotify on any device';
+
+  const chromeClass = cn(
+    'transition-opacity duration-500',
+    chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
+  );
+
+  return (
+    <motion.div
+      ref={containerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Now playing"
+      tabIndex={-1}
+      initial={{ opacity: 0, scale: 1.02 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 1.02 }}
+      transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+      className={cn(
+        'fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
+        !chromeVisible && 'cursor-none',
+      )}
+    >
+      {/* Background: blurred cover + palette wash melting into the canvas */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        {track?.cover_url && (
+          <img
+            key={track.cover_url}
+            src={track.cover_url}
+            alt=""
+            className="absolute inset-0 h-full w-full scale-125 object-cover opacity-45 blur-[90px] saturate-150"
+          />
+        )}
+        <div
+          className="absolute inset-0 transition-[background] duration-700"
+          style={{
+            background: `radial-gradient(ellipse 80% 70% at 50% 30%, rgba(${palette.rgb}, 0.42) 0%, rgba(${palette.rgb}, 0.14) 50%, transparent 80%), linear-gradient(180deg, ${palette.wash} 0%, ${palette.washMid} 45%, #09090b 100%)`,
+          }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/60" />
+      </div>
+
+      {/* Top: where playback comes from */}
+      <header
+        className={cn(
+          'relative z-10 flex min-h-[52px] items-start justify-between gap-2 px-4 pt-4 sm:gap-4 sm:px-8 sm:pt-6',
+          chromeClass,
+        )}
+      >
+        {/* Phones close the view from here, like Spotify's collapse chevron */}
+        <button
+          type="button"
+          onClick={close}
+          aria-label="Close now playing"
+          className="tactile-press -ml-2 inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/85 sm:hidden"
+        >
+          <ChevronDown className="h-6 w-6" />
+        </button>
+        <div className="min-w-0 flex-1">
+          {contextLabel && (
+            <>
+              <div className="text-[11.5px] text-white/60">Playing from</div>
+              <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
+            </>
+          )}
+        </div>
+        {/* The player bar renders Listen Along, queue and devices here */}
+        <div ref={topActionsRef} className="flex shrink-0 items-center gap-1 sm:gap-1.5" />
+      </header>
+
+      {/* Cover + track info, centered */}
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32">
+        {track ? (
+          <>
+            <motion.div
+              key={track.uri}
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.4, ease: EASE_OUT_EXPO }}
+              className="w-[min(84vw,48vh,600px)] shrink"
+            >
+              <CoverArt
+                src={track.cover_url}
+                alt={track.name}
+                size="fluid"
+                className="rounded-[14px] shadow-[0_30px_80px_rgba(0,0,0,0.6)]"
+              />
+            </motion.div>
+
+            <div className="flex w-full max-w-[min(92vw,900px)] flex-col items-center">
+              <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words sm:text-4xl lg:text-5xl">
+                {track.name}
+              </h2>
+              <p className="mt-2 line-clamp-1 text-base text-white/70 sm:text-lg lg:text-xl">
+                {track.all_artists}
+              </p>
+
+              {listenAlong.active && listenAlong.target && (
+                <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
+                  <UserAvatar
+                    name={listenAlong.target.user_name}
+                    imageUrl={hostAvatarUrl}
+                    size="xs"
+                    isLive={listenAlong.target.playing}
+                    ringColor={hostPalette.accent}
+                  />
+                  <Headphones className="h-3.5 w-3.5 shrink-0" style={{ color: hostPalette.accent }} />
+                  <span className="truncate">
+                    Listening along with{' '}
+                    <span className="font-semibold text-white">{listenAlong.target.user_name}</span>
+                  </span>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex aspect-square w-[min(50vw,28vh)] items-center justify-center rounded-[14px] bg-white/[0.04] ring-1 ring-inset ring-white/[0.08]">
+              <Disc3 className="h-10 w-10 text-[var(--ink-muted)]" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight sm:text-4xl">Nothing playing</h2>
+              <p className="mt-2 text-sm text-white/60 sm:text-base">{idleHint}</p>
+            </div>
+          </>
+        )}
+      </main>
+
+      {/* Thin progress line that stays when the controls fade out */}
+      {track && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            'absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/[0.08] transition-opacity duration-500',
+            chromeVisible ? 'opacity-0' : 'opacity-100',
+          )}
+        >
+          <div
+            className="h-full"
+            style={{ width: `${player.progress * 100}%`, backgroundColor: palette.accent }}
+          />
+        </div>
+      )}
+    </motion.div>
+  );
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { cn } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
 
@@ -81,12 +81,6 @@ export function UserAvatar({
   ringColor,
   className,
 }: UserAvatarProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [imageUrl]);
-
   const cfg = SIZE_CLASSES[size];
   const paletteClass = FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length];
   const initials = getInitials(name);
@@ -110,32 +104,28 @@ export function UserAvatar({
       <span
         style={customRingStyle}
         className={cn(
-          'flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--bg-elevated)] ring-1 ring-inset ring-white/12 transition-shadow duration-300',
+          'relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--bg-elevated)] ring-1 ring-inset ring-white/12 transition-shadow duration-300',
           isLive &&
             !ringColor &&
             'ring-[1.5px] ring-[var(--accent-ember)] ring-offset-[1.5px] ring-offset-[var(--bg-canvas)]',
           !isLive && !ringColor && isSelf && 'ring-white/25',
         )}
       >
-        {imageUrl && !imgFailed ? (
-          <img
-            src={imageUrl}
-            alt={name}
-            loading="lazy"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <span
-            className={cn(
-              'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
-              cfg.text,
-              paletteClass,
-            )}
-          >
-            {initials}
-          </span>
-        )}
+        <CrossfadeImage
+          src={imageUrl}
+          alt={name}
+          fallback={
+            <span
+              className={cn(
+                'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
+                cfg.text,
+                paletteClass,
+              )}
+            >
+              {initials}
+            </span>
+          }
+        />
       </span>
     </span>
   );

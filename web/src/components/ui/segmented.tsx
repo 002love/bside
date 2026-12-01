@@ -1,0 +1,111 @@
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { motion } from 'motion/react';
+import { SPRING_SNAPPY } from '@/components/ui/motion';
+import { cn } from '@/lib/utils';
+
+export interface SegmentedOption<T extends string | number> {
+  value: T;
+  label: ReactNode;
+  /** Accessible name when `label` is not plain text. */
+  ariaLabel?: string;
+}
+
+export interface SegmentedControlProps<T extends string | number> {
+  value: T;
+  options: readonly SegmentedOption<T>[];
+  onChange: (value: T) => void;
+  'aria-label': string;
+  disabled?: boolean;
+  size?: 'sm' | 'md';
+  /** Tint for the selected label, e.g. a live cover accent. */
+  accentColor?: string;
+  mono?: boolean;
+  className?: string;
+}
+
+/**
+ * Single-choice segmented control (radiogroup semantics) with a thumb that slides between
+ * options. Arrow keys move the selection, as in a native radio group.
+ */
+export function SegmentedControl<T extends string | number>({
+  value,
+  options,
+  onChange,
+  'aria-label': ariaLabel,
+  disabled = false,
+  size = 'md',
+  accentColor,
+  mono = false,
+  className,
+}: SegmentedControlProps<T>) {
+  const layoutId = useId();
+  const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
+  const selectedIndex = options.findIndex((o) => o.value === value);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const delta =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (!delta || disabled) return;
+    event.preventDefault();
+    const from = selectedIndex < 0 ? 0 : selectedIndex;
+    const next = (from + delta + options.length) % options.length;
+    onChange(options[next].value);
+    buttonsRef.current[next]?.focus();
+  };
+
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      aria-disabled={disabled || undefined}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        'relative grid auto-cols-fr grid-flow-col gap-0.5 rounded-[10px] bg-[var(--surface-nav)] p-[3px] shadow-[inset_0_0_0_1px_var(--hairline)]',
+        disabled && 'pointer-events-none opacity-45',
+        className,
+      )}
+    >
+      {options.map((option, index) => {
+        const active = option.value === value;
+        const focusable = active || (selectedIndex < 0 && index === 0);
+        return (
+          <button
+            key={String(option.value)}
+            ref={(el) => {
+              buttonsRef.current[index] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-label={option.ariaLabel}
+            tabIndex={focusable ? 0 : -1}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'relative isolate cursor-pointer select-none rounded-[7px] px-2 font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              size === 'sm' ? 'h-7 text-[11.5px]' : 'h-8 text-[12.5px]',
+              mono && 'font-mono tabular-nums',
+              active ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',
+            )}
+          >
+            {active && (
+              <motion.span
+                layoutId={layoutId}
+                transition={SPRING_SNAPPY}
+                aria-hidden="true"
+                className="absolute inset-0 -z-10 rounded-[7px] bg-[var(--surface-raised-hover)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)]"
+              />
+            )}
+            <span style={active && accentColor ? { color: accentColor } : undefined}>
+              {option.label}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
