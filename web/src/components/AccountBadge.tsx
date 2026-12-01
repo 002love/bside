@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronsUpDown, ExternalLink, Filter, Loader2, LogIn, LogOut, Users } from 'lucide-react';
+import {
+  ChevronsUpDown,
+  ExternalLink,
+  Filter,
+  Loader2,
+  LogIn,
+  LogOut,
+  Settings,
+  Users,
+} from 'lucide-react';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
 import { Button } from '@/components/ui/button';
 import { PopoverSurface } from '@/components/ui/popover';
+import { signOutOfSpotify, spotifyProfileUrl } from '@/lib/authApi';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
@@ -15,6 +25,7 @@ export interface AccountBadgeProps {
   onFilterSelf?: () => void;
   onConnectSpotify?: () => void;
   onSignedOut?: () => void;
+  onOpenSettings?: () => void;
   layout?: 'compact' | 'sidebar';
   className?: string;
 }
@@ -26,6 +37,7 @@ export function AccountBadge({
   onFilterSelf,
   onConnectSpotify,
   onSignedOut,
+  onOpenSettings,
   layout = 'sidebar',
   className,
 }: AccountBadgeProps) {
@@ -47,17 +59,12 @@ export function AccountBadge({
   const handleSignOut = useCallback(async () => {
     if (loggingOut) return;
     setLoggingOut(true);
-    try {
-      const res = await fetch('/api/auth/logout', { method: 'POST' });
-      if (res.ok) {
-        setSignedOut(true);
-        setOpen(false);
-        onSignedOut?.();
-      }
-    } catch {
-      // Keep current state if logout request fails
-    } finally {
-      setLoggingOut(false);
+    const ok = await signOutOfSpotify();
+    setLoggingOut(false);
+    if (ok) {
+      setSignedOut(true);
+      setOpen(false);
+      onSignedOut?.();
     }
   }, [loggingOut, onSignedOut]);
 
@@ -88,7 +95,7 @@ export function AccountBadge({
 
   const displayName = profile.display_name || profile.username;
   const isListening = Boolean(liveItem?.playing);
-  const profileUrl = `https://open.spotify.com/user/${encodeURIComponent(profile.username)}`;
+  const profileUrl = spotifyProfileUrl(profile.username);
 
   return (
     <div
@@ -225,6 +232,19 @@ export function AccountBadge({
             <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
             <span>Open Spotify profile</span>
           </a>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenSettings();
+              }}
+              className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.07] hover:text-white"
+            >
+              <Settings className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+              <span>Settings</span>
+            </button>
+          )}
 
           <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
