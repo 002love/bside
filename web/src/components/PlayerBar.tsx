@@ -134,6 +134,7 @@ export function PlayerBar({
   const [queueOpen, setQueueOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const [laPopoverTab, setLaPopoverTab] = useState<'hosts' | 'settings'>('hosts');
   const [laCustomInput, setLaCustomInput] = useState('');
   const [laCustomBusy, setLaCustomBusy] = useState(false);
@@ -141,6 +142,7 @@ export function PlayerBar({
   const queueBtnRef = useRef<HTMLButtonElement>(null);
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
+  const volumeBtnRef = useRef<HTMLButtonElement>(null);
 
   const refreshPlayerRef = useRef(player.refresh);
   refreshPlayerRef.current = player.refresh;
@@ -159,7 +161,6 @@ export function PlayerBar({
   }, [devicesOpen]);
 
   // Volume drag state
-  const volumeTrackRef = useRef<HTMLDivElement>(null);
   const [dragVolume, setDragVolume] = useState<number | null>(null);
   const volumeDraggingRef = useRef(false);
   const lastNonZeroVolumeRef = useRef<number>(65);
@@ -214,12 +215,12 @@ export function PlayerBar({
   const supportsVolume = Boolean(activeDevice?.supports_volume);
   const currentVolume = dragVolume ?? player.volumePercent ?? 0;
 
-  const volumeFromClientX = useCallback((clientX: number): number => {
-    const el = volumeTrackRef.current;
-    if (!el) return 0;
-    const rect = el.getBoundingClientRect();
+  // Measures the slider that received the event: there is one in the dock and one in the
+  // phone volume popover.
+  const volumeFromPointer = useCallback((e: ReactPointerEvent<HTMLDivElement>): number => {
+    const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return 0;
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     return Math.round(ratio * 100);
   }, []);
 
@@ -229,17 +230,17 @@ export function PlayerBar({
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       volumeDraggingRef.current = true;
-      const next = volumeFromClientX(e.clientX);
+      const next = volumeFromPointer(e);
       setDragVolume(next);
       if (next > 0) lastNonZeroVolumeRef.current = next;
     },
-    [supportsVolume, volumeFromClientX],
+    [supportsVolume, volumeFromPointer],
   );
 
   const handleVolumePointerMove = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!volumeDraggingRef.current) return;
-      const next = volumeFromClientX(e.clientX);
+      const next = volumeFromPointer(e);
       setDragVolume(next);
       if (next > 0) lastNonZeroVolumeRef.current = next;
       const now = Date.now();
@@ -248,20 +249,20 @@ export function PlayerBar({
         void player.setVolume(next);
       }
     },
-    [player, volumeFromClientX],
+    [player, volumeFromPointer],
   );
 
   const handleVolumePointerUp = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!volumeDraggingRef.current) return;
       volumeDraggingRef.current = false;
-      const next = volumeFromClientX(e.clientX);
+      const next = volumeFromPointer(e);
       if (next > 0) lastNonZeroVolumeRef.current = next;
       lastVolumeCommitAtRef.current = Date.now();
       void player.setVolume(next);
       setDragVolume(null);
     },
-    [player, volumeFromClientX],
+    [player, volumeFromPointer],
   );
 
   const handleVolumePointerCancel = useCallback(() => {
@@ -357,7 +358,63 @@ export function PlayerBar({
         player.context.uri.includes(':album:')),
   );
 
-  const anyPopoverOpen = queueOpen || devicesOpen || laPopoverOpen;
+  const renderVolumeSlider = (widthClass: string) => (
+    <div
+      role="slider"
+      tabIndex={supportsVolume ? 0 : -1}
+      aria-label="Volume"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={currentVolume}
+      aria-disabled={!supportsVolume}
+      onPointerDown={handleVolumePointerDown}
+      onPointerMove={handleVolumePointerMove}
+      onPointerUp={handleVolumePointerUp}
+      onPointerCancel={handleVolumePointerCancel}
+      onKeyDown={(e) => {
+        if (!supportsVolume) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          void player.setVolume(Math.min(100, currentVolume + 5));
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          void player.setVolume(Math.max(0, currentVolume - 5));
+        }
+      }}
+      className={cn(
+        'group/vol relative flex h-5 items-center touch-none focus-visible:outline-none',
+        widthClass,
+        supportsVolume ? 'cursor-pointer' : 'cursor-default opacity-35',
+      )}
+    >
+      <div className="relative h-[3px] w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-[4px]">
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${currentVolume}%`,
+            backgroundColor: supportsVolume
+              ? track
+                ? palette.accent
+                : '#ffffff'
+              : 'rgba(255,255,255,0.3)',
+          }}
+        />
+        {supportsVolume && (
+          <span
+            className={cn(
+              'pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-opacity duration-150',
+              dragVolume != null
+                ? 'opacity-100'
+                : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
+            )}
+            style={{ left: `${currentVolume}%` }}
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  const anyPopoverOpen = queueOpen || devicesOpen || laPopoverOpen || volumeOpen;
   useEffect(() => {
     onPopoverOpenChange?.(anyPopoverOpen);
   }, [anyPopoverOpen, onPopoverOpenChange]);
@@ -386,6 +443,7 @@ export function PlayerBar({
           onClick={() => {
             setQueueOpen(false);
             setDevicesOpen(false);
+            setVolumeOpen(false);
             setLaPopoverTab('hosts');
             setLaPopoverOpen((v) => !v);
           }}
@@ -400,6 +458,7 @@ export function PlayerBar({
           }
           className={cn(
             'tactile-press relative inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors',
+            !actionsInTopSlot && 'max-sm:hidden',
             laPopoverOpen || listenAlong.active
               ? 'bg-white/[0.1] text-white'
               : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
@@ -423,12 +482,14 @@ export function PlayerBar({
             setQueueOpen((v) => !v);
             setDevicesOpen(false);
             setLaPopoverOpen(false);
+            setVolumeOpen(false);
           }}
           aria-label="Playback queue"
           aria-expanded={queueOpen}
           style={queueOpen ? { color: palette.accent } : undefined}
           className={cn(
             'tactile-press relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors',
+            !actionsInTopSlot && 'max-sm:hidden',
             queueOpen
               ? 'bg-white/[0.1] text-white'
               : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
@@ -454,6 +515,7 @@ export function PlayerBar({
             setDevicesOpen((v) => !v);
             setQueueOpen(false);
             setLaPopoverOpen(false);
+            setVolumeOpen(false);
           }}
           aria-label="Spotify devices"
           aria-expanded={devicesOpen}
@@ -480,6 +542,29 @@ export function PlayerBar({
           )}
         </button>
       </InfoTooltip>
+
+      {/* Phone volume: a button that opens a slider (the dock slider doesn't fit on phones) */}
+      {actionsInTopSlot && (
+        <button
+          ref={volumeBtnRef}
+          type="button"
+          onClick={() => {
+            setVolumeOpen((v) => !v);
+            setQueueOpen(false);
+            setDevicesOpen(false);
+            setLaPopoverOpen(false);
+          }}
+          aria-label="Change volume"
+          aria-expanded={volumeOpen}
+          style={volumeOpen ? { color: palette.accent } : undefined}
+          className={cn(
+            'tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors sm:hidden',
+            volumeOpen ? 'bg-white/[0.1] text-white' : 'text-[var(--ink-secondary)]',
+          )}
+        >
+          <VolumeIcon className="h-4 w-4" />
+        </button>
+      )}
     </>
   );
 
@@ -690,15 +775,37 @@ export function PlayerBar({
       </AnimatePresence>
 
       {/* Main Player Row */}
-      <div className="relative z-10 flex h-[74px] items-center justify-between gap-3 px-3 sm:gap-5 sm:px-5">
+      <div
+        className={cn(
+          'relative z-10 flex h-[74px] items-center justify-between gap-3 px-3 sm:gap-5 sm:px-5',
+          // Phones: a compact mini player, or (fullscreen) seek above large transport controls.
+          !immersive && 'max-sm:h-16',
+          immersive &&
+            'max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-0 max-sm:px-5 max-sm:pt-2 max-sm:pb-6',
+        )}
+      >
         {/* LEFT: Track info (the fullscreen view already shows it big: keep the slot for
             centering on wide screens, drop it on phones to give the seek bar room) */}
         <div
           className={cn(
-            'flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none',
+            'relative flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none',
             immersive && 'invisible max-sm:hidden',
           )}
         >
+          {/* Phones: tapping the mini player opens the fullscreen view, like Spotify */}
+          {!immersive && onToggleNowPlaying && (
+            <button
+              type="button"
+              onClick={() => {
+                setQueueOpen(false);
+                setDevicesOpen(false);
+                setLaPopoverOpen(false);
+                onToggleNowPlaying();
+              }}
+              aria-label="Open now playing"
+              className="absolute inset-0 z-10 cursor-pointer sm:hidden"
+            />
+          )}
           {track ? (
             <>
               <div className="group relative shrink-0">
@@ -775,9 +882,20 @@ export function PlayerBar({
         </div>
 
         {/* CENTER: Transport & Seek */}
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 lg:max-w-[680px] xl:max-w-[760px]">
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 lg:max-w-[680px] xl:max-w-[760px]',
+            !immersive && 'max-sm:hidden',
+            immersive && 'max-sm:flex-none max-sm:flex-col-reverse max-sm:gap-3',
+          )}
+        >
           {/* Transport Buttons */}
-          <div className="flex items-center gap-2 sm:gap-3.5">
+          <div
+            className={cn(
+              'flex items-center gap-2 sm:gap-3.5',
+              immersive && 'max-sm:w-full max-sm:justify-between',
+            )}
+          >
             <button
               type="button"
               onClick={() => void player.toggleShuffle()}
@@ -786,13 +904,14 @@ export function PlayerBar({
               aria-pressed={player.shuffle}
               style={player.shuffle ? { color: palette.accent } : undefined}
               className={cn(
-                'tactile-press relative hidden h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35 sm:inline-flex',
+                'tactile-press relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
+                immersive ? 'inline-flex max-sm:h-11 max-sm:w-11' : 'hidden sm:inline-flex',
                 player.shuffle
                   ? 'text-[var(--accent-ember)]'
                   : 'text-[var(--ink-secondary)] hover:text-white',
               )}
             >
-              <Shuffle className="h-3.5 w-3.5" />
+              <Shuffle className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
               {player.shuffle && (
                 <span
                   className="absolute -bottom-0.5 h-1 w-1 rounded-full"
@@ -806,9 +925,14 @@ export function PlayerBar({
               onClick={handlePrevious}
               disabled={!player.restrictions.can_skip_prev && !canSeek && !track}
               aria-label="Previous track"
-              className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35"
+              className={cn(
+                'tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
+                immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
+              )}
             >
-              <SkipBack className="h-4 w-4 fill-current" />
+              <SkipBack
+                className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
+              />
             </button>
 
             <button
@@ -816,14 +940,26 @@ export function PlayerBar({
               onClick={() => void player.togglePlay()}
               disabled={!canPlayPause}
               aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
-              className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform hover:scale-[1.06] hover:bg-white/95 active:scale-[0.95] disabled:pointer-events-none disabled:opacity-40"
+              className={cn(
+                'tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform hover:scale-[1.06] hover:bg-white/95 active:scale-[0.95] disabled:pointer-events-none disabled:opacity-40',
+                immersive && 'max-sm:h-16 max-sm:w-16',
+              )}
             >
               {playToggleBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2
+                  className={cn('h-4 w-4 animate-spin', immersive && 'max-sm:h-7 max-sm:w-7')}
+                />
               ) : isActivelyPlaying ? (
-                <Pause className="h-4 w-4 fill-current" />
+                <Pause
+                  className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
+                />
               ) : (
-                <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
+                <Play
+                  className={cn(
+                    'h-4 w-4 translate-x-[0.5px] fill-current',
+                    immersive && 'max-sm:h-7 max-sm:w-7',
+                  )}
+                />
               )}
             </button>
 
@@ -832,9 +968,14 @@ export function PlayerBar({
               onClick={() => void player.next()}
               disabled={!player.restrictions.can_skip_next && !track}
               aria-label="Next track"
-              className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35"
+              className={cn(
+                'tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
+                immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
+              )}
             >
-              <SkipForward className="h-4 w-4 fill-current" />
+              <SkipForward
+                className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
+              />
             </button>
 
             <button
@@ -849,16 +990,17 @@ export function PlayerBar({
               aria-pressed={player.repeatMode !== 'off'}
               style={player.repeatMode !== 'off' ? { color: palette.accent } : undefined}
               className={cn(
-                'tactile-press relative hidden h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35 sm:inline-flex',
+                'tactile-press relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
+                immersive ? 'inline-flex max-sm:h-11 max-sm:w-11' : 'hidden sm:inline-flex',
                 player.repeatMode !== 'off'
                   ? 'text-[var(--accent-ember)]'
                   : 'text-[var(--ink-secondary)] hover:text-white',
               )}
             >
               {player.repeatMode === 'track' ? (
-                <Repeat1 className="h-3.5 w-3.5" />
+                <Repeat1 className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
               ) : (
-                <Repeat className="h-3.5 w-3.5" />
+                <Repeat className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
               )}
               {player.repeatMode !== 'off' && (
                 <span
@@ -888,10 +1030,16 @@ export function PlayerBar({
               {...seekHandlers}
               className={cn(
                 'group/seek relative flex h-4 flex-1 items-center touch-none focus-visible:outline-none',
+                immersive && 'max-sm:h-7',
                 canSeek ? 'cursor-pointer' : 'cursor-default opacity-60',
               )}
             >
-              <div className="relative h-[3px] w-full overflow-visible rounded-full bg-white/[0.12] transition-[height] duration-150 group-hover/seek:h-[4px]">
+              <div
+                className={cn(
+                  'relative h-[3px] w-full overflow-visible rounded-full bg-white/[0.12] transition-[height] duration-150 group-hover/seek:h-[4px]',
+                  immersive && 'max-sm:h-1',
+                )}
+              >
                 <div
                   className="h-full rounded-full"
                   style={{
@@ -921,7 +1069,12 @@ export function PlayerBar({
         </div>
 
         {/* RIGHT: Listen Along, Queue, Devices, Volume, Fullscreen */}
-        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5 lg:w-[25%] xl:w-[24%]">
+        <div
+          className={cn(
+            'flex shrink-0 items-center justify-end gap-1 sm:gap-1.5 lg:w-[25%] xl:w-[24%]',
+            immersive && 'max-sm:hidden',
+          )}
+        >
           {actionsInTopSlot && immersiveTopSlot
             ? createPortal(sideActions, immersiveTopSlot)
             : sideActions}
@@ -949,59 +1102,7 @@ export function PlayerBar({
               </button>
             </InfoTooltip>
 
-            <div
-              ref={volumeTrackRef}
-              role="slider"
-              tabIndex={supportsVolume ? 0 : -1}
-              aria-label="Volume"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={currentVolume}
-              aria-disabled={!supportsVolume}
-              onPointerDown={handleVolumePointerDown}
-              onPointerMove={handleVolumePointerMove}
-              onPointerUp={handleVolumePointerUp}
-              onPointerCancel={handleVolumePointerCancel}
-              onKeyDown={(e) => {
-                if (!supportsVolume) return;
-                if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  void player.setVolume(Math.min(100, currentVolume + 5));
-                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  void player.setVolume(Math.max(0, currentVolume - 5));
-                }
-              }}
-              className={cn(
-                'group/vol relative flex h-5 w-16 items-center touch-none focus-visible:outline-none lg:w-[72px] xl:w-20 2xl:w-24',
-                supportsVolume ? 'cursor-pointer' : 'cursor-default opacity-35',
-              )}
-            >
-              <div className="relative h-[3px] w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-[4px]">
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${currentVolume}%`,
-                    backgroundColor: supportsVolume
-                      ? track
-                        ? palette.accent
-                        : '#ffffff'
-                      : 'rgba(255,255,255,0.3)',
-                  }}
-                />
-                {supportsVolume && (
-                  <span
-                    className={cn(
-                      'pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-opacity duration-150',
-                      dragVolume != null
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
-                    )}
-                    style={{ left: `${currentVolume}%` }}
-                  />
-                )}
-              </div>
-            </div>
+            {renderVolumeSlider('w-16 lg:w-[72px] xl:w-20 2xl:w-24')}
           </div>
 
           {/* Fullscreen Now Playing */}
@@ -1016,17 +1117,85 @@ export function PlayerBar({
                   setQueueOpen(false);
                   setDevicesOpen(false);
                   setLaPopoverOpen(false);
+                  setVolumeOpen(false);
                   onToggleNowPlaying();
                 }}
                 aria-label={immersive ? 'Exit fullscreen' : 'Open fullscreen now playing'}
-                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+                // Phones open the view by tapping the mini player and close it from its top bar.
+                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white max-sm:hidden"
               >
                 {immersive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
             </InfoTooltip>
           )}
+
+          {/* Phone mini player: play/pause next to the device button */}
+          {!immersive && (
+            <button
+              type="button"
+              onClick={() => void player.togglePlay()}
+              disabled={!canPlayPause}
+              aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
+              className="tactile-press inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white disabled:pointer-events-none disabled:opacity-40 sm:hidden"
+            >
+              {playToggleBusy ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : isActivelyPlaying ? (
+                <Pause className="h-5 w-5 fill-current" />
+              ) : (
+                <Play className="h-5 w-5 fill-current" />
+              )}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Phone mini player: thin progress line along the bottom edge */}
+      {!immersive && track && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-3 bottom-0 z-10 h-[2px] overflow-hidden rounded-full bg-white/[0.12] sm:hidden"
+        >
+          <div
+            className="h-full"
+            style={{ width: `${displayProgress * 100}%`, backgroundColor: palette.accent }}
+          />
+        </div>
+      )}
+
+      {/* Phone volume popover (fullscreen view) */}
+      <PopoverSurface
+        open={volumeOpen}
+        onClose={() => setVolumeOpen(false)}
+        anchorRef={volumeBtnRef}
+        preferredWidth={240}
+        align="end"
+        aria-label="Volume"
+        className="p-3"
+      >
+        {supportsVolume ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
+              className="tactile-press inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-white/80 transition-colors hover:bg-white/[0.08] hover:text-white"
+            >
+              <VolumeIcon className="h-4.5 w-4.5" />
+            </button>
+            {renderVolumeSlider('flex-1 h-8')}
+            <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+              {currentVolume}%
+            </span>
+          </div>
+        ) : (
+          <div className="text-xs text-[var(--ink-secondary)]">
+            {activeDevice
+              ? `${activeDevice.name} doesn't support volume control from here.`
+              : 'No active device.'}
+          </div>
+        )}
+      </PopoverSurface>
 
       {/* Queue Popover */}
       <PopoverSurface

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Disc3, Headphones } from 'lucide-react';
+import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
@@ -100,6 +100,15 @@ function useDocumentFullscreen(onExit: () => void) {
   }, []);
 }
 
+/**
+ * Touch screens have no idle pointer to hide the controls from, so they stay put there.
+ * Keyed on a coarse (finger) pointer rather than `hover: none`, which some desktop webviews
+ * report even with a mouse.
+ */
+function shouldAutoHide(): boolean {
+  return typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches;
+}
+
 /** True while the user has recently moved the pointer or pressed a key. */
 function useRecentActivity(idleMs: number): boolean {
   const [active, setActive] = useState(true);
@@ -146,9 +155,10 @@ function NowPlayingView({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
+  const [autoHide] = useState(shouldAutoHide);
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
   // Keep the controls up while paused or a popover is open; hide them during playback when idle.
-  const chromeVisible = recentlyActive || !isActivelyPlaying || keepChrome;
+  const chromeVisible = !autoHide || recentlyActive || !isActivelyPlaying || keepChrome;
 
   useEffect(() => {
     onChromeVisibleChange?.(chromeVisible);
@@ -231,11 +241,20 @@ function NowPlayingView({
       {/* Top: where playback comes from */}
       <header
         className={cn(
-          'relative z-10 flex min-h-[52px] items-start justify-between gap-4 px-4 pt-4 sm:px-8 sm:pt-6',
+          'relative z-10 flex min-h-[52px] items-start justify-between gap-2 px-4 pt-4 sm:gap-4 sm:px-8 sm:pt-6',
           chromeClass,
         )}
       >
-        <div className="min-w-0">
+        {/* Phones close the view from here, like Spotify's collapse chevron */}
+        <button
+          type="button"
+          onClick={close}
+          aria-label="Close now playing"
+          className="tactile-press -ml-2 inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/85 sm:hidden"
+        >
+          <ChevronDown className="h-6 w-6" />
+        </button>
+        <div className="min-w-0 flex-1">
           {contextLabel && (
             <>
               <div className="text-[11.5px] text-white/60">Playing from</div>
@@ -248,7 +267,7 @@ function NowPlayingView({
       </header>
 
       {/* Cover + track info, centered */}
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4 pt-4 pb-28 text-center sm:gap-8 sm:px-8 sm:pb-32">
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32">
         {track ? (
           <>
             <motion.div
