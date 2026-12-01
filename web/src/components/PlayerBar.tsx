@@ -44,7 +44,8 @@ import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongContext } from '@/headless';
 import { usePlaybackTransport } from '@/hooks/usePlaybackTransport';
-import { useCoverAccent } from '@/lib/extractColor';
+import { usePreloadCovers } from '@/hooks/usePreloadCovers';
+import { accentFadeVars, useCoverAccent } from '@/lib/extractColor';
 import { getContextLabel } from '@/lib/nowPlaying';
 import {
   formatListenAlongError,
@@ -173,6 +174,9 @@ export function PlayerBar({
     listenAlong.target?.cover_url,
     listenAlong.target?.track_uri || listenAlong.target?.user_uri,
   );
+
+  // What plays next: the queue's next track, or (when following) the host's.
+  usePreloadCovers([player.queueNext[0]?.cover_url, listenAlong.target?.cover_url]);
 
   // Remember last non-zero volume for mute toggle
   useEffect(() => {
@@ -584,9 +588,11 @@ export function PlayerBar({
       {track && !immersive && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+          className="accent-fade pointer-events-none absolute inset-0"
           style={{
-            background: `linear-gradient(90deg, rgba(${palette.rgb}, 0.14) 0%, rgba(${palette.rgb}, 0.035) 32%, transparent 64%)`,
+            ...accentFadeVars(`rgba(${palette.rgb}, 0.14)`, `rgba(${palette.rgb}, 0.035)`),
+            background:
+              'linear-gradient(90deg, var(--accent-fade-1) 0%, var(--accent-fade-2) 32%, transparent 64%)',
           }}
         />
       )}
@@ -600,9 +606,11 @@ export function PlayerBar({
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-            className="relative z-10 overflow-hidden border-b border-white/[0.07]"
+            className="accent-fade relative z-10 overflow-hidden border-b border-white/[0.07]"
             style={{
-              background: `linear-gradient(90deg, rgba(${hostPalette.rgb}, 0.18) 0%, rgba(${hostPalette.rgb}, 0.06) 45%, rgba(9, 9, 11, 0.7) 100%)`,
+              ...accentFadeVars(`rgba(${hostPalette.rgb}, 0.18)`, `rgba(${hostPalette.rgb}, 0.06)`),
+              background:
+                'linear-gradient(90deg, var(--accent-fade-1) 0%, var(--accent-fade-2) 45%, rgba(9, 9, 11, 0.7) 100%)',
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 sm:px-6">
@@ -914,7 +922,7 @@ export function PlayerBar({
               <Shuffle className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
               {player.shuffle && (
                 <span
-                  className="absolute -bottom-0.5 h-1 w-1 rounded-full"
+                  className="absolute -bottom-0.5 h-1 w-1 rounded-full transition-colors duration-700"
                   style={{ backgroundColor: palette.accent }}
                 />
               )}
@@ -1004,7 +1012,7 @@ export function PlayerBar({
               )}
               {player.repeatMode !== 'off' && (
                 <span
-                  className="absolute -bottom-0.5 h-1 w-1 rounded-full"
+                  className="absolute -bottom-0.5 h-1 w-1 rounded-full transition-colors duration-700"
                   style={{ backgroundColor: palette.accent }}
                 />
               )}
@@ -1041,7 +1049,7 @@ export function PlayerBar({
                 )}
               >
                 <div
-                  className="h-full rounded-full"
+                  className="h-full rounded-full transition-[background-color,box-shadow] duration-700"
                   style={{
                     width: `${displayProgress * 100}%`,
                     backgroundColor: track ? palette.accent : 'rgba(255,255,255,0.25)',
@@ -1439,9 +1447,11 @@ export function PlayerBar({
               {/* Active Session Section */}
               {listenAlong.active && listenAlong.target && (
                 <div
-                  className="space-y-2.5 rounded-[10px] p-3"
+                  className="accent-fade space-y-2.5 rounded-[10px] p-3"
                   style={{
-                    background: `linear-gradient(135deg, rgba(${hostPalette.rgb}, 0.16) 0%, rgba(255, 255, 255, 0.03) 100%)`,
+                    ...accentFadeVars(`rgba(${hostPalette.rgb}, 0.16)`),
+                    background:
+                      'linear-gradient(135deg, var(--accent-fade-1) 0%, rgba(255, 255, 255, 0.03) 100%)',
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1512,7 +1522,7 @@ export function PlayerBar({
                       <div className="space-y-1">
                         <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.12]">
                           <div
-                            className="h-full rounded-full transition-[width] duration-500 ease-linear"
+                            className="h-full rounded-full transition-[width,background-color] duration-500 ease-linear"
                             style={{
                               width: `${listenAlong.hostProgress * 100}%`,
                               backgroundColor: hostPalette.accent,

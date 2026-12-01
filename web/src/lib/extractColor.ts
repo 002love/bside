@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { loadImage } from '@/lib/imageCache';
 
 export interface AccentPalette {
   /** Vivid, legible accent color for progress bars, dancing EQ bars, active highlights */
@@ -23,8 +24,10 @@ const DEFAULT_PALETTE: AccentPalette = {
 
 const FALLBACK_HUES = [18, 345, 212, 152, 268, 36, 188, 326] as const;
 
-const colorCache = new Map<string, AccentPalette>();
-const inflight = new Map<string, Promise<AccentPalette>>();
+/** Extracted palettes by image URL; `null` means the image had no usable pixels or failed. */
+const PALETTE_CACHE_LIMIT = 256;
+const paletteCache = new Map<string, AccentPalette | null>();
+const inflight = new Map<string, Promise<AccentPalette | null>>();
 
 function hashString(input: string): number {
   let hash = 0;
@@ -137,174 +140,221 @@ export function fallbackPaletteForSeed(seed?: string | null): AccentPalette {
   return buildPaletteFromHsl(hue, 0.68, 0.62);
 }
 
-async function extractPaletteFromImage(imageUrl: string, seed?: string | null): Promise<AccentPalette> {
-  const cached = colorCache.get(imageUrl);
-  if (cached) return cached;
+function rememberPalette(url: string, palette: AccentPalette | null): void {
+  paletteCache.delete(url);
+  paletteCache.set(url, palette);
+  while (paletteCache.size > PALETTE_CACHE_LIMIT) {
+    const oldest = paletteCache.keys().next().value;
+    if (oldest === undefined) break;
+    paletteCache.delete(oldest);
+  }
+}
 
-  const existing = inflight.get(imageUrl);
-  if (existing) return existing;
+/**
+ * The palette already extracted for `url`: a palette, `null` if extraction failed,
+ * or `undefined` if it hasn't been extracted yet.
+ */
+export function peekPalette(url: string): AccentPalette | null | undefined {
+  return paletteCache.get(url);
+}
 
-  const promise = new Promise<AccentPalette>((resolve) => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') {
-      resolve(fallbackPaletteForSeed(seed ?? imageUrl));
-      return;
-    }
+/**
+ * Picks the signature color of an image. Returns `null` if there are no usable
+ * pixels, and throws a `SecurityError` if the image is cross-origin without CORS
+ * (the canvas can't be read).
+ */
+export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
+  const size = 24;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, size, size);
+  const { data } = ctx.getImageData(0, 0, size, size);
 
+  // Bucket hues into 24 sectors weighted by vibrancy so the true signature cover color wins
+  const buckets = Array.from({ length: 24 }, () => ({
+    weight: 0,
+    rSum: 0,
+    gSum: 0,
+    bSum: 0,
+  }));
+
+  let totalR = 0;
+  let totalG = 0;
+  let totalB = 0;
+  let totalCount = 0;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (a < 180) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+
+    totalR += r;
+    totalG += g;
+    totalB += b;
+    totalCount += 1;
+
+    const [h, s, l] = rgbToHsl(r, g, b);
+    if (l < 0.08 || l > 0.93) continue;
+
+    // Strongly reward saturated mid-luminance pixels (like album accent tones)
+    const lumScore = 1 - Math.abs(l - 0.5) * 1.45;
+    const weight = Math.pow(s, 1.45) * Math.max(0.12, lumScore);
+    if (weight < 0.02) continue;
+
+    const idx = Math.floor((h % 360) / 15) % 24;
+    const bucket = buckets[idx];
+    bucket.weight += weight;
+    bucket.rSum += r * weight;
+    bucket.gSum += g * weight;
+    bucket.bSum += b * weight;
+  }
+
+  let best = buckets[0];
+  for (const b of buckets) {
+    if (b.weight > best.weight) best = b;
+  }
+
+  if (best.weight > 0.25) {
+    const r = best.rSum / best.weight;
+    const g = best.gSum / best.weight;
+    const b = best.bSum / best.weight;
+    const [h, s, l] = rgbToHsl(r, g, b);
+    return buildPaletteFromHsl(h, s, l);
+  }
+  if (totalCount > 0) {
+    const [h, s, l] = rgbToHsl(totalR / totalCount, totalG / totalCount, totalB / totalCount);
+    return buildPaletteFromHsl(h, s, l);
+  }
+  return null;
+}
+
+/** A CORS-enabled copy of a cross-origin image, for reading its pixels. */
+function loadCorsImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.decoding = 'async';
-
-    const finishFallback = () => {
-      const fb = fallbackPaletteForSeed(seed ?? imageUrl);
-      colorCache.set(imageUrl, fb);
-      inflight.delete(imageUrl);
-      resolve(fb);
-    };
-
-    img.onerror = finishFallback;
-    img.onload = () => {
-      try {
-        const size = 24;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          finishFallback();
-          return;
-        }
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-
-        // Bucket hues into 24 sectors weighted by vibrancy so the true signature cover color wins
-        const buckets = Array.from({ length: 24 }, () => ({
-          weight: 0,
-          rSum: 0,
-          gSum: 0,
-          bSum: 0,
-        }));
-
-        let totalR = 0;
-        let totalG = 0;
-        let totalB = 0;
-        let totalCount = 0;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const a = data[i + 3];
-          if (a < 180) continue;
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-
-          totalR += r;
-          totalG += g;
-          totalB += b;
-          totalCount += 1;
-
-          const [h, s, l] = rgbToHsl(r, g, b);
-          if (l < 0.08 || l > 0.93) continue;
-
-          // Strongly reward saturated mid-luminance pixels (like album accent tones)
-          const lumScore = 1 - Math.abs(l - 0.5) * 1.45;
-          const weight = Math.pow(s, 1.45) * Math.max(0.12, lumScore);
-          if (weight < 0.02) continue;
-
-          const idx = Math.floor((h % 360) / 15) % 24;
-          const bucket = buckets[idx];
-          bucket.weight += weight;
-          bucket.rSum += r * weight;
-          bucket.gSum += g * weight;
-          bucket.bSum += b * weight;
-        }
-
-        let best = buckets[0];
-        for (const b of buckets) {
-          if (b.weight > best.weight) best = b;
-        }
-
-        let palette: AccentPalette;
-        if (best.weight > 0.25) {
-          const r = best.rSum / best.weight;
-          const g = best.gSum / best.weight;
-          const b = best.bSum / best.weight;
-          const [h, s, l] = rgbToHsl(r, g, b);
-          palette = buildPaletteFromHsl(h, s, l);
-        } else if (totalCount > 0) {
-          const [h, s, l] = rgbToHsl(
-            totalR / totalCount,
-            totalG / totalCount,
-            totalB / totalCount,
-          );
-          palette = buildPaletteFromHsl(h, s, l);
-        } else {
-          palette = fallbackPaletteForSeed(seed ?? imageUrl);
-        }
-
-        colorCache.set(imageUrl, palette);
-        inflight.delete(imageUrl);
-        resolve(palette);
-      } catch {
-        finishFallback();
-      }
-    };
-
-    img.src = imageUrl;
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`failed to load image: ${url}`));
+    img.src = url;
   });
+}
 
-  inflight.set(imageUrl, promise);
+/**
+ * Extracts the palette of the image at `url` (once per URL). Reads the image from
+ * the shared image cache, so it costs no extra request when the image is
+ * same-origin. A cross-origin image can only be read through CORS; that copy is
+ * requested after the shared one has loaded, so it comes from the HTTP cache.
+ * Resolves to `null` if the image can't be loaded or read.
+ */
+export function extractPalette(url: string): Promise<AccentPalette | null> {
+  const known = paletteCache.get(url);
+  if (known !== undefined) return Promise.resolve(known);
+
+  const existing = inflight.get(url);
+  if (existing) return existing;
+
+  if (typeof document === 'undefined') return Promise.resolve(null);
+
+  const promise = loadImage(url)
+    .then((img) => {
+      try {
+        return paletteFromImage(img);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'SecurityError') {
+          return loadCorsImage(url).then(paletteFromImage);
+        }
+        throw err;
+      }
+    })
+    .catch(() => null)
+    .then((palette) => {
+      rememberPalette(url, palette);
+      inflight.delete(url);
+      return palette;
+    });
+
+  inflight.set(url, promise);
   return promise;
+}
+
+/** Loads the images and extracts their palettes ahead of time, so switching to them is instant. */
+export function preloadCovers(urls: Iterable<string | null | undefined>): void {
+  for (const url of new Set(urls)) {
+    if (url) void extractPalette(url);
+  }
+}
+
+/**
+ * Inline style for an element with the `accent-fade` class (see index.css): sets
+ * `--accent-fade-1`, `--accent-fade-2`, ... to `colors`. A background built from
+ * those variables transitions smoothly when the colors change.
+ */
+export function accentFadeVars(...colors: string[]): CSSProperties {
+  const style: Record<string, string> = {};
+  colors.forEach((color, i) => {
+    style[`--accent-fade-${i + 1}`] = color;
+  });
+  return style as CSSProperties;
+}
+
+function samePalette(a: AccentPalette, b: AccentPalette): boolean {
+  return a.accent === b.accent && a.wash === b.wash && a.washMid === b.washMid;
+}
+
+/** The palette for when there's no image (or it couldn't be read). */
+function staticPalette(seed: string | null | undefined, spotifyColorInt?: number | null): AccentPalette {
+  if (spotifyColorInt != null && spotifyColorInt > 0) return paletteFromRgbInt(spotifyColorInt);
+  return fallbackPaletteForSeed(seed);
 }
 
 /**
  * Extracts a vivid, Spotify-grade dynamic accent palette from a track/playlist/avatar image
  * (or directly from Spotify's RGB integer color when provided).
+ *
+ * When the image changes, the previous palette stays until the new image's palette
+ * is ready (immediately, if it was preloaded), so colors change once, from the old
+ * track's straight to the new one's.
  */
 export function useCoverAccent(
   imageUrl?: string | null,
   seed?: string | null,
   spotifyColorInt?: number | null,
 ): AccentPalette {
-  const initial = (): AccentPalette => {
-    if (imageUrl && colorCache.has(imageUrl)) {
-      return colorCache.get(imageUrl)!;
-    }
-    if (spotifyColorInt != null && spotifyColorInt > 0) {
-      return paletteFromRgbInt(spotifyColorInt);
-    }
-    return fallbackPaletteForSeed(seed ?? imageUrl);
-  };
+  const url = imageUrl || null;
+  const fallbackSeed = seed ?? url;
+  const known = url ? peekPalette(url) : undefined;
+  // The palette that's right for the current props, or null while the image's is being extracted.
+  const resolved: AccentPalette | null = !url
+    ? staticPalette(seed, spotifyColorInt)
+    : known === undefined
+      ? null
+      : (known ?? staticPalette(fallbackSeed, spotifyColorInt));
 
-  const [palette, setPalette] = useState<AccentPalette>(initial);
+  // What's on screen. While a new image's palette is pending it keeps the previous
+  // one, so colors go straight from the old track to the new (no fallback in between).
+  const [shown, setShown] = useState<AccentPalette>(
+    () => resolved ?? staticPalette(fallbackSeed, spotifyColorInt),
+  );
+  if (resolved && !samePalette(resolved, shown)) {
+    setShown(resolved);
+  }
 
   useEffect(() => {
-    if (imageUrl) {
-      const cached = colorCache.get(imageUrl);
-      if (cached) {
-        setPalette(cached);
-        return;
-      }
-      if (spotifyColorInt != null && spotifyColorInt > 0) {
-        setPalette(paletteFromRgbInt(spotifyColorInt));
-      } else {
-        setPalette(fallbackPaletteForSeed(seed ?? imageUrl));
-      }
+    if (!url || peekPalette(url) !== undefined) return;
+    let active = true;
+    void extractPalette(url).then((palette) => {
+      if (active) setShown(palette ?? staticPalette(fallbackSeed, spotifyColorInt));
+    });
+    return () => {
+      active = false;
+    };
+  }, [url, fallbackSeed, spotifyColorInt]);
 
-      let active = true;
-      void extractPaletteFromImage(imageUrl, seed).then((extracted) => {
-        if (active) setPalette(extracted);
-      });
-      return () => {
-        active = false;
-      };
-    }
-
-    if (spotifyColorInt != null && spotifyColorInt > 0) {
-      setPalette(paletteFromRgbInt(spotifyColorInt));
-      return;
-    }
-
-    setPalette(fallbackPaletteForSeed(seed));
-  }, [imageUrl, seed, spotifyColorInt]);
-
-  return palette;
+  return resolved && !samePalette(resolved, shown) ? resolved : shown;
 }

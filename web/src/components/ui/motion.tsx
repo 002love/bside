@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { cn } from '@/lib/utils';
-import type { AccentPalette } from '@/lib/extractColor';
+import { accentFadeVars, type AccentPalette } from '@/lib/extractColor';
 
 export const SPRING_SNAPPY = {
   type: 'spring' as const,
@@ -82,8 +82,18 @@ export function AmbientArtGlow({
   const topAlpha = intensity === 'vivid' ? 0.56 : intensity === 'medium' ? 0.42 : 0.26;
   const midAlpha = intensity === 'vivid' ? 0.22 : intensity === 'medium' ? 0.15 : 0.08;
 
-  const gradientBg = palette
-    ? `radial-gradient(ellipse 90% 100% at 15% 0%, rgba(${palette.rgb}, ${topAlpha}) 0%, rgba(${palette.rgb}, ${midAlpha}) 48%, rgba(9, 9, 11, 0) 85%), linear-gradient(180deg, ${palette.wash} 0%, ${palette.washMid} 42%, #09090b 100%)`
+  // Built from `accent-fade` variables so the wash glides to a new track's colors.
+  const gradientStyle = palette
+    ? {
+        ...accentFadeVars(
+          `rgba(${palette.rgb}, ${topAlpha})`,
+          `rgba(${palette.rgb}, ${midAlpha})`,
+          palette.wash,
+          palette.washMid,
+        ),
+        background:
+          'radial-gradient(ellipse 90% 100% at 15% 0%, var(--accent-fade-1) 0%, var(--accent-fade-2) 48%, rgba(9, 9, 11, 0) 85%), linear-gradient(180deg, var(--accent-fade-3) 0%, var(--accent-fade-4) 42%, #09090b 100%)',
+      }
     : undefined;
 
   return (
@@ -94,11 +104,8 @@ export function AmbientArtGlow({
         className,
       )}
     >
-      {gradientBg ? (
-        <div
-          className="absolute inset-0 transition-[background] duration-500"
-          style={{ background: gradientBg }}
-        />
+      {gradientStyle ? (
+        <div className="accent-fade absolute inset-0" style={gradientStyle} />
       ) : (
         imageUrl && (
           <>

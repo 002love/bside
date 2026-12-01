@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { CrossfadeImage } from '@/components/CrossfadeImage';
 
 export interface CoverArtProps {
   src?: string | null;
@@ -47,20 +47,6 @@ export function CoverArt({
   className,
   hoverZoom = false,
 }: CoverArtProps) {
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-
-  const failed = Boolean(src && failedSrc === src);
-  const loaded = Boolean(src && loadedSrc === src);
-
-  useLayoutEffect(() => {
-    const img = imgRef.current;
-    if (src && img && img.complete && img.naturalWidth > 0) {
-      setLoadedSrc(src);
-    }
-  }, [src]);
-
   const cfg = SIZE_CLASSES[size];
   const gradient = FALLBACK_GRADIENTS[hashString(alt || 'bside') % FALLBACK_GRADIENTS.length];
   const Icon = isPrivate ? Lock : kind === 'album' ? Disc3 : Music2;
@@ -73,36 +59,29 @@ export function CoverArt({
         className,
       )}
     >
-      {src && !failed ? (
-        <img
-          key={src}
-          ref={imgRef}
-          src={src}
-          alt={alt}
-          loading="lazy"
-          onLoad={() => setLoadedSrc(src)}
-          onError={() => setFailedSrc(src)}
-          className={cn(
-            'h-full w-full object-cover transition-all duration-300 ease-out',
-            loaded ? 'opacity-100' : 'opacity-0',
-            hoverZoom && 'group-hover:scale-[1.04]',
-          )}
-        />
-      ) : (
-        <div
-          className={cn(
-            'flex h-full w-full items-center justify-center bg-gradient-to-br',
-            gradient,
-          )}
-        >
-          <Icon
+      <CrossfadeImage
+        src={src}
+        alt={alt}
+        imgClassName={cn(
+          'transition-transform duration-300 ease-out',
+          hoverZoom && 'group-hover:scale-[1.04]',
+        )}
+        fallback={
+          <div
             className={cn(
-              cfg.icon,
-              isPrivate ? 'text-[var(--warning)]/80' : 'text-white/30',
+              'flex h-full w-full items-center justify-center bg-gradient-to-br',
+              gradient,
             )}
-          />
-        </div>
-      )}
+          >
+            <Icon
+              className={cn(
+                cfg.icon,
+                isPrivate ? 'text-[var(--warning)]/80' : 'text-white/30',
+              )}
+            />
+          </div>
+        }
+      />
     </div>
   );
 }

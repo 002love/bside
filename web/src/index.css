@@ -206,6 +206,47 @@
   }
 }
 
+/* Incoming layer of a CrossfadeImage: fades in over the picture it replaces. */
+.animate-cover-in {
+  animation: bsideFadeIn 240ms ease-out both;
+}
+
+/*
+ * Colors taken from cover art. A gradient can't be transitioned directly, but
+ * registered <color> properties can: a gradient built from these glides from one
+ * track's colors to the next instead of jumping (where @property isn't supported
+ * it just switches, as before).
+ */
+@property --accent-fade-1 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+@property --accent-fade-2 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+@property --accent-fade-3 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+@property --accent-fade-4 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+.accent-fade {
+  transition-property: --accent-fade-1, --accent-fade-2, --accent-fade-3, --accent-fade-4;
+  transition-duration: 700ms;
+  transition-timing-function: ease;
+}
+
 @keyframes bsidePopoverIn {
   from {
     opacity: 0;

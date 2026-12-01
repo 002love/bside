@@ -37,6 +37,7 @@ import { ProfilesTab } from '@/components/tabs/ProfilesTab';
 import { PlaybackProvider, useListenAlongContext } from '@/headless';
 import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
+import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useCoverAccent } from '@/lib/extractColor';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import {
@@ -108,7 +109,7 @@ function SidebarLiveRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <span
-            className="truncate text-xs font-medium text-white"
+            className="truncate text-xs font-medium text-white transition-colors duration-500"
             style={following ? { color: palette.accent } : undefined}
           >
             {friend.user_name}
@@ -157,6 +158,13 @@ function AppShell() {
 
   const live = useLiveFeed();
   const listenAlong = useListenAlongContext();
+
+  // Every friend's current cover (the spotlight, the rows and Listen along switch
+  // between them) and the followed host's, ready before they're needed.
+  usePreloadCovers([
+    ...(live.snapshot?.friends ?? []).map((friend) => friend.cover_url),
+    listenAlong.target?.cover_url,
+  ]);
 
   // First-visit onboarding: open Spotify Connect modal once when the server is unauthenticated
   useEffect(() => {
