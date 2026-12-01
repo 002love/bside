@@ -135,6 +135,7 @@ function AppShell() {
   const autoPromptedAuthRef = useRef(false);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingChromeVisible, setNowPlayingChromeVisible] = useState(true);
   const [controlCenterSection, setControlCenterSection] =
     useState<ControlCenterSection>('filters');
   const [controlCenterAnchor, setControlCenterAnchor] = useState<'sidebar' | 'mobile'>(
@@ -932,10 +933,12 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
-            onOpenNowPlaying={() => {
+            onToggleNowPlaying={() => {
               setControlCenterOpen(false);
-              setNowPlayingOpen(true);
+              setNowPlayingOpen((prev) => !prev);
             }}
+            immersive={nowPlayingOpen}
+            immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
             liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
@@ -971,6 +974,7 @@ function AppShell() {
             open={nowPlayingOpen}
             onClose={() => setNowPlayingOpen(false)}
             avatarMap={avatarMap}
+            onChromeVisibleChange={setNowPlayingChromeVisible}
           />
         </div>
       </TooltipProvider>

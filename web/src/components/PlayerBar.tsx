@@ -18,6 +18,7 @@ import {
   ListMusic,
   Loader2,
   Maximize2,
+  Minimize2,
   Pause,
   Play,
   RefreshCw,
@@ -61,7 +62,12 @@ export interface PlayerBarProps {
   liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenListenAlong?: () => void;
-  onOpenNowPlaying?: () => void;
+  /** Opens or closes the fullscreen now-playing view. */
+  onToggleNowPlaying?: () => void;
+  /** The fullscreen view is open: the bar floats over it, translucent. */
+  immersive?: boolean;
+  /** In the fullscreen view, the user is idle: fade the bar out with the rest of the chrome. */
+  immersiveHidden?: boolean;
 }
 
 function formatFriendlyError(code: string, message: string): string {
@@ -99,7 +105,9 @@ export function PlayerBar({
   liveFriends = [],
   onSelectPlaylist,
   onOpenListenAlong,
-  onOpenNowPlaying,
+  onToggleNowPlaying,
+  immersive = false,
+  immersiveHidden = false,
 }: PlayerBarProps) {
   const {
     player,
@@ -345,10 +353,21 @@ export function PlayerBar({
   return (
     <footer
       aria-label="Playback controls"
-      className="relative z-30 w-full shrink-0 border-t border-white/[0.08] bg-[#050507]/95 backdrop-blur-xl select-none"
+      className={cn(
+        'relative w-full shrink-0 border-t select-none transition-opacity duration-500',
+        immersive
+          ? 'z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
+          : 'z-30 border-white/[0.08] bg-[#050507]/95 backdrop-blur-xl',
+        // Never fade out from under an open popover.
+        immersiveHidden &&
+          !queueOpen &&
+          !devicesOpen &&
+          !laPopoverOpen &&
+          'pointer-events-none opacity-0',
+      )}
     >
       {/* Subtle dynamic album-art ambient tint along left side of dock */}
-      {track && (
+      {track && !immersive && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 transition-opacity duration-500"
@@ -543,8 +562,14 @@ export function PlayerBar({
 
       {/* Main Player Row */}
       <div className="relative z-10 flex h-[74px] items-center justify-between gap-3 px-3 sm:gap-5 sm:px-5">
-        {/* LEFT: Track info */}
-        <div className="flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none">
+        {/* LEFT: Track info (the fullscreen view already shows it big: keep the slot for
+            centering on wide screens, drop it on phones to give the seek bar room) */}
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none',
+            immersive && 'invisible max-sm:hidden',
+          )}
+        >
           {track ? (
             <>
               <div className="group relative shrink-0">
@@ -881,20 +906,23 @@ export function PlayerBar({
           </InfoTooltip>
 
           {/* Fullscreen Now Playing */}
-          {onOpenNowPlaying && (
-            <InfoTooltip content="Fullscreen (Shift+F)" side="top">
+          {onToggleNowPlaying && (
+            <InfoTooltip
+              content={immersive ? 'Exit fullscreen (Esc)' : 'Fullscreen (Shift+F)'}
+              side="top"
+            >
               <button
                 type="button"
                 onClick={() => {
                   setQueueOpen(false);
                   setDevicesOpen(false);
                   setLaPopoverOpen(false);
-                  onOpenNowPlaying();
+                  onToggleNowPlaying();
                 }}
-                aria-label="Open fullscreen now playing"
+                aria-label={immersive ? 'Exit fullscreen' : 'Open fullscreen now playing'}
                 className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
               >
-                <Maximize2 className="h-4 w-4" />
+                {immersive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
             </InfoTooltip>
           )}
