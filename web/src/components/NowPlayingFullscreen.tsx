@@ -22,6 +22,10 @@ export interface NowPlayingFullscreenProps {
    * (it is not part of it) and uses this to fade out together with the rest of the chrome.
    */
   onChromeVisibleChange?: (visible: boolean) => void;
+  /** Receives the top-right element the player bar portals its secondary buttons into. */
+  topActionsRef?: (node: HTMLDivElement | null) => void;
+  /** Keep the chrome up regardless of activity (e.g. a player-bar popover is open). */
+  keepChrome?: boolean;
 }
 
 /**
@@ -34,6 +38,8 @@ export function NowPlayingFullscreen({
   onClose,
   avatarMap,
   onChromeVisibleChange,
+  topActionsRef,
+  keepChrome,
 }: NowPlayingFullscreenProps) {
   return (
     <AnimatePresence>
@@ -43,6 +49,8 @@ export function NowPlayingFullscreen({
           onClose={onClose}
           avatarMap={avatarMap}
           onChromeVisibleChange={onChromeVisibleChange}
+          topActionsRef={topActionsRef}
+          keepChrome={keepChrome}
         />
       )}
     </AnimatePresence>
@@ -121,6 +129,8 @@ function NowPlayingView({
   onClose,
   avatarMap,
   onChromeVisibleChange,
+  topActionsRef,
+  keepChrome = false,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
   const player = usePlayerContext();
   const listenAlong = useListenAlongContext();
@@ -137,8 +147,8 @@ function NowPlayingView({
   const containerRef = useRef<HTMLDivElement>(null);
   const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
-  // Keep the controls up while paused; hide them during playback when idle.
-  const chromeVisible = recentlyActive || !isActivelyPlaying;
+  // Keep the controls up while paused or a popover is open; hide them during playback when idle.
+  const chromeVisible = recentlyActive || !isActivelyPlaying || keepChrome;
 
   useEffect(() => {
     onChromeVisibleChange?.(chromeVisible);
@@ -220,14 +230,21 @@ function NowPlayingView({
 
       {/* Top: where playback comes from */}
       <header
-        className={cn('relative z-10 min-h-[52px] px-4 pt-4 sm:px-8 sm:pt-6', chromeClass)}
-      >
-        {contextLabel && (
-          <div className="min-w-0">
-            <div className="text-[11.5px] text-white/60">Playing from</div>
-            <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
-          </div>
+        className={cn(
+          'relative z-10 flex min-h-[52px] items-start justify-between gap-4 px-4 pt-4 sm:px-8 sm:pt-6',
+          chromeClass,
         )}
+      >
+        <div className="min-w-0">
+          {contextLabel && (
+            <>
+              <div className="text-[11.5px] text-white/60">Playing from</div>
+              <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
+            </>
+          )}
+        </div>
+        {/* The player bar renders Listen Along, queue and devices here */}
+        <div ref={topActionsRef} className="flex shrink-0 items-center gap-1 sm:gap-1.5" />
       </header>
 
       {/* Cover + track info, centered */}

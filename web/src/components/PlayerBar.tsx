@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -68,6 +69,10 @@ export interface PlayerBarProps {
   immersive?: boolean;
   /** In the fullscreen view, the user is idle: fade the bar out with the rest of the chrome. */
   immersiveHidden?: boolean;
+  /** Where the fullscreen view wants Listen Along, queue and devices (its top-right corner). */
+  immersiveTopSlot?: HTMLElement | null;
+  /** Reports whether one of the bar's popovers is open, so the fullscreen chrome stays up. */
+  onPopoverOpenChange?: (open: boolean) => void;
 }
 
 function formatFriendlyError(code: string, message: string): string {
@@ -108,6 +113,8 @@ export function PlayerBar({
   onToggleNowPlaying,
   immersive = false,
   immersiveHidden = false,
+  immersiveTopSlot = null,
+  onPopoverOpenChange,
 }: PlayerBarProps) {
   const {
     player,
@@ -350,6 +357,132 @@ export function PlayerBar({
         player.context.uri.includes(':album:')),
   );
 
+  const anyPopoverOpen = queueOpen || devicesOpen || laPopoverOpen;
+  useEffect(() => {
+    onPopoverOpenChange?.(anyPopoverOpen);
+  }, [anyPopoverOpen, onPopoverOpenChange]);
+
+  const actionsInTopSlot = immersive && immersiveTopSlot != null;
+  const sideTooltipSide = actionsInTopSlot ? 'bottom' : 'top';
+
+  // Listen Along, queue and devices. In the fullscreen view they move to its top-right corner
+  // (rendered there through a portal, so their state and popovers stay here).
+  const sideActions = (
+    <>
+      {/* Listen Along Trigger Button (always accessible) */}
+      <InfoTooltip
+        content={
+          listenAlong.active
+            ? `Listening along with ${listenAlong.target?.user_name || 'host'} · ${laStatusInfo.label}`
+            : liveHosts.length > 0
+              ? `Listen along (${liveHosts.length} live)`
+              : 'Listen along'
+        }
+        side={sideTooltipSide}
+      >
+        <button
+          ref={laTriggerBtnRef}
+          type="button"
+          onClick={() => {
+            setQueueOpen(false);
+            setDevicesOpen(false);
+            setLaPopoverTab('hosts');
+            setLaPopoverOpen((v) => !v);
+          }}
+          aria-label="Listen along"
+          aria-expanded={laPopoverOpen}
+          style={
+            listenAlong.active
+              ? { color: hostPalette.accent }
+              : laPopoverOpen
+                ? { color: palette.accent }
+                : undefined
+          }
+          className={cn(
+            'tactile-press relative inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors',
+            laPopoverOpen || listenAlong.active
+              ? 'bg-white/[0.1] text-white'
+              : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+          )}
+        >
+          <Headphones className="h-4 w-4 shrink-0" />
+          {!listenAlong.active && liveHosts.length > 0 && (
+            <span className="hidden font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)] xl:inline">
+              {liveHosts.length}
+            </span>
+          )}
+        </button>
+      </InfoTooltip>
+
+      {/* Queue Button */}
+      <InfoTooltip content="Queue" side={sideTooltipSide}>
+        <button
+          ref={queueBtnRef}
+          type="button"
+          onClick={() => {
+            setQueueOpen((v) => !v);
+            setDevicesOpen(false);
+            setLaPopoverOpen(false);
+          }}
+          aria-label="Playback queue"
+          aria-expanded={queueOpen}
+          style={queueOpen ? { color: palette.accent } : undefined}
+          className={cn(
+            'tactile-press relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors',
+            queueOpen
+              ? 'bg-white/[0.1] text-white'
+              : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+          )}
+        >
+          <ListMusic className="h-4 w-4" />
+        </button>
+      </InfoTooltip>
+
+      {/* Devices Picker Button */}
+      <InfoTooltip
+        content={
+          activeDevice
+            ? `Playing on ${activeDevice.name} (click to switch)`
+            : 'Connect to a device'
+        }
+        side={sideTooltipSide}
+      >
+        <button
+          ref={devicesBtnRef}
+          type="button"
+          onClick={() => {
+            setDevicesOpen((v) => !v);
+            setQueueOpen(false);
+            setLaPopoverOpen(false);
+          }}
+          aria-label="Spotify devices"
+          aria-expanded={devicesOpen}
+          style={
+            activeDevice || devicesOpen
+              ? { color: activeDevice ? palette.accent : '#ffffff' }
+              : undefined
+          }
+          className={cn(
+            'tactile-press inline-flex h-8 max-w-[110px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors 2xl:max-w-[155px]',
+            devicesOpen
+              ? 'bg-white/[0.1]'
+              : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+          )}
+        >
+          <DeviceIcon
+            deviceType={activeDevice?.device_type}
+            className="h-4 w-4 shrink-0"
+          />
+          {activeDevice && (
+            <span className="hidden truncate text-[11.5px] xl:inline">
+              {activeDevice.name}
+            </span>
+          )}
+        </button>
+      </InfoTooltip>
+    </>
+  );
+
   return (
     <footer
       aria-label="Playback controls"
@@ -359,11 +492,7 @@ export function PlayerBar({
           ? 'z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
           : 'z-30 border-white/[0.08] bg-[#050507]/95 backdrop-blur-xl',
         // Never fade out from under an open popover.
-        immersiveHidden &&
-          !queueOpen &&
-          !devicesOpen &&
-          !laPopoverOpen &&
-          'pointer-events-none opacity-0',
+        immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
       )}
     >
       {/* Subtle dynamic album-art ambient tint along left side of dock */}
@@ -791,141 +920,11 @@ export function PlayerBar({
           </div>
         </div>
 
-        {/* RIGHT: Listen Along, Queue, Devices, Volume */}
+        {/* RIGHT: Listen Along, Queue, Devices, Volume, Fullscreen */}
         <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5 lg:w-[25%] xl:w-[24%]">
-          {/* Listen Along Trigger Button (always accessible) */}
-          <InfoTooltip
-            content={
-              listenAlong.active
-                ? `Listening along with ${listenAlong.target?.user_name || 'host'} · ${laStatusInfo.label}`
-                : liveHosts.length > 0
-                  ? `Listen along (${liveHosts.length} live)`
-                  : 'Listen along'
-            }
-            side="top"
-          >
-            <button
-              ref={laTriggerBtnRef}
-              type="button"
-              onClick={() => {
-                setQueueOpen(false);
-                setDevicesOpen(false);
-                setLaPopoverTab('hosts');
-                setLaPopoverOpen((v) => !v);
-              }}
-              aria-label="Listen along"
-              aria-expanded={laPopoverOpen}
-              style={
-                listenAlong.active
-                  ? { color: hostPalette.accent }
-                  : laPopoverOpen
-                    ? { color: palette.accent }
-                    : undefined
-              }
-              className={cn(
-                'tactile-press relative inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors',
-                laPopoverOpen || listenAlong.active
-                  ? 'bg-white/[0.1] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-              )}
-            >
-              <Headphones className="h-4 w-4 shrink-0" />
-              {!listenAlong.active && liveHosts.length > 0 && (
-                <span className="hidden font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)] xl:inline">
-                  {liveHosts.length}
-                </span>
-              )}
-            </button>
-          </InfoTooltip>
-
-          {/* Queue Button */}
-          <InfoTooltip content="Queue" side="top">
-            <button
-              ref={queueBtnRef}
-              type="button"
-              onClick={() => {
-                setQueueOpen((v) => !v);
-                setDevicesOpen(false);
-                setLaPopoverOpen(false);
-              }}
-              aria-label="Playback queue"
-              aria-expanded={queueOpen}
-              style={queueOpen ? { color: palette.accent } : undefined}
-              className={cn(
-                'tactile-press relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors',
-                queueOpen
-                  ? 'bg-white/[0.1] text-white'
-                  : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-              )}
-            >
-              <ListMusic className="h-4 w-4" />
-            </button>
-          </InfoTooltip>
-
-          {/* Devices Picker Button */}
-          <InfoTooltip
-            content={
-              activeDevice
-                ? `Playing on ${activeDevice.name} (click to switch)`
-                : 'Connect to a device'
-            }
-            side="top"
-          >
-            <button
-              ref={devicesBtnRef}
-              type="button"
-              onClick={() => {
-                setDevicesOpen((v) => !v);
-                setQueueOpen(false);
-                setLaPopoverOpen(false);
-              }}
-              aria-label="Spotify devices"
-              aria-expanded={devicesOpen}
-              style={
-                activeDevice || devicesOpen
-                  ? { color: activeDevice ? palette.accent : '#ffffff' }
-                  : undefined
-              }
-              className={cn(
-                'tactile-press inline-flex h-8 max-w-[110px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors 2xl:max-w-[155px]',
-                devicesOpen
-                  ? 'bg-white/[0.1]'
-                  : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-              )}
-            >
-              <DeviceIcon
-                deviceType={activeDevice?.device_type}
-                className="h-4 w-4 shrink-0"
-              />
-              {activeDevice && (
-                <span className="hidden truncate text-[11.5px] xl:inline">
-                  {activeDevice.name}
-                </span>
-              )}
-            </button>
-          </InfoTooltip>
-
-          {/* Fullscreen Now Playing */}
-          {onToggleNowPlaying && (
-            <InfoTooltip
-              content={immersive ? 'Exit fullscreen (Esc)' : 'Fullscreen (Shift+F)'}
-              side="top"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setQueueOpen(false);
-                  setDevicesOpen(false);
-                  setLaPopoverOpen(false);
-                  onToggleNowPlaying();
-                }}
-                aria-label={immersive ? 'Exit fullscreen' : 'Open fullscreen now playing'}
-                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
-              >
-                {immersive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
-            </InfoTooltip>
-          )}
+          {actionsInTopSlot && immersiveTopSlot
+            ? createPortal(sideActions, immersiveTopSlot)
+            : sideActions}
 
           {/* Volume Control */}
           <div className="hidden items-center gap-1.5 sm:flex">
@@ -1004,6 +1003,28 @@ export function PlayerBar({
               </div>
             </div>
           </div>
+
+          {/* Fullscreen Now Playing */}
+          {onToggleNowPlaying && (
+            <InfoTooltip
+              content={immersive ? 'Exit fullscreen (Esc)' : 'Fullscreen (Shift+F)'}
+              side="top"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setQueueOpen(false);
+                  setDevicesOpen(false);
+                  setLaPopoverOpen(false);
+                  onToggleNowPlaying();
+                }}
+                aria-label={immersive ? 'Exit fullscreen' : 'Open fullscreen now playing'}
+                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+              >
+                {immersive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            </InfoTooltip>
+          )}
         </div>
       </div>
 

@@ -136,6 +136,8 @@ function AppShell() {
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [nowPlayingChromeVisible, setNowPlayingChromeVisible] = useState(true);
+  const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
+  const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
   const [controlCenterSection, setControlCenterSection] =
     useState<ControlCenterSection>('filters');
   const [controlCenterAnchor, setControlCenterAnchor] = useState<'sidebar' | 'mobile'>(
@@ -939,6 +941,8 @@ function AppShell() {
             }}
             immersive={nowPlayingOpen}
             immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
+            immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
+            onPopoverOpenChange={setPlayerPopoverOpen}
             liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
@@ -975,6 +979,8 @@ function AppShell() {
             onClose={() => setNowPlayingOpen(false)}
             avatarMap={avatarMap}
             onChromeVisibleChange={setNowPlayingChromeVisible}
+            topActionsRef={setNowPlayingTopSlot}
+            keepChrome={playerPopoverOpen}
           />
         </div>
       </TooltipProvider>
