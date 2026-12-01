@@ -23,6 +23,7 @@ import {
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
+import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
@@ -38,6 +39,7 @@ import { PlaybackProvider, useListenAlongContext } from '@/headless';
 import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
+import { isNowPlayingHotkey, isTypingTarget } from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
 import type {
   AccountProfile,
@@ -132,6 +134,10 @@ function AppShell() {
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const autoPromptedAuthRef = useRef(false);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingChromeVisible, setNowPlayingChromeVisible] = useState(true);
+  const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
+  const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
   const [controlCenterSection, setControlCenterSection] =
     useState<ControlCenterSection>('filters');
   const [controlCenterAnchor, setControlCenterAnchor] = useState<'sidebar' | 'mobile'>(
@@ -191,23 +197,21 @@ function AppShell() {
     });
   }, []);
 
-  // Keyboard shortcut: press "f" (when not typing in a field) to open/toggle Control Center on Filters
+  // Keyboard shortcuts (when not typing in a field):
+  // "Shift+F" toggles the fullscreen now-playing view, "f" opens/toggles Control Center on Filters
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() !== 'f') return;
-      const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          target.isContentEditable
-        ) {
-          return;
-        }
+      if (isTypingTarget(event.target)) return;
+      if (isNowPlayingHotkey(event)) {
+        event.preventDefault();
+        setControlCenterOpen(false);
+        setNowPlayingOpen((prev) => !prev);
+        return;
       }
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'f') return;
+      // Filters live behind the fullscreen view; don't open them there.
+      if (nowPlayingOpen) return;
       event.preventDefault();
       const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
       setControlCenterAnchor(isDesktop ? 'sidebar' : 'mobile');
@@ -217,7 +221,7 @@ function AppShell() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [nowPlayingOpen]);
 
   // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
   const liveFingerprint = useMemo(() => {
@@ -931,6 +935,14 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
+            onToggleNowPlaying={() => {
+              setControlCenterOpen(false);
+              setNowPlayingOpen((prev) => !prev);
+            }}
+            immersive={nowPlayingOpen}
+            immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
+            immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
+            onPopoverOpenChange={setPlayerPopoverOpen}
             liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
@@ -962,6 +974,14 @@ function AppShell() {
             onConnected={handleSpotifyConnected}
           />
           {sidebarContextMenu}
+          <NowPlayingFullscreen
+            open={nowPlayingOpen}
+            onClose={() => setNowPlayingOpen(false)}
+            avatarMap={avatarMap}
+            onChromeVisibleChange={setNowPlayingChromeVisible}
+            topActionsRef={setNowPlayingTopSlot}
+            keepChrome={playerPopoverOpen}
+          />
         </div>
       </TooltipProvider>
     </MotionConfig>
