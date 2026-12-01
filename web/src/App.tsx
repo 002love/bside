@@ -22,6 +22,7 @@ import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LiveNowSection } from '@/components/LiveNowSection';
+import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
@@ -37,6 +38,7 @@ import { PlaybackProvider, useListenAlongContext } from '@/headless';
 import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
+import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import {
   currentSettingsShortcutLabel,
   isEditableTarget,
@@ -146,6 +148,10 @@ function AppShell() {
   // Signing out leaves the archived self-profile in the friends list, so remember it here
   // until Spotify is connected again.
   const [signedOutLocally, setSignedOutLocally] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingChromeVisible, setNowPlayingChromeVisible] = useState(true);
+  const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
+  const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
@@ -168,12 +174,14 @@ function AppShell() {
   const handleOpenConnectSpotify = useCallback(() => {
     setMobileNavOpen(false);
     setSettingsOpen(false);
+    setNowPlayingOpen(false);
     setConnectModalOpen(true);
   }, []);
 
   const openSettings = useCallback((tab?: SettingsTab) => {
     setMobileNavOpen(false);
     setFiltersOpen(false);
+    setNowPlayingOpen(false);
     if (tab) setSettingsTab(tab);
     setSettingsOpen(true);
   }, []);
@@ -208,7 +216,8 @@ function AppShell() {
     });
   }, []);
 
-  // Keyboard shortcuts: Ctrl/Cmd+, opens settings; a bare "f" (outside text fields) toggles filters.
+  // Keyboard shortcuts: Ctrl/Cmd+, opens settings; outside text fields, "Shift+F" toggles
+  // fullscreen now-playing and a bare "f" toggles filters.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSettingsShortcut(event)) {
@@ -216,8 +225,17 @@ function AppShell() {
         if (!connectModalOpen) openSettings();
         return;
       }
-      if (!isFiltersShortcut(event) || isEditableTarget(event.target)) return;
+      if (isEditableTarget(event.target)) return;
       if (settingsOpen || connectModalOpen) return;
+      if (isNowPlayingHotkey(event)) {
+        event.preventDefault();
+        setFiltersOpen(false);
+        setNowPlayingOpen((prev) => !prev);
+        return;
+      }
+      if (!isFiltersShortcut(event)) return;
+      // Filters live behind the fullscreen view; don't open them there.
+      if (nowPlayingOpen) return;
       event.preventDefault();
       const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
       setFiltersAnchor(isDesktop ? 'sidebar' : 'mobile');
@@ -226,7 +244,7 @@ function AppShell() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openSettings, settingsOpen, connectModalOpen]);
+  }, [openSettings, settingsOpen, connectModalOpen, nowPlayingOpen]);
 
   // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
   const liveFingerprint = useMemo(() => {
@@ -960,6 +978,14 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
+            onToggleNowPlaying={() => {
+              setFiltersOpen(false);
+              setNowPlayingOpen((prev) => !prev);
+            }}
+            immersive={nowPlayingOpen}
+            immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
+            immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
+            onPopoverOpenChange={setPlayerPopoverOpen}
             liveFriends={visibleLiveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => {
@@ -996,6 +1022,14 @@ function AppShell() {
             onConnected={handleSpotifyConnected}
           />
           {sidebarContextMenu}
+          <NowPlayingFullscreen
+            open={nowPlayingOpen}
+            onClose={() => setNowPlayingOpen(false)}
+            avatarMap={avatarMap}
+            onChromeVisibleChange={setNowPlayingChromeVisible}
+            topActionsRef={setNowPlayingTopSlot}
+            keepChrome={playerPopoverOpen}
+          />
         </div>
       </TooltipProvider>
     </MotionConfig>

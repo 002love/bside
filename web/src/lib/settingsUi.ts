@@ -19,10 +19,14 @@ export function isSettingsShortcut(event: ShortcutEvent): boolean {
   );
 }
 
-/** A bare "f" toggles the filters panel; modified presses stay with the browser (Ctrl+F). */
+/** A bare "f" toggles the filters panel; modified presses stay with the browser (Ctrl+F) or fullscreen (Shift+F). */
 export function isFiltersShortcut(event: ShortcutEvent): boolean {
   return (
-    event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey && !event.altKey
+    event.key.toLowerCase() === 'f' &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey
   );
 }
 

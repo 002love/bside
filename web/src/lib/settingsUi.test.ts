@@ -40,10 +40,11 @@ describe('isFiltersShortcut', () => {
     expect(isFiltersShortcut(key({ key: 'F' }))).toBe(true);
   });
 
-  it('leaves modified f alone so browser find keeps working', () => {
+  it('leaves modified f alone so browser find and fullscreen keep working', () => {
     expect(isFiltersShortcut(key({ key: 'f', ctrlKey: true }))).toBe(false);
     expect(isFiltersShortcut(key({ key: 'f', metaKey: true }))).toBe(false);
     expect(isFiltersShortcut(key({ key: 'f', altKey: true }))).toBe(false);
+    expect(isFiltersShortcut(key({ key: 'f', shiftKey: true }))).toBe(false);
   });
 });
 
