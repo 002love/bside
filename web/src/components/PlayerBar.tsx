@@ -17,6 +17,7 @@ import {
   Headphones,
   ListMusic,
   Loader2,
+  Maximize2,
   Pause,
   Play,
   RefreshCw,
@@ -60,6 +61,7 @@ export interface PlayerBarProps {
   liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenListenAlong?: () => void;
+  onOpenNowPlaying?: () => void;
 }
 
 function formatFriendlyError(code: string, message: string): string {
@@ -97,6 +99,7 @@ export function PlayerBar({
   liveFriends = [],
   onSelectPlaylist,
   onOpenListenAlong,
+  onOpenNowPlaying,
 }: PlayerBarProps) {
   const {
     player,
@@ -876,6 +879,25 @@ export function PlayerBar({
               )}
             </button>
           </InfoTooltip>
+
+          {/* Fullscreen Now Playing */}
+          {onOpenNowPlaying && (
+            <InfoTooltip content="Fullscreen (Shift+F)" side="top">
+              <button
+                type="button"
+                onClick={() => {
+                  setQueueOpen(false);
+                  setDevicesOpen(false);
+                  setLaPopoverOpen(false);
+                  onOpenNowPlaying();
+                }}
+                aria-label="Open fullscreen now playing"
+                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+              >
+                <Maximize2 className="h-4 w-4" />
+              </button>
+            </InfoTooltip>
+          )}
 
           {/* Volume Control */}
           <div className="hidden items-center gap-1.5 sm:flex">
