@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -40,18 +39,18 @@ import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { DeviceIcon } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongContext } from '@/headless';
+import { usePlaybackTransport } from '@/hooks/usePlaybackTransport';
 import { useCoverAccent } from '@/lib/extractColor';
+import { getContextLabel } from '@/lib/nowPlaying';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
 } from '@/lib/listenAlongUi';
 import {
   cn,
-  formatContextLabel,
   formatDuration,
   isInspectableContext,
-  isSingleTrackContext,
 } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 import type { RepeatMode } from '@/types/player';
@@ -62,8 +61,6 @@ export interface PlayerBarProps {
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenListenAlong?: () => void;
 }
-
-const PREVIOUS_RESTART_THRESHOLD_MS = 3_000;
 
 function formatFriendlyError(code: string, message: string): string {
   switch (code) {
@@ -101,7 +98,19 @@ export function PlayerBar({
   onSelectPlaylist,
   onOpenListenAlong,
 }: PlayerBarProps) {
-  const player = usePlayerContext();
+  const {
+    player,
+    canSeek,
+    displayPositionMs,
+    displayProgress,
+    scrubbing,
+    seekTrackRef,
+    seekHandlers,
+    handlePrevious,
+    isActivelyPlaying,
+    playToggleBusy,
+    canPlayPause,
+  } = usePlaybackTransport();
   const listenAlong = useListenAlongContext();
 
   const [queueOpen, setQueueOpen] = useState(false);
@@ -131,11 +140,6 @@ export function PlayerBar({
     }
   }, [devicesOpen]);
 
-  // Seek scrub state
-  const seekTrackRef = useRef<HTMLDivElement>(null);
-  const [scrubMs, setScrubMs] = useState<number | null>(null);
-  const scrubDraggingRef = useRef(false);
-
   // Volume drag state
   const volumeTrackRef = useRef<HTMLDivElement>(null);
   const [dragVolume, setDragVolume] = useState<number | null>(null);
@@ -157,12 +161,6 @@ export function PlayerBar({
       lastNonZeroVolumeRef.current = player.volumePercent;
     }
   }, [player.volumePercent]);
-
-  // Clear local scrub when track changes
-  useEffect(() => {
-    setScrubMs(null);
-    scrubDraggingRef.current = false;
-  }, [track?.uri]);
 
   // Spacebar toggles play/pause when not typing or focusing an interactive control
   useEffect(() => {
@@ -194,87 +192,6 @@ export function PlayerBar({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [player]);
-
-  const canSeek = Boolean(
-    track && player.durationMs > 0 && player.restrictions.can_seek,
-  );
-  const displayPositionMs = scrubMs ?? player.positionMs;
-  const displayProgress =
-    player.durationMs > 0
-      ? Math.min(1, Math.max(0, displayPositionMs / player.durationMs))
-      : 0;
-
-  const positionFromClientX = useCallback(
-    (clientX: number): number => {
-      const el = seekTrackRef.current;
-      if (!el || player.durationMs <= 0) return 0;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0) return 0;
-      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-      return Math.round(ratio * player.durationMs);
-    },
-    [player.durationMs],
-  );
-
-  const handleSeekPointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canSeek) return;
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      scrubDraggingRef.current = true;
-      setScrubMs(positionFromClientX(e.clientX));
-    },
-    [canSeek, positionFromClientX],
-  );
-
-  const handleSeekPointerMove = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!scrubDraggingRef.current) return;
-      setScrubMs(positionFromClientX(e.clientX));
-    },
-    [positionFromClientX],
-  );
-
-  const handleSeekPointerUp = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!scrubDraggingRef.current) return;
-      scrubDraggingRef.current = false;
-      const targetMs = positionFromClientX(e.clientX);
-      void player.seek(targetMs);
-      setScrubMs(null);
-    },
-    [player, positionFromClientX],
-  );
-
-  const handleSeekPointerCancel = useCallback(() => {
-    scrubDraggingRef.current = false;
-    setScrubMs(null);
-  }, []);
-
-  const handlePrevious = useCallback(() => {
-    if (displayPositionMs >= PREVIOUS_RESTART_THRESHOLD_MS && canSeek) {
-      void player.seek(0);
-    } else {
-      void player.previous();
-    }
-  }, [displayPositionMs, canSeek, player]);
-
-  const handleSeekKeyDown = useCallback(
-    (e: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (!canSeek) return;
-      const step = e.shiftKey ? 15_000 : 5_000;
-      let next: number | null = null;
-      if (e.key === 'ArrowRight') next = Math.min(player.durationMs, player.positionMs + step);
-      else if (e.key === 'ArrowLeft') next = Math.max(0, player.positionMs - step);
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = player.durationMs;
-      if (next != null) {
-        e.preventDefault();
-        void player.seek(next);
-      }
-    },
-    [canSeek, player],
-  );
 
   const supportsVolume = Boolean(activeDevice?.supports_volume);
   const currentVolume = dragVolume ?? player.volumePercent ?? 0;
@@ -351,16 +268,6 @@ export function PlayerBar({
         ? Volume1
         : Volume2;
 
-  const isActivelyPlaying = player.isPlaying && !player.isPaused;
-  const playToggleBusy =
-    player.isBuffering ||
-    player.pendingAction === 'togglePlay' ||
-    player.pendingAction === 'play' ||
-    player.pendingAction === 'pause' ||
-    player.pendingAction === 'resume';
-
-  const canPlayPause = Boolean(track || activeDevice);
-
   const activeError = useMemo(() => {
     if (player.error) {
       return {
@@ -419,12 +326,8 @@ export function PlayerBar({
       lookupAvatar(avatarMap, listenAlong.target.user_uri, listenAlong.target.user_name)
     : null;
 
-  const contextLabel = player.context
-    ? isSingleTrackContext(player.context.context_type, player.context.uri)
-      ? 'Single track'
-      : player.context.name ||
-        (player.context.context_type ? formatContextLabel(player.context.context_type) : null)
-    : null;
+
+  const contextLabel = getContextLabel(player.context);
 
   const canOpenContext = Boolean(
     player.context?.uri &&
@@ -825,11 +728,7 @@ export function PlayerBar({
               aria-valuenow={displayPositionMs}
               aria-valuetext={formatDuration(displayPositionMs)}
               aria-disabled={!canSeek}
-              onPointerDown={handleSeekPointerDown}
-              onPointerMove={handleSeekPointerMove}
-              onPointerUp={handleSeekPointerUp}
-              onPointerCancel={handleSeekPointerCancel}
-              onKeyDown={handleSeekKeyDown}
+              {...seekHandlers}
               className={cn(
                 'group/seek relative flex h-4 flex-1 items-center touch-none focus-visible:outline-none',
                 canSeek ? 'cursor-pointer' : 'cursor-default opacity-60',
@@ -848,7 +747,7 @@ export function PlayerBar({
                   <span
                     className={cn(
                       'pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-opacity duration-150',
-                      scrubMs != null
+                      scrubbing
                         ? 'opacity-100 scale-110'
                         : 'opacity-0 group-hover/seek:opacity-100 group-focus-visible/seek:opacity-100',
                     )}
