@@ -22,9 +22,7 @@
 - **Zero `sp_dc` cookies**: sign in with Spotify's OAuth flow through [`librespot`](https://github.com/librespot-org/librespot). No cookie scraping, no headless browser, no developer app to register.
 - **Local-first**: one binary with embedded SQLite and an embedded web UI. Your data never leaves your machine.
 
-<p align="center">
-  <img src="docs/assets/demo.gif" width="100%" alt="bside dashboard demo: live friend feed, Listen Along, playlist rebuild and stats" />
-</p>
+https://github.com/user-attachments/assets/5847103a-a3b8-4106-99fd-20f26e454562
 
 <table>
   <tr>
