@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <strong>The flip side of Spotify: see what your friends play, play along, and rebuild what they keep private.</strong><br />
+  <strong>The flip side of Spotify: see what your friends play, listen along, and explore your circle's listening history.</strong><br />
   One Rust binary that streams your Spotify Friend Activity in real time and keeps every play in a local database.
 </p>
 
