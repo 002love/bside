@@ -1055,7 +1055,7 @@ fn write_dataset_inner(db: &Database, cat: &Catalog, anchor_ms: i64) -> Result<S
 
     // Logged-at mirrors a watcher seeing each play a few seconds after it started.
     db.conn.execute(
-        "UPDATE listens SET logged_at_ms = played_at_ms + 900 + ((id * 7919) % 7000)",
+        "UPDATE listen_events SET logged_at_ms = played_at_ms + 900 + ((id * 7919) % 7000)",
         [],
     )?;
 

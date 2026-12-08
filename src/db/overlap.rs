@@ -10,7 +10,7 @@ use super::taste_map::{
     build_genre_map, build_user_genre_vector, genre_blend_weight, genre_similarity,
     pair_genre_overlap, resolve_artist_lookup, top_shared_genres,
 };
-use super::{Database, build_users_filter_sql};
+use super::Database;
 
 const ARTIST_SIMILARITY_WEIGHT: f64 = 0.75;
 const TRACK_SIMILARITY_WEIGHT: f64 = 0.25;
@@ -355,15 +355,17 @@ impl Database {
 
         let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let user_clause =
-            build_users_filter_sql(friends_filter, "user_uri", "user_name", &mut bind_values);
+            self.build_user_ids_filter_sql(friends_filter, "e.user_id", &mut bind_values)?;
 
         let sql = format!(
             "
-            SELECT user_uri, user_name, artist_name, track_uri, track_name, played_at_ms, artist_uri
-            FROM listens
-            WHERE played_at_ms >= ?
+            SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name, e.played_at_ms, t.artist_uri
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
-            ORDER BY played_at_ms ASC
+            ORDER BY e.played_at_ms ASC
             "
         );
         let mut stmt = self.conn.prepare(&sql)?;

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 
 pub(super) const LISTENS_MIGRATIONS: &[(&str, &str)] = &[
@@ -27,30 +27,120 @@ pub(super) const LISTENS_MIGRATIONS: &[(&str, &str)] = &[
     ("inferred_repeat", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
+const SCHEMA_VERSION_V2_KEY: &str = "schema_v2_normalized";
+const REPAIR_V1_KEY: &str = "repair_v1_skip_dedupe";
+const REPAIR_V2_KEY: &str = "repair_v2_end_of_track_dedupe";
+const REPAIR_V3_KEY: &str = "repair_v3_per_user_liked_songs";
+const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
+const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
+const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
+
+const LISTENS_VIEW_SQL: &str = "
+CREATE VIEW IF NOT EXISTS listens AS
+SELECT
+    e.id,
+    e.played_at_ms,
+    e.logged_at_ms,
+    u.user_uri,
+    u.user_name,
+    t.track_uri,
+    t.track_name,
+    t.artist_name,
+    t.artist_uri,
+    t.album_name,
+    t.album_uri,
+    c.context_name,
+    c.context_uri,
+    t.item_type,
+    t.all_artists,
+    t.duration_ms,
+    e.popularity,
+    t.explicit,
+    t.track_number,
+    t.disc_number,
+    t.isrc,
+    t.album_type,
+    t.release_date,
+    t.album_label,
+    t.cover_url,
+    c.context_type,
+    c.context_owner,
+    COALESCE(c.context_is_private, 0) AS context_is_private,
+    c.context_image_url,
+    e.is_playing_seen,
+    e.ended_at_ms,
+    e.listened_ms,
+    e.was_skipped,
+    e.inferred_repeat
+FROM listen_events e
+JOIN users u ON u.id = e.user_id
+JOIN tracks t ON t.id = e.track_id
+LEFT JOIN contexts c ON c.id = e.context_id;
+";
+
+pub(super) fn configure_connection(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "
+        PRAGMA busy_timeout = 5000;
+        PRAGMA foreign_keys = ON;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA temp_store = MEMORY;
+        PRAGMA cache_size = -32000;
+        PRAGMA mmap_size = 268435456;
+        ",
+    )?;
+    Ok(())
+}
+
+fn is_schema_fully_initialized(conn: &Connection) -> bool {
+    let count: i64 = conn
+        .query_row(
+            "
+            SELECT COUNT(*) FROM schema_meta
+            WHERE key IN (?1, ?2, ?3, ?4, ?5)
+            ",
+            [
+                SCHEMA_VERSION_V2_KEY,
+                REPAIR_V3_KEY,
+                REPAIR_V4_KEY,
+                REPAIR_V5_KEY,
+                REPAIR_V6_KEY,
+            ],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    count == 5
+}
+
 pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
+    configure_connection(conn)?;
+
+    if is_schema_fully_initialized(conn) {
+        return Ok(());
+    }
+
     conn.execute_batch(
         "
         PRAGMA journal_mode = WAL;
         PRAGMA foreign_keys = ON;
 
-        CREATE TABLE IF NOT EXISTS listens (
+        CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            played_at_ms INTEGER NOT NULL,
-            logged_at_ms INTEGER NOT NULL,
-            user_uri TEXT NOT NULL,
-            user_name TEXT NOT NULL,
-            track_uri TEXT NOT NULL,
+            user_uri TEXT NOT NULL UNIQUE,
+            user_name TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            track_uri TEXT NOT NULL UNIQUE,
             track_name TEXT NOT NULL,
             artist_name TEXT NOT NULL,
             artist_uri TEXT,
             album_name TEXT,
             album_uri TEXT,
-            context_name TEXT,
-            context_uri TEXT,
             item_type TEXT NOT NULL DEFAULT 'track',
             all_artists TEXT,
             duration_ms INTEGER,
-            popularity INTEGER,
             explicit INTEGER,
             track_number INTEGER,
             disc_number INTEGER,
@@ -58,17 +148,34 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             album_type TEXT,
             release_date TEXT,
             album_label TEXT,
-            cover_url TEXT,
+            cover_url TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS contexts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            context_key TEXT NOT NULL UNIQUE,
+            context_uri TEXT,
+            context_name TEXT,
             context_type TEXT,
             context_owner TEXT,
             context_is_private INTEGER NOT NULL DEFAULT 0,
-            context_image_url TEXT,
+            context_image_url TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS listen_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            played_at_ms INTEGER NOT NULL,
+            logged_at_ms INTEGER NOT NULL,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            track_id INTEGER NOT NULL REFERENCES tracks(id),
+            context_id INTEGER REFERENCES contexts(id),
+            popularity INTEGER,
             is_playing_seen INTEGER NOT NULL DEFAULT 0,
             ended_at_ms INTEGER,
             listened_ms INTEGER,
             was_skipped INTEGER,
             inferred_repeat INTEGER NOT NULL DEFAULT 0,
-            UNIQUE(user_uri, track_uri, played_at_ms)
+            UNIQUE(user_id, track_id, played_at_ms)
         );
 
         CREATE TABLE IF NOT EXISTS presence_sessions (
@@ -165,21 +272,25 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
         ",
     )?;
 
-    migrate_listens_table(conn)?;
+    let migrated_legacy = migrate_legacy_listens_if_needed(conn)?;
     migrate_friend_public_playlists_table(conn)?;
+
+    conn.execute_batch(LISTENS_VIEW_SQL)?;
 
     conn.execute_batch(
         "
-        CREATE INDEX IF NOT EXISTS idx_listens_user_time
-            ON listens(user_uri, played_at_ms DESC);
-        CREATE INDEX IF NOT EXISTS idx_listens_time
-            ON listens(played_at_ms DESC);
-        CREATE INDEX IF NOT EXISTS idx_listens_context
-            ON listens(context_uri, context_type);
-        CREATE INDEX IF NOT EXISTS idx_listens_track
-            ON listens(track_uri);
-        CREATE INDEX IF NOT EXISTS idx_listens_artist
-            ON listens(artist_uri);
+        CREATE INDEX IF NOT EXISTS idx_tracks_artist_uri
+            ON tracks(artist_uri);
+        CREATE INDEX IF NOT EXISTS idx_contexts_uri_type
+            ON contexts(context_uri, context_type);
+        CREATE INDEX IF NOT EXISTS idx_listen_events_user_time
+            ON listen_events(user_id, played_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_listen_events_time
+            ON listen_events(played_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_listen_events_track
+            ON listen_events(track_id);
+        CREATE INDEX IF NOT EXISTS idx_listen_events_context
+            ON listen_events(context_id) WHERE context_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_sessions_user
             ON presence_sessions(user_uri, started_at_ms DESC);
         CREATE INDEX IF NOT EXISTS idx_public_playlists_user
@@ -195,15 +306,161 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
 
     run_one_time_repairs(conn)?;
 
+    conn.execute(
+        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, '1')",
+        [SCHEMA_VERSION_V2_KEY],
+    )?;
+
+    if migrated_legacy {
+        // Reclaim space freed by dropping the legacy denormalized `listens` table and its indexes.
+        let _ = conn.execute_batch("VACUUM; PRAGMA optimize;");
+    }
+
     Ok(())
 }
 
-const REPAIR_V1_KEY: &str = "repair_v1_skip_dedupe";
-const REPAIR_V2_KEY: &str = "repair_v2_end_of_track_dedupe";
-const REPAIR_V3_KEY: &str = "repair_v3_per_user_liked_songs";
-const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
-const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
-const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
+/// Migrates a legacy denormalized `listens` table (if present) into the normalized
+/// `users`, `tracks`, `contexts`, and `listen_events` tables, then drops the legacy table
+/// and creates the compatibility `listens` view. Returns `true` if a migration occurred.
+fn migrate_legacy_listens_if_needed(conn: &Connection) -> Result<bool> {
+    let listens_kind: Option<String> = conn
+        .query_row(
+            "SELECT type FROM sqlite_master WHERE name = 'listens' LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+
+    if listens_kind.as_deref() != Some("table") {
+        return Ok(false);
+    }
+
+    // Ensure ancient legacy `listens` tables have all expected columns before reading them.
+    migrate_legacy_listens_columns(conn)?;
+
+    let legacy_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM listens", [], |row| row.get(0))?;
+
+    let tx = conn.unchecked_transaction()?;
+
+    tx.execute_batch(
+        "
+        INSERT INTO users (user_uri, user_name)
+        SELECT user_uri, user_name
+        FROM listens
+        WHERE 1=1
+        ORDER BY played_at_ms ASC, id ASC
+        ON CONFLICT(user_uri) DO UPDATE SET
+            user_name = CASE WHEN excluded.user_name != '' THEN excluded.user_name ELSE users.user_name END;
+
+        INSERT INTO tracks (
+            track_uri, track_name, artist_name, artist_uri,
+            album_name, album_uri, item_type, all_artists,
+            duration_ms, explicit, track_number, disc_number,
+            isrc, album_type, release_date, album_label, cover_url
+        )
+        SELECT
+            track_uri, track_name, artist_name, artist_uri,
+            album_name, album_uri, item_type, all_artists,
+            duration_ms, explicit, track_number, disc_number,
+            isrc, album_type, release_date, album_label, cover_url
+        FROM listens
+        WHERE 1=1
+        ORDER BY played_at_ms ASC, id ASC
+        ON CONFLICT(track_uri) DO UPDATE SET
+            track_name = COALESCE(NULLIF(excluded.track_name, ''), tracks.track_name),
+            artist_name = COALESCE(NULLIF(excluded.artist_name, ''), tracks.artist_name),
+            artist_uri = COALESCE(NULLIF(excluded.artist_uri, ''), tracks.artist_uri),
+            album_name = COALESCE(NULLIF(excluded.album_name, ''), tracks.album_name),
+            album_uri = COALESCE(NULLIF(excluded.album_uri, ''), tracks.album_uri),
+            item_type = COALESCE(NULLIF(excluded.item_type, ''), tracks.item_type),
+            all_artists = COALESCE(NULLIF(excluded.all_artists, ''), tracks.all_artists),
+            duration_ms = COALESCE(excluded.duration_ms, tracks.duration_ms),
+            explicit = COALESCE(excluded.explicit, tracks.explicit),
+            track_number = COALESCE(excluded.track_number, tracks.track_number),
+            disc_number = COALESCE(excluded.disc_number, tracks.disc_number),
+            isrc = COALESCE(NULLIF(excluded.isrc, ''), tracks.isrc),
+            album_type = COALESCE(NULLIF(excluded.album_type, ''), tracks.album_type),
+            release_date = COALESCE(NULLIF(excluded.release_date, ''), tracks.release_date),
+            album_label = COALESCE(NULLIF(excluded.album_label, ''), tracks.album_label),
+            cover_url = COALESCE(NULLIF(excluded.cover_url, ''), tracks.cover_url);
+
+        INSERT INTO contexts (
+            context_key, context_uri, context_name, context_type,
+            context_owner, context_is_private, context_image_url
+        )
+        SELECT
+            CASE
+                WHEN NULLIF(TRIM(context_uri), '') IS NOT NULL THEN context_uri
+                WHEN NULLIF(TRIM(context_name), '') IS NOT NULL THEN 'name:' || context_name
+                WHEN NULLIF(TRIM(context_type), '') IS NOT NULL THEN 'type:' || context_type
+            END AS ctx_key,
+            NULLIF(context_uri, ''),
+            NULLIF(context_name, ''),
+            NULLIF(context_type, ''),
+            NULLIF(context_owner, ''),
+            context_is_private,
+            NULLIF(context_image_url, '')
+        FROM listens
+        WHERE NULLIF(TRIM(context_uri), '') IS NOT NULL
+           OR NULLIF(TRIM(context_name), '') IS NOT NULL
+           OR NULLIF(TRIM(context_type), '') IS NOT NULL
+        ORDER BY played_at_ms ASC, id ASC
+        ON CONFLICT(context_key) DO UPDATE SET
+            context_uri = COALESCE(NULLIF(excluded.context_uri, ''), contexts.context_uri),
+            context_name = COALESCE(NULLIF(excluded.context_name, ''), contexts.context_name),
+            context_type = COALESCE(NULLIF(excluded.context_type, ''), contexts.context_type),
+            context_owner = COALESCE(NULLIF(excluded.context_owner, ''), contexts.context_owner),
+            context_is_private = CASE
+                WHEN excluded.context_is_private = 1 THEN 1
+                ELSE contexts.context_is_private
+            END,
+            context_image_url = COALESCE(NULLIF(excluded.context_image_url, ''), contexts.context_image_url);
+
+        INSERT OR IGNORE INTO listen_events (
+            id, played_at_ms, logged_at_ms, user_id, track_id, context_id,
+            popularity, is_playing_seen, ended_at_ms, listened_ms, was_skipped, inferred_repeat
+        )
+        SELECT
+            l.id,
+            l.played_at_ms,
+            l.logged_at_ms,
+            u.id,
+            t.id,
+            c.id,
+            l.popularity,
+            l.is_playing_seen,
+            l.ended_at_ms,
+            l.listened_ms,
+            l.was_skipped,
+            l.inferred_repeat
+        FROM listens l
+        JOIN users u ON u.user_uri = l.user_uri
+        JOIN tracks t ON t.track_uri = l.track_uri
+        LEFT JOIN contexts c ON c.context_key = CASE
+            WHEN NULLIF(TRIM(l.context_uri), '') IS NOT NULL THEN l.context_uri
+            WHEN NULLIF(TRIM(l.context_name), '') IS NOT NULL THEN 'name:' || l.context_name
+            WHEN NULLIF(TRIM(l.context_type), '') IS NOT NULL THEN 'type:' || l.context_type
+            ELSE NULL
+        END;
+        ",
+    )
+    .context("Failed to migrate legacy `listens` table into normalized tables")?;
+
+    let migrated_count: i64 =
+        tx.query_row("SELECT COUNT(*) FROM listen_events", [], |row| row.get(0))?;
+    if migrated_count < legacy_count {
+        bail!(
+            "Legacy listens migration count mismatch: expected {legacy_count}, migrated {migrated_count}"
+        );
+    }
+
+    tx.execute_batch("DROP TABLE listens;")?;
+    tx.execute_batch(LISTENS_VIEW_SQL)?;
+    tx.commit()?;
+
+    Ok(true)
+}
 
 fn run_one_time_repairs(conn: &Connection) -> Result<()> {
     let v5_done: bool = conn
@@ -302,7 +559,7 @@ fn migrate_friend_public_playlists_table(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn migrate_listens_table(conn: &Connection) -> Result<()> {
+fn migrate_legacy_listens_columns(conn: &Connection) -> Result<()> {
     let mut existing_cols: HashSet<String> = HashSet::new();
     {
         let mut stmt = conn.prepare("PRAGMA table_info(listens)")?;
