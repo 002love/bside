@@ -46,19 +46,20 @@ impl Database {
         let missing_before = now_ms - GENRE_MISSING_RETRY_AFTER_MS;
         let mut stmt = self.conn.prepare(
             "
-            SELECT l.artist_uri, MAX(l.artist_name), COUNT(*) AS plays,
+            SELECT t.artist_uri, MAX(t.artist_name), COUNT(*) AS plays,
                    MAX(CASE WHEN g.artist_uri IS NULL THEN 1 ELSE 0 END) AS never_fetched
-            FROM listens l
-            LEFT JOIN artist_genres g ON g.artist_uri = l.artist_uri
-            WHERE l.artist_uri LIKE 'spotify:artist:%'
-              AND l.item_type = 'track'
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            LEFT JOIN artist_genres g ON g.artist_uri = t.artist_uri
+            WHERE t.artist_uri LIKE 'spotify:artist:%'
+              AND t.item_type = 'track'
               AND (
                     g.artist_uri IS NULL
                  OR (g.status = ?1 AND g.fetched_at_ms < ?2)
                  OR (g.status <> ?1 AND g.fetched_at_ms < ?3)
               )
-            GROUP BY l.artist_uri
-            ORDER BY never_fetched DESC, plays DESC, l.artist_uri ASC
+            GROUP BY t.artist_uri
+            ORDER BY never_fetched DESC, plays DESC, t.artist_uri ASC
             LIMIT ?4
             ",
         )?;
@@ -135,8 +136,10 @@ impl Database {
             SELECT g.artist_uri, g.genres_json, g.status
             FROM artist_genres g
             WHERE g.artist_uri IN (
-                SELECT DISTINCT artist_uri FROM listens
-                WHERE played_at_ms >= ?1 AND artist_uri IS NOT NULL
+                SELECT DISTINCT t.artist_uri
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.played_at_ms >= ?1 AND t.artist_uri IS NOT NULL
             )
             ",
         )?;

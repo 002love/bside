@@ -5,7 +5,7 @@ use chrono::{Duration, Utc};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 use serde::Serialize;
 
-use super::{Database, build_users_filter_sql, single_user_vec, spotify_uri_to_url};
+use super::{Database, single_user_vec, spotify_uri_to_url};
 
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
@@ -74,39 +74,40 @@ impl Database {
         let private_flag = if private_only { 1i64 } else { 0i64 };
 
         let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
-        let user_clause =
-            build_users_filter_sql(users, "l.user_uri", "l.user_name", &mut bind_values);
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
         bind_values.push(SqlValue::Integer(private_flag));
 
         let listeners_sql = format!(
             "
             SELECT
-                COALESCE(NULLIF(l.context_uri, ''), l.context_name) AS ctx_key,
-                l.user_uri,
-                MAX(l.user_name) AS user_name,
+                COALESCE(NULLIF(c.context_uri, ''), c.context_name) AS ctx_key,
+                u.user_uri,
+                MAX(u.user_name) AS user_name,
                 MAX(NULLIF(p.image_url, '')) AS image_url
-            FROM listens l
-            LEFT JOIN friend_profiles p ON p.user_uri = l.user_uri
-            WHERE l.played_at_ms >= ?
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN contexts c ON c.id = e.context_id
+            LEFT JOIN friend_profiles p ON p.user_uri = u.user_uri
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
               AND (
-                  (l.context_uri IS NOT NULL AND l.context_uri != '')
-                  OR (l.context_name IS NOT NULL AND l.context_name != '')
+                  (c.context_uri IS NOT NULL AND c.context_uri != '')
+                  OR (c.context_name IS NOT NULL AND c.context_name != '')
               )
-              AND LOWER(COALESCE(l.context_type, '')) NOT IN ('track', 'search')
-              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:track:%'
-              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:search:%'
+              AND LOWER(COALESCE(c.context_type, '')) NOT IN ('track', 'search')
+              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:track:%'
+              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:search:%'
               AND NOT (
-                  LOWER(COALESCE(l.context_type, '')) = 'other'
-                  AND (l.context_name IS NULL OR l.context_name = '')
+                  LOWER(COALESCE(c.context_type, '')) = 'other'
+                  AND (c.context_name IS NULL OR c.context_name = '')
               )
               AND (
                   ? = 0
-                  OR l.context_is_private = 1
-                  OR LOWER(COALESCE(l.context_type, '')) IN ('liked_songs', 'collection', 'dj')
+                  OR c.context_is_private = 1
+                  OR LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj')
               )
-            GROUP BY ctx_key, l.user_uri
-            ORDER BY MAX(l.played_at_ms) DESC, user_name COLLATE NOCASE ASC
+            GROUP BY ctx_key, u.user_uri
+            ORDER BY MAX(e.played_at_ms) DESC, user_name COLLATE NOCASE ASC
             "
         );
         let mut listeners_by_ctx: HashMap<String, Vec<ContextListener>> = HashMap::new();
@@ -131,63 +132,66 @@ impl Database {
         let sql = format!(
             "
             SELECT
-                l.user_uri,
-                MAX(l.user_name) AS user_name,
-                COALESCE(l.context_uri, '') AS ctx_uri,
+                u.user_uri,
+                MAX(u.user_name) AS user_name,
+                COALESCE(c.context_uri, '') AS ctx_uri,
                 CASE
-                    WHEN LOWER(COALESCE(MAX(NULLIF(l.context_type, '')), '')) IN ('liked_songs', 'collection')
+                    WHEN LOWER(COALESCE(MAX(NULLIF(c.context_type, '')), '')) IN ('liked_songs', 'collection')
                     THEN 'Liked Songs'
-                    WHEN LOWER(COALESCE(MAX(NULLIF(l.context_type, '')), '')) = 'dj'
+                    WHEN LOWER(COALESCE(MAX(NULLIF(c.context_type, '')), '')) = 'dj'
                     THEN 'DJ'
-                    ELSE COALESCE(MAX(NULLIF(l.context_name, '')), '')
+                    ELSE COALESCE(MAX(NULLIF(c.context_name, '')), '')
                 END AS ctx_name,
-                COALESCE(MAX(NULLIF(l.context_type, '')), 'other') AS ctx_type,
+                COALESCE(MAX(NULLIF(c.context_type, '')), 'other') AS ctx_type,
                 CASE
-                    WHEN LOWER(COALESCE(MAX(NULLIF(l.context_type, '')), '')) IN ('liked_songs', 'collection', 'dj')
-                    THEN MAX(l.user_name)
-                    ELSE MAX(NULLIF(l.context_owner, ''))
+                    WHEN LOWER(COALESCE(MAX(NULLIF(c.context_type, '')), '')) IN ('liked_songs', 'collection', 'dj')
+                    THEN MAX(u.user_name)
+                    ELSE MAX(NULLIF(c.context_owner, ''))
                 END AS ctx_owner,
                 MAX(
                     CASE
-                        WHEN LOWER(COALESCE(l.context_type, '')) IN ('liked_songs', 'collection', 'dj') THEN 1
-                        ELSE l.context_is_private
+                        WHEN LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj') THEN 1
+                        ELSE c.context_is_private
                     END
                 ) AS is_priv,
                 COALESCE(
-                    NULLIF(MAX(NULLIF(l.context_image_url, '')), ''),
+                    NULLIF(MAX(NULLIF(c.context_image_url, '')), ''),
                     MAX(fpp.image_url),
-                    MAX(NULLIF(l.cover_url, ''))
+                    MAX(NULLIF(t.cover_url, ''))
                 ) AS image_url,
-                COUNT(DISTINCT l.track_uri) AS unique_tracks,
+                COUNT(DISTINCT e.track_id) AS unique_tracks,
                 COUNT(*) AS total_plays,
-                MIN(l.played_at_ms) AS first_seen_ms,
-                MAX(l.played_at_ms) AS last_seen_ms,
-                COALESCE(NULLIF(l.context_uri, ''), l.context_name) AS ctx_key
-            FROM listens l
+                MIN(e.played_at_ms) AS first_seen_ms,
+                MAX(e.played_at_ms) AS last_seen_ms,
+                COALESCE(NULLIF(c.context_uri, ''), c.context_name) AS ctx_key
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN tracks t ON t.id = e.track_id
+            JOIN contexts c ON c.id = e.context_id
             LEFT JOIN (
                 SELECT playlist_uri, MAX(NULLIF(image_url, '')) AS image_url
                 FROM friend_public_playlists
                 GROUP BY playlist_uri
-            ) fpp ON fpp.playlist_uri = l.context_uri
-            WHERE l.played_at_ms >= ?
+            ) fpp ON fpp.playlist_uri = c.context_uri
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
               AND (
-                  (l.context_uri IS NOT NULL AND l.context_uri != '')
-                  OR (l.context_name IS NOT NULL AND l.context_name != '')
+                  (c.context_uri IS NOT NULL AND c.context_uri != '')
+                  OR (c.context_name IS NOT NULL AND c.context_name != '')
               )
-              AND LOWER(COALESCE(l.context_type, '')) NOT IN ('track', 'search')
-              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:track:%'
-              AND LOWER(COALESCE(l.context_uri, '')) NOT LIKE 'spotify:search:%'
+              AND LOWER(COALESCE(c.context_type, '')) NOT IN ('track', 'search')
+              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:track:%'
+              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:search:%'
               AND NOT (
-                  LOWER(COALESCE(l.context_type, '')) = 'other'
-                  AND (l.context_name IS NULL OR l.context_name = '')
+                  LOWER(COALESCE(c.context_type, '')) = 'other'
+                  AND (c.context_name IS NULL OR c.context_name = '')
               )
               AND (
                   ? = 0
-                  OR l.context_is_private = 1
-                  OR LOWER(COALESCE(l.context_type, '')) IN ('liked_songs', 'collection', 'dj')
+                  OR c.context_is_private = 1
+                  OR LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj')
               )
-            GROUP BY l.user_uri, COALESCE(NULLIF(l.context_uri, ''), l.context_name)
+            GROUP BY u.user_uri, COALESCE(NULLIF(c.context_uri, ''), c.context_name)
             ORDER BY total_plays DESC, last_seen_ms DESC
             "
         );
@@ -243,38 +247,39 @@ impl Database {
         let is_exact_uri = trimmed_query.starts_with("spotify:");
 
         let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
-        let user_clause =
-            build_users_filter_sql(users, "user_uri", "user_name", &mut bind_values);
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
         let ctx_clause = if is_exact_uri {
             bind_values.push(SqlValue::Text(trimmed_query));
-            "LOWER(COALESCE(context_uri, '')) = ?"
+            "LOWER(COALESCE(c.context_uri, '')) = ?"
         } else {
             let ctx_pattern = format!("%{trimmed_query}%");
             bind_values.push(SqlValue::Text(ctx_pattern.clone()));
             bind_values.push(SqlValue::Text(ctx_pattern.clone()));
             bind_values.push(SqlValue::Text(ctx_pattern));
-            "(LOWER(COALESCE(context_uri, '')) LIKE ? OR LOWER(COALESCE(context_name, '')) LIKE ? OR LOWER(COALESCE(context_type, '')) LIKE ?)"
+            "(LOWER(COALESCE(c.context_uri, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(COALESCE(c.context_type, '')) LIKE ?)"
         };
 
         let sql = format!(
             "
             SELECT
-                track_uri,
-                track_name,
-                COALESCE(NULLIF(all_artists, ''), artist_name) AS all_artists_display,
-                album_name,
-                MAX(NULLIF(cover_url, '')) AS cover_url,
-                duration_ms,
-                release_date,
-                popularity,
+                t.track_uri,
+                t.track_name,
+                COALESCE(NULLIF(t.all_artists, ''), t.artist_name) AS all_artists_display,
+                t.album_name,
+                NULLIF(t.cover_url, '') AS cover_url,
+                t.duration_ms,
+                t.release_date,
+                MAX(e.popularity) AS popularity,
                 COUNT(*) AS play_count,
-                MIN(played_at_ms) AS first_seen_ms,
-                MAX(played_at_ms) AS last_seen_ms
-            FROM listens
-            WHERE played_at_ms >= ?
+                MIN(e.played_at_ms) AS first_seen_ms,
+                MAX(e.played_at_ms) AS last_seen_ms
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            JOIN contexts c ON c.id = e.context_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
               AND {ctx_clause}
-            GROUP BY track_uri
+            GROUP BY e.track_id
             ORDER BY play_count DESC, last_seen_ms DESC
             "
         );
