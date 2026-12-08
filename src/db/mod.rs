@@ -137,3 +137,56 @@ pub(super) fn build_users_filter_sql(
 
     format!("({})", parts.join(" OR "))
 }
+
+pub(super) fn compute_context_key(
+    context_uri: Option<&str>,
+    context_name: Option<&str>,
+    context_type: Option<&str>,
+) -> Option<String> {
+    if let Some(uri) = context_uri.filter(|s| !s.trim().is_empty()) {
+        return Some(uri.to_string());
+    }
+    if let Some(name) = context_name.filter(|s| !s.trim().is_empty()) {
+        return Some(format!("name:{name}"));
+    }
+    if let Some(ctx_type) = context_type.filter(|s| !s.trim().is_empty()) {
+        return Some(format!("type:{ctx_type}"));
+    }
+    None
+}
+
+impl Database {
+    /// Resolves user filter strings against the small `users` table into an indexed
+    /// `user_id IN (...)` predicate for `listen_events`.
+    pub(super) fn build_user_ids_filter_sql(
+        &self,
+        users: &[String],
+        user_id_col: &str,
+        bind_values: &mut Vec<SqlValue>,
+    ) -> Result<String> {
+        let mut lookup_params: Vec<SqlValue> = Vec::new();
+        let where_clause =
+            build_users_filter_sql(users, "user_uri", "user_name", &mut lookup_params);
+        if where_clause == "1=1" {
+            return Ok("1=1".to_string());
+        }
+
+        let sql = format!("SELECT id FROM users WHERE {where_clause}");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let ids: Vec<i64> = stmt
+            .query_map(rusqlite::params_from_iter(lookup_params.iter()), |row| {
+                row.get(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        if ids.is_empty() {
+            return Ok("0=1".to_string());
+        }
+
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        for id in ids {
+            bind_values.push(SqlValue::Integer(id));
+        }
+        Ok(format!("{user_id_col} IN ({placeholders})"))
+    }
+}

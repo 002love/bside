@@ -135,6 +135,7 @@ fn migrates_v1_schema_cleanly() {
     std::fs::create_dir_all(&dir).unwrap();
 
     {
+        std::fs::create_dir_all(&dir).unwrap();
         let conn = Connection::open(&db_path).unwrap();
         conn.execute_batch(
             "
@@ -1382,20 +1383,29 @@ fn repair_v3_migrates_legacy_shared_liked_songs_rows() {
             .unwrap();
 
         let now_ms = Utc::now().timestamp_millis();
+        let alice_id = super::listens::upsert_user_conn(&db.conn, "spotify:user:alice", "Alice").unwrap();
+        let bob_id = super::listens::upsert_user_conn(&db.conn, "spotify:user:bob", "Bob").unwrap();
+        let t_a = super::listens::upsert_track_conn(
+            &db.conn, "spotify:track:t_a", "Alice Track", "Artist A",
+            None, None, None, "track", None, None, None, None, None, None, None, None, None, None,
+        ).unwrap();
+        let t_b = super::listens::upsert_track_conn(
+            &db.conn, "spotify:track:t_b", "Bob Track", "Artist B",
+            None, None, None, "track", None, None, None, None, None, None, None, None, None, None,
+        ).unwrap();
+        let c_a = super::listens::upsert_context_conn(
+            &db.conn, Some("spotify:collection"), Some("Liked Songs"), Some("collection"), Some("spotify"), 0, None,
+        ).unwrap();
+        let c_b = super::listens::upsert_context_conn(
+            &db.conn, Some("spotify:user:spotify:collection"), Some("Liked Songs"), Some("collection"), Some("spotify"), 0, None,
+        ).unwrap();
         db.conn
             .execute(
                 "
-                INSERT INTO listens (
-                    played_at_ms, logged_at_ms, user_uri, user_name,
-                    track_uri, track_name, artist_name,
-                    context_name, context_uri, context_type, context_owner, context_is_private
-                ) VALUES
-                    (?1, ?1, 'spotify:user:alice', 'Alice', 'spotify:track:t_a', 'Alice Track', 'Artist A',
-                     'Liked Songs', 'spotify:collection', 'collection', 'spotify', 0),
-                    (?2, ?2, 'spotify:user:bob', 'Bob', 'spotify:track:t_b', 'Bob Track', 'Artist B',
-                     'Liked Songs', 'spotify:user:spotify:collection', 'collection', 'spotify', 0)
+                INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id, context_id)
+                VALUES (?1, ?1, ?3, ?4, ?5), (?2, ?2, ?6, ?7, ?8)
                 ",
-                params![now_ms - 60_000, now_ms - 30_000],
+                params![now_ms - 60_000, now_ms - 30_000, alice_id, t_a, c_a, bob_id, t_b, c_b],
             )
             .unwrap();
     }
@@ -1585,22 +1595,36 @@ fn repair_v4_migrates_legacy_shared_dj_rows_idempotently() {
             "spotify:user:spotify:playlist:{}",
             crate::spotify::SPOTIFY_DJ_PLAYLIST_ID
         );
+        let alice_id = super::listens::upsert_user_conn(&db.conn, "spotify:user:alice", "Alice").unwrap();
+        let bob_id = super::listens::upsert_user_conn(&db.conn, "spotify:user:bob", "Bob").unwrap();
+        let t_a = super::listens::upsert_track_conn(
+            &db.conn, "spotify:track:dj_a", "Alice DJ", "Artist A",
+            None, None, None, "track", None, None, None, None, None, None, None, None, None, None,
+        ).unwrap();
+        let t_b = super::listens::upsert_track_conn(
+            &db.conn, "spotify:track:dj_b", "Bob DJ", "Artist B",
+            None, None, None, "track", None, None, None, None, None, None, None, None, None, None,
+        ).unwrap();
+        let t_c = super::listens::upsert_track_conn(
+            &db.conn, "spotify:track:normal_pl", "Normal Track", "Artist C",
+            None, None, None, "track", None, None, None, None, None, None, None, None, None, None,
+        ).unwrap();
+        let c_a = super::listens::upsert_context_conn(
+            &db.conn, Some(&dj_uri), Some("DJ"), Some("playlist"), Some("spotify"), 0, Some("https://i.scdn.co/image/dj"),
+        ).unwrap();
+        let c_b = super::listens::upsert_context_conn(
+            &db.conn, Some(&dj_user_uri), Some("DJ"), Some("playlist"), Some("spotify"), 0, Some("https://i.scdn.co/image/dj"),
+        ).unwrap();
+        let c_c = super::listens::upsert_context_conn(
+            &db.conn, Some("spotify:playlist:ordinary123"), Some("DJ"), Some("playlist"), Some("Alice"), 0, Some("https://i.scdn.co/image/ordinary"),
+        ).unwrap();
         db.conn
             .execute(
                 "
-                INSERT INTO listens (
-                    played_at_ms, logged_at_ms, user_uri, user_name,
-                    track_uri, track_name, artist_name,
-                    context_name, context_uri, context_type, context_owner, context_is_private, context_image_url
-                ) VALUES
-                    (?1, ?1, 'spotify:user:alice', 'Alice', 'spotify:track:dj_a', 'Alice DJ', 'Artist A',
-                     'DJ', ?4, 'playlist', 'spotify', 0, 'https://i.scdn.co/image/dj'),
-                    (?2, ?2, 'spotify:user:bob', 'Bob', 'spotify:track:dj_b', 'Bob DJ', 'Artist B',
-                     'DJ', ?5, 'playlist', 'spotify', 0, 'https://i.scdn.co/image/dj'),
-                    (?3, ?3, 'spotify:user:alice', 'Alice', 'spotify:track:normal_pl', 'Normal Track', 'Artist C',
-                     'DJ', 'spotify:playlist:ordinary123', 'playlist', 'Alice', 0, 'https://i.scdn.co/image/ordinary')
+                INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id, context_id)
+                VALUES (?1, ?1, ?4, ?5, ?6), (?2, ?2, ?7, ?8, ?9), (?3, ?3, ?4, ?10, ?11)
                 ",
-                params![now_ms - 90_000, now_ms - 60_000, now_ms - 30_000, dj_uri, dj_user_uri],
+                params![now_ms - 90_000, now_ms - 60_000, now_ms - 30_000, alice_id, t_a, c_a, bob_id, t_b, c_b, t_c, c_c],
             )
             .unwrap();
     }
@@ -2590,6 +2614,188 @@ fn overlap_uses_genres_to_match_friends_without_shared_artists() {
     for profile in &map.friends {
         assert_eq!(profile.shares.len(), map.genres.len());
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn normalized_schema_deduplicates_users_tracks_and_contexts() {
+    let (dir, db_path) = temp_db_path("normalized_dedupe");
+    let db = Database::open(&db_path).unwrap();
+
+    let base_ts = Utc::now().timestamp_millis() - 3_600_000;
+    for i in 0..5 {
+        let mut act = sample_activity(base_ts + i * 300_000, "spotify:track:repeat1", "Repeat Song");
+        if i == 0 {
+            act.track.cover_url = None;
+            act.track.image_url = None;
+        }
+        assert!(db.insert_listen(&act).unwrap());
+    }
+
+    let event_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM listen_events", [], |r| r.get(0))
+        .unwrap();
+    let user_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        .unwrap();
+    let track_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+        .unwrap();
+    let ctx_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM contexts", [], |r| r.get(0))
+        .unwrap();
+
+    assert_eq!(event_cnt, 5);
+    assert_eq!(user_cnt, 1);
+    assert_eq!(track_cnt, 1);
+    assert_eq!(ctx_cnt, 1);
+
+    // Later insert with cover_url enriches the single shared track row for all plays.
+    let hist = db.query_history(None, None, None).unwrap();
+    assert_eq!(hist.len(), 5);
+    assert!(hist.iter().all(|h| h.cover_url.is_some()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn migrates_legacy_denormalized_listens_table_losslessly() {
+    let (dir, db_path) = temp_db_path("legacy_denormalized_migration");
+    let base_ts = Utc::now().timestamp_millis() - 1_000_000;
+
+    {
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "
+            CREATE TABLE listens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                played_at_ms INTEGER NOT NULL,
+                logged_at_ms INTEGER NOT NULL,
+                user_uri TEXT NOT NULL,
+                user_name TEXT NOT NULL,
+                track_uri TEXT NOT NULL,
+                track_name TEXT NOT NULL,
+                artist_name TEXT NOT NULL,
+                artist_uri TEXT,
+                album_name TEXT,
+                album_uri TEXT,
+                context_name TEXT,
+                context_uri TEXT,
+                item_type TEXT NOT NULL DEFAULT 'track',
+                all_artists TEXT,
+                duration_ms INTEGER,
+                popularity INTEGER,
+                explicit INTEGER,
+                track_number INTEGER,
+                disc_number INTEGER,
+                isrc TEXT,
+                album_type TEXT,
+                release_date TEXT,
+                album_label TEXT,
+                cover_url TEXT,
+                context_type TEXT,
+                context_owner TEXT,
+                context_is_private INTEGER NOT NULL DEFAULT 0,
+                context_image_url TEXT,
+                is_playing_seen INTEGER NOT NULL DEFAULT 0,
+                ended_at_ms INTEGER,
+                listened_ms INTEGER,
+                was_skipped INTEGER,
+                inferred_repeat INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(user_uri, track_uri, played_at_ms)
+            );
+            ",
+        )
+        .unwrap();
+
+        conn.execute(
+            "
+            INSERT INTO listens (
+                id, played_at_ms, logged_at_ms, user_uri, user_name,
+                track_uri, track_name, artist_name, artist_uri,
+                album_name, album_uri, context_name, context_uri, context_type,
+                duration_ms, popularity, cover_url, is_playing_seen, ended_at_ms, listened_ms
+            ) VALUES
+                (10, ?1, ?1, 'spotify:user:alice', 'Alice',
+                 'spotify:track:t1', 'Song One', 'Artist One', 'spotify:artist:a1',
+                 'Album One', 'spotify:album:al1', 'Roadtrip', 'spotify:playlist:p1', 'playlist',
+                 200000, 70, 'https://img/1', 1, ?4, 200000),
+                (20, ?2, ?2, 'spotify:user:alice', 'Alice',
+                 'spotify:track:t1', 'Song One', 'Artist One', 'spotify:artist:a1',
+                 'Album One', 'spotify:album:al1', 'Roadtrip', 'spotify:playlist:p1', 'playlist',
+                 200000, 72, 'https://img/1', 1, ?5, 200000),
+                (30, ?3, ?3, 'spotify:user:bob', 'Bob',
+                 'spotify:track:t1', 'Song One', 'Artist One', 'spotify:artist:a1',
+                 'Album One', 'spotify:album:al1', NULL, NULL, NULL,
+                 200000, 75, NULL, 1, ?6, 200000)
+            ",
+            params![
+                base_ts,
+                base_ts + 400_000,
+                base_ts + 800_000,
+                base_ts + 200_000,
+                base_ts + 600_000,
+                base_ts + 1_000_000,
+            ],
+        )
+        .unwrap();
+    }
+
+    let db = Database::open(&db_path).unwrap();
+
+    // `listens` is now a compatibility VIEW backed by `listen_events`.
+    let listens_type: String = db
+        .conn
+        .query_row(
+            "SELECT type FROM sqlite_master WHERE name = 'listens'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(listens_type, "view");
+
+    let event_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM listen_events", [], |r| r.get(0))
+        .unwrap();
+    let user_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        .unwrap();
+    let track_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+        .unwrap();
+    let ctx_cnt: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM contexts", [], |r| r.get(0))
+        .unwrap();
+
+    assert_eq!(event_cnt, 3);
+    assert_eq!(user_cnt, 2);
+    assert_eq!(track_cnt, 1);
+    assert_eq!(ctx_cnt, 1);
+
+    let hist = db.query_history(None, None, None).unwrap();
+    assert_eq!(hist.len(), 3);
+    assert_eq!(hist[0].id, 30);
+    assert_eq!(hist[0].popularity, Some(75));
+    assert_eq!(hist[0].context_uri, None);
+    assert_eq!(hist[0].cover_url.as_deref(), Some("https://img/1"));
+    assert_eq!(hist[1].id, 20);
+    assert_eq!(hist[1].popularity, Some(72));
+    assert_eq!(hist[2].id, 10);
+    assert_eq!(hist[2].popularity, Some(70));
+
+    let stats = db.query_stats(Some("Alice"), None).unwrap();
+    assert_eq!(stats.total_plays, 2);
+    assert_eq!(stats.unique_tracks, 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -87,8 +87,7 @@ impl Database {
             .unwrap_or(0);
 
         let mut base_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
-        let user_clause =
-            build_users_filter_sql(users, "user_uri", "user_name", &mut base_params);
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut base_params)?;
 
         struct AggregateStatsRow {
             total_plays: i64,
@@ -108,18 +107,19 @@ impl Database {
             "
             SELECT
                 COUNT(*),
-                COUNT(DISTINCT track_uri),
-                COUNT(DISTINCT artist_name),
-                MIN(played_at_ms),
-                MAX(played_at_ms),
-                COALESCE(SUM(COALESCE(listened_ms, duration_ms, 0)), 0),
-                COALESCE(SUM(CASE WHEN listened_ms IS NOT NULL OR duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN was_skipped = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN was_skipped = 0 THEN 1 ELSE 0 END), 0),
-                AVG(CAST(popularity AS REAL)),
-                COALESCE(SUM(CASE WHEN explicit = 1 THEN 1 ELSE 0 END), 0)
-            FROM listens
-            WHERE played_at_ms >= ?
+                COUNT(DISTINCT e.track_id),
+                COUNT(DISTINCT t.artist_name),
+                MIN(e.played_at_ms),
+                MAX(e.played_at_ms),
+                COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)), 0),
+                COALESCE(SUM(CASE WHEN e.listened_ms IS NOT NULL OR t.duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN e.was_skipped = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN e.was_skipped = 0 THEN 1 ELSE 0 END), 0),
+                AVG(CAST(e.popularity AS REAL)),
+                COALESCE(SUM(CASE WHEN t.explicit = 1 THEN 1 ELSE 0 END), 0)
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
             "
         );
@@ -156,43 +156,31 @@ impl Database {
             explicit_plays,
         } = agg;
 
-        let mut top_tracks_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
-        let top_tracks_user_clause = build_users_filter_sql(
-            users,
-            "l.user_uri",
-            "l.user_name",
-            &mut top_tracks_params,
-        );
         let top_tracks_sql = format!(
             "
+            WITH grouped AS (
+                SELECT e.track_id, COUNT(*) AS cnt, MAX(e.played_at_ms) AS last_ms
+                FROM listen_events e
+                WHERE e.played_at_ms >= ?
+                  AND {user_clause}
+                GROUP BY e.track_id
+                ORDER BY cnt DESC, last_ms DESC
+                LIMIT 10
+            )
             SELECT
-                l.track_uri,
-                l.track_name,
-                l.artist_name,
-                COALESCE(
-                    MAX(NULLIF(l.cover_url, '')),
-                    (
-                        SELECT l2.cover_url
-                        FROM listens l2
-                        WHERE l2.track_uri = l.track_uri
-                          AND l2.cover_url IS NOT NULL
-                          AND l2.cover_url != ''
-                        ORDER BY l2.played_at_ms DESC
-                        LIMIT 1
-                    )
-                ) AS cover_url,
-                COUNT(*) AS cnt
-            FROM listens l
-            WHERE l.played_at_ms >= ?
-              AND {top_tracks_user_clause}
-            GROUP BY l.track_uri
-            ORDER BY cnt DESC, MAX(l.played_at_ms) DESC
-            LIMIT 10
+                t.track_uri,
+                t.track_name,
+                t.artist_name,
+                NULLIF(t.cover_url, '') AS cover_url,
+                g.cnt
+            FROM grouped g
+            JOIN tracks t ON t.id = g.track_id
+            ORDER BY g.cnt DESC, g.last_ms DESC
             "
         );
         let mut top_tracks_stmt = self.conn.prepare(&top_tracks_sql)?;
         let top_tracks_detailed: Vec<TopTrackStat> = top_tracks_stmt
-            .query_map(params_from_iter(top_tracks_params.iter()), |row| {
+            .query_map(params_from_iter(base_params.iter()), |row| {
                 let track_uri: String = row.get(0)?;
                 let track_name: String = row.get(1)?;
                 let artist_name: String = row.get(2)?;
@@ -216,12 +204,13 @@ impl Database {
 
         let top_artists_sql = format!(
             "
-            SELECT artist_name, COUNT(*) as cnt
-            FROM listens
-            WHERE played_at_ms >= ?
+            SELECT t.artist_name, COUNT(*) as cnt
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
-            GROUP BY artist_name
-            ORDER BY cnt DESC, MAX(played_at_ms) DESC
+            GROUP BY t.artist_name
+            ORDER BY cnt DESC, MAX(e.played_at_ms) DESC
             LIMIT 10
             "
         );
@@ -234,14 +223,20 @@ impl Database {
 
         let most_skipped_sql = format!(
             "
-            SELECT artist_name, track_name, COUNT(*) as cnt
-            FROM listens
-            WHERE played_at_ms >= ?
-              AND {user_clause}
-              AND was_skipped = 1
-            GROUP BY track_uri
-            ORDER BY cnt DESC, MAX(played_at_ms) DESC
-            LIMIT 10
+            WITH grouped AS (
+                SELECT e.track_id, COUNT(*) AS cnt, MAX(e.played_at_ms) AS last_ms
+                FROM listen_events e
+                WHERE e.played_at_ms >= ?
+                  AND {user_clause}
+                  AND e.was_skipped = 1
+                GROUP BY e.track_id
+                ORDER BY cnt DESC, last_ms DESC
+                LIMIT 10
+            )
+            SELECT t.artist_name, t.track_name, g.cnt
+            FROM grouped g
+            JOIN tracks t ON t.id = g.track_id
+            ORDER BY g.cnt DESC, g.last_ms DESC
             "
         );
         let mut most_skipped_stmt = self.conn.prepare(&most_skipped_sql)?;
@@ -253,12 +248,13 @@ impl Database {
 
         let most_obscure_sql = format!(
             "
-            SELECT artist_name, track_name, popularity
-            FROM listens
-            WHERE played_at_ms >= ?
+            SELECT t.artist_name, t.track_name, e.popularity
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
-              AND popularity IS NOT NULL
-            ORDER BY popularity ASC, played_at_ms DESC
+              AND e.popularity IS NOT NULL
+            ORDER BY e.popularity ASC, e.played_at_ms DESC
             LIMIT 1
             "
         );
@@ -273,12 +269,13 @@ impl Database {
 
         let most_mainstream_sql = format!(
             "
-            SELECT artist_name, track_name, popularity
-            FROM listens
-            WHERE played_at_ms >= ?
+            SELECT t.artist_name, t.track_name, e.popularity
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
-              AND popularity IS NOT NULL
-            ORDER BY popularity DESC, played_at_ms DESC
+              AND e.popularity IS NOT NULL
+            ORDER BY e.popularity DESC, e.played_at_ms DESC
             LIMIT 1
             "
         );
@@ -295,12 +292,13 @@ impl Database {
         {
             let dec_sql = format!(
                 "
-                SELECT release_date
-                FROM listens
-                WHERE played_at_ms >= ?
+                SELECT t.release_date
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.played_at_ms >= ?
                   AND {user_clause}
-                  AND release_date IS NOT NULL
-                  AND release_date != ''
+                  AND t.release_date IS NOT NULL
+                  AND t.release_date != ''
                 "
             );
             let mut dec_stmt = self.conn.prepare(&dec_sql)?;
@@ -326,9 +324,10 @@ impl Database {
 
         let ctx_sql = format!(
             "
-            SELECT COALESCE(NULLIF(context_type, ''), 'unknown') AS ct, COUNT(*) as cnt
-            FROM listens
-            WHERE played_at_ms >= ?
+            SELECT COALESCE(NULLIF(c.context_type, ''), 'unknown') AS ct, COUNT(*) as cnt
+            FROM listen_events e
+            LEFT JOIN contexts c ON c.id = e.context_id
+            WHERE e.played_at_ms >= ?
               AND {user_clause}
             GROUP BY ct
             ORDER BY cnt DESC, ct ASC
@@ -369,9 +368,10 @@ impl Database {
         {
             let ts_sql = format!(
                 "
-                SELECT played_at_ms, COALESCE(listened_ms, duration_ms, 0)
-                FROM listens
-                WHERE played_at_ms >= ?
+                SELECT e.played_at_ms, COALESCE(e.listened_ms, t.duration_ms, 0)
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.played_at_ms >= ?
                   AND {user_clause}
                 "
             );
@@ -424,6 +424,9 @@ impl Database {
         let (longest_streak_days, current_streak_days) =
             compute_streaks(&active_date_set, today);
 
+        let mut sess_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
+        let sess_user_clause =
+            build_users_filter_sql(users, "user_uri", "user_name", &mut sess_params);
         let sess_sql = format!(
             "
             SELECT
@@ -437,12 +440,12 @@ impl Database {
                 AS REAL))
             FROM presence_sessions
             WHERE started_at_ms >= ?
-              AND {user_clause}
+              AND {sess_user_clause}
             "
         );
         let (session_count, avg_session_f64): (i64, Option<f64>) = self.conn.query_row(
             &sess_sql,
-            params_from_iter(base_params.iter()),
+            params_from_iter(sess_params.iter()),
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let avg_session_ms = avg_session_f64.map(|v| v.round() as i64);

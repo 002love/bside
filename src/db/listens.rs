@@ -9,7 +9,7 @@ use crate::spotify::{
     FriendActivity, SPOTIFY_DJ_PLAYLIST_ID, canonical_spotify_dj_uri, is_spotify_dj_context,
 };
 
-use super::{Database, format_timestamp_local, spotify_uri_to_url};
+use super::{Database, compute_context_key, format_timestamp_local, spotify_uri_to_url};
 
 #[derive(Debug, Clone)]
 pub struct LatestUserListen {
@@ -183,81 +183,85 @@ impl Database {
         let is_playing_seen = if is_playing { 1i64 } else { 0i64 };
         let inferred_repeat_val = if inferred_repeat { 1i64 } else { 0i64 };
 
-        let rows = self.conn.execute(
+        let started_tx = self.conn.is_autocommit();
+        let tx = if started_tx {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let conn: &Connection = match tx.as_deref() {
+            Some(c) => c,
+            None => &self.conn,
+        };
+
+        let user_id = upsert_user_conn(conn, &activity.user.uri, &activity.user.name)?;
+        let track_id = upsert_track_conn(
+            conn,
+            &activity.track.uri,
+            &activity.track.name,
+            activity.artist_name(),
+            activity.artist_uri(),
+            activity.album_name(),
+            activity.album_uri(),
+            activity.item_type(),
+            Some(all_artists.as_str()),
+            activity.track.duration_ms,
+            explicit_val,
+            activity.track.track_number,
+            activity.track.disc_number,
+            activity.track.isrc.as_deref(),
+            activity.track.album_type.as_deref(),
+            activity.track.release_date.as_deref(),
+            activity.track.album_label.as_deref(),
+            cover_url,
+        )?;
+        let context_id = upsert_context_conn(
+            conn,
+            context_uri,
+            context_name,
+            context_type,
+            context_owner,
+            context_is_private,
+            context_image_url,
+        )?;
+
+        let rows = conn.execute(
             "
-            INSERT OR IGNORE INTO listens (
+            INSERT OR IGNORE INTO listen_events (
                 played_at_ms, logged_at_ms,
-                user_uri, user_name,
-                track_uri, track_name,
-                artist_name, artist_uri,
-                album_name, album_uri,
-                context_name, context_uri,
-                item_type, all_artists,
-                duration_ms, popularity, explicit,
-                track_number, disc_number, isrc,
-                album_type, release_date, album_label, cover_url,
-                context_type, context_owner, context_is_private, context_image_url,
-                is_playing_seen, inferred_repeat
-            ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
-                ?25, ?26, ?27, ?28, ?29, ?30
-            )
+                user_id, track_id, context_id,
+                popularity, is_playing_seen, inferred_repeat
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
             ",
             params![
                 played_at_ms,
                 now_ms,
-                activity.user.uri,
-                activity.user.name,
-                activity.track.uri,
-                activity.track.name,
-                activity.artist_name(),
-                activity.artist_uri(),
-                activity.album_name(),
-                activity.album_uri(),
-                context_name,
-                context_uri,
-                activity.item_type(),
-                all_artists,
-                activity.track.duration_ms,
+                user_id,
+                track_id,
+                context_id,
                 activity.track.popularity,
-                explicit_val,
-                activity.track.track_number,
-                activity.track.disc_number,
-                activity.track.isrc.as_deref(),
-                activity.track.album_type.as_deref(),
-                activity.track.release_date.as_deref(),
-                activity.track.album_label.as_deref(),
-                cover_url,
-                context_type,
-                context_owner,
-                context_is_private,
-                context_image_url,
                 is_playing_seen,
                 inferred_repeat_val,
             ],
         )?;
 
         if rows == 0 && is_playing {
-            self.conn.execute(
+            conn.execute(
                 "
-                UPDATE listens
-                SET is_playing_seen = 1,
-                    context_image_url = COALESCE(context_image_url, ?4)
-                WHERE user_uri = ?1
-                  AND track_uri = ?2
+                UPDATE listen_events
+                SET is_playing_seen = 1
+                WHERE user_id = ?1
+                  AND track_id = ?2
                   AND played_at_ms = ?3
-                  AND (is_playing_seen = 0 OR (context_image_url IS NULL AND ?4 IS NOT NULL))
+                  AND is_playing_seen = 0
                 ",
-                params![
-                    activity.user.uri,
-                    activity.track.uri,
-                    played_at_ms,
-                    context_image_url
-                ],
+                params![user_id, track_id, played_at_ms],
             )?;
         }
 
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(rows > 0)
     }
 
@@ -270,10 +274,10 @@ impl Database {
     ) -> Result<()> {
         self.conn.execute(
             "
-            UPDATE listens
+            UPDATE listen_events
             SET is_playing_seen = 1
-            WHERE user_uri = ?1
-              AND track_uri = ?2
+            WHERE user_id = (SELECT id FROM users WHERE user_uri = ?1)
+              AND track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
               AND played_at_ms = ?3
               AND is_playing_seen = 0
             ",
@@ -295,9 +299,9 @@ impl Database {
             .query_row(
                 "
                 SELECT 1
-                FROM listens
-                WHERE user_uri = ?1
-                  AND track_uri = ?2
+                FROM listen_events
+                WHERE user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                  AND track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
                   AND ABS(played_at_ms - ?3) <= ?4
                 LIMIT 1
                 ",
@@ -316,11 +320,12 @@ impl Database {
             .query_row(
                 "
                 SELECT
-                    played_at_ms, track_uri, duration_ms, is_playing_seen,
-                    ended_at_ms, listened_ms, was_skipped, inferred_repeat
-                FROM listens
-                WHERE user_uri = ?1
-                ORDER BY played_at_ms DESC, id DESC
+                    e.played_at_ms, t.track_uri, t.duration_ms, e.is_playing_seen,
+                    e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                ORDER BY e.played_at_ms DESC, e.id DESC
                 LIMIT 1
                 ",
                 params![user_uri],
@@ -404,12 +409,12 @@ impl Database {
 
         self.conn.execute(
             "
-            UPDATE listens
+            UPDATE listen_events
             SET ended_at_ms = ?1,
                 listened_ms = ?2,
                 was_skipped = ?3
-            WHERE user_uri = ?4
-              AND track_uri = ?5
+            WHERE user_id = (SELECT id FROM users WHERE user_uri = ?4)
+              AND track_id = (SELECT id FROM tracks WHERE track_uri = ?5)
               AND played_at_ms = ?6
             ",
             params![
@@ -488,52 +493,56 @@ impl Database {
         limit: Option<usize>,
         search_query: Option<&str>,
     ) -> Result<Vec<ListenRecord>> {
+        let users = super::single_user_vec(friend_filter);
         let since_ms = days
             .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
             .unwrap_or(0);
-        let filter_pattern = friend_filter
-            .map(|f| format!("%{}%", f.trim().to_lowercase()))
-            .unwrap_or_else(|| "%".to_string());
-        let search_pattern = search_query
-            .map(str::trim)
-            .filter(|q| !q.is_empty())
-            .map(|q| format!("%{}%", q.to_lowercase()))
-            .unwrap_or_else(|| "%".to_string());
+        let search_trimmed = search_query.map(str::trim).filter(|q| !q.is_empty());
         let limit_val = limit.map(|l| l as i64).unwrap_or(-1);
 
-        let mut stmt = self.conn.prepare(
+        let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
+        let user_clause = self.build_user_ids_filter_sql(&users, "e.user_id", &mut bind_values)?;
+
+        let search_clause = if let Some(q) = search_trimmed {
+            let pattern = format!("%{}%", q.to_lowercase());
+            for _ in 0..6 {
+                bind_values.push(SqlValue::Text(pattern.clone()));
+            }
+            "(LOWER(t.track_name) LIKE ? OR LOWER(t.artist_name) LIKE ? OR LOWER(COALESCE(t.all_artists, '')) LIKE ? OR LOWER(COALESCE(t.album_name, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(u.user_name) LIKE ?)"
+        } else {
+            "1=1"
+        };
+        bind_values.push(SqlValue::Integer(limit_val));
+
+        let sql = format!(
             "
             SELECT
-                id, played_at_ms, logged_at_ms,
-                user_uri, user_name,
-                track_uri, track_name,
-                artist_name, artist_uri,
-                album_name, album_uri,
-                context_name, context_uri,
-                item_type, all_artists,
-                duration_ms, popularity, explicit,
-                album_type, release_date, album_label, cover_url, isrc,
-                context_type, context_owner, context_is_private, context_image_url,
-                ended_at_ms, listened_ms, was_skipped, inferred_repeat
-            FROM listens
-            WHERE played_at_ms >= ?1
-              AND (LOWER(user_name) LIKE ?2 OR LOWER(user_uri) LIKE ?2)
-              AND (
-                  ?3 = '%'
-                  OR LOWER(track_name) LIKE ?3
-                  OR LOWER(artist_name) LIKE ?3
-                  OR LOWER(COALESCE(all_artists, '')) LIKE ?3
-                  OR LOWER(COALESCE(album_name, '')) LIKE ?3
-                  OR LOWER(COALESCE(context_name, '')) LIKE ?3
-                  OR LOWER(user_name) LIKE ?3
-              )
-            ORDER BY played_at_ms DESC
-            LIMIT ?4
-            ",
-        )?;
+                e.id, e.played_at_ms, e.logged_at_ms,
+                u.user_uri, u.user_name,
+                t.track_uri, t.track_name,
+                t.artist_name, t.artist_uri,
+                t.album_name, t.album_uri,
+                c.context_name, c.context_uri,
+                t.item_type, t.all_artists,
+                t.duration_ms, e.popularity, t.explicit,
+                t.album_type, t.release_date, t.album_label, t.cover_url, t.isrc,
+                c.context_type, c.context_owner, COALESCE(c.context_is_private, 0), c.context_image_url,
+                e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN tracks t ON t.id = e.track_id
+            LEFT JOIN contexts c ON c.id = e.context_id
+            WHERE e.played_at_ms >= ?
+              AND {user_clause}
+              AND {search_clause}
+            ORDER BY e.played_at_ms DESC
+            LIMIT ?
+            "
+        );
 
+        let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(
-            params![since_ms, filter_pattern, search_pattern, limit_val],
+            rusqlite::params_from_iter(bind_values.iter()),
             row_to_listen_record,
         )?;
 
@@ -556,52 +565,29 @@ impl Database {
         let since_ms = days
             .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
             .unwrap_or(0);
-        let search_pattern = search
-            .map(str::trim)
-            .filter(|q| !q.is_empty())
-            .map(|q| format!("%{}%", q.to_lowercase()))
-            .unwrap_or_else(|| "%".to_string());
+        let search_trimmed = search.map(str::trim).filter(|q| !q.is_empty());
 
-        let clean_users: Vec<String> = users
-            .iter()
-            .map(|u| u.trim().to_lowercase())
-            .filter(|u| !u.is_empty())
-            .collect();
+        let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
 
-        let mut where_clauses = vec![
-            "played_at_ms >= ?".to_string(),
-            "(? = '%' OR LOWER(track_name) LIKE ? OR LOWER(artist_name) LIKE ? OR LOWER(COALESCE(all_artists, '')) LIKE ? OR LOWER(COALESCE(album_name, '')) LIKE ? OR LOWER(COALESCE(context_name, '')) LIKE ? OR LOWER(user_name) LIKE ?)".to_string(),
-        ];
-
-        let mut bind_values: Vec<SqlValue> = vec![
-            SqlValue::Integer(since_ms),
-            SqlValue::Text(search_pattern.clone()),
-            SqlValue::Text(search_pattern.clone()),
-            SqlValue::Text(search_pattern.clone()),
-            SqlValue::Text(search_pattern.clone()),
-            SqlValue::Text(search_pattern.clone()),
-            SqlValue::Text(search_pattern.clone()),
-            SqlValue::Text(search_pattern),
-        ];
-
-        if !clean_users.is_empty() {
-            let mut user_or_parts = Vec::with_capacity(clean_users.len());
-            for u in &clean_users {
-                user_or_parts.push(
-                    "(LOWER(user_uri) = ? OR LOWER(user_name) LIKE ? OR LOWER(user_uri) LIKE ?)"
-                        .to_string(),
-                );
-                let like = format!("%{u}%");
-                bind_values.push(SqlValue::Text(u.clone()));
-                bind_values.push(SqlValue::Text(like.clone()));
-                bind_values.push(SqlValue::Text(like));
+        let (count_sql, select_where) = if let Some(q) = search_trimmed {
+            let pattern = format!("%{}%", q.to_lowercase());
+            for _ in 0..6 {
+                bind_values.push(SqlValue::Text(pattern.clone()));
             }
-            where_clauses.push(format!("({})", user_or_parts.join(" OR ")));
-        }
+            let cond = format!(
+                "e.played_at_ms >= ? AND {user_clause} AND (LOWER(t.track_name) LIKE ? OR LOWER(t.artist_name) LIKE ? OR LOWER(COALESCE(t.all_artists, '')) LIKE ? OR LOWER(COALESCE(t.album_name, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(u.user_name) LIKE ?)"
+            );
+            let cnt = format!(
+                "SELECT COUNT(*) FROM listen_events e JOIN users u ON u.id = e.user_id JOIN tracks t ON t.id = e.track_id LEFT JOIN contexts c ON c.id = e.context_id WHERE {cond}"
+            );
+            (cnt, cond)
+        } else {
+            let cond = format!("e.played_at_ms >= ? AND {user_clause}");
+            let cnt = format!("SELECT COUNT(*) FROM listen_events e WHERE {cond}");
+            (cnt, cond)
+        };
 
-        let where_sql = where_clauses.join(" AND ");
-
-        let count_sql = format!("SELECT COUNT(*) FROM listens WHERE {where_sql}");
         let total: i64 = self.conn.query_row(
             &count_sql,
             rusqlite::params_from_iter(bind_values.iter()),
@@ -611,20 +597,23 @@ impl Database {
         let select_sql = format!(
             "
             SELECT
-                id, played_at_ms, logged_at_ms,
-                user_uri, user_name,
-                track_uri, track_name,
-                artist_name, artist_uri,
-                album_name, album_uri,
-                context_name, context_uri,
-                item_type, all_artists,
-                duration_ms, popularity, explicit,
-                album_type, release_date, album_label, cover_url, isrc,
-                context_type, context_owner, context_is_private, context_image_url,
-                ended_at_ms, listened_ms, was_skipped, inferred_repeat
-            FROM listens
-            WHERE {where_sql}
-            ORDER BY played_at_ms DESC, id DESC
+                e.id, e.played_at_ms, e.logged_at_ms,
+                u.user_uri, u.user_name,
+                t.track_uri, t.track_name,
+                t.artist_name, t.artist_uri,
+                t.album_name, t.album_uri,
+                c.context_name, c.context_uri,
+                t.item_type, t.all_artists,
+                t.duration_ms, e.popularity, t.explicit,
+                t.album_type, t.release_date, t.album_label, t.cover_url, t.isrc,
+                c.context_type, c.context_owner, COALESCE(c.context_is_private, 0), c.context_image_url,
+                e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN tracks t ON t.id = e.track_id
+            LEFT JOIN contexts c ON c.id = e.context_id
+            WHERE {select_where}
+            ORDER BY e.played_at_ms DESC, e.id DESC
             LIMIT ? OFFSET ?
             "
         );
@@ -677,37 +666,35 @@ impl Database {
             "
             WITH ranked AS (
                 SELECT
-                    l.user_uri,
-                    l.user_name,
-                    l.played_at_ms,
-                    l.logged_at_ms,
-                    l.track_uri,
-                    l.track_name,
-                    COALESCE(NULLIF(l.all_artists, ''), l.artist_name) AS artist_display,
-                    l.cover_url,
-                    l.is_playing_seen,
-                    l.ended_at_ms,
-                    COUNT(*) OVER (PARTITION BY l.user_uri) AS total_plays,
-                    ROW_NUMBER() OVER (PARTITION BY l.user_uri ORDER BY l.played_at_ms DESC, l.id DESC) AS rn
-                FROM listens l
+                    e.user_id,
+                    e.track_id,
+                    e.played_at_ms,
+                    e.logged_at_ms,
+                    e.is_playing_seen,
+                    e.ended_at_ms,
+                    COUNT(*) OVER (PARTITION BY e.user_id) AS total_plays,
+                    ROW_NUMBER() OVER (PARTITION BY e.user_id ORDER BY e.played_at_ms DESC, e.id DESC) AS rn
+                FROM listen_events e
             )
             SELECT
-                r.user_uri,
-                r.user_name,
+                u.user_uri,
+                u.user_name,
                 p.image_url,
                 r.total_plays,
                 r.played_at_ms,
                 r.logged_at_ms,
-                r.track_uri,
-                r.track_name,
-                r.artist_display,
-                r.cover_url,
+                t.track_uri,
+                t.track_name,
+                COALESCE(NULLIF(t.all_artists, ''), t.artist_name) AS artist_display,
+                t.cover_url,
                 r.is_playing_seen,
                 r.ended_at_ms
             FROM ranked r
-            LEFT JOIN friend_profiles p ON p.user_uri = r.user_uri
+            JOIN users u ON u.id = r.user_id
+            JOIN tracks t ON t.id = r.track_id
+            LEFT JOIN friend_profiles p ON p.user_uri = u.user_uri
             WHERE r.rn = 1
-            ORDER BY r.played_at_ms DESC, r.user_name COLLATE NOCASE ASC
+            ORDER BY r.played_at_ms DESC, u.user_name COLLATE NOCASE ASC
             ",
         )?;
 
@@ -743,6 +730,145 @@ impl Database {
     }
 }
 
+pub(super) fn upsert_user_conn(conn: &Connection, user_uri: &str, user_name: &str) -> Result<i64> {
+    let id: i64 = conn.query_row(
+        "
+        INSERT INTO users (user_uri, user_name)
+        VALUES (?1, ?2)
+        ON CONFLICT(user_uri) DO UPDATE SET
+            user_name = CASE WHEN excluded.user_name != '' THEN excluded.user_name ELSE users.user_name END
+        RETURNING id
+        ",
+        params![user_uri, user_name],
+        |row| row.get(0),
+    )?;
+    Ok(id)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn upsert_track_conn(
+    conn: &Connection,
+    track_uri: &str,
+    track_name: &str,
+    artist_name: &str,
+    artist_uri: Option<&str>,
+    album_name: Option<&str>,
+    album_uri: Option<&str>,
+    item_type: &str,
+    all_artists: Option<&str>,
+    duration_ms: Option<i64>,
+    explicit: Option<i64>,
+    track_number: Option<i32>,
+    disc_number: Option<i32>,
+    isrc: Option<&str>,
+    album_type: Option<&str>,
+    release_date: Option<&str>,
+    album_label: Option<&str>,
+    cover_url: Option<&str>,
+) -> Result<i64> {
+    let id: i64 = conn.query_row(
+        "
+        INSERT INTO tracks (
+            track_uri, track_name, artist_name, artist_uri,
+            album_name, album_uri, item_type, all_artists,
+            duration_ms, explicit, track_number, disc_number,
+            isrc, album_type, release_date, album_label, cover_url
+        ) VALUES (
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
+        )
+        ON CONFLICT(track_uri) DO UPDATE SET
+            track_name = COALESCE(NULLIF(excluded.track_name, ''), tracks.track_name),
+            artist_name = COALESCE(NULLIF(excluded.artist_name, ''), tracks.artist_name),
+            artist_uri = COALESCE(NULLIF(excluded.artist_uri, ''), tracks.artist_uri),
+            album_name = COALESCE(NULLIF(excluded.album_name, ''), tracks.album_name),
+            album_uri = COALESCE(NULLIF(excluded.album_uri, ''), tracks.album_uri),
+            item_type = COALESCE(NULLIF(excluded.item_type, ''), tracks.item_type),
+            all_artists = COALESCE(NULLIF(excluded.all_artists, ''), tracks.all_artists),
+            duration_ms = COALESCE(excluded.duration_ms, tracks.duration_ms),
+            explicit = COALESCE(excluded.explicit, tracks.explicit),
+            track_number = COALESCE(excluded.track_number, tracks.track_number),
+            disc_number = COALESCE(excluded.disc_number, tracks.disc_number),
+            isrc = COALESCE(NULLIF(excluded.isrc, ''), tracks.isrc),
+            album_type = COALESCE(NULLIF(excluded.album_type, ''), tracks.album_type),
+            release_date = COALESCE(NULLIF(excluded.release_date, ''), tracks.release_date),
+            album_label = COALESCE(NULLIF(excluded.album_label, ''), tracks.album_label),
+            cover_url = COALESCE(NULLIF(excluded.cover_url, ''), tracks.cover_url)
+        RETURNING id
+        ",
+        params![
+            track_uri,
+            track_name,
+            artist_name,
+            artist_uri,
+            album_name,
+            album_uri,
+            item_type,
+            all_artists,
+            duration_ms,
+            explicit,
+            track_number,
+            disc_number,
+            isrc,
+            album_type,
+            release_date,
+            album_label,
+            cover_url,
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(id)
+}
+
+pub(super) fn upsert_context_conn(
+    conn: &Connection,
+    context_uri: Option<&str>,
+    context_name: Option<&str>,
+    context_type: Option<&str>,
+    context_owner: Option<&str>,
+    context_is_private: i64,
+    context_image_url: Option<&str>,
+) -> Result<Option<i64>> {
+    let Some(context_key) = compute_context_key(context_uri, context_name, context_type) else {
+        return Ok(None);
+    };
+    let clean_uri = context_uri.filter(|s| !s.is_empty());
+    let clean_name = context_name.filter(|s| !s.is_empty());
+    let clean_type = context_type.filter(|s| !s.is_empty());
+    let clean_owner = context_owner.filter(|s| !s.is_empty());
+    let clean_image = context_image_url.filter(|s| !s.is_empty());
+
+    let id: i64 = conn.query_row(
+        "
+        INSERT INTO contexts (
+            context_key, context_uri, context_name, context_type,
+            context_owner, context_is_private, context_image_url
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT(context_key) DO UPDATE SET
+            context_uri = COALESCE(NULLIF(excluded.context_uri, ''), contexts.context_uri),
+            context_name = COALESCE(NULLIF(excluded.context_name, ''), contexts.context_name),
+            context_type = COALESCE(NULLIF(excluded.context_type, ''), contexts.context_type),
+            context_owner = COALESCE(NULLIF(excluded.context_owner, ''), contexts.context_owner),
+            context_is_private = CASE
+                WHEN excluded.context_is_private = 1 THEN 1
+                ELSE contexts.context_is_private
+            END,
+            context_image_url = COALESCE(NULLIF(excluded.context_image_url, ''), contexts.context_image_url)
+        RETURNING id
+        ",
+        params![
+            context_key,
+            clean_uri,
+            clean_name,
+            clean_type,
+            clean_owner,
+            context_is_private,
+            clean_image,
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(Some(id))
+}
+
 fn is_liked_songs_context(uri: Option<&str>, ctx_type: Option<&str>, name: Option<&str>) -> bool {
     if let Some(u) = uri {
         let u_lc = u.trim().to_ascii_lowercase();
@@ -768,22 +894,48 @@ fn is_liked_songs_context(uri: Option<&str>, ctx_type: Option<&str>, name: Optio
 }
 
 pub(super) fn repair_per_user_liked_songs_conn(conn: &Connection) -> Result<usize> {
-    let updated = conn.execute(
-        "
-        UPDATE listens
-        SET context_uri = 'spotify:user:' || REPLACE(user_uri, 'spotify:user:', '') || ':collection',
-            context_type = 'liked_songs',
-            context_name = 'Liked Songs',
-            context_owner = user_name,
-            context_is_private = 1
-        WHERE LOWER(COALESCE(context_type, '')) IN ('collection', 'liked_songs')
-           OR LOWER(COALESCE(context_uri, '')) = 'spotify:collection'
-           OR LOWER(COALESCE(context_uri, '')) LIKE '%:collection'
-           OR LOWER(COALESCE(context_uri, '')) LIKE '%:collection:%'
-           OR LOWER(COALESCE(context_name, '')) = 'liked songs'
-        ",
-        [],
-    )?;
+    let rows: Vec<(i64, String, String)> = {
+        let mut stmt = conn.prepare(
+            "
+            SELECT e.id, u.user_uri, u.user_name
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN contexts c ON c.id = e.context_id
+            WHERE LOWER(COALESCE(c.context_type, '')) IN ('collection', 'liked_songs')
+               OR LOWER(COALESCE(c.context_uri, '')) = 'spotify:collection'
+               OR LOWER(COALESCE(c.context_uri, '')) LIKE '%:collection'
+               OR LOWER(COALESCE(c.context_uri, '')) LIKE '%:collection:%'
+               OR LOWER(COALESCE(c.context_name, '')) = 'liked songs'
+            ",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    let mut updated = 0usize;
+    for (event_id, user_uri, user_name) in rows {
+        let uid = user_uri.strip_prefix("spotify:user:").unwrap_or(&user_uri);
+        let canonical_uri = format!("spotify:user:{uid}:collection");
+        let new_ctx_id = upsert_context_conn(
+            &tx,
+            Some(&canonical_uri),
+            Some("Liked Songs"),
+            Some("liked_songs"),
+            Some(&user_name),
+            1,
+            None,
+        )?;
+        updated += tx.execute(
+            "UPDATE listen_events SET context_id = ?1 WHERE id = ?2",
+            params![new_ctx_id, event_id],
+        )?;
+    }
+    tx.commit()?;
     Ok(updated)
 }
 
@@ -791,24 +943,58 @@ pub(super) fn repair_per_user_dj_conn(conn: &Connection) -> Result<usize> {
     let dj_id_lc = SPOTIFY_DJ_PLAYLIST_ID.to_ascii_lowercase();
     let exact_playlist_uri = format!("spotify:playlist:{dj_id_lc}");
     let suffixed_playlist_uri = format!("%:playlist:{dj_id_lc}");
-    let updated = conn.execute(
-        "
-        UPDATE listens
-        SET context_uri = 'spotify:user:' || REPLACE(user_uri, 'spotify:user:', '') || ':dj',
-            context_type = 'dj',
-            context_name = 'DJ',
-            context_owner = user_name,
-            context_is_private = 1,
-            context_image_url = NULL
-        WHERE LOWER(COALESCE(context_type, '')) = 'dj'
-           OR LOWER(COALESCE(context_uri, '')) = 'spotify:dj'
-           OR LOWER(COALESCE(context_uri, '')) LIKE '%:dj'
-           OR LOWER(COALESCE(context_uri, '')) LIKE '%:dj:%'
-           OR LOWER(COALESCE(context_uri, '')) = ?1
-           OR LOWER(COALESCE(context_uri, '')) LIKE ?2
-        ",
-        params![exact_playlist_uri, suffixed_playlist_uri],
-    )?;
+
+    let rows: Vec<(i64, String, String)> = {
+        let mut stmt = conn.prepare(
+            "
+            SELECT e.id, u.user_uri, u.user_name
+            FROM listen_events e
+            JOIN users u ON u.id = e.user_id
+            JOIN contexts c ON c.id = e.context_id
+            WHERE LOWER(COALESCE(c.context_type, '')) = 'dj'
+               OR LOWER(COALESCE(c.context_uri, '')) = 'spotify:dj'
+               OR LOWER(COALESCE(c.context_uri, '')) LIKE '%:dj'
+               OR LOWER(COALESCE(c.context_uri, '')) LIKE '%:dj:%'
+               OR LOWER(COALESCE(c.context_uri, '')) = ?1
+               OR LOWER(COALESCE(c.context_uri, '')) LIKE ?2
+            ",
+        )?;
+        stmt.query_map(params![exact_playlist_uri, suffixed_playlist_uri], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    let mut updated = 0usize;
+    for (event_id, user_uri, user_name) in rows {
+        let canonical_uri = canonical_spotify_dj_uri(&user_uri);
+        let new_ctx_id = upsert_context_conn(
+            &tx,
+            Some(&canonical_uri),
+            Some("DJ"),
+            Some("dj"),
+            Some(&user_name),
+            1,
+            None,
+        )?;
+        // Ensure canonical DJ context never retains a stale image URL.
+        if let Some(cid) = new_ctx_id {
+            tx.execute(
+                "UPDATE contexts SET context_image_url = NULL WHERE id = ?1",
+                [cid],
+            )?;
+        }
+        updated += tx.execute(
+            "UPDATE listen_events SET context_id = ?1 WHERE id = ?2",
+            params![new_ctx_id, event_id],
+        )?;
+    }
+    tx.commit()?;
     Ok(updated)
 }
 
@@ -930,7 +1116,7 @@ pub(super) fn repair_duplicate_listens_and_skips_conn(conn: &Connection) -> Resu
     }
 
     let remaining_listens: i64 =
-        conn.query_row("SELECT COUNT(*) FROM listens", [], |row| row.get(0))?;
+        conn.query_row("SELECT COUNT(*) FROM listen_events", [], |row| row.get(0))?;
 
     Ok(RepairReport {
         merged_duplicates: total_merged,
@@ -1283,31 +1469,39 @@ fn repair_duplicate_listens_and_skips_pass(conn: &Connection) -> Result<(usize, 
     if !ids_to_delete.is_empty() || !updates.is_empty() {
         let tx = conn.unchecked_transaction()?;
         {
-            let mut del_stmt = tx.prepare("DELETE FROM listens WHERE id = ?1")?;
+            let mut del_stmt = tx.prepare("DELETE FROM listen_events WHERE id = ?1")?;
             for id in &ids_to_delete {
                 del_stmt.execute([id])?;
             }
 
             let mut upd_stmt = tx.prepare(
                 "
-                UPDATE listens
+                UPDATE listen_events
                 SET is_playing_seen = ?1,
-                    context_image_url = ?2,
-                    ended_at_ms = ?3,
-                    listened_ms = ?4,
-                    was_skipped = ?5
-                WHERE id = ?6
+                    ended_at_ms = ?2,
+                    listened_ms = ?3,
+                    was_skipped = ?4
+                WHERE id = ?5
+                ",
+            )?;
+            let mut upd_ctx_img_stmt = tx.prepare(
+                "
+                UPDATE contexts
+                SET context_image_url = COALESCE(context_image_url, ?1)
+                WHERE id = (SELECT context_id FROM listen_events WHERE id = ?2)
                 ",
             )?;
             for (id, is_playing, ctx_img, ended_at, listened_ms, was_skipped) in &updates {
                 upd_stmt.execute(params![
                     is_playing,
-                    ctx_img.as_deref(),
                     ended_at,
                     listened_ms,
                     was_skipped,
                     id,
                 ])?;
+                if let Some(img) = ctx_img.as_deref() {
+                    upd_ctx_img_stmt.execute(params![img, id])?;
+                }
             }
         }
         tx.commit()?;
