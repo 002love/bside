@@ -8,14 +8,15 @@ use chrono::Utc;
 use librespot_core::session::Session;
 use tokio::sync::{broadcast, watch};
 
-use super::liked_sync::spawn_liked_sync;
+use super::liked_sync::{AbortOnDrop, spawn_liked_sync};
 use super::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot, sort_live_friends};
-use crate::db::{Database, ProfileDiff, StoredProfile};
+use crate::db::{Database, ProfileDiff};
 use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
 use crate::spotify::{
-    ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, PlayerSnapshot, StreamConfig,
-    TransportPreference, connect_cached, enrich_activity, enrich_player_snapshot,
-    fetch_user_followers, fetch_user_following, fetch_user_profile, open_cache,
+    ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
+    OwnSession, OwnSessionStatus, PlayerSnapshot, StreamConfig, TransportPreference,
+    cached_username, enrich_activity, enrich_player_snapshot, fetch_user_followers,
+    fetch_user_following, fetch_user_profile,
     spawn_activity_stream_with_targets,
 };
 use crate::tracker::{ActivityOutcome, PlayTracker};
@@ -226,6 +227,66 @@ async fn prepare_own_activity(
     Some(enriched)
 }
 
+/// The account's profile as last stored, falling back to its username.
+async fn load_stored_account_profile(db_path: &Path, username: &str) -> AccountProfile {
+    let user_uri = format!("spotify:user:{username}");
+    let db_path = db_path.to_path_buf();
+    let lookup_uri = user_uri.clone();
+    let stored = tokio::task::spawn_blocking(move || {
+        Database::open(&db_path)
+            .ok()
+            .and_then(|db| db.get_profile_by_uri(&lookup_uri).ok().flatten())
+    })
+    .await
+    .ok()
+    .flatten();
+    let (display_name, image_url) = match stored {
+        Some(p) if !p.user_name.trim().is_empty() => (p.user_name, p.image_url),
+        Some(p) => (username.to_string(), p.image_url),
+        None => (username.to_string(), None),
+    };
+    AccountProfile {
+        user_uri,
+        username: username.to_string(),
+        display_name,
+        image_url,
+    }
+}
+
+fn spawn_own_liked_sync(
+    log_to_db: bool,
+    session: Option<&Session>,
+    db_path: &Path,
+    live: &LiveHub,
+) -> Option<AbortOnDrop> {
+    let session = session.filter(|_| log_to_db)?;
+    Some(spawn_liked_sync(
+        session.clone(),
+        db_path.to_path_buf(),
+        live.notifications(),
+    ))
+}
+
+/// Subscribes to a freshly started own-playback observer and publishes its current player.
+async fn attach_own_observer(
+    own: &OwnSession,
+    player_hub: &PlayerHub,
+    name_cache: &mut NameCache,
+) -> (
+    Option<watch::Receiver<u64>>,
+    Option<broadcast::Receiver<PlayerSnapshot>>,
+) {
+    let (Some(session), Some(observer)) = (own.session(), own.observer()) else {
+        return (None, None);
+    };
+    let updates_rx = observer.subscribe_updates();
+    let player_rx = observer.subscribe_player();
+    let mut initial_player = observer.latest_player();
+    enrich_player_snapshot(session, &mut initial_player, name_cache).await;
+    player_hub.publish(initial_player).await;
+    (Some(updates_rx), Some(player_rx))
+}
+
 async fn sync_user_social_relations(
     session: &Session,
     db_path: &Path,
@@ -346,38 +407,30 @@ pub(in crate::web) fn spawn_live_stream(
                 continue;
             }
 
-            let own_session = match connect_cached(&cache_dir).await {
-                Ok(session) => Some(session),
-                Err(err) => {
-                    let err_msg = format!("{err:#}");
-                    if err_msg.contains("No cached Spotify credentials") {
-                        continue;
-                    }
-                    eprintln!("[warn] Own playback observer session connect failed: {err_msg}");
-                    None
-                }
+            // The account's own session drives its player, playback controls and Liked Songs
+            // sync. `own_check` rebuilds it whenever it fails to connect or breaks later on.
+            let cached_account = cached_username(&cache_dir);
+            let mut stored_profile = match &cached_account {
+                Some(username) => Some(load_stored_account_profile(&db_path, username).await),
+                None => None,
             };
-            player_hub.set_session(own_session.clone()).await;
-            // Dropped (and aborted) whenever this connection's iteration of the loop ends.
-            let _liked_sync = if log_to_db {
-                own_session.as_ref().map(|session| {
-                    spawn_liked_sync(session.clone(), db_path.clone(), live.notifications())
-                })
-            } else {
-                None
-            };
+            let mut own = OwnSession::new(cache_dir.clone());
+            own.ensure(
+                stored_profile.as_ref().map_or("", |p| p.display_name.as_str()),
+                stored_profile.as_ref().and_then(|p| p.image_url.as_deref()),
+            )
+            .await;
+            let mut own_check = tokio::time::interval(OWN_SESSION_CHECK_INTERVAL);
+            own_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            player_hub.set_session(own.session().cloned()).await;
+            // Dropped (and aborted) when the session is replaced or this iteration of the loop ends.
+            let mut _liked_sync = spawn_own_liked_sync(log_to_db, own.session(), &db_path, &live);
 
-            let mut current_account: Option<String> = own_session
-                .as_ref()
+            let mut current_account: Option<String> = own
+                .session()
                 .map(|s| s.username())
                 .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    open_cache(&cache_dir)
-                        .ok()
-                        .and_then(|cache| cache.credentials())
-                        .and_then(|creds| creds.username)
-                        .filter(|s| !s.is_empty())
-                });
+                .or(cached_account);
             let mut account_uri = current_account
                 .as_ref()
                 .map(|u| format!("spotify:user:{u}"));
@@ -388,7 +441,7 @@ pub(in crate::web) fn spawn_live_stream(
             let mut account_profile: Option<AccountProfile> = if let (Some(username), Some(own_uri)) =
                 (&current_account, &account_uri)
             {
-                let fetched = if let Some(session) = own_session.as_ref() {
+                let fetched = if let Some(session) = own.session() {
                     fetch_user_profile(session, own_uri).await.ok()
                 } else {
                     None
@@ -409,7 +462,7 @@ pub(in crate::web) fn spawn_live_stream(
                             Ok(())
                         })
                         .await;
-                        if let Some(session) = own_session.as_ref() {
+                        if let Some(session) = own.session() {
                             sync_user_social_relations(session, &db_path, own_uri, &display_name)
                                 .await;
                         }
@@ -420,37 +473,10 @@ pub(in crate::web) fn spawn_live_stream(
                             image_url,
                         })
                     }
-                    None => {
-                        let db_path_clone = db_path.clone();
-                        let own_uri_clone = own_uri.clone();
-                        let stored = tokio::task::spawn_blocking(move || -> Option<StoredProfile> {
-                            Database::open(&db_path_clone)
-                                .ok()
-                                .and_then(|db| db.get_profile_by_uri(&own_uri_clone).ok().flatten())
-                        })
-                        .await
-                        .ok()
-                        .flatten();
-
-                        match stored {
-                            Some(p) => Some(AccountProfile {
-                                user_uri: own_uri.clone(),
-                                username: username.clone(),
-                                display_name: if p.user_name.trim().is_empty() {
-                                    username.clone()
-                                } else {
-                                    p.user_name
-                                },
-                                image_url: p.image_url,
-                            }),
-                            None => Some(AccountProfile {
-                                user_uri: own_uri.clone(),
-                                username: username.clone(),
-                                display_name: username.clone(),
-                                image_url: None,
-                            }),
-                        }
-                    }
+                    None => match stored_profile.take().filter(|p| p.user_uri == *own_uri) {
+                        Some(stored) => Some(stored),
+                        None => Some(load_stored_account_profile(&db_path, username).await),
+                    },
                 }
             } else {
                 None
@@ -458,22 +484,11 @@ pub(in crate::web) fn spawn_live_stream(
 
             live.set_account_profile(account_profile.clone()).await;
 
-            let mut own_observer: Option<OwnPlaybackObserver> = None;
-            let mut own_updates_rx: Option<watch::Receiver<u64>> = None;
-            let mut own_player_rx: Option<broadcast::Receiver<PlayerSnapshot>> = None;
-            if let Some(session) = own_session.as_ref() {
-                let (own_name, own_image) = match &account_profile {
-                    Some(p) => (p.display_name.clone(), p.image_url.clone()),
-                    None => (session.username(), None),
-                };
-                let obs = OwnPlaybackObserver::spawn(session.clone(), own_name, own_image);
-                own_updates_rx = Some(obs.subscribe_updates());
-                own_player_rx = Some(obs.subscribe_player());
-                let mut initial_player = obs.latest_player();
-                enrich_player_snapshot(session, &mut initial_player, &mut own_name_cache).await;
-                player_hub.publish(initial_player).await;
-                own_observer = Some(obs);
+            if let (Some(observer), Some(p)) = (own.observer(), account_profile.as_ref()) {
+                observer.update_profile(p.display_name.clone(), p.image_url.clone());
             }
+            let (mut own_updates_rx, mut own_player_rx) =
+                attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
 
             let mut friends_map: HashMap<String, FriendActivity> = HashMap::new();
             let mut current_transport: Option<String> = None;
@@ -501,12 +516,7 @@ pub(in crate::web) fn spawn_live_stream(
                     listen_along.handle_disconnect_or_logout().await;
                     player_hub.set_session(None).await;
                     close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
-                    if let Some(obs) = own_observer.take() {
-                        obs.shutdown().await;
-                    }
-                    if let Some(session) = own_session {
-                        session.shutdown();
-                    }
+                    own.shutdown().await;
                     return;
                 }
 
@@ -518,12 +528,7 @@ pub(in crate::web) fn spawn_live_stream(
                             listen_along.handle_disconnect_or_logout().await;
                             player_hub.set_session(None).await;
                             close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
-                            if let Some(obs) = own_observer.take() {
-                                obs.shutdown().await;
-                            }
-                            if let Some(session) = own_session {
-                                session.shutdown();
-                            }
+                            own.shutdown().await;
                             return;
                         }
                     }
@@ -541,19 +546,37 @@ pub(in crate::web) fn spawn_live_stream(
                             player_hub.set_session(None).await;
                             close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
                             play_tracker.clear();
-                            if let Some(obs) = own_observer.take() {
-                                obs.shutdown().await;
-                            }
-                            if let Some(session) = own_session {
-                                session.shutdown();
-                            }
+                            own.shutdown().await;
                             break;
+                        }
+                    }
+                    _ = own_check.tick() => {
+                        let had_session = own.session().is_some();
+                        let (own_name, own_image) = account_profile
+                            .as_ref()
+                            .map_or(("", None), |p| (p.display_name.as_str(), p.image_url.as_deref()));
+                        match own.ensure(own_name, own_image).await {
+                            OwnSessionStatus::Healthy => {}
+                            OwnSessionStatus::Reconnected => {
+                                player_hub.set_session(own.session().cloned()).await;
+                                _liked_sync =
+                                    spawn_own_liked_sync(log_to_db, own.session(), &db_path, &live);
+                                (own_updates_rx, own_player_rx) =
+                                    attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
+                            }
+                            OwnSessionStatus::Unavailable if had_session => {
+                                // Drop the dead session's controls and stale player state until
+                                // a reconnect succeeds.
+                                player_hub.set_session(None).await;
+                                _liked_sync = None;
+                            }
+                            OwnSessionStatus::Unavailable => {}
                         }
                     }
                     maybe_player = wait_own_player_update(&mut own_player_rx) => {
                         match maybe_player {
                             Some(mut player_snap) => {
-                                if let Some(session) = own_session.as_ref() {
+                                if let Some(session) = own.session() {
                                     enrich_player_snapshot(session, &mut player_snap, &mut own_name_cache).await;
                                 }
                                 let now_ms = Utc::now().timestamp_millis();
@@ -570,8 +593,8 @@ pub(in crate::web) fn spawn_live_stream(
                         if !updated {
                             own_updates_rx = None;
                         } else if let Some(own_activity) = prepare_own_activity(
-                            own_observer.as_ref(),
-                            own_session.as_ref(),
+                            own.observer(),
+                            own.session(),
                             &mut own_name_cache,
                             account_uri.as_deref(),
                             &play_tracker,
@@ -622,12 +645,7 @@ pub(in crate::web) fn spawn_live_stream(
                             let _ = stream_shutdown_tx.send(true);
                             let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
                             player_hub.set_session(None).await;
-                            if let Some(obs) = own_observer.take() {
-                                obs.shutdown().await;
-                            }
-                            if let Some(session) = own_session {
-                                session.shutdown();
-                            }
+                            own.shutdown().await;
                             break;
                         };
 
@@ -654,8 +672,8 @@ pub(in crate::web) fn spawn_live_stream(
                                 current_transport = Some(transport.as_str().to_string());
 
                                 if let Some(own_activity) = prepare_own_activity(
-                                    own_observer.as_ref(),
-                                    own_session.as_ref(),
+                                    own.observer(),
+                                    own.session(),
                                     &mut own_name_cache,
                                     account_uri.as_deref(),
                                     &play_tracker,
@@ -713,7 +731,7 @@ pub(in crate::web) fn spawn_live_stream(
                                     && !known_friend_uris.is_empty()
                                     && last_profile_sync
                                         .is_none_or(|t| t.elapsed() >= PROFILE_SYNC_INTERVAL)
-                                    && let Some(session) = own_session.as_ref().filter(|s| !s.is_invalid())
+                                    && let Some(session) = own.session().filter(|s| !s.is_invalid())
                                 {
                                     let uris_to_sync: Vec<String> =
                                         known_friend_uris.iter().cloned().collect();
@@ -738,7 +756,7 @@ pub(in crate::web) fn spawn_live_stream(
                                                     display_name: display_name.clone(),
                                                     image_url: snap.image_url.clone(),
                                                 };
-                                                if let Some(obs) = own_observer.as_ref() {
+                                                if let Some(obs) = own.observer() {
                                                     obs.update_profile(
                                                         display_name,
                                                         snap.image_url.clone(),
@@ -831,12 +849,7 @@ pub(in crate::web) fn spawn_live_stream(
                                     player_hub.set_session(None).await;
                                     close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
                                     play_tracker.clear();
-                                    if let Some(obs) = own_observer.take() {
-                                        obs.shutdown().await;
-                                    }
-                                    if let Some(session) = own_session {
-                                        session.shutdown();
-                                    }
+                                    own.shutdown().await;
                                     live.set_account_profile(None).await;
                                     live.publish(LiveSnapshot {
                                         connected: false,

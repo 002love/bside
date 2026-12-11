@@ -1,4 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -25,6 +27,7 @@ const PUSHER_CONNECTIONS_URI: &str = "hm://pusher/v1/connections/";
 const CONNECT_CLUSTER_URI: &str = "hm://connect-state/v1/cluster";
 const TIMESTAMP_STABILIZE_WINDOW_MS: i64 = 20_000;
 const PLAYER_BROADCAST_CAPACITY: usize = 32;
+const DELETE_STATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 struct OwnProfile {
@@ -42,6 +45,7 @@ pub struct OwnPlaybackObserver {
     updates_rx: watch::Receiver<u64>,
     player_tx: broadcast::Sender<PlayerSnapshot>,
     shutdown_tx: watch::Sender<bool>,
+    running: Arc<AtomicBool>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -63,8 +67,10 @@ impl OwnPlaybackObserver {
         let (updates_tx, updates_rx) = watch::channel(0u64);
         let (player_tx, _) = broadcast::channel(PLAYER_BROADCAST_CAPACITY);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let running = Arc::new(AtomicBool::new(true));
 
-        let task = tokio::spawn(run_observer_loop(
+        let loop_running = Arc::clone(&running);
+        let observer_loop = run_observer_loop(
             session.clone(),
             Arc::clone(&latest),
             Arc::clone(&latest_player),
@@ -72,7 +78,11 @@ impl OwnPlaybackObserver {
             updates_tx,
             player_tx.clone(),
             shutdown_rx,
-        ));
+        );
+        let task = tokio::spawn(async move {
+            observer_loop.await;
+            loop_running.store(false, Ordering::Release);
+        });
 
         Self {
             session,
@@ -82,8 +92,38 @@ impl OwnPlaybackObserver {
             updates_rx,
             player_tx,
             shutdown_tx,
+            running,
             task: Mutex::new(Some(task)),
         }
+    }
+
+    /// An observer with no background loop, for exercising code that supervises observers.
+    #[cfg(test)]
+    pub(super) fn detached(session: Session, running: bool) -> Self {
+        let (_updates_tx, updates_rx) = watch::channel(0u64);
+        let (player_tx, _) = broadcast::channel(PLAYER_BROADCAST_CAPACITY);
+        let (shutdown_tx, _) = watch::channel(false);
+        Self {
+            profile: Arc::new(RwLock::new(OwnProfile {
+                user_uri: format!("spotify:user:{}", session.username()),
+                display_name: session.username(),
+                image_url: None,
+            })),
+            session,
+            latest: Arc::new(RwLock::new(None)),
+            latest_player: Arc::new(RwLock::new(PlayerSnapshot::default())),
+            updates_rx,
+            player_tx,
+            shutdown_tx,
+            running: Arc::new(AtomicBool::new(running)),
+            task: Mutex::new(None),
+        }
+    }
+
+    /// False once the observer loop has ended (dealer failed to start or its streams closed).
+    /// A stopped observer never resumes; the session has to be rebuilt.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
     }
 
     pub fn latest(&self) -> Option<FriendActivity> {
@@ -135,13 +175,23 @@ impl OwnPlaybackObserver {
     }
 
     pub async fn shutdown(&self) {
+        // Read before signalling: the loop clears the flag as soon as it sees the shutdown.
+        let was_running = self.is_running();
         let _ = self.shutdown_tx.send(true);
         let disconnected = PlayerSnapshot::default();
         if let Ok(mut guard) = self.latest_player.write() {
             *guard = disconnected.clone();
         }
         let _ = self.player_tx.send(disconnected);
-        let _ = self.session.spclient().delete_connect_state_request().await;
+        // A stopped loop has no registered device left to remove, and a dead connection
+        // must not stall the caller while it reconnects.
+        if was_running && !self.session.is_invalid() {
+            let _ = tokio::time::timeout(
+                DELETE_STATE_TIMEOUT,
+                self.session.spclient().delete_connect_state_request(),
+            )
+            .await;
+        }
         self.session.dealer().close().await;
         if let Some(handle) = self.task.lock().await.take() {
             handle.abort();

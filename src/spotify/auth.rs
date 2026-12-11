@@ -46,6 +46,15 @@ pub fn open_cache(cache_dir: &Path) -> Result<Cache> {
         .map_err(|e| anyhow!("Failed to open credentials cache at {}: {e}", cache_dir.display()))
 }
 
+/// The signed-in account's username, read from the credentials cache without connecting.
+pub fn cached_username(cache_dir: &Path) -> Option<String> {
+    open_cache(cache_dir)
+        .ok()?
+        .credentials()?
+        .username
+        .filter(|name| !name.is_empty())
+}
+
 pub fn begin_oauth_session(redirect_uri: Option<&str>) -> Result<PendingOAuthSession> {
     let config = SessionConfig::default();
     let redirect = redirect_uri.unwrap_or(DEFAULT_REDIRECT_URI).to_string();
