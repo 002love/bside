@@ -10,8 +10,9 @@ use tokio::sync::{Notify, watch};
 use crate::db::{Database, ProfileDiff, format_timestamp_local};
 use crate::format::format_duration_ms;
 use crate::spotify::{
-    ActivityEvent, FriendActivity, NameCache, OwnPlaybackObserver, StreamConfig,
-    TransportPreference, connect_cached, enrich_activity, fetch_user_followers,
+    ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
+    OwnSession, OwnSessionStatus, StreamConfig, TransportPreference, cached_username,
+    connect_cached, enrich_activity, fetch_user_followers,
     fetch_user_following, fetch_user_profile, spawn_activity_stream,
 };
 use crate::tracker::{ActivityOutcome, OfflineNotice, PlayTracker, RepeatNotice};
@@ -221,6 +222,20 @@ async fn sync_profiles_once(
     }
 }
 
+/// The account's URI plus the display name and avatar last stored for it.
+fn load_own_profile(db: &Database, username: &str) -> (String, String, Option<String>) {
+    let uri = format!("spotify:user:{username}");
+    let stored = db
+        .query_profiles(Some(&uri))
+        .ok()
+        .and_then(|profiles| profiles.into_iter().find(|p| p.user_uri == uri));
+    match stored {
+        Some(p) if !p.user_name.is_empty() => (uri, p.user_name, p.image_url),
+        Some(p) => (uri, username.to_string(), p.image_url),
+        None => (uri, username.to_string(), None),
+    }
+}
+
 async fn wait_own_update(rx: &mut Option<watch::Receiver<u64>>) -> bool {
     match rx {
         Some(r) => r.changed().await.is_ok(),
@@ -296,68 +311,39 @@ pub(super) async fn run_watch(
     // Consume the immediate first tick so checks start after MAINTENANCE_CHECK_INTERVAL_SECS.
     maintenance_tick.tick().await;
 
-    let mut own_session = match connect_cached(cache_dir).await {
-        Ok(session) => Some(session),
-        Err(e) => {
-            if !e.to_string().contains("No cached Spotify credentials") {
-                eprintln!("[warn] Own playback observer session connect failed: {e}");
-            }
-            None
-        }
-    };
+    // Connected on the first check tick and rebuilt whenever it breaks. The name comes from the
+    // credentials cache and database, so even the observer's first update carries it.
+    let mut own = OwnSession::new(cache_dir.to_path_buf());
+    let mut own_check = tokio::time::interval(OWN_SESSION_CHECK_INTERVAL);
+    own_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut own_name_cache = NameCache::default();
     let mut own_uri: Option<String> = None;
     let mut own_name = String::new();
     let mut own_image_url: Option<String> = None;
-    let mut own_observer: Option<OwnPlaybackObserver> = None;
+    if let Some(username) = cached_username(cache_dir) {
+        let (uri, name, image_url) = load_own_profile(&db, &username);
+        tracker.insert_known_friend_uri(uri.clone());
+        (own_uri, own_name, own_image_url) = (Some(uri), name, image_url);
+    }
     let mut own_updates_rx: Option<watch::Receiver<u64>> = None;
 
-    if let Some(session) = own_session.as_ref() {
-        let uri = format!("spotify:user:{}", session.username());
-        own_name = session.username();
-        if let Ok(profiles) = db.query_profiles(Some(&uri))
-            && let Some(p) = profiles.into_iter().find(|p| p.user_uri == uri)
-        {
-            if !p.user_name.is_empty() {
-                own_name = p.user_name;
-            }
-            own_image_url = p.image_url;
-        }
-        tracker.insert_known_friend_uri(uri.clone());
-        let observer =
-            OwnPlaybackObserver::spawn(session.clone(), own_name.clone(), own_image_url.clone());
-        own_updates_rx = Some(observer.subscribe_updates());
-        own_observer = Some(observer);
-        own_uri = Some(uri);
-    }
-
     loop {
-        if own_session.as_ref().is_some_and(|s| s.is_invalid()) {
-            if let Some(obs) = own_observer.take() {
-                obs.shutdown().await;
-            }
-            own_updates_rx = None;
-            if let Some(s) = own_session.take() {
-                s.shutdown();
-            }
-            match connect_cached(cache_dir).await {
-                Ok(new_session) => {
-                    let observer = OwnPlaybackObserver::spawn(
-                        new_session.clone(),
-                        own_name.clone(),
-                        own_image_url.clone(),
-                    );
-                    own_updates_rx = Some(observer.subscribe_updates());
-                    own_observer = Some(observer);
-                    own_session = Some(new_session);
-                }
-                Err(e) => {
-                    eprintln!("[warn] Own playback observer reconnect failed: {e}");
-                }
-            }
-        }
-
         tokio::select! {
+            _ = own_check.tick() => {
+                let status = own.ensure(&own_name, own_image_url.as_deref()).await;
+                if status == OwnSessionStatus::Reconnected
+                    && let (Some(session), Some(observer)) = (own.session(), own.observer())
+                {
+                    let username = session.username();
+                    if own_uri.as_deref() != Some(format!("spotify:user:{username}").as_str()) {
+                        let (uri, name, image_url) = load_own_profile(&db, &username);
+                        observer.update_profile(name.clone(), image_url.clone());
+                        tracker.insert_known_friend_uri(uri.clone());
+                        (own_uri, own_name, own_image_url) = (Some(uri), name, image_url);
+                    }
+                    own_updates_rx = Some(observer.subscribe_updates());
+                }
+            }
             event = event_rx.recv() => {
                 let Some(event) = event else {
                     break;
@@ -366,7 +352,7 @@ pub(super) async fn run_watch(
                     ActivityEvent::FullSnapshot { mut friends, .. } => {
                         let now_ms = Utc::now().timestamp_millis();
                         if let (Some(obs), Some(session), Some(uri)) =
-                            (own_observer.as_ref(), own_session.as_ref(), own_uri.as_deref())
+                            (own.observer(), own.session(), own_uri.as_deref())
                             && let Some(mut own_item) = obs.latest()
                         {
                             enrich_activity(session, &mut own_item, &mut own_name_cache).await;
@@ -397,11 +383,11 @@ pub(super) async fn run_watch(
                                 cache_dir,
                                 &db,
                                 tracker.known_friend_uris(),
-                                own_session.as_ref(),
+                                own.session(),
                                 own_uri.as_deref(),
                                 &mut own_name,
                                 &mut own_image_url,
-                                own_observer.as_ref(),
+                                own.observer(),
                             )
                             .await;
                             last_profile_sync = Some(Instant::now());
@@ -445,7 +431,7 @@ pub(super) async fn run_watch(
                 if !updated {
                     own_updates_rx = None;
                 } else if let (Some(obs), Some(session), Some(uri)) =
-                    (own_observer.as_ref(), own_session.as_ref(), own_uri.as_deref())
+                    (own.observer(), own.session(), own_uri.as_deref())
                     && let Some(mut own_item) = obs.latest()
                 {
                     let now_ms = Utc::now().timestamp_millis();
@@ -477,11 +463,11 @@ pub(super) async fn run_watch(
                         cache_dir,
                         &db,
                         tracker.known_friend_uris(),
-                        own_session.as_ref(),
+                        own.session(),
                         own_uri.as_deref(),
                         &mut own_name,
                         &mut own_image_url,
-                        own_observer.as_ref(),
+                        own.observer(),
                     )
                     .await;
                     last_profile_sync = Some(Instant::now());
@@ -510,12 +496,7 @@ pub(super) async fn run_watch(
     let end_now_ms = Utc::now().timestamp_millis();
     tracker.close_all_sessions(&db, end_now_ms);
 
-    if let Some(obs) = own_observer {
-        obs.shutdown().await;
-    }
-    if let Some(session) = own_session {
-        session.shutdown();
-    }
+    own.shutdown().await;
 
     if let Some(err) = fatal_error {
         return Err(err);

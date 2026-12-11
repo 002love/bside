@@ -5,6 +5,7 @@ mod genres;
 mod metadata;
 mod models;
 mod own_observer;
+mod own_session;
 pub mod player;
 mod profile;
 mod realtime;
@@ -16,8 +17,8 @@ pub(super) const LISTENING_ACTIVITY_LIMIT: u32 = 100;
 
 #[allow(unused_imports)]
 pub use auth::{
-    AuthCompletionInput, PendingOAuthSession, begin_oauth_session, connect_cached,
-    connect_with_access_token, exchange_oauth_code, login_oauth, open_cache,
+    AuthCompletionInput, PendingOAuthSession, begin_oauth_session, cached_username,
+    connect_cached, connect_with_access_token, exchange_oauth_code, login_oauth, open_cache,
     parse_auth_completion_input,
 };
 pub use collection::fetch_liked_track_uris;
@@ -41,6 +42,7 @@ pub use models::{
     is_spotify_dj_context,
 };
 pub use own_observer::OwnPlaybackObserver;
+pub use own_session::{OWN_SESSION_CHECK_INTERVAL, OwnSession, OwnSessionStatus};
 #[allow(unused_imports)]
 pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,

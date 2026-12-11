@@ -883,7 +883,7 @@ async fn sleep_until_opt(deadline: Option<TokioInstant>) {
     }
 }
 
-fn is_missing_credentials_error(err: &anyhow::Error) -> bool {
+pub(super) fn is_missing_credentials_error(err: &anyhow::Error) -> bool {
     err.to_string().contains("No cached Spotify credentials")
 }
 
