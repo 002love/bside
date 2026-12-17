@@ -1059,8 +1059,10 @@ impl ListenAlongManager {
 
         // 3: Host paused playback.
         if host_paused {
-            inner.state.status = ListenAlongStatus::HostPaused;
-            inner.state.drift_ms = None;
+            if !inner.state.diverged {
+                inner.state.status = ListenAlongStatus::HostPaused;
+                inner.state.drift_ms = None;
+            }
             inner.state.updated_at_ms = now_ms;
 
             if inner.state.settings.sync_pause && !inner.state.diverged {
@@ -1172,20 +1174,21 @@ impl ListenAlongManager {
             return;
         }
 
-        if inner.state.status != ListenAlongStatus::Synced {
+        if !matches!(
+            inner.state.status,
+            ListenAlongStatus::Synced | ListenAlongStatus::HostPaused
+        ) {
             return;
         }
 
         let Some(target) = inner.state.target.clone() else {
             return;
         };
-        if !target.playing || target.track_uri.is_none() {
-            return;
-        }
 
-        // Detect manual track switch by the user.
+        // Detect manual track switch by the user (including while the host is paused).
         if obs.connected
             && obs.track_uri.is_some()
+            && inner.state.last_synced_track_uri.is_some()
             && obs.track_uri != inner.state.last_synced_track_uri
         {
             if inner.state.settings.auto_stop_on_manual_change {
@@ -1199,6 +1202,13 @@ impl ListenAlongManager {
                 inner.state.updated_at_ms = now_ms;
                 self.publish_state(&inner.state);
             }
+            return;
+        }
+
+        if inner.state.status != ListenAlongStatus::Synced
+            || !target.playing
+            || target.track_uri.is_none()
+        {
             return;
         }
 
@@ -2356,5 +2366,116 @@ mod tests {
             serde_json::to_string(&ListenAlongErrorCode::NoActiveDevice).unwrap(),
             "\"no_active_device\""
         );
+    }
+
+    #[tokio::test]
+    async fn manual_track_switch_during_host_paused_marks_diverged_or_stops() {
+        let now = 11_000_000;
+        let (mgr, player, _clock) = make_manager(now);
+
+        let target = sample_target(
+            "spotify:user:alice",
+            "spotify:track:t1",
+            true,
+            now - 5_000,
+            None,
+            None,
+            false,
+        );
+        mgr.start(
+            StartListenAlongRequest {
+                user_uri: "alice".to_string(),
+                ..Default::default()
+            },
+            Some("spotify:user:me"),
+            Some(target.clone()),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+
+        // Host pauses -> HostPaused
+        let mut paused_target = target.clone();
+        paused_target.playing = false;
+        mgr.on_live_update(&[paused_target.clone()], now + 5_000).await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::HostPaused);
+
+        // User skips to their own track while host is paused -> Diverged (not stuck in HostPaused)
+        player.clear_commands();
+        mgr.on_player_update(
+            OwnPlayerObservation {
+                connected: true,
+                active_device_id: Some("dev-default".to_string()),
+                has_playable_device: true,
+                is_playing: true,
+                is_paused: false,
+                track_uri: Some("spotify:track:my_own".to_string()),
+                estimated_position_ms: 1_000,
+            },
+            now + 10_000,
+        )
+        .await;
+        let st = mgr.state().await;
+        assert_eq!(st.status, ListenAlongStatus::Diverged);
+        assert!(st.diverged);
+        assert!(player.commands().is_empty());
+
+        // Host resuming and pausing while auto_stop_on_manual_change is enabled:
+        // first verify host pausing after user already diverged keeps Diverged status.
+        let mut t1_playing_again = target.clone();
+        t1_playing_again.playing = true;
+        // Manually re-sync on t1, then diverge, then have host pause.
+        mgr.resync(ResyncListenAlongRequest::default(), Some(t1_playing_again))
+            .await
+            .unwrap();
+        mgr.on_player_update(
+            OwnPlayerObservation {
+                connected: true,
+                active_device_id: Some("dev-default".to_string()),
+                has_playable_device: true,
+                is_playing: true,
+                is_paused: false,
+                track_uri: Some("spotify:track:my_own_2".to_string()),
+                estimated_position_ms: 1_000,
+            },
+            now + 15_000,
+        )
+        .await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::Diverged);
+        mgr.on_live_update(&[paused_target.clone()], now + 16_000).await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::Diverged);
+
+        // With auto_stop_on_manual_change enabled, switching track while HostPaused stops the session.
+        let mut resumed_then_paused = target;
+        resumed_then_paused.playing = true;
+        mgr.update_settings(UpdateListenAlongSettingsRequest {
+            auto_stop_on_manual_change: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        mgr.resync(ResyncListenAlongRequest::default(), Some(resumed_then_paused))
+            .await
+            .unwrap();
+        mgr.on_live_update(&[paused_target], now + 20_000).await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::HostPaused);
+
+        mgr.on_player_update(
+            OwnPlayerObservation {
+                connected: true,
+                active_device_id: Some("dev-default".to_string()),
+                has_playable_device: true,
+                is_playing: true,
+                is_paused: false,
+                track_uri: Some("spotify:track:other_own".to_string()),
+                estimated_position_ms: 0,
+            },
+            now + 26_000,
+        )
+        .await;
+        let st = mgr.state().await;
+        assert!(!st.active);
+        assert_eq!(st.status, ListenAlongStatus::Idle);
     }
 }

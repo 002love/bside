@@ -682,10 +682,13 @@ pub fn cluster_to_player_snapshot(
 
     let is_playing = player_state.is_playing && !player_state.is_paused;
     let is_paused = player_state.is_paused;
-    let is_buffering = player_state.is_buffering;
-    let playback_speed = if player_state.playback_speed > 0.0
-        && player_state.playback_speed.is_finite()
-    {
+    let has_positive_speed =
+        player_state.playback_speed > 0.0 && player_state.playback_speed.is_finite();
+    // Spotify Connect often leaves `is_buffering` set while paused or even after playback
+    // starts advancing (`playback_speed > 0`). Only treat playback as buffering when it is
+    // actively trying to play and stalled at zero speed.
+    let is_buffering = player_state.is_buffering && is_playing && !has_positive_speed;
+    let playback_speed = if has_positive_speed {
         player_state.playback_speed
     } else {
         1.0
@@ -902,6 +905,11 @@ pub fn build_play_command_json(req: &PlayRequest, now_ms: i64) -> Result<Value, 
             "play_origin": {
                 "feature_identifier": "harmony",
                 "feature_version": "4.0.0"
+            },
+            "play_options": {
+                "operation": "replace",
+                "trigger": "immediately",
+                "reason": "interactive"
             },
             "options": Value::Object(options),
             "logging_params": {
@@ -1748,6 +1756,9 @@ mod tests {
             with_ctx["command"]["play_origin"]["feature_identifier"],
             "harmony"
         );
+        assert_eq!(with_ctx["command"]["play_options"]["operation"], "replace");
+        assert_eq!(with_ctx["command"]["play_options"]["trigger"], "immediately");
+        assert_eq!(with_ctx["command"]["play_options"]["reason"], "interactive");
         assert_eq!(
             with_ctx["command"]["logging_params"]["command_initiated_time"],
             1_700_000_000_000i64
@@ -1854,5 +1865,56 @@ mod tests {
 
         let err = PlayerError::no_active_device("no device");
         assert_eq!(err.to_string(), "no_active_device: no device");
+    }
+
+    #[test]
+    fn cluster_to_player_snapshot_ignores_stale_buffering_when_paused_or_advancing() {
+        // Paused with stale is_buffering=true -> never reported as buffering
+        let paused_cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                is_paused: true,
+                is_buffering: true,
+                playback_speed: 0.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let paused_snap = cluster_to_player_snapshot(&paused_cluster, "self", 1_000);
+        assert!(!paused_snap.is_playing);
+        assert!(paused_snap.is_paused);
+        assert!(!paused_snap.is_buffering);
+
+        // Actively playing at 1x speed with stale is_buffering=true -> not stalled
+        let advancing_cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                is_paused: false,
+                is_buffering: true,
+                playback_speed: 1.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let advancing_snap = cluster_to_player_snapshot(&advancing_cluster, "self", 2_000);
+        assert!(advancing_snap.is_playing);
+        assert!(!advancing_snap.is_paused);
+        assert!(!advancing_snap.is_buffering);
+
+        // Actively trying to play but stalled at 0 speed -> genuinely buffering
+        let stalled_cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                is_paused: false,
+                is_buffering: true,
+                playback_speed: 0.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let stalled_snap = cluster_to_player_snapshot(&stalled_cluster, "self", 3_000);
+        assert!(stalled_snap.is_playing);
+        assert!(!stalled_snap.is_paused);
+        assert!(stalled_snap.is_buffering);
     }
 }

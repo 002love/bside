@@ -106,7 +106,6 @@ export function usePlaybackTransport() {
 
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
   const playToggleBusy =
-    player.isBuffering ||
     player.pendingAction === 'togglePlay' ||
     player.pendingAction === 'play' ||
     player.pendingAction === 'pause' ||
