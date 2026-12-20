@@ -20,9 +20,10 @@ use super::api::notifications::{
     api_notifications_update,
 };
 use super::api::player::{
-    api_player_devices, api_player_next, api_player_pause, api_player_play, api_player_previous,
-    api_player_queue, api_player_repeat, api_player_resume, api_player_seek, api_player_shuffle,
-    api_player_state, api_player_stream, api_player_toggle, api_player_transfer, api_player_volume,
+    api_player_devices, api_player_lyrics, api_player_next, api_player_pause, api_player_play,
+    api_player_previous, api_player_queue, api_player_repeat, api_player_resume, api_player_seek,
+    api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
+    api_player_transfer, api_player_volume,
 };
 use super::api::social::{api_social, api_social_network};
 use super::api::stats::{
@@ -35,6 +36,7 @@ use super::live::{AccountProfile, LiveHub};
 use super::player_hub::{HubPlayerAdapter, PlayerHub};
 use super::static_files::serve_static;
 use crate::listen_along::ListenAlongManager;
+use crate::spotify::{LyricsCache, build_lrclib_client};
 
 #[derive(Clone)]
 pub(super) struct AppState {
@@ -46,6 +48,8 @@ pub(super) struct AppState {
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
+    pub(super) lyrics_cache: Arc<LyricsCache>,
+    pub(super) lrclib_client: reqwest::Client,
 }
 
 pub fn build_router(db_path: PathBuf, live: Arc<LiveHub>) -> Router {
@@ -90,6 +94,8 @@ pub fn build_router_with_hubs(
         account_profile,
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
+        lyrics_cache: Arc::new(LyricsCache::new()),
+        lrclib_client: build_lrclib_client(),
     };
 
     let api_router = Router::new()
@@ -114,6 +120,7 @@ pub fn build_router_with_hubs(
         .route("/player", get(api_player_state))
         .route("/player/stream", get(api_player_stream))
         .route("/player/devices", get(api_player_devices))
+        .route("/player/lyrics", get(api_player_lyrics))
         .route("/player/play", post(api_player_play))
         .route("/player/pause", post(api_player_pause))
         .route("/player/resume", post(api_player_resume))
