@@ -150,9 +150,38 @@ function AppShell() {
   // until Spotify is connected again.
   const [signedOutLocally, setSignedOutLocally] = useState(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingLyricsOpen, setNowPlayingLyricsOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('bside:now-playing-lyrics') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [nowPlayingChromeVisible, setNowPlayingChromeVisible] = useState(true);
   const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
   const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
+
+  const setLyricsPreference = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setNowPlayingLyricsOpen((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next;
+      try {
+        window.localStorage.setItem('bside:now-playing-lyrics', String(value));
+      } catch {
+        // Ignore storage errors (private mode / restricted webviews).
+      }
+      return value;
+    });
+  }, []);
+
+  const handleToggleLyricsFromBar = useCallback(() => {
+    setFiltersOpen(false);
+    if (!nowPlayingOpen) {
+      setLyricsPreference(true);
+      setNowPlayingOpen(true);
+    } else {
+      setLyricsPreference((prev) => !prev);
+    }
+  }, [nowPlayingOpen, setLyricsPreference]);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
@@ -990,6 +1019,8 @@ function AppShell() {
               setFiltersOpen(false);
               setNowPlayingOpen((prev) => !prev);
             }}
+            lyricsOpen={nowPlayingLyricsOpen}
+            onToggleLyrics={handleToggleLyricsFromBar}
             immersive={nowPlayingOpen}
             immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
             immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
@@ -1037,6 +1068,8 @@ function AppShell() {
             onChromeVisibleChange={setNowPlayingChromeVisible}
             topActionsRef={setNowPlayingTopSlot}
             keepChrome={playerPopoverOpen}
+            lyricsOpen={nowPlayingLyricsOpen}
+            onToggleLyrics={() => setLyricsPreference((prev) => !prev)}
           />
         </div>
       </TooltipProvider>

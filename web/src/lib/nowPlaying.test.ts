@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlayerContext } from '@/types/player';
-import { getContextLabel, isNowPlayingHotkey, isTypingTarget } from './nowPlaying';
+import { getContextLabel, isLyricsHotkey, isNowPlayingHotkey, isTypingTarget } from './nowPlaying';
 
 const NO_MODS = { shiftKey: false, metaKey: false, ctrlKey: false, altKey: false };
 
@@ -31,6 +31,20 @@ describe('isNowPlayingHotkey', () => {
 
   it('ignores other keys', () => {
     expect(isNowPlayingHotkey({ ...NO_MODS, key: 'G', shiftKey: true })).toBe(false);
+  });
+});
+
+describe('isLyricsHotkey', () => {
+  it('matches plain L', () => {
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'l' })).toBe(true);
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'L' })).toBe(true);
+  });
+
+  it('ignores modified L presses', () => {
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'L', shiftKey: true })).toBe(false);
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'l', ctrlKey: true })).toBe(false);
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'l', metaKey: true })).toBe(false);
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'l', altKey: true })).toBe(false);
   });
 });
 

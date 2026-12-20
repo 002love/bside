@@ -19,6 +19,7 @@ import {
   ListMusic,
   Loader2,
   Maximize2,
+  MicVocal,
   Minimize2,
   Pause,
   Play,
@@ -66,6 +67,10 @@ export interface PlayerBarProps {
   onOpenListenAlong?: () => void;
   /** Opens or closes the fullscreen now-playing view. */
   onToggleNowPlaying?: () => void;
+  /** Whether fullscreen lyrics are currently visible. */
+  lyricsOpen?: boolean;
+  /** Opens fullscreen lyrics (from the dock) or toggles lyrics (inside fullscreen). */
+  onToggleLyrics?: () => void;
   /** The fullscreen view is open: the bar floats over it, translucent. */
   immersive?: boolean;
   /** In the fullscreen view, the user is idle: fade the bar out with the rest of the chrome. */
@@ -112,6 +117,8 @@ export function PlayerBar({
   onSelectPlaylist,
   onOpenListenAlong,
   onToggleNowPlaying,
+  lyricsOpen = false,
+  onToggleLyrics,
   immersive = false,
   immersiveHidden = false,
   immersiveTopSlot = null,
@@ -426,10 +433,51 @@ export function PlayerBar({
   const actionsInTopSlot = immersive && immersiveTopSlot != null;
   const sideTooltipSide = actionsInTopSlot ? 'bottom' : 'top';
 
-  // Listen Along, queue and devices. In the fullscreen view they move to its top-right corner
-  // (rendered there through a portal, so their state and popovers stay here).
+  // Lyrics, Listen Along, queue and devices. In the fullscreen view they move to its top-right
+  // corner (rendered there through a portal, so their state and popovers stay here).
+  const lyricsActive = immersive && lyricsOpen;
   const sideActions = (
     <>
+      {/* Lyrics Toggle Button */}
+      {onToggleLyrics && (
+        <InfoTooltip
+          content={
+            !track
+              ? 'Lyrics'
+              : immersive
+                ? lyricsOpen
+                  ? 'Hide lyrics (L)'
+                  : 'Show lyrics (L)'
+                : 'Lyrics'
+          }
+          side={sideTooltipSide}
+        >
+          <button
+            type="button"
+            disabled={!track && !lyricsActive}
+            onClick={() => {
+              setQueueOpen(false);
+              setDevicesOpen(false);
+              setLaPopoverOpen(false);
+              setVolumeOpen(false);
+              onToggleLyrics();
+            }}
+            aria-label={lyricsActive ? 'Hide lyrics' : 'Show lyrics'}
+            aria-pressed={lyricsActive}
+            style={lyricsActive ? { color: palette.accent } : undefined}
+            className={cn(
+              'tactile-press relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors disabled:pointer-events-none disabled:opacity-35',
+              !actionsInTopSlot && 'max-sm:hidden',
+              lyricsActive
+                ? 'bg-white/[0.1] text-white'
+                : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+            )}
+          >
+            <MicVocal className="h-4 w-4" />
+          </button>
+        </InfoTooltip>
+      )}
+
       {/* Listen Along Trigger Button (always accessible) */}
       <InfoTooltip
         content={

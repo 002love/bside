@@ -150,3 +150,22 @@ export interface PlayerCommandResponse {
   mode?: RepeatMode;
   track_uri?: string;
 }
+
+export type LyricsSyncType = 'synced' | 'unsynced' | 'instrumental' | 'none';
+export type LyricsSource = 'spotify' | 'lrclib' | 'demo';
+
+export interface LyricLine {
+  start_time_ms: number | null;
+  text: string;
+}
+
+export interface TrackLyrics {
+  track_uri: string;
+  sync_type: LyricsSyncType;
+  lines: LyricLine[];
+  source?: LyricsSource;
+  provider?: string;
+  language?: string;
+  is_rtl?: boolean;
+  cached: boolean;
+}

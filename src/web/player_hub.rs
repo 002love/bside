@@ -77,6 +77,17 @@ impl PlayerHub {
         }
     }
 
+    pub async fn active_session(&self) -> Option<Session> {
+        if self.offline {
+            return None;
+        }
+        let guard = self.session.read().await;
+        guard
+            .as_ref()
+            .filter(|session| !session.is_invalid())
+            .cloned()
+    }
+
     async fn resolve_session_only(&self) -> Result<Session, PlayerError> {
         if self.offline {
             return Err(PlayerError::offline(
