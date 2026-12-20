@@ -127,14 +127,11 @@ impl LyricsCache {
         let now = Instant::now();
         {
             let guard = self.entries.read().await;
-            if let Some(entry) = guard.get(track_uri) {
-                if now < entry.expires_at {
-                    let mut hit = entry.lyrics.clone();
-                    hit.cached = true;
-                    return Some(hit);
-                }
-            } else {
-                return None;
+            let entry = guard.get(track_uri)?;
+            if now < entry.expires_at {
+                let mut hit = entry.lyrics.clone();
+                hit.cached = true;
+                return Some(hit);
             }
         }
         // Expired entry: prune lazily under write lock.
