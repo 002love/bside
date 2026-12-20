@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream, StreamExt};
@@ -11,7 +11,10 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use super::SSE_KEEP_ALIVE_SECS;
-use crate::spotify::{PlayRequest, PlayerDevice, PlayerSnapshot, RepeatMode};
+use crate::spotify::{
+    LyricsQuery, PlayRequest, PlayerDevice, PlayerSnapshot, RepeatMode, TrackLyrics,
+    fetch_track_lyrics,
+};
 use crate::web::error::{ApiError, player_error_response};
 use crate::web::router::AppState;
 
@@ -122,6 +125,104 @@ pub(in crate::web) async fn api_player_devices(State(state): State<AppState>) ->
         active_device_id: snap.active_device_id,
         devices: snap.devices,
     })
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(in crate::web) struct LyricsQueryParams {
+    track_uri: Option<String>,
+    track_name: Option<String>,
+    artist_name: Option<String>,
+    album_name: Option<String>,
+    duration_ms: Option<i64>,
+    #[serde(default)]
+    refresh: bool,
+}
+
+pub(in crate::web) async fn api_player_lyrics(
+    State(state): State<AppState>,
+    Query(params): Query<LyricsQueryParams>,
+) -> Result<Json<TrackLyrics>, (StatusCode, Json<ApiError>)> {
+    let snap = state.player.snapshot().await;
+    let requested_uri = params
+        .track_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let track_uri = match requested_uri.or_else(|| snap.track.as_ref().map(|t| t.uri.clone())) {
+        Some(uri) if !uri.is_empty() => uri,
+        _ => return Ok(Json(TrackLyrics::empty(""))),
+    };
+
+    if state.player.is_offline() {
+        return Ok(Json(TrackLyrics::empty(track_uri)));
+    }
+
+    if !params.refresh
+        && let Some(cached) = state.lyrics_cache.get(&track_uri).await
+    {
+        return Ok(Json(cached));
+    }
+
+    let snap_track = snap.track.as_ref().filter(|t| t.uri == track_uri);
+
+    let non_empty = |opt: Option<String>| {
+        opt.map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    let track_name = non_empty(params.track_name)
+        .or_else(|| snap_track.map(|t| t.name.clone()).filter(|s| !s.is_empty()));
+
+    let artist_name = non_empty(params.artist_name).or_else(|| {
+        snap_track.and_then(|t| {
+            t.artists
+                .first()
+                .map(|a| a.name.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    let all = t.all_artists.trim();
+                    (!all.is_empty()).then(|| all.to_string())
+                })
+        })
+    });
+
+    let album_name = non_empty(params.album_name).or_else(|| {
+        snap_track
+            .and_then(|t| t.album.as_ref())
+            .map(|a| a.name.trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
+
+    let duration_ms = params
+        .duration_ms
+        .filter(|&ms| ms > 0)
+        .or_else(|| snap_track.map(|t| t.duration_ms).filter(|&ms| ms > 0))
+        .or_else(|| (snap_track.is_some() && snap.duration_ms > 0).then_some(snap.duration_ms));
+
+    let query = LyricsQuery {
+        track_uri: track_uri.clone(),
+        track_name,
+        artist_name,
+        album_name,
+        duration_ms,
+    };
+
+    let session = state.player.active_session().await;
+    match fetch_track_lyrics(session.as_ref(), &state.lrclib_client, &query).await {
+        Ok(lyrics) => {
+            state.lyrics_cache.put(lyrics.clone()).await;
+            Ok(Json(lyrics))
+        }
+        Err(err) => Err((
+            StatusCode::BAD_GATEWAY,
+            Json(ApiError {
+                error: format!("Failed to fetch lyrics: {err}"),
+                code: Some("lyrics_fetch_failed".to_string()),
+            }),
+        )),
+    }
 }
 
 pub(in crate::web) async fn api_player_play(

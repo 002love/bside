@@ -608,6 +608,16 @@ async fn demo_player_listen_along_and_auth_are_simulated() {
     assert_eq!(stopped["status"], "idle");
     assert_eq!(get(&app, "/api/player").await["is_paused"], true);
 
+    // Demo lyrics endpoint serves synced lyrics for the active demo track offline.
+    let lyrics = get(&app, "/api/player/lyrics").await;
+    assert_eq!(lyrics["sync_type"], "synced");
+    assert_eq!(lyrics["source"], "demo");
+    assert!(
+        lyrics["lines"]
+            .as_array()
+            .is_some_and(|lines| lines.len() >= 10)
+    );
+
     // An hour of simulated time keeps 4-6 friends on air and keeps logging plays.
     let count_listens = || table_rows(&rt.db_path, "SELECT COUNT(*) FROM listens")[0].clone();
     let listens_before = count_listens();

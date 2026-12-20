@@ -9,6 +9,7 @@ import type {
   RepeatMode,
   SeekCommandPayload,
   ShuffleCommandPayload,
+  TrackLyrics,
   TransferCommandPayload,
   VolumeCommandPayload,
 } from '@/types/player';
@@ -289,4 +290,32 @@ export function transferPlayback(
   payload: TransferCommandPayload,
 ): Promise<PlayerCommandResponse> {
   return postJson<PlayerCommandResponse>('/api/player/transfer', payload);
+}
+
+export interface TrackLyricsParams {
+  trackUri: string;
+  trackName?: string;
+  artistName?: string;
+  albumName?: string;
+  durationMs?: number;
+  refresh?: boolean;
+}
+
+export function getTrackLyrics(
+  params: TrackLyricsParams,
+  signal?: AbortSignal,
+): Promise<TrackLyrics> {
+  const query = new URLSearchParams();
+  query.set('track_uri', params.trackUri);
+  if (params.trackName) query.set('track_name', params.trackName);
+  if (params.artistName) query.set('artist_name', params.artistName);
+  if (params.albumName) query.set('album_name', params.albumName);
+  if (params.durationMs && params.durationMs > 0) {
+    query.set('duration_ms', String(Math.round(params.durationMs)));
+  }
+  if (params.refresh) query.set('refresh', 'true');
+  return requestPlaybackJson<TrackLyrics>(`/api/player/lyrics?${query.toString()}`, {
+    method: 'GET',
+    signal,
+  });
 }

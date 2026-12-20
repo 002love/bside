@@ -26,8 +26,9 @@ use crate::listen_along::{
 };
 use crate::spotify::player::percent_to_spotify_volume;
 use crate::spotify::{
-    NamedUri, PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem,
-    PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
+    LyricLine, LyricsSource, LyricsSyncType, NamedUri, PlayRequest, PlayerContext, PlayerDevice,
+    PlayerError, PlayerQueueItem, PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
+    TrackLyrics,
 };
 use crate::web::{
     LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
@@ -974,6 +975,58 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
     }
 }
 
+/// Generates deterministic synced demo lyrics timed across the track duration.
+fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyrics {
+    if !track_uri.starts_with("spotify:track:") {
+        return TrackLyrics::empty(track_uri);
+    }
+
+    const DEMO_LINES: &[&str] = &[
+        "Late night glow across the window pane",
+        "City lights hum softly in the rain",
+        "Static fades into a quiet groove",
+        "Every shadow finding room to move",
+        "Hold the rhythm while the midnight turns",
+        "Tracing melodies the skyline learns",
+        "Every note hangs silver in the air",
+        "Turning silence into something rare",
+        "",
+        "Stay a little longer in the sound",
+        "Spinning slow until the morning's found",
+        "Tape reels whisper through the stereo",
+        "Pulling every color into glow",
+        "Hold the rhythm while the midnight turns",
+        "Tracing melodies the skyline learns",
+        "Fade out softly as the skyline clears",
+    ];
+
+    let total = duration_ms.max(60_000);
+    let start_ms = (total as f64 * 0.06) as i64;
+    let end_ms = (total as f64 * 0.90) as i64;
+    let span = (end_ms - start_ms).max(15_000);
+    let step = span / DEMO_LINES.len() as i64;
+
+    let lines = DEMO_LINES
+        .iter()
+        .enumerate()
+        .map(|(idx, text)| LyricLine {
+            start_time_ms: Some(start_ms + step * idx as i64),
+            text: (*text).to_string(),
+        })
+        .collect();
+
+    TrackLyrics {
+        track_uri: track_uri.to_string(),
+        sync_type: LyricsSyncType::Synced,
+        lines,
+        source: Some(LyricsSource::Demo),
+        provider: Some("Demo lyrics".to_string()),
+        language: Some("en".to_string()),
+        is_rtl: false,
+        cached: false,
+    }
+}
+
 /// Answers the handful of endpoints that would otherwise talk to Spotify. Everything else
 /// falls through to the real API router untouched.
 pub async fn intercept_spotify_calls(
@@ -981,6 +1034,37 @@ pub async fn intercept_spotify_calls(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    if req.method() == Method::GET && req.uri().path() == "/api/player/lyrics" {
+        let requested_uri = req.uri().query().and_then(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .find(|(k, _)| k == "track_uri")
+                .map(|(_, v)| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        });
+        let snap = state.player.hub.snapshot().await;
+        let uri = requested_uri
+            .or_else(|| snap.track.as_ref().map(|t| t.uri.clone()))
+            .unwrap_or_default();
+        if uri.is_empty() {
+            return Json(TrackLyrics::empty("")).into_response();
+        }
+        let duration_ms = snap
+            .track
+            .as_ref()
+            .filter(|t| t.uri == uri && t.duration_ms > 0)
+            .map(|t| t.duration_ms)
+            .or_else(|| {
+                state
+                    .player
+                    .cat
+                    .tracks
+                    .iter()
+                    .find(|t| t.uri == uri)
+                    .map(|t| t.duration_ms)
+            })
+            .unwrap_or(210_000);
+        return Json(build_demo_lyrics(&uri, duration_ms)).into_response();
+    }
     if req.method() != Method::POST {
         return next.run(req).await;
     }

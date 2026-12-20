@@ -17,6 +17,12 @@ export function isNowPlayingHotkey(event: HotkeyEvent): boolean {
   return event.key.toLowerCase() === 'f';
 }
 
+/** Plain L toggles the lyrics pane inside the fullscreen now-playing view. */
+export function isLyricsHotkey(event: HotkeyEvent): boolean {
+  if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
+  return event.key.toLowerCase() === 'l';
+}
+
 /** What the current playback context is called: "Gym", "Album", "Single track". */
 export function getContextLabel(context: PlayerContext | null): string | null {
   if (!context) return null;

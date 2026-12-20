@@ -2,6 +2,7 @@ mod auth;
 mod collection;
 mod feed;
 mod genres;
+pub mod lyrics;
 mod metadata;
 mod models;
 mod own_observer;
@@ -31,6 +32,12 @@ pub use feed::{
 pub use genres::{
     ARTIST_BATCH_LIMIT, ArtistGenres, GenreFetchError, GenreFetchErrorKind, GenreFetchResult,
     fetch_artist_genres, normalize_genres,
+};
+#[allow(unused_imports)]
+pub use lyrics::{
+    LyricLine, LyricsCache, LyricsQuery, LyricsSource, LyricsSyncType, TrackLyrics,
+    build_lrclib_client, fetch_track_lyrics, parse_lrc, parse_plain_lyrics,
+    parse_spotify_color_lyrics, track_id_from_uri,
 };
 #[allow(unused_imports)]
 pub use metadata::format_proto_date;

@@ -1456,3 +1456,40 @@ async fn notifications_test_endpoint_reports_no_receiver() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[tokio::test]
+async fn player_lyrics_endpoint_handles_offline_and_non_track_uris() {
+    let db_path = make_temp_db_path("player-lyrics");
+    let _ = Database::open(&db_path).expect("open db");
+
+    // Offline archive mode returns empty lyrics without external network calls.
+    let offline_live = Arc::new(LiveHub::new(15, true));
+    let offline_app = build_router(db_path.clone(), offline_live);
+    let (status, body) = get_json(
+        &offline_app,
+        "/api/player/lyrics?track_uri=spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["sync_type"], "none");
+    assert_eq!(body["track_uri"], "spotify:track:4cOdK2wGLETKBW3PvgPWqT");
+    assert!(body["lines"].as_array().expect("lines array").is_empty());
+
+    // Online router with no playing track and no query returns empty lyrics.
+    let online_live = Arc::new(LiveHub::new(15, false));
+    let online_app = build_router(db_path.clone(), online_live);
+    let (status, body) = get_json(&online_app, "/api/player/lyrics").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["sync_type"], "none");
+
+    // Episode URIs skip external fetches and return empty lyrics immediately.
+    let (status, body) = get_json(
+        &online_app,
+        "/api/player/lyrics?track_uri=spotify:episode:4cOdK2wGLETKBW3PvgPWqT",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["sync_type"], "none");
+
+    let _ = std::fs::remove_file(&db_path);
+}
