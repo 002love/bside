@@ -23,11 +23,15 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
+import { findUsualHours, formatUsualHours } from '@/components/friend/friendStats';
+import { buildApiUrl, useScopedResource } from '@/components/friend/useScopedResource';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useLiveClock } from '@/hooks/useLiveFeed';
+import { describeChange, playsChange } from '@/lib/periodChange';
 import {
   cn,
   formatContextLabel,
@@ -54,6 +58,10 @@ export interface OverviewTabProps {
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenFriend?: (userUri: string) => void;
+}
+
+function isOverviewResponse(value: unknown): value is OverviewResponse {
+  return typeof (value as OverviewResponse | null)?.stats?.total_plays === 'number';
 }
 
 interface CustomTooltipPayloadItem {
@@ -193,20 +201,23 @@ export function OverviewTab({
     [selectedUsers],
   );
 
-  const timeframeLabel = days != null ? `Last ${days} days` : 'All recorded time';
-  const scopeLabel =
-    selectedUsers.length === 0
-      ? 'Everyone in your circle'
-      : selectedUsers.length === 1
-        ? '1 listener selected'
-        : `${selectedUsers.length} listeners selected`;
+  const isOwn = selectedUsers.length === 1;
+  const now = useLiveClock(days != null, 60_000);
+
+  // The same request over twice the period; what is left after subtracting is the one before.
+  const comparison = useScopedResource({
+    owner: `${usersParam ?? ''}|${days ?? 'all'}`,
+    url: buildApiUrl('/api/overview', { users: usersParam, days: days == null ? null : days * 2 }),
+    refreshTick: Math.floor(refreshTick / 10),
+    enabled: days != null,
+    isValid: isOverviewResponse,
+  });
 
   if (loading && !stats) {
     return (
       <div className="w-full">
-        <div className="px-6 pt-6 pb-5 lg:px-8">
-          <div className="h-7 w-32 rounded bg-white/[0.07]" />
-          <div className="mt-2 h-3.5 w-48 rounded bg-white/[0.04]" />
+        <div className="px-6 pt-1 pb-6 lg:px-8">
+          <div className="h-5 w-72 max-w-full rounded bg-white/[0.06]" />
         </div>
         <div className="px-6 lg:px-8">
           <div className="grid grid-cols-2 border-y border-white/[0.08] divide-y divide-white/[0.07] lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
@@ -229,22 +240,21 @@ export function OverviewTab({
   if (!stats || stats.total_plays === 0) {
     return (
       <div className="w-full">
-        <div className="px-6 pt-6 pb-5 lg:px-8">
-          <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">Overview</h1>
-          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-            {timeframeLabel} · {scopeLabel}
-          </p>
-        </div>
         <div className="px-6 py-8 lg:px-8">
           <EmptyState
-            title="No listening activity recorded yet"
-            description="Start polling Spotify Friend Activity to populate your local SQLite database with plays, skips, repeats, and listening sessions."
+            title={days == null ? 'Nothing recorded yet' : 'Nothing recorded in this period'}
+            description="Plays show up here while bside is running and connected to Spotify. A longer period may have more."
             command="bside watch"
           />
         </div>
       </div>
     );
   }
+
+  const doubled = comparison.data?.stats;
+  const change =
+    days != null && doubled ? playsChange(stats, doubled, days, now) : null;
+  const usualHours = findUsualHours(stats.hourly);
 
   const judgedPlays = stats.skipped_plays + stats.completed_plays;
   const completionRate = judgedPlays > 0 ? (stats.completed_plays / judgedPlays) * 100 : null;
@@ -258,9 +268,7 @@ export function OverviewTab({
     (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
     null;
 
-  const friendsSummary = (data?.friends_summary ?? []).filter((f) =>
-    matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
-  );
+  const friendsSummary = isOwn ? [] : (data?.friends_summary ?? []);
   const recentListens = (data?.recent_listens ?? []).filter((l) =>
     matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
   );
@@ -306,11 +314,9 @@ export function OverviewTab({
       label: 'Unique tracks',
       value: stats.unique_tracks,
       subtext:
-        stats.avg_popularity != null
-          ? `${stats.unique_artists.toLocaleString()} artists · Avg pop ${Math.round(stats.avg_popularity)}/100`
-          : `${stats.unique_artists.toLocaleString()} unique artists`,
+        `${stats.unique_artists.toLocaleString()} artists`,
       tooltip:
-        'Count of distinct tracks and artists heard across the selected listens, alongside average Spotify popularity (0–100).',
+        'How many different tracks and artists were played.',
       icon: Disc3,
     },
     {
@@ -332,20 +338,20 @@ export function OverviewTab({
 
   return (
     <div className="w-full">
-      {/* Subtle Top Header Band */}
-      <header className="flex flex-wrap items-baseline justify-between gap-2 px-6 pt-6 pb-5 lg:px-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">Overview</h1>
-          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-            {timeframeLabel} · {scopeLabel}
-          </p>
-        </div>
-        {stats.last_played_ms != null && (
-          <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
-            Last play {formatRelativeTime(stats.last_played_ms)}
-          </span>
+      <p className="max-w-[60ch] px-6 pt-1 pb-6 text-[18px] leading-relaxed text-[var(--ink-secondary)] lg:px-8">
+        <span className="font-semibold text-white tabular-nums">
+          {stats.total_plays.toLocaleString()} {stats.total_plays === 1 ? 'play' : 'plays'}
+        </span>{' '}
+        {days != null ? `in the last ${days} days` : 'since recording started'}
+        {change != null && days != null && (
+          <>
+            ,{' '}
+            <span className="font-semibold text-white">{describeChange(change, days)}</span>
+          </>
         )}
-      </header>
+        .
+        {usualHours && ` ${isOwn ? 'You listen' : 'People listen'} mostly ${formatUsualHours(usualHours)}.`}
+      </p>
 
       {/* Hairline KPI Strip — Zero Card Boxes */}
       <section className="px-6 lg:px-8">
@@ -372,11 +378,11 @@ export function OverviewTab({
                   <Icon className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
                 </div>
 
-                <div className="mt-3.5 text-[32px] font-semibold leading-none tracking-[-0.03em] text-white tabular-nums">
+                <div className="mt-3.5 text-[26px] font-semibold whitespace-nowrap sm:text-[32px] leading-none tracking-[-0.03em] text-white tabular-nums">
                   <RollingNumber value={item.value} />
                 </div>
 
-                <p className="mt-2.5 truncate text-xs text-[var(--ink-muted)] tabular-nums">
+                <p className="mt-2.5 text-[13px] text-[var(--ink-secondary)] tabular-nums">
                   {item.subtext}
                 </p>
               </StaggerItem>
@@ -846,7 +852,7 @@ export function OverviewTab({
                   Listeners
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  Select a listener to filter stats
+                  Everyone in your circle
                 </p>
               </div>
 

@@ -12,7 +12,6 @@ import {
   Music2,
   RotateCcw,
   Search,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -916,22 +915,11 @@ export const OverlapTab = memo(function OverlapTab({
     setShowZeroPairs(false);
   }, []);
 
-  const selfOption = useMemo(
-    () => availablePeople.find((p) => p.isSelf) ?? null,
-    [availablePeople],
-  );
-
-  const isFocusedOnSelf = Boolean(
-    selfOption &&
-      effectiveFilters.selectedPeople.length === 1 &&
-      effectiveFilters.selectedPeople[0].toLowerCase() === selfOption.name.toLowerCase(),
-  );
-
   const filtersActive = hasActiveOverlapFilters(filters);
 
   if (loading && !baseReport) {
     return (
-      <div className="w-full space-y-10 px-6 py-6 lg:px-8">
+      <div className="w-full space-y-10 px-6 pt-1 pb-6 lg:px-8">
         <div>
           <div className="h-7 w-40 rounded bg-white/[0.07]" />
           <div className="mt-2 h-3.5 w-60 rounded bg-white/[0.04]" />
@@ -957,13 +945,7 @@ export const OverlapTab = memo(function OverlapTab({
       baseReport.shared_artists.length === 0)
   ) {
     return (
-      <div className="w-full space-y-6 px-6 py-6 lg:px-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">Taste overlap</h1>
-          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-            Shared artists, shared tracks, and trendsetter leaderboards
-          </p>
-        </div>
+      <div className="w-full space-y-6 px-6 pt-1 pb-6 lg:px-8">
         <EmptyState
           title="Not enough friend overlap data yet"
           description="Taste compatibility and trendsetter leaderboards appear once listens from at least two friends have been logged."
@@ -1005,19 +987,19 @@ export const OverlapTab = memo(function OverlapTab({
           : null;
 
   return (
-    <div className="w-full space-y-8 px-6 py-6 lg:px-8">
+    <div className="w-full space-y-8 px-6 pt-1 pb-6 lg:px-8">
       {/* Top Heading + Quiet Summary */}
       <header className="space-y-4 border-b border-white/[0.07] pb-5">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">Taste overlap</h1>
-            <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-              Ranked listener compatibility, shared tracks, and who discovered them first
-            </p>
-          </div>
+          <p className="text-[14px] text-[var(--ink-secondary)]">
+            {selectedUsers.length === 1
+              ? 'Who you match with, and the music you share'
+              : 'Who matches with whom, and the music they share'}
+          </p>
           <span className="text-xs text-[var(--ink-muted)] tabular-nums">
             {activePairs.length} {activePairs.length === 1 ? 'match' : 'matches'}
-            {totalPairsBeforeFilters > activePairs.length &&
+            {filtersActive &&
+              totalPairsBeforeFilters > activePairs.length &&
               ` of ${totalPairsBeforeFilters}`}{' '}
             · {sharedTracks.length} shared {sharedTracks.length === 1 ? 'track' : 'tracks'} ·{' '}
             {sharedArtists.length} shared {sharedArtists.length === 1 ? 'artist' : 'artists'}
@@ -1029,32 +1011,12 @@ export const OverlapTab = memo(function OverlapTab({
           {/* People Multi-Select Picker */}
           <OverlapPeoplePicker
             people={availablePeople}
-            selectedPeople={effectiveFilters.selectedPeople}
+            selectedPeople={filters.selectedPeople}
             peopleMode={filters.peopleMode}
             avatarMap={avatarMap}
             onChangePeople={handleSetPeople}
             onChangeMode={handleSetMode}
           />
-
-          {/* 1-Click Focus on Me */}
-          {selfOption && (
-            <button
-              type="button"
-              onClick={() =>
-                handleSetPeople(isFocusedOnSelf ? [] : [selfOption.name])
-              }
-              aria-pressed={isFocusedOnSelf}
-              className={cn(
-                'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-medium transition-colors',
-                isFocusedOnSelf
-                  ? 'border-white/25 bg-white text-[#09090b]'
-                  : 'border-white/[0.1] bg-[var(--bg-inset)] text-[var(--ink-secondary)] hover:border-white/[0.18] hover:text-white',
-              )}
-            >
-              <UserCheck className="h-3.5 w-3.5" />
-              <span>My matches</span>
-            </button>
-          )}
 
           {/* Between vs Involving mode switch when 2+ people are picked */}
           {effectiveFilters.selectedPeople.length >= 2 && (
@@ -1197,13 +1159,11 @@ export const OverlapTab = memo(function OverlapTab({
         </div>
 
         {/* Active selected people chips */}
-        {effectiveFilters.selectedPeople.length > 0 && (
+        {filters.selectedPeople.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {effectiveFilters.selectedPeople.map((name) => {
+            {filters.selectedPeople.map((name) => {
               const uri = findUserUri(avatarMap, name);
               const img = lookupAvatar(avatarMap, uri, name);
-              const isFromGlobalOnly =
-                filters.selectedPeople.length === 0 && globalFocusName === name;
 
               return (
                 <span
@@ -1212,16 +1172,14 @@ export const OverlapTab = memo(function OverlapTab({
                 >
                   <UserAvatar name={name} imageUrl={img} size="xs" disableCrossfade />
                   <span className="max-w-[140px] truncate font-medium">{name}</span>
-                  {!isFromGlobalOnly && (
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePerson(name)}
-                      aria-label={`Remove ${name}`}
-                      className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-white/[0.12] hover:text-white"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePerson(name)}
+                    aria-label={`Remove ${name}`}
+                    className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-white/[0.12] hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
                 </span>
               );
             })}
