@@ -24,6 +24,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  QrCode,
   Repeat,
   Repeat1,
   Shuffle,
@@ -65,6 +66,9 @@ export interface PlayerBarProps {
   liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenListenAlong?: () => void;
+  /** Guests in the running party, or null when there is none. */
+  partyGuests?: number | null;
+  onOpenParty?: () => void;
   /** Opens or closes the fullscreen now-playing view. */
   onToggleNowPlaying?: () => void;
   /** Whether fullscreen lyrics are currently visible. */
@@ -116,6 +120,8 @@ export function PlayerBar({
   liveFriends = [],
   onSelectPlaylist,
   onOpenListenAlong,
+  partyGuests = null,
+  onOpenParty,
   onToggleNowPlaying,
   lyricsOpen = false,
   onToggleLyrics,
@@ -1351,7 +1357,7 @@ export function PlayerBar({
             </div>
             {player.queueNext.length === 0 ? (
               <p className="px-2 py-5 text-center text-xs text-[var(--ink-muted)]">
-                Queue is empty. Add tracks from Live, History, or Playlists.
+                Nothing queued. Add songs from a friend, your history or a playlist.
               </p>
             ) : (
               <div className="space-y-0.5">
@@ -1389,6 +1395,28 @@ export function PlayerBar({
             )}
           </div>
         </div>
+        {onOpenParty && (
+          <div className="border-t border-white/[0.06] p-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQueueOpen(false);
+                onOpenParty();
+              }}
+              className="tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] font-medium text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            >
+              <QrCode className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" />
+              <span className="flex-1">
+                {partyGuests == null ? 'Let guests add songs' : 'Party queue'}
+              </span>
+              {partyGuests != null && (
+                <span className="text-[var(--ink-secondary)] tabular-nums">
+                  {partyGuests} {partyGuests === 1 ? 'guest' : 'guests'}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
       </PopoverSurface>
 
       {/* Devices Popover */}
@@ -1804,7 +1832,7 @@ export function PlayerBar({
               }}
               className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
             >
-              <span>Open Listen along workspace</span>
+              <span>All listen along options</span>
               <ArrowUpRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             </button>
           </div>

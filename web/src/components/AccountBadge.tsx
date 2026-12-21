@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   ChevronsUpDown,
   ExternalLink,
-  Filter,
   Loader2,
   LogIn,
   LogOut,
   Settings,
-  Users,
 } from 'lucide-react';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
@@ -21,8 +20,8 @@ import type { AccountProfile, LiveFriendItem } from '@/types/api';
 export interface AccountBadgeProps {
   profile: AccountProfile | null;
   liveItem?: LiveFriendItem | null;
-  isFilteredToSelf?: boolean;
-  onFilterSelf?: () => void;
+  /** Opens your own stats. */
+  onOpenStats?: () => void;
   onConnectSpotify?: () => void;
   onSignedOut?: () => void;
   onOpenSettings?: () => void;
@@ -33,8 +32,7 @@ export interface AccountBadgeProps {
 export function AccountBadge({
   profile,
   liveItem,
-  isFilteredToSelf = false,
-  onFilterSelf,
+  onOpenStats,
   onConnectSpotify,
   onSignedOut,
   onOpenSettings,
@@ -201,26 +199,17 @@ export function AccountBadge({
         <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
         <div className="flex flex-col gap-0.5">
-          {onFilterSelf && (
+          {onOpenStats && (
             <button
               type="button"
               onClick={() => {
-                onFilterSelf();
+                onOpenStats();
                 setOpen(false);
               }}
               className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/[0.07] hover:text-white"
             >
-              {isFilteredToSelf ? (
-                <>
-                  <Users className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
-                  <span>Show everyone</span>
-                </>
-              ) : (
-                <>
-                  <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
-                  <span>Filter to my stats</span>
-                </>
-              )}
+              <BarChart3 className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
+              <span>Your stats</span>
             </button>
           )}
           <a

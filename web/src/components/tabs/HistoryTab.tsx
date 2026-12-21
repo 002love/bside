@@ -466,7 +466,8 @@ export const HistoryTab = memo(function HistoryTab({
           setHasMore(false);
         }
       } finally {
-        if (reqId === requestIdRef.current && !silent) {
+        // A background refresh can overtake the first load, so whichever is latest ends it.
+        if (reqId === requestIdRef.current) {
           setLoading(false);
           setLoadingMore(false);
         }
@@ -720,31 +721,9 @@ export const HistoryTab = memo(function HistoryTab({
   const visibleSlice = flatRows.slice(clampedStart, clampedEnd);
 
   return (
-    <div className="w-full bg-[#09090b] px-6 py-6 lg:px-8">
-      {/* Single Clean Top Row: Heading + Total Count + Export CSV */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-2xl font-bold tracking-[-0.03em] text-white sm:text-[26px]">
-            History
-          </h1>
-          <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            {loading ? 'Loading...' : <RollingNumber value={countLabel} />}
-          </span>
-        </div>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={handleExportCsv}
-          disabled={loading || filteredItems.length === 0}
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Export CSV</span>
-        </Button>
-      </div>
-
+    <div className="w-full bg-[#09090b] px-6 pt-1 pb-6 lg:px-8">
       {/* Inline Search + Sliding Segmented Filter */}
-      <div className="mt-4 flex flex-col gap-3 border-b border-white/[0.07] pb-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
           {/* Search Input */}
           <div className="relative w-full sm:w-80">
@@ -801,6 +780,20 @@ export const HistoryTab = memo(function HistoryTab({
               );
             })}
           </div>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
+            {loading ? 'Loading...' : <RollingNumber value={countLabel} />}
+          </span>
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={handleExportCsv}
+            disabled={loading || filteredItems.length === 0}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV</span>
+          </Button>
         </div>
       </div>
 
