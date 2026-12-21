@@ -1629,10 +1629,10 @@ export function PlaylistsTab({
                       const isPlayerTrackPlaying =
                         isPlayerTrack && player.isPlaying && !player.isPaused;
                       const isHighlighted = isSpinning || isPlayerTrack;
-                      const playBarPct = Math.max(
-                        8,
-                        Math.round((track.play_count / maxTrackPlays) * 100),
-                      );
+                      const playBarPct =
+                        track.play_count > 0
+                          ? Math.max(8, Math.round((track.play_count / maxTrackPlays) * 100))
+                          : 0;
 
                       const handlePlayRow = () => {
                         if (isPlayerTrack) {

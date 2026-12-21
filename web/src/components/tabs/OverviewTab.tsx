@@ -296,7 +296,7 @@ export function OverviewTab({
       value: stats.total_plays,
       subtext: `${stats.active_days} active ${stats.active_days === 1 ? 'day' : 'days'} · ${stats.session_count.toLocaleString()} sessions`,
       tooltip:
-        'Total deduplicated track listens recorded in the selected time window and listener filter.',
+        'Tracks played in the selected time window and listener filter. Skipped tracks are not counted.',
       icon: Activity,
     },
     {

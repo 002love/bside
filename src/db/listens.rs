@@ -710,7 +710,8 @@ impl Database {
                     e.logged_at_ms,
                     e.is_playing_seen,
                     e.ended_at_ms,
-                    COUNT(*) OVER (PARTITION BY e.user_id) AS total_plays,
+                    COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0)
+                        OVER (PARTITION BY e.user_id) AS total_plays,
                     ROW_NUMBER() OVER (PARTITION BY e.user_id ORDER BY e.played_at_ms DESC, e.id DESC) AS rn
                 FROM listen_events e
             )

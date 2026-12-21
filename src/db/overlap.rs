@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use anyhow::Result;
@@ -211,9 +211,17 @@ fn build_user_artist_summaries(
     summaries
 }
 
+/// What a listener came across but skipped. No sign of shared taste, yet nothing to suggest.
+#[derive(Default)]
+struct SkippedItems {
+    artists: HashSet<String>,
+    tracks: HashSet<String>,
+}
+
 fn build_taste_bridge(
     listener_artists: &HashMap<String, u64>,
     listener_tracks: &HashMap<String, u64>,
+    listener_skipped: &SkippedItems,
     target_artists: &HashMap<String, u64>,
     target_tracks: &HashMap<String, u64>,
     target_artist_summaries: &HashMap<String, UserArtistSummary>,
@@ -231,7 +239,9 @@ fn build_taste_bridge(
     let mut track_candidates: Vec<TrackCandidate<'_>> = target_tracks
         .iter()
         .filter_map(|(track_uri, &target_plays)| {
-            if listener_tracks.contains_key(track_uri) {
+            if listener_tracks.contains_key(track_uri)
+                || listener_skipped.tracks.contains(track_uri)
+            {
                 return None;
             }
             let (artist_name, track_name) = track_meta.get(track_uri)?;
@@ -296,7 +306,9 @@ fn build_taste_bridge(
     let mut artist_candidates: Vec<(&str, u64, &UserArtistSummary)> = target_artists
         .iter()
         .filter_map(|(artist_name, &target_plays)| {
-            if listener_artists.contains_key(artist_name) {
+            if listener_artists.contains_key(artist_name)
+                || listener_skipped.artists.contains(artist_name)
+            {
                 return None;
             }
             let summary = target_artist_summaries.get(artist_name)?;
@@ -402,7 +414,8 @@ impl Database {
 
         let sql = format!(
             "
-            SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name, e.played_at_ms, t.artist_uri
+            SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name, e.played_at_ms, t.artist_uri,
+                   COALESCE(e.was_skipped, 0)
             FROM listen_events e
             JOIN users u ON u.id = e.user_id
             JOIN tracks t ON t.id = e.track_id
@@ -416,6 +429,7 @@ impl Database {
         let mut friend_names: HashMap<String, String> = HashMap::new();
         let mut friend_artists: HashMap<String, HashMap<String, u64>> = HashMap::new();
         let mut friend_tracks: HashMap<String, HashMap<String, u64>> = HashMap::new();
+        let mut friend_skipped: HashMap<String, SkippedItems> = HashMap::new();
         // artist_name -> artist_uri (first non-empty seen), used to look up cached genres.
         let mut artist_uris: HashMap<String, String> = HashMap::new();
 
@@ -442,12 +456,27 @@ impl Database {
                 row.get::<_, String>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, bool>(7)?,
             ))
         })?;
 
         for row in rows {
-            let (user_uri, user_name, artist_name, track_uri, track_name, played_at_ms, artist_uri) =
-                row?;
+            let (
+                user_uri,
+                user_name,
+                artist_name,
+                track_uri,
+                track_name,
+                played_at_ms,
+                artist_uri,
+                skipped,
+            ) = row?;
+            if skipped {
+                let items = friend_skipped.entry(user_uri).or_default();
+                items.artists.insert(artist_name);
+                items.tracks.insert(track_uri);
+                continue;
+            }
             if let Some(uri) = artist_uri.filter(|u| !u.is_empty()) {
                 artist_uris.entry(artist_name.clone()).or_insert(uri);
             }
@@ -546,6 +575,9 @@ impl Database {
             build_genre_map(&ordered, genre_coverage)
         };
 
+        let nothing_skipped = SkippedItems::default();
+        let skipped_by = |uri: &str| friend_skipped.get(uri).unwrap_or(&nothing_skipped);
+
         let mut friend_pairs = Vec::new();
         for i in 0..user_uris.len() {
             for j in (i + 1)..user_uris.len() {
@@ -579,6 +611,7 @@ impl Database {
                 let bridge_for_a = build_taste_bridge(
                     artists_a,
                     tracks_a,
+                    skipped_by(ua),
                     artists_b,
                     tracks_b,
                     &user_artist_summaries[ub],
@@ -587,6 +620,7 @@ impl Database {
                 let bridge_for_b = build_taste_bridge(
                     artists_b,
                     tracks_b,
+                    skipped_by(ub),
                     artists_a,
                     tracks_a,
                     &user_artist_summaries[ua],
@@ -719,6 +753,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?1
+              AND COALESCE(e.was_skipped, 0) = 0
             ORDER BY e.played_at_ms ASC
             ",
         )?;

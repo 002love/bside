@@ -103,6 +103,7 @@ impl Database {
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
               AND {user_clause}
+              AND COALESCE(e.was_skipped, 0) = 0
             "
         ))?;
         let rows = stmt.query_map(params_from_iter(params.iter()), |row| {
