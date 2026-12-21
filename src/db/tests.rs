@@ -3147,3 +3147,89 @@ fn feed_caps_facts_per_friend_and_mixes_kinds() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dj_voice_clips_are_never_logged() {
+    let (dir, db_path) = temp_db_path("dj_voice_insert");
+    let db = Database::open(&db_path).unwrap();
+    let clip = sample_activity(1_000, "spotify:media:6i3It0rVKEvoaTkzIxGOpg", "Up next");
+    assert!(!db.insert_listen(&clip).unwrap());
+    assert!(db.query_history(None, None, None).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repair_v7_drops_dj_voice_clips_and_settles_unjudged_plays() {
+    let (dir, db_path) = temp_db_path("repair_v7");
+    let t0 = 1_790_000_000_000i64;
+    // (track, start offset, listened, verdict) as older versions left them; tracks are 200 s long.
+    let rows: [(&str, i64, Option<i64>, Option<i64>); 8] = [
+        ("heard", 0, Some(0), None),
+        ("flicked", 200_000, Some(0), None),
+        ("paused_early", 202_000, Some(10_000), None),
+        ("paused_late", 300_000, Some(150_000), None),
+        ("before_a_break", 500_000, Some(0), None),
+        ("restored", 9_000_000, None, None),
+        ("judged", 9_300_000, Some(5_000), Some(1)),
+        ("latest", 9_400_000, Some(10_000), None),
+    ];
+    {
+        let db = Database::open(&db_path).unwrap();
+        for (track, offset, listened, verdict) in rows {
+            let uri = format!("spotify:track:{track}");
+            db.insert_listen(&sample_activity(t0 + offset, &uri, track)).unwrap();
+            db.conn
+                .execute(
+                    "
+                    UPDATE listen_events
+                    SET listened_ms = ?1, ended_at_ms = played_at_ms + ?1, was_skipped = ?2
+                    WHERE played_at_ms = ?3
+                    ",
+                    params![listened, verdict, t0 + offset],
+                )
+                .unwrap();
+        }
+        // A clip between "heard" and "flicked", stored under a track the guard lets through.
+        db.insert_listen(&sample_activity(t0 + 198_000, "spotify:track:clip", "Up next"))
+            .unwrap();
+        db.conn
+            .execute_batch(
+                "
+                UPDATE tracks SET track_uri = 'spotify:media:clip', artist_name = 'DJ X'
+                WHERE track_uri = 'spotify:track:clip';
+                DELETE FROM schema_meta WHERE key = 'repair_v7_voice_clips_and_verdicts';
+                ",
+            )
+            .unwrap();
+    }
+
+    let snapshot = |db: &Database| -> HashMap<String, (Option<i64>, Option<bool>)> {
+        db.query_history(None, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.track_name, (r.listened_ms, r.was_skipped)))
+            .collect()
+    };
+
+    let db = Database::open(&db_path).unwrap();
+    let repaired = snapshot(&db);
+    assert_eq!(repaired["heard"], (Some(200_000), Some(false)));
+    assert_eq!(repaired["flicked"], (Some(2_000), Some(true)));
+    assert_eq!(repaired["paused_early"], (Some(10_000), Some(true)));
+    assert_eq!(repaired["paused_late"], (Some(150_000), Some(false)));
+    assert_eq!(repaired["before_a_break"], (Some(0), None), "nothing to infer it from");
+    assert_eq!(repaired["restored"], (None, None));
+    assert_eq!(repaired["judged"], (Some(5_000), Some(true)));
+    assert_eq!(repaired["latest"], (Some(10_000), None), "may still be resumed");
+    assert!(!repaired.contains_key("Up next"));
+    let clips: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM tracks WHERE artist_name = 'DJ X'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(clips, 0);
+
+    super::listens::repair_voice_clips_and_verdicts_conn(&db.conn).unwrap();
+    assert_eq!(snapshot(&db), repaired, "repairing again changes nothing");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

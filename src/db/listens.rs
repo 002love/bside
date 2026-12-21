@@ -6,7 +6,8 @@ use rusqlite::{Connection, Row, params, types::Value as SqlValue};
 use serde::Serialize;
 
 use crate::spotify::{
-    FriendActivity, SPOTIFY_DJ_PLAYLIST_ID, canonical_spotify_dj_uri, is_spotify_dj_context,
+    FriendActivity, SPOTIFY_DJ_PLAYLIST_ID, SPOTIFY_VOICE_CLIP_PREFIX, canonical_spotify_dj_uri,
+    is_spotify_dj_context,
 };
 
 use super::{Database, compute_context_key, format_timestamp_local, spotify_uri_to_url};
@@ -98,6 +99,7 @@ impl Database {
     /// Inserts a listen event if it isn't already recorded.
     /// Returns `Ok(true)` if a new row was inserted, `Ok(false)` if it was a duplicate.
     /// If the row already exists and `activity.playing` is true, updates `is_playing_seen = 1`.
+    /// DJ voice clips are not plays and are never inserted.
     pub fn insert_listen(&self, activity: &FriendActivity) -> Result<bool> {
         self.insert_listen_internal(activity, activity.timestamp, activity.playing, false)
     }
@@ -119,6 +121,10 @@ impl Database {
         is_playing: bool,
         inferred_repeat: bool,
     ) -> Result<bool> {
+        if activity.track.uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) {
+            return Ok(false);
+        }
+
         let now_ms = Utc::now().timestamp_millis();
         let all_artists = activity.all_artists_display();
         let explicit_val = activity.track.explicit.map(|b| if b { 1i64 } else { 0i64 });
@@ -432,6 +438,35 @@ impl Database {
         Ok(())
     }
 
+    /// Judges the user's last play before `before_ms` if it was paused and never resumed.
+    ///
+    /// A pause leaves `was_skipped` open because the track may go on. Once another play starts
+    /// it no longer can, so a track left before its halfway point was skipped after all.
+    pub fn settle_play_before(&self, user_uri: &str, before_ms: i64) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "
+                UPDATE listen_events
+                SET was_skipped = listened_ms < MIN(t.duration_ms / 2, t.duration_ms - 15000)
+                FROM tracks t
+                WHERE t.id = listen_events.track_id
+                  AND t.duration_ms >= 30000
+                  AND listen_events.was_skipped IS NULL
+                  AND listen_events.listened_ms IS NOT NULL
+                  AND listen_events.id = (
+                      SELECT e.id
+                      FROM listen_events e
+                      WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                        AND e.played_at_ms < ?2
+                      ORDER BY e.played_at_ms DESC, e.id DESC
+                      LIMIT 1
+                  )
+                ",
+            )?
+            .execute(params![user_uri, before_ms])?;
+        Ok(())
+    }
+
     #[allow(dead_code)]
     pub fn start_session(&self, user_uri: &str, user_name: &str, started_at_ms: i64) -> Result<i64> {
         self.conn.execute(
@@ -646,6 +681,7 @@ impl Database {
     }
 
     pub fn repair_duplicate_listens_and_skips(&self) -> Result<RepairReport> {
+        repair_voice_clips_and_verdicts_conn(&self.conn)?;
         let report = repair_duplicate_listens_and_skips_conn(&self.conn)?;
         let _ = self.conn.execute(
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v1_skip_dedupe', '1')",
@@ -1004,6 +1040,71 @@ pub(super) fn repair_per_user_dj_conn(conn: &Connection) -> Result<usize> {
     }
     tx.commit()?;
     Ok(updated)
+}
+
+/// Cleans up what older versions logged wrong:
+/// - DJ voice clips stored as tracks by "DJ X".
+/// - Plays closed at 0 ms because the pause carried the time the track started. The start of
+///   the next track tells how long they really ran.
+/// - Plays that were paused and then left, which stayed neither skipped nor completed.
+pub(super) fn repair_voice_clips_and_verdicts_conn(conn: &Connection) -> Result<()> {
+    /// Room for an ad break or a DJ intro between two tracks.
+    const MAX_GAP_BETWEEN_TRACKS_MS: i64 = 120_000;
+
+    let tx = conn.unchecked_transaction()?;
+    let clips = format!("{SPOTIFY_VOICE_CLIP_PREFIX}%");
+    tx.execute(
+        "
+        DELETE FROM listen_events
+        WHERE track_id IN (SELECT id FROM tracks WHERE track_uri LIKE ?1)
+        ",
+        [&clips],
+    )?;
+    tx.execute("DELETE FROM tracks WHERE track_uri LIKE ?1", [&clips])?;
+
+    tx.execute(
+        "
+        WITH ordered AS (
+            SELECT id, LEAD(played_at_ms) OVER (
+                PARTITION BY user_id ORDER BY played_at_ms, id
+            ) AS next_ms
+            FROM listen_events
+        )
+        UPDATE listen_events
+        SET listened_ms = MIN(o.next_ms - listen_events.ended_at_ms, t.duration_ms),
+            ended_at_ms = MIN(o.next_ms, listen_events.ended_at_ms + t.duration_ms)
+        FROM ordered o, tracks t
+        WHERE o.id = listen_events.id
+          AND t.id = listen_events.track_id
+          AND t.duration_ms >= 30000
+          AND listen_events.was_skipped IS NULL
+          AND listen_events.listened_ms = 0
+          AND o.next_ms BETWEEN listen_events.ended_at_ms
+              AND listen_events.ended_at_ms + t.duration_ms + ?1
+        ",
+        [MAX_GAP_BETWEEN_TRACKS_MS],
+    )?;
+
+    // The latest play may still be resumed, and 0 ms means its length is unknown.
+    tx.execute(
+        "
+        UPDATE listen_events
+        SET was_skipped = listened_ms < MIN(t.duration_ms / 2, t.duration_ms - 15000)
+        FROM tracks t
+        WHERE t.id = listen_events.track_id
+          AND t.duration_ms >= 30000
+          AND listen_events.was_skipped IS NULL
+          AND listen_events.listened_ms > 0
+          AND EXISTS (
+              SELECT 1 FROM listen_events later
+              WHERE later.user_id = listen_events.user_id
+                AND later.played_at_ms > listen_events.played_at_ms
+          )
+        ",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 fn row_to_listen_record(row: &Row<'_>) -> rusqlite::Result<ListenRecord> {

@@ -18,8 +18,8 @@ use protobuf::{Message, MessageField};
 use tokio::sync::{Mutex, broadcast, watch};
 
 use super::models::{
-    FriendActivity, FriendTrack, FriendUser, NamedUri, TrackContext, canonical_spotify_dj_uri,
-    classify_context_type, is_spotify_dj_context, normalize_context_uri,
+    FriendActivity, FriendTrack, FriendUser, NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, TrackContext,
+    canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
 use super::player::{PlayerSnapshot, cluster_to_player_snapshot};
 
@@ -468,7 +468,7 @@ pub(crate) fn cluster_to_activity(
     if track_uri.is_empty()
         || track_uri.starts_with("spotify:ad:")
         || track_uri.starts_with("spotify:delimiter")
-        || track_uri.starts_with("spotify:media:")
+        || track_uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX)
     {
         return idle_from_prev(prev, user_uri, user_name, user_image_url, now_ms);
     }
