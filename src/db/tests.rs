@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{Datelike, Duration, Local, Timelike, Utc};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike, Utc};
 use rusqlite::{Connection, params};
 
 use super::schema::LISTENS_MIGRATIONS;
@@ -1091,6 +1091,36 @@ fn query_stats_for_users_supports_multiple_users() {
 
     let stats_all = db.query_stats_for_users(&[], Some(7)).unwrap();
     assert_eq!(stats_all.total_plays, 3);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn full_user_uris_match_one_person_and_names_still_match_in_part() {
+    let (dir, db_path) = temp_db_path("exact_user_uri");
+    let db = Database::open(&db_path).unwrap();
+    let now = Utc::now().timestamp_millis();
+    for (i, (uri, name)) in [
+        ("spotify:user:anna", "Anna"),
+        ("spotify:user:anna123", "Hannah"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut play = sample_activity(now - 60_000 * (i as i64 + 1), "spotify:track:1", "Song");
+        play.user.uri = uri.to_string();
+        play.user.name = name.to_string();
+        db.insert_listen(&play).unwrap();
+    }
+
+    let plays = |user: &str| {
+        db.query_stats_for_users(&[user.to_string()], None)
+            .unwrap()
+            .total_plays
+    };
+    assert_eq!(plays("spotify:user:anna"), 1);
+    assert_eq!(plays("SPOTIFY:USER:Anna123"), 1);
+    assert_eq!(plays("ann"), 2, "a typed name still matches in part");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2796,6 +2826,568 @@ fn migrates_legacy_denormalized_listens_table_losslessly() {
     let stats = db.query_stats(Some("Alice"), None).unwrap();
     assert_eq!(stats.total_plays, 2);
     assert_eq!(stats.unique_tracks, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const SELF: (&str, &str) = ("spotify:user:me", "Me");
+const MAYA: (&str, &str) = ("spotify:user:maya", "Maya");
+const THEO: (&str, &str) = ("spotify:user:theo", "Theo");
+const KIKI: (&str, &str) = ("spotify:user:kiki", "Kiki");
+
+/// Local wall-clock time `days_ago` days before a fixed Wednesday, clear of DST changes.
+fn feed_time(days_ago: i64, hour: u32, minute: u32) -> i64 {
+    let date = NaiveDate::from_ymd_opt(2026, 6, 17).unwrap() - Duration::days(days_ago);
+    Local
+        .from_local_datetime(&date.and_hms_opt(hour, minute, 0).unwrap())
+        .unwrap()
+        .timestamp_millis()
+}
+
+fn feed_now() -> i64 {
+    feed_time(0, 12, 0)
+}
+
+fn feed_play(db: &Database, user: (&str, &str), artist: &str, track: &str, ts: i64) {
+    insert_artist_listen(db, ts, user.0, user.1, artist, track);
+}
+
+fn feed_skip(db: &Database, user: (&str, &str), artist: &str, track: &str, ts: i64) {
+    feed_play(db, user, artist, track, ts);
+    mark_play(db, user, ts, "was_skipped = 1");
+}
+
+fn mark_play(db: &Database, user: (&str, &str), ts: i64, set: &str) {
+    let changed = db
+        .conn
+        .execute(
+            &format!(
+                "UPDATE listen_events SET {set} WHERE played_at_ms = ?1
+                 AND user_id = (SELECT id FROM users WHERE user_uri = ?2)"
+            ),
+            params![ts, user.0],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+fn mark_as_episode(db: &Database, track: &str) {
+    db.conn
+        .execute(
+            "UPDATE tracks SET item_type = 'episode' WHERE track_uri = ?1",
+            params![format!("spotify:track:{track}")],
+        )
+        .unwrap();
+}
+
+fn feed_of_kind(items: &[FeedItem], kind: FeedKind) -> Vec<&FeedItem> {
+    items.iter().filter(|item| item.kind == kind).collect()
+}
+
+#[test]
+fn feed_artist_streak_needs_three_consecutive_days_up_to_yesterday() {
+    let (dir, db_path) = temp_db_path("feed_streak");
+    let db = Database::open(&db_path).unwrap();
+
+    // Maya: Mitski for three days ending yesterday, Big Thief for four days ending today.
+    for day in 1..=3 {
+        feed_play(&db, MAYA, "Mitski", "m1", feed_time(day, 9, 0));
+    }
+    for day in 0..=3 {
+        feed_play(&db, MAYA, "Big Thief", "b1", feed_time(day, 8, 0));
+        feed_play(&db, MAYA, "Big Thief", "b2", feed_time(day, 10, 0));
+    }
+    // Theo: two days, a gap, then more days; and a streak that ended the day before yesterday.
+    for day in [0, 1, 3, 4, 5] {
+        feed_play(&db, THEO, "Gap", "g1", feed_time(day, 9, 0));
+    }
+    for day in 2..=6 {
+        feed_play(&db, THEO, "Over", "o1", feed_time(day, 9, 0));
+    }
+    // Kiki: the middle day was only a skip, and a daily podcast is not music.
+    feed_play(&db, KIKI, "Skippy", "s1", feed_time(0, 9, 0));
+    feed_skip(&db, KIKI, "Skippy", "s1", feed_time(1, 9, 0));
+    feed_play(&db, KIKI, "Skippy", "s1", feed_time(2, 9, 0));
+    for day in 0..=4 {
+        feed_play(&db, KIKI, "Daily News", "ep", feed_time(day, 7, 0));
+    }
+    mark_as_episode(&db, "ep");
+
+    let items = db.query_feed(feed_now(), None, 50).unwrap();
+    let streaks = feed_of_kind(&items, FeedKind::ArtistStreak);
+    assert_eq!(streaks.len(), 1, "{streaks:#?}");
+    assert_eq!(streaks[0].user_uri, MAYA.0);
+    assert_eq!(streaks[0].user_name, "Maya");
+    assert_eq!(streaks[0].artist_name.as_deref(), Some("Big Thief"));
+    assert_eq!(streaks[0].count, 4);
+    assert_eq!(streaks[0].at_ms, feed_time(0, 10, 0));
+    // The latest play lends the fact its cover and something to press play on.
+    assert_eq!(streaks[0].track_uri.as_deref(), Some("spotify:track:b2"));
+    assert_eq!(
+        streaks[0].cover_url.as_deref(),
+        Some("https://i.scdn.co/image/abc123")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_artist_streak_ending_yesterday_counts_local_days_and_caps_at_thirty() {
+    let (dir, db_path) = temp_db_path("feed_streak_days");
+    let db = Database::open(&db_path).unwrap();
+
+    // Late and early plays on neighbouring local dates are separate days.
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(3, 23, 50));
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(2, 0, 10));
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(1, 23, 59));
+    for day in 0..45 {
+        feed_play(&db, THEO, "Always", "a1", feed_time(day, 9, 0));
+    }
+
+    let items = db.query_feed(feed_now(), None, 50).unwrap();
+    let streaks = feed_of_kind(&items, FeedKind::ArtistStreak);
+    assert_eq!(streaks.len(), 2);
+    assert_eq!(
+        (streaks[0].user_name.as_str(), streaks[0].count),
+        ("Theo", 30)
+    );
+    assert_eq!(
+        (streaks[1].user_name.as_str(), streaks[1].count),
+        ("Maya", 3)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_on_repeat_needs_four_real_plays_in_two_days() {
+    let (dir, db_path) = temp_db_path("feed_repeat");
+    let db = Database::open(&db_path).unwrap();
+
+    // Maya: five plays of one track beat four of another.
+    for minute in 0..5 {
+        feed_play(&db, MAYA, "Mitski", "m1", feed_time(1, 20, minute));
+    }
+    for minute in 0..4 {
+        feed_play(&db, MAYA, "Big Thief", "b1", feed_time(0, 8, minute));
+    }
+    // Theo: three in the window plus one just before it.
+    feed_play(&db, THEO, "Slowdive", "s1", feed_time(2, 11, 59));
+    for minute in 0..3 {
+        feed_play(&db, THEO, "Slowdive", "s1", feed_time(0, 9, minute));
+    }
+    // Kiki: four plays, one of them skipped, and a podcast episode restarted a lot.
+    feed_skip(&db, KIKI, "Ride", "r1", feed_time(0, 9, 0));
+    for minute in 1..4 {
+        feed_play(&db, KIKI, "Ride", "r1", feed_time(0, 9, minute));
+    }
+    for minute in 0..6 {
+        feed_play(&db, KIKI, "Daily News", "ep", feed_time(0, 7, minute));
+    }
+    mark_as_episode(&db, "ep");
+
+    let items = db.query_feed(feed_now(), None, 50).unwrap();
+    let repeats = feed_of_kind(&items, FeedKind::OnRepeat);
+    assert_eq!(repeats.len(), 1, "{repeats:#?}");
+    assert_eq!(repeats[0].user_name, "Maya");
+    assert_eq!(repeats[0].track_uri.as_deref(), Some("spotify:track:m1"));
+    assert_eq!(repeats[0].track_name.as_deref(), Some("m1"));
+    assert_eq!(repeats[0].count, 5);
+    assert_eq!(repeats[0].at_ms, feed_time(1, 20, 4));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_new_artist_needs_a_recent_first_play_and_enough_history() {
+    let (dir, db_path) = temp_db_path("feed_new_artist");
+    let db = Database::open(&db_path).unwrap();
+
+    // Maya: 14 days of history before the first Mitski play, which then stuck.
+    feed_play(&db, MAYA, "Old", "old1", feed_time(16, 9, 0));
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(2, 9, 0));
+    feed_play(&db, MAYA, "Mitski", "m2", feed_time(2, 9, 5));
+    feed_skip(&db, MAYA, "Mitski", "m3", feed_time(2, 9, 8));
+    feed_play(&db, MAYA, "Mitski", "m3", feed_time(0, 9, 0));
+    // Also new to Maya, but only two plays that count.
+    feed_play(&db, MAYA, "Barely", "x1", feed_time(1, 9, 0));
+    feed_play(&db, MAYA, "Barely", "x2", feed_time(1, 9, 5));
+    feed_skip(&db, MAYA, "Barely", "x3", feed_time(1, 9, 9));
+    // Theo: heard (and skipped) another track by the artist a month ago.
+    feed_skip(&db, THEO, "Mitski", "m9", feed_time(30, 9, 0));
+    for minute in 0..5 {
+        feed_play(&db, THEO, "Mitski", "m1", feed_time(1, 9, minute));
+    }
+    // Kiki: logged for a day less than required before the first play.
+    feed_play(&db, KIKI, "Old", "old1", feed_time(15, 9, 0));
+    for minute in 0..5 {
+        feed_play(&db, KIKI, "Mitski", "m1", feed_time(2, 9, minute));
+    }
+
+    let items = db.query_feed(feed_now(), None, 50).unwrap();
+    let discoveries = feed_of_kind(&items, FeedKind::NewArtist);
+    assert_eq!(discoveries.len(), 1, "{discoveries:#?}");
+    assert_eq!(discoveries[0].user_name, "Maya");
+    assert_eq!(discoveries[0].artist_name.as_deref(), Some("Mitski"));
+    assert_eq!(discoveries[0].count, 3);
+    assert_eq!(discoveries[0].at_ms, feed_time(0, 9, 0));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_new_artist_ignores_artists_first_played_over_a_week_ago() {
+    let (dir, db_path) = temp_db_path("feed_new_artist_week");
+    let db = Database::open(&db_path).unwrap();
+
+    feed_play(&db, MAYA, "Old", "old1", feed_time(40, 9, 0));
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(8, 9, 0));
+    for minute in 0..3 {
+        feed_play(&db, MAYA, "Mitski", "m1", feed_time(1, 9, minute));
+    }
+
+    let items = db.query_feed(feed_now(), None, 50).unwrap();
+    assert!(feed_of_kind(&items, FeedKind::NewArtist).is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_shared_track_needs_both_sides_within_a_week() {
+    let (dir, db_path) = temp_db_path("feed_shared");
+    let db = Database::open(&db_path).unwrap();
+
+    feed_play(&db, SELF, "Mitski", "m1", feed_time(3, 9, 0));
+    feed_play(&db, SELF, "Mitski", "m1", feed_time(0, 9, 0));
+    feed_play(&db, SELF, "Big Thief", "b1", feed_time(3, 10, 0));
+    feed_play(&db, SELF, "Slowdive", "s1", feed_time(3, 11, 0));
+    feed_play(&db, SELF, "Ride", "r1", feed_time(9, 9, 0));
+    feed_skip(&db, SELF, "Skippy", "k1", feed_time(3, 12, 0));
+    // Maya shares two tracks; the one with more combined plays wins.
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(2, 9, 0));
+    feed_play(&db, MAYA, "Big Thief", "b1", feed_time(1, 9, 0));
+    // Theo's plays only line up with old or skipped ones.
+    feed_play(&db, THEO, "Slowdive", "s1", feed_time(8, 9, 0));
+    feed_play(&db, THEO, "Ride", "r1", feed_time(2, 9, 0));
+    feed_play(&db, THEO, "Skippy", "k1", feed_time(2, 10, 0));
+    // Kiki shares nothing with me, only with Maya.
+    feed_play(&db, KIKI, "Other", "o1", feed_time(2, 9, 0));
+    feed_play(&db, MAYA, "Other", "o1", feed_time(2, 9, 30));
+
+    let items = db.query_feed(feed_now(), Some(SELF.0), 50).unwrap();
+    let shared = feed_of_kind(&items, FeedKind::SharedTrack);
+    assert_eq!(shared.len(), 1, "{shared:#?}");
+    assert_eq!(shared[0].user_name, "Maya");
+    assert_eq!(shared[0].track_uri.as_deref(), Some("spotify:track:m1"));
+    assert_eq!(shared[0].count, 3);
+    assert_eq!(shared[0].at_ms, feed_time(0, 9, 0));
+
+    // Without a known account there is no "both of you".
+    let anonymous = db.query_feed(feed_now(), None, 50).unwrap();
+    assert!(feed_of_kind(&anonymous, FeedKind::SharedTrack).is_empty());
+    assert!(feed_of_kind(&anonymous, FeedKind::TasteMatch).is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_playlist_added_resolves_recent_playlists() {
+    let (dir, db_path) = temp_db_path("feed_playlist");
+    let db = Database::open(&db_path).unwrap();
+
+    let playlist = |id: &str, name: &str| PublicPlaylist {
+        uri: format!("spotify:playlist:{id}"),
+        name: name.to_string(),
+        owner_name: None,
+        owner_uri: None,
+        followers_count: None,
+        image_url: Some(format!("https://example.com/{id}.jpg")),
+    };
+    let mut snapshot = UserProfileSnapshot {
+        user_uri: MAYA.0.to_string(),
+        user_name: MAYA.1.to_string(),
+        image_url: Some("https://example.com/maya.jpg".to_string()),
+        public_playlists: vec![playlist("p1", "Always There")],
+        public_playlists_present: true,
+        ..Default::default()
+    };
+    db.upsert_profile(&snapshot).unwrap();
+    snapshot
+        .public_playlists
+        .push(playlist("p2", "don't cry 'til dawn"));
+    db.upsert_profile(&snapshot).unwrap();
+
+    let now_ms = Utc::now().timestamp_millis();
+    let day = 24 * 60 * 60 * 1000;
+    let event = |user: (&str, &str), at_ms: i64, kind: &str, summary: &str| {
+        db.insert_profile_event(at_ms, user.0, user.1, kind, summary)
+            .unwrap();
+    };
+    event(
+        SELF,
+        now_ms - day,
+        "playlist_added",
+        "Added public playlist 'Mine'",
+    );
+    event(
+        THEO,
+        now_ms - 8 * day,
+        "playlist_added",
+        "Added public playlist 'Too Old'",
+    );
+    event(
+        THEO,
+        now_ms - 3 * day,
+        "playlist_added",
+        "Added public playlist 'Deleted'",
+    );
+    event(
+        THEO,
+        now_ms - 2 * day,
+        "playlist_removed",
+        "Removed public playlist 'Deleted'",
+    );
+    event(THEO, now_ms - day, "playlist_added", "Added a playlist");
+    event(THEO, now_ms - day, "rename", "Renamed from 'T' to 'Theo'");
+    event(
+        KIKI,
+        now_ms - 2 * day,
+        "playlist_added",
+        "Added public playlist 'Only A Name'",
+    );
+
+    let items = db.query_feed(now_ms, Some(SELF.0), 50).unwrap();
+    assert!(items.iter().all(|i| i.kind == FeedKind::PlaylistAdded));
+    assert_eq!(items.len(), 2, "{items:#?}");
+    assert_eq!(items[0].user_name, "Maya");
+    assert_eq!(
+        items[0].context_name.as_deref(),
+        Some("don't cry 'til dawn")
+    );
+    assert_eq!(items[0].context_uri.as_deref(), Some("spotify:playlist:p2"));
+    assert_eq!(
+        items[0].cover_url.as_deref(),
+        Some("https://example.com/p2.jpg")
+    );
+    assert_eq!(
+        items[0].user_image_url.as_deref(),
+        Some("https://example.com/maya.jpg")
+    );
+    assert_eq!(items[0].count, 1);
+    assert_eq!(items[1].user_name, "Kiki");
+    assert_eq!(items[1].context_name.as_deref(), Some("Only A Name"));
+    assert_eq!(items[1].context_uri, None);
+    assert_eq!(items[1].at_ms, now_ms - 2 * day);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_taste_match_agrees_with_the_overlap_report() {
+    let (dir, db_path) = temp_db_path("feed_taste");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+    let mut ts = now_ms - 10 * 24 * 60 * 60 * 1000;
+    let mut play = |user: (&str, &str), artist: &str, track: &str, plays: usize| {
+        for _ in 0..plays {
+            ts += 60_000;
+            feed_play(&db, user, artist, track, ts);
+        }
+    };
+    play(SELF, "Slowdive", "s1", 6);
+    play(SELF, "Ride", "r1", 3);
+    play(MAYA, "Slowdive", "s1", 4);
+    play(MAYA, "Beach House", "bh1", 5);
+    play(THEO, "Ride", "r2", 1);
+    play(THEO, "Metallica", "mt1", 8);
+    // The closest pair overall does not involve me.
+    play(KIKI, "Metallica", "mt1", 8);
+    play(KIKI, "Ride", "r2", 1);
+    db.store_artist_genres(
+        &[
+            artist_genres("Slowdive", &["shoegaze", "dream pop"]),
+            artist_genres("Ride", &["shoegaze", "britpop"]),
+            artist_genres("Beach House", &["dream pop"]),
+            artist_genres("Metallica", &["thrash metal"]),
+        ],
+        &[],
+        now_ms,
+    )
+    .unwrap();
+
+    let items = db.query_feed(now_ms, Some(SELF.0), 50).unwrap();
+    let matches = feed_of_kind(&items, FeedKind::TasteMatch);
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].user_name, "Maya");
+    assert_eq!(matches[0].at_ms, 0);
+    assert_eq!(items.last().unwrap().kind, FeedKind::TasteMatch);
+
+    let report = db.query_overlap(Some(30), &[]).unwrap();
+    let pair = report
+        .friend_pairs
+        .iter()
+        .find(|p| p.friend_a == "Maya" && p.friend_b == "Me")
+        .unwrap();
+    assert!(pair.genre_weight > 0.0);
+    assert_eq!(
+        matches[0].count,
+        (pair.compatibility_score * 100.0).round() as i64
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_taste_match_is_left_out_when_nobody_overlaps() {
+    let (dir, db_path) = temp_db_path("feed_no_taste");
+    let db = Database::open(&db_path).unwrap();
+    feed_play(&db, SELF, "Slowdive", "s1", feed_time(1, 9, 0));
+    feed_play(&db, MAYA, "Metallica", "mt1", feed_time(1, 9, 0));
+
+    assert!(
+        db.query_feed(feed_now(), Some(SELF.0), 50)
+            .unwrap()
+            .is_empty()
+    );
+    // A known account that never logged a play has nothing to compare either.
+    let unlogged = Some("spotify:user:nobody");
+    assert!(db.query_feed(feed_now(), unlogged, 50).unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_never_features_the_account_owner() {
+    let (dir, db_path) = temp_db_path("feed_self");
+    let db = Database::open(&db_path).unwrap();
+
+    // Every play-based fact holds for me and for Maya alike.
+    for user in [SELF, MAYA] {
+        feed_play(&db, user, "Old", "old1", feed_time(40, 9, 0));
+        for day in 0..4 {
+            feed_play(&db, user, "Mitski", "m1", feed_time(day, 9, 0));
+        }
+        for minute in 0..6 {
+            feed_play(&db, user, "Ride", "r1", feed_time(1, 20, minute));
+        }
+    }
+    db.insert_profile_event(
+        feed_time(1, 9, 0),
+        SELF.0,
+        SELF.1,
+        "playlist_added",
+        "Added public playlist 'Mine'",
+    )
+    .unwrap();
+
+    for self_uri in [SELF.0, "spotify:user:ME"] {
+        let items = db.query_feed(feed_now(), Some(self_uri), 50).unwrap();
+        assert!(!items.is_empty());
+        assert!(items.iter().all(|i| i.user_uri == MAYA.0), "{items:#?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_keeps_one_fact_per_friend_and_artist() {
+    let (dir, db_path) = temp_db_path("feed_dedupe");
+    let db = Database::open(&db_path).unwrap();
+
+    // Mitski is a three-day streak, on repeat and shared with me; repeat is the strongest.
+    feed_play(&db, SELF, "Mitski", "m1", feed_time(1, 7, 0));
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(2, 9, 0));
+    feed_play(&db, MAYA, "Mitski", "m1", feed_time(1, 9, 0));
+    for minute in 0..11 {
+        feed_play(&db, MAYA, "Mitski", "m2", feed_time(0, 9, minute));
+    }
+
+    let items = db.query_feed(feed_now(), Some(SELF.0), 50).unwrap();
+    let mitski: Vec<FeedKind> = items
+        .iter()
+        .filter(|i| i.artist_name.as_deref() == Some("Mitski"))
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(mitski, vec![FeedKind::OnRepeat], "{items:#?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn feed_caps_facts_per_friend_and_mixes_kinds() {
+    let (dir, db_path) = temp_db_path("feed_mix");
+    let db = Database::open(&db_path).unwrap();
+
+    // Maya alone qualifies for every kind, with a different artist each time.
+    feed_play(&db, MAYA, "Old", "old1", feed_time(40, 9, 0));
+    feed_play(&db, MAYA, "Streaky", "st1", feed_time(40, 10, 0));
+    for day in 0..5 {
+        feed_play(&db, MAYA, "Streaky", "st1", feed_time(day, 6, 0));
+    }
+    for minute in 0..8 {
+        feed_play(&db, MAYA, "Old", "old1", feed_time(0, 7, minute));
+    }
+    for minute in 0..4 {
+        feed_play(&db, MAYA, "Fresh", "f1", feed_time(3, 7, minute));
+    }
+    feed_play(&db, MAYA, "Common", "c1", feed_time(1, 5, 0));
+    feed_play(&db, SELF, "Common", "c1", feed_time(1, 4, 0));
+    for (minute, name) in ["One", "Two", "Three"].into_iter().enumerate() {
+        db.insert_profile_event(
+            feed_time(1, 3, minute as u32),
+            MAYA.0,
+            MAYA.1,
+            "playlist_added",
+            &format!("Added public playlist '{name}'"),
+        )
+        .unwrap();
+    }
+
+    let items = db.query_feed(feed_now(), Some(SELF.0), 50).unwrap();
+    assert_eq!(items.len(), 3, "{items:#?}");
+    assert!(items.iter().all(|i| i.user_uri == MAYA.0));
+    let kinds: HashSet<&str> = items
+        .iter()
+        .map(|i| match i.kind {
+            FeedKind::ArtistStreak => "streak",
+            FeedKind::OnRepeat => "repeat",
+            FeedKind::NewArtist => "new",
+            FeedKind::SharedTrack => "shared",
+            FeedKind::PlaylistAdded => "playlist",
+            FeedKind::TasteMatch => "taste",
+        })
+        .collect();
+    assert_eq!(kinds.len(), 3, "one fact per kind before any repeats");
+    // The single taste match survives the cap and closes the list.
+    assert_eq!(items.last().unwrap().kind, FeedKind::TasteMatch);
+    assert!(items.windows(2).all(|w| w[0].at_ms >= w[1].at_ms));
+
+    // Eight more friends on a streak do not push out the rest of the kinds.
+    for n in 0..8 {
+        let (uri, name) = (format!("spotify:user:f{n}"), format!("Friend {n}"));
+        for day in 0..20 {
+            feed_play(
+                &db,
+                (&uri, &name),
+                "Everywhere",
+                "e1",
+                feed_time(day, 11, n),
+            );
+        }
+    }
+    let items = db.query_feed(feed_now(), Some(SELF.0), 5).unwrap();
+    assert_eq!(items.len(), 5);
+    assert_eq!(
+        feed_of_kind(&items, FeedKind::ArtistStreak).len(),
+        2,
+        "{items:#?}"
+    );
+    assert_eq!(feed_of_kind(&items, FeedKind::TasteMatch).len(), 1);
+
+    // With room for a single fact, prefer something that just happened.
+    let single = db.query_feed(feed_now(), Some(SELF.0), 1).unwrap();
+    assert_eq!(single.len(), 1);
+    assert_ne!(single[0].kind, FeedKind::TasteMatch);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

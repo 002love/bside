@@ -475,7 +475,7 @@ impl Database {
     }
 }
 
-fn extract_quoted_playlist_name(summary: &str) -> Option<&str> {
+pub(super) fn extract_quoted_playlist_name(summary: &str) -> Option<&str> {
     let start = summary.find('\'')?;
     let end = summary.rfind('\'')?;
     if end > start + 1 {

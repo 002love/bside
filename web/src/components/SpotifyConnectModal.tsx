@@ -292,7 +292,7 @@ export function SpotifyConnectModal({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-medium text-white">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.09] font-mono text-[11px] text-white">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.09] font-mono text-[12px] text-white">
                       1
                     </span>
                     <span>Authorize with Spotify</span>
@@ -301,7 +301,7 @@ export function SpotifyConnectModal({
                     type="button"
                     onClick={() => void startLoginSession(true)}
                     disabled={loadingLink || submitting}
-                    className="tactile-press inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
+                    className="tactile-press inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
                     title="Generate a fresh Spotify login link"
                   >
                     <RefreshCw className={`h-3 w-3 ${loadingLink ? 'animate-spin' : ''}`} />
@@ -354,9 +354,9 @@ export function SpotifyConnectModal({
                   </Button>
                 </div>
 
-                <p className="text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
+                <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
                   Approve access in Spotify. On a remote server, your browser will redirect to{' '}
-                  <code className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[10.5px] text-[var(--ink-secondary)]">
+                  <code className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[12px] text-[var(--ink-secondary)]">
                     {redirectUri}?code=…
                   </code>{' '}
                   and fail to load — that&apos;s expected. Copy that full URL from the address bar
@@ -367,7 +367,7 @@ export function SpotifyConnectModal({
               {/* Step 2: Paste redirect URL, code, or access token */}
               <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5">
                 <div className="flex items-center gap-2 text-xs font-medium text-white">
-                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.09] font-mono text-[11px] text-white">
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.09] font-mono text-[12px] text-white">
                     2
                   </span>
                   <span>Paste redirect URL or Spotify token</span>
@@ -397,7 +397,7 @@ export function SpotifyConnectModal({
                 )}
 
                 <div className="flex items-center justify-between gap-3 pt-1">
-                  <div className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--ink-muted)]">
+                  <div className="flex min-w-0 items-center gap-2 text-[12px] text-[var(--ink-muted)]">
                     {localListenerActive ? (
                       <>
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#1db954]" />

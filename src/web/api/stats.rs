@@ -4,6 +4,7 @@ use anyhow::Result;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::query::{
@@ -11,7 +12,7 @@ use super::query::{
     parse_users_filter, run_db,
 };
 use crate::db::{
-    ContextSummary, Database, FriendSummary, ListenRecord, OverlapReport, ProfileEvent,
+    ContextSummary, Database, FeedItem, FriendSummary, ListenRecord, OverlapReport, ProfileEvent,
     RebuiltTrack, StatsSummary, StoredProfile, spotify_uri_to_url,
 };
 use crate::web::error::ApiError;
@@ -61,6 +62,11 @@ pub(in crate::web) struct OverviewQuery {
     users: Option<String>,
     friend: Option<String>,
     days: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct FeedQuery {
+    limit: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,6 +244,26 @@ pub(in crate::web) async fn api_friends(
     })
     .await?;
     Ok(Json(friends))
+}
+
+pub(in crate::web) async fn api_feed(
+    State(state): State<AppState>,
+    Query(query): Query<FeedQuery>,
+) -> Result<Json<Vec<FeedItem>>, (StatusCode, Json<ApiError>)> {
+    let limit = parse_opt_usize(query.limit).unwrap_or(12).min(50);
+    let self_uri = state
+        .account_profile
+        .read()
+        .await
+        .as_ref()
+        .map(|p| p.user_uri.clone());
+
+    let items = run_db(state.db_path, move |db| {
+        db.query_feed(Utc::now().timestamp_millis(), self_uri.as_deref(), limit)
+    })
+    .await?;
+
+    Ok(Json(items))
 }
 
 pub(in crate::web) async fn api_history(

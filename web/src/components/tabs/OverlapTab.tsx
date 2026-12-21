@@ -12,7 +12,6 @@ import {
   Music2,
   RotateCcw,
   Search,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -54,7 +53,7 @@ export interface OverlapTabProps {
   days: number | null;
   refreshTick: number;
   avatarMap: AvatarMap;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 const PAIRS_PAGE_SIZE = 12;
@@ -157,7 +156,7 @@ function ListenerAvatarStack({
         })}
       </div>
       {overflow > 0 && (
-        <span className="ml-2 text-[11px] text-[var(--ink-muted)] tabular-nums">
+        <span className="ml-2 text-[12px] text-[var(--ink-muted)] tabular-nums">
           +{overflow}
         </span>
       )}
@@ -273,7 +272,7 @@ function OverlapPeoplePicker({
           <>
             <Users className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span>People</span>
-            <span className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+            <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
               All {people.length}
             </span>
           </>
@@ -330,7 +329,7 @@ function OverlapPeoplePicker({
         <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2">
           <div>
             <div className="text-[12.5px] font-semibold text-white">Select people</div>
-            <div className="text-[11px] text-[var(--ink-muted)]">
+            <div className="text-[12px] text-[var(--ink-muted)]">
               Pick 1 to focus, or 2+ to compare
             </div>
           </div>
@@ -338,7 +337,7 @@ function OverlapPeoplePicker({
             <button
               type="button"
               onClick={() => onChangePeople([])}
-              className="h-6 cursor-pointer rounded-[6px] px-2 text-[11.5px] font-medium text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised)] hover:text-white"
+              className="h-6 cursor-pointer rounded-[6px] px-2 text-[12px] font-medium text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised)] hover:text-white"
             >
               Clear
             </button>
@@ -351,7 +350,7 @@ function OverlapPeoplePicker({
             type="button"
             onClick={() => onChangePeople([])}
             className={cn(
-              'tactile-press inline-flex h-6.5 cursor-pointer items-center rounded-full px-2.5 text-[11.5px] font-medium transition-colors',
+              'tactile-press inline-flex h-6.5 cursor-pointer items-center rounded-full px-2.5 text-[12px] font-medium transition-colors',
               selectedPeople.length === 0
                 ? 'bg-white text-[#09090b]'
                 : 'text-[var(--ink-body)] shadow-[inset_0_0_0_1px_var(--hairline-strong)] hover:bg-[var(--surface-raised)] hover:text-white',
@@ -364,7 +363,7 @@ function OverlapPeoplePicker({
               type="button"
               onClick={() => onChangePeople([selfPerson.name])}
               className={cn(
-                'tactile-press inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition-colors',
+                'tactile-press inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors',
                 isOnlySelf
                   ? 'bg-white text-[#09090b]'
                   : 'text-[var(--ink-body)] shadow-[inset_0_0_0_1px_var(--hairline-strong)] hover:bg-[var(--surface-raised)] hover:text-white',
@@ -383,7 +382,7 @@ function OverlapPeoplePicker({
                 type="button"
                 onClick={() => onChangeMode('between')}
                 className={cn(
-                  'cursor-pointer rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors',
+                  'cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors',
                   peopleMode === 'between'
                     ? 'bg-[var(--surface-raised-hover)] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)]'
                     : 'text-[var(--ink-muted)] hover:text-white',
@@ -395,7 +394,7 @@ function OverlapPeoplePicker({
                 type="button"
                 onClick={() => onChangeMode('involving')}
                 className={cn(
-                  'cursor-pointer rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors',
+                  'cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors',
                   peopleMode === 'involving'
                     ? 'bg-[var(--surface-raised-hover)] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)]'
                     : 'text-[var(--ink-muted)] hover:text-white',
@@ -483,10 +482,10 @@ function OverlapPeoplePicker({
                           {person.name}
                         </span>
                         {person.isSelf && (
-                          <span className="text-[11px] text-[var(--ink-muted)]">you</span>
+                          <span className="text-[12px] text-[var(--ink-muted)]">you</span>
                         )}
                       </div>
-                      <div className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      <div className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {person.activePairCount > 0
                           ? `Best ${person.bestMatchPct}% · ${person.activePairCount} ${person.activePairCount === 1 ? 'match' : 'matches'}`
                           : 'No overlap yet'}
@@ -498,7 +497,7 @@ function OverlapPeoplePicker({
                     type="button"
                     onClick={() => focusPerson(person.name)}
                     title={`Show all matches for ${person.name}`}
-                    className="tactile-press pointer-events-none absolute right-1.5 h-6 cursor-pointer rounded-[6px] bg-[var(--surface-raised-hover)] px-2 text-[11px] font-medium text-white opacity-0 shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                    className="tactile-press pointer-events-none absolute right-1.5 h-6 cursor-pointer rounded-[6px] bg-[var(--surface-raised-hover)] px-2 text-[12px] font-medium text-white opacity-0 shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
                   >
                     Focus
                   </button>
@@ -634,7 +633,7 @@ const PairRow = memo(function PairRow({
           </div>
           <div
             title={MATCH_EXPLAINER}
-            className="mt-1 text-[11px] text-[var(--ink-muted)]"
+            className="mt-1 text-[12px] text-[var(--ink-muted)]"
           >
             Match
           </div>
@@ -698,7 +697,7 @@ const PairRow = memo(function PairRow({
             type="button"
             aria-haspopup="dialog"
             onClick={() => setBridgeOpen(true)}
-            className="tactile-press inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            className="tactile-press inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
           >
             <Compass className="h-3.5 w-3.5 text-[var(--accent-ember)]" />
             <span>Bridge taste</span>
@@ -708,13 +707,13 @@ const PairRow = memo(function PairRow({
       </div>
 
       {topSharedArtists.length > 0 && (
-        <div className="mt-1.5 truncate text-[11px] text-[var(--ink-muted)]">
+        <div className="mt-1.5 truncate text-[12px] text-[var(--ink-muted)]">
           <span>Top shared: </span>
           <span className="text-[var(--ink-secondary)]">{topSharedArtists.join(' · ')}</span>
         </div>
       )}
       {topSharedGenres.length > 0 && (
-        <div className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
+        <div className="mt-1 truncate text-[12px] text-[var(--ink-muted)]">
           <span>Shared genres: </span>
           <span className="text-[var(--ink-secondary)]">{topSharedGenres.join(' · ')}</span>
         </div>
@@ -916,22 +915,11 @@ export const OverlapTab = memo(function OverlapTab({
     setShowZeroPairs(false);
   }, []);
 
-  const selfOption = useMemo(
-    () => availablePeople.find((p) => p.isSelf) ?? null,
-    [availablePeople],
-  );
-
-  const isFocusedOnSelf = Boolean(
-    selfOption &&
-      effectiveFilters.selectedPeople.length === 1 &&
-      effectiveFilters.selectedPeople[0].toLowerCase() === selfOption.name.toLowerCase(),
-  );
-
   const filtersActive = hasActiveOverlapFilters(filters);
 
   if (loading && !baseReport) {
     return (
-      <div className="w-full space-y-10 px-6 py-6 lg:px-8">
+      <div className="w-full space-y-10 px-6 pt-1 pb-6 lg:px-8">
         <div>
           <div className="h-7 w-40 rounded bg-white/[0.07]" />
           <div className="mt-2 h-3.5 w-60 rounded bg-white/[0.04]" />
@@ -957,13 +945,7 @@ export const OverlapTab = memo(function OverlapTab({
       baseReport.shared_artists.length === 0)
   ) {
     return (
-      <div className="w-full space-y-6 px-6 py-6 lg:px-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">Taste overlap</h1>
-          <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-            Shared artists, shared tracks, and trendsetter leaderboards
-          </p>
-        </div>
+      <div className="w-full space-y-6 px-6 pt-1 pb-6 lg:px-8">
         <EmptyState
           title="Not enough friend overlap data yet"
           description="Taste compatibility and trendsetter leaderboards appear once listens from at least two friends have been logged."
@@ -1005,19 +987,19 @@ export const OverlapTab = memo(function OverlapTab({
           : null;
 
   return (
-    <div className="w-full space-y-8 px-6 py-6 lg:px-8">
+    <div className="w-full space-y-8 px-6 pt-1 pb-6 lg:px-8">
       {/* Top Heading + Quiet Summary */}
       <header className="space-y-4 border-b border-white/[0.07] pb-5">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-[-0.03em] text-white">Taste overlap</h1>
-            <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-              Ranked listener compatibility, shared tracks, and who discovered them first
-            </p>
-          </div>
+          <p className="text-[14px] text-[var(--ink-secondary)]">
+            {selectedUsers.length === 1
+              ? 'Who you match with, and the music you share'
+              : 'Who matches with whom, and the music they share'}
+          </p>
           <span className="text-xs text-[var(--ink-muted)] tabular-nums">
             {activePairs.length} {activePairs.length === 1 ? 'match' : 'matches'}
-            {totalPairsBeforeFilters > activePairs.length &&
+            {filtersActive &&
+              totalPairsBeforeFilters > activePairs.length &&
               ` of ${totalPairsBeforeFilters}`}{' '}
             · {sharedTracks.length} shared {sharedTracks.length === 1 ? 'track' : 'tracks'} ·{' '}
             {sharedArtists.length} shared {sharedArtists.length === 1 ? 'artist' : 'artists'}
@@ -1029,32 +1011,12 @@ export const OverlapTab = memo(function OverlapTab({
           {/* People Multi-Select Picker */}
           <OverlapPeoplePicker
             people={availablePeople}
-            selectedPeople={effectiveFilters.selectedPeople}
+            selectedPeople={filters.selectedPeople}
             peopleMode={filters.peopleMode}
             avatarMap={avatarMap}
             onChangePeople={handleSetPeople}
             onChangeMode={handleSetMode}
           />
-
-          {/* 1-Click Focus on Me */}
-          {selfOption && (
-            <button
-              type="button"
-              onClick={() =>
-                handleSetPeople(isFocusedOnSelf ? [] : [selfOption.name])
-              }
-              aria-pressed={isFocusedOnSelf}
-              className={cn(
-                'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-medium transition-colors',
-                isFocusedOnSelf
-                  ? 'border-white/25 bg-white text-[#09090b]'
-                  : 'border-white/[0.1] bg-[var(--bg-inset)] text-[var(--ink-secondary)] hover:border-white/[0.18] hover:text-white',
-              )}
-            >
-              <UserCheck className="h-3.5 w-3.5" />
-              <span>My matches</span>
-            </button>
-          )}
 
           {/* Between vs Involving mode switch when 2+ people are picked */}
           {effectiveFilters.selectedPeople.length >= 2 && (
@@ -1197,13 +1159,11 @@ export const OverlapTab = memo(function OverlapTab({
         </div>
 
         {/* Active selected people chips */}
-        {effectiveFilters.selectedPeople.length > 0 && (
+        {filters.selectedPeople.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {effectiveFilters.selectedPeople.map((name) => {
+            {filters.selectedPeople.map((name) => {
               const uri = findUserUri(avatarMap, name);
               const img = lookupAvatar(avatarMap, uri, name);
-              const isFromGlobalOnly =
-                filters.selectedPeople.length === 0 && globalFocusName === name;
 
               return (
                 <span
@@ -1212,21 +1172,19 @@ export const OverlapTab = memo(function OverlapTab({
                 >
                   <UserAvatar name={name} imageUrl={img} size="xs" disableCrossfade />
                   <span className="max-w-[140px] truncate font-medium">{name}</span>
-                  {!isFromGlobalOnly && (
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePerson(name)}
-                      aria-label={`Remove ${name}`}
-                      className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-white/[0.12] hover:text-white"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePerson(name)}
+                    aria-label={`Remove ${name}`}
+                    className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-white/[0.12] hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
                 </span>
               );
             })}
             {scopeSummary && (
-              <span className="ml-1 text-[11.5px] text-[var(--ink-muted)]">
+              <span className="ml-1 text-[12px] text-[var(--ink-muted)]">
                 {scopeSummary}
               </span>
             )}
@@ -1409,7 +1367,7 @@ export const OverlapTab = memo(function OverlapTab({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <button
@@ -1529,7 +1487,7 @@ export const OverlapTab = memo(function OverlapTab({
                             />
                             <span>{t.first_player_name}</span>
                           </button>
-                          <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                          <span className="font-mono text-[12px] text-[var(--ink-muted)]">
                             {formatRelativeTime(t.first_played_ms)}
                           </span>
                         </span>
@@ -1625,7 +1583,7 @@ export const OverlapTab = memo(function OverlapTab({
                   className="-mx-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
                     <div className="min-w-0">

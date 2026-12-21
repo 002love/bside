@@ -163,7 +163,7 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--accent-ember)]">
+              <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--accent-ember)]">
                 <Compass className="h-3.5 w-3.5" />
                 <span>Taste bridge</span>
               </div>
@@ -178,7 +178,7 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
                 {scorePct}
                 <span className="text-[22px] text-[var(--ink-muted)]">%</span>
               </div>
-              <div className="mt-1 text-[11px] text-[var(--ink-muted)]">Match</div>
+              <div className="mt-1 text-[12px] text-[var(--ink-muted)]">Match</div>
             </div>
           </div>
 
@@ -191,12 +191,12 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
           >
             {stats.map((stat) => (
               <div key={stat.label} className="min-w-0">
-                <div className="text-[11px] text-[var(--ink-muted)]">{stat.label}</div>
+                <div className="text-[12px] text-[var(--ink-muted)]">{stat.label}</div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <span className="text-[17px] font-semibold tracking-[-0.02em] text-white tabular-nums">
                     {stat.value}
                   </span>
-                  <span className="truncate text-[11px] text-[var(--ink-muted)] tabular-nums">
+                  <span className="truncate text-[12px] text-[var(--ink-muted)] tabular-nums">
                     {stat.hint}
                   </span>
                 </div>
@@ -212,11 +212,11 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
 
           {pair.top_shared_artists.length > 0 && (
             <div className="mt-5 flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-[var(--ink-muted)]">Common ground</span>
+              <span className="mr-1 text-[12px] text-[var(--ink-muted)]">Common ground</span>
               {pair.top_shared_artists.map((artist) => (
                 <span
                   key={artist}
-                  className="rounded-full border border-white/[0.09] bg-white/[0.03] px-2.5 py-0.5 text-[11.5px] text-[var(--ink-secondary)]"
+                  className="rounded-full border border-white/[0.09] bg-white/[0.03] px-2.5 py-0.5 text-[12px] text-[var(--ink-secondary)]"
                 >
                   {artist}
                 </span>
@@ -298,12 +298,12 @@ function GenreMirror({
     <section className="border-b border-white/[0.07] px-6 py-5">
       <div className="flex items-baseline justify-between gap-3">
         <span className="text-[12px] font-semibold text-white">Genre map</span>
-        <span className="truncate text-[11px] text-[var(--ink-muted)]">
+        <span className="truncate text-[12px] text-[var(--ink-muted)]">
           Share of each friend&apos;s genre-tagged plays
         </span>
       </div>
 
-      <div className="mt-3 grid grid-cols-[1fr_minmax(96px,168px)_1fr] items-center gap-x-3 text-[11.5px]">
+      <div className="mt-3 grid grid-cols-[1fr_minmax(96px,168px)_1fr] items-center gap-x-3 text-[12px]">
         <div className="flex min-w-0 items-center justify-end gap-1.5 pb-1.5 text-[var(--ink-secondary)]">
           <span className="truncate">{nameA}</span>
           <UserAvatar name={nameA} imageUrl={avatarA} size="xs" />
@@ -319,7 +319,7 @@ function GenreMirror({
           return (
             <div key={row.genre} className="contents">
               <div className="flex h-6 items-center justify-end gap-1.5">
-                <span className="shrink-0 text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                <span className="shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
                   {formatGenreShare(row.share_a)}
                 </span>
                 <div className="flex h-[6px] w-full max-w-[220px] justify-end overflow-hidden rounded-full bg-white/[0.05]">
@@ -345,7 +345,7 @@ function GenreMirror({
                     style={{ width: `${barWidth(row.share_b, maxShare)}%` }}
                   />
                 </div>
-                <span className="shrink-0 text-[10.5px] text-[var(--ink-muted)] tabular-nums">
+                <span className="shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
                   {formatGenreShare(row.share_b)}
                 </span>
               </div>
@@ -446,7 +446,7 @@ function SectionLabel({ title, caption }: { title: string; caption: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
       <span className="text-[12px] font-semibold text-white">{title}</span>
-      <span className="truncate text-[11px] text-[var(--ink-muted)]">{caption}</span>
+      <span className="truncate text-[12px] text-[var(--ink-muted)]">{caption}</span>
     </div>
   );
 }
@@ -454,7 +454,7 @@ function SectionLabel({ title, caption }: { title: string; caption: string }) {
 function PlaysMeter({ plays, maxPlays }: { plays: number; maxPlays: number }) {
   return (
     <div className="flex w-[74px] shrink-0 flex-col items-end gap-1">
-      <span className="text-[11px] text-[var(--ink-secondary)] tabular-nums">
+      <span className="text-[12px] text-[var(--ink-secondary)] tabular-nums">
         {plays} {plays === 1 ? 'play' : 'plays'}
       </span>
       <div className="h-[2px] w-full overflow-hidden rounded-full bg-white/[0.07]">
@@ -484,7 +484,7 @@ function TrackRecRow({
   const url = spotifyUriToUrl(rec.track_uri);
   return (
     <li className={ROW_CLASS} onContextMenu={(e) => onTrackMenu(e, rec.track_uri, rec.track_name)}>
-      <span className="w-4 shrink-0 text-right text-[11px] text-[var(--ink-muted)] tabular-nums">
+      <span className="w-4 shrink-0 text-right text-[12px] text-[var(--ink-muted)] tabular-nums">
         {index + 1}
       </span>
       <div className="min-w-0 flex-1">
@@ -500,7 +500,7 @@ function TrackRecRow({
         ) : (
           <div className="truncate text-[13px] font-medium text-white">{rec.track_name}</div>
         )}
-        <div className="truncate text-[11.5px] text-[var(--ink-muted)]">{rec.artist_name}</div>
+        <div className="truncate text-[12px] text-[var(--ink-muted)]">{rec.artist_name}</div>
       </div>
       <PlaysMeter plays={rec.target_plays} maxPlays={maxPlays} />
     </li>
@@ -524,12 +524,12 @@ function ArtistRecRow({
       className={ROW_CLASS}
       onContextMenu={(e) => onTrackMenu(e, rec.sample_track_uri, rec.sample_track_name)}
     >
-      <span className="w-4 shrink-0 text-right text-[11px] text-[var(--ink-muted)] tabular-nums">
+      <span className="w-4 shrink-0 text-right text-[12px] text-[var(--ink-muted)] tabular-nums">
         {index + 1}
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] font-medium text-white">{rec.artist_name}</div>
-        <div className="flex items-center gap-1 truncate text-[11.5px] text-[var(--ink-muted)]">
+        <div className="flex items-center gap-1 truncate text-[12px] text-[var(--ink-muted)]">
           <span className="shrink-0">Start with</span>
           {url ? (
             <a

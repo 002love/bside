@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/5847103a-a3b8-4106-99fd-20f26e454562
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/assets/screenshots/on-air.png" width="100%" alt="Live view listing friends who are playing right now, with Listen Along controls" />
+      <img src="docs/assets/screenshots/on-air.png" width="100%" alt="Friends who are playing right now, with Listen Along controls" />
       <p align="center"><b>Live feed + Listen Along</b><br /><sub>Who is playing right now, one click to sync to them</sub></p>
     </td>
     <td width="50%" valign="top">
@@ -214,7 +214,7 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 - Follows track changes in real time and pauses when they pause (optional). It re-seeks automatically when drift exceeds a threshold (default 5 s, adjustable from 1.5 to 60 s, with a 15 s cooldown).
 - If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
 - You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
-- It is available from the Listen along tab, the player bar's quick-follow popover and the live feed (follow and manual resync).
+- Start it from a friend's card on the Now page, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
 
 ### Hidden playlist rebuild and exports
 
@@ -235,8 +235,8 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 ### Stats, heatmap and taste overlap
 
-- **Stats** (`bside stats` and the Overview view): plays, listening time, unique tracks and artists, active days, current and longest streak, sessions and average session length, skip rate, average popularity with the most obscure and most mainstream track, top tracks and artists, most-skipped tracks, listening sources, release decades, weekday and hour charts, and a **7×24 weekday-by-hour heatmap** in local time.
-- **Genre taste map** (`bside genres` and the Overlap view): artist genres are fetched in the background and cached, giving a friends × genres map. Genre similarity is blended into the match score, so two friends who play different artists from the same scene still match.
+- **Stats** (`bside stats` and the You view): plays, listening time, unique tracks and artists, active days, current and longest streak, sessions and average session length, skip rate, average popularity with the most obscure and most mainstream track, top tracks and artists, most-skipped tracks, listening sources, release decades, weekday and hour charts, and a **7×24 weekday-by-hour heatmap** in local time.
+- **Genre taste map** (`bside genres` and Taste match in the You view): artist genres are fetched in the background and cached, giving a friends × genres map. Genre similarity is blended into the match score, so two friends who play different artists from the same scene still match.
 - **Compatibility**: artist and track similarity (`0.75 × artists + 0.25 × tracks`), with genre similarity blended in once enough of both friends' plays are tagged. Each similarity is a **weighted cosine similarity** over play counts, with each count weighted by `ln(1 + plays)`. Heavy rotation counts for more, but a single looped song can't dominate.
 - **Taste bridges**: for each pair, in each direction, up to 4 tracks by artists you already share that the other person plays and you haven't heard (at most 2 per artist), plus up to 4 of their core artists you have never played, each with a starter track.
 - **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays.
@@ -249,19 +249,20 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 ### Web dashboard
 
-`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/live`, `/listen-along`, `/overview`, `/history`, `/playlists?context=…`, `/overlap`, `/friends?friend=…`).
+`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/live`, `/listen-along`, `/party`, `/overview`, `/history`, `/playlists?context=…`, `/overlap`, `/friends?friend=…`).
 
 | View | What's there |
 | --- | --- |
-| **Live** | Everyone playing right now, with track, context (private and Liked Songs included), progress, and play, follow and open-in-Spotify actions. Updates arrive over SSE. |
-| **Listen along** | Follow a host, live sync status, drift and latency controls, device choice |
-| **Overview** | Summary tiles, activity charts and heatmap, top tracks with cover art, top artists, listening sources, release decades |
-| **History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
-| **Playlists** | Every discovered playlist, album, Liked Songs and private context, as a library or cover gallery, with rebuilt tracklists and exports |
-| **Overlap** | Ranked friend pairs with match score, top shared artists, taste bridges, trendsetters |
-| **Friends** | Profiles, public playlists, recent artists, changelog, and a followers, following and mutuals explorer |
+| **Now** | A card for every friend playing right now, with track, context (private and Liked Songs included), progress and Listen along. Below: streaks, repeats, new favorites and shared tracks, and what the others played last. Updates arrive over SSE. |
+| **Friends** | A page per friend: what they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
+| **Library: Playlists** | Every discovered playlist, album, Liked Songs and private context, as a list or cover gallery, with rebuilt tracklists and exports |
+| **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
+| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show everyone together. |
+| **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a **control center** with a global friend filter and a 7d/30d/90d/All timeframe that apply everywhere, a track context menu (play, add to queue, open in Spotify, copy link, filter by listener), and sign-in/sign-out.
+Two more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice) and **Party queue** (from Now or the player's queue).
+
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in the Library, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
 ### README cards and OBS overlay
 

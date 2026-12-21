@@ -391,7 +391,7 @@ export function ListenAlongButton({
               : undefined
           }
           className={cn(
-            'tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[11.5px] font-medium transition-colors',
+            'tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-medium transition-colors',
             following
               ? 'border-[var(--accent-ember)]/60 bg-[var(--accent-ember-soft)] text-[var(--accent-ember)]'
               : 'border-white/[0.08] bg-white/[0.04] text-[var(--ink-secondary)] hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white',

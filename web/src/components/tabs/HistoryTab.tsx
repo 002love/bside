@@ -42,7 +42,7 @@ export interface HistoryTabProps {
   refreshTick: number;
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 type PlaybackFilter = 'all' | 'completed' | 'skipped' | 'repeats';
@@ -171,7 +171,7 @@ interface HistoryListenRowProps {
   isLastInGroup: boolean;
   userAvatarUrl: string | null;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
   onOpenContextMenu: (e: React.MouseEvent, target: TrackContextMenuTarget) => void;
 }
 
@@ -180,7 +180,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
   isLastInGroup,
   userAvatarUrl,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
   onOpenContextMenu,
 }: HistoryListenRowProps) {
   const artists = item.all_artists || item.artist_name;
@@ -209,7 +209,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
           contextUri: item.context_uri,
           contextType: item.context_type,
           contextLabel,
-          onFilterByUser,
+          onOpenFriend,
           onSelectPlaylist,
         })
       }
@@ -255,6 +255,16 @@ const HistoryListenRow = memo(function HistoryListenRow({
             )}
           </div>
           <div className="truncate text-xs text-[var(--ink-secondary)]">
+            {/* Phones have no room for the listener column. */}
+            <button
+              type="button"
+              disabled={!onOpenFriend}
+              onClick={() => onOpenFriend?.(item.user_uri)}
+              className="font-medium text-white/90 sm:hidden"
+            >
+              {item.user_name}
+            </button>
+            <span className="sm:hidden"> &middot; </span>
             {artists}
             {item.album_name && (
               <span className="hidden text-[var(--ink-muted)] xl:inline">
@@ -270,10 +280,10 @@ const HistoryListenRow = memo(function HistoryListenRow({
       <div className="hidden min-w-0 sm:flex sm:items-center">
         <button
           type="button"
-          disabled={!onFilterByUser}
-          onClick={() => onFilterByUser?.(item.user_uri)}
+          disabled={!onOpenFriend}
+          onClick={() => onOpenFriend?.(item.user_uri)}
           className="tactile-press inline-flex max-w-full items-center gap-1.5 text-xs text-[var(--ink-secondary)] enabled:cursor-pointer enabled:hover:text-white"
-          title={`Filter by ${item.user_name}`}
+          title={`Open ${item.user_name}`}
         >
           <UserAvatar
             name={item.user_name}
@@ -352,14 +362,14 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 5. Duration */}
-      <div className="hidden text-right font-mono text-[11.5px] tabular-nums text-[var(--ink-muted)] lg:block">
+      <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] lg:block">
         {formatDuration(item.duration_ms)}
       </div>
 
       {/* 6. When */}
       <div
         title={item.played_at_local}
-        className="text-right font-mono text-[11.5px] tabular-nums text-[var(--ink-muted)]"
+        className="text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]"
       >
         {formatRelativeTime(item.played_at_ms)}
       </div>
@@ -373,7 +383,7 @@ export const HistoryTab = memo(function HistoryTab({
   refreshTick,
   avatarMap,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
 }: HistoryTabProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -466,7 +476,8 @@ export const HistoryTab = memo(function HistoryTab({
           setHasMore(false);
         }
       } finally {
-        if (reqId === requestIdRef.current && !silent) {
+        // A background refresh can overtake the first load, so whichever is latest ends it.
+        if (reqId === requestIdRef.current) {
           setLoading(false);
           setLoadingMore(false);
         }
@@ -720,31 +731,9 @@ export const HistoryTab = memo(function HistoryTab({
   const visibleSlice = flatRows.slice(clampedStart, clampedEnd);
 
   return (
-    <div className="w-full bg-[#09090b] px-6 py-6 lg:px-8">
-      {/* Single Clean Top Row: Heading + Total Count + Export CSV */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-2xl font-bold tracking-[-0.03em] text-white sm:text-[26px]">
-            History
-          </h1>
-          <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            {loading ? 'Loading...' : <RollingNumber value={countLabel} />}
-          </span>
-        </div>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={handleExportCsv}
-          disabled={loading || filteredItems.length === 0}
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Export CSV</span>
-        </Button>
-      </div>
-
+    <div className="w-full bg-[#09090b] px-6 pt-1 pb-6 lg:px-8">
       {/* Inline Search + Sliding Segmented Filter */}
-      <div className="mt-4 flex flex-col gap-3 border-b border-white/[0.07] pb-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
           {/* Search Input */}
           <div className="relative w-full sm:w-80">
@@ -802,6 +791,20 @@ export const HistoryTab = memo(function HistoryTab({
             })}
           </div>
         </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
+            {loading ? 'Loading...' : <RollingNumber value={countLabel} />}
+          </span>
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={handleExportCsv}
+            disabled={loading || filteredItems.length === 0}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV</span>
+          </Button>
+        </div>
       </div>
 
       {/* Main Content */}
@@ -834,7 +837,7 @@ export const HistoryTab = memo(function HistoryTab({
           <div
             className={cn(
               HISTORY_GRID_COLS,
-              'border-b border-white/[0.06] pb-2 text-[11.5px] font-medium text-[var(--ink-muted)]',
+              'border-b border-white/[0.06] pb-2 text-[12px] font-medium text-[var(--ink-muted)]',
             )}
           >
             <div>Track</div>
@@ -865,7 +868,7 @@ export const HistoryTab = memo(function HistoryTab({
                       {row.label}
                     </h2>
                     <div className="h-px flex-1 bg-white/[0.07]" />
-                    <span className="text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {row.count} {row.count === 1 ? 'listen' : 'listens'}
                     </span>
                   </div>
@@ -883,7 +886,7 @@ export const HistoryTab = memo(function HistoryTab({
                   isLastInGroup={row.isLastInGroup}
                   userAvatarUrl={userAvatarUrl}
                   onSelectPlaylist={onSelectPlaylist}
-                  onFilterByUser={onFilterByUser}
+                  onOpenFriend={onOpenFriend}
                   onOpenContextMenu={openTrackMenu}
                 />
               );

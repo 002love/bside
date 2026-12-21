@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Link2,
   ListMusic,
+  ChevronLeft,
   Lock,
   PanelLeft,
   Pause,
@@ -68,7 +69,7 @@ export interface PlaylistsTabProps {
   focusedContextUri?: string | null;
   onClearFocusedContext?: () => void;
   onSelectContextUri?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 type TypeFilter = 'all' | 'playlist' | 'album' | 'private';
@@ -253,7 +254,8 @@ function PlaylistRailItem({
         </div>
 
         <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)] tabular-nums">
-          {typeLabel}
+          <span className="text-[var(--ink-secondary)]">{ctx.user_name}</span>
+          {typeLabel === displayName ? '' : ` · ${typeLabel}`}
           {' · '}
           {ctx.unique_tracks} {ctx.unique_tracks === 1 ? 'track' : 'tracks'}
         </p>
@@ -312,7 +314,7 @@ function GalleryTile({
           />
 
           {isLive && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white ring-1 ring-white/15 backdrop-blur-md">
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[12px] font-medium text-white ring-1 ring-white/15 backdrop-blur-md">
               <PixelEq active color={tilePalette.accent} className="h-2.5" />
               <span>Live</span>
             </div>
@@ -360,7 +362,7 @@ function GalleryTile({
                   );
                 })}
               </div>
-              <span className="truncate text-[11px] text-[var(--ink-muted)]">
+              <span className="truncate text-[12px] text-[var(--ink-muted)]">
                 {isLive
                   ? liveHere.map((l) => l.user_name).join(', ')
                   : listeners.length > 1
@@ -382,8 +384,9 @@ export function PlaylistsTab({
   liveSnapshot,
   avatarMap,
   focusedContextUri,
+  onClearFocusedContext,
   onSelectContextUri,
-  onFilterByUser,
+  onOpenFriend,
 }: PlaylistsTabProps) {
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -391,6 +394,9 @@ export function PlaylistsTab({
   const [viewMode, setViewMode] = useState<ViewMode>('library');
   const [playlistQuery, setPlaylistQuery] = useState('');
   const [trackQuery, setTrackQuery] = useState('');
+  // Phones show the list or one playlist. The route says which, except for contexts without a URI.
+  const [openWithoutUri, setOpenWithoutUri] = useState(false);
+  const detailOpen = Boolean(focusedContextUri) || openWithoutUri;
   const [contexts, setContexts] = useState<ContextSummary[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [externalContextUri, setExternalContextUri] = useState<string | null>(null);
@@ -400,6 +406,8 @@ export function PlaylistsTab({
   const [copiedUrls, setCopiedUrls] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
 
+  // The same playlist is listed once per listener, so its URI alone doesn't say which was picked.
+  const pickedKeyRef = useRef<string | null>(null);
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const lastContextFilterKeyRef = useRef<string | null>(null);
   const lastTrackFilterKeyRef = useRef<string | null>(null);
@@ -527,7 +535,8 @@ export function PlaylistsTab({
       return;
     }
 
-    const match = contexts.find((c) => c.context_uri === focusedContextUri);
+    const matches = contexts.filter((c) => c.context_uri === focusedContextUri);
+    const match = matches.find((c) => contextKey(c) === pickedKeyRef.current) ?? matches[0];
     if (match) {
       const key = contextKey(match);
       setExternalContextUri(null);
@@ -773,9 +782,11 @@ export function PlaylistsTab({
 
   const handleSelectContext = (ctx: ContextSummary, switchToLibrary = false) => {
     const key = contextKey(ctx);
+    pickedKeyRef.current = key;
     setExternalContextUri(null);
     setSelectedKey(key);
     setTrackQuery('');
+    setOpenWithoutUri(!ctx.context_uri);
     if (ctx.context_uri && ctx.context_uri !== focusedContextUri) {
       onSelectContextUri?.(ctx.context_uri);
     }
@@ -875,7 +886,7 @@ export function PlaylistsTab({
   /* Mode 2: Full-bleed Gallery Cover Grid */
   if (viewMode === 'gallery') {
     return (
-      <div className="h-full w-full overflow-y-auto bg-[#09090b] px-7 lg:px-9 py-6">
+      <div className="h-full w-full overflow-y-auto bg-[#09090b] px-6 lg:px-8 py-6">
         {/* Clean single top bar */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
           <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-[240px]">
@@ -1071,7 +1082,12 @@ export function PlaylistsTab({
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#09090b]">
       {/* Left Library Rail */}
-      <aside className="flex h-full w-[290px] xl:w-[320px] shrink-0 flex-col border-r border-white/[0.07] bg-[#060608]">
+      <aside
+        className={cn(
+          'flex h-full w-full shrink-0 flex-col border-white/[0.07] bg-[#060608] md:w-[290px] md:border-r xl:w-[320px]',
+          detailOpen && 'max-md:hidden',
+        )}
+      >
         {/* Sticky top compact header */}
         <div className="shrink-0 space-y-2.5 border-b border-white/[0.06] p-3.5">
           {/* Search input */}
@@ -1111,7 +1127,7 @@ export function PlaylistsTab({
                   aria-selected={active}
                   onClick={() => setTypeFilter(item.id)}
                   className={cn(
-                    'relative inline-flex h-full items-center justify-center rounded-[5px] px-1 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+                    'relative inline-flex h-full items-center justify-center rounded-[5px] px-1 text-[12px] font-medium transition-colors cursor-pointer select-none',
                     active ? 'text-white' : 'text-[var(--ink-secondary)] hover:text-white',
                   )}
                 >
@@ -1136,7 +1152,7 @@ export function PlaylistsTab({
                 aria-label="Sort playlists"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="h-7 w-full appearance-none rounded-[7px] border border-white/[0.07] bg-white/[0.03] pl-8 pr-6 text-[11.5px] font-medium text-[var(--ink-primary)] transition-colors hover:border-white/[0.15] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
+                className="h-7 w-full appearance-none rounded-[7px] border border-white/[0.07] bg-white/[0.03] pl-8 pr-6 text-[12px] font-medium text-[var(--ink-primary)] transition-colors hover:border-white/[0.15] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
               >
                 {SORT_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id} className="bg-[#121216] text-white">
@@ -1248,10 +1264,26 @@ export function PlaylistsTab({
       </aside>
 
       {/* Right Full-Bleed Playlist Stage */}
-      <section className="flex-1 min-w-0 h-full overflow-y-auto bg-[#09090b]">
+      <section
+        className={cn(
+          'h-full min-w-0 flex-1 overflow-y-auto bg-[#09090b]',
+          !detailOpen && 'max-md:hidden',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setOpenWithoutUri(false);
+            onClearFocusedContext?.();
+          }}
+          className="tactile-press flex h-11 w-full cursor-pointer items-center gap-1.5 px-5 text-left text-[14px] font-medium text-white md:hidden"
+        >
+          <ChevronLeft className="h-4 w-4" />
+          Library
+        </button>
         {loadingContexts && contexts.length === 0 && !externalContextUri ? (
           <div className="min-h-full">
-            <div className="relative w-full px-7 lg:px-9 pt-8 pb-7">
+            <div className="relative w-full px-6 lg:px-8 pt-8 pb-7">
               <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
                 <div className="h-44 w-44 shrink-0 rounded-[10px] bg-white/[0.05] ring-1 ring-inset ring-white/[0.06]" />
                 <div className="min-w-0 flex-1 space-y-3 pb-1">
@@ -1271,7 +1303,7 @@ export function PlaylistsTab({
                 <div className="h-8 w-16 rounded-[7px] bg-white/[0.04]" />
               </div>
             </div>
-            <div className="px-7 lg:px-9 pb-10 space-y-2.5">
+            <div className="px-6 lg:px-8 pb-10 space-y-2.5">
               <div className="h-7 w-full border-b border-white/[0.06]" />
               {Array.from({ length: 8 }).map((_, idx) => (
                 <div key={idx} className="flex items-center gap-3 py-1.5">
@@ -1295,7 +1327,7 @@ export function PlaylistsTab({
             className="min-h-full"
           >
             {/* Full-Bleed Spotify-Grade Hero */}
-            <div className="relative w-full overflow-hidden px-7 lg:px-9 pt-8 pb-7">
+            <div className="relative w-full overflow-hidden px-6 lg:px-8 pt-8 pb-7">
               <AmbientArtGlow palette={selectedPalette} intensity="vivid" />
 
               <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end">
@@ -1343,11 +1375,11 @@ export function PlaylistsTab({
                           <button
                             key={person.user_uri}
                             type="button"
-                            onClick={() => onFilterByUser?.(person.user_uri)}
+                            onClick={() => onOpenFriend?.(person.user_uri)}
                             title={
                               person.isLive && person.trackName
                                 ? `Listening now: ${person.user_name} — ${person.trackName}`
-                                : `Filter by ${person.user_name}`
+                                : `Open ${person.user_name}`
                             }
                             className="tactile-press relative inline-flex rounded-full transition-transform hover:z-10 hover:scale-110 cursor-pointer focus-visible:outline-none"
                           >
@@ -1407,7 +1439,7 @@ export function PlaylistsTab({
                         <button
                           key={lf.user_uri}
                           type="button"
-                          onClick={() => onFilterByUser?.(lf.user_uri)}
+                          onClick={() => onOpenFriend?.(lf.user_uri)}
                           className="inline-flex items-center gap-1 hover:underline cursor-pointer"
                         >
                           <span className="font-medium text-white">{lf.user_name}</span>
@@ -1561,7 +1593,7 @@ export function PlaylistsTab({
             </div>
 
             {/* Full-Width Aligned Spotify Tracklist */}
-            <div className="px-7 lg:px-9 pb-10">
+            <div className="px-6 lg:px-8 pb-10">
               {loadingTracks ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-24 text-xs text-[var(--ink-muted)]">
                   <ListMusic className="h-5 w-5 text-[var(--ink-muted)]" />
@@ -1576,12 +1608,12 @@ export function PlaylistsTab({
               ) : (
                 <div>
                   {/* Sticky subtle column header */}
-                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b] py-2 text-xs text-[var(--ink-muted)]">
+                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b] py-2 text-xs text-[var(--ink-muted)]">
                     <span className="text-center">#</span>
                     <span>Title</span>
                     <span className="hidden xl:block">Album</span>
                     <span className="text-right">Plays</span>
-                    <span className="text-right">Time</span>
+                    <span className="hidden text-right sm:block">Time</span>
                   </div>
 
                   {/* Track rows */}
@@ -1633,7 +1665,7 @@ export function PlaylistsTab({
                               : undefined
                           }
                           className={cn(
-                            'group grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
+                            'group grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
                             !isHighlighted && 'hover:bg-white/[0.06]',
                           )}
                         >
@@ -1747,7 +1779,7 @@ export function PlaylistsTab({
 
                           {/* Proportional Accent Play Bar + Count */}
                           <div className="flex items-center justify-end gap-2">
-                            <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08]">
+                            <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
                               <div
                                 className="h-full rounded-full transition-[width,background-color] duration-300"
                                 style={{
@@ -1768,7 +1800,7 @@ export function PlaylistsTab({
                           </div>
 
                           {/* Duration */}
-                          <div className="text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums">
+                          <div className="hidden text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums sm:block">
                             {formatDuration(track.duration_ms)}
                           </div>
                         </div>

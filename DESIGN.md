@@ -3,6 +3,13 @@
 ## Philosophy
 `bside` is a **true-dark, full-bleed desktop music studio** (Spotify Desktop × Apple Music macOS × Linear). Content paints directly across the full width of the canvas with **vivid, unmistakable dynamic accent colors extracted from real track/playlist/profile artwork**.
 
+### Structure
+- Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (Playlists, History), **You** (Stats, Taste match). Sidebar on desktop, bottom tabs on phones. New features go into one of them, not next to them.
+- Listen along and Party queue are actions. They start from a friend or the player and appear in the sidebar only while they run.
+- Clicking a person always opens their page. It never filters the current view.
+- A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
+- Every list row about a play names the listener, on phones too.
+
 ### Hard Rules (Anti-Slop & Anti-Washed-Out)
 1. **True Deep Dark, NEVER muddy gray**:
    - Left rail: `#000000` (`--bg-rail`)
@@ -10,15 +17,15 @@
    - Primary ink: `#ffffff` (`--ink-primary`) — crisp contrast, never dusty gray
    - Secondary ink: `#b3b3bd` (`--ink-secondary`)
 2. **NO Duplicate Headers**:
-   - `App.tsx` owns ONLY a slim translucent floating utility bar (`FriendMultiSelect`, `7d/30d/90d/All`, Refresh) with **NO page title**.
-   - Each view owns its own single, confident edge-to-edge hero or header directly at the top of the canvas.
+   - Library and You get their title, page switch and shared controls from `SectionBar`; their pages have no title of their own.
+   - Every other page owns its single, confident edge-to-edge hero or header at the top of the canvas.
 3. **Full-Bleed Edge-to-Edge Canvas**:
    - NEVER center the app in a narrow webpage column (`max-w-[1220px] mx-auto` is banned!).
    - Views span `w-full` edge-to-edge across the right pane with consistent `px-6 lg:px-8` inner gutters and full-bleed color-washed hero bands (`-mx-*` or full-width hero sections that touch both edges and top!).
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
-   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps.
+   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. The friend cards on Now are such spotlights: each one is a person you can join.
 5. **Real Dynamic Accent Colors Everywhere (`web/src/lib/extractColor.ts`)**:
    - Use `useCoverAccent(imageUrl, seed, spotifyColorInt)` on tracks, playlists, and friend profiles!
    - Spread the extracted `palette.accent` color directly to:
@@ -32,10 +39,15 @@
    - NO ALL-CAPS monospace UI labels/buttons. Use Sentence case sans-serif; reserve `font-mono tabular-nums` strictly for durations (`03:42`), timestamps, and CLI commands.
    - NO badge/pill soup.
 
-7. **Floating Surfaces Are Solid, Never Stacked Glass**:
+7. **Readable Text**:
+   - Nothing a person needs to read is smaller than 12px; names and rows are 13–14px (`text-xs` is 13px here). Only avatar initials, the explicit badge and heatmap axes may go lower.
+   - `--ink-muted` is for details that can be missed. Anything needed to understand a row uses `--ink-secondary`.
+   - Touch targets on phones are at least 40px tall.
+
+8. **Floating Surfaces Are Solid, Never Stacked Glass**:
    - Modals and popovers use the solid surface tokens in `index.css` (`--surface-overlay` → `--surface-group` → `--surface-raised`), each step a little lighter, separated by `--hairline` borders.
    - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
-   - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. View filters (time range, listeners) stay in the lightweight `FiltersPopover` because they are changed while looking at the data.
+   - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters stay in the lightweight `FiltersPopover` because they are changed while looking at the data.
 
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for stage switches, `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).

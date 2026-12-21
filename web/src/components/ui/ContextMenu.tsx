@@ -13,7 +13,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Copy,
   ExternalLink,
-  Filter,
+  UserRound,
   Headphones,
   ListMusic,
   ListPlus,
@@ -205,7 +205,7 @@ export interface TrackContextMenuTarget {
   contextUri?: string | null;
   contextType?: string | null;
   contextLabel?: string | null;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }
 
@@ -284,16 +284,16 @@ export function TrackContextMenu({
       });
     }
 
-    if (target.userUri && target.userName && target.onFilterByUser) {
+    if (target.userUri && target.userName && target.onOpenFriend) {
       const userUri = target.userUri;
-      const onFilter = target.onFilterByUser;
+      const onOpen = target.onOpenFriend;
       primaryItems.push({
         type: 'item',
-        id: 'filter-user',
-        label: `Filter by ${target.userName}`,
-        icon: <Filter className="h-3.5 w-3.5" />,
+        id: 'open-friend',
+        label: `Open ${target.userName}`,
+        icon: <UserRound className="h-3.5 w-3.5" />,
         onSelect: () => {
-          onFilter(userUri);
+          onOpen(userUri);
         },
       });
     }
