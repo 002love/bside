@@ -8,6 +8,7 @@
   <a href="https://github.com/002love/bside/actions/workflows/ci.yml"><img src="https://github.com/002love/bside/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/002love/bside/releases/latest"><img src="https://img.shields.io/github/v/release/002love/bside?sort=semver&label=release" alt="Latest release" /></a>
   <a href="https://github.com/002love/bside/pkgs/container/bside"><img src="https://img.shields.io/badge/ghcr.io-002love%2Fbside-2496ED?logo=docker&logoColor=white" alt="Docker image: ghcr.io/002love/bside" /></a>
+  <a href="https://github.com/002love/bside/discussions"><img src="https://img.shields.io/github/discussions/002love/bside?label=discussions" alt="GitHub Discussions" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
 </p>
 
@@ -55,7 +56,8 @@ https://github.com/user-attachments/assets/5847103a-a3b8-4106-99fd-20f26e454562
   <a href="#features">Features</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#data--privacy">Privacy</a> ·
-  <a href="#how-it-works">How it works</a>
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#contributing--community">Contributing</a>
 </p>
 
 ---
@@ -436,8 +438,8 @@ cd web && npm ci && npm run dev
 ```bash
 cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
-(cd web && npm run build)                          # type-check and bundle into web/dist
-cargo check --manifest-path src-tauri/Cargo.toml   # desktop crate
+(cd web && npm run build && npm run lint && npm test) # type-check, bundle, lint and test
+cargo check --manifest-path src-tauri/Cargo.toml      # desktop crate
 ```
 
 - The binary embeds `web/dist` at compile time. Build the web UI before `cargo build --release`, or the dashboard won't load.
@@ -445,6 +447,15 @@ cargo check --manifest-path src-tauri/Cargo.toml   # desktop crate
 - UI conventions are documented in [DESIGN.md](DESIGN.md).
 - README screenshots and the demo GIF are generated from `bside demo`, so they never contain real listening data: build the web UI and binary, then run `cd scripts/media && npm install && npm run capture` (needs Chrome or Chromium and `ffmpeg`). The demo's music catalog (`src/demo/catalog.json`) is rebuilt from Deezer's public API with `node scripts/media/catalog.mjs`. It also writes a full-quality `scripts/media/out/demo.mp4`.
 - Feature branches start from `dev` and pull requests target `dev`. Merging `dev` into `main` cuts a release automatically (binaries, desktop installers and the `ghcr.io/002love/bside` image). The version bump follows Conventional Commits: `feat:` bumps the minor version, `BREAKING CHANGE` the major, anything else the patch.
+
+## Contributing & community
+
+Contributions, bug reports, and ideas are all welcome.
+
+- **Questions, ideas & show-and-tell**: join [GitHub Discussions](https://github.com/002love/bside/discussions).
+- **Bugs & feature requests**: open an [Issue](https://github.com/002love/bside/issues/new/choose).
+- **Pull requests**: read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, Conventional Commits, and the `dev` → `main` branch workflow.
+- **Community & security**: participation is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). For security issues, see [SECURITY.md](SECURITY.md).
 
 ## License
 

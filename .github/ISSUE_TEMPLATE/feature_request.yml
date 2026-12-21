@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement or new capability for bside
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have a rough idea or want to brainstorm first? Consider starting a thread in [GitHub Discussions](https://github.com/002love/bside/discussions/categories/ideas).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what's missing or frustrating today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How would you like it to work (CLI command, dashboard view, desktop behavior, etc.)?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or extra context
+      description: Any workarounds, mockups, or references you've considered.
