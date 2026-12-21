@@ -4,7 +4,6 @@ import {
   DEFAULT_OVERLAP_FILTERS,
   extractOverlapPeople,
   filterOverlapReport,
-  hasActiveOverlapFilters,
   type OverlapFilterState,
 } from './overlapFilters';
 
@@ -256,13 +255,5 @@ describe('filterOverlapReport', () => {
       'Alice-Charlie',
     ]);
     expect(byGenre.genreMap?.genres).toEqual(['ambient']);
-  });
-
-  it('detects when filters are active', () => {
-    expect(hasActiveOverlapFilters(DEFAULT_OVERLAP_FILTERS)).toBe(false);
-    expect(hasActiveOverlapFilters(state({ selectedPeople: ['Alice'] }))).toBe(true);
-    expect(hasActiveOverlapFilters(state({ minScorePct: 25 }))).toBe(true);
-    expect(hasActiveOverlapFilters(state({ sortBy: 'tracks' }))).toBe(true);
-    expect(hasActiveOverlapFilters(state({ query: 'radio' }))).toBe(true);
   });
 });

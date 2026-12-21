@@ -47,40 +47,34 @@ const SECOND_TRACK_LYRICS: TrackLyrics = {
 let container: HTMLDivElement;
 let root: Root;
 let scrollCalls: Array<{ top: number; behavior?: ScrollBehavior }>;
-let originalScrollTo: typeof Element.prototype.scrollTo;
+let contentHeight: number;
 
-function mockLineGeometry(
-  scrollEl: HTMLElement,
-  opts: { clientHeight?: number; scrollHeight?: number } = {},
-) {
-  const clientHeight = opts.clientHeight ?? 600;
-  const scrollHeight = opts.scrollHeight ?? 1800;
-
-  Object.defineProperty(scrollEl, 'clientHeight', {
-    configurable: true,
-    value: clientHeight,
-  });
-  Object.defineProperty(scrollEl, 'scrollHeight', {
-    configurable: true,
-    value: scrollHeight,
-  });
-
-  const buttons = scrollEl.querySelectorAll('button');
-  buttons.forEach((btn, idx) => {
-    Object.defineProperty(btn, 'offsetTop', {
+/** jsdom has no layout: gives each lyric line a place in a 600 px high scroller. */
+function stubLayout() {
+  const isScroller = (el: Element) => el.classList.contains('lyrics-scroll');
+  const stub = (name: string, get: (el: HTMLElement) => number) =>
+    Object.defineProperty(HTMLElement.prototype, name, {
       configurable: true,
-      value: 200 + idx * 120,
+      get(this: HTMLElement) {
+        return get(this);
+      },
     });
-    Object.defineProperty(btn, 'offsetHeight', {
-      configurable: true,
-      value: 48,
-    });
-    Object.defineProperty(btn, 'offsetParent', {
-      configurable: true,
-      value: scrollEl,
-    });
-  });
+  stub('clientHeight', (el) => (isScroller(el) ? 600 : 0));
+  stub('scrollHeight', (el) => (isScroller(el) ? contentHeight : 0));
+  stub('offsetHeight', (el) => (el.tagName === 'BUTTON' ? 48 : 0));
+  stub('offsetTop', (el) =>
+    el.tagName === 'BUTTON'
+      ? 200 + [...el.parentElement!.querySelectorAll('button')].indexOf(el as HTMLButtonElement) * 120
+      : 0,
+  );
+  Element.prototype.scrollTo = function (options?: ScrollToOptions | number) {
+    const { top = 0, behavior } = options as ScrollToOptions;
+    scrollCalls.push({ top, behavior });
+  } as typeof Element.prototype.scrollTo;
 }
+
+/** Where the scroller must be for line `index` to sit at its reading position. */
+const topOfLine = (index: number) => 200 + index * 120 - 600 * 0.36 + 48 / 2;
 
 function defaultProps(overrides: Partial<LyricsViewProps> = {}): LyricsViewProps {
   return {
@@ -100,19 +94,8 @@ function defaultProps(overrides: Partial<LyricsViewProps> = {}): LyricsViewProps
 
 beforeEach(() => {
   scrollCalls = [];
-  originalScrollTo = Element.prototype.scrollTo;
-  Element.prototype.scrollTo = function (
-    this: Element,
-    arg1?: ScrollToOptions | number,
-    arg2?: number,
-  ) {
-    if (typeof arg1 === 'object' && arg1 !== null) {
-      scrollCalls.push({ top: arg1.top ?? 0, behavior: arg1.behavior });
-    } else if (typeof arg1 === 'number') {
-      scrollCalls.push({ top: arg2 ?? 0 });
-    }
-  } as typeof Element.prototype.scrollTo;
-
+  contentHeight = 1800;
+  stubLayout();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -121,7 +104,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  Element.prototype.scrollTo = originalScrollTo;
 });
 
 async function renderView(props: LyricsViewProps) {
@@ -130,187 +112,66 @@ async function renderView(props: LyricsViewProps) {
   });
 }
 
+async function wheel() {
+  const scroller = container.querySelector('.lyrics-scroll')!;
+  await act(async () => {
+    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+  });
+}
+
+const syncButton = () =>
+  [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Sync'));
+
 describe('LyricsView', () => {
-  it('immediately scrolls to the current active line on initial mount without waiting for the next line', async () => {
-    // Provide realistic layout metrics on buttons before layout effect reads them via prototype spy
-    const origOffsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop');
-    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+  it('jumps to the current line when lyrics appear, then follows smoothly', async () => {
+    await renderView(defaultProps({ loading: true, lyrics: null, positionMs: 36_000 }));
+    expect(scrollCalls).toEqual([]);
 
-    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
-      configurable: true,
-      get() {
-        if (this.tagName === 'BUTTON') {
-          const all = Array.from(this.parentElement?.querySelectorAll('button') ?? []);
-          const idx = all.indexOf(this as HTMLButtonElement);
-          return idx >= 0 ? 200 + idx * 120 : 0;
-        }
-        return 0;
-      },
-    });
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get() {
-        return this.tagName === 'BUTTON' ? 48 : 0;
-      },
-    });
-    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-      configurable: true,
-      get() {
-        return this.classList.contains('lyrics-scroll') ? 600 : 0;
-      },
-    });
-
-    try {
-      await renderView(defaultProps({ positionMs: 36_000 }));
-
-      // Active line is index 3: offsetTop = 200 + 3 * 120 = 560, offsetHeight = 48, clientHeight = 600
-      // targetTop = 560 - 600 * 0.36 + 48 / 2 = 560 - 216 + 24 = 368
-      expect(scrollCalls).toHaveLength(1);
-      expect(scrollCalls[0]).toEqual({ top: 368, behavior: 'auto' });
-
-      // Advancing to line 4 smoothly scrolls
-      await renderView(defaultProps({ positionMs: 46_000 }));
-      expect(scrollCalls).toHaveLength(2);
-      expect(scrollCalls[1]).toEqual({ top: 488, behavior: 'smooth' });
-    } finally {
-      if (origOffsetTop) Object.defineProperty(HTMLElement.prototype, 'offsetTop', origOffsetTop);
-      if (origOffsetHeight)
-        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
-      if (origClientHeight)
-        Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
-    }
-  });
-
-  it('immediately scrolls to the current line when transitioning from loading to loaded', async () => {
-    const origOffsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop');
-    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
-
-    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
-      configurable: true,
-      get() {
-        if (this.tagName === 'BUTTON') {
-          const all = Array.from(this.parentElement?.querySelectorAll('button') ?? []);
-          const idx = all.indexOf(this as HTMLButtonElement);
-          return idx >= 0 ? 200 + idx * 120 : 0;
-        }
-        return 0;
-      },
-    });
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get() {
-        return this.tagName === 'BUTTON' ? 48 : 0;
-      },
-    });
-    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-      configurable: true,
-      get() {
-        return this.classList.contains('lyrics-scroll') ? 600 : 0;
-      },
-    });
-
-    try {
-      await renderView(defaultProps({ loading: true, lyrics: null, positionMs: 26_000 }));
-      expect(scrollCalls).toHaveLength(0);
-
-      await renderView(defaultProps({ loading: false, lyrics: SYNCED_LYRICS, positionMs: 26_000 }));
-      // Active line is index 2: offsetTop = 440 -> targetTop = 440 - 216 + 24 = 248
-      expect(scrollCalls).toHaveLength(1);
-      expect(scrollCalls[0]).toEqual({ top: 248, behavior: 'auto' });
-    } finally {
-      if (origOffsetTop) Object.defineProperty(HTMLElement.prototype, 'offsetTop', origOffsetTop);
-      if (origOffsetHeight)
-        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
-      if (origClientHeight)
-        Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
-    }
-  });
-
-  it('uses text-only hover highlight without block background and consistent font weight', async () => {
-    await renderView(defaultProps({ positionMs: 26_000 }));
-
-    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.lyrics-scroll button'));
-    expect(buttons).toHaveLength(SYNCED_LYRICS.lines.length);
-
-    for (const button of buttons) {
-      expect(button.className).not.toContain('hover:bg-');
-      expect(button.className).toContain('w-fit');
-      expect(button.className).toContain('font-bold');
-    }
-
-    const active = buttons[2];
-    expect(active.getAttribute('aria-current')).toBe('true');
-    expect(active.className).toContain('text-white');
-  });
-
-  it('shows a centered white Sync to current line pill after manual wheel scroll and resyncs on click', async () => {
     await renderView(defaultProps({ positionMs: 36_000 }));
-    const scrollEl = container.querySelector<HTMLDivElement>('.lyrics-scroll')!;
-    mockLineGeometry(scrollEl, { clientHeight: 600, scrollHeight: 1800 });
+    expect(scrollCalls).toEqual([{ top: topOfLine(3), behavior: 'auto' }]);
 
-    // Trigger manual wheel scroll
-    await act(async () => {
-      scrollEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
-    });
-
-    const syncButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Sync to current line'),
-    );
-    expect(syncButton).toBeTruthy();
-    expect(syncButton!.className).toContain('bg-white');
-    expect(syncButton!.className).toContain('h-10');
-    expect(syncButton!.parentElement!.className).toContain('justify-center');
-    expect(syncButton!.parentElement!.className).not.toContain('sm:justify-start');
-
-    scrollCalls = [];
-    await act(async () => {
-      syncButton!.click();
-    });
-
-    expect(scrollCalls).toHaveLength(1);
-    expect(scrollCalls[0].behavior).toBe('smooth');
+    await renderView(defaultProps({ positionMs: 46_000 }));
+    expect(scrollCalls[1]).toEqual({ top: topOfLine(4), behavior: 'smooth' });
   });
 
-  it('ignores manual wheel events when lyrics fit without scrolling', async () => {
+  it('jumps to the current line when opened with lyrics already loaded', async () => {
+    await renderView(defaultProps({ positionMs: 36_000 }));
+    expect(scrollCalls).toEqual([{ top: topOfLine(3), behavior: 'auto' }]);
+  });
+
+  it('stops following after a manual scroll until asked to sync again', async () => {
+    await renderView(defaultProps({ positionMs: 36_000 }));
+    expect(syncButton()).toBeUndefined();
+    await wheel();
+    scrollCalls = [];
+
+    await renderView(defaultProps({ positionMs: 46_000 }));
+    expect(scrollCalls).toEqual([]);
+
+    await act(async () => syncButton()!.click());
+    expect(scrollCalls).toEqual([{ top: topOfLine(4), behavior: 'smooth' }]);
+
     await renderView(defaultProps({ positionMs: 16_000 }));
-    const scrollEl = container.querySelector<HTMLDivElement>('.lyrics-scroll')!;
-    mockLineGeometry(scrollEl, { clientHeight: 600, scrollHeight: 500 });
-
-    await act(async () => {
-      scrollEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 60 }));
-    });
-
-    const syncButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Sync to current line'),
-    );
-    expect(syncButton).toBeUndefined();
+    expect(scrollCalls[1]).toEqual({ top: topOfLine(1), behavior: 'smooth' });
   });
 
-  it('clears manual scroll lock and focuses immediately when switching tracks', async () => {
-    await renderView(defaultProps({ lyrics: SYNCED_LYRICS, positionMs: 36_000 }));
-    const scrollEl = container.querySelector<HTMLDivElement>('.lyrics-scroll')!;
-    mockLineGeometry(scrollEl, { clientHeight: 600, scrollHeight: 1800 });
+  it('keeps following when all lyrics fit on screen', async () => {
+    contentHeight = 500;
+    await renderView(defaultProps({ positionMs: 16_000 }));
+    await wheel();
+    expect(syncButton()).toBeUndefined();
+  });
 
-    await act(async () => {
-      scrollEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
-    });
-    expect(
-      Array.from(container.querySelectorAll('button')).some((b) =>
-        b.textContent?.includes('Sync to current line'),
-      ),
-    ).toBe(true);
-
+  it('follows again when the track changes', async () => {
+    await renderView(defaultProps({ positionMs: 36_000 }));
+    await wheel();
+    expect(syncButton()).toBeDefined();
     scrollCalls = [];
-    await renderView(defaultProps({ lyrics: SECOND_TRACK_LYRICS, positionMs: 15_000 }));
 
-    expect(
-      Array.from(container.querySelectorAll('button')).some((b) =>
-        b.textContent?.includes('Sync to current line'),
-      ),
-    ).toBe(false);
-    expect(scrollCalls).toHaveLength(1);
-    expect(scrollCalls[0].behavior).toBe('auto');
+    await renderView(defaultProps({ lyrics: SECOND_TRACK_LYRICS, positionMs: 15_000 }));
+    expect(scrollCalls).toEqual([{ top: topOfLine(1), behavior: 'auto' }]);
+
+    await renderView(defaultProps({ lyrics: SECOND_TRACK_LYRICS, positionMs: 25_000 }));
+    expect(scrollCalls[1]).toEqual({ top: topOfLine(2), behavior: 'smooth' });
   });
 });

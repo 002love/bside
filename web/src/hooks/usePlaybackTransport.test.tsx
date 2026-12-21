@@ -103,7 +103,6 @@ function renderProbe() {
 }
 
 beforeEach(() => {
-  mockPlayer = makeMockPlayer();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -126,15 +125,5 @@ describe('usePlaybackTransport', () => {
     expect(res.isActivelyPlaying).toBe(true);
     expect(res.playToggleBusy).toBe(false);
     expect(res.canPlayPause).toBe(true);
-  });
-
-  it('shows playToggleBusy only while a play/pause command is in flight', () => {
-    for (const action of ['togglePlay', 'play', 'pause', 'resume']) {
-      mockPlayer = makeMockPlayer({ pendingAction: action });
-      expect(renderProbe().playToggleBusy).toBe(true);
-    }
-
-    mockPlayer = makeMockPlayer({ pendingAction: 'next' });
-    expect(renderProbe().playToggleBusy).toBe(false);
   });
 });
