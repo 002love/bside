@@ -227,11 +227,11 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 A per-listener state machine turns raw "now playing" presence into clean plays:
 
 - **One row per real listen.** After a restart or reconnect, in-progress plays are rehydrated from the database instead of being counted twice. Resuming the same track within 12 hours continues the same play, and listened time accumulates across pause/resume segments.
-- **Skipped**: a track of 30 s or longer that stopped before its halfway point. **Completed**: at least 80% listened.
+- **Skipped**: a track of 30 s or longer that stopped before its halfway point. **Completed**: at least 80% listened. Skips stay in the history and in rebuilt playlists, but they are not plays: totals, top lists, charts and taste overlap leave them out.
 - **Repeats**: a genuine back-to-back replay counts as a second play once it has run for about half the track (at least 30 s), which rules out end-of-track heartbeats. Timer-inferred loops are off by default (`--max-inferred-repeats`).
 - **Stuck presence**: a feed stuck on "playing" is closed once, after the track length plus 5 minutes (15 minutes minimum). It never produces extra plays.
 - **Sessions**: one continuous listening stretch per person, ended by a pause or by going offline.
-- `bside repair` merges duplicate listens and clears false-positive skip flags left by older versions.
+- `bside repair` merges duplicate listens, removes DJ voice clips logged as tracks, and corrects skip flags left by older versions.
 
 ### Stats, heatmap and taste overlap
 

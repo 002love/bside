@@ -45,8 +45,8 @@ pub use metadata::format_proto_date;
 #[allow(unused_imports)]
 pub use models::{
     BuddyListResponse, FriendActivity, FriendTrack, FriendUser, NameCache, NamedUri, PlaylistInfo,
-    PublicPlaylist, SPOTIFY_DJ_PLAYLIST_ID, SocialProfileItem, SocialRelationSnapshot,
-    TrackContext, UserProfileSnapshot, canonical_spotify_dj_uri, classify_context_type,
+    PublicPlaylist, SPOTIFY_DJ_PLAYLIST_ID, SPOTIFY_VOICE_CLIP_PREFIX, SocialProfileItem,
+    SocialRelationSnapshot, TrackContext, UserProfileSnapshot, canonical_spotify_dj_uri, classify_context_type,
     is_spotify_dj_context,
 };
 pub use own_observer::OwnPlaybackObserver;

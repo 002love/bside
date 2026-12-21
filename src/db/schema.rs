@@ -34,6 +34,7 @@ const REPAIR_V3_KEY: &str = "repair_v3_per_user_liked_songs";
 const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
 const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
 const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
+const REPAIR_V7_KEY: &str = "repair_v7_voice_clips_and_verdicts";
 
 const LISTENS_VIEW_SQL: &str = "
 CREATE VIEW IF NOT EXISTS listens AS
@@ -97,7 +98,7 @@ fn is_schema_fully_initialized(conn: &Connection) -> bool {
         .query_row(
             "
             SELECT COUNT(*) FROM schema_meta
-            WHERE key IN (?1, ?2, ?3, ?4, ?5)
+            WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6)
             ",
             [
                 SCHEMA_VERSION_V2_KEY,
@@ -105,11 +106,12 @@ fn is_schema_fully_initialized(conn: &Connection) -> bool {
                 REPAIR_V4_KEY,
                 REPAIR_V5_KEY,
                 REPAIR_V6_KEY,
+                REPAIR_V7_KEY,
             ],
             |row| row.get(0),
         )
         .unwrap_or(0);
-    count == 5
+    count == 6
 }
 
 pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
@@ -532,6 +534,22 @@ fn run_one_time_repairs(conn: &Connection) -> Result<()> {
         conn.execute(
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, '1')",
             [REPAIR_V6_KEY],
+        )?;
+    }
+
+    let v7_done: bool = conn
+        .query_row(
+            "SELECT 1 FROM schema_meta WHERE key = ?1 LIMIT 1",
+            [REPAIR_V7_KEY],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+
+    if !v7_done {
+        super::listens::repair_voice_clips_and_verdicts_conn(conn)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [REPAIR_V7_KEY],
         )?;
     }
 

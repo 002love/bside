@@ -3147,3 +3147,231 @@ fn feed_caps_facts_per_friend_and_mixes_kinds() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Logs a play by `user` that ended after `listened_ms` because the next track came on.
+fn finished_play(
+    db: &Database,
+    user: &str,
+    artist: &str,
+    track: &str,
+    ts: i64,
+    listened_ms: i64,
+) {
+    let track_uri = format!("spotify:track:{track}");
+    let mut play = sample_activity(ts, &track_uri, track);
+    play.user.uri = format!("spotify:user:{user}");
+    play.user.name = user.to_string();
+    let artist = NamedUri {
+        uri: format!("spotify:artist:{artist}"),
+        name: artist.to_string(),
+    };
+    play.track.artist = Some(artist.clone());
+    play.track.artists = vec![artist];
+    db.insert_listen(&play).unwrap();
+    db.finalize_play_with_listened(
+        &play.user.uri,
+        &track_uri,
+        ts,
+        ts + listened_ms,
+        listened_ms,
+        Some(200_000),
+        true,
+    )
+    .unwrap();
+}
+
+#[test]
+fn skips_stay_in_history_and_rebuilds_but_out_of_the_stats() {
+    let (dir, db_path) = temp_db_path("skips_out_of_stats");
+    let db = Database::open(&db_path).unwrap();
+
+    finished_play(&db, "alice", "Loved", "heard", local_noon(1), 200_000);
+    for minute in 0..3 {
+        let ts = local_noon(2) + minute * 60_000;
+        finished_play(&db, "alice", "Disliked", "skipped", ts, 3_000);
+    }
+
+    let stats = db.query_stats(Some("alice"), Some(30)).unwrap();
+    assert_eq!(stats.total_plays, 1);
+    assert_eq!(stats.unique_tracks, 1);
+    assert_eq!(stats.unique_artists, 1);
+    assert_eq!(stats.total_listened_ms, 200_000);
+    assert_eq!(stats.known_duration_plays, 1);
+    assert_eq!(stats.explicit_plays, 1);
+    assert_eq!(stats.first_played_ms, Some(local_noon(1)));
+    assert_eq!(stats.top_tracks.len(), 1);
+    assert_eq!(stats.top_artists, vec![("Loved".to_string(), 1)]);
+    assert_eq!(stats.context_breakdown, vec![("playlist".to_string(), 1)]);
+    assert_eq!(stats.release_decades, vec![("2020s".to_string(), 1)]);
+    assert_eq!(stats.hourly.iter().sum::<i64>(), 1);
+    assert_eq!(stats.active_days, 1);
+    assert_eq!(stats.daily_plays.len(), 1);
+    // Skips are still reported as skips.
+    assert_eq!((stats.skipped_plays, stats.completed_plays), (3, 1));
+    assert_eq!(stats.most_skipped_tracks[0].2, 3);
+
+    assert_eq!(db.query_friends_summary().unwrap()[0].total_plays, 1);
+    let activity = db.query_listen_activity(Some("alice"), 7, 1).unwrap();
+    assert_eq!(activity.artists.len(), 1);
+
+    assert_eq!(db.query_history(Some("alice"), None, None).unwrap().len(), 4);
+    let contexts = db.query_contexts(Some("alice"), false).unwrap();
+    assert_eq!((contexts[0].unique_tracks, contexts[0].total_plays), (2, 1));
+    let rebuilt = db.rebuild_playlist(Some("alice"), "Chill Mix").unwrap();
+    let tracks: Vec<_> = rebuilt
+        .iter()
+        .map(|t| (t.track_name.as_str(), t.play_count))
+        .collect();
+    assert_eq!(tracks, vec![("heard", 1), ("skipped", 0)]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlap_ignores_skips_and_never_suggests_a_skipped_track() {
+    let (dir, db_path) = temp_db_path("overlap_skips");
+    let db = Database::open(&db_path).unwrap();
+    let t0 = Utc::now().timestamp_millis() - 3_600_000;
+
+    finished_play(&db, "alice", "Shared", "common", t0, 200_000);
+    finished_play(&db, "bob", "Shared", "common", t0 + 1_000, 200_000);
+    // Alice skips these before Bob gets to know them.
+    finished_play(&db, "alice", "Shared", "rejected", t0 + 300_000, 2_000);
+    finished_play(&db, "alice", "BobOnly", "bob_song", t0 + 310_000, 2_000);
+    finished_play(&db, "bob", "Shared", "rejected", t0 + 600_000, 200_000);
+    finished_play(&db, "bob", "BobOnly", "bob_song", t0 + 900_000, 200_000);
+
+    let report = db.query_overlap(Some(1), &[]).unwrap();
+    let pair = &report.friend_pairs[0];
+    assert_eq!((pair.shared_artists, pair.total_union_artists), (1, 2));
+    assert_eq!((pair.shared_tracks, pair.total_union_tracks), (1, 3));
+    assert_eq!(report.shared_tracks.len(), 1);
+    assert_eq!(report.trendsetter_leaderboard, vec![("alice".to_string(), 1)]);
+    assert_eq!(pair.friend_a, "alice");
+    assert!(pair.bridge_for_a.shared_artist_tracks.is_empty());
+    assert!(pair.bridge_for_a.core_artists.is_empty());
+
+    let ids: HashMap<String, i64> = db
+        .conn
+        .prepare("SELECT user_name, id FROM users")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let scores = db.compatibility_with(ids["alice"], 0).unwrap();
+    assert!((scores[&ids["bob"]] - pair.compatibility_score).abs() < 1e-9);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dj_voice_clips_are_never_logged() {
+    let (dir, db_path) = temp_db_path("dj_voice_insert");
+    let db = Database::open(&db_path).unwrap();
+    let clip = sample_activity(1_000, "spotify:media:6i3It0rVKEvoaTkzIxGOpg", "Up next");
+    assert!(!db.insert_listen(&clip).unwrap());
+    assert!(db.query_history(None, None, None).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repair_v7_drops_dj_voice_clips_and_settles_unjudged_plays() {
+    let (dir, db_path) = temp_db_path("repair_v7");
+    let t0 = 1_790_000_000_000i64;
+    // (track, start offset, listened, verdict) as older versions left them; tracks are 200 s long.
+    let rows: [(&str, i64, Option<i64>, Option<i64>); 8] = [
+        ("heard", 0, Some(0), None),
+        ("flicked", 200_000, Some(0), None),
+        ("paused_early", 202_000, Some(10_000), None),
+        ("paused_late", 300_000, Some(150_000), None),
+        ("before_a_break", 500_000, Some(0), None),
+        ("restored", 9_000_000, None, None),
+        ("judged", 9_300_000, Some(5_000), Some(1)),
+        ("latest", 9_400_000, Some(10_000), None),
+    ];
+    {
+        let db = Database::open(&db_path).unwrap();
+        for (track, offset, listened, verdict) in rows {
+            let uri = format!("spotify:track:{track}");
+            db.insert_listen(&sample_activity(t0 + offset, &uri, track)).unwrap();
+            db.conn
+                .execute(
+                    "
+                    UPDATE listen_events
+                    SET listened_ms = ?1, ended_at_ms = played_at_ms + ?1, was_skipped = ?2
+                    WHERE played_at_ms = ?3
+                    ",
+                    params![listened, verdict, t0 + offset],
+                )
+                .unwrap();
+        }
+        // A clip between "heard" and "flicked", stored under a track the guard lets through.
+        db.insert_listen(&sample_activity(t0 + 198_000, "spotify:track:clip", "Up next"))
+            .unwrap();
+        db.conn
+            .execute_batch(
+                "
+                UPDATE tracks SET track_uri = 'spotify:media:clip', artist_name = 'DJ X'
+                WHERE track_uri = 'spotify:track:clip';
+                DELETE FROM schema_meta WHERE key = 'repair_v7_voice_clips_and_verdicts';
+                ",
+            )
+            .unwrap();
+    }
+
+    let snapshot = |db: &Database| -> HashMap<String, (Option<i64>, Option<bool>)> {
+        db.query_history(None, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.track_name, (r.listened_ms, r.was_skipped)))
+            .collect()
+    };
+
+    let db = Database::open(&db_path).unwrap();
+    let repaired = snapshot(&db);
+    assert_eq!(repaired["heard"], (Some(200_000), Some(false)));
+    assert_eq!(repaired["flicked"], (Some(2_000), Some(true)));
+    assert_eq!(repaired["paused_early"], (Some(10_000), Some(true)));
+    assert_eq!(repaired["paused_late"], (Some(150_000), Some(false)));
+    assert_eq!(repaired["before_a_break"], (Some(0), None), "nothing to infer it from");
+    assert_eq!(repaired["restored"], (None, None));
+    assert_eq!(repaired["judged"], (Some(5_000), Some(true)));
+    assert_eq!(repaired["latest"], (Some(10_000), None), "may still be resumed");
+    assert!(!repaired.contains_key("Up next"));
+    let clips: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM tracks WHERE artist_name = 'DJ X'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(clips, 0);
+
+    super::listens::repair_voice_clips_and_verdicts_conn(&db.conn).unwrap();
+    assert_eq!(snapshot(&db), repaired, "repairing again changes nothing");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dj_and_liked_songs_never_borrow_a_track_cover() {
+    let (dir, db_path) = temp_db_path("personal_context_covers");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+    for (i, context_type) in ["dj", "liked_songs", "playlist"].into_iter().enumerate() {
+        let track_uri = format!("spotify:track:{context_type}");
+        let mut play = sample_activity(now_ms - i as i64 * 1_000, &track_uri, context_type);
+        play.track.context.as_mut().unwrap().context_type = context_type.to_string();
+        db.insert_listen(&play).unwrap();
+    }
+
+    let covers: HashMap<String, Option<String>> = db
+        .query_contexts(None, false)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.context_type, c.image_url))
+        .collect();
+    assert_eq!(covers["dj"], None);
+    assert_eq!(covers["liked_songs"], None);
+    assert!(covers["playlist"].is_some(), "other playlists still fall back to a track");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

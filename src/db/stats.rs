@@ -88,6 +88,8 @@ impl Database {
 
         let mut base_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut base_params)?;
+        // A skipped track is no play. Only the skip counters below look at skips.
+        let plays_clause = format!("{user_clause} AND COALESCE(e.was_skipped, 0) = 0");
 
         struct AggregateStatsRow {
             total_plays: i64,
@@ -97,7 +99,6 @@ impl Database {
             last_played_ms: Option<i64>,
             total_listened_ms: i64,
             known_duration_plays: i64,
-            skipped_plays: i64,
             completed_plays: i64,
             avg_popularity: Option<f64>,
             explicit_plays: i64,
@@ -113,14 +114,13 @@ impl Database {
                 MAX(e.played_at_ms),
                 COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)), 0),
                 COALESCE(SUM(CASE WHEN e.listened_ms IS NOT NULL OR t.duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN e.was_skipped = 1 THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN e.was_skipped = 0 THEN 1 ELSE 0 END), 0),
                 AVG(CAST(e.popularity AS REAL)),
                 COALESCE(SUM(CASE WHEN t.explicit = 1 THEN 1 ELSE 0 END), 0)
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
             "
         );
         let agg = self.conn.query_row(
@@ -135,10 +135,9 @@ impl Database {
                     last_played_ms: row.get(4)?,
                     total_listened_ms: row.get(5)?,
                     known_duration_plays: row.get(6)?,
-                    skipped_plays: row.get(7)?,
-                    completed_plays: row.get(8)?,
-                    avg_popularity: row.get(9)?,
-                    explicit_plays: row.get(10)?,
+                    completed_plays: row.get(7)?,
+                    avg_popularity: row.get(8)?,
+                    explicit_plays: row.get(9)?,
                 })
             },
         )?;
@@ -150,11 +149,24 @@ impl Database {
             last_played_ms,
             total_listened_ms,
             known_duration_plays,
-            skipped_plays,
             completed_plays,
             avg_popularity,
             explicit_plays,
         } = agg;
+
+        let skipped_plays: i64 = self.conn.query_row(
+            &format!(
+                "
+                SELECT COUNT(*)
+                FROM listen_events e
+                WHERE e.played_at_ms >= ?
+                  AND {user_clause}
+                  AND e.was_skipped = 1
+                "
+            ),
+            params_from_iter(base_params.iter()),
+            |row| row.get(0),
+        )?;
 
         let top_tracks_sql = format!(
             "
@@ -162,7 +174,7 @@ impl Database {
                 SELECT e.track_id, COUNT(*) AS cnt, MAX(e.played_at_ms) AS last_ms
                 FROM listen_events e
                 WHERE e.played_at_ms >= ?
-                  AND {user_clause}
+                  AND {plays_clause}
                 GROUP BY e.track_id
                 ORDER BY cnt DESC, last_ms DESC
                 LIMIT 10
@@ -208,7 +220,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
             GROUP BY t.artist_name
             ORDER BY cnt DESC, MAX(e.played_at_ms) DESC
             LIMIT 10
@@ -252,7 +264,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
               AND e.popularity IS NOT NULL
             ORDER BY e.popularity ASC, e.played_at_ms DESC
             LIMIT 1
@@ -273,7 +285,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
               AND e.popularity IS NOT NULL
             ORDER BY e.popularity DESC, e.played_at_ms DESC
             LIMIT 1
@@ -296,7 +308,7 @@ impl Database {
                 FROM listen_events e
                 JOIN tracks t ON t.id = e.track_id
                 WHERE e.played_at_ms >= ?
-                  AND {user_clause}
+                  AND {plays_clause}
                   AND t.release_date IS NOT NULL
                   AND t.release_date != ''
                 "
@@ -328,7 +340,7 @@ impl Database {
             FROM listen_events e
             LEFT JOIN contexts c ON c.id = e.context_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
             GROUP BY ct
             ORDER BY cnt DESC, ct ASC
             "
@@ -372,7 +384,7 @@ impl Database {
                 FROM listen_events e
                 JOIN tracks t ON t.id = e.track_id
                 WHERE e.played_at_ms >= ?
-                  AND {user_clause}
+                  AND {plays_clause}
                 "
             );
             let mut ts_stmt = self.conn.prepare(&ts_sql)?;
