@@ -6,7 +6,7 @@ use anyhow::Result;
 use chrono::{Duration, Local, NaiveDate, Utc};
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 
-use super::{Database, millis_to_local, single_user_vec};
+use super::{Database, RECORDING_KEY, millis_to_local, single_user_vec};
 
 /// How much was heard, counted the three ways the stats card can show it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,7 +73,8 @@ struct ArtistAccumulator {
     totals: ActivityTotals,
     buckets: HashMap<usize, ActivityTotals>,
     track_plays: HashMap<i64, (i64, Option<String>)>,
-    seen_in_bucket: HashSet<(usize, i64)>,
+    recordings: HashSet<String>,
+    seen_in_bucket: HashSet<(usize, String)>,
 }
 
 impl Database {
@@ -98,7 +99,8 @@ impl Database {
                 COALESCE(e.listened_ms, t.duration_ms, 0),
                 e.track_id,
                 t.artist_name,
-                NULLIF(t.cover_url, '')
+                NULLIF(t.cover_url, ''),
+                {RECORDING_KEY}
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
@@ -113,12 +115,13 @@ impl Database {
                 row.get::<_, i64>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
             ))
         })?;
 
         let mut by_artist: HashMap<String, ArtistAccumulator> = HashMap::new();
         for row in rows {
-            let (played_at_ms, listened_ms, track_id, artist, cover_url) = row?;
+            let (played_at_ms, listened_ms, track_id, artist, cover_url, recording) = row?;
             let Some(date) = millis_to_local(played_at_ms).map(|dt| dt.date_naive()) else {
                 continue;
             };
@@ -132,7 +135,8 @@ impl Database {
             let bucket = activity.bucket_of(day);
             let listened_ms = listened_ms.max(0);
             let acc = by_artist.entry(artist).or_default();
-            let new_track = i64::from(acc.seen_in_bucket.insert((bucket, track_id)));
+            acc.recordings.insert(recording.clone());
+            let new_track = i64::from(acc.seen_in_bucket.insert((bucket, recording)));
             let heard = acc.buckets.entry(bucket).or_default();
             heard.plays += 1;
             heard.listened_ms += listened_ms;
@@ -147,7 +151,7 @@ impl Database {
             .into_iter()
             .map(|(name, acc)| {
                 let mut totals = acc.totals;
-                totals.tracks = acc.track_plays.len() as i64;
+                totals.tracks = acc.recordings.len() as i64;
                 let cover_url = acc
                     .track_plays
                     .into_iter()

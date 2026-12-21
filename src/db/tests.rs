@@ -84,7 +84,7 @@ fn sample_activity(ts: i64, track_uri: &str, track_name: &str) -> FriendActivity
             explicit: Some(true),
             track_number: Some(3),
             disc_number: Some(1),
-            isrc: Some("USRC17607839".to_string()),
+            isrc: None,
             album_type: Some("ALBUM".to_string()),
             release_date: Some("2021-05-14".to_string()),
             album_label: Some("Indie Records".to_string()),
@@ -103,7 +103,8 @@ fn deduplicates_and_queries_stats() {
     a1.playing = false;
     let mut a1_live = a1.clone();
     a1_live.playing = true;
-    let a2 = sample_activity(now_ms - 30_000, "spotify:track:2", "Song Two");
+    let mut a2 = sample_activity(now_ms - 30_000, "spotify:track:2", "Song Two");
+    a2.track.isrc = Some("USRC17607839".to_string());
 
     assert!(db.insert_listen(&a1).unwrap());
     assert!(!db.insert_listen(&a1_live).unwrap()); // duplicate updates is_playing_seen
@@ -3251,18 +3252,132 @@ fn overlap_ignores_skips_and_never_suggests_a_skipped_track() {
     assert!(pair.bridge_for_a.shared_artist_tracks.is_empty());
     assert!(pair.bridge_for_a.core_artists.is_empty());
 
-    let ids: HashMap<String, i64> = db
-        .conn
-        .prepare("SELECT user_name, id FROM users")
-        .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    let scores = db.compatibility_with(ids["alice"], 0).unwrap();
-    assert!((scores[&ids["bob"]] - pair.compatibility_score).abs() < 1e-9);
+    assert_same_score_for_the_feed(&db, pair);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn set_isrc(db: &Database, track: &str, isrc: &str) {
+    let changed = db
+        .conn
+        .execute(
+            "UPDATE tracks SET isrc = ?2 WHERE track_uri = ?1",
+            params![format!("spotify:track:{track}"), isrc],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+#[test]
+fn versions_of_one_recording_count_as_one_track_in_the_stats() {
+    let (dir, db_path) = temp_db_path("recording_stats");
+    let db = Database::open(&db_path).unwrap();
+    let mut ts = local_noon(1);
+    let mut play = |artist: &str, track: &str, listened_ms: i64, times: usize| {
+        for _ in 0..times {
+            ts += 300_000;
+            finished_play(&db, "alice", artist, track, ts, listened_ms);
+        }
+    };
+    play("Band", "album cut", 200_000, 2);
+    play("Band", "single", 200_000, 1);
+    play("Band", "b-side", 200_000, 2);
+    play("Cover Band", "mislabelled", 200_000, 1);
+    play("Band", "no code", 200_000, 1);
+    play("Band", "no code either", 200_000, 1);
+    play("Band", "single", 3_000, 2);
+    play("Band", "album cut", 3_000, 1);
+    set_isrc(&db, "album cut", "USRC17607839");
+    set_isrc(&db, "single", "us-rc1-76-07839");
+    set_isrc(&db, "b-side", "USRC17607840");
+    // Labels do reuse codes by mistake; another artist's song stays another song.
+    set_isrc(&db, "mislabelled", "USRC17607839");
+    set_isrc(&db, "no code", "");
+    set_isrc(&db, "no code either", "");
+
+    let stats = db.query_stats(Some("alice"), Some(30)).unwrap();
+    assert_eq!((stats.total_plays, stats.unique_tracks), (8, 5));
+    let top: Vec<_> = stats
+        .top_tracks_detailed
+        .iter()
+        .map(|t| (t.track_uri.as_str(), t.track_name.as_str(), t.play_count))
+        .collect();
+    assert_eq!(top.len(), 5);
+    assert_eq!(top[0], ("spotify:track:album cut", "album cut", 3));
+    assert_eq!(top[1], ("spotify:track:b-side", "b-side", 2));
+    assert_eq!(
+        stats.most_skipped_tracks,
+        vec![("Band".to_string(), "single".to_string(), 3)]
+    );
+
+    let activity = db.query_listen_activity(Some("alice"), 7, 7).unwrap();
+    let band = &activity.artists[0];
+    assert_eq!((band.name.as_str(), band.totals.plays), ("Band", 7));
+    assert_eq!(band.totals.tracks, 4);
+    assert_eq!(band.buckets[0].1.tracks, 4);
+
+    // The log itself keeps every version, and so does a rebuilt playlist.
+    assert_eq!(db.query_history(Some("alice"), None, None).unwrap().len(), 11);
+    let rebuilt = db.rebuild_playlist(Some("alice"), "Chill Mix").unwrap();
+    assert_eq!(rebuilt.len(), 6);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlap_sees_the_same_recording_behind_different_versions() {
+    let (dir, db_path) = temp_db_path("recording_overlap");
+    let db = Database::open(&db_path).unwrap();
+    let t0 = Utc::now().timestamp_millis() - 7_200_000;
+
+    finished_play(&db, "alice", "Band", "single", t0, 200_000);
+    finished_play(&db, "bob", "Band", "album cut", t0 + 300_000, 200_000);
+    finished_play(&db, "bob", "Band", "album cut", t0 + 600_000, 200_000);
+    // Alice already turned down the song Bob knows from the deluxe edition.
+    finished_play(&db, "alice", "Band", "rejected", t0 + 900_000, 2_000);
+    finished_play(&db, "bob", "Band", "rejected deluxe", t0 + 1_200_000, 200_000);
+    finished_play(&db, "bob", "Band", "fresh", t0 + 1_500_000, 200_000);
+    set_isrc(&db, "single", "USRC17607839");
+    set_isrc(&db, "album cut", "usrc17607839");
+    set_isrc(&db, "rejected", "USRC17607840");
+    set_isrc(&db, "rejected deluxe", "USRC17607840");
+
+    let report = db.query_overlap(Some(1), &[]).unwrap();
+    let pair = &report.friend_pairs[0];
+    assert_eq!((pair.shared_tracks, pair.total_union_tracks), (1, 3));
+    assert!(pair.track_similarity > 0.0);
+
+    assert_eq!(report.shared_tracks.len(), 1);
+    let shared = &report.shared_tracks[0];
+    assert_eq!(shared.track_uri, "spotify:track:album cut");
+    assert_eq!(shared.track_name, "album cut");
+    assert_eq!(shared.total_plays, 3);
+    assert_eq!((shared.first_player_name.as_str(), shared.first_played_ms), ("alice", t0));
+
+    assert_eq!(pair.friend_a, "alice");
+    let suggested: Vec<_> = pair
+        .bridge_for_a
+        .shared_artist_tracks
+        .iter()
+        .map(|t| t.track_uri.as_str())
+        .collect();
+    assert_eq!(suggested, vec!["spotify:track:fresh"]);
+    assert!(pair.bridge_for_b.shared_artist_tracks.is_empty());
+
+    assert_same_score_for_the_feed(&db, pair);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The feed scores one listener's pairs on its own; both ways must agree.
+fn assert_same_score_for_the_feed(db: &Database, pair: &FriendPairOverlap) {
+    let id = |name: &str| -> i64 {
+        db.conn
+            .query_row("SELECT id FROM users WHERE user_name = ?1", [name], |row| row.get(0))
+            .unwrap()
+    };
+    let scores = db.compatibility_with(id(&pair.friend_a), 0).unwrap();
+    assert!((scores[&id(&pair.friend_b)] - pair.compatibility_score).abs() < 1e-9);
 }
 
 #[test]
