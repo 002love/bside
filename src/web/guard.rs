@@ -117,7 +117,7 @@ pub fn generate_api_token() -> String {
     format!("bside_{}", CsrfToken::new_random_len(32).secret())
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(super) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -128,7 +128,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn extract_bearer_token(headers: &HeaderMap) -> Option<Result<&str, ()>> {
+pub(super) fn extract_bearer_token(headers: &HeaderMap) -> Option<Result<&str, ()>> {
     let raw = headers.get(header::AUTHORIZATION)?;
     let Ok(text) = raw.to_str() else {
         return Some(Err(()));

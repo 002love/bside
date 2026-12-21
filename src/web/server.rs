@@ -166,6 +166,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             party: Some(party),
             api_token: Some(api_token),
             embeds: Some(embeds),
+            relay_until: Some(shutdown_rx.clone()),
         },
     );
     let mut server_shutdown_rx = shutdown_rx;

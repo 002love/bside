@@ -66,6 +66,9 @@ impl StatsMetric {
     }
 }
 
+/// Shown instead of a legend while there is nothing to count.
+pub const NO_PLAYS_NOTICE: &str = "The first play will show up here";
+
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 
@@ -138,7 +141,7 @@ impl StatsView {
         }
     }
 
-    fn named_artists(self) -> usize {
+    pub fn named_artists(self) -> usize {
         if self == Self::Strip { 4 } else { 6 }
     }
 }
@@ -177,6 +180,8 @@ pub struct StatsCard {
     pub others_days_on_top: i64,
     /// Days, or weeks for a quarter of columns, oldest first.
     pub buckets: Vec<StatsBucket>,
+    /// Last day of the period if that is no longer today. Only a relay has such cards.
+    pub until: Option<NaiveDate>,
     /// Replaces the legend when there is nothing to count.
     pub notice: Option<String>,
 }
@@ -263,7 +268,8 @@ impl StatsCard {
             others,
             others_days_on_top,
             buckets,
-            notice: (total == 0).then(|| "The first play will show up here".to_string()),
+            until: None,
+            notice: (total == 0).then(|| NO_PLAYS_NOTICE.to_string()),
         }
     }
 

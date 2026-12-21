@@ -183,13 +183,14 @@ impl DemoRuntime {
     }
 
     pub fn router(&self, allowed_hosts: AllowedHosts) -> Router {
-        self.router_with_token(allowed_hosts, None)
+        self.router_with_token(allowed_hosts, None, None)
     }
 
     pub fn router_with_token(
         &self,
         allowed_hosts: AllowedHosts,
         api_token: Option<String>,
+        relay_until: Option<watch::Receiver<bool>>,
     ) -> Router {
         let embeds = Arc::new(
             EmbedHub::load_from_db(&self.db_path)
@@ -208,6 +209,7 @@ impl DemoRuntime {
                 party: Some(Arc::clone(&self.party)),
                 api_token: Some(token),
                 embeds: Some(embeds),
+                relay_until,
             },
         );
         let art_routes = Router::new()
@@ -362,7 +364,11 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     let sim_handle = runtime.sim.spawn(shutdown_rx.clone());
     let prefetch = runtime.prefetch_art();
     let api_token_banner = ApiToken::load_with_db(config.api_token.clone(), &db_path);
-    let app = runtime.router_with_token(config.allowed_hosts.clone(), config.api_token.clone());
+    let app = runtime.router_with_token(
+        config.allowed_hosts.clone(),
+        config.api_token.clone(),
+        Some(shutdown_rx.clone()),
+    );
     let mut server_shutdown = shutdown_rx;
     let server = tokio::spawn(async move {
         let shutdown = async move {

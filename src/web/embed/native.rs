@@ -362,10 +362,10 @@ fn age(secs: i64) -> String {
 pub fn stats(card: &StatsCard, theme: EmbedTheme) -> String {
     let c = colors(theme);
     let days = card.days;
-    let period = if days == 1 {
-        "today".to_string()
-    } else {
-        format!("in the last {days} days")
+    let period = match card.until {
+        Some(until) => format!("in the {days} days to {}", short_date(until)),
+        None if days == 1 => "today".to_string(),
+        None => format!("in the last {days} days"),
     };
     let headline = if card.total == 0 {
         format!("Nothing played {period}")
@@ -611,7 +611,8 @@ impl Paint<'_> {
         }
         let first = short_date(buckets[0].first);
         svg.text(0.0, bottom + 15.0, 11.0, self.c.muted, &first);
-        svg.text_end(width, bottom + 15.0, 11.0, self.c.muted, "Today");
+        let last = self.card.until.map_or("Today".to_string(), short_date);
+        svg.text_end(width, bottom + 15.0, 11.0, self.c.muted, &last);
         self.legend(svg, 28.0, false);
         152.0
     }
@@ -699,6 +700,7 @@ mod tests {
             track_name: "See You Again".into(),
             artist_name: "Tyler, The Creator".into(),
             album_name: None,
+            cover_url: None,
             cover_data_uri: None,
             thumbnail_data_uri: Some("data:image/jpeg;base64,AAAA".into()),
             palette: vec![

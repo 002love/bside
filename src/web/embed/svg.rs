@@ -60,6 +60,7 @@ pub struct NowPlayingCard {
     pub track_name: String,
     pub artist_name: String,
     pub album_name: Option<String>,
+    pub cover_url: Option<String>,
     /// Full-size cover for the OBS overlay.
     pub cover_data_uri: Option<String>,
     /// Small cover for the SVG cards.
