@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Loader2, LocateFixed, MicVocal, Music2, RotateCcw } from 'lucide-react';
-import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import type { AccentPalette } from '@/lib/extractColor';
 import {
   findActiveLyricIndex,
@@ -284,7 +284,7 @@ export function LyricsView({
                   {[0, 1, 2].map((dot) => (
                     <span
                       key={dot}
-                      className="h-2 w-2 rounded-full transition-all duration-300"
+                      className="h-2 w-2 rounded-full transition-[transform,opacity,background-color] duration-300"
                       style={{
                         backgroundColor: isActive ? palette.accent : 'rgba(255,255,255,0.22)',
                         opacity: isActive ? 0.95 : isPast ? 0.2 : 0.35,
@@ -342,9 +342,16 @@ export function LyricsView({
         {isSynced && userScrolled && activeIndex >= 0 && (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
-            transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              y: 4,
+              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
+            }}
             className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center sm:justify-start sm:pl-4"
           >
             <button

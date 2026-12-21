@@ -21,7 +21,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   AmbientArtGlow,
-  EASE_OUT_EXPO,
+  EASE_SMOOTH_OUT,
+  MOTION_DURATION,
   SPRING_SNAPPY,
   StaggerItem,
 } from '@/components/ui/motion';
@@ -1249,7 +1250,7 @@ export function PlaylistsTab({
       {/* Right Full-Bleed Playlist Stage */}
       <section className="flex-1 min-w-0 h-full overflow-y-auto bg-[#09090b]">
         {loadingContexts && contexts.length === 0 && !externalContextUri ? (
-          <div className="min-h-full animate-pulse">
+          <div className="min-h-full">
             <div className="relative w-full px-7 lg:px-9 pt-8 pb-7">
               <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
                 <div className="h-44 w-44 shrink-0 rounded-[10px] bg-white/[0.05] ring-1 ring-inset ring-white/[0.06]" />
@@ -1290,7 +1291,7 @@ export function PlaylistsTab({
             key={inspectorKey}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
+            transition={{ duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT }}
             className="min-h-full"
           >
             {/* Full-Bleed Spotify-Grade Hero */}
@@ -1651,7 +1652,7 @@ export function PlaylistsTab({
                                   ? `Pause ${track.track_name}`
                                   : `Play ${track.track_name}`
                               }
-                              className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
+                              className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
                             >
                               {isPlayerTrackPlaying ? (
                                 <>

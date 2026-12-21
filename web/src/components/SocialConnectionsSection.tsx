@@ -606,7 +606,7 @@ export function SocialConnectionsSection({
                               rel="noreferrer"
                               title="Open in Spotify"
                               aria-label={`Open ${item.targetName} in Spotify`}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-all hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                              className="tactile-press-icon inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                             </a>
@@ -743,7 +743,7 @@ export function SocialConnectionsSection({
                             rel="noreferrer"
                             title="Open in Spotify"
                             aria-label={`Open ${item.target_name} in Spotify`}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-all hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                            className="tactile-press-icon inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>

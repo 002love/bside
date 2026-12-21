@@ -9,6 +9,8 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { cn } from '@/lib/utils';
 
 export interface PopoverSurfaceProps {
@@ -33,6 +35,7 @@ interface PopoverCoords {
   bottom?: number;
   width: number;
   maxHeight: number;
+  placedSide: 'top' | 'bottom' | 'right';
 }
 
 export function PopoverSurface({
@@ -78,7 +81,7 @@ export function PopoverSurface({
         viewportTop + collisionPadding,
         Math.min(rect.top, viewportTop + viewportHeight - collisionPadding - 120),
       );
-      setCoords({ left, top, width, maxHeight });
+      setCoords({ left, top, width, maxHeight, placedSide: 'right' });
       return;
     }
 
@@ -98,6 +101,7 @@ export function PopoverSurface({
         bottom: window.innerHeight - rect.top + sideOffset,
         width,
         maxHeight: Math.max(120, Math.floor(spaceAbove)),
+        placedSide: 'top',
       });
     } else {
       setCoords({
@@ -105,15 +109,13 @@ export function PopoverSurface({
         top: belowTop,
         width,
         maxHeight: Math.max(120, Math.floor(spaceBelow)),
+        placedSide: 'bottom',
       });
     }
   }, [anchorRef, preferredWidth, side, sideOffset, collisionPadding, align]);
 
   useLayoutEffect(() => {
-    if (!open) {
-      setCoords(null);
-      return;
-    }
+    if (!open) return;
 
     updatePosition();
 
@@ -156,7 +158,26 @@ export function PopoverSurface({
     };
   }, [open, onClose, anchorRef]);
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
+
+  const placedSide =
+    coords?.placedSide ?? (side === 'right' ? 'right' : side === 'top' ? 'top' : 'bottom');
+  const transformOrigin =
+    placedSide === 'right'
+      ? 'left top'
+      : placedSide === 'top'
+        ? align === 'end'
+          ? 'bottom right'
+          : 'bottom left'
+        : align === 'end'
+          ? 'top right'
+          : 'top left';
+  const initialOffset =
+    placedSide === 'right'
+      ? { x: -4, y: 0 }
+      : placedSide === 'top'
+        ? { x: 0, y: 4 }
+        : { x: 0, y: -4 };
 
   const style: CSSProperties = coords
     ? {
@@ -166,6 +187,8 @@ export function PopoverSurface({
         bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,
         width: `${coords.width}px`,
         maxHeight: `${coords.maxHeight}px`,
+        transformOrigin,
+        animation: 'none',
       }
     : {
         position: 'fixed',
@@ -173,19 +196,38 @@ export function PopoverSurface({
         left: 0,
         top: 0,
         width: `${preferredWidth}px`,
+        transformOrigin,
+        animation: 'none',
       };
 
   return createPortal(
-    <div
-      ref={popoverRef}
-      role={role}
-      aria-label={ariaLabel}
-      aria-multiselectable={ariaMultiselectable}
-      style={style}
-      className={cn('bside-popover z-50', className)}
-    >
-      {children}
-    </div>,
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          ref={popoverRef}
+          role={role}
+          aria-label={ariaLabel}
+          aria-multiselectable={ariaMultiselectable}
+          initial={{ opacity: 0, scale: 0.97, ...initialOffset }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            x: 0,
+            y: 0,
+            transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+          }}
+          exit={{
+            opacity: 0,
+            scale: 0.99,
+            transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+          }}
+          style={style}
+          className={cn('bside-popover z-50', className)}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body,
   );
 }
