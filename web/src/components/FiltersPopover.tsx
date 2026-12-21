@@ -1,20 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Search, X } from 'lucide-react';
 import type { FriendOption } from '@/components/FriendMultiSelect';
+import { DEFAULT_TIMEFRAME, TIMEFRAMES } from '@/components/shell/TimeControl';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PopoverSurface } from '@/components/ui/popover';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { cn } from '@/lib/utils';
 import type { TimeframeKey } from '@/types/api';
-
-export const DEFAULT_TIMEFRAME: TimeframeKey = '30';
-
-const TIMEFRAMES: { value: TimeframeKey; label: string }[] = [
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-  { value: '90', label: '90 days' },
-  { value: 'all', label: 'All time' },
-];
 
 const SEARCH_THRESHOLD = 5;
 

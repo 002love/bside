@@ -54,7 +54,7 @@ export interface OverviewTabProps {
   avatarMap: AvatarMap;
   liveStrip?: ReactNode;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 interface CustomTooltipPayloadItem {
@@ -91,7 +91,7 @@ export function OverviewTab({
   avatarMap,
   liveStrip,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
 }: OverviewTabProps) {
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -868,7 +868,7 @@ export function OverviewTab({
                     <StaggerItem key={friend.user_uri} index={idx}>
                       <button
                         type="button"
-                        onClick={() => onFilterByUser?.(friend.user_uri)}
+                        onClick={() => onOpenFriend?.(friend.user_uri)}
                         className={cn(
                           'tactile-press -mx-2.5 flex w-[calc(100%+20px)] cursor-pointer items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors',
                           isActive
@@ -953,7 +953,7 @@ export function OverviewTab({
                             contextUri: listen.context_uri,
                             contextType: listen.context_type,
                             contextLabel,
-                            onFilterByUser,
+                            onOpenFriend,
                             onSelectPlaylist,
                           })
                         }
@@ -983,7 +983,7 @@ export function OverviewTab({
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-muted)]">
                               <button
                                 type="button"
-                                onClick={() => onFilterByUser?.(listen.user_uri)}
+                                onClick={() => onOpenFriend?.(listen.user_uri)}
                                 className="tactile-press inline-flex items-center gap-1.5 text-[var(--ink-secondary)] transition-colors hover:text-white cursor-pointer"
                               >
                                 <UserAvatar

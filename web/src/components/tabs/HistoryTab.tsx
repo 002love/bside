@@ -42,7 +42,7 @@ export interface HistoryTabProps {
   refreshTick: number;
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 type PlaybackFilter = 'all' | 'completed' | 'skipped' | 'repeats';
@@ -171,7 +171,7 @@ interface HistoryListenRowProps {
   isLastInGroup: boolean;
   userAvatarUrl: string | null;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
   onOpenContextMenu: (e: React.MouseEvent, target: TrackContextMenuTarget) => void;
 }
 
@@ -180,7 +180,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
   isLastInGroup,
   userAvatarUrl,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
   onOpenContextMenu,
 }: HistoryListenRowProps) {
   const artists = item.all_artists || item.artist_name;
@@ -209,7 +209,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
           contextUri: item.context_uri,
           contextType: item.context_type,
           contextLabel,
-          onFilterByUser,
+          onOpenFriend,
           onSelectPlaylist,
         })
       }
@@ -270,10 +270,10 @@ const HistoryListenRow = memo(function HistoryListenRow({
       <div className="hidden min-w-0 sm:flex sm:items-center">
         <button
           type="button"
-          disabled={!onFilterByUser}
-          onClick={() => onFilterByUser?.(item.user_uri)}
+          disabled={!onOpenFriend}
+          onClick={() => onOpenFriend?.(item.user_uri)}
           className="tactile-press inline-flex max-w-full items-center gap-1.5 text-xs text-[var(--ink-secondary)] enabled:cursor-pointer enabled:hover:text-white"
-          title={`Filter by ${item.user_name}`}
+          title={`Open ${item.user_name}`}
         >
           <UserAvatar
             name={item.user_name}
@@ -373,7 +373,7 @@ export const HistoryTab = memo(function HistoryTab({
   refreshTick,
   avatarMap,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
 }: HistoryTabProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -883,7 +883,7 @@ export const HistoryTab = memo(function HistoryTab({
                   isLastInGroup={row.isLastInGroup}
                   userAvatarUrl={userAvatarUrl}
                   onSelectPlaylist={onSelectPlaylist}
-                  onFilterByUser={onFilterByUser}
+                  onOpenFriend={onOpenFriend}
                   onOpenContextMenu={openTrackMenu}
                 />
               );

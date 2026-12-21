@@ -61,7 +61,7 @@ export interface ListenAlongTabProps {
   selectedUsers: string[];
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 function LiveHostRow({
@@ -69,14 +69,14 @@ function LiveHostRow({
   avatarUrl,
   now,
   index,
-  onFilterByUser,
+  onOpenFriend,
   onSelectPlaylist,
 }: {
   friend: LiveFriendItem;
   avatarUrl: string | null;
   now: number;
   index: number;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }) {
   const listenAlong = useListenAlongState();
@@ -122,9 +122,9 @@ function LiveHostRow({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onFilterByUser?.(friend.user_uri)}
+              onClick={() => onOpenFriend?.(friend.user_uri)}
               className="tactile-press inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left"
-              title={`Filter analytics by ${friend.user_name}`}
+              title={`Open ${friend.user_name}`}
             >
               <UserAvatar
                 name={friend.user_name}
@@ -243,7 +243,7 @@ export function ListenAlongTab({
   selectedUsers,
   avatarMap,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
 }: ListenAlongTabProps) {
   const listenAlong = useListenAlongContext();
   const player = usePlayerContext();
@@ -515,9 +515,9 @@ export function ListenAlongTab({
                     <div className="flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() => onFilterByUser?.(target.user_uri)}
+                        onClick={() => onOpenFriend?.(target.user_uri)}
                         className="tactile-press inline-flex cursor-pointer items-center gap-2 text-left"
-                        title={`Filter analytics by ${target.user_name}`}
+                        title={`Open ${target.user_name}`}
                       >
                         <UserAvatar
                           name={target.user_name}
@@ -888,7 +888,7 @@ export function ListenAlongTab({
                   }
                   now={clockNow}
                   index={idx}
-                  onFilterByUser={onFilterByUser}
+                  onOpenFriend={onOpenFriend}
                   onSelectPlaylist={onSelectPlaylist}
                 />
               ))}

@@ -18,7 +18,8 @@ import { EASE_OUT_EXPO, PageTransition, SPRING_SNAPPY } from '@/components/ui/mo
 import { AccountBadge } from '@/components/AccountBadge';
 import { BrandMark } from '@/components/BrandMark';
 import { SpotifyConnectModal } from '@/components/SpotifyConnectModal';
-import { DEFAULT_TIMEFRAME, FiltersPopover } from '@/components/FiltersPopover';
+import { FiltersPopover } from '@/components/FiltersPopover';
+import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -250,14 +251,21 @@ function AppShell() {
     [navigatePlaylist],
   );
 
-  const handleFilterByUser = useCallback((userUri: string) => {
-    setSelectedUsers((prev) => {
-      if (prev.length === 1 && prev[0] === userUri) {
-        return [];
-      }
-      return [userUri];
-    });
-  }, []);
+  const handleOpenFriend = useCallback(
+    (userUri: string) => {
+      navigateFriend(userUri);
+      setMobileNavOpen(false);
+    },
+    [navigateFriend],
+  );
+
+  const handleOpenHistory = useCallback(
+    (userUri: string) => {
+      setSelectedUsers([userUri]);
+      navigateTab('history');
+    },
+    [navigateTab],
+  );
 
   // Keyboard shortcuts: Ctrl/Cmd+, opens settings; outside text fields, "Shift+F" toggles
   // fullscreen now-playing and a bare "f" toggles filters.
@@ -764,7 +772,7 @@ function AppShell() {
           ) : (
             visibleLiveFriends.map((friend) => {
               const isSelected =
-                selectedUsers.length === 1 && selectedUsers[0] === friend.user_uri;
+                activeTab === 'profiles' && focusedFriendUri === friend.user_uri;
               return (
                 <SidebarLiveRow
                   key={friend.user_uri}
@@ -775,9 +783,7 @@ function AppShell() {
                   }
                   isSelected={isSelected}
                   onClick={() => {
-                    handleFilterByUser(friend.user_uri);
-                    navigateTab('live');
-                    setMobileNavOpen(false);
+                    handleOpenFriend(friend.user_uri);
                   }}
                   onContextMenu={(e) =>
                     openTrackMenu(e, {
@@ -790,7 +796,7 @@ function AppShell() {
                       contextUri: friend.context_uri,
                       contextType: friend.context_type,
                       contextLabel: friend.context_name,
-                      onFilterByUser: handleFilterByUser,
+                      onOpenFriend: handleOpenFriend,
                       onSelectPlaylist: handleSelectPlaylist,
                     })
                   }
@@ -931,7 +937,7 @@ function AppShell() {
                       selectedUsers={selectedUsers}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenFriend={handleOpenFriend}
                       onConnectSpotify={handleOpenConnectSpotify}
                     />
                   </PageTransition>
@@ -945,7 +951,7 @@ function AppShell() {
                       selectedUsers={selectedUsers}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenFriend={handleOpenFriend}
                     />
                   </PageTransition>
                 )}
@@ -964,7 +970,7 @@ function AppShell() {
                       refreshTick={refreshTick}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenFriend={handleOpenFriend}
                         liveStrip={
                         <LiveNowSection
                           live={live}
@@ -973,7 +979,7 @@ function AppShell() {
                           avatarMap={avatarMap}
                           onOpenFull={() => navigateTab('live')}
                           onSelectPlaylist={handleSelectPlaylist}
-                          onFilterByUser={handleFilterByUser}
+                          onOpenFriend={handleOpenFriend}
                           onConnectSpotify={handleOpenConnectSpotify}
                         />
                       }
@@ -989,7 +995,7 @@ function AppShell() {
                       refreshTick={refreshTick}
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenFriend={handleOpenFriend}
                     />
                   </PageTransition>
                 )}
@@ -1005,7 +1011,7 @@ function AppShell() {
                       focusedContextUri={focusedContextUri}
                       onClearFocusedContext={clearPlaylistContext}
                       onSelectContextUri={navigatePlaylist}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenFriend={handleOpenFriend}
                     />
                   </PageTransition>
                 )}
@@ -1017,7 +1023,7 @@ function AppShell() {
                       days={days}
                       refreshTick={refreshTick}
                       avatarMap={avatarMap}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenFriend={handleOpenFriend}
                     />
                   </PageTransition>
                 )}
@@ -1025,14 +1031,16 @@ function AppShell() {
                 {activeTab === 'profiles' && (
                   <PageTransition key="profiles" className="w-full">
                     <ProfilesTab
-                      selectedUsers={selectedUsers}
                       days={days}
+                      timeControl={<TimeControl value={timeframe} onChange={setTimeframe} />}
                       refreshTick={refreshTick}
                       avatarMap={avatarMap}
                       focusedFriendUri={focusedFriendUri}
-                      onSelectFriend={navigateFriend}
+                      liveSnapshot={live.snapshot}
+                      selfUri={accountProfile?.user_uri ?? null}
+                      onOpenFriend={handleOpenFriend}
                       onSelectPlaylist={handleSelectPlaylist}
-                      onFilterByUser={handleFilterByUser}
+                      onOpenHistory={handleOpenHistory}
                     />
                   </PageTransition>
                 )}

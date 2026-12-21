@@ -54,7 +54,7 @@ export interface OverlapTabProps {
   days: number | null;
   refreshTick: number;
   avatarMap: AvatarMap;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 const PAIRS_PAGE_SIZE = 12;

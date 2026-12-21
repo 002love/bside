@@ -52,7 +52,7 @@ export interface LiveNowSectionProps {
   avatarMap: AvatarMap;
   onOpenFull?: () => void;
   onSelectPlaylist?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
   onConnectSpotify?: () => void;
 }
 
@@ -257,7 +257,7 @@ interface CompactLiveTrackProps {
   avatarUrl: string | null;
   now: number;
   index: number;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 function CompactLiveTrack({
@@ -265,7 +265,7 @@ function CompactLiveTrack({
   avatarUrl,
   now,
   index,
-  onFilterByUser,
+  onOpenFriend,
 }: CompactLiveTrackProps) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const { hasDuration, pct } = computeProgress(friend, now);
@@ -306,9 +306,9 @@ function CompactLiveTrack({
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => onFilterByUser?.(friend.user_uri)}
+              onClick={() => onOpenFriend?.(friend.user_uri)}
               className="tactile-press flex min-w-0 cursor-pointer items-center gap-1.5 text-left"
-              title={`Filter analytics by ${friend.user_name}`}
+              title={`Open ${friend.user_name}`}
             >
               <UserAvatar
                 name={friend.user_name}
@@ -367,7 +367,7 @@ interface LiveTrackRowProps {
   now: number;
   index: number;
   onSpotlight: (userUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
   onContextMenu?: (event: MouseEvent, friend: LiveFriendItem) => void;
 }
@@ -378,7 +378,7 @@ function LiveTrackRow({
   now,
   index,
   onSpotlight,
-  onFilterByUser,
+  onOpenFriend,
   onSelectPlaylist,
   onContextMenu,
 }: LiveTrackRowProps) {
@@ -449,10 +449,10 @@ function LiveTrackRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onFilterByUser?.(friend.user_uri);
+              onOpenFriend?.(friend.user_uri);
             }}
             className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-2 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:text-white"
-            title={`Filter analytics by ${friend.user_name}`}
+            title={`Open ${friend.user_name}`}
           >
             <UserAvatar
               name={friend.user_name}
@@ -551,7 +551,7 @@ export function LiveNowSection({
   avatarMap,
   onOpenFull,
   onSelectPlaylist,
-  onFilterByUser,
+  onOpenFriend,
   onConnectSpotify,
 }: LiveNowSectionProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -572,11 +572,11 @@ export function LiveNowSection({
         contextUri: friend.context_uri,
         contextType: friend.context_type,
         contextLabel: formatContextTag(friend),
-        onFilterByUser,
+        onOpenFriend,
         onSelectPlaylist,
       });
     },
-    [openTrackMenu, onFilterByUser, onSelectPlaylist],
+    [openTrackMenu, onOpenFriend, onSelectPlaylist],
   );
 
   const { snapshot, loading, polling, pollNow } = live;
@@ -842,7 +842,7 @@ export function LiveNowSection({
                         avatarUrl={resolveAvatar(friend)}
                         now={now}
                         index={idx}
-                        onFilterByUser={onFilterByUser}
+                        onOpenFriend={onOpenFriend}
                       />
                     ))}
                   </div>
@@ -931,9 +931,9 @@ export function LiveNowSection({
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onFilterByUser?.(spotlightFriend.user_uri)}
+                    onClick={() => onOpenFriend?.(spotlightFriend.user_uri)}
                     className="tactile-press inline-flex cursor-pointer items-center gap-2 text-left"
-                    title={`Filter analytics by ${spotlightFriend.user_name}`}
+                    title={`Open ${spotlightFriend.user_name}`}
                   >
                     <UserAvatar
                       name={spotlightFriend.user_name}
@@ -1227,7 +1227,7 @@ export function LiveNowSection({
                 now={now}
                 index={idx}
                 onSpotlight={setSpotlightUserUri}
-                onFilterByUser={onFilterByUser}
+                onOpenFriend={onOpenFriend}
                 onSelectPlaylist={onSelectPlaylist}
                 onContextMenu={handleFriendContextMenu}
               />
@@ -1287,9 +1287,9 @@ export function LiveNowSection({
                   <div className="hidden min-w-0 sm:flex sm:items-center">
                     <button
                       type="button"
-                      onClick={() => onFilterByUser?.(friend.user_uri)}
+                      onClick={() => onOpenFriend?.(friend.user_uri)}
                       className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-2 text-left text-xs text-[var(--ink-secondary)] transition-colors hover:text-white"
-                      title={`Filter analytics by ${friend.user_name}`}
+                      title={`Open ${friend.user_name}`}
                     >
                       <UserAvatar
                         name={friend.user_name}

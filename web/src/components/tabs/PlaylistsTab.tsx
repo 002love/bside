@@ -68,7 +68,7 @@ export interface PlaylistsTabProps {
   focusedContextUri?: string | null;
   onClearFocusedContext?: () => void;
   onSelectContextUri?: (contextUri: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 type TypeFilter = 'all' | 'playlist' | 'album' | 'private';
@@ -383,7 +383,7 @@ export function PlaylistsTab({
   avatarMap,
   focusedContextUri,
   onSelectContextUri,
-  onFilterByUser,
+  onOpenFriend,
 }: PlaylistsTabProps) {
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -1343,11 +1343,11 @@ export function PlaylistsTab({
                           <button
                             key={person.user_uri}
                             type="button"
-                            onClick={() => onFilterByUser?.(person.user_uri)}
+                            onClick={() => onOpenFriend?.(person.user_uri)}
                             title={
                               person.isLive && person.trackName
                                 ? `Listening now: ${person.user_name} — ${person.trackName}`
-                                : `Filter by ${person.user_name}`
+                                : `Open ${person.user_name}`
                             }
                             className="tactile-press relative inline-flex rounded-full transition-transform hover:z-10 hover:scale-110 cursor-pointer focus-visible:outline-none"
                           >
@@ -1407,7 +1407,7 @@ export function PlaylistsTab({
                         <button
                           key={lf.user_uri}
                           type="button"
-                          onClick={() => onFilterByUser?.(lf.user_uri)}
+                          onClick={() => onOpenFriend?.(lf.user_uri)}
                           className="inline-flex items-center gap-1 hover:underline cursor-pointer"
                         >
                           <span className="font-medium text-white">{lf.user_name}</span>
