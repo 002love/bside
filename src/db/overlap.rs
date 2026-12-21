@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -11,7 +12,7 @@ use super::taste_map::{
     build_genre_map, build_user_genre_vector, genre_blend_weight, genre_similarity,
     pair_genre_overlap, resolve_artist_lookup, top_shared_genres,
 };
-use super::Database;
+use super::{Database, RECORDING_KEY};
 
 const ARTIST_SIMILARITY_WEIGHT: f64 = 0.75;
 const TRACK_SIMILARITY_WEIGHT: f64 = 0.25;
@@ -77,9 +78,9 @@ struct TasteScore {
     compatibility: f64,
 }
 
-fn score_taste<K: Eq + Hash>(
-    (artists_a, tracks_a, genres_a): (&HashMap<String, u64>, &HashMap<K, u64>, &UserGenreVector),
-    (artists_b, tracks_b, genres_b): (&HashMap<String, u64>, &HashMap<K, u64>, &UserGenreVector),
+fn score_taste(
+    (artists_a, tracks_a, genres_a): (&HashMap<String, u64>, &HashMap<String, u64>, &UserGenreVector),
+    (artists_b, tracks_b, genres_b): (&HashMap<String, u64>, &HashMap<String, u64>, &UserGenreVector),
 ) -> TasteScore {
     let artist_similarity = weighted_cosine_similarity(artists_a, artists_b);
     let track_similarity = weighted_cosine_similarity(tracks_a, tracks_b);
@@ -171,6 +172,13 @@ pub struct TasteBridge {
     pub core_artists: Vec<BridgeArtistRecommendation>,
 }
 
+/// How a recording is shown: names and URI of its most played version.
+struct TrackMeta {
+    artist_name: String,
+    track_name: String,
+    track_uri: String,
+}
+
 struct UserArtistSummary {
     top_track_uri: String,
     top_track_name: String,
@@ -180,11 +188,12 @@ struct UserArtistSummary {
 
 fn build_user_artist_summaries(
     user_tracks: &HashMap<String, u64>,
-    track_meta: &HashMap<String, (String, String)>,
+    track_meta: &HashMap<String, TrackMeta>,
 ) -> HashMap<String, UserArtistSummary> {
     let mut summaries: HashMap<String, UserArtistSummary> = HashMap::new();
-    for (track_uri, &plays) in user_tracks {
-        let Some((artist_name, track_name)) = track_meta.get(track_uri) else {
+    for (recording, &plays) in user_tracks {
+        let Some(TrackMeta { artist_name, track_name, track_uri }) = track_meta.get(recording)
+        else {
             continue;
         };
         summaries
@@ -225,7 +234,7 @@ fn build_taste_bridge(
     target_artists: &HashMap<String, u64>,
     target_tracks: &HashMap<String, u64>,
     target_artist_summaries: &HashMap<String, UserArtistSummary>,
-    track_meta: &HashMap<String, (String, String)>,
+    track_meta: &HashMap<String, TrackMeta>,
 ) -> TasteBridge {
     // 1. Tracks by already-shared artists that target plays, but listener hasn't tried yet.
     struct TrackCandidate<'a> {
@@ -238,13 +247,13 @@ fn build_taste_bridge(
 
     let mut track_candidates: Vec<TrackCandidate<'_>> = target_tracks
         .iter()
-        .filter_map(|(track_uri, &target_plays)| {
-            if listener_tracks.contains_key(track_uri)
-                || listener_skipped.tracks.contains(track_uri)
+        .filter_map(|(recording, &target_plays)| {
+            if listener_tracks.contains_key(recording)
+                || listener_skipped.tracks.contains(recording)
             {
                 return None;
             }
-            let (artist_name, track_name) = track_meta.get(track_uri)?;
+            let TrackMeta { artist_name, track_name, track_uri } = track_meta.get(recording)?;
             let &listener_artist_plays = listener_artists.get(artist_name)?;
             let score =
                 play_weight(target_plays) * (1.0 + 0.35 * play_weight(listener_artist_plays));
@@ -415,7 +424,7 @@ impl Database {
         let sql = format!(
             "
             SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name, e.played_at_ms, t.artist_uri,
-                   COALESCE(e.was_skipped, 0)
+                   COALESCE(e.was_skipped, 0), {RECORDING_KEY}
             FROM listen_events e
             JOIN users u ON u.id = e.user_id
             JOIN tracks t ON t.id = e.track_id
@@ -436,15 +445,16 @@ impl Database {
         // artist_name -> (set of user_uris, total plays)
         let mut artist_agg: HashMap<String, (BTreeSet<String>, i64)> = HashMap::new();
 
-        // track_uri -> (artist_name, track_name, set of user_uris, first_user_uri, first_played_ms, total_plays)
         struct TrackAgg {
             artist_name: String,
-            track_name: String,
+            // track_uri -> (track_name, plays)
+            versions: HashMap<String, (String, i64)>,
             users: BTreeSet<String>,
             first_user_uri: String,
             first_played_ms: i64,
             total_plays: i64,
         }
+        // Keyed by recording, like every track count here.
         let mut track_agg: HashMap<String, TrackAgg> = HashMap::new();
 
         let rows = stmt.query_map(params_from_iter(bind_values.iter()), |row| {
@@ -457,6 +467,7 @@ impl Database {
                 row.get::<_, i64>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, bool>(7)?,
+                row.get::<_, String>(8)?,
             ))
         })?;
 
@@ -470,11 +481,12 @@ impl Database {
                 played_at_ms,
                 artist_uri,
                 skipped,
+                recording,
             ) = row?;
             if skipped {
                 let items = friend_skipped.entry(user_uri).or_default();
                 items.artists.insert(artist_name);
-                items.tracks.insert(track_uri);
+                items.tracks.insert(recording);
                 continue;
             }
             if let Some(uri) = artist_uri.filter(|u| !u.is_empty()) {
@@ -491,7 +503,7 @@ impl Database {
             *friend_tracks
                 .entry(user_uri.clone())
                 .or_default()
-                .entry(track_uri.clone())
+                .entry(recording.clone())
                 .or_insert(0) += 1;
 
             let artist_entry = artist_agg
@@ -500,9 +512,9 @@ impl Database {
             artist_entry.0.insert(user_uri.clone());
             artist_entry.1 += 1;
 
-            let track_entry = track_agg.entry(track_uri).or_insert_with(|| TrackAgg {
+            let track_entry = track_agg.entry(recording).or_insert_with(|| TrackAgg {
                 artist_name,
-                track_name,
+                versions: HashMap::new(),
                 users: BTreeSet::new(),
                 first_user_uri: user_uri.clone(),
                 first_played_ms: played_at_ms,
@@ -514,6 +526,7 @@ impl Database {
                 track_entry.first_user_uri = user_uri;
             }
             track_entry.total_plays += 1;
+            track_entry.versions.entry(track_uri).or_insert((track_name, 0)).1 += 1;
         }
 
         let mut user_uris: Vec<String> = friend_names.keys().cloned().collect();
@@ -525,9 +538,20 @@ impl Database {
                 .then_with(|| a.cmp(b))
         });
 
-        let track_meta: HashMap<String, (String, String)> = track_agg
+        let mut track_meta: HashMap<String, TrackMeta> = track_agg
             .iter()
-            .map(|(uri, agg)| (uri.clone(), (agg.artist_name.clone(), agg.track_name.clone())))
+            .filter_map(|(recording, agg)| {
+                let (track_uri, (track_name, _)) = agg
+                    .versions
+                    .iter()
+                    .max_by_key(|(uri, (_, plays))| (*plays, Reverse(*uri)))?;
+                let meta = TrackMeta {
+                    artist_name: agg.artist_name.clone(),
+                    track_name: track_name.clone(),
+                    track_uri: track_uri.clone(),
+                };
+                Some((recording.clone(), meta))
+            })
             .collect();
 
         let user_artist_summaries: HashMap<String, HashMap<String, UserArtistSummary>> = user_uris
@@ -680,10 +704,13 @@ impl Database {
 
         let mut shared_tracks: Vec<TrendsetterTrack> = Vec::new();
         let mut trendsetter_counts: BTreeMap<String, i64> = BTreeMap::new();
-        for (track_uri, agg) in track_agg {
+        for (recording, agg) in track_agg {
             if agg.users.len() < 2 {
                 continue;
             }
+            let Some(meta) = track_meta.remove(&recording) else {
+                continue;
+            };
             let mut friends_who_played: Vec<String> = agg
                 .users
                 .into_iter()
@@ -700,9 +727,9 @@ impl Database {
                 .or_insert(0) += 1;
 
             shared_tracks.push(TrendsetterTrack {
-                artist_name: agg.artist_name,
-                track_name: agg.track_name,
-                track_uri,
+                artist_name: meta.artist_name,
+                track_name: meta.track_name,
+                track_uri: meta.track_uri,
                 friends_who_played,
                 first_player_name,
                 first_played_ms: agg.first_played_ms,
@@ -742,21 +769,21 @@ impl Database {
         #[derive(Default)]
         struct Plays {
             artists: HashMap<String, u64>,
-            tracks: HashMap<i64, u64>,
+            tracks: HashMap<String, u64>,
         }
 
         let mut plays: HashMap<i64, Plays> = HashMap::new();
         let mut artist_uris: HashMap<String, String> = HashMap::new();
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "
-            SELECT e.user_id, e.track_id, t.artist_name, t.artist_uri
+            SELECT e.user_id, {RECORDING_KEY}, t.artist_name, t.artist_uri
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?1
               AND COALESCE(e.was_skipped, 0) = 0
             ORDER BY e.played_at_ms ASC
-            ",
-        )?;
+            "
+        ))?;
         let mut rows = stmt.query(params![since_ms])?;
         while let Some(row) = rows.next()? {
             let artist_name: String = row.get(2)?;

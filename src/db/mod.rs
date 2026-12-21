@@ -103,6 +103,16 @@ pub fn escape_csv(value: &str) -> String {
     }
 }
 
+/// SQL key of the recording behind a `tracks` row `t`, for counting different tracks.
+///
+/// Spotify gives a single and its album version separate URIs but the same ISRC. The artist is
+/// part of the key because labels sometimes reuse a code for an unrelated song.
+pub(super) const RECORDING_KEY: &str = "
+    CASE WHEN LENGTH(REPLACE(t.isrc, '-', '')) = 12
+         THEN UPPER(REPLACE(t.isrc, '-', '')) || ' ' || t.artist_name
+         ELSE t.track_uri
+    END";
+
 pub(super) fn single_user_vec(friend_filter: Option<&str>) -> Vec<String> {
     friend_filter
         .map(|f| f.trim().to_string())
