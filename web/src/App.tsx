@@ -554,7 +554,12 @@ function AppShell() {
               )}
             >
               {section && section.tabs.length > 1 && (
-                <SectionBar section={section} activeTab={activeTab} onTabChange={navigateTab}>
+                <SectionBar
+                  section={section}
+                  activeTab={activeTab}
+                  onTabChange={navigateTab}
+                  hiddenOnPhones={focusedContextUri != null}
+                >
                   {section.key === 'library' ? (
                     <LibraryFilterButton
                       buttonRef={filtersButtonRef}

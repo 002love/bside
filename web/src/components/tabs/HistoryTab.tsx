@@ -255,6 +255,16 @@ const HistoryListenRow = memo(function HistoryListenRow({
             )}
           </div>
           <div className="truncate text-xs text-[var(--ink-secondary)]">
+            {/* Phones have no room for the listener column. */}
+            <button
+              type="button"
+              disabled={!onOpenFriend}
+              onClick={() => onOpenFriend?.(item.user_uri)}
+              className="font-medium text-white/90 sm:hidden"
+            >
+              {item.user_name}
+            </button>
+            <span className="sm:hidden"> &middot; </span>
             {artists}
             {item.album_name && (
               <span className="hidden text-[var(--ink-muted)] xl:inline">
