@@ -1,6 +1,8 @@
+mod knit_font;
 mod native;
 pub mod overlay;
 pub mod palette;
+pub mod scarf;
 pub mod stats;
 pub mod svg;
 
@@ -40,6 +42,7 @@ use palette::{
     Swatch, accent_from_seed, default_accent_hex, extract_accent_from_svg, read_cover,
     sanitize_hex_color, tune_accent_for_theme,
 };
+use scarf::KnittedCover;
 use stats::{StatsCard, StatsLayout, StatsMetric, StatsView};
 use svg::{
     EmbedStyle, EmbedTheme, NowPlayingCard, NowPlayingRenderOptions, NowPlayingState,
@@ -173,6 +176,7 @@ pub struct Cover {
     pub data_uri: String,
     /// Small copy for the SVG cards. The full cover would make a README image needlessly heavy.
     pub thumbnail_data_uri: Option<String>,
+    pub knitted: Option<KnittedCover>,
     pub palette: Vec<Swatch>,
     pub accent_hex: String,
 }
@@ -185,6 +189,7 @@ impl Cover {
             return Self {
                 data_uri,
                 thumbnail_data_uri: Some(format!("data:image/jpeg;base64,{thumbnail}")),
+                knitted: Some(colors.knitted),
                 palette: colors.palette,
                 accent_hex: colors.accent_hex,
             };
@@ -198,6 +203,7 @@ impl Cover {
         Self {
             thumbnail_data_uri: (mime == "image/svg+xml").then(|| data_uri.clone()),
             data_uri,
+            knitted: None,
             palette: vec![Swatch {
                 hex: accent_hex.clone(),
                 share: 1.0,
@@ -516,6 +522,7 @@ pub(in crate::web) async fn embed_now_playing_svg(
 struct TrackLook {
     cover_data_uri: Option<String>,
     thumbnail_data_uri: Option<String>,
+    knitted_cover: Option<KnittedCover>,
     palette: Vec<Swatch>,
     accent_hex: String,
 }
@@ -538,6 +545,7 @@ async fn resolve_look(
     TrackLook {
         cover_data_uri: cover.as_ref().map(|c| c.data_uri.clone()),
         thumbnail_data_uri: cover.as_ref().and_then(|c| c.thumbnail_data_uri.clone()),
+        knitted_cover: cover.as_ref().and_then(|c| c.knitted.clone()),
         palette: match (custom_accent, &cover) {
             (None, Some(cover)) => cover.palette.clone(),
             _ => Vec::new(),
@@ -580,6 +588,7 @@ pub(in crate::web) async fn build_now_playing_card(
             cover_url: track.cover_url.clone(),
             cover_data_uri: look.cover_data_uri,
             thumbnail_data_uri: look.thumbnail_data_uri,
+            knitted_cover: look.knitted_cover,
             palette: look.palette,
             accent_hex: look.accent_hex,
             position_ms,
@@ -612,6 +621,7 @@ pub(in crate::web) async fn build_now_playing_card(
                 cover_url: last.cover_url,
                 cover_data_uri: look.cover_data_uri,
                 thumbnail_data_uri: look.thumbnail_data_uri,
+                knitted_cover: look.knitted_cover,
                 palette: look.palette,
                 accent_hex: look.accent_hex,
                 position_ms: 0,
@@ -628,6 +638,7 @@ pub(in crate::web) async fn build_now_playing_card(
         cover_url: None,
         cover_data_uri: None,
         thumbnail_data_uri: None,
+        knitted_cover: None,
         palette: Vec::new(),
         accent_hex: custom_accent.unwrap_or_else(|| default_accent_hex(theme).to_string()),
         position_ms: 0,
@@ -660,16 +671,17 @@ impl StatsEmbedQuery {
         default_days: i64,
     ) -> StatsChoice {
         let days = parse_stats_days(self.days.as_deref(), default_days) as usize;
+        let style = EmbedStyle::parse(self.style.as_deref());
         StatsChoice {
             days,
-            view: StatsView::choose(
+            view: style.stats_view(
                 days,
                 StatsLayout::parse(self.layout.as_deref()),
                 parse_bool_param(self.compact.as_deref()),
             ),
             metric: StatsMetric::parse(self.metric.as_deref()),
             options: StatsRenderOptions {
-                style: EmbedStyle::parse(self.style.as_deref()),
+                style,
                 theme: EmbedTheme::parse(self.theme.as_deref(), default_theme),
             },
         }
@@ -1137,6 +1149,7 @@ mod tests {
             cover_url: None,
             cover_data_uri: None,
             thumbnail_data_uri: None,
+            knitted_cover: None,
             palette: Vec::new(),
             accent_hex: "#1db954".to_string(),
             position_ms: 45_000,

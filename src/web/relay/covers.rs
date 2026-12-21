@@ -12,6 +12,7 @@ use url::Url;
 
 use crate::web::embed::encode_base64;
 use crate::web::embed::palette::read_cover;
+use crate::web::embed::scarf::KnittedCover;
 
 use super::read_capped;
 
@@ -40,9 +41,16 @@ pub fn spotify_cover_url(raw: &str) -> Option<Url> {
     plain.then_some(url)
 }
 
+/// A cover in the forms the cards show it in.
+pub struct DrawnCover {
+    /// A small `data:` image.
+    pub thumbnail: String,
+    pub knitted: KnittedCover,
+}
+
 /// Covers never change, so one is good until the cache needs the room.
 struct Cached {
-    data_uri: Option<Arc<str>>,
+    cover: Option<Arc<DrawnCover>>,
     used_at: Instant,
     fetched_at: Instant,
 }
@@ -62,8 +70,8 @@ impl Covers {
         })
     }
 
-    /// The cover as a small `data:` image, or `None` when it cannot be had right now.
-    pub async fn thumbnail(&self, raw_url: &str) -> Option<Arc<str>> {
+    /// The cover, or `None` when it cannot be had right now.
+    pub async fn get(&self, raw_url: &str) -> Option<Arc<DrawnCover>> {
         let url = spotify_cover_url(raw_url)?;
         if let Some(known) = self.cached(raw_url) {
             return known;
@@ -74,31 +82,31 @@ impl Covers {
             if let Some(known) = self.cached(raw_url) {
                 return known;
             }
-            let data_uri = match download(&self.client, url).await {
+            let cover = match download(&self.client, url).await {
                 Some(image) => tokio::task::spawn_blocking(move || draw(&image))
                     .await
                     .ok()?,
                 None => None,
             };
-            self.remember(raw_url, data_uri.clone());
-            data_uri
+            self.remember(raw_url, cover.clone());
+            cover
         })
         .await
         .ok()?
     }
 
     /// `None` if this cover should be downloaded, `Some(None)` if that just failed.
-    fn cached(&self, url: &str) -> Option<Option<Arc<str>>> {
+    fn cached(&self, url: &str) -> Option<Option<Arc<DrawnCover>>> {
         let mut cache = self.cache.lock().unwrap();
         let entry = cache.get_mut(url)?;
-        if entry.data_uri.is_none() && entry.fetched_at.elapsed() > RETRY_FAILED_AFTER {
+        if entry.cover.is_none() && entry.fetched_at.elapsed() > RETRY_FAILED_AFTER {
             return None;
         }
         entry.used_at = Instant::now();
-        Some(entry.data_uri.clone())
+        Some(entry.cover.clone())
     }
 
-    fn remember(&self, url: &str, data_uri: Option<Arc<str>>) {
+    fn remember(&self, url: &str, cover: Option<Arc<DrawnCover>>) {
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= MAX_CACHED
             && let Some(oldest) = cache.iter().min_by_key(|(_, c)| c.used_at)
@@ -108,7 +116,7 @@ impl Covers {
         }
         let now = Instant::now();
         let entry = Cached {
-            data_uri,
+            cover,
             used_at: now,
             fetched_at: now,
         };
@@ -133,9 +141,13 @@ async fn download(client: &Client, url: Url) -> Option<Vec<u8>> {
     read_capped(response, MAX_IMAGE_BYTES).await
 }
 
-fn draw(image: &[u8]) -> Option<Arc<str>> {
-    let thumbnail = encode_base64(&read_cover(image)?.thumbnail_jpeg);
-    Some(format!("data:image/jpeg;base64,{thumbnail}").into())
+fn draw(image: &[u8]) -> Option<Arc<DrawnCover>> {
+    let cover = read_cover(image)?;
+    let thumbnail = encode_base64(&cover.thumbnail_jpeg);
+    Some(Arc::new(DrawnCover {
+        thumbnail: format!("data:image/jpeg;base64,{thumbnail}"),
+        knitted: cover.knitted,
+    }))
 }
 
 #[cfg(test)]

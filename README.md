@@ -271,13 +271,20 @@ Across all views: a Spotify Connect **player bar** (play/pause, previous/next, s
   <img alt="Card with 2,917 plays in the last 90 days: a calendar coloured by the most played artist of each day" src="docs/assets/embeds/stats-light.svg">
 </picture>
 
-Show your own listening on your GitHub profile or on stream. Turn it on under **Settings → Embeds & Badges**, pick a card and copy the snippet.
+Show your own listening on your GitHub profile or on stream. Turn it on under **Settings → Embeds & Badges**, pick a card and a style and copy the snippet.
 
 | Path | What it shows | Options |
 | --- | --- | --- |
-| `/embed/now-playing.svg` | The track you are playing, or the last one you played | `theme=dark\|light`, `compact=1` |
-| `/embed/stats.svg` | Your top artists and how much you listened each day | `theme`, `compact=1`, `days=7\|30\|90`, `metric=plays\|time\|tracks`, `layout=calendar\|bars` |
+| `/embed/now-playing.svg` | The track you are playing, or the last one you played | `style=native\|scarf`, `theme=dark\|light`, `compact=1` |
+| `/embed/stats.svg` | Your top artists and how much you listened each day | `style`, `theme`, `compact=1`, `days=7\|30\|90`, `metric=plays\|time\|tracks`, `layout=calendar\|bars` |
 | `/embed/overlay` | A live now-playing browser source for OBS, 420 × 120 | `theme`, `align=right`, `hide_idle=1` |
+
+The default style, `native`, looks like a part of GitHub. With `style=scarf` the track is a scarf that is knitted while it plays, cover and title included, and the stats are a striped scarf in which every stitch stands for something you heard. A scarf has one size and shape, so `compact` and `layout` do not change it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/embeds/scarf-dark.svg">
+  <img alt="Now playing as a knitted scarf: the cover, the title and the artist are made of stitches, and a needle marks the position in the track" src="docs/assets/embeds/scarf-light.svg">
+</picture>
 
 Embeds are off by default. GitHub loads images over the public internet, so there are two ways to get a card into a README:
 
@@ -513,3 +520,5 @@ Contributions, bug reports, and ideas are all welcome.
 ## License
 
 [MIT](LICENSE)
+
+The knitted letters of the scarf cards are drawn after [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) and [Tiny5](https://github.com/Gissio/font_tiny5). Their bitmaps in [`knit_font.txt`](src/web/embed/knit_font.txt) stay under the [SIL Open Font License 1.1](https://openfontlicense.org), which is part of that file and of the binary.

@@ -23,12 +23,14 @@ import {
   LOCAL_EMBED_ROOT,
   buildEmbedUrl,
   buildReadmeSnippet,
+  hasCompactChoice,
   hasLayoutChoice,
   isRelayUrl,
   normalizeBaseUrl,
 } from '@/lib/embedsApi';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import {
+  EMBED_STYLE_OPTIONS,
   STATS_DAY_OPTIONS,
   STATS_METRIC_OPTIONS,
   type EmbedKind,
@@ -36,6 +38,7 @@ import {
   type EmbedSettingsResponse,
   type EmbedStatsLayout,
   type EmbedStatsMetric,
+  type EmbedStyle,
   type EmbedTheme,
 } from '@/types/embeds';
 
@@ -161,6 +164,7 @@ export function EmbedSettings() {
   const { track } = useSettingsSave();
 
   const [kind, setKind] = useState<EmbedKind>('now-playing');
+  const [style, setStyle] = useState<EmbedStyle>('native');
   const [compact, setCompact] = useState(false);
   const [cardTheme, setCardTheme] = useState<EmbedTheme>('dark');
   const [metric, setMetric] = useState<EmbedStatsMetric>('plays');
@@ -185,8 +189,18 @@ export function EmbedSettings() {
   const displayedBaseUrl = baseUrlDraft ?? data?.settings.public_base_url ?? '';
 
   const snippetOpts = useMemo(
-    () => ({ kind, theme: previewTheme, compact, days, metric, layout, alignRight, hideIdle }),
-    [kind, previewTheme, compact, days, metric, layout, alignRight, hideIdle],
+    () => ({
+      kind,
+      style,
+      theme: previewTheme,
+      compact,
+      days,
+      metric,
+      layout,
+      alignRight,
+      hideIdle,
+    }),
+    [kind, style, previewTheme, compact, days, metric, layout, alignRight, hideIdle],
   );
 
   const effectiveBaseUrl = useMemo(
@@ -326,45 +340,63 @@ export function EmbedSettings() {
                   }}
                 />
 
-                <SegmentedControl
-                  aria-label="Card size"
-                  size="sm"
-                  className="w-[144px]"
-                  value={compact ? 'compact' : 'standard'}
-                  options={[
-                    { value: 'standard', label: 'Standard' },
-                    { value: 'compact', label: 'Compact' },
-                  ]}
-                  onChange={(v) => setCompact(v === 'compact')}
-                />
+                {hasCompactChoice(snippetOpts) && (
+                  <SegmentedControl
+                    aria-label="Card size"
+                    size="sm"
+                    className="w-[144px]"
+                    value={compact ? 'compact' : 'standard'}
+                    options={[
+                      { value: 'standard', label: 'Standard' },
+                      { value: 'compact', label: 'Compact' },
+                    ]}
+                    onChange={(v) => setCompact(v === 'compact')}
+                  />
+                )}
               </div>
             </div>
 
-            {kind === 'stats' && (
+            {kind !== 'overlay' && (
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 rounded-[10px] bg-[var(--surface-nav)]/70 px-3 py-2 shadow-[inset_0_0_0_1px_var(--hairline)]">
-                <CardOption label="Period">
+                <CardOption label="Style">
                   <SegmentedControl
-                    aria-label="Stats period"
+                    aria-label="Card style"
                     size="sm"
-                    mono
-                    className="w-[136px]"
-                    value={days}
-                    options={STATS_DAY_OPTIONS.map((o) => ({ value: o.days, label: o.label }))}
-                    onChange={(d) => {
-                      save({ default_stats_days: d });
-                    }}
+                    value={style}
+                    options={EMBED_STYLE_OPTIONS.map((o) => ({ value: o.style, label: o.label }))}
+                    onChange={setStyle}
                   />
                 </CardOption>
-                <CardOption label="Count">
-                  <SegmentedControl
-                    aria-label="What the card counts"
-                    size="sm"
-                    className="w-[196px]"
-                    value={metric}
-                    options={STATS_METRIC_OPTIONS.map((o) => ({ value: o.metric, label: o.label }))}
-                    onChange={setMetric}
-                  />
-                </CardOption>
+                {kind === 'stats' && (
+                  <>
+                    <CardOption label="Period">
+                      <SegmentedControl
+                        aria-label="Stats period"
+                        size="sm"
+                        mono
+                        className="w-[136px]"
+                        value={days}
+                        options={STATS_DAY_OPTIONS.map((o) => ({ value: o.days, label: o.label }))}
+                        onChange={(d) => {
+                          save({ default_stats_days: d });
+                        }}
+                      />
+                    </CardOption>
+                    <CardOption label="Count">
+                      <SegmentedControl
+                        aria-label="What the card counts"
+                        size="sm"
+                        className="w-[196px]"
+                        value={metric}
+                        options={STATS_METRIC_OPTIONS.map((o) => ({
+                          value: o.metric,
+                          label: o.label,
+                        }))}
+                        onChange={setMetric}
+                      />
+                    </CardOption>
+                  </>
+                )}
                 {hasLayoutChoice(snippetOpts) && (
                   <CardOption label="Days as">
                     <SegmentedControl

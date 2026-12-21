@@ -450,12 +450,13 @@ fn the_relay_draws_the_same_stats_as_bside_for_every_choice() {
 
     for days in [7, 30, 90] {
         for metric in [StatsMetric::Plays, StatsMetric::Time, StatsMetric::Tracks] {
-            for (layout, compact) in [
-                (StatsLayout::Calendar, false),
-                (StatsLayout::Bars, false),
-                (StatsLayout::Calendar, true),
+            for (style, layout, compact) in [
+                (EmbedStyle::Native, StatsLayout::Calendar, false),
+                (EmbedStyle::Native, StatsLayout::Bars, false),
+                (EmbedStyle::Native, StatsLayout::Calendar, true),
+                (EmbedStyle::Scarf, StatsLayout::Calendar, false),
             ] {
-                let view = StatsView::choose(days, layout, compact);
+                let view = style.stats_view(days, layout, compact);
                 let own = match (days, view.bucket_days(days)) {
                     (7, _) => &activity.week,
                     (30, _) => &activity.month,
@@ -463,7 +464,7 @@ fn the_relay_draws_the_same_stats_as_bside_for_every_choice() {
                     _ => &activity.quarter_days,
                 };
                 let options = StatsRenderOptions {
-                    style: EmbedStyle::Native,
+                    style,
                     theme: EmbedTheme::Dark,
                 };
                 let mut here = StatsCard::new(own, view, metric);
@@ -480,7 +481,7 @@ fn the_relay_draws_the_same_stats_as_bside_for_every_choice() {
                 assert_eq!(
                     render_stats_svg(&there, &options),
                     render_stats_svg(&here, &options),
-                    "{days} days, {metric:?}, {view:?}"
+                    "{style:?}, {days} days, {metric:?}, {view:?}"
                 );
             }
         }

@@ -7,6 +7,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageReader, Limits, RgbImage};
 
+use super::scarf::KnittedCover;
 use super::svg::EmbedTheme;
 
 /// Swatches read off a cover.
@@ -28,7 +29,7 @@ const SPARE_COLORS: [&str; 10] = [
     "#e6c229", "#5a7a4c",
 ];
 
-type Rgb = (u8, u8, u8);
+pub(super) type Rgb = (u8, u8, u8);
 
 /// One colour of a cover and the part of its area it fills (`0.0..=1.0`).
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +45,7 @@ pub struct CoverColors {
     pub palette: Vec<Swatch>,
     pub accent_hex: String,
     pub thumbnail_jpeg: Vec<u8>,
+    pub knitted: KnittedCover,
 }
 
 /// Validates and normalizes an optional 6-digit hex color (with or without leading `#`).
@@ -56,7 +58,7 @@ pub fn sanitize_hex_color(raw: &str) -> Option<String> {
     }
 }
 
-fn fnv1a_bytes(bytes: &[u8]) -> u64 {
+pub(super) fn fnv1a_bytes(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         hash ^= u64::from(b);
@@ -119,9 +121,9 @@ fn hsl_to_hex(h: f64, s: f64, l: f64) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+pub(super) fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
     let clean = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
-    if clean.len() != 6 {
+    if clean.len() != 6 || !clean.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
@@ -208,7 +210,7 @@ pub fn accent_from_seed(seed_bytes: &[u8]) -> String {
     hsl_to_hex(base_hue + jitter, 0.76, 0.62)
 }
 
-fn to_hex((r, g, b): Rgb) -> String {
+pub(super) fn to_hex((r, g, b): Rgb) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
@@ -221,7 +223,7 @@ fn linear(channel: u8) -> f32 {
     }
 }
 
-fn oklab((r, g, b): Rgb) -> [f32; 3] {
+pub(super) fn oklab((r, g, b): Rgb) -> [f32; 3] {
     let (r, g, b) = (linear(r), linear(g), linear(b));
     let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
@@ -234,7 +236,7 @@ fn oklab((r, g, b): Rgb) -> [f32; 3] {
 }
 
 /// Back to sRGB, or `None` when no screen colour matches.
-fn from_oklab([l, a, b]: [f32; 3]) -> Option<Rgb> {
+pub(super) fn from_oklab([l, a, b]: [f32; 3]) -> Option<Rgb> {
     let lms = [
         l + 0.396_337_78 * a + 0.215_803_76 * b,
         l - 0.105_561_346 * a - 0.063_854_17 * b,
@@ -261,19 +263,19 @@ fn from_oklab([l, a, b]: [f32; 3]) -> Option<Rgb> {
     ))
 }
 
-fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(super) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-fn chroma(lab: [f32; 3]) -> f32 {
+pub(super) fn chroma(lab: [f32; 3]) -> f32 {
     lab[1].hypot(lab[2])
 }
 
-fn luminance((r, g, b): Rgb) -> f32 {
+pub(super) fn luminance((r, g, b): Rgb) -> f32 {
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
-fn contrast(a: Rgb, b: Rgb) -> f32 {
+pub(super) fn contrast(a: Rgb, b: Rgb) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -283,9 +285,18 @@ pub fn visible_on_page(hex: &str, theme: EmbedTheme) -> String {
     let Some(rgb) = parse_hex_rgb(hex) else {
         return default_accent_hex(theme).to_string();
     };
-    let (page, wanted, step) = match theme {
-        EmbedTheme::Dark => ((0x0d, 0x11, 0x17), 3.6, 0.01),
-        EmbedTheme::Light => ((0xff, 0xff, 0xff), 1.9, -0.01),
+    let wanted = match theme {
+        EmbedTheme::Dark => 3.6,
+        EmbedTheme::Light => 1.9,
+    };
+    to_hex(visible_with_contrast(rgb, theme, wanted))
+}
+
+/// Moves a colour away from GitHub's page background until it has the `wanted` contrast.
+pub(super) fn visible_with_contrast(rgb: Rgb, theme: EmbedTheme, wanted: f32) -> Rgb {
+    let (page, step) = match theme {
+        EmbedTheme::Dark => ((0x0d, 0x11, 0x17), 0.01),
+        EmbedTheme::Light => ((0xff, 0xff, 0xff), -0.01),
     };
     let (h, s, mut l) = rgb_to_hsl(rgb.0, rgb.1, rgb.2);
     let mut current = rgb;
@@ -293,7 +304,7 @@ pub fn visible_on_page(hex: &str, theme: EmbedTheme) -> String {
         l += step;
         current = parse_hex_rgb(&hsl_to_hex(h, s, l)).unwrap_or(current);
     }
-    to_hex(current)
+    current
 }
 
 /// Decodes a JPEG or PNG cover. `None` for other formats, broken or oversized files.
@@ -309,7 +320,7 @@ pub fn read_cover(bytes: &[u8]) -> Option<CoverColors> {
     let cover = reader.decode().ok()?;
 
     let sample = cover.thumbnail_exact(64, 64).to_rgb8();
-    let palette = palette_of(&sample);
+    let palette = palette_of(&sample, PALETTE_SIZE);
     let accent_hex = most_vivid(&palette)?;
 
     let thumbnail = cover.resize_to_fill(THUMBNAIL_PX, THUMBNAIL_PX, FilterType::Triangle);
@@ -318,6 +329,7 @@ pub fn read_cover(bytes: &[u8]) -> Option<CoverColors> {
         .write_with_encoder(JpegEncoder::new_with_quality(&mut thumbnail_jpeg, 82))
         .ok()?;
     Some(CoverColors {
+        knitted: KnittedCover::new(&cover),
         palette,
         accent_hex,
         thumbnail_jpeg,
@@ -325,7 +337,7 @@ pub fn read_cover(bytes: &[u8]) -> Option<CoverColors> {
 }
 
 /// Weighted k-means over a coarse histogram. Deterministic, so a cover always looks the same.
-fn palette_of(image: &RgbImage) -> Vec<Swatch> {
+pub(super) fn palette_of(image: &RgbImage, size: usize) -> Vec<Swatch> {
     let mut bins: HashMap<u16, ([u32; 3], u32)> = HashMap::new();
     for pixel in image.pixels() {
         let [r, g, b] = pixel.0;
@@ -351,7 +363,7 @@ fn palette_of(image: &RgbImage) -> Vec<Swatch> {
 
     // Spread the starting centres: far from the ones taken, but not on a stray pixel.
     let mut centers = vec![first.1];
-    while centers.len() < PALETTE_SIZE {
+    while centers.len() < size {
         let next = points
             .iter()
             .map(|p| {

@@ -230,12 +230,12 @@ async fn now_playing_card(
 ) -> Result<Response, Failure> {
     let slot = find_slot(&state, badge_id).await?;
     let now = slot.now.ok_or(Failure::NoCard)?;
-    let thumbnail = match &now.cover {
-        Some(url) => state.covers.thumbnail(url).await,
+    let cover = match &now.cover {
+        Some(url) => state.covers.get(url).await,
         None => None,
     };
     let elapsed_ms = Utc::now().timestamp_millis() - slot.now_received_ms;
-    let mut card = now.card(elapsed_ms, thumbnail.map(|uri| uri.to_string()));
+    let mut card = now.card(elapsed_ms, cover.as_deref());
     if let Some(accent) = query.accent() {
         card.palette.clear();
         card.accent_hex = accent;

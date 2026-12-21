@@ -1,12 +1,14 @@
 import { requestPlaybackJson } from '@/lib/playerApi';
-import type {
-  EmbedKind,
-  EmbedSettingsPatch,
-  EmbedSettingsResponse,
-  EmbedStatsLayout,
-  EmbedStatsMetric,
-  EmbedTheme,
-  GeneratedApiTokenResponse,
+import {
+  EMBED_STYLE_OPTIONS,
+  type EmbedKind,
+  type EmbedSettingsPatch,
+  type EmbedSettingsResponse,
+  type EmbedStatsLayout,
+  type EmbedStatsMetric,
+  type EmbedStyle,
+  type EmbedTheme,
+  type GeneratedApiTokenResponse,
 } from '@/types/embeds';
 
 const SETTINGS_URL = '/api/embeds/settings';
@@ -37,6 +39,7 @@ export function revokeApiToken(): Promise<EmbedSettingsResponse> {
 
 export interface EmbedSnippetOptions {
   kind: EmbedKind;
+  style?: EmbedStyle;
   theme: EmbedTheme;
   compact: boolean;
   days: number;
@@ -68,9 +71,17 @@ export function isRelayUrl(raw: string): boolean {
   );
 }
 
+function styleOf({ style = 'native' }: EmbedSnippetOptions) {
+  return EMBED_STYLE_OPTIONS.find((o) => o.style === style) ?? EMBED_STYLE_OPTIONS[0];
+}
+
+export function hasCompactChoice(opts: EmbedSnippetOptions): boolean {
+  return opts.kind === 'overlay' || styleOf(opts).hasCompact;
+}
+
 /** A week and the compact card have only one way to be drawn. */
-export function hasLayoutChoice({ kind, days, compact }: EmbedSnippetOptions): boolean {
-  return kind === 'stats' && days > 7 && !compact;
+export function hasLayoutChoice(opts: EmbedSnippetOptions): boolean {
+  return opts.kind === 'stats' && styleOf(opts).hasLayout && opts.days > 7 && !opts.compact;
 }
 
 /** Where this server has its embeds. */
@@ -84,7 +95,10 @@ export function buildEmbedUrl(root: string, opts: EmbedSnippetOptions): string {
   const params = new URLSearchParams();
   // The cards are transparent, so their theme must not depend on a server default.
   if (opts.kind !== 'overlay' || opts.theme !== 'dark') params.set('theme', opts.theme);
-  if (opts.compact) params.set('compact', '1');
+  if (opts.kind !== 'overlay' && opts.style && opts.style !== 'native') {
+    params.set('style', opts.style);
+  }
+  if (opts.compact && hasCompactChoice(opts)) params.set('compact', '1');
 
   let file: string;
   if (opts.kind === 'now-playing') {

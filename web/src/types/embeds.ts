@@ -2,6 +2,9 @@ export type EmbedTheme = 'dark' | 'light';
 
 export type EmbedStatsDays = 7 | 30 | 90;
 
+/** Look of the README cards. The OBS overlay has only one. */
+export type EmbedStyle = 'native' | 'scarf';
+
 /** What the stats card counts. */
 export type EmbedStatsMetric = 'plays' | 'time' | 'tracks';
 
@@ -58,6 +61,17 @@ export interface EmbedSettingsResponse {
 export interface GeneratedApiTokenResponse extends EmbedSettingsResponse {
   token: string;
 }
+
+/** Every style, with the card options it knows how to draw. */
+export const EMBED_STYLE_OPTIONS: readonly {
+  style: EmbedStyle;
+  label: string;
+  hasCompact: boolean;
+  hasLayout: boolean;
+}[] = [
+  { style: 'native', label: 'GitHub', hasCompact: true, hasLayout: true },
+  { style: 'scarf', label: 'Scarf', hasCompact: false, hasLayout: false },
+];
 
 export const STATS_DAY_OPTIONS: readonly { days: EmbedStatsDays; label: string }[] = [
   { days: 7, label: '7d' },
