@@ -627,7 +627,7 @@ export function PlayerBar({
         'relative w-full shrink-0 border-t select-none transition-opacity duration-500',
         immersive
           ? 'z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
-          : 'z-30 border-white/[0.08] bg-[#050507]/95 backdrop-blur-xl',
+          : 'z-30 border-white/[0.08] bg-[#050507]',
         // Never fade out from under an open popover.
         immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
       )}

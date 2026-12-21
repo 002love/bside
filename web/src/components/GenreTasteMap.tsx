@@ -1,9 +1,6 @@
-import { useMemo } from 'react';
-import { motion } from 'motion/react';
+import { memo, useMemo, useState } from 'react';
 import { Map as MapIcon, Sparkles } from 'lucide-react';
-import { EASE_OUT_EXPO, StaggerItem } from '@/components/ui/motion';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { cn } from '@/lib/utils';
 import type { AvatarMap, FriendGenreProfile, GenreMap } from '@/types/api';
@@ -20,7 +17,15 @@ export interface GenreTasteMapProps {
   genreMap: GenreMap;
   avatarMap: AvatarMap;
   findUserUri: (name: string) => string | null;
+  onSelectPerson?: (name: string) => void;
   onFilterByUser?: (userUri: string) => void;
+}
+
+interface HoveredCell {
+  friend: string;
+  genre: string;
+  share: number;
+  artists: string[];
 }
 
 function heatLevel(share: number, max: number): 0 | 1 | 2 | 3 | 4 {
@@ -54,24 +59,33 @@ function FriendHeader({
   name,
   avatarMap,
   findUserUri,
+  onSelectPerson,
   onFilterByUser,
 }: {
   name: string;
   avatarMap: AvatarMap;
   findUserUri: (name: string) => string | null;
+  onSelectPerson?: (name: string) => void;
   onFilterByUser?: (userUri: string) => void;
 }) {
   const uri = findUserUri(name);
   const img = lookupAvatar(avatarMap, uri, name);
+  const clickable = Boolean(onSelectPerson || (uri && onFilterByUser));
   return (
     <button
       type="button"
-      disabled={!uri || !onFilterByUser}
-      onClick={() => uri && onFilterByUser?.(uri)}
-      title={uri ? `Filter by ${name}` : name}
+      disabled={!clickable}
+      onClick={() => {
+        if (onSelectPerson) {
+          onSelectPerson(name);
+        } else if (uri) {
+          onFilterByUser?.(uri);
+        }
+      }}
+      title={clickable ? `Focus on ${name}` : name}
       className="tactile-press mx-auto flex w-full min-w-0 flex-col items-center gap-1.5 rounded-[8px] px-1 py-1 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors enabled:cursor-pointer enabled:hover:text-white"
     >
-      <UserAvatar name={name} imageUrl={img} size="sm" />
+      <UserAvatar name={name} imageUrl={img} size="sm" disableCrossfade />
       <span className="w-full truncate text-center">{name}</span>
     </button>
   );
@@ -81,82 +95,92 @@ function SignatureList({
   profiles,
   avatarMap,
   findUserUri,
+  onSelectPerson,
   onFilterByUser,
 }: {
   profiles: FriendGenreProfile[];
   avatarMap: AvatarMap;
   findUserUri: (name: string) => string | null;
+  onSelectPerson?: (name: string) => void;
   onFilterByUser?: (userUri: string) => void;
 }) {
   return (
     <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-      {profiles.map((profile, idx) => {
+      {profiles.map((profile) => {
         const uri = findUserUri(profile.friend);
         const img = lookupAvatar(avatarMap, uri, profile.friend);
         const top = profile.top_genres.slice(0, 3);
         const maxShare = Math.max(0.0001, ...top.map((g) => g.share));
-        return (
-          <StaggerItem key={profile.friend} index={idx}>
-            <div className="-mx-2.5 rounded-[8px] px-2.5 py-3 transition-colors hover:bg-white/[0.055]">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={!uri || !onFilterByUser}
-                  onClick={() => uri && onFilterByUser?.(uri)}
-                  className="tactile-press inline-flex min-w-0 items-center gap-2 text-[13px] font-medium text-white transition-colors enabled:cursor-pointer enabled:hover:text-[var(--accent-ember)]"
-                >
-                  <UserAvatar name={profile.friend} imageUrl={img} size="sm" />
-                  <span className="truncate">{profile.friend}</span>
-                </button>
-                <span
-                  className="shrink-0 text-[11px] text-[var(--ink-muted)] tabular-nums"
-                  title="Share of music plays whose artist has Spotify genres"
-                >
-                  {Math.round(profile.coverage * 100)}% tagged
-                </span>
-              </div>
+        const clickable = Boolean(onSelectPerson || (uri && onFilterByUser));
 
-              <ul className="mt-2 space-y-1.5 pl-8">
-                {top.map((genre, gIdx) => (
-                  <li key={genre.genre} className="min-w-0">
-                    <div className="flex items-baseline justify-between gap-2 text-xs">
-                      <span
-                        className={cn(
-                          'truncate',
-                          gIdx === 0 ? 'font-medium text-white' : 'text-[var(--ink-secondary)]',
-                        )}
-                      >
-                        {genre.genre}
-                      </span>
-                      <span className="shrink-0 text-[11px] text-[var(--ink-muted)] tabular-nums">
-                        {formatShare(genre.share)}
-                      </span>
-                    </div>
-                    <div className="mt-1 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${Math.max(4, (genre.share / maxShare) * 100)}%` }}
-                        transition={{
-                          duration: 0.45,
-                          delay: Math.min(idx * 0.035 + gIdx * 0.02, 0.25),
-                          ease: EASE_OUT_EXPO,
-                        }}
-                        className={cn(
-                          'h-full rounded-full',
-                          gIdx === 0 ? 'bg-[var(--accent-ember)]' : 'bg-[var(--accent-ember)]/55',
-                        )}
-                      />
-                    </div>
-                    {gIdx === 0 && genre.top_artists.length > 0 && (
-                      <div className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
-                        {genre.top_artists.join(' · ')}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
+        return (
+          <div
+            key={profile.friend}
+            className="-mx-2.5 rounded-[8px] px-2.5 py-3 transition-colors hover:bg-white/[0.055]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={!clickable}
+                onClick={() => {
+                  if (onSelectPerson) {
+                    onSelectPerson(profile.friend);
+                  } else if (uri) {
+                    onFilterByUser?.(uri);
+                  }
+                }}
+                className="tactile-press inline-flex min-w-0 items-center gap-2 text-[13px] font-medium text-white transition-colors enabled:cursor-pointer enabled:hover:text-[var(--accent-ember)]"
+              >
+                <UserAvatar
+                  name={profile.friend}
+                  imageUrl={img}
+                  size="sm"
+                  disableCrossfade
+                />
+                <span className="truncate">{profile.friend}</span>
+              </button>
+              <span
+                className="shrink-0 text-[11px] text-[var(--ink-muted)] tabular-nums"
+                title="Share of music plays whose artist has Spotify genres"
+              >
+                {Math.round(profile.coverage * 100)}% tagged
+              </span>
             </div>
-          </StaggerItem>
+
+            <ul className="mt-2 space-y-1.5 pl-8">
+              {top.map((genre, gIdx) => (
+                <li key={genre.genre} className="min-w-0">
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span
+                      className={cn(
+                        'truncate',
+                        gIdx === 0 ? 'font-medium text-white' : 'text-[var(--ink-secondary)]',
+                      )}
+                    >
+                      {genre.genre}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      {formatShare(genre.share)}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      style={{ width: `${Math.max(4, (genre.share / maxShare) * 100)}%` }}
+                      className={cn(
+                        'h-full rounded-full transition-[width] duration-300',
+                        gIdx === 0 ? 'bg-[var(--accent-ember)]' : 'bg-[var(--accent-ember)]/55',
+                      )}
+                    />
+                  </div>
+                  {gIdx === 0 && genre.top_artists.length > 0 && (
+                    <div className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
+                      {genre.top_artists.join(' · ')}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         );
       })}
     </div>
@@ -168,15 +192,20 @@ function SignatureList({
  * common genres, columns are friends, and each cell is that genre's share of the friend's
  * genre-tagged plays.
  */
-export function GenreTasteMap({
+export const GenreTasteMap = memo(function GenreTasteMap({
   genreMap,
   avatarMap,
   findUserUri,
+  onSelectPerson,
   onFilterByUser,
 }: GenreTasteMapProps) {
   const { genres, friends } = genreMap;
   const maxShare = useMemo(() => Math.max(0, ...friends.flatMap((f) => f.shares)), [friends]);
+  const [hovered, setHovered] = useState<HoveredCell | null>(null);
+  const [showAllSignatures, setShowAllSignatures] = useState(false);
   const pending = genreMap.coverage.artists_pending;
+
+  const visibleSignatures = showAllSignatures ? friends : friends.slice(0, 8);
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -190,7 +219,27 @@ export function GenreTasteMap({
           />
         </div>
         <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-          Genre mix per friend, from Spotify artist genres
+          {hovered ? (
+            <span className="text-white">
+              <span className="font-medium">{hovered.friend}</span>
+              <span className="text-[var(--ink-muted)]"> · </span>
+              <span>{hovered.genre}</span>
+              <span className="text-[var(--ink-muted)]"> · </span>
+              <span className="text-[var(--accent-ember)] tabular-nums">
+                {hovered.share > 0
+                  ? `${formatShare(hovered.share)} of genre-tagged plays`
+                  : 'Not in tagged plays'}
+              </span>
+              {hovered.artists.length > 0 && (
+                <span className="text-[var(--ink-muted)]">
+                  {' '}
+                  ({hovered.artists.join(', ')})
+                </span>
+              )}
+            </span>
+          ) : (
+            'Genre mix per friend, from Spotify artist genres'
+          )}
         </p>
       </div>
       <CoverageNote genreMap={genreMap} />
@@ -224,7 +273,10 @@ export function GenreTasteMap({
       <div className="min-w-0 space-y-4 lg:col-span-2">
         {header}
 
-        <div className="overflow-x-auto border-t border-white/[0.07] pt-3">
+        <div
+          className="overflow-x-auto border-t border-white/[0.07] pt-3"
+          onMouseLeave={() => setHovered(null)}
+        >
           <div
             role="table"
             aria-label="Genre taste map"
@@ -244,6 +296,7 @@ export function GenreTasteMap({
                     name={profile.friend}
                     avatarMap={avatarMap}
                     findUserUri={findUserUri}
+                    onSelectPerson={onSelectPerson}
                     onFilterByUser={onFilterByUser}
                   />
                 </div>
@@ -263,36 +316,26 @@ export function GenreTasteMap({
                   const level = heatLevel(share, maxShare);
                   const artists =
                     profile.top_genres.find((g) => g.genre === genre)?.top_artists ?? [];
+                  const tooltipTitle =
+                    share > 0
+                      ? `${profile.friend} · ${genre}: ${formatShare(share)} of genre-tagged plays${artists.length > 0 ? ` (${artists.join(', ')})` : ''}`
+                      : `${profile.friend} · ${genre}: Not in tagged plays`;
+
                   return (
                     <div role="cell" key={profile.friend} className="px-0.5">
-                      <Tooltip delayDuration={120}>
-                        <TooltipTrigger asChild>
-                          <div
-                            className={cn(
-                              'flex h-8 items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums ring-1 ring-inset ring-white/[0.05] transition-transform group-hover:scale-[1.03]',
-                              level >= 4 ? 'text-[#1c0f08]' : 'text-white/90',
-                            )}
-                            style={{ backgroundColor: HEAT_SWATCHES[level] }}
-                          >
-                            {formatShare(share)}
-                          </div>
-                        </TooltipTrigger>
-                        <TooltipContent side="top">
-                          <div className="text-xs">
-                            <span className="font-medium">{profile.friend}</span> · {genre}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-                            {share > 0
-                              ? `${formatShare(share)} of genre-tagged plays`
-                              : 'Not in their tagged plays'}
-                          </div>
-                          {artists.length > 0 && (
-                            <div className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                              {artists.join(' · ')}
-                            </div>
-                          )}
-                        </TooltipContent>
-                      </Tooltip>
+                      <div
+                        title={tooltipTitle}
+                        onMouseEnter={() =>
+                          setHovered({ friend: profile.friend, genre, share, artists })
+                        }
+                        className={cn(
+                          'flex h-8 cursor-default items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums ring-1 ring-inset ring-white/[0.05] transition-transform hover:scale-[1.04]',
+                          level >= 4 ? 'text-[#1c0f08]' : 'text-white/90',
+                        )}
+                        style={{ backgroundColor: HEAT_SWATCHES[level] }}
+                      >
+                        {formatShare(share)}
+                      </div>
                     </div>
                   );
                 })}
@@ -315,12 +358,26 @@ export function GenreTasteMap({
           </p>
         </div>
         <SignatureList
-          profiles={friends}
+          profiles={visibleSignatures}
           avatarMap={avatarMap}
           findUserUri={findUserUri}
+          onSelectPerson={onSelectPerson}
           onFilterByUser={onFilterByUser}
         />
+        {friends.length > 8 && (
+          <div className="pt-3">
+            <button
+              type="button"
+              onClick={() => setShowAllSignatures((v) => !v)}
+              className="tactile-press inline-flex items-center rounded-[7px] border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-white/[0.18] hover:text-white cursor-pointer"
+            >
+              {showAllSignatures
+                ? 'Show fewer'
+                : `Show all ${friends.length} listeners`}
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );
-}
+});

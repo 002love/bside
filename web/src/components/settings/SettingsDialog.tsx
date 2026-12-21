@@ -27,7 +27,7 @@ import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
 import { EASE_OUT_EXPO, SPRING_SNAPPY } from '@/components/ui/motion';
-import { useListenAlongContext } from '@/headless';
+import { useListenAlongState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import { SETTINGS_TABS, nextTabIndex, type SettingsTab } from '@/lib/settingsUi';
 import { cn } from '@/lib/utils';
@@ -182,7 +182,7 @@ export function SettingsDialog({
   onSignedOut,
 }: SettingsDialogProps) {
   const isDesktop = useMediaQuery('(min-width: 768px)');
-  const listenAlong = useListenAlongContext();
+  const listenAlong = useListenAlongState();
   const hostPalette = useCoverAccent(
     listenAlong.target?.cover_url,
     listenAlong.target?.track_uri || listenAlong.target?.user_uri,

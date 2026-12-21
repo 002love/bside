@@ -1,20 +1,28 @@
 import { createElement, type ReactNode } from 'react';
 import {
   ListenAlongProvider,
+  type ListenAlongProgress,
   type ListenAlongProviderProps,
   type StartListenAlongOptions,
   type UseListenAlongOptions,
   type UseListenAlongResult,
+  type UseListenAlongStateResult,
   useListenAlong,
   useListenAlongContext,
+  useListenAlongProgress,
+  useListenAlongState,
 } from '@/hooks/useListenAlong';
 import {
   PlayerProvider,
+  type PlayerProgress,
   type PlayerProviderProps,
   type UsePlayerOptions,
   type UsePlayerResult,
+  type UsePlayerStateResult,
   usePlayer,
   usePlayerContext,
+  usePlayerProgress,
+  usePlayerState,
 } from '@/hooks/usePlayer';
 
 export type {
@@ -93,15 +101,23 @@ export {
   PlayerProvider,
   useListenAlong,
   useListenAlongContext,
+  useListenAlongProgress,
+  useListenAlongState,
   usePlayer,
   usePlayerContext,
+  usePlayerProgress,
+  usePlayerState,
+  type ListenAlongProgress,
   type ListenAlongProviderProps,
+  type PlayerProgress,
   type PlayerProviderProps,
   type StartListenAlongOptions,
   type UseListenAlongOptions,
   type UseListenAlongResult,
+  type UseListenAlongStateResult,
   type UsePlayerOptions,
   type UsePlayerResult,
+  type UsePlayerStateResult,
 };
 
 export interface PlaybackProviderProps {
