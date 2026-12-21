@@ -20,8 +20,8 @@ import {
   Pause,
   Play,
 } from 'lucide-react';
-import { EASE_OUT_EXPO } from '@/components/ui/motion';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
+import { useListenAlongState, usePlayerState } from '@/headless';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
 
 export type ContextMenuEntry =
@@ -126,10 +126,18 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
         <motion.div
           ref={menuRef}
           role="menu"
-          initial={{ opacity: 0, scale: 0.96, y: -2 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.97 }}
-          transition={{ duration: 0.12, ease: EASE_OUT_EXPO }}
+          initial={{ opacity: 0, scale: 0.97, y: -3 }}
+          animate={{
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            transition: { duration: 0.2, ease: EASE_SMOOTH_OUT },
+          }}
+          exit={{
+            opacity: 0,
+            scale: 0.99,
+            transition: { duration: 0.12, ease: EASE_SMOOTH_OUT },
+          }}
           style={{
             position: 'fixed',
             left: position.left,
@@ -163,7 +171,7 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
                   onClose();
                 }}
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] font-medium transition-colors duration-100 focus-visible:bg-white/[0.08] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                  'flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] font-medium focus-visible:bg-white/[0.08] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
                   entry.destructive
                     ? 'text-[var(--danger)] hover:bg-[var(--danger)]/12'
                     : entry.accent
@@ -216,8 +224,8 @@ export function TrackContextMenu({
   target,
   onClose,
 }: TrackContextMenuProps) {
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
 
   const items = useMemo<ContextMenuEntry[]>(() => {
     if (!target) return [];
@@ -393,15 +401,16 @@ export function useTrackContextMenu() {
     [],
   );
 
-  const contextMenu = (
-    <TrackContextMenu
-      open={state.open}
-      x={state.x}
-      y={state.y}
-      target={state.target}
-      onClose={closeMenu}
-    />
-  );
+  const contextMenu =
+    state.open && state.target ? (
+      <TrackContextMenu
+        open={state.open}
+        x={state.x}
+        y={state.y}
+        target={state.target}
+        onClose={closeMenu}
+      />
+    ) : null;
 
   return { openTrackMenu, closeMenu, contextMenu };
 }

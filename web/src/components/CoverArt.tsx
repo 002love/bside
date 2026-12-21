@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
@@ -10,6 +11,7 @@ export interface CoverArtProps {
   isPrivate?: boolean;
   className?: string;
   hoverZoom?: boolean;
+  disableCrossfade?: boolean;
 }
 
 const SIZE_CLASSES = {
@@ -38,7 +40,7 @@ function hashString(input: string): number {
   return hash;
 }
 
-export function CoverArt({
+export const CoverArt = memo(function CoverArt({
   src,
   alt,
   size = 'md',
@@ -46,6 +48,7 @@ export function CoverArt({
   isPrivate = false,
   className,
   hoverZoom = false,
+  disableCrossfade = false,
 }: CoverArtProps) {
   const cfg = SIZE_CLASSES[size];
   const gradient = FALLBACK_GRADIENTS[hashString(alt || 'bside') % FALLBACK_GRADIENTS.length];
@@ -62,6 +65,7 @@ export function CoverArt({
       <CrossfadeImage
         src={src}
         alt={alt}
+        disableCrossfade={disableCrossfade}
         imgClassName={cn(
           'transition-transform duration-300 ease-out',
           hoverZoom && 'group-hover:scale-[1.04]',
@@ -84,4 +88,4 @@ export function CoverArt({
       />
     </div>
   );
-}
+});

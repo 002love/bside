@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Clock,
@@ -34,7 +34,7 @@ import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
-import { PlaybackProvider, useListenAlongContext } from '@/headless';
+import { PlaybackProvider, useListenAlongState } from '@/headless';
 import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
@@ -66,7 +66,7 @@ const NAV_ITEMS: { key: NavKey; label: string; icon: typeof Radio }[] = [
   { key: 'profiles', label: 'Friends', icon: Users },
 ];
 
-function SidebarLiveRow({
+const SidebarLiveRow = memo(function SidebarLiveRow({
   friend,
   avatarUrl,
   isSelected,
@@ -80,7 +80,7 @@ function SidebarLiveRow({
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
-  const listenAlong = useListenAlongContext();
+  const listenAlong = useListenAlongState();
   const following = !friend.is_self && listenAlong.isFollowing(friend.user_uri);
 
   return (
@@ -122,7 +122,7 @@ function SidebarLiveRow({
       </div>
     </button>
   );
-}
+});
 
 function AppShell() {
   const {
@@ -186,7 +186,7 @@ function AppShell() {
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
   const live = useLiveFeed();
-  const listenAlong = useListenAlongContext();
+  const listenAlong = useListenAlongState();
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
   // between them) and the followed host's, ready before they're needed.
@@ -835,7 +835,7 @@ function AppShell() {
           {/* Full-Bleed Right Workspace */}
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
             {/* Minimal Mobile-Only Bar (Desktop is edge-to-edge with zero top header) */}
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#09090b]/90 px-4 backdrop-blur-xl lg:hidden">
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#09090b] px-4 lg:hidden">
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"

@@ -14,14 +14,14 @@ export function SelectTrigger({
   return (
     <RadixSelect.Trigger
       className={cn(
-        'tactile-press flex h-8 items-center justify-between gap-2 rounded-[8px] border-0 bg-white/[0.06] px-2.5 text-xs text-white transition-colors hover:bg-white/[0.09] focus:bg-white/[0.1] focus:outline-none cursor-pointer',
+        'tactile-press group flex h-8 items-center justify-between gap-2 rounded-[8px] border-0 bg-white/[0.06] px-2.5 text-xs text-white hover:bg-white/[0.09] focus:bg-white/[0.1] focus:outline-none cursor-pointer',
         className,
       )}
       {...props}
     >
       {children}
       <RadixSelect.Icon asChild>
-        <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+        <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform duration-[var(--motion-collapse)] ease-[var(--motion-ease)] group-data-[state=open]:-scale-y-100" />
       </RadixSelect.Icon>
     </RadixSelect.Trigger>
   );
@@ -40,7 +40,7 @@ export function SelectContent({
         sideOffset={6}
         collisionPadding={collisionPadding}
         className={cn(
-          'z-50 min-w-[11rem] max-w-[calc(100vw-1.5rem)] overflow-hidden bside-popover p-1.5',
+          't-rx-overlay z-50 min-w-[11rem] max-w-[calc(100vw-1.5rem)] overflow-hidden bside-popover p-1.5',
           className,
         )}
         {...props}
@@ -61,7 +61,7 @@ export function SelectItem({
   return (
     <RadixSelect.Item
       className={cn(
-        'relative flex w-full cursor-pointer select-none items-center rounded-[7px] py-1.5 pr-8 pl-2.5 text-xs text-[var(--ink-secondary)] outline-none transition-colors focus:bg-white/[0.08] focus:text-white data-[state=checked]:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex w-full cursor-pointer select-none items-center rounded-[7px] py-1.5 pr-8 pl-2.5 text-xs text-[var(--ink-secondary)] outline-none focus:bg-white/[0.08] focus:text-white data-[state=checked]:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className,
       )}
       {...props}

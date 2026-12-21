@@ -1,5 +1,83 @@
 @import "tailwindcss";
 
+/* transitions-ds tokens: primitive scale (omitting --ease-out and --ease-in-out
+   so Tailwind v4's ease-out / ease-in-out utilities keep their curves),
+   followed by the semantic --motion-* layer. */
+:root {
+  /* Durations */
+  --duration-stagger: 40ms;
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-very-slow: 500ms;
+  /* Easings (omit --ease-out and --ease-in-out for Tailwind v4) */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-linear: linear;
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1);
+  /* Distances */
+  --distance-micro: 4px;
+  --distance-small: 6px;
+  --distance-base: 8px;
+  --distance-medium: 12px;
+  --distance-large: 30px;
+  /* Scales */
+  --scale-large: 0.96;
+  --scale-medium: 0.97;
+  --scale-small: 0.98;
+  --scale-tiny: 0.99;
+  /* Blur */
+  --blur-small: 2px;
+  --blur-medium: 3px;
+  --blur-large: 8px;
+
+  /* Semantic motion tokens */
+  /* Pointer */
+  --motion-hover-in: 120ms;
+  --motion-hover-out: 200ms;
+  --motion-press: var(--duration-micro);
+  --motion-release: var(--duration-quick);
+  --motion-press-scale: 0.97;
+  --motion-press-scale-icon: 0.95;
+
+  /* Surfaces */
+  --motion-overlay-enter: var(--duration-fast);
+  --motion-overlay-exit: var(--duration-quick);
+  --motion-sheet-enter: var(--duration-slow);
+  --motion-sheet-exit: var(--duration-fast);
+  --motion-toast-enter: var(--duration-medium);
+  --motion-toast-exit: var(--duration-fast);
+
+  /* In-place changes */
+  --motion-swap: var(--duration-quick);
+  --motion-swap-icon: var(--duration-fast);
+  --motion-slide: var(--duration-fast);
+  --motion-collapse: var(--duration-fast);
+
+  /* Collections */
+  --motion-list-enter: var(--duration-fast);
+  --motion-list-exit: var(--duration-quick);
+  --motion-list-collapse: 200ms;
+  --motion-stagger: var(--duration-stagger);
+
+  /* Feedback */
+  --motion-indicator-in: var(--duration-quick);
+  --motion-indicator-out: 100ms;
+  --motion-feedback-delay: 300ms;
+  --motion-feedback-min: 500ms;
+
+  /* Easing, distance, blur */
+  --motion-ease: var(--ease-smooth-out);
+  --motion-ease-exit: var(--motion-ease);
+  --motion-ease-swap: ease-in-out;
+  --motion-ease-pop: var(--ease-bounce);
+  --motion-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-distance-enter: var(--distance-micro);
+  --motion-blur-swap: var(--blur-small);
+}
+
 @layer base {
   :root {
     color-scheme: dark;
@@ -134,7 +212,9 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
-  transition: border-color 160ms ease, background-color 160ms ease;
+  transition:
+    border-color var(--motion-hover-out) var(--motion-ease),
+    background-color var(--motion-hover-out) var(--motion-ease);
 }
 
 .bside-card-interactive {
@@ -143,18 +223,22 @@
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
   transition:
-    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    border-color 160ms ease,
-    background-color 160ms ease;
+    transform var(--motion-release) var(--motion-ease),
+    border-color var(--motion-hover-out) var(--motion-ease),
+    background-color var(--motion-hover-out) var(--motion-ease);
 }
 
-.bside-card-interactive:hover {
-  border-color: var(--border-strong);
-  background-color: #16161b;
+@media (hover: hover) {
+  .bside-card-interactive:hover {
+    border-color: var(--border-strong);
+    background-color: #16161b;
+    transition-duration: var(--motion-release), var(--motion-hover-in), var(--motion-hover-in);
+  }
 }
 
 .bside-card-interactive:active {
   transform: scale(0.992);
+  transition-duration: var(--motion-press), var(--motion-hover-in), var(--motion-hover-in);
 }
 
 .bside-popover {
@@ -166,26 +250,109 @@
     0 0 0 1px rgba(0, 0, 0, 0.6),
     var(--shadow-popover);
   color: var(--ink-primary);
-  transform-origin: var(--radix-select-content-transform-origin, top center);
-  animation: bsidePopoverIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: var(
+    --radix-select-content-transform-origin,
+    var(
+      --radix-popover-content-transform-origin,
+      var(--radix-dropdown-menu-content-transform-origin, top center)
+    )
+  );
 }
 
-.tactile-press {
-  transition:
-    transform 110ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+/* Radix overlay & tooltip keyframe adapters (exit survives Presence unmount). */
+.t-rx-overlay {
+  --t-rx-scale-in: var(--scale-medium);
+  --t-rx-scale-out: var(--scale-tiny);
+  transform-origin: var(
+    --radix-select-content-transform-origin,
+    var(
+      --radix-popover-content-transform-origin,
+      var(--radix-dropdown-menu-content-transform-origin, center)
+    )
+  );
+}
+
+.t-rx-overlay[data-state="open"] {
+  animation: t-rx-in var(--motion-overlay-enter) var(--motion-ease) both;
+}
+
+.t-rx-overlay[data-state="closed"] {
+  animation: t-rx-out var(--motion-overlay-exit) var(--motion-ease-exit) both;
+}
+
+.t-rx-tooltip {
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
+}
+
+.t-rx-tooltip[data-state="delayed-open"] {
+  animation: t-rx-tooltip-in var(--duration-quick) ease-out both;
+}
+
+.t-rx-tooltip[data-state="instant-open"] {
+  animation: none;
+}
+
+.t-rx-tooltip[data-state="closed"] {
+  animation: t-rx-tooltip-out 100ms ease-out both;
+}
+
+@keyframes t-rx-in {
+  from {
+    opacity: 0;
+    scale: var(--t-rx-scale-in);
+  }
+}
+
+@keyframes t-rx-out {
+  to {
+    opacity: 0;
+    scale: var(--t-rx-scale-out);
+  }
+}
+
+@keyframes t-rx-tooltip-in {
+  from {
+    opacity: 0;
+    scale: var(--scale-small);
+  }
+}
+
+@keyframes t-rx-tooltip-out {
+  to {
+    opacity: 0;
+    scale: var(--scale-tiny);
+  }
+}
+
+/* Tactile press feedback: fast press, softer release, instant focus rings (no box-shadow/all). */
+.tactile-press,
+.tactile-press-icon {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: var(--motion-release), var(--motion-hover-out), var(--motion-hover-out), var(--motion-hover-out), var(--motion-hover-out);
+  transition-timing-function: var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .tactile-press:hover:not(:disabled),
+  .tactile-press-icon:hover:not(:disabled) {
+    transition-duration: var(--motion-release), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
+  }
 }
 
 .tactile-press:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(var(--motion-press-scale));
+  transition-duration: var(--motion-press), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
+}
+
+.tactile-press-icon:active:not(:disabled) {
+  transform: scale(var(--motion-press-scale-icon));
+  transition-duration: var(--motion-press), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in), var(--motion-hover-in);
 }
 
 @keyframes bsideFadeUp {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(var(--motion-distance-enter));
   }
   to {
     opacity: 1;
@@ -194,7 +361,7 @@
 }
 
 .animate-fade-up {
-  animation: bsideFadeUp 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: bsideFadeUp 200ms var(--motion-ease) both;
 }
 
 @keyframes bsideFadeIn {
@@ -310,14 +477,43 @@
   animation: bsideOrbitCcw 34s linear infinite;
 }
 
+/* Reduced motion: neutralize spatial motion and stop decorative loops,
+   while keeping opacity/color state transitions and functional spinners readable. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  :root {
+    --motion-press-scale: 1;
+    --motion-press-scale-icon: 1;
+    --motion-distance-enter: 0px;
+    --motion-blur-swap: 0px;
+    --motion-ease-pop: var(--motion-ease);
+    --t-rx-scale-in: 1;
+    --t-rx-scale-out: 1;
+    --scale-large: 1;
+    --scale-medium: 1;
+    --scale-small: 1;
+    --scale-tiny: 1;
+  }
+
+  html,
+  body {
+    scroll-behavior: auto;
+  }
+
+  .t-rx-overlay {
+    --t-rx-scale-in: 1;
+    --t-rx-scale-out: 1;
+  }
+
+  .bside-card-interactive:active {
+    transform: none;
+  }
+
+  .bside-wave-cw,
+  .bside-wave-ccw,
+  .animate-audio-bar-1,
+  .animate-audio-bar-2,
+  .animate-audio-bar-3 {
+    animation: none;
   }
 }
 

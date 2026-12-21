@@ -30,7 +30,11 @@ import {
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import {
+  useListenAlongContext,
+  useListenAlongState,
+  usePlayerContext,
+} from '@/headless';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
@@ -75,7 +79,7 @@ function LiveHostRow({
   onFilterByUser?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }) {
-  const listenAlong = useListenAlongContext();
+  const listenAlong = useListenAlongState();
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const following = listenAlong.isFollowing(friend.user_uri);
 
@@ -248,13 +252,14 @@ export function ListenAlongTab({
   const [customError, setCustomError] = useState<string | null>(null);
   const [customBusy, setCustomBusy] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
+  const hasAnyLive = Boolean(live.snapshot?.friends.some((f) => f.playing));
 
   useEffect(() => {
-    if (!listenAlong.active) return;
+    if (!listenAlong.active && !hasAnyLive) return;
     setClockNow(Date.now());
     const id = window.setInterval(() => setClockNow(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [listenAlong.active]);
+  }, [listenAlong.active, hasAnyLive]);
 
   const allLiveFriends = live.snapshot?.friends ?? [];
   const hasFilter = selectedUsers.length > 0;
@@ -881,7 +886,7 @@ export function ListenAlongTab({
                     friend.user_image_url ??
                     lookupAvatar(avatarMap, friend.user_uri, friend.user_name)
                   }
-                  now={live.now}
+                  now={clockNow}
                   index={idx}
                   onFilterByUser={onFilterByUser}
                   onSelectPlaylist={onSelectPlaylist}

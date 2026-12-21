@@ -360,7 +360,7 @@ export function FriendMultiSelect({
                       }}
                       title={`Solo filter to ${friend.user_name}`}
                       className={cn(
-                        'tactile-press rounded-[5px] border border-white/[0.12] bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-white transition-all hover:bg-white/[0.16] cursor-pointer',
+                        'tactile-press rounded-[5px] border border-white/[0.12] bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-white transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.16] cursor-pointer',
                         typeof friend.play_count === 'number'
                           ? 'absolute right-0 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'
                           : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto',

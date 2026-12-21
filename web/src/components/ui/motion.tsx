@@ -17,6 +17,23 @@ export const SPRING_SMOOTH = {
   mass: 0.85,
 };
 
+export const EASE_SMOOTH_OUT = [0.22, 1, 0.36, 1] as const;
+
+export const MOTION_DURATION = {
+  micro: 0.08,
+  quick: 0.15,
+  fast: 0.25,
+  medium: 0.35,
+  slow: 0.4,
+  overlayEnter: 0.25,
+  overlayExit: 0.15,
+  sheetEnter: 0.4,
+  sheetExit: 0.25,
+  swap: 0.15,
+  swapIcon: 0.25,
+  stagger: 0.04,
+} as const;
+
 export const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 export interface PageTransitionProps {
@@ -27,10 +44,17 @@ export interface PageTransitionProps {
 export function PageTransition({ children, className }: PageTransitionProps) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -4 }}
-      transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+      initial={{ opacity: 0, y: 4 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: { duration: 0.22, ease: EASE_SMOOTH_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        y: 0,
+        transition: { duration: 0.14, ease: EASE_SMOOTH_OUT },
+      }}
       className={className}
     >
       {children}
@@ -45,12 +69,12 @@ export interface StaggerItemProps {
 }
 
 export function StaggerItem({ children, index = 0, className }: StaggerItemProps) {
-  const delay = Math.min(index * 0.022, 0.16);
+  const delay = Math.min(index * MOTION_DURATION.stagger, 0.28);
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
+      initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, delay, ease: EASE_OUT_EXPO }}
+      transition={{ duration: 0.22, delay, ease: EASE_SMOOTH_OUT }}
       className={className}
     >
       {children}
@@ -100,7 +124,7 @@ export function AmbientArtGlow({
     <div
       aria-hidden="true"
       className={cn(
-        'pointer-events-none absolute inset-0 overflow-hidden transition-all duration-500',
+        'pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500',
         className,
       )}
     >

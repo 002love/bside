@@ -31,8 +31,8 @@ import {
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
-import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
+import { useListenAlongState, usePlayerState } from '@/headless';
+import { useLiveClock, type UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import { formatListenAlongStatus } from '@/lib/listenAlongUi';
 import {
@@ -556,8 +556,8 @@ export function LiveNowSection({
 }: LiveNowSectionProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [spotlightUserUri, setSpotlightUserUri] = useState<string | null>(null);
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const handleFriendContextMenu = useCallback(
@@ -579,7 +579,9 @@ export function LiveNowSection({
     [openTrackMenu, onFilterByUser, onSelectPlaylist],
   );
 
-  const { snapshot, loading, polling, now, pollNow } = live;
+  const { snapshot, loading, polling, pollNow } = live;
+  const hasAnyPlaying = Boolean(snapshot?.friends.some((f) => f.playing));
+  const now = useLiveClock(hasAnyPlaying);
 
   const handleConnectSpotify = useCallback(() => {
     onConnectSpotify?.();

@@ -86,7 +86,7 @@ export function SegmentedControl<T extends string | number>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative isolate cursor-pointer select-none rounded-[7px] px-2 font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              'relative isolate cursor-pointer select-none rounded-[7px] px-2 font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
               size === 'sm' ? 'h-7 text-[11.5px]' : 'h-8 text-[12.5px]',
               mono && 'font-mono tabular-nums',
               active ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',

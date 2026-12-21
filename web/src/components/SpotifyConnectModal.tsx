@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   Check,
@@ -14,6 +15,7 @@ import {
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 
 export interface SpotifyConnectModalProps {
   open: boolean;
@@ -205,25 +207,45 @@ export function SpotifyConnectModal({
     [tokenInput, submitting, onConnected, onClose],
   );
 
-  if (!open || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 sm:p-6"
-      style={{ animation: 'bsideFadeIn 140ms ease-out' }}
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget) handleClose();
-      }}
-    >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Connect Spotify"
-        tabIndex={-1}
-        className="flex max-h-[min(90vh,680px)] w-full max-w-[520px] flex-col overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#111114] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none"
-        style={{ animation: 'bsidePopoverIn 180ms cubic-bezier(0.16, 1, 0.3, 1)' }}
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{
+            opacity: 1,
+            transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+          }}
+          exit={{
+            opacity: 0,
+            transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+          }}
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 sm:p-6"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) handleClose();
+          }}
+        >
+          <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Connect Spotify"
+            tabIndex={-1}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              scale: 0.96,
+              transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+            }}
+            className="flex max-h-[min(90vh,680px)] w-full max-w-[520px] flex-col overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#111114] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none"
+          >
         {/* Header */}
         <header className="relative shrink-0 border-b border-white/[0.07] px-6 pt-5 pb-4">
           <button
@@ -378,7 +400,7 @@ export function SpotifyConnectModal({
                   <div className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--ink-muted)]">
                     {localListenerActive ? (
                       <>
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#1db954] animate-pulse" />
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#1db954]" />
                         <span className="truncate">
                           Auto-detecting localhost callback or paste above
                         </span>
@@ -411,8 +433,10 @@ export function SpotifyConnectModal({
             </div>
           )}
         </div>
-      </div>
-    </div>,
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body,
   );
 }

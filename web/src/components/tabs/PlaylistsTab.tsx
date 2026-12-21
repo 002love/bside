@@ -21,7 +21,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   AmbientArtGlow,
-  EASE_OUT_EXPO,
+  EASE_SMOOTH_OUT,
+  MOTION_DURATION,
   SPRING_SNAPPY,
   StaggerItem,
 } from '@/components/ui/motion';
@@ -31,7 +32,7 @@ import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
-import { usePlayerContext } from '@/headless';
+import { usePlayerState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
   cn,
@@ -708,7 +709,7 @@ export function PlaylistsTab({
     headerImageUrl,
     selectedContext?.context_uri || activeContextUri || headerTitle,
   );
-  const player = usePlayerContext();
+  const player = usePlayerState();
   const playableContextUri = !headerIsPersonalPrivate && activeContextUri ? activeContextUri : null;
   const isContextActiveInPlayer = Boolean(
     playableContextUri && player.context?.uri === playableContextUri,
@@ -1249,7 +1250,7 @@ export function PlaylistsTab({
       {/* Right Full-Bleed Playlist Stage */}
       <section className="flex-1 min-w-0 h-full overflow-y-auto bg-[#09090b]">
         {loadingContexts && contexts.length === 0 && !externalContextUri ? (
-          <div className="min-h-full animate-pulse">
+          <div className="min-h-full">
             <div className="relative w-full px-7 lg:px-9 pt-8 pb-7">
               <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
                 <div className="h-44 w-44 shrink-0 rounded-[10px] bg-white/[0.05] ring-1 ring-inset ring-white/[0.06]" />
@@ -1290,7 +1291,7 @@ export function PlaylistsTab({
             key={inspectorKey}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.14, ease: EASE_OUT_EXPO }}
+            transition={{ duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT }}
             className="min-h-full"
           >
             {/* Full-Bleed Spotify-Grade Hero */}
@@ -1575,7 +1576,7 @@ export function PlaylistsTab({
               ) : (
                 <div>
                   {/* Sticky subtle column header */}
-                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b]/95 py-2 text-xs text-[var(--ink-muted)] backdrop-blur-md">
+                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b] py-2 text-xs text-[var(--ink-muted)]">
                     <span className="text-center">#</span>
                     <span>Title</span>
                     <span className="hidden xl:block">Album</span>
@@ -1651,7 +1652,7 @@ export function PlaylistsTab({
                                   ? `Pause ${track.track_name}`
                                   : `Play ${track.track_name}`
                               }
-                              className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
+                              className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
                             >
                               {isPlayerTrackPlaying ? (
                                 <>
@@ -1686,6 +1687,7 @@ export function PlaylistsTab({
                               size="sm"
                               kind="track"
                               hoverZoom
+                              disableCrossfade
                               className="h-10 w-10 rounded-[6px]"
                             />
                             <div className="min-w-0 flex-1">

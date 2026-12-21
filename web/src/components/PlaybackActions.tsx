@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Car,
   Cast,
@@ -21,7 +22,8 @@ import {
 import { CoverArt, type CoverArtProps } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PixelEq } from '@/components/PixelEq';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { MOTION_DURATION } from '@/components/ui/motion';
+import { useListenAlongState, usePlayerState } from '@/headless';
 import { cn } from '@/lib/utils';
 
 export function DeviceIcon({
@@ -79,7 +81,7 @@ export interface PlayableCoverProps extends Omit<CoverArtProps, 'alt'> {
   accentColor?: string;
 }
 
-export function PlayableCover({
+export const PlayableCover = memo(function PlayableCover({
   trackUri,
   contextUri,
   trackName,
@@ -88,7 +90,7 @@ export function PlayableCover({
   className,
   ...coverProps
 }: PlayableCoverProps) {
-  const player = usePlayerContext();
+  const player = usePlayerState();
   const [busy, setBusy] = useState(false);
 
   const isThisTrack = Boolean(trackUri && player.track?.uri === trackUri);
@@ -150,7 +152,7 @@ export function PlayableCover({
         title={isThisPlaying ? `Pause ${trackName}` : `Play ${trackName}`}
         aria-label={isThisPlaying ? `Pause ${trackName}` : `Play ${trackName}`}
         className={cn(
-          'tactile-press absolute inset-0 flex cursor-pointer items-center justify-center bg-black/55 text-white transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60',
+          'tactile-press-icon absolute inset-0 flex cursor-pointer items-center justify-center bg-black/55 text-white transition-opacity duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60',
           isThisPlaying
             ? 'opacity-100 bg-black/45 group-hover/cover:bg-black/60'
             : 'opacity-0 group-hover:opacity-100 group-hover/cover:opacity-100',
@@ -171,7 +173,7 @@ export function PlayableCover({
       </button>
     </div>
   );
-}
+});
 
 export interface QueueButtonProps {
   trackUri?: string | null;
@@ -186,7 +188,7 @@ export function QueueButton({
   className,
   alwaysVisible = false,
 }: QueueButtonProps) {
-  const player = usePlayerContext();
+  const player = usePlayerState();
   const [status, setStatus] = useState<'idle' | 'pending' | 'added'>('idle');
   const timerRef = useRef<number | null>(null);
 
@@ -236,7 +238,7 @@ export function QueueButton({
         disabled={status === 'pending'}
         aria-label={label}
         className={cn(
-          'tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+          'tactile-press-icon relative inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] transition-[opacity,background-color,color] duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
           status === 'added'
             ? 'text-[var(--accent-sage)] opacity-100'
             : cn(
@@ -246,13 +248,24 @@ export function QueueButton({
           className,
         )}
       >
-        {status === 'pending' ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : status === 'added' ? (
-          <Check className="h-3.5 w-3.5" />
-        ) : (
-          <ListPlus className="h-3.5 w-3.5" />
-        )}
+        <AnimatePresence initial={false}>
+          <motion.span
+            key={status}
+            initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+            animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+            transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
+            className="absolute inset-0 flex items-center justify-center"
+          >
+            {status === 'pending' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : status === 'added' ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <ListPlus className="h-3.5 w-3.5" />
+            )}
+          </motion.span>
+        </AnimatePresence>
       </button>
     </InfoTooltip>
   );
@@ -279,7 +292,7 @@ export function ListenAlongButton({
   isIdleTarget = false,
   className,
 }: ListenAlongButtonProps) {
-  const listenAlong = useListenAlongContext();
+  const listenAlong = useListenAlongState();
   const [localBusy, setLocalBusy] = useState(false);
 
   const following = listenAlong.isFollowing(userUri);
@@ -336,7 +349,7 @@ export function ListenAlongButton({
               : undefined
           }
           className={cn(
-            'tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] transition-all duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+            'tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] transition-[opacity,background-color,color] duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
             following
               ? 'opacity-100 bg-white/[0.1] text-[var(--accent-ember)]'
               : cn(

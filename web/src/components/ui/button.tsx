@@ -3,7 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const buttonStyles = cva(
-  'tactile-press inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] text-xs font-medium tracking-[-0.01em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:pointer-events-none disabled:opacity-45 cursor-pointer select-none',
+  'inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] text-xs font-medium tracking-[-0.01em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] disabled:pointer-events-none disabled:opacity-45 cursor-pointer select-none',
   {
     variants: {
       variant: {
@@ -19,10 +19,10 @@ const buttonStyles = cva(
           'border border-[var(--border-strong)] bg-transparent text-[var(--ink-primary)] hover:border-[var(--border-focus)] hover:bg-[var(--bg-hover)]',
       },
       size: {
-        sm: 'h-7 px-2.5 text-[11.5px]',
-        md: 'h-8 px-3 text-xs',
-        lg: 'h-9 px-4 text-[13px]',
-        icon: 'h-8 w-8',
+        sm: 'tactile-press h-7 px-2.5 text-[11.5px]',
+        md: 'tactile-press h-8 px-3 text-xs',
+        lg: 'tactile-press h-9 px-4 text-[13px]',
+        icon: 'tactile-press-icon h-8 w-8',
       },
     },
     defaultVariants: {

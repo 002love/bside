@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PlayerProvider, usePlayerProgress, usePlayerState } from './usePlayer';
+import type { PlayerSnapshot } from '@/types/player';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const PLAYING_SNAPSHOT: PlayerSnapshot = {
+  connected: true,
+  is_playing: true,
+  is_paused: false,
+  is_buffering: false,
+  position_ms: 10_000,
+  duration_ms: 200_000,
+  playback_speed: 1,
+  position_timestamp_ms: 1_700_000_000_000,
+  shuffle: false,
+  repeat_mode: 'off',
+  active_device_id: 'dev-1',
+  devices: [
+    {
+      id: 'dev-1',
+      name: 'Desktop',
+      device_type: 'computer',
+      is_active: true,
+      is_private_session: false,
+      is_restricted: false,
+      is_offline: false,
+      volume_percent: 70,
+      volume_raw: 45875,
+      volume_steps: 64,
+      supports_volume: true,
+    },
+  ],
+  track: {
+    uri: 'spotify:track:123',
+    name: 'Test Track',
+    artists: [],
+    all_artists: 'Test Artist',
+    album: null,
+    cover_url: null,
+    duration_ms: 200_000,
+    item_type: 'track',
+    spotify_url: 'https://open.spotify.com/track/123',
+  },
+  context: null,
+  queue_next: [],
+  restrictions: {
+    can_pause: true,
+    can_resume: true,
+    can_seek: true,
+    can_skip_next: true,
+    can_skip_prev: true,
+    can_toggle_shuffle: true,
+    can_toggle_repeat_context: true,
+    can_toggle_repeat_track: true,
+    can_add_to_queue: true,
+    can_transfer: true,
+  },
+  updated_at_ms: 1_700_000_000_000,
+};
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_700_000_000_000);
+  vi.stubGlobal('EventSource', undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(PLAYING_SNAPSHOT),
+    }),
+  );
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('PlayerProvider context split', () => {
+  it('ticks usePlayerProgress without re-rendering usePlayerState consumers', async () => {
+    let stateRenders = 0;
+    let progressRenders = 0;
+    let latestPosition = 0;
+
+    function StateConsumer() {
+      const state = usePlayerState();
+      stateRenders += 1;
+      return <span data-testid="track">{state.track?.uri ?? ''}</span>;
+    }
+
+    function ProgressConsumer() {
+      const progress = usePlayerProgress();
+      progressRenders += 1;
+      latestPosition = progress.positionMs;
+      return <span data-testid="pos">{progress.positionMs}</span>;
+    }
+
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ tickMs: 250, fallbackPollMs: 60_000 }}>
+          <StateConsumer />
+          <ProgressConsumer />
+        </PlayerProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const stateRendersAfterHydration = stateRenders;
+    const progressRendersAfterHydration = progressRenders;
+
+    // Advance 2 seconds (8 playback ticks at 250ms)
+    await act(async () => {
+      vi.advanceTimersByTime(2_000);
+    });
+
+    // Progress consumer must update with interpolated position
+    expect(progressRenders).toBeGreaterThan(progressRendersAfterHydration);
+    expect(latestPosition).toBeGreaterThan(11_000);
+
+    // State consumer (PlayableCover, QueueButton, PlaylistsTab, etc.) must NOT re-render on clock ticks!
+    expect(stateRenders).toBe(stateRendersAfterHydration);
+  });
+});
