@@ -727,3 +727,96 @@ async fn party_queue_works_end_to_end_in_demo_mode() {
     drop(rt);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn demo_embeds_enabled_with_inlined_cover_art_and_stats() {
+    let dir = temp_dir("embeds");
+    let db_path = dir.join("history.db");
+    let now = Utc::now().timestamp_millis();
+    let ds = generate_dataset(&db_path, DEFAULT_SEED, now).expect("generate demo");
+    let rt = DemoRuntime::start(ds, db_path, dir.join("demo-cache"), 1.0).await;
+    let app = rt.router(AllowedHosts::default());
+
+    // Demo seeds embeds as enabled so visitors can immediately preview & copy snippets.
+    let settings = get(&app, "/api/embeds/settings").await;
+    assert_eq!(settings["settings"]["enabled"], true);
+    assert_eq!(settings["demo_mode"], true);
+
+    // Foreign Host (e.g. GitHub Camo proxy) can fetch now-playing SVG with inlined base64 cover art.
+    let np_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/embed/now-playing.svg")
+                .header(header::HOST, "demo.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("now-playing response");
+    assert_eq!(np_resp.status(), StatusCode::OK);
+    assert_eq!(
+        np_resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some(crate::web::embed::EMBED_SVG_CONTENT_TYPE)
+    );
+    assert_eq!(
+        np_resp
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(crate::web::embed::EMBED_SVG_CACHE_CONTROL)
+    );
+    let np_svg = String::from_utf8(
+        axum::body::to_bytes(np_resp.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(np_svg.starts_with("<svg "));
+    assert!(np_svg.contains("href=\"data:image/"));
+    assert!(np_svg.contains("Now playing"));
+
+    // Stats SVG returns owner's demo listening stats.
+    let stats_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/embed/stats.svg?days=30")
+                .header(header::HOST, "demo.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("stats response");
+    assert_eq!(stats_resp.status(), StatusCode::OK);
+    let stats_svg = String::from_utf8(
+        axum::body::to_bytes(stats_resp.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(stats_svg.contains("in the last 30 days"));
+    assert!(stats_svg.contains(" plays</text>"), "artists are listed with their plays");
+
+    // OBS overlay HTML renders cleanly in demo mode.
+    let overlay_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/embed/overlay")
+                .header(header::HOST, "demo.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("overlay response");
+    assert_eq!(overlay_resp.status(), StatusCode::OK);
+
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}

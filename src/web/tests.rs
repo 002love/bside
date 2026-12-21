@@ -598,6 +598,7 @@ async fn test_live_endpoints_offline_and_contract() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
+        api_token: None,
     };
 
     let _ = std::fs::remove_file(&db_path);
@@ -722,6 +723,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
+        api_token: None,
     })
     .await
     .expect("start embedded server");
@@ -770,6 +772,7 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::new(["bside.tail1234.ts.net"]).expect("valid host"),
+        api_token: None,
     })
     .await
     .expect("start embedded server");
@@ -1425,6 +1428,7 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
+        api_token: None,
     })
     .await
     .expect("start embedded server");
@@ -1602,14 +1606,16 @@ async fn test_party_endpoints_lifecycle_moderation_and_sse() {
         PartyNetworkInfo::default(),
     ));
 
-    let app = build_router_with_party(
+    let app = build_router_with_options(
         db_path.clone(),
         db_path.parent().unwrap().join("cache"),
         live,
         player,
         listen_along,
-        party,
-        AllowedHosts::default(),
+        RouterOptions {
+            party: Some(party),
+            ..Default::default()
+        },
     );
 
     // Initially inactive

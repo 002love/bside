@@ -4,7 +4,7 @@ pub(super) mod live;
 pub(super) mod notifications;
 pub(super) mod party;
 pub(super) mod player;
-mod query;
+pub(super) mod query;
 pub(super) mod social;
 pub(super) mod stats;
 

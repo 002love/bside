@@ -38,7 +38,8 @@ use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::web::{
-    AllowedHosts, LiveHub, PlayerHub, build_router_with_party, print_allowed_hosts, shutdown_signal,
+    AllowedHosts, ApiToken, EmbedHub, LiveHub, PlayerHub, RouterOptions, build_router_with_options,
+    print_allowed_hosts, print_api_token_status, shutdown_signal,
 };
 
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
@@ -61,6 +62,8 @@ pub struct DemoConfig {
     pub live_pace: f64,
     /// Host names accepted in `Host`/`Origin` besides localhost and IP literals (`--allow-host`).
     pub allowed_hosts: AllowedHosts,
+    /// Optional Bearer API token (`--api-token` / `BSIDE_API_TOKEN`) for remote native clients.
+    pub api_token: Option<String>,
 }
 
 /// A generated archive plus everything needed to serve it.
@@ -180,14 +183,32 @@ impl DemoRuntime {
     }
 
     pub fn router(&self, allowed_hosts: AllowedHosts) -> Router {
-        let api = build_router_with_party(
+        self.router_with_token(allowed_hosts, None)
+    }
+
+    pub fn router_with_token(
+        &self,
+        allowed_hosts: AllowedHosts,
+        api_token: Option<String>,
+    ) -> Router {
+        let embeds = Arc::new(
+            EmbedHub::load_from_db(&self.db_path)
+                .with_demo_mode(true)
+                .with_local_art(Arc::clone(&self.art) as Arc<dyn crate::web::LocalArtResolver>),
+        );
+        let token = ApiToken::load_with_db(api_token, &self.db_path);
+        let api = build_router_with_options(
             self.db_path.clone(),
             self.cache_dir.clone(),
             Arc::clone(&self.live),
             Arc::clone(&self.player_hub),
             Arc::clone(&self.listen_along),
-            Arc::clone(&self.party),
-            allowed_hosts,
+            RouterOptions {
+                allowed_hosts,
+                party: Some(Arc::clone(&self.party)),
+                api_token: Some(token),
+                embeds: Some(embeds),
+            },
         );
         let art_routes = Router::new()
             .route("/demo-art/{kind}/{file}", get(art_handler))
@@ -340,7 +361,8 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let sim_handle = runtime.sim.spawn(shutdown_rx.clone());
     let prefetch = runtime.prefetch_art();
-    let app = runtime.router(config.allowed_hosts.clone());
+    let api_token_banner = ApiToken::load_with_db(config.api_token.clone(), &db_path);
+    let app = runtime.router_with_token(config.allowed_hosts.clone(), config.api_token.clone());
     let mut server_shutdown = shutdown_rx;
     let server = tokio::spawn(async move {
         let shutdown = async move {
@@ -369,6 +391,7 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     println!();
     println!("bside demo running at {url}");
     print_allowed_hosts(&config.allowed_hosts);
+    print_api_token_status(&api_token_banner);
     println!(
         "Demo mode: no Spotify account. The music is real; every listener and their plays are made up."
     );

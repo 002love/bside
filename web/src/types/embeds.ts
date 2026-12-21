@@ -1,0 +1,57 @@
+export type EmbedTheme = 'dark' | 'light';
+
+export type EmbedStatsDays = 7 | 30 | 90;
+
+/** What the stats card counts. */
+export type EmbedStatsMetric = 'plays' | 'time' | 'tracks';
+
+/** How the stats card draws its days. A week always uses rows. */
+export type EmbedStatsLayout = 'calendar' | 'bars';
+
+export type ApiTokenSource = 'none' | 'env_or_cli' | 'settings';
+
+export type EmbedKind = 'now-playing' | 'stats' | 'overlay';
+
+export interface EmbedSettings {
+  enabled: boolean;
+  show_now_playing: boolean;
+  show_stats: boolean;
+  show_overlay: boolean;
+  default_theme: EmbedTheme;
+  default_stats_days: number;
+  public_base_url: string | null;
+}
+
+export interface EmbedSettingsPatch {
+  enabled?: boolean;
+  show_now_playing?: boolean;
+  show_stats?: boolean;
+  show_overlay?: boolean;
+  default_theme?: EmbedTheme;
+  default_stats_days?: number;
+  public_base_url?: string | null;
+}
+
+export interface EmbedSettingsResponse {
+  settings: EmbedSettings;
+  demo_mode: boolean;
+  api_token_configured: boolean;
+  api_token_source: ApiTokenSource;
+  api_token_preview: string | null;
+}
+
+export interface GeneratedApiTokenResponse extends EmbedSettingsResponse {
+  token: string;
+}
+
+export const STATS_DAY_OPTIONS: readonly { days: EmbedStatsDays; label: string }[] = [
+  { days: 7, label: '7d' },
+  { days: 30, label: '30d' },
+  { days: 90, label: '90d' },
+];
+
+export const STATS_METRIC_OPTIONS: readonly { metric: EmbedStatsMetric; label: string }[] = [
+  { metric: 'plays', label: 'Plays' },
+  { metric: 'time', label: 'Minutes' },
+  { metric: 'tracks', label: 'Tracks' },
+];

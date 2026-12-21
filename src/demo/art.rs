@@ -370,6 +370,36 @@ pub struct ArtState {
     pub images: Arc<RemoteImages>,
 }
 
+impl ArtState {
+    /// Resolves a `/demo-art/<kind>/<file>` path directly to `(bytes, mime_type)` for in-process
+    /// consumers like SVG embed cards.
+    pub async fn resolve_local_asset(&self, path: &str) -> Option<(Bytes, &'static str)> {
+        let rest = path.strip_prefix("/demo-art/")?;
+        let (kind, file) = rest.split_once('/')?;
+        let id = file.split('.').next().unwrap_or_default();
+        let key = format!("{kind}/{id}");
+        let item = self.registry.get(&key)?;
+        match item {
+            ArtItem::Svg(s) => Some((Bytes::from(s.to_string()), "image/svg+xml")),
+            ArtItem::Jpeg(data) => Some((Bytes::from_static(data), "image/jpeg")),
+            ArtItem::Remote { url, fallback } => match self.images.get(url).await {
+                Some(data) => Some((data, "image/jpeg")),
+                None => Some((Bytes::from(fallback.to_string()), "image/svg+xml")),
+            },
+            ArtItem::Mosaic { urls, fallback } => match self.images.mosaic(&key, urls).await {
+                Some(data) => Some((data, "image/svg+xml")),
+                None => Some((Bytes::from(fallback.to_string()), "image/svg+xml")),
+            },
+        }
+    }
+}
+
+impl crate::web::LocalArtResolver for ArtState {
+    fn resolve<'a>(&'a self, path: &'a str) -> crate::web::LocalArtFuture<'a> {
+        Box::pin(self.resolve_local_asset(path))
+    }
+}
+
 fn image_response(body: Bytes, content_type: &'static str, cache: &'static str) -> Response {
     let mut resp = (StatusCode::OK, body).into_response();
     let headers = resp.headers_mut();

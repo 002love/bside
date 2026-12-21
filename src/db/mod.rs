@@ -1,3 +1,4 @@
+mod activity;
 mod app_settings;
 mod contexts;
 mod genres;
@@ -19,6 +20,7 @@ use chrono::{DateTime, Local, TimeZone};
 use rusqlite::{Connection, types::Value as SqlValue};
 
 #[allow(unused_imports)]
+pub use activity::{ActivityTotals, ArtistActivity, ListenActivity};
 pub use contexts::{ContextListener, ContextSummary, RebuiltTrack};
 #[allow(unused_imports)]
 pub use genres::{

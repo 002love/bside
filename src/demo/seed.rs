@@ -1105,6 +1105,14 @@ fn write_dataset_inner(db: &Database, cat: &Catalog, anchor_ms: i64) -> Result<S
             r.get::<_, i64>(0)
         })? as usize;
 
+    db.set_setting_json(
+        crate::web::EMBED_SETTINGS_KEY,
+        &crate::web::EmbedSettings {
+            enabled: true,
+            ..Default::default()
+        },
+    )?;
+
     db.conn.execute(
         "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, ?2)",
         params![DEMO_MARKER_KEY, cat.seed.to_string()],

@@ -45,7 +45,7 @@ pub(super) fn parse_bool(v: Option<String>) -> bool {
         .unwrap_or(false)
 }
 
-pub(super) async fn run_db<T, F>(db_path: Arc<PathBuf>, f: F) -> Result<T, (StatusCode, Json<ApiError>)>
+pub(in crate::web) async fn run_db<T, F>(db_path: Arc<PathBuf>, f: F) -> Result<T, (StatusCode, Json<ApiError>)>
 where
     T: Send + 'static,
     F: FnOnce(&Database) -> Result<T> + Send + 'static,

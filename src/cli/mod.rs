@@ -258,6 +258,10 @@ enum Commands {
             value_parser = crate::web::normalize_allowed_host
         )]
         allow_host: Vec<String>,
+
+        /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
+        #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
+        api_token: Option<String>,
     },
 
     /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
@@ -295,6 +299,10 @@ enum Commands {
             value_parser = crate::web::normalize_allowed_host
         )]
         allow_host: Vec<String>,
+
+        /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
+        #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
+        api_token: Option<String>,
     },
 }
 
@@ -534,6 +542,7 @@ pub async fn run() -> Result<()> {
             transport,
             debug_push,
             allow_host,
+            api_token,
         } => {
             let config = crate::web::UiConfig {
                 cache_dir,
@@ -548,6 +557,7 @@ pub async fn run() -> Result<()> {
                 debug_push,
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
+                api_token,
             };
             crate::web::run_server(config).await?
         }
@@ -560,6 +570,7 @@ pub async fn run() -> Result<()> {
             data_dir,
             live_pace,
             allow_host,
+            api_token,
         } => {
             if cli.db.is_some() || cli.cache_dir.is_some() {
                 eprintln!("note: --db and --cache-dir are ignored in demo mode (see --data-dir)");
@@ -573,6 +584,7 @@ pub async fn run() -> Result<()> {
                 live_pace,
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
+                api_token,
             })
             .await?
         }
@@ -619,6 +631,23 @@ mod tests {
         assert!(matches!(
             cli.command,
             Commands::Demo { ref allow_host, .. } if allow_host == &["demo.ts.net"]
+        ));
+    }
+
+    #[test]
+    fn test_ui_and_demo_accept_api_token_flag() {
+        let ui = Cli::try_parse_from(["bside", "ui", "--api-token", "bside_test_tok"])
+            .expect("ui --api-token");
+        assert!(matches!(
+            ui.command,
+            Commands::Ui { ref api_token, .. } if api_token.as_deref() == Some("bside_test_tok")
+        ));
+
+        let demo = Cli::try_parse_from(["bside", "demo", "--api-token", "bside_demo_tok"])
+            .expect("demo --api-token");
+        assert!(matches!(
+            demo.command,
+            Commands::Demo { ref api_token, .. } if api_token.as_deref() == Some("bside_demo_tok")
         ));
     }
 }
