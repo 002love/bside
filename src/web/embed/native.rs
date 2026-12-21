@@ -19,7 +19,7 @@ use super::svg::{
 const WIDTH: f64 = 460.0;
 const COMPACT_WIDTH: f64 = 340.0;
 /// GitHub's own font stack, so the card reads as part of the page.
-const FONT: &str =
+pub(super) const FONT: &str =
     r#"-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif"#;
 
 const GRID_X: f64 = 30.0;
@@ -33,16 +33,16 @@ const EMPTY_SEGMENTS: usize = 6;
 /// Space between a name and the details after it.
 const NAME_GAP: f64 = 7.0;
 
-struct Colors {
-    text: &'static str,
-    muted: &'static str,
+pub(super) struct Colors {
+    pub(super) text: &'static str,
+    pub(super) muted: &'static str,
     /// A day without music.
     cell: &'static str,
     /// The part of the track that has not played yet.
     unplayed: &'static str,
 }
 
-fn colors(theme: EmbedTheme) -> Colors {
+pub(super) fn colors(theme: EmbedTheme) -> Colors {
     match theme {
         EmbedTheme::Dark => Colors {
             text: "#f0f6fc",
@@ -60,7 +60,7 @@ fn colors(theme: EmbedTheme) -> Colors {
 }
 
 /// Grey of "Everyone else". Artists always get a colour, so this stays unmistakable.
-fn others_color(theme: EmbedTheme) -> &'static str {
+pub(super) fn others_color(theme: EmbedTheme) -> &'static str {
     match theme {
         EmbedTheme::Dark => "#454c56",
         EmbedTheme::Light => "#c3cad2",
@@ -348,7 +348,7 @@ fn bar_swatches(card: &NowPlayingCard, theme: EmbedTheme) -> Vec<(String, f64)> 
         .collect()
 }
 
-fn age(secs: i64) -> String {
+pub(super) fn age(secs: i64) -> String {
     match secs.max(0) {
         s if s < 60 => "just now".to_string(),
         s if s < 3_600 => format!("{} ago", count(s / 60, "minute", "minutes")),
@@ -359,19 +359,24 @@ fn age(secs: i64) -> String {
 
 // --- Stats -------------------------------------------------------------------------------------
 
-pub fn stats(card: &StatsCard, theme: EmbedTheme) -> String {
-    let c = colors(theme);
+/// `1,284 plays in the last 30 days`.
+pub(super) fn stats_headline(card: &StatsCard) -> String {
     let days = card.days;
     let period = match card.until {
         Some(until) => format!("in the {days} days to {}", short_date(until)),
         None if days == 1 => "today".to_string(),
         None => format!("in the last {days} days"),
     };
-    let headline = if card.total == 0 {
+    if card.total == 0 {
         format!("Nothing played {period}")
     } else {
         format!("{} {period}", card.metric.headline(card.total))
-    };
+    }
+}
+
+pub fn stats(card: &StatsCard, theme: EmbedTheme) -> String {
+    let c = colors(theme);
+    let headline = stats_headline(card);
 
     let mut svg = Canvas::default();
     svg.heading(c.text, &headline);
@@ -703,6 +708,7 @@ mod tests {
             cover_url: None,
             cover_data_uri: None,
             thumbnail_data_uri: Some("data:image/jpeg;base64,AAAA".into()),
+            knitted_cover: None,
             palette: vec![
                 Swatch {
                     hex: "#f99e29".into(),

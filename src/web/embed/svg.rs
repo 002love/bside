@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::native;
 use super::palette::Swatch;
-use super::stats::StatsCard;
+use super::scarf::{self, KnittedCover};
+use super::stats::{StatsCard, StatsLayout, StatsView};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,11 +39,25 @@ pub enum EmbedStyle {
     /// Speaks GitHub's own language: a language bar and a contribution calendar.
     #[default]
     Native,
+    /// Knitted: a scarf that grows with the track, and one made of the plays.
+    Scarf,
 }
 
 impl EmbedStyle {
-    pub fn parse(_raw: Option<&str>) -> Self {
-        Self::Native
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("scarf") => Self::Scarf,
+            _ => Self::Native,
+        }
+    }
+
+    /// The stats a style draws. A scarf has one shape and needs what the bars need: how much of
+    /// each artist there was in every day, or in every week of a quarter.
+    pub fn stats_view(self, days: usize, layout: StatsLayout, compact: bool) -> StatsView {
+        match self {
+            Self::Native => StatsView::choose(days, layout, compact),
+            Self::Scarf => StatsView::choose(days, StatsLayout::Bars, false),
+        }
     }
 }
 
@@ -65,6 +80,8 @@ pub struct NowPlayingCard {
     pub cover_data_uri: Option<String>,
     /// Small cover for the SVG cards.
     pub thumbnail_data_uri: Option<String>,
+    /// The cover for the scarf style.
+    pub knitted_cover: Option<KnittedCover>,
     /// Colours of the cover, largest area first. Empty when they are unknown.
     pub palette: Vec<Swatch>,
     pub accent_hex: String,
@@ -89,12 +106,14 @@ pub struct StatsRenderOptions {
 pub fn render_now_playing_svg(card: &NowPlayingCard, opts: &NowPlayingRenderOptions) -> String {
     match opts.style {
         EmbedStyle::Native => native::now_playing(card, opts),
+        EmbedStyle::Scarf => scarf::now_playing(card, opts),
     }
 }
 
 pub fn render_stats_svg(card: &StatsCard, opts: &StatsRenderOptions) -> String {
     match opts.style {
         EmbedStyle::Native => native::stats(card, opts.theme),
+        EmbedStyle::Scarf => scarf::stats(card, opts.theme),
     }
 }
 

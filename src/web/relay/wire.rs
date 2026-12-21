@@ -18,7 +18,7 @@ use crate::web::embed::stats::{
 };
 use crate::web::embed::svg::{NowPlayingCard, NowPlayingState};
 
-use super::covers::spotify_cover_url;
+use super::covers::{DrawnCover, spotify_cover_url};
 
 pub const MAX_BODY_BYTES: usize = 8 * 1024;
 
@@ -162,7 +162,7 @@ impl NowPlaying {
     }
 
     /// The card `elapsed_ms` after this was received.
-    pub fn card(&self, elapsed_ms: i64, thumbnail_data_uri: Option<String>) -> NowPlayingCard {
+    pub fn card(&self, elapsed_ms: i64, cover: Option<&DrawnCover>) -> NowPlayingCard {
         let elapsed_ms = elapsed_ms.max(0);
         let age_secs = self.age_secs + elapsed_ms / 1_000;
         let mut position_ms = self.position_ms;
@@ -192,7 +192,8 @@ impl NowPlaying {
             album_name: None,
             cover_url: self.cover.clone(),
             cover_data_uri: None,
-            thumbnail_data_uri,
+            thumbnail_data_uri: cover.map(|c| c.thumbnail.clone()),
+            knitted_cover: cover.map(|c| c.knitted.clone()),
             palette: unpack_palette(&self.palette).unwrap_or_default(),
             accent_hex: accent_from_seed(format!("{}\n{}", self.track, self.artist).as_bytes()),
             position_ms: position_ms.clamp(0, self.duration_ms),
