@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Troubleshooting
+    url: https://github.com/002love/bside/discussions/categories/q-a
+    about: Ask for help with setup, Docker, reverse proxies, or usage in GitHub Discussions.
+  - name: Ideas & Feedback
+    url: https://github.com/002love/bside/discussions/categories/ideas
+    about: Share ideas, discuss roadmap directions, or show off your setup in GitHub Discussions.
+  - name: Security Vulnerability
+    url: https://github.com/002love/bside/security/advisories/new
+    about: Report a security issue privately instead of opening a public issue.
