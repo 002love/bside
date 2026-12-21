@@ -54,50 +54,67 @@ export function normalizeBaseUrl(raw: string | null | undefined, fallbackOrigin:
   return fallbackOrigin.replace(/\/+$/, '');
 }
 
+/** What the server accepts too: the write key travels along, so only this computer may skip TLS. */
+export function isRelayUrl(raw: string): boolean {
+  if (!URL.canParse(raw)) return false;
+  const { protocol, hostname, username, password, search, hash } = new URL(raw);
+  const isLocal = hostname === 'localhost' || hostname === '[::1]' || /^127\./.test(hostname);
+  return (
+    (protocol === 'https:' || (protocol === 'http:' && isLocal)) &&
+    !username &&
+    !password &&
+    !search &&
+    !hash
+  );
+}
+
 /** A week and the compact card have only one way to be drawn. */
 export function hasLayoutChoice({ kind, days, compact }: EmbedSnippetOptions): boolean {
   return kind === 'stats' && days > 7 && !compact;
 }
 
-export function buildEmbedPath(opts: EmbedSnippetOptions): string {
+/** Where this server has its embeds. */
+export const LOCAL_EMBED_ROOT = '/embed';
+
+/**
+ * `root` is what comes before the card's file name: `/embed` here, `https://my.host/embed` for a
+ * bside behind a proxy, or the card URL a relay gave us.
+ */
+export function buildEmbedUrl(root: string, opts: EmbedSnippetOptions): string {
   const params = new URLSearchParams();
   // The cards are transparent, so their theme must not depend on a server default.
   if (opts.kind !== 'overlay' || opts.theme !== 'dark') params.set('theme', opts.theme);
   if (opts.compact) params.set('compact', '1');
 
-  let path: string;
+  let file: string;
   if (opts.kind === 'now-playing') {
-    path = '/embed/now-playing.svg';
+    file = 'now-playing.svg';
   } else if (opts.kind === 'stats') {
-    path = '/embed/stats.svg';
+    file = 'stats.svg';
     params.set('days', String(opts.days));
     if (opts.metric && opts.metric !== 'plays') params.set('metric', opts.metric);
     if (opts.layout === 'bars' && hasLayoutChoice(opts)) params.set('layout', 'bars');
   } else {
-    path = '/embed/overlay';
+    file = 'overlay';
     if (opts.alignRight) params.set('align', 'right');
     if (opts.hideIdle) params.set('hide_idle', '1');
   }
 
   const query = params.toString();
-  return query ? `${path}?${query}` : path;
-}
-
-export function buildEmbedUrl(baseUrl: string, opts: EmbedSnippetOptions): string {
-  const base = baseUrl.replace(/\/+$/, '');
-  return `${base}${buildEmbedPath(opts)}`;
+  const url = `${root.replace(/\/+$/, '')}/${file}`;
+  return query ? `${url}?${query}` : url;
 }
 
 /**
  * README snippet that follows the reader's GitHub theme. The cards have no background, so a
  * single image would be unreadable for half of the visitors.
  */
-export function buildReadmeSnippet(baseUrl: string, opts: EmbedSnippetOptions): string {
+export function buildReadmeSnippet(root: string, opts: EmbedSnippetOptions): string {
   if (opts.kind === 'overlay') {
-    return buildEmbedUrl(baseUrl, opts);
+    return buildEmbedUrl(root, opts);
   }
   const url = (theme: EmbedTheme) =>
-    buildEmbedUrl(baseUrl, { ...opts, theme }).replaceAll('&', '&amp;');
+    buildEmbedUrl(root, { ...opts, theme }).replaceAll('&', '&amp;');
   const alt =
     opts.kind === 'now-playing'
       ? 'Now playing on Spotify, via bside'

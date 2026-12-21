@@ -8,6 +8,8 @@ import {
 import { toPlaybackApiError, type PlaybackApiError } from '@/lib/playerApi';
 import type { EmbedSettingsPatch, EmbedSettingsResponse } from '@/types/embeds';
 
+const RELAY_STATUS_INTERVAL_MS = 10_000;
+
 export interface UseEmbedSettingsResult {
   data: EmbedSettingsResponse | null;
   error: PlaybackApiError | null;
@@ -59,6 +61,22 @@ export function useEmbedSettings(enabled: boolean): UseEmbedSettingsResult {
     };
   }, [enabled, apply]);
 
+  // The relay is told about new tracks in the background, so its status changes on its own.
+  const isRelayOn = data?.settings.relay_enabled ?? false;
+  useEffect(() => {
+    if (!enabled || !isRelayOn) return;
+    const timer = window.setInterval(() => {
+      const before = dataRef.current;
+      void fetchEmbedSettings()
+        .then((next) => {
+          // Settings may have been changed while the answer was on its way.
+          if (dataRef.current === before) apply(next);
+        })
+        .catch(() => {});
+    }, RELAY_STATUS_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled, isRelayOn, apply]);
+
   const update = useCallback(
     async (patch: EmbedSettingsPatch): Promise<boolean> => {
       const previous = dataRef.current;
@@ -72,6 +90,8 @@ export function useEmbedSettings(enabled: boolean): UseEmbedSettingsResult {
               patch.public_base_url !== undefined
                 ? patch.public_base_url
                 : previous.settings.public_base_url,
+            relay_url:
+              patch.relay_url !== undefined ? patch.relay_url : previous.settings.relay_url,
           },
         });
       }
@@ -93,14 +113,9 @@ export function useEmbedSettings(enabled: boolean): UseEmbedSettingsResult {
     try {
       const res = await generateApiToken();
       if (!mountedRef.current) return true;
-      setRevealedToken(res.token);
-      apply({
-        settings: res.settings,
-        demo_mode: res.demo_mode,
-        api_token_configured: res.api_token_configured,
-        api_token_source: res.api_token_source,
-        api_token_preview: res.api_token_preview,
-      });
+      const { token, ...status } = res;
+      setRevealedToken(token);
+      apply(status);
       setError(null);
       return true;
     } catch (err) {
