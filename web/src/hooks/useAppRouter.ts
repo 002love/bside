@@ -3,11 +3,27 @@ import { useCallback, useEffect, useState } from 'react';
 export type NavKey =
   | 'live'
   | 'listen-along'
+  | 'party'
   | 'overview'
   | 'history'
   | 'playlists'
   | 'overlap'
   | 'profiles';
+
+/**
+ * Extracts a guest Party Queue room code from `/party/:code` (returns null for `/party` or other routes).
+ */
+export function extractGuestPartyCode(rawPathname: string): string | null {
+  const trimmed = rawPathname.replace(/\/+$/, '');
+  const match = /^\/party\/([^/]+)$/i.exec(trimmed);
+  if (!match) return null;
+  try {
+    const decoded = decodeURIComponent(match[1]).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return match[1].trim() || null;
+  }
+}
 
 export interface AppRouteState {
   activeTab: NavKey;
@@ -25,6 +41,7 @@ export interface UseAppRouterResult extends AppRouteState {
 const TAB_TO_PATH: Record<NavKey, string> = {
   live: '/live',
   'listen-along': '/listen-along',
+  party: '/party',
   overview: '/overview',
   history: '/history',
   playlists: '/playlists',
@@ -35,6 +52,7 @@ const TAB_TO_PATH: Record<NavKey, string> = {
 const TAB_TITLES: Record<NavKey, string> = {
   live: 'Live — bside',
   'listen-along': 'Listen along — bside',
+  party: 'Party queue — bside',
   overview: 'Overview — bside',
   history: 'History — bside',
   playlists: 'Playlists — bside',
@@ -46,6 +64,7 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/': 'live',
   '/live': 'live',
   '/listen-along': 'listen-along',
+  '/party': 'party',
   '/overview': 'overview',
   '/history': 'history',
   '/playlists': 'playlists',

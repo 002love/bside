@@ -636,3 +636,94 @@ async fn demo_player_listen_along_and_auth_are_simulated() {
     drop(rt);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn party_queue_works_end_to_end_in_demo_mode() {
+    let dir = temp_dir("party-demo");
+    let db_path = dir.join("history.db");
+    let now = Utc::now().timestamp_millis();
+    let ds = generate_dataset(&db_path, 7, now).expect("generate demo dataset");
+    let rt = DemoRuntime::start(ds, db_path, dir.join("demo-cache"), 1.0).await;
+    let app = rt.router(AllowedHosts::default());
+
+    // Start party room as host
+    let (status, started) = post(
+        &app,
+        "/api/party/start",
+        json!({
+            "room_name": "Demo House Party",
+            "max_tracks_per_guest": 3,
+            "cooldown_secs": 0
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start party -> {started}");
+    let code = started["code"].as_str().expect("room code").to_string();
+
+    // Pick a real track from the demo catalog that isn't currently playing
+    let current_uri = get(&app, "/api/player").await["track"]["uri"]
+        .as_str()
+        .map(str::to_string);
+    let sample_track = rt
+        .catalog
+        .tracks
+        .iter()
+        .find(|t| Some(t.uri.as_str()) != current_uri.as_deref())
+        .expect("non-playing track in catalog");
+    let query_word = sample_track
+        .name
+        .split_whitespace()
+        .next()
+        .unwrap_or(&sample_track.name);
+    let search_url = format!(
+        "/api/party/room/{code}/search?q={}",
+        url::form_urlencoded::byte_serialize(query_word.as_bytes()).collect::<String>()
+    );
+    let search = get(&app, &search_url).await;
+    let items = search["items"].as_array().expect("search items");
+    assert!(
+        !items.is_empty(),
+        "expected demo catalog search for '{query_word}' to return tracks"
+    );
+    let target_uri = items
+        .iter()
+        .filter_map(|i| i["uri"].as_str())
+        .find(|u| Some(*u) != current_uri.as_deref())
+        .expect("non-playing search result")
+        .to_string();
+
+    // Queue it as a guest
+    let (status, queued) = post(
+        &app,
+        &format!("/api/party/room/{code}/queue"),
+        json!({
+            "track_uri": target_uri,
+            "guest_name": "Jordan"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "guest queue -> {queued}");
+    assert_eq!(queued["ok"], true);
+    assert_eq!(queued["entry"]["guest_name"], "Jordan");
+
+    // Verify it landed on DemoPlayer's real upcoming queue!
+    let player_state = get(&app, "/api/player").await;
+    let queue_next = player_state["queue_next"].as_array().expect("queue_next");
+    assert!(
+        queue_next
+            .iter()
+            .any(|item| item["uri"].as_str() == Some(target_uri.as_str())),
+        "expected queued track {target_uri} in demo player queue_next"
+    );
+
+    // Guest room view reflects the queued request and guest count
+    let room = get(&app, &format!("/api/party/room/{code}")).await;
+    assert_eq!(room["room_name"], "Demo House Party");
+    assert!(room["requests"].as_array().unwrap().iter().any(|r| {
+        r["track_uri"].as_str() == Some(target_uri.as_str())
+            && r["guest_name"].as_str() == Some("Jordan")
+    }));
+
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}

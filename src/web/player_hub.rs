@@ -9,8 +9,10 @@ use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
+use crate::party::PartyPlayerAdapter;
 use crate::spotify::{
-    PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, player as spotify_player,
+    PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
+    lookup_track_by_uri, player as spotify_player, search_tracks,
 };
 
 pub struct PlayerHub {
@@ -466,5 +468,60 @@ impl ListenAlongPlayerAdapter for HubPlayerAdapter {
             let snap = self.player.snapshot().await;
             player_snapshot_to_observation(&snap, now_ms)
         })
+    }
+}
+
+pub(super) struct HubPartyAdapter {
+    player: Arc<PlayerHub>,
+}
+
+impl HubPartyAdapter {
+    pub(super) fn new(player: Arc<PlayerHub>) -> Self {
+        Self { player }
+    }
+}
+
+impl PartyPlayerAdapter for HubPartyAdapter {
+    fn add_to_queue(
+        &self,
+        track_uri: String,
+        device_id: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
+        Box::pin(async move {
+            let (uri, _dev, snap) = self
+                .player
+                .add_to_queue(&track_uri, device_id.as_deref())
+                .await?;
+            Ok((uri, snap))
+        })
+    }
+
+    fn search_tracks(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>> {
+        Box::pin(async move {
+            let session = self.player.resolve_session_only().await?;
+            search_tracks(&session, &query, limit)
+                .await
+                .map_err(|e| PlayerError::command_failed(e.to_string()))
+        })
+    }
+
+    fn lookup_track(
+        &self,
+        track_uri: String,
+    ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
+        Box::pin(async move {
+            let session = self.player.resolve_session_only().await?;
+            lookup_track_by_uri(&session, &track_uri)
+                .await
+                .map_err(|e| PlayerError::command_failed(e.to_string()))
+        })
+    }
+
+    fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
+        Box::pin(async move { self.player.snapshot().await })
     }
 }

@@ -1,0 +1,67 @@
+name: Bug report
+description: Report something that isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        **Never paste `credentials.json`, access tokens, or private friend data** into a public issue.
+        For questions or troubleshooting, please use [GitHub Discussions](https://github.com/002love/bside/discussions) instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, UI actions, or settings needed to trigger the issue.
+      placeholder: |
+        1. Run `bside ...`
+        2. Click '...'
+        3. See error
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: bside version
+      description: Output of `bside --version`, release tag, or commit hash.
+      placeholder: e.g. v0.13.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Installation method
+      options:
+        - CLI binary (install script / GitHub Release)
+        - Desktop app (Tauri)
+        - Docker / Docker Compose
+        - Built from source
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system & environment
+      description: OS version, architecture, and browser (if UI-related).
+      placeholder: e.g. macOS 15.3 (arm64), Arch Linux x86_64, Windows 11
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Relevant terminal output, `bside service logs`, or browser console errors (redact any personal info).
+      render: shell

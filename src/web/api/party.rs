@@ -1,0 +1,547 @@
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
+use axum::http::header::{COOKIE, HeaderMap, HeaderValue, RETRY_AFTER, SET_COOKIE};
+use axum::http::request::Parts;
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use futures_util::stream::{self, Stream, StreamExt};
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+
+use super::SSE_KEEP_ALIVE_SECS;
+use crate::party::{
+    GuestQueueResponse, GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyHostState,
+    StartPartyRequest, UpdatePartySettingsRequest, generate_guest_id,
+};
+use crate::spotify::SearchTrackItem;
+use crate::web::error::{ApiError, party_error_response};
+use crate::web::router::AppState;
+
+const GUEST_COOKIE_NAME: &str = "bside_party_guest";
+const GUEST_HEADER_NAME: &str = "x-party-guest-id";
+
+/// Extracts the caller's remote IP when available (`ConnectInfo` or reverse-proxy headers),
+/// returning `None` cleanly in unit tests using `tower::ServiceExt::oneshot`.
+pub(in crate::web) struct MaybeRemoteIp(pub Option<String>);
+
+impl<S: Send + Sync> FromRequestParts<S> for MaybeRemoteIp {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(ConnectInfo(addr)) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
+            let ip = addr.ip();
+            if !ip.is_loopback() {
+                return Ok(Self(Some(ip.to_string())));
+            }
+        }
+        if let Some(forwarded) = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(Self(Some(forwarded.to_string())));
+        }
+        if let Some(real_ip) = parts
+            .headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(Self(Some(real_ip.to_string())));
+        }
+        if let Some(ConnectInfo(addr)) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
+            return Ok(Self(Some(addr.ip().to_string())));
+        }
+        Ok(Self(None))
+    }
+}
+
+fn sanitize_guest_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if (4..=64).contains(&trimmed.len())
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    for value in headers.get_all(COOKIE) {
+        let Ok(raw) = value.to_str() else {
+            continue;
+        };
+        for pair in raw.split(';') {
+            let Some((k, v)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if k.trim() == name {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the guest's ID from `X-Party-Guest-Id` or the `bside_party_guest` cookie,
+/// minting a fresh ID (and returning `needs_cookie = true`) if neither is present.
+fn resolve_guest_id(headers: &HeaderMap) -> (String, bool) {
+    if let Some(header_id) = headers
+        .get(GUEST_HEADER_NAME)
+        .and_then(|v| v.to_str().ok())
+        .and_then(sanitize_guest_id)
+    {
+        let has_cookie = extract_cookie(headers, GUEST_COOKIE_NAME)
+            .and_then(|v| sanitize_guest_id(&v))
+            .is_some();
+        return (header_id, !has_cookie);
+    }
+    if let Some(cookie_id) = extract_cookie(headers, GUEST_COOKIE_NAME)
+        .and_then(|v| sanitize_guest_id(&v))
+    {
+        return (cookie_id, false);
+    }
+    (generate_guest_id(), true)
+}
+
+fn attach_guest_cookie(mut response: Response, guest_id: &str, needs_cookie: bool) -> Response {
+    if needs_cookie
+        && let Ok(val) = HeaderValue::from_str(&format!(
+            "{GUEST_COOKIE_NAME}={guest_id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
+        ))
+    {
+        response.headers_mut().append(SET_COOKIE, val);
+    }
+    response
+}
+
+fn party_error_with_retry(err: crate::party::PartyError) -> Response {
+    let retry_after = err.retry_after_secs;
+    let mut response = party_error_response(err).into_response();
+    if let Some(secs) = retry_after
+        && let Ok(val) = HeaderValue::from_str(&secs.to_string())
+    {
+        response.headers_mut().insert(RETRY_AFTER, val);
+    }
+    response
+}
+
+fn host_state_to_sse_event(state: &PartyHostState) -> Event {
+    let data = serde_json::to_string(state).unwrap_or_else(|_| "{}".to_string());
+    Event::default().event("party").data(data)
+}
+
+fn guest_room_to_sse_event(snapshot: &PartyGuestRoomSnapshot) -> Event {
+    let data = serde_json::to_string(snapshot).unwrap_or_else(|_| "{}".to_string());
+    Event::default().event("party_room").data(data)
+}
+
+fn guest_closed_sse_event() -> Event {
+    Event::default()
+        .event("party_closed")
+        .data(r#"{"closed":true}"#)
+}
+
+async fn resolve_host_display_name(state: &AppState) -> Option<String> {
+    if let Some(profile) = state.account_profile.read().await.as_ref() {
+        let name = profile.display_name.trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+        let username = profile.username.trim();
+        if !username.is_empty() {
+            return Some(username.to_string());
+        }
+    }
+    let live = state.live.snapshot().await;
+    live.account_profile
+        .map(|p| {
+            if !p.display_name.trim().is_empty() {
+                p.display_name
+            } else {
+                p.username
+            }
+        })
+        .or(live.account)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+// --- Host endpoints (strictly protected by local_request_guard) ------------------------------
+
+pub(in crate::web) async fn api_party_state(State(state): State<AppState>) -> Json<PartyHostState> {
+    Json(state.party.host_state().await)
+}
+
+pub(in crate::web) async fn api_party_stream(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+    let rx = state.party.subscribe_host();
+    let initial = state.party.host_state().await;
+
+    let initial_stream = stream::once(async move {
+        Ok::<Event, Infallible>(host_state_to_sse_event(&initial))
+    });
+
+    let updates_stream = BroadcastStream::new(rx).filter_map(|item| async move {
+        match item {
+            Ok(host_state) => Some(Ok::<Event, Infallible>(host_state_to_sse_event(
+                &host_state,
+            ))),
+            Err(BroadcastStreamRecvError::Lagged(_)) => None,
+        }
+    });
+
+    Sse::new(initial_stream.chain(updates_stream)).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
+            .text("keep-alive"),
+    )
+}
+
+pub(in crate::web) async fn api_party_start(
+    State(state): State<AppState>,
+    body: Option<Json<StartPartyRequest>>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    let req = body.map(|Json(v)| v).unwrap_or_default();
+    let host_name = resolve_host_display_name(&state).await;
+    let party_state = state
+        .party
+        .start(req, host_name)
+        .await
+        .map_err(party_error_response)?;
+    Ok(Json(party_state))
+}
+
+pub(in crate::web) async fn api_party_stop(State(state): State<AppState>) -> Json<PartyHostState> {
+    Json(state.party.stop().await)
+}
+
+pub(in crate::web) async fn api_party_pause(
+    State(state): State<AppState>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .pause()
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+pub(in crate::web) async fn api_party_resume(
+    State(state): State<AppState>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .resume()
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+pub(in crate::web) async fn api_party_regenerate(
+    State(state): State<AppState>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .regenerate_code()
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+pub(in crate::web) async fn api_party_settings(
+    State(state): State<AppState>,
+    Json(req): Json<UpdatePartySettingsRequest>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .update_settings(req)
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct GuestModerationBody {
+    guest_id: String,
+}
+
+pub(in crate::web) async fn api_party_block_guest(
+    State(state): State<AppState>,
+    Json(body): Json<GuestModerationBody>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .block_guest(&body.guest_id)
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+pub(in crate::web) async fn api_party_unblock_guest(
+    State(state): State<AppState>,
+    Json(body): Json<GuestModerationBody>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .unblock_guest(&body.guest_id)
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct DismissRequestBody {
+    id: u64,
+}
+
+pub(in crate::web) async fn api_party_dismiss_request(
+    State(state): State<AppState>,
+    Json(body): Json<DismissRequestBody>,
+) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    state
+        .party
+        .dismiss_request(body.id)
+        .await
+        .map(Json)
+        .map_err(party_error_response)
+}
+
+// --- Guest endpoints (room code gated) -------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+pub(in crate::web) struct GuestRoomQuery {
+    name: Option<String>,
+}
+
+pub(in crate::web) async fn api_party_guest_room(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Query(query): Query<GuestRoomQuery>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+) -> Response {
+    let (guest_id, needs_cookie) = resolve_guest_id(&headers);
+    match state
+        .party
+        .guest_room_snapshot(
+            &code,
+            &guest_id,
+            query.name.as_deref(),
+            remote_ip.as_deref(),
+        )
+        .await
+    {
+        Ok(snapshot) => attach_guest_cookie(Json(snapshot).into_response(), &guest_id, needs_cookie),
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(in crate::web) struct GuestJoinBody {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+pub(in crate::web) async fn api_party_guest_join(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+    body: Option<Json<GuestJoinBody>>,
+) -> Response {
+    let (guest_id, needs_cookie) = resolve_guest_id(&headers);
+    let name = body.and_then(|Json(b)| b.name);
+    match state
+        .party
+        .guest_room_snapshot(&code, &guest_id, name.as_deref(), remote_ip.as_deref())
+        .await
+    {
+        Ok(snapshot) => attach_guest_cookie(Json(snapshot).into_response(), &guest_id, needs_cookie),
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(in crate::web) struct GuestSearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct GuestSearchResponse {
+    query: String,
+    items: Vec<SearchTrackItem>,
+}
+
+pub(in crate::web) async fn api_party_guest_search(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Query(query): Query<GuestSearchQuery>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+) -> Response {
+    let (guest_id, needs_cookie) = resolve_guest_id(&headers);
+    let limit = query.limit.unwrap_or(10).clamp(1, 20);
+    match state
+        .party
+        .guest_search(&code, &guest_id, remote_ip.as_deref(), &query.q, limit)
+        .await
+    {
+        Ok(items) => {
+            let resp = Json(GuestSearchResponse {
+                query: query.q,
+                items,
+            })
+            .into_response();
+            attach_guest_cookie(resp, &guest_id, needs_cookie)
+        }
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct GuestQueueBody {
+    track_uri: String,
+    #[serde(default)]
+    guest_name: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    artist_name: Option<String>,
+    #[serde(default)]
+    album_name: Option<String>,
+    #[serde(default)]
+    cover_url: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+}
+
+pub(in crate::web) async fn api_party_guest_queue(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+    Json(body): Json<GuestQueueBody>,
+) -> Response {
+    let (guest_id, needs_cookie) = resolve_guest_id(&headers);
+    let hint = GuestTrackMetadataHint {
+        name: body.name,
+        artist_name: body.artist_name,
+        album_name: body.album_name,
+        cover_url: body.cover_url,
+        duration_ms: body.duration_ms,
+    };
+    match state
+        .party
+        .guest_queue_track(
+            &code,
+            &guest_id,
+            body.guest_name.as_deref(),
+            remote_ip.as_deref(),
+            &body.track_uri,
+            hint,
+        )
+        .await
+    {
+        Ok(res) => {
+            let resp: Response = Json::<GuestQueueResponse>(res).into_response();
+            attach_guest_cookie(resp, &guest_id, needs_cookie)
+        }
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(in crate::web) struct GuestStreamQuery {
+    guest_id: Option<String>,
+}
+
+pub(in crate::web) async fn api_party_guest_stream(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Query(query): Query<GuestStreamQuery>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+    let guest_id = query
+        .guest_id
+        .as_deref()
+        .and_then(sanitize_guest_id)
+        .or_else(|| {
+            headers
+                .get(GUEST_HEADER_NAME)
+                .and_then(|v| v.to_str().ok())
+                .and_then(sanitize_guest_id)
+        })
+        .or_else(|| extract_cookie(&headers, GUEST_COOKIE_NAME).and_then(|v| sanitize_guest_id(&v)));
+
+    let party_rx = state.party.subscribe_guest_updates();
+    let player_rx = state.player.subscribe();
+
+    let party = state.party.clone();
+    let initial_snapshot = party
+        .guest_room_snapshot_for_stream(&code, guest_id.as_deref(), remote_ip.as_deref())
+        .await;
+
+    let initial_event = match initial_snapshot {
+        Some(snap) => guest_room_to_sse_event(&snap),
+        None => guest_closed_sse_event(),
+    };
+    let initial_stream = stream::once(async move { Ok::<Event, Infallible>(initial_event) });
+
+    let updates_stream = stream::unfold(
+        (party, code, guest_id, remote_ip, party_rx, player_rx, false),
+        |(party, code, guest_id, remote_ip, mut party_rx, mut player_rx, closed)| async move {
+            if closed {
+                return None;
+            }
+            // Any party or player change (a lagged receiver counts as one) sends a fresh
+            // snapshot; a closed channel ends the stream.
+            let res = tokio::select! {
+                res = party_rx.recv() => res.map(|_| ()),
+                res = player_rx.recv() => res.map(|_| ()),
+            };
+            if let Err(broadcast::error::RecvError::Closed) = res {
+                return None;
+            }
+            let snapshot = party
+                .guest_room_snapshot_for_stream(&code, guest_id.as_deref(), remote_ip.as_deref())
+                .await;
+            let closed = snapshot.is_none();
+            let ev = match snapshot {
+                Some(snap) => guest_room_to_sse_event(&snap),
+                None => guest_closed_sse_event(),
+            };
+            Some((
+                Ok::<Event, Infallible>(ev),
+                (
+                    party, code, guest_id, remote_ip, party_rx, player_rx, closed,
+                ),
+            ))
+        },
+    );
+
+    Sse::new(initial_stream.chain(updates_stream)).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
+            .text("keep-alive"),
+    )
+}

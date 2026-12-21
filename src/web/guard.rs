@@ -7,11 +7,20 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use super::error::ApiError;
+use crate::party::{PartyGuardSnapshot, PartyManager, normalize_room_code};
 
 // --- Request guard: CSRF and DNS rebinding protection ----------------------------------------
 
+#[derive(Clone, Default)]
+pub(super) struct GuardState {
+    pub(super) allowed_hosts: AllowedHosts,
+    pub(super) party: Option<Arc<PartyManager>>,
+}
+
 /// Middleware applied to every route (API, SSE and static assets) that rejects requests a foreign
-/// website could make the user's browser send. See [`check_local_request`] for the rules.
+/// website could make the user's browser send. See [`check_local_request`] and
+/// [`check_party_guest_request`] for the rules.
+#[allow(dead_code)]
 pub(super) async fn local_request_guard(
     State(allowed_hosts): State<AllowedHosts>,
     request: axum::extract::Request,
@@ -21,6 +30,176 @@ pub(super) async fn local_request_guard(
         Ok(()) => next.run(request).await,
         Err(rejection) => rejection.into_response(),
     }
+}
+
+pub(super) async fn request_guard(
+    State(guard_state): State<GuardState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let local_res = check_local_request(
+        request.method(),
+        request.headers(),
+        &guard_state.allowed_hosts,
+    );
+    if local_res.is_ok() {
+        return next.run(request).await;
+    }
+
+    if let Some(party) = guard_state.party.as_ref() {
+        let party_snap = party.guard_snapshot();
+        if check_party_guest_request(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+            &party_snap,
+        )
+        .is_ok()
+        {
+            return next.run(request).await;
+        }
+    }
+
+    local_res.unwrap_err().into_response()
+}
+
+/// Allows public/tunneled access strictly to an active Party Queue's code-gated guest routes
+/// (`/party/{code}`, `/api/party/room/{code}/*`) and the static bundle assets loaded by those
+/// pages — without ever opening up the host dashboard or admin APIs on that hostname.
+fn check_party_guest_request(
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+    party: &PartyGuardSnapshot,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let Some(active_code) = party.active_code.as_deref() else {
+        return Err(request_forbidden("forbidden_host", "No active party room"));
+    };
+
+    let is_guest_api = extract_party_code_from_prefix(path, "/api/party/room/")
+        .is_some_and(|code| normalize_room_code(code) == active_code);
+    let is_guest_page = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && extract_party_code_from_prefix(path, "/party/")
+            .is_some_and(|code| normalize_room_code(code) == active_code);
+    let is_guest_asset = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && is_party_static_asset_path(path);
+
+    if !is_guest_api && !is_guest_page && !is_guest_asset {
+        return Err(request_forbidden(
+            "forbidden_host",
+            "Host routes are not exposed to party guest origins",
+        ));
+    }
+
+    let Some(own_origin) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|host| parse_any_valid_authority(host, implied_host_port(headers)))
+    else {
+        return Err(request_forbidden("forbidden_host", "Invalid Host header"));
+    };
+
+    if is_guest_asset {
+        let matches_public_host = party
+            .public_url_host
+            .as_deref()
+            .is_some_and(|h| h == own_origin.0);
+        let matches_party_referer = headers
+            .get(header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|r| url::Url::parse(r).ok())
+            .and_then(|u| {
+                extract_party_code_from_prefix(u.path(), "/party/")
+                    .map(normalize_room_code)
+            })
+            .is_some_and(|code| code == active_code);
+
+        if !matches_public_host && !matches_party_referer {
+            return Err(request_forbidden(
+                "forbidden_host",
+                "Static asset access requires an active party room referer or configured public URL",
+            ));
+        }
+        return Ok(());
+    }
+
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Ok(());
+    }
+
+    // Mutating guest requests (POST /api/party/room/{code}/queue or /join) still require
+    // same-origin CSRF protection matching the tunnel/public Host.
+    let allowed = match headers.get(header::ORIGIN) {
+        Some(origin) => origin
+            .to_str()
+            .ok()
+            .and_then(parse_any_valid_origin)
+            .is_some_and(|origin| origin == own_origin),
+        None => !headers
+            .get("sec-fetch-site")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|site| {
+                site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site")
+            }),
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(request_forbidden(
+            "forbidden_origin",
+            "Cross-origin request rejected",
+        ))
+    }
+}
+
+fn extract_party_code_from_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(prefix)?;
+    let code = rest.split('/').next()?;
+    (!code.is_empty()).then_some(code)
+}
+
+fn is_party_static_asset_path(path: &str) -> bool {
+    path.starts_with("/assets/")
+        || path.starts_with("/demo-art/")
+        || path == "/favicon.svg"
+        || path == "/favicon.ico"
+}
+
+fn parse_any_valid_origin(origin: &str) -> Option<(String, u16)> {
+    let (scheme, authority) = origin.split_once("://")?;
+    let default_port = if scheme.eq_ignore_ascii_case("http") {
+        80
+    } else if scheme.eq_ignore_ascii_case("https") {
+        443
+    } else {
+        return None;
+    };
+    parse_any_valid_authority(authority, default_port)
+}
+
+fn parse_any_valid_authority(authority: &str, default_port: u16) -> Option<(String, u16)> {
+    let (host, port) = match authority.rfind(':') {
+        Some(idx) if !authority[idx..].contains(']') => {
+            let port = &authority[idx + 1..];
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (&authority[..idx], port.parse::<u16>().ok()?)
+        }
+        _ => (authority, default_port),
+    };
+
+    if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return Some((format!("[{}]", inner.parse::<Ipv6Addr>().ok()?), port));
+    }
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return Some((ip.to_string(), port));
+    }
+    let normalized = normalize_allowed_host(host).ok()?;
+    if normalized.is_empty() {
+        return None;
+    }
+    Some((normalized, port))
 }
 
 /// Decides whether a request may reach the app.
@@ -99,6 +278,7 @@ fn request_forbidden(code: &str, message: &str) -> (StatusCode, Json<ApiError>) 
         Json(ApiError {
             error: message.to_string(),
             code: Some(code.to_string()),
+            retry_after_secs: None,
         }),
     )
 }
@@ -725,5 +905,201 @@ mod tests {
             );
             assert_eq!(code.as_deref(), Some("forbidden_origin"));
         }
+    }
+
+    #[tokio::test]
+    async fn test_guard_party_guest_routes_isolated_on_tunnel_host() {
+        use crate::listen_along::BoxFuture;
+        use crate::party::{PartyNetworkInfo, PartyPlayerAdapter, StartPartyRequest};
+        use crate::spotify::{PlayerError, PlayerSnapshot, SearchTrackItem};
+
+        struct DummyPartyAdapter;
+        impl PartyPlayerAdapter for DummyPartyAdapter {
+            fn add_to_queue(
+                &self,
+                track_uri: String,
+                _device_id: Option<String>,
+            ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
+                Box::pin(async move { Ok((track_uri, PlayerSnapshot::default())) })
+            }
+            fn search_tracks(
+                &self,
+                _query: String,
+                _limit: usize,
+            ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>> {
+                Box::pin(async move { Ok(Vec::new()) })
+            }
+            fn lookup_track(
+                &self,
+                _track_uri: String,
+            ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
+                Box::pin(async move { Ok(None) })
+            }
+            fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
+                Box::pin(async move { PlayerSnapshot::default() })
+            }
+        }
+
+        async fn ok() -> &'static str {
+            "ok"
+        }
+
+        let party = Arc::new(PartyManager::new(
+            Arc::new(DummyPartyAdapter),
+            PartyNetworkInfo::default(),
+        ));
+        let guard_state = GuardState {
+            allowed_hosts: AllowedHosts::default(),
+            party: Some(Arc::clone(&party)),
+        };
+        let app = Router::new()
+            .route("/api/overview", get(ok))
+            .route("/api/player/pause", axum::routing::post(ok))
+            .route("/api/party", get(ok))
+            .route("/api/party/start", axum::routing::post(ok))
+            .route("/api/party/room/{code}", get(ok))
+            .route("/api/party/room/{code}/search", get(ok))
+            .route("/api/party/room/{code}/queue", axum::routing::post(ok))
+            .route("/party/{code}", get(ok))
+            .route("/assets/app.js", get(ok))
+            .fallback(ok)
+            .layer(axum::middleware::from_fn_with_state(
+                guard_state,
+                request_guard,
+            ));
+
+        let tunnel_host = "jukebox-123.trycloudflare.com";
+
+        // Before party starts, tunnel host is blocked everywhere.
+        let (status, code) =
+            guarded_send(&app, Method::GET, "/party/ABCDEF12", &[("host", tunnel_host)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+
+        // Start a party room with a configured public tunnel URL.
+        let started = party
+            .start(
+                StartPartyRequest {
+                    public_url: Some(format!("https://{tunnel_host}")),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .expect("start party");
+        let room_code = started.code.expect("room code");
+
+        // Active party guest page, API GET, and same-origin API POST work on the tunnel host.
+        for uri in [
+            format!("/party/{room_code}"),
+            format!("/api/party/room/{room_code}"),
+            format!("/api/party/room/{room_code}/search"),
+            "/assets/app.js".to_string(),
+        ] {
+            let (status, _) =
+                guarded_send(&app, Method::GET, &uri, &[("host", tunnel_host)]).await;
+            assert_eq!(status, StatusCode::OK, "GET {uri}");
+        }
+
+        let (status, _) = guarded_send(
+            &app,
+            Method::POST,
+            &format!("/api/party/room/{room_code}/queue"),
+            &[
+                ("host", tunnel_host),
+                ("origin", &format!("https://{tunnel_host}")),
+                ("x-forwarded-proto", "https"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Unconfigured tunnel host STILL works for exact room code + assets with matching Referer.
+        let adhoc_host = "other-tunnel.ngrok-free.app";
+        let (status, _) = guarded_send(
+            &app,
+            Method::GET,
+            &format!("/party/{room_code}"),
+            &[("host", adhoc_host)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = guarded_send(
+            &app,
+            Method::GET,
+            "/assets/app.js",
+            &[
+                ("host", adhoc_host),
+                ("referer", &format!("https://{adhoc_host}/party/{room_code}")),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        // Without Referer on an unconfigured host, static assets are still rejected.
+        let (status, code) =
+            guarded_send(&app, Method::GET, "/assets/app.js", &[("host", adhoc_host)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+
+        // Cross-origin POST to the guest queue endpoint is still rejected (CSRF protection).
+        let (status, code) = guarded_send(
+            &app,
+            Method::POST,
+            &format!("/api/party/room/{room_code}/queue"),
+            &[
+                ("host", tunnel_host),
+                ("origin", "https://evil.example"),
+                ("x-forwarded-proto", "https"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+
+        // Wrong room code is rejected on tunnel host.
+        let (status, code) = guarded_send(
+            &app,
+            Method::GET,
+            "/api/party/room/WRONGCODE",
+            &[("host", tunnel_host)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+
+        // ALL host/admin routes stay strictly blocked on the tunnel host!
+        for (method, uri) in [
+            (Method::GET, "/"),
+            (Method::GET, "/api/overview"),
+            (Method::GET, "/api/party"),
+            (Method::POST, "/api/party/start"),
+            (Method::POST, "/api/player/pause"),
+        ] {
+            let (status, code) = guarded_send(
+                &app,
+                method.clone(),
+                uri,
+                &[
+                    ("host", tunnel_host),
+                    ("origin", &format!("https://{tunnel_host}")),
+                    ("x-forwarded-proto", "https"),
+                ],
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+            assert_eq!(code.as_deref(), Some("forbidden_host"));
+        }
+
+        // Stopping the party closes tunnel access immediately.
+        party.stop().await;
+        let (status, code) = guarded_send(
+            &app,
+            Method::GET,
+            &format!("/party/{room_code}"),
+            &[("host", tunnel_host)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
     }
 }

@@ -24,11 +24,12 @@ use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongManager, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, OwnPlayerObservation,
 };
+use crate::party::PartyPlayerAdapter;
 use crate::spotify::player::percent_to_spotify_volume;
 use crate::spotify::{
     LyricLine, LyricsSource, LyricsSyncType, NamedUri, PlayRequest, PlayerContext, PlayerDevice,
     PlayerError, PlayerQueueItem, PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
-    TrackLyrics,
+    SearchTrackItem, TrackLyrics, parse_spotify_track_uri,
 };
 use crate::web::{
     LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
@@ -128,6 +129,100 @@ impl DemoPlayer {
 
     pub fn hub(&self) -> &Arc<PlayerHub> {
         &self.hub
+    }
+
+    pub fn catalog(&self) -> &Arc<Catalog> {
+        &self.cat
+    }
+
+    pub fn search_catalog(&self, query: &str, limit: usize) -> Vec<SearchTrackItem> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        if let Some(canonical) = parse_spotify_track_uri(trimmed) {
+            return self
+                .lookup_catalog_track(&canonical)
+                .into_iter()
+                .collect();
+        }
+
+        let needle = trimmed.to_lowercase();
+        let tokens: Vec<&str> = needle.split_whitespace().collect();
+        let mut scored: Vec<(i32, usize)> = self
+            .cat
+            .tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tr)| {
+                let title = tr.name.to_lowercase();
+                let artists = self.cat.all_artists_display(idx).to_lowercase();
+                let album = self.cat.albums[tr.album].name.to_lowercase();
+                let haystack = format!("{title} {artists} {album}");
+
+                if !tokens.iter().all(|tok| haystack.contains(tok)) {
+                    return None;
+                }
+
+                let mut score = tr.popularity;
+                if title == needle {
+                    score += 500;
+                } else if title.starts_with(&needle) {
+                    score += 250;
+                } else if title.contains(&needle) {
+                    score += 140;
+                }
+                if artists == needle {
+                    score += 220;
+                } else if artists.starts_with(&needle) {
+                    score += 120;
+                } else if artists.contains(&needle) {
+                    score += 80;
+                }
+                if tr.hit {
+                    score += 25;
+                }
+                Some((score, idx))
+            })
+            .collect();
+
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored
+            .into_iter()
+            .take(limit.clamp(1, 20))
+            .map(|(_, idx)| self.catalog_track_to_search_item(idx))
+            .collect()
+    }
+
+    pub fn lookup_catalog_track(&self, track_uri: &str) -> Option<SearchTrackItem> {
+        let idx = self.cat.track_by_uri(track_uri.trim())?;
+        Some(self.catalog_track_to_search_item(idx))
+    }
+
+    fn catalog_track_to_search_item(&self, idx: usize) -> SearchTrackItem {
+        let tr = &self.cat.tracks[idx];
+        let album = &self.cat.albums[tr.album];
+        let mut artists = vec![NamedUri {
+            uri: self.cat.artists[tr.artist].uri.clone(),
+            name: self.cat.artists[tr.artist].name.clone(),
+        }];
+        for &f in &tr.featured {
+            artists.push(NamedUri {
+                uri: self.cat.artists[f].uri.clone(),
+                name: self.cat.artists[f].name.clone(),
+            });
+        }
+        SearchTrackItem {
+            uri: tr.uri.clone(),
+            name: tr.name.clone(),
+            artists,
+            all_artists: self.cat.all_artists_display(idx),
+            album_name: Some(album.name.clone()),
+            cover_url: Some(self.cat.track_cover_url(idx)),
+            duration_ms: Some(tr.duration_ms),
+            explicit: Some(tr.explicit),
+            spotify_url: spotify_uri_to_url(&tr.uri),
+        }
     }
 
     fn estimated_position(st: &PlayerState, dur: i64, now_ms: i64) -> i64 {
@@ -763,6 +858,54 @@ impl ListenAlongPlayerAdapter for DemoListenAlongAdapter {
 
     fn current_observation(&self, now_ms: i64) -> BoxFuture<'_, OwnPlayerObservation> {
         Box::pin(async move { self.player.observation(now_ms).await })
+    }
+}
+
+/// Party Queue drives the simulated demo player and searches the demo catalog directly.
+pub struct DemoPartyAdapter {
+    player: Arc<DemoPlayer>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl DemoPartyAdapter {
+    pub fn new(player: Arc<DemoPlayer>, wake: Arc<tokio::sync::Notify>) -> Self {
+        Self { player, wake }
+    }
+}
+
+impl PartyPlayerAdapter for DemoPartyAdapter {
+    fn add_to_queue(
+        &self,
+        track_uri: String,
+        device_id: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
+        Box::pin(async move {
+            let (uri, _dev, snap) = self
+                .player
+                .add_to_queue(&track_uri, device_id.as_deref())
+                .await?;
+            self.wake.notify_one();
+            Ok((uri, snap))
+        })
+    }
+
+    fn search_tracks(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>> {
+        Box::pin(async move { Ok(self.player.search_catalog(&query, limit)) })
+    }
+
+    fn lookup_track(
+        &self,
+        track_uri: String,
+    ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
+        Box::pin(async move { Ok(self.player.lookup_catalog_track(&track_uri)) })
+    }
+
+    fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
+        Box::pin(async move { self.player.hub().snapshot().await })
     }
 }
 

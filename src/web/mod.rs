@@ -12,7 +12,9 @@ mod tests;
 pub use guard::{AllowedHosts, normalize_allowed_host};
 pub use live::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot};
 pub use player_hub::PlayerHub;
-pub use router::{build_router, build_router_with_cache, build_router_with_hubs};
+pub use router::{
+    build_router, build_router_with_cache, build_router_with_hubs, build_router_with_party,
+};
 pub use server::{EmbeddedServerHandle, UiConfig, run_server, start_embedded_server};
 
 // Reused by the synthetic `bside demo` backend, which drives the real hubs and router.
