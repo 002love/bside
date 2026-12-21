@@ -6,6 +6,7 @@ import {
   Headphones,
   ListMusic,
   Menu,
+  QrCode,
   Radio,
   Settings,
   SlidersHorizontal,
@@ -31,12 +32,15 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
+import { PartyTab } from '@/components/tabs/PartyTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
+import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { PlaybackProvider, useListenAlongState } from '@/headless';
-import { useAppRouter, type NavKey } from '@/hooks/useAppRouter';
+import { extractGuestPartyCode, useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
+import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useCoverAccent } from '@/lib/extractColor';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
@@ -59,6 +63,7 @@ import type {
 const NAV_ITEMS: { key: NavKey; label: string; icon: typeof Radio }[] = [
   { key: 'live', label: 'Live', icon: Radio },
   { key: 'listen-along', label: 'Listen along', icon: Headphones },
+  { key: 'party', label: 'Party queue', icon: QrCode },
   { key: 'overview', label: 'Overview', icon: BarChart3 },
   { key: 'history', label: 'History', icon: Clock },
   { key: 'playlists', label: 'Playlists', icon: ListMusic },
@@ -187,6 +192,7 @@ function AppShell() {
 
   const live = useLiveFeed();
   const listenAlong = useListenAlongState();
+  const partyHost = usePartyHost();
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
   // between them) and the followed host's, ready before they're needed.
@@ -680,6 +686,23 @@ function AppShell() {
                     className="relative z-10 h-2.5 shrink-0"
                   />
                 )}
+                {item.key === 'party' && partyHost.state?.active && (
+                  <span
+                    className="relative z-10 text-[11px] font-semibold"
+                    style={{
+                      color:
+                        partyHost.state.status === 'paused'
+                          ? 'var(--warning)'
+                          : primaryLiveAccent.accent,
+                    }}
+                  >
+                    {partyHost.state.status === 'paused' ? (
+                      'Paused'
+                    ) : (
+                      <RollingNumber value={partyHost.state.stats.active_guests} />
+                    )}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -927,6 +950,12 @@ function AppShell() {
                   </PageTransition>
                 )}
 
+                {activeTab === 'party' && (
+                  <PageTransition key="party" className="w-full">
+                    <PartyTab party={partyHost} />
+                  </PageTransition>
+                )}
+
                 {activeTab === 'overview' && (
                   <PageTransition key="overview" className="w-full">
                     <OverviewTab
@@ -1078,6 +1107,23 @@ function AppShell() {
 }
 
 export function App() {
+  const [guestPartyCode, setGuestPartyCode] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? extractGuestPartyCode(window.location.pathname) : null,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setGuestPartyCode(extractGuestPartyCode(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  if (guestPartyCode) {
+    return <PartyGuestPage code={guestPartyCode} />;
+  }
+
   return (
     <PlaybackProvider>
       <AppShell />

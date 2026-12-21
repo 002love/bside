@@ -36,14 +36,17 @@ use tokio::sync::{Notify, watch};
 
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
+use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::web::{
-    AllowedHosts, LiveHub, PlayerHub, build_router_with_hubs, print_allowed_hosts, shutdown_signal,
+    AllowedHosts, LiveHub, PlayerHub, build_router_with_party, print_allowed_hosts, shutdown_signal,
 };
 
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
 use dataset::Catalog;
 use live::LiveSim;
-use player::{DemoListenAlongAdapter, DemoPlayer, InterceptState, intercept_spotify_calls};
+use player::{
+    DemoListenAlongAdapter, DemoPartyAdapter, DemoPlayer, InterceptState, intercept_spotify_calls,
+};
 use seed::{DEMO_MARKER_KEY, SeedReport, local_date, write_dataset};
 
 /// Seed used when `--seed` is not given (tuned for good-looking README screenshots).
@@ -91,6 +94,7 @@ pub struct DemoRuntime {
     pub player_hub: Arc<PlayerHub>,
     pub player: Arc<DemoPlayer>,
     pub listen_along: Arc<ListenAlongManager>,
+    pub party: Arc<PartyManager>,
     pub sim: Arc<LiveSim>,
     art: Arc<ArtState>,
     wake: Arc<Notify>,
@@ -104,6 +108,23 @@ impl DemoRuntime {
         cache_dir: PathBuf,
         live_pace: f64,
     ) -> Self {
+        Self::start_with_network(
+            dataset,
+            db_path,
+            cache_dir,
+            live_pace,
+            PartyNetworkInfo::default(),
+        )
+        .await
+    }
+
+    pub async fn start_with_network(
+        dataset: DemoDataset,
+        db_path: PathBuf,
+        cache_dir: PathBuf,
+        live_pace: f64,
+        party_network: PartyNetworkInfo,
+    ) -> Self {
         let now_ms = Utc::now().timestamp_millis();
         let catalog = dataset.catalog;
         let live = Arc::new(LiveHub::new(15, false));
@@ -113,6 +134,10 @@ impl DemoRuntime {
             DemoListenAlongAdapter::new(Arc::clone(&player)),
         )));
         let wake = Arc::new(Notify::new());
+        let party = Arc::new(PartyManager::new(
+            Arc::new(DemoPartyAdapter::new(Arc::clone(&player), Arc::clone(&wake))),
+            party_network,
+        ));
         let sim = LiveSim::new(
             Arc::clone(&catalog),
             Arc::clone(&live),
@@ -137,6 +162,7 @@ impl DemoRuntime {
             player_hub,
             player,
             listen_along,
+            party,
             sim,
             art: Arc::new(ArtState {
                 registry: dataset.art,
@@ -154,12 +180,13 @@ impl DemoRuntime {
     }
 
     pub fn router(&self, allowed_hosts: AllowedHosts) -> Router {
-        let api = build_router_with_hubs(
+        let api = build_router_with_party(
             self.db_path.clone(),
             self.cache_dir.clone(),
             Arc::clone(&self.live),
             Arc::clone(&self.player_hub),
             Arc::clone(&self.listen_along),
+            Arc::clone(&self.party),
             allowed_hosts,
         );
         let art_routes = Router::new()
@@ -296,7 +323,20 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
         dataset.report.profile_events,
     );
 
-    let runtime = DemoRuntime::start(dataset, db_path.clone(), cache_dir, config.live_pace).await;
+    let allowed_host_names: Vec<String> = config
+        .allowed_hosts
+        .iter()
+        .map(str::to_string)
+        .collect();
+    let party_network = PartyNetworkInfo::from_bind(addr.ip(), addr.port(), allowed_host_names);
+    let runtime = DemoRuntime::start_with_network(
+        dataset,
+        db_path.clone(),
+        cache_dir,
+        config.live_pace,
+        party_network,
+    )
+    .await;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let sim_handle = runtime.sim.spawn(shutdown_rx.clone());
     let prefetch = runtime.prefetch_art();
@@ -308,9 +348,12 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
                 let _ = server_shutdown.changed().await;
             }
         };
-        if let Err(err) = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await
+        if let Err(err) = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown)
+        .await
         {
             eprintln!("[error] demo server exited with error: {err:#}");
         }

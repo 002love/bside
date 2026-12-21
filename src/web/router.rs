@@ -19,6 +19,12 @@ use super::api::notifications::{
     api_notifications_liked_sync, api_notifications_settings, api_notifications_test,
     api_notifications_update,
 };
+use super::api::party::{
+    api_party_block_guest, api_party_dismiss_request, api_party_guest_join, api_party_guest_queue,
+    api_party_guest_room, api_party_guest_search, api_party_guest_stream, api_party_pause,
+    api_party_regenerate, api_party_resume, api_party_settings, api_party_start, api_party_state,
+    api_party_stop, api_party_stream, api_party_unblock_guest,
+};
 use super::api::player::{
     api_player_devices, api_player_lyrics, api_player_next, api_player_pause, api_player_play,
     api_player_previous, api_player_queue, api_player_repeat, api_player_resume, api_player_seek,
@@ -31,11 +37,12 @@ use super::api::stats::{
     api_rebuild,
 };
 use super::error::api_not_found;
-use super::guard::{AllowedHosts, local_request_guard};
+use super::guard::{AllowedHosts, GuardState, request_guard};
 use super::live::{AccountProfile, LiveHub};
-use super::player_hub::{HubPlayerAdapter, PlayerHub};
+use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::static_files::serve_static;
 use crate::listen_along::ListenAlongManager;
+use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::{LyricsCache, build_lrclib_client};
 
 #[derive(Clone)]
@@ -45,6 +52,7 @@ pub(super) struct AppState {
     pub(super) live: Arc<LiveHub>,
     pub(super) player: Arc<PlayerHub>,
     pub(super) listen_along: Arc<ListenAlongManager>,
+    pub(super) party: Arc<PartyManager>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
@@ -83,14 +91,43 @@ pub fn build_router_with_hubs(
     listen_along: Arc<ListenAlongManager>,
     allowed_hosts: AllowedHosts,
 ) -> Router {
+    let party = Arc::new(PartyManager::new(
+        Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+        PartyNetworkInfo::default(),
+    ));
+    build_router_with_party(
+        db_path,
+        cache_dir,
+        live,
+        player,
+        listen_along,
+        party,
+        allowed_hosts,
+    )
+}
+
+pub fn build_router_with_party(
+    db_path: PathBuf,
+    cache_dir: PathBuf,
+    live: Arc<LiveHub>,
+    player: Arc<PlayerHub>,
+    listen_along: Arc<ListenAlongManager>,
+    party: Arc<PartyManager>,
+    allowed_hosts: AllowedHosts,
+) -> Router {
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
+    let guard_state = GuardState {
+        allowed_hosts,
+        party: Some(Arc::clone(&party)),
+    };
     let state = AppState {
         db_path: Arc::new(db_path),
         cache_dir: Arc::new(cache_dir),
         live,
         player,
         listen_along,
+        party,
         account_profile,
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
@@ -148,14 +185,33 @@ pub fn build_router_with_hubs(
         )
         .route("/notifications/test", post(api_notifications_test))
         .route("/notifications/liked/sync", post(api_notifications_liked_sync))
+        .route("/party", get(api_party_state))
+        .route("/party/stream", get(api_party_stream))
+        .route("/party/start", post(api_party_start))
+        .route("/party/stop", post(api_party_stop))
+        .route("/party/pause", post(api_party_pause))
+        .route("/party/resume", post(api_party_resume))
+        .route("/party/regenerate", post(api_party_regenerate))
+        .route(
+            "/party/settings",
+            patch(api_party_settings).post(api_party_settings),
+        )
+        .route("/party/guests/block", post(api_party_block_guest))
+        .route("/party/guests/unblock", post(api_party_unblock_guest))
+        .route("/party/requests/dismiss", post(api_party_dismiss_request))
+        .route("/party/room/{code}", get(api_party_guest_room))
+        .route("/party/room/{code}/stream", get(api_party_guest_stream))
+        .route("/party/room/{code}/join", post(api_party_guest_join))
+        .route("/party/room/{code}/search", get(api_party_guest_search))
+        .route("/party/room/{code}/queue", post(api_party_guest_queue))
         .fallback(api_not_found);
 
     Router::new()
         .nest("/api", api_router)
         .fallback(serve_static)
         .layer(axum::middleware::from_fn_with_state(
-            allowed_hosts,
-            local_request_guard,
+            guard_state,
+            request_guard,
         ))
         .with_state(state)
 }

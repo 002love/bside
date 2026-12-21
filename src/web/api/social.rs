@@ -45,6 +45,7 @@ pub(in crate::web) async fn api_social(
                         Json(ApiError {
                             error: "Missing required 'user' query parameter".to_string(),
                             code: Some("invalid_input".to_string()),
+                            retry_after_secs: None,
                         }),
                     ));
                 }

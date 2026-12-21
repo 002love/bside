@@ -1493,3 +1493,311 @@ async fn player_lyrics_endpoint_handles_offline_and_non_track_uris() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[tokio::test]
+async fn test_party_endpoints_lifecycle_moderation_and_sse() {
+    use crate::party::{PartyManager, PartyNetworkInfo, PartyPlayerAdapter};
+    use crate::spotify::{PlayerError, PlayerTrack, SearchTrackItem};
+
+    struct TestPartyAdapter {
+        player: Arc<PlayerHub>,
+        tracks: Vec<SearchTrackItem>,
+    }
+
+    impl PartyPlayerAdapter for TestPartyAdapter {
+        fn add_to_queue(
+            &self,
+            track_uri: String,
+            _device_id: Option<String>,
+        ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
+            Box::pin(async move { Ok((track_uri, self.player.snapshot().await)) })
+        }
+
+        fn search_tracks(
+            &self,
+            query: String,
+            limit: usize,
+        ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>> {
+            Box::pin(async move {
+                let q = query.to_lowercase();
+                Ok(self
+                    .tracks
+                    .iter()
+                    .filter(|t| t.name.to_lowercase().contains(&q))
+                    .take(limit)
+                    .cloned()
+                    .collect())
+            })
+        }
+
+        fn lookup_track(
+            &self,
+            track_uri: String,
+        ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
+            Box::pin(async move {
+                Ok(self.tracks.iter().find(|t| t.uri == track_uri).cloned())
+            })
+        }
+
+        fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
+            Box::pin(async move { self.player.snapshot().await })
+        }
+    }
+
+    let db_path = make_temp_db_path("party-endpoints");
+    let _ = Database::open(&db_path).expect("open db");
+    let live = Arc::new(LiveHub::new(15, false));
+    let player = Arc::new(PlayerHub::new(false));
+    player
+        .publish(PlayerSnapshot {
+            connected: true,
+            is_playing: true,
+            track: Some(PlayerTrack {
+                uri: "spotify:track:0000000000000000000000".to_string(),
+                name: "Host Song".to_string(),
+                artists: vec![],
+                all_artists: "Host".to_string(),
+                album: None,
+                cover_url: None,
+                duration_ms: 180_000,
+                item_type: "track".to_string(),
+                spotify_url: "https://open.spotify.com/track/0000000000000000000000".to_string(),
+            }),
+            ..PlayerSnapshot::default()
+        })
+        .await;
+    let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
+        Arc::clone(&player),
+    ))));
+    let party = Arc::new(PartyManager::new(
+        Arc::new(TestPartyAdapter {
+            player: Arc::clone(&player),
+            tracks: vec![
+                SearchTrackItem {
+                    uri: "spotify:track:1111111111111111111111".to_string(),
+                    name: "Midnight City".to_string(),
+                    artists: vec![],
+                    all_artists: "M83".to_string(),
+                    album_name: Some("Hurry Up".to_string()),
+                    cover_url: None,
+                    duration_ms: Some(243_000),
+                    explicit: Some(false),
+                    spotify_url: "https://open.spotify.com/track/1111111111111111111111"
+                        .to_string(),
+                },
+                SearchTrackItem {
+                    uri: "spotify:track:2222222222222222222222".to_string(),
+                    name: "Midnight Rain".to_string(),
+                    artists: vec![],
+                    all_artists: "Taylor".to_string(),
+                    album_name: None,
+                    cover_url: None,
+                    duration_ms: Some(174_000),
+                    explicit: Some(false),
+                    spotify_url: "https://open.spotify.com/track/2222222222222222222222"
+                        .to_string(),
+                },
+            ],
+        }),
+        PartyNetworkInfo::default(),
+    ));
+
+    let app = build_router_with_party(
+        db_path.clone(),
+        db_path.parent().unwrap().join("cache"),
+        live,
+        player,
+        listen_along,
+        party,
+        AllowedHosts::default(),
+    );
+
+    // Initially inactive
+    let (status, initial) = get_json(&app, "/api/party").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial["active"], false);
+
+    // Start room with cap=1, cooldown=30s
+    let start_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .method(Method::POST)
+                .uri("/api/party/start")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"room_name":"Test Party","max_tracks_per_guest":1,"cooldown_secs":30}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .expect("start party");
+    assert_eq!(start_resp.status(), StatusCode::OK);
+    let started: Value = serde_json::from_slice(
+        &axum::body::to_bytes(start_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let code = started["code"].as_str().expect("room code").to_string();
+
+    // Guest joins -> receives Set-Cookie + room snapshot
+    let join_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri(format!("/api/party/room/{code}?name=Maya"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("guest join");
+    assert_eq!(join_resp.status(), StatusCode::OK);
+    assert!(join_resp.headers().get(header::SET_COOKIE).is_some());
+    let joined: Value = serde_json::from_slice(
+        &axum::body::to_bytes(join_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let guest_id = joined["you"]["guest_id"].as_str().expect("guest id").to_string();
+    assert_eq!(joined["room_name"], "Test Party");
+    assert_eq!(joined["you"]["name"], "Maya");
+
+    // Guest searches tracks
+    let search_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri(format!("/api/party/room/{code}/search?q=midnight"))
+                .header("x-party-guest-id", &guest_id)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("guest search");
+    assert_eq!(search_resp.status(), StatusCode::OK);
+    let searched: Value = serde_json::from_slice(
+        &axum::body::to_bytes(search_resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(searched["items"].as_array().unwrap().len(), 2);
+
+    // Guest queues first song
+    let queue_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .method(Method::POST)
+                .uri(format!("/api/party/room/{code}/queue"))
+                .header("x-party-guest-id", &guest_id)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"track_uri":"spotify:track:1111111111111111111111"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .expect("queue 1");
+    assert_eq!(queue_resp.status(), StatusCode::OK);
+
+    // Immediate second queue hits rate limit with Retry-After header
+    let rl_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .method(Method::POST)
+                .uri(format!("/api/party/room/{code}/queue"))
+                .header("x-party-guest-id", &guest_id)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"track_uri":"spotify:track:2222222222222222222222"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .expect("queue 2");
+    assert_eq!(rl_resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(rl_resp.headers().get(header::RETRY_AFTER).is_some());
+
+    // Host blocks guest -> 403 guest_blocked
+    let blk_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .method(Method::POST)
+                .uri("/api/party/guests/block")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(r#"{{"guest_id":"{guest_id}"}}"#)))
+                .unwrap(),
+        )
+        .await
+        .expect("block guest");
+    assert_eq!(blk_resp.status(), StatusCode::OK);
+
+    let blocked_search = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri(format!("/api/party/room/{code}/search?q=midnight"))
+                .header("x-party-guest-id", &guest_id)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("blocked search");
+    assert_eq!(blocked_search.status(), StatusCode::FORBIDDEN);
+
+    // Host SSE stream emits initial `event: party`
+    let sse_resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri("/api/party/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("host sse");
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let mut stream = sse_resp.into_body().into_data_stream();
+    let first_chunk = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("sse chunk")
+        .expect("chunk")
+        .expect("bytes");
+    let text = String::from_utf8_lossy(&first_chunk);
+    assert!(text.contains("event: party"));
+
+    // Guest SSE stream emits initial `event: party_room`
+    let g_sse = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri(format!("/api/party/room/{code}/stream?guest_id={guest_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("guest sse");
+    assert_eq!(g_sse.status(), StatusCode::OK);
+    let mut g_stream = g_sse.into_body().into_data_stream();
+    let g_chunk = tokio::time::timeout(Duration::from_secs(2), g_stream.next())
+        .await
+        .expect("guest sse chunk")
+        .expect("chunk")
+        .expect("bytes");
+    assert!(String::from_utf8_lossy(&g_chunk).contains("event: party_room"));
+
+    // Stop room -> guest gets 404
+    let (status, stopped) = post_json(&app, "/api/party/stop").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stopped["active"], false);
+
+    let (status, _) = get_json(&app, &format!("/api/party/room/{code}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_file(&db_path);
+}

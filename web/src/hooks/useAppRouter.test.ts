@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildUrl,
+  extractGuestPartyCode,
   normalizePathname,
   parseLocation,
   type AppRouteState,
@@ -10,6 +11,7 @@ import {
 const ALL_TABS: NavKey[] = [
   'live',
   'listen-along',
+  'party',
   'overview',
   'history',
   'playlists',
@@ -51,6 +53,7 @@ describe('parseLocation', () => {
     ['/', 'live'],
     ['/live', 'live'],
     ['/listen-along', 'listen-along'],
+    ['/party', 'party'],
     ['/overview', 'overview'],
     ['/history', 'history'],
     ['/playlists', 'playlists'],
@@ -113,6 +116,7 @@ describe('buildUrl', () => {
   it.each<[NavKey, string]>([
     ['live', '/live'],
     ['listen-along', '/listen-along'],
+    ['party', '/party'],
     ['overview', '/overview'],
     ['history', '/history'],
     ['playlists', '/playlists'],
@@ -178,5 +182,20 @@ describe('parseLocation <-> buildUrl', () => {
     ['/unknown', '?friend=bob', '/live'],
   ])('canonicalizes %s%s to %s', (pathname, search, canonical) => {
     expect(buildUrl(parseLocation(pathname, search))).toBe(canonical);
+  });
+});
+
+describe('extractGuestPartyCode', () => {
+  it('extracts room codes from /party/:code paths', () => {
+    expect(extractGuestPartyCode('/party/K7M9P2WX')).toBe('K7M9P2WX');
+    expect(extractGuestPartyCode('/party/k7m9-p2wx/')).toBe('k7m9-p2wx');
+    expect(extractGuestPartyCode('/PARTY/ABCD1234')).toBe('ABCD1234');
+  });
+
+  it('returns null for host /party route and unrelated paths', () => {
+    expect(extractGuestPartyCode('/party')).toBeNull();
+    expect(extractGuestPartyCode('/party/')).toBeNull();
+    expect(extractGuestPartyCode('/party/code/extra')).toBeNull();
+    expect(extractGuestPartyCode('/live')).toBeNull();
   });
 });
