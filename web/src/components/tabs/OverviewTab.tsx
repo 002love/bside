@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -52,7 +52,6 @@ export interface OverviewTabProps {
   days: number | null;
   refreshTick: number;
   avatarMap: AvatarMap;
-  liveStrip?: ReactNode;
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenFriend?: (userUri: string) => void;
 }
@@ -89,7 +88,6 @@ export function OverviewTab({
   days,
   refreshTick,
   avatarMap,
-  liveStrip,
   onSelectPlaylist,
   onOpenFriend,
 }: OverviewTabProps) {
@@ -210,7 +208,6 @@ export function OverviewTab({
           <div className="h-7 w-32 rounded bg-white/[0.07]" />
           <div className="mt-2 h-3.5 w-48 rounded bg-white/[0.04]" />
         </div>
-        {liveStrip}
         <div className="px-6 lg:px-8">
           <div className="grid grid-cols-2 border-y border-white/[0.08] divide-y divide-white/[0.07] lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -238,7 +235,6 @@ export function OverviewTab({
             {timeframeLabel} · {scopeLabel}
           </p>
         </div>
-        {liveStrip}
         <div className="px-6 py-8 lg:px-8">
           <EmptyState
             title="No listening activity recorded yet"
@@ -350,9 +346,6 @@ export function OverviewTab({
           </span>
         )}
       </header>
-
-      {/* Live Strip (when present) */}
-      {liveStrip}
 
       {/* Hairline KPI Strip — Zero Card Boxes */}
       <section className="px-6 lg:px-8">

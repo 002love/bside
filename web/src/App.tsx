@@ -23,7 +23,6 @@ import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import { LiveNowSection } from '@/components/LiveNowSection';
 import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PixelEq } from '@/components/PixelEq';
@@ -33,6 +32,7 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
+import { NowTab } from '@/components/tabs/NowTab';
 import { PartyTab } from '@/components/tabs/PartyTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
@@ -931,13 +931,17 @@ function AppShell() {
               <AnimatePresence mode="wait">
                 {activeTab === 'live' && (
                   <PageTransition key="live" className="w-full">
-                    <LiveNowSection
+                    <NowTab
                       live={live}
-                      mode="full"
-                      selectedUsers={selectedUsers}
+                      refreshTick={refreshTick}
                       avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
+                      selfUri={accountProfile?.user_uri ?? null}
+                      partyGuests={
+                        partyHost.state?.active ? partyHost.state.stats.active_guests : null
+                      }
                       onOpenFriend={handleOpenFriend}
+                      onSelectPlaylist={handleSelectPlaylist}
+                      onOpenParty={() => navigateTab('party')}
                       onConnectSpotify={handleOpenConnectSpotify}
                     />
                   </PageTransition>
@@ -971,18 +975,6 @@ function AppShell() {
                       avatarMap={avatarMap}
                       onSelectPlaylist={handleSelectPlaylist}
                       onOpenFriend={handleOpenFriend}
-                        liveStrip={
-                        <LiveNowSection
-                          live={live}
-                          mode="compact"
-                          selectedUsers={selectedUsers}
-                          avatarMap={avatarMap}
-                          onOpenFull={() => navigateTab('live')}
-                          onSelectPlaylist={handleSelectPlaylist}
-                          onOpenFriend={handleOpenFriend}
-                          onConnectSpotify={handleOpenConnectSpotify}
-                        />
-                      }
                     />
                   </PageTransition>
                 )}
