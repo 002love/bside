@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike, Utc};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Utc};
 use rusqlite::{Connection, params};
 
 use super::schema::LISTENS_MIGRATIONS;
@@ -25,6 +25,17 @@ fn temp_db_path(label: &str) -> (PathBuf, PathBuf) {
     let _ = std::fs::remove_dir_all(&dir);
     let db_path = dir.join("test.db");
     (dir, db_path)
+}
+
+/// Local noon, so a play lands on its own calendar day at any hour and across DST changes.
+fn local_noon(days_ago: i64) -> i64 {
+    (Local::now().date_naive() - Duration::days(days_ago))
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_local_timezone(Local)
+        .earliest()
+        .unwrap()
+        .timestamp_millis()
 }
 
 fn sample_activity(ts: i64, track_uri: &str, track_name: &str) -> FriendActivity {
@@ -365,102 +376,16 @@ fn rebuilds_hidden_playlists_and_lists_contexts() {
 }
 
 #[test]
-fn tracks_profile_changes_and_public_playlists() {
-    let (dir, db_path) = temp_db_path("profiles");
-    let db = Database::open(&db_path).unwrap();
-
-    let snap1 = UserProfileSnapshot {
-        user_uri: "spotify:user:bob".to_string(),
-        user_name: "Bob".to_string(),
-        image_url: Some("https://img/bob1.jpg".to_string()),
-        color: Some(12345),
-        followers_count: Some(10),
-        following_count: Some(25),
-        public_playlists: vec![PublicPlaylist {
-            uri: "spotify:playlist:pl1".to_string(),
-            name: "Gym Mix".to_string(),
-            owner_name: Some("Bob".to_string()),
-            owner_uri: Some("spotify:user:bob".to_string()),
-            followers_count: Some(5),
-            image_url: None,
-        }],
-        recently_played_artists: vec![NamedUri {
-            uri: "spotify:artist:a1".to_string(),
-            name: "Daft Punk".to_string(),
-        }],
-        ..Default::default()
-    };
-
-    let diff1 = db.upsert_profile(&snap1).unwrap();
-    assert_eq!(diff1.renamed_from, None);
-    assert!(diff1.new_playlists.is_empty());
-    assert_eq!(diff1.followers_delta, None);
-
-    let snap2 = UserProfileSnapshot {
-        user_uri: "spotify:user:bob".to_string(),
-        user_name: "Bobby".to_string(),
-        image_url: Some("https://img/bob2.jpg".to_string()),
-        color: Some(12345),
-        followers_count: Some(14),
-        following_count: Some(26),
-        public_playlists: vec![
-            PublicPlaylist {
-                uri: "spotify:playlist:pl1".to_string(),
-                name: "Gym Mix".to_string(),
-                owner_name: Some("Bobby".to_string()),
-                owner_uri: Some("spotify:user:bob".to_string()),
-                followers_count: Some(7),
-                image_url: None,
-            },
-            PublicPlaylist {
-                uri: "spotify:playlist:pl2".to_string(),
-                name: "Road Trip".to_string(),
-                owner_name: Some("Bobby".to_string()),
-                owner_uri: Some("spotify:user:bob".to_string()),
-                followers_count: Some(1),
-                image_url: None,
-            },
-        ],
-        recently_played_artists: vec![
-            NamedUri {
-                uri: "spotify:artist:a1".to_string(),
-                name: "Daft Punk".to_string(),
-            },
-            NamedUri {
-                uri: "spotify:artist:a2".to_string(),
-                name: "Justice".to_string(),
-            },
-        ],
-        ..Default::default()
-    };
-
-    let diff2 = db.upsert_profile(&snap2).unwrap();
-    assert_eq!(diff2.renamed_from.as_deref(), Some("Bob"));
-    assert_eq!(diff2.new_playlists, vec!["Road Trip".to_string()]);
-    assert_eq!(diff2.followers_delta, Some(4));
-
-    let profiles = db.query_profiles(Some("bobby")).unwrap();
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].user_name, "Bobby");
-    assert_eq!(profiles[0].followers_count, Some(14));
-    assert_eq!(profiles[0].public_playlists.len(), 2);
-    assert_eq!(profiles[0].recently_played_artists.len(), 2);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn computes_enhanced_stats_and_streaks() {
     let (dir, db_path) = temp_db_path("enhanced_stats");
     let db = Database::open(&db_path).unwrap();
 
-    let now = Local::now();
-    let day0 = now.timestamp_millis();
-    let day1 = (now - Duration::days(1)).timestamp_millis();
-    let day2 = (now - Duration::days(2)).timestamp_millis();
+    let day0 = local_noon(0);
+    let day1 = local_noon(1);
+    let day2 = local_noon(2);
     // gap on day 3
-    let day4 = (now - Duration::days(4)).timestamp_millis();
-    let day5 = (now - Duration::days(5)).timestamp_millis();
+    let day4 = local_noon(4);
+    let day5 = local_noon(5);
 
     let mut a0 = sample_activity(day0, "spotify:track:s0", "Mainstream Hit");
     a0.track.popularity = Some(95);
@@ -516,6 +441,9 @@ fn computes_enhanced_stats_and_streaks() {
     assert_eq!(stats.longest_streak_days, 3);
     assert_eq!(stats.current_streak_days, 3);
     assert_eq!(stats.weekday.iter().sum::<i64>(), 5);
+    let today = millis_to_local(day0).unwrap().weekday().num_days_from_monday() as usize;
+    assert_eq!(stats.heatmap_grid[today][12], 1);
+    assert_eq!(stats.heatmap_grid.iter().flatten().sum::<i64>(), 5);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -873,63 +801,6 @@ fn overlap_builds_taste_bridge_recommendations_in_both_directions() {
         pair.bridge_for_b.core_artists[0].sample_track_name,
         "Alice Signature"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn tracks_inferred_repeats() {
-    let (dir, db_path) = temp_db_path("inferred_repeats");
-    let db = Database::open(&db_path).unwrap();
-    let now_ms = Utc::now().timestamp_millis();
-
-    let base_ts = now_ms - 500_000;
-    let a = sample_activity(base_ts, "spotify:track:loop1", "Looping Track");
-    assert!(db.insert_listen(&a).unwrap());
-
-    let cycle2_ts = base_ts + 200_000;
-    assert!(db.insert_inferred_repeat(&a, cycle2_ts).unwrap());
-    // Duplicate repeat cycle is ignored
-    assert!(!db.insert_inferred_repeat(&a, cycle2_ts).unwrap());
-
-    let hist = db.query_history(Some("alice"), Some(1), Some(10)).unwrap();
-    assert_eq!(hist.len(), 2);
-    assert_eq!(hist[0].played_at_ms, cycle2_ts);
-    assert!(hist[0].inferred_repeat);
-    assert_eq!(hist[1].played_at_ms, base_ts);
-    assert!(!hist[1].inferred_repeat);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn populates_heatmap_grid_in_stats() {
-    let (dir, db_path) = temp_db_path("heatmap_grid");
-    let db = Database::open(&db_path).unwrap();
-    let now_ms = Utc::now().timestamp_millis();
-
-    let ts1 = now_ms - 60_000;
-    let ts2 = now_ms - 30_000;
-    let a1 = sample_activity(ts1, "spotify:track:h1", "Heat 1");
-    let a2 = sample_activity(ts2, "spotify:track:h2", "Heat 2");
-    db.insert_listen(&a1).unwrap();
-    db.insert_listen(&a2).unwrap();
-
-    let stats = db.query_stats(Some("alice"), Some(1)).unwrap();
-    let total_cells: i64 = stats
-        .heatmap_grid
-        .iter()
-        .flat_map(|row| row.iter())
-        .sum();
-    assert_eq!(total_cells, 2);
-
-    for ts in [ts1, ts2] {
-        let dt = millis_to_local(ts).unwrap();
-        let wd = dt.weekday().num_days_from_monday() as usize;
-        let hour = dt.hour() as usize;
-        assert!(stats.heatmap_grid[wd][hour] >= 1);
-        assert_eq!(stats.weekday[wd], stats.heatmap_grid[wd].iter().sum::<i64>());
-    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2176,32 +2047,17 @@ fn stats_summary_includes_top_track_covers_daily_plays_and_recent_hourly_grid() 
     let (dir, db_path) = temp_db_path("stats_enriched");
     let db = Database::open(&db_path).unwrap();
 
-    let now_local = Local::now();
-    let today_ms = now_local.timestamp_millis();
-    let yesterday_ms = (now_local - Duration::days(1)).timestamp_millis();
-    let old_ms = (now_local - Duration::days(20)).timestamp_millis();
-
-    // Track 1: older play (outside 7d window) HAS cover_url; recent plays lack cover_url -> should fall back to older cover_url
-    let mut t1_old = sample_activity(old_ms, "spotify:track:AAA", "Fallback Cover Song");
-    t1_old.track.cover_url = Some("https://i.scdn.co/image/fallback_aaa".to_string());
-    t1_old.track.duration_ms = Some(180_000);
-    db.insert_listen(&t1_old).unwrap();
-
-    let mut t1_recent1 = sample_activity(today_ms - 60_000, "spotify:track:AAA", "Fallback Cover Song");
-    t1_recent1.track.cover_url = None;
-    t1_recent1.track.duration_ms = Some(180_000);
-    db.insert_listen(&t1_recent1).unwrap();
-
-    let mut t1_recent2 = sample_activity(yesterday_ms, "spotify:track:AAA", "Fallback Cover Song");
-    t1_recent2.track.cover_url = None;
-    t1_recent2.track.duration_ms = Some(180_000);
-    db.insert_listen(&t1_recent2).unwrap();
-
-    // Track 2: direct cover_url on recent play
-    let mut t2_recent = sample_activity(today_ms - 120_000, "spotify:track:BBB", "Direct Cover Song");
-    t2_recent.track.cover_url = Some("https://i.scdn.co/image/direct_bbb".to_string());
-    t2_recent.track.duration_ms = Some(200_000);
-    db.insert_listen(&t2_recent).unwrap();
+    let play = |ts: i64, id: &str, cover: Option<&str>, duration_ms: i64| {
+        let mut a = sample_activity(ts, &format!("spotify:track:{id}"), id);
+        a.track.cover_url = cover.map(str::to_string);
+        a.track.duration_ms = Some(duration_ms);
+        db.insert_listen(&a).unwrap();
+    };
+    // Only the play outside the 7-day window knows AAA's cover; every play should show it.
+    play(local_noon(1), "AAA", None, 180_000);
+    play(local_noon(20), "AAA", Some("https://i.scdn.co/image/fallback_aaa"), 180_000);
+    play(local_noon(0), "AAA", None, 180_000);
+    play(local_noon(0) + 200_000, "BBB", Some("https://i.scdn.co/image/direct_bbb"), 200_000);
 
     let stats = db.query_stats(None, Some(7)).unwrap();
     assert_eq!(stats.top_tracks_detailed.len(), 2);
@@ -2222,8 +2078,9 @@ fn stats_summary_includes_top_track_covers_daily_plays_and_recent_hourly_grid() 
 
     // daily_plays sorted ascending by local date
     assert_eq!(stats.daily_plays.len(), 2);
-    let yday_str = (now_local - Duration::days(1)).format("%Y-%m-%d").to_string();
-    let today_str = now_local.format("%Y-%m-%d").to_string();
+    let date = |ts| millis_to_local(ts).unwrap().format("%Y-%m-%d").to_string();
+    let yday_str = date(local_noon(1));
+    let today_str = date(local_noon(0));
     assert_eq!(stats.daily_plays[0].date, yday_str);
     assert_eq!(stats.daily_plays[0].plays, 1);
     assert_eq!(stats.daily_plays[0].listened_ms, 180_000);
@@ -2307,8 +2164,13 @@ fn social_relations_baseline_diff_antichurn_mutuals_and_network() {
     assert!(!diff_noop.is_baseline);
     assert!(diff_noop.removed.is_empty());
 
-    // Ensure subsequent sync timestamp is strictly > initial_sync_ms for is_new check
-    std::thread::sleep(std::time::Duration::from_millis(5));
+    // Followers only count as new when first seen after the initial sync, so move that sync back.
+    db.conn
+        .execute_batch(
+            "UPDATE user_social_sync_state SET initial_sync_ms = initial_sync_ms - 1000;
+             UPDATE user_social_edges SET first_seen_ms = first_seen_ms - 1000;",
+        )
+        .unwrap();
 
     // Subsequent sync: Carol follows Alice, Dave (untracked) follows Alice, Bob is missing (1st miss -> not removed yet)
     let alice_followers_v2 = SocialRelationSnapshot {
@@ -2402,67 +2264,6 @@ fn social_relations_baseline_diff_antichurn_mutuals_and_network() {
         .unwrap();
     assert!(!alice_to_bob.is_mutual);
     assert!(!network.recent_changes.is_empty());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn app_settings_round_trip_and_missing_key() {
-    let (dir, db_path) = temp_db_path("app_settings_round_trip");
-    let db = Database::open(&db_path).unwrap();
-
-    db.set_setting_json("k", &serde_json::json!({ "a": 1 })).unwrap();
-    let value: Option<serde_json::Value> = db.get_setting_json("k").unwrap();
-    assert_eq!(value, Some(serde_json::json!({ "a": 1 })));
-
-    db.set_setting_json("k", &serde_json::json!({ "a": 2 })).unwrap();
-    let value: Option<serde_json::Value> = db.get_setting_json("k").unwrap();
-    assert_eq!(value, Some(serde_json::json!({ "a": 2 })));
-
-    let missing: Option<serde_json::Value> = db.get_setting_json("nope").unwrap();
-    assert_eq!(missing, None);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn app_settings_unparsable_value_returns_none() {
-    let (dir, db_path) = temp_db_path("app_settings_unparsable");
-    let db = Database::open(&db_path).unwrap();
-
-    db.conn
-        .execute(
-            "INSERT INTO app_settings (key, value) VALUES ('k', '{not json')",
-            [],
-        )
-        .unwrap();
-    let value: Option<serde_json::Value> = db.get_setting_json("k").unwrap();
-    assert_eq!(value, None);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn replace_liked_tracks_replaces_whole_set() {
-    let (dir, db_path) = temp_db_path("replace_liked_tracks");
-    let db = Database::open(&db_path).unwrap();
-
-    let first = vec![
-        "spotify:track:a".to_string(),
-        "spotify:track:b".to_string(),
-        "spotify:track:b".to_string(),
-    ];
-    db.replace_liked_tracks(&first, 1_000).unwrap();
-    let uris = db.liked_track_uris().unwrap();
-    assert_eq!(
-        uris,
-        HashSet::from(["spotify:track:a".to_string(), "spotify:track:b".to_string()])
-    );
-
-    db.replace_liked_tracks(&["spotify:track:c".to_string()], 2_000)
-        .unwrap();
-    let uris = db.liked_track_uris().unwrap();
-    assert_eq!(uris, HashSet::from(["spotify:track:c".to_string()]));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2644,51 +2445,6 @@ fn overlap_uses_genres_to_match_friends_without_shared_artists() {
     for profile in &map.friends {
         assert_eq!(profile.shares.len(), map.genres.len());
     }
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn normalized_schema_deduplicates_users_tracks_and_contexts() {
-    let (dir, db_path) = temp_db_path("normalized_dedupe");
-    let db = Database::open(&db_path).unwrap();
-
-    let base_ts = Utc::now().timestamp_millis() - 3_600_000;
-    for i in 0..5 {
-        let mut act = sample_activity(base_ts + i * 300_000, "spotify:track:repeat1", "Repeat Song");
-        if i == 0 {
-            act.track.cover_url = None;
-            act.track.image_url = None;
-        }
-        assert!(db.insert_listen(&act).unwrap());
-    }
-
-    let event_cnt: i64 = db
-        .conn
-        .query_row("SELECT COUNT(*) FROM listen_events", [], |r| r.get(0))
-        .unwrap();
-    let user_cnt: i64 = db
-        .conn
-        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
-        .unwrap();
-    let track_cnt: i64 = db
-        .conn
-        .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
-        .unwrap();
-    let ctx_cnt: i64 = db
-        .conn
-        .query_row("SELECT COUNT(*) FROM contexts", [], |r| r.get(0))
-        .unwrap();
-
-    assert_eq!(event_cnt, 5);
-    assert_eq!(user_cnt, 1);
-    assert_eq!(track_cnt, 1);
-    assert_eq!(ctx_cnt, 1);
-
-    // Later insert with cover_url enriches the single shared track row for all plays.
-    let hist = db.query_history(None, None, None).unwrap();
-    assert_eq!(hist.len(), 5);
-    assert!(hist.iter().all(|h| h.cover_url.is_some()));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

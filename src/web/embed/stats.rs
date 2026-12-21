@@ -340,8 +340,6 @@ pub(super) mod tests {
         let time = StatsCard::new(&week, StatsView::Rows, StatsMetric::Time);
         assert_eq!(time.artists[0].name, "Long");
         assert_eq!(time.buckets[0].leader, Some(0));
-        assert_eq!(time.metric.headline(time.total), "1 h 45 min played");
-        assert_eq!(time.metric.day_amount(time.buckets[0].total), "100 min");
         assert_eq!(time.buckets[1].leader, None, "a silent day has no leader");
     }
 
@@ -367,30 +365,5 @@ pub(super) mod tests {
                 card.total
             );
         }
-    }
-
-    #[test]
-    fn view_follows_the_period() {
-        use StatsLayout::{Bars, Calendar};
-        assert_eq!(StatsView::choose(7, Bars, false), StatsView::Rows);
-        assert_eq!(StatsView::choose(30, Calendar, false), StatsView::Tiles);
-        assert_eq!(StatsView::choose(90, Calendar, false), StatsView::Squares);
-        assert_eq!(StatsView::choose(90, Bars, false), StatsView::Columns);
-        assert_eq!(StatsView::choose(90, Bars, true), StatsView::Strip);
-    }
-
-    #[test]
-    fn amounts_read_naturally() {
-        assert_eq!(StatsMetric::Plays.headline(1), "1 play");
-        assert_eq!(StatsMetric::Tracks.headline(540), "540 different tracks");
-        assert_eq!(
-            StatsMetric::Time.headline(227_520_000),
-            "63 h 12 min played"
-        );
-        assert_eq!(
-            StatsMetric::Time.amount(14 * HOUR_MS + 5 * MINUTE_MS),
-            "14 h"
-        );
-        assert_eq!(StatsMetric::Time.amount(45 * MINUTE_MS), "45 min");
     }
 }

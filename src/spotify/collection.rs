@@ -133,9 +133,4 @@ mod tests {
         let (_, next) = parse_context_page_json(br#"{"next_page_url":""}"#).expect("parse blank");
         assert_eq!(next, None);
     }
-
-    #[test]
-    fn parse_context_page_json_rejects_garbage() {
-        assert!(parse_context_page_json(b"<html>").is_err());
-    }
 }

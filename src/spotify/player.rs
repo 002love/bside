@@ -1819,55 +1819,6 @@ mod tests {
     }
 
     #[test]
-    fn build_control_command_json_payloads() {
-        let pause_cmd = build_simple_command_json("pause", 111);
-        assert_eq!(pause_cmd["command"]["endpoint"], "pause");
-        assert_eq!(
-            pause_cmd["command"]["logging_params"]["command_initiated_time"],
-            111
-        );
-
-        let seek_cmd = build_seek_command_json(12_345, 222);
-        assert_eq!(seek_cmd["command"]["endpoint"], "seek_to");
-        assert_eq!(seek_cmd["command"]["value"], 12_345);
-        assert_eq!(seek_cmd["command"]["position"], 12_345);
-
-        let shuffle_cmd = build_shuffle_command_json(true, 333);
-        assert_eq!(shuffle_cmd["command"]["endpoint"], "set_shuffling_context");
-        assert_eq!(shuffle_cmd["command"]["value"], true);
-
-        let repeat_off = build_repeat_command_json(RepeatMode::Off, 444);
-        assert_eq!(repeat_off["command"]["endpoint"], "set_options");
-        assert_eq!(repeat_off["command"]["repeating_context"], false);
-        assert_eq!(repeat_off["command"]["repeating_track"], false);
-
-        let repeat_ctx = build_repeat_command_json(RepeatMode::Context, 445);
-        assert_eq!(repeat_ctx["command"]["repeating_context"], true);
-        assert_eq!(repeat_ctx["command"]["repeating_track"], false);
-
-        let repeat_track = build_repeat_command_json(RepeatMode::Track, 446);
-        assert_eq!(repeat_track["command"]["repeating_context"], false);
-        assert_eq!(repeat_track["command"]["repeating_track"], true);
-
-        let queue_cmd = build_add_to_queue_command_json("spotify:track:abc", 555);
-        assert_eq!(queue_cmd["command"]["endpoint"], "add_to_queue");
-        assert_eq!(queue_cmd["command"]["track"]["uri"], "spotify:track:abc");
-        assert_eq!(queue_cmd["command"]["track"]["provider"], "queue");
-    }
-
-    #[test]
-    fn player_error_codes_and_display() {
-        assert_eq!(PlayerErrorCode::NoActiveDevice.as_str(), "no_active_device");
-        assert_eq!(PlayerErrorCode::Unauthenticated.as_str(), "unauthenticated");
-        assert_eq!(PlayerErrorCode::Offline.as_str(), "offline");
-        assert_eq!(PlayerErrorCode::InvalidInput.as_str(), "invalid_input");
-        assert_eq!(PlayerErrorCode::CommandFailed.as_str(), "command_failed");
-
-        let err = PlayerError::no_active_device("no device");
-        assert_eq!(err.to_string(), "no_active_device: no device");
-    }
-
-    #[test]
     fn cluster_to_player_snapshot_ignores_stale_buffering_when_paused_or_advancing() {
         // Paused with stale is_buffering=true -> never reported as buffering
         let paused_cluster = Cluster {

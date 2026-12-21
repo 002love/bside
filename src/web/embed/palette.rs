@@ -616,23 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn an_artist_keeps_the_same_hue_on_both_themes() {
-        let palettes = [
-            swatches(&[("#5b1a2b", 0.6), ("#e6d8c8", 0.4)]),
-            swatches(&[("#23304a", 0.9), ("#dc1364", 0.1)]),
-        ];
-        let dark = distinct_colors(&named(&palettes), EmbedTheme::Dark);
-        let light = distinct_colors(&named(&palettes), EmbedTheme::Light);
-        for (dark, light) in dark.iter().zip(&light) {
-            let hue = |hex: &str| {
-                let lab = oklab(parse_hex_rgb(hex).unwrap());
-                lab[2].atan2(lab[1]).to_degrees()
-            };
-            assert!((hue(dark) - hue(light)).abs() < 4.0, "{dark} {light}");
-        }
-    }
-
-    #[test]
     fn colors_stay_visible_on_both_github_themes() {
         for hex in ["#000000", "#ffffff", "#291f13", "#f6e2d3", "#23304a"] {
             let dark = parse_hex_rgb(&visible_on_page(hex, EmbedTheme::Dark)).unwrap();

@@ -1064,24 +1064,6 @@ mod tests {
     const T0: i64 = 1_700_000_000_000;
 
     #[test]
-    fn session_started_false_on_first_sighting_and_rehydrate() {
-        let db_path = make_temp_db_path("session-started-first-sighting");
-        let db = Database::open(&db_path).expect("open db");
-        let item = make_activity("alice", "Alice", "t1", "Song One", T0, true, Some(200_000));
-
-        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
-        let first = tracker.handle_friend_updated(&db, item.clone(), T0 + 1_000);
-        assert!(!first.session_started);
-        assert!(first.session_item.is_none());
-
-        let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
-        let rehydrated = restarted.handle_friend_updated(&db, item, T0 + 2_000);
-        assert!(!rehydrated.session_started);
-
-        let _ = std::fs::remove_file(&db_path);
-    }
-
-    #[test]
     fn first_sighting_flag_marks_users_not_yet_tracked_in_this_run() {
         let db_path = make_temp_db_path("first-sighting-flag");
         let db = Database::open(&db_path).expect("open db");
@@ -1089,7 +1071,7 @@ mod tests {
 
         let first = make_activity("alice", "Alice", "t1", "Song One", T0, true, Some(200_000));
         let out = tracker.handle_friend_updated(&db, first, T0 + 1_000);
-        assert!(out.first_sighting);
+        assert!(out.first_sighting && !out.session_started);
         assert_eq!(out.inserted_live.len(), 1);
 
         let next = make_activity("alice", "Alice", "t2", "Song Two", T0 + 60_000, true, Some(200_000));
@@ -1100,7 +1082,7 @@ mod tests {
         let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
         let moved_on = make_activity("alice", "Alice", "t3", "Song Three", T0 + 120_000, true, Some(200_000));
         let out = restarted.handle_friend_updated(&db, moved_on, T0 + 120_500);
-        assert!(out.first_sighting);
+        assert!(out.first_sighting && !out.session_started);
 
         let _ = std::fs::remove_file(&db_path);
     }

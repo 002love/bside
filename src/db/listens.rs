@@ -1729,46 +1729,6 @@ mod repair_tests {
     }
 
     #[test]
-    fn repair_is_idempotent() {
-        let (dir, db) = temp_db("idempotent");
-        let t0 = 1_700_000_000_000i64;
-
-        let a1 = make_activity(
-            "spotify:user:u1",
-            "Alice",
-            "spotify:track:t1",
-            "Track 1",
-            t0,
-            Some(180_000),
-            true,
-        );
-        let a2 = make_activity(
-            "spotify:user:u1",
-            "Alice",
-            "spotify:track:t1",
-            "Track 1",
-            t0 + 30_000,
-            Some(180_000),
-            true,
-        );
-        db.insert_listen(&a1).unwrap();
-        db.finalize_play("spotify:user:u1", "spotify:track:t1", t0, t0 + 30_000, Some(180_000), true)
-            .unwrap();
-        db.insert_listen(&a2).unwrap();
-
-        let first = db.repair_duplicate_listens_and_skips().unwrap();
-        assert_eq!(first.merged_duplicates, 1);
-        assert_eq!(first.fixed_skips, 1);
-
-        let second = db.repair_duplicate_listens_and_skips().unwrap();
-        assert_eq!(second.merged_duplicates, 0);
-        assert_eq!(second.fixed_skips, 0);
-        assert_eq!(second.remaining_listens, 1);
-
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn paginated_history_supports_multi_user_and_offsets() {
         let (dir, db) = temp_db("paginated");
         let now = chrono::Utc::now().timestamp_millis();

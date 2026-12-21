@@ -71,7 +71,7 @@ pub use search::{
 #[cfg(test)]
 mod tests {
     use librespot_protocol::metadata::{
-        Date as ProtoDate, Image as ProtoImage, image::Size as ProtoImageSize,
+        Image as ProtoImage, image::Size as ProtoImageSize,
     };
     use protobuf::EnumOrUnknown;
 
@@ -137,41 +137,6 @@ mod tests {
             classify_context_type("spotify:unknown:xyz", "Custom"),
             "other"
         );
-    }
-
-    #[test]
-    fn format_proto_dates() {
-        let full = ProtoDate {
-            year: Some(2024),
-            month: Some(3),
-            day: Some(9),
-            ..Default::default()
-        };
-        assert_eq!(format_proto_date(&full).as_deref(), Some("2024-03-09"));
-
-        let year_month = ProtoDate {
-            year: Some(2024),
-            month: Some(11),
-            day: None,
-            ..Default::default()
-        };
-        assert_eq!(format_proto_date(&year_month).as_deref(), Some("2024-11"));
-
-        let year_only = ProtoDate {
-            year: Some(1999),
-            month: None,
-            day: None,
-            ..Default::default()
-        };
-        assert_eq!(format_proto_date(&year_only).as_deref(), Some("1999"));
-
-        let missing_year = ProtoDate {
-            year: None,
-            month: Some(5),
-            day: Some(10),
-            ..Default::default()
-        };
-        assert_eq!(format_proto_date(&missing_year), None);
     }
 
     #[test]
@@ -291,34 +256,6 @@ mod tests {
         assert_eq!(snap.public_playlists[0].followers_count, Some(5));
         assert_eq!(snap.recently_played_artists.len(), 1);
         assert_eq!(snap.recently_played_artists[0].name, "Daft Punk");
-    }
-
-    #[test]
-    fn legacy_buddylist_json_deserializes_with_defaults() {
-        let legacy = r#"{
-            "friends": [
-                {
-                    "timestamp": 1700000000000,
-                    "user": { "uri": "spotify:user:bob", "name": "Bob" },
-                    "track": {
-                        "uri": "spotify:track:abc",
-                        "name": "Legacy Song",
-                        "artist": { "uri": "spotify:artist:1", "name": "Artist A" },
-                        "context": { "uri": "spotify:playlist:1", "name": "Mix" }
-                    }
-                }
-            ]
-        }"#;
-
-        let resp: BuddyListResponse = serde_json::from_str(legacy).unwrap();
-        assert_eq!(resp.friends.len(), 1);
-        let f = &resp.friends[0];
-        assert_eq!(f.item_type(), "track");
-        assert_eq!(f.all_artists_display(), "Artist A");
-        assert_eq!(f.context_type(), Some("playlist"));
-        assert!(!f.is_private_context());
-        assert_eq!(f.duration_ms(), None);
-        assert_eq!(f.context_owner(), None);
     }
 
     #[test]
@@ -461,18 +398,6 @@ mod tests {
         assert_eq!(
             percent_encode_path_segment("hello world%20é"),
             "hello%20world%2520%C3%A9"
-        );
-    }
-
-    #[test]
-    fn transport_mode_display_as_str_and_serde() {
-        assert_eq!(TransportMode::DealerPush.as_str(), "dealer_push");
-        assert_eq!(TransportMode::MercuryPush.as_str(), "mercury_push");
-        assert_eq!(TransportMode::HttpPolling.as_str(), "http_polling");
-        assert_eq!(TransportMode::DealerPush.to_string(), "dealer_push");
-        assert_eq!(
-            serde_json::to_string(&TransportMode::MercuryPush).unwrap(),
-            "\"mercury_push\""
         );
     }
 

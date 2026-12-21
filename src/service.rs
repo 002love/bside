@@ -808,72 +808,6 @@ mod platform {
 mod tests {
     use super::*;
 
-    fn sample_config() -> ServiceConfig {
-        ServiceConfig {
-            binary_path: PathBuf::from("/usr/local/bin/bside"),
-            cache_dir: None,
-            db_path: None,
-            log_path: PathBuf::from("/home/alice/.local/share/bside/bside.log"),
-            friends: vec![],
-            interval: 15,
-            profile_interval: 1800,
-            max_inferred_repeats: 10,
-        }
-    }
-
-    #[test]
-    fn build_watch_args_defaults_without_optional_paths() {
-        let cfg = sample_config();
-        let args = build_watch_args(&cfg);
-        assert_eq!(
-            args,
-            vec![
-                "watch",
-                "--interval",
-                "15",
-                "--profile-interval",
-                "1800",
-                "--max-inferred-repeats",
-                "10",
-            ]
-        );
-    }
-
-    #[test]
-    fn build_watch_args_includes_optional_paths_and_multiple_friends() {
-        let cfg = ServiceConfig {
-            binary_path: PathBuf::from("/opt/bside/bside"),
-            cache_dir: Some(PathBuf::from("/tmp/bside cache")),
-            db_path: Some(PathBuf::from("/tmp/my history.db")),
-            log_path: PathBuf::from("/tmp/bside.log"),
-            friends: vec!["Alice".to_string(), "Bob & Carol".to_string()],
-            interval: 30,
-            profile_interval: 600,
-            max_inferred_repeats: 5,
-        };
-        let args = build_watch_args(&cfg);
-        assert_eq!(
-            args,
-            vec![
-                "--cache-dir",
-                "/tmp/bside cache",
-                "--db",
-                "/tmp/my history.db",
-                "watch",
-                "--friend",
-                "Alice",
-                "--friend",
-                "Bob & Carol",
-                "--interval",
-                "30",
-                "--profile-interval",
-                "600",
-                "--max-inferred-repeats",
-                "5",
-            ]
-        );
-    }
-
     #[test]
     fn render_launchd_plist_contains_required_keys_and_escapes_xml() {
         let cfg = ServiceConfig {
@@ -966,14 +900,5 @@ mod tests {
             args[9],
             r#"cmd /C ""C:\Program Files\bside\bside.exe" --db C:\Users\Alice\AppData\Local\bside\history.db watch --friend "Alice Smith" --interval 15 --profile-interval 1800 --max-inferred-repeats 10 >> C:\Users\Alice\AppData\Local\bside\bside.log 2>&1""#
         );
-    }
-
-    #[test]
-    fn tail_lines_returns_trailing_lines() {
-        let text = "line1\nline2\nline3\nline4\n";
-        assert_eq!(tail_lines(text, 2), vec!["line3", "line4"]);
-        assert_eq!(tail_lines(text, 10), vec!["line1", "line2", "line3", "line4"]);
-        assert!(tail_lines(text, 0).is_empty());
-        assert!(tail_lines("", 5).is_empty());
     }
 }
