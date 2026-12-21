@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Loader2, LocateFixed, MicVocal, Music2, RotateCcw } from 'lucide-react';
-import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { EASE_OUT_EXPO, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import type { AccentPalette } from '@/lib/extractColor';
 import {
   findActiveLyricIndex,
@@ -455,10 +455,19 @@ export function LyricsView({
       <AnimatePresence>
         {isSynced && userScrolled && activeIndex >= 0 && (
           <motion.div
-            initial={{ opacity: 0, y: 12, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+            initial={{ opacity: 0, y: 10, scale: 0.96 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              scale: 1,
+              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              y: 4,
+              scale: 0.98,
+              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
+            }}
             className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center"
           >
             <button

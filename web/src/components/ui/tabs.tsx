@@ -26,7 +26,7 @@ export function TabsTrigger({
   return (
     <RadixTabs.Trigger
       className={cn(
-        'tactile-press inline-flex items-center justify-center gap-1.5 rounded-[6px] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer hover:text-[var(--ink-primary)] data-[state=active]:bg-[var(--bg-elevated)] data-[state=active]:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+        'tactile-press inline-flex items-center justify-center gap-1.5 rounded-[6px] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] cursor-pointer hover:text-[var(--ink-primary)] data-[state=active]:bg-[var(--bg-elevated)] data-[state=active]:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
         className,
       )}
       {...props}

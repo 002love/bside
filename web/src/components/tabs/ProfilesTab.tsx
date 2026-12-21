@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import {
   AmbientArtGlow,
-  EASE_OUT_EXPO,
+  EASE_SMOOTH_OUT,
+  MOTION_DURATION,
   SPRING_SNAPPY,
   StaggerItem,
 } from '@/components/ui/motion';
@@ -355,10 +356,17 @@ function FriendSpotlightStage({
   return (
     <motion.div
       key={profile.user_uri}
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -4 }}
-      transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        y: 0,
+        transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
+      }}
       className="w-full"
     >
       {/* Profile hero — shares the header glow painted by ProfilesTab */}
@@ -467,7 +475,7 @@ function FriendSpotlightStage({
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`Open ${profile.user_name} in Spotify`}
-                      className="tactile-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.15] hover:text-white"
+                      className="tactile-press-icon inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.15] hover:text-white"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
@@ -535,7 +543,7 @@ function FriendSpotlightStage({
                             target="_blank"
                             rel="noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="absolute top-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white/85 opacity-0 backdrop-blur-sm transition-all hover:bg-black/90 hover:text-white group-hover:opacity-100"
+                            className="tactile-press-icon absolute top-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white/85 opacity-0 backdrop-blur-sm transition-[opacity,background-color,color] duration-150 hover:bg-black/90 hover:text-white group-hover:opacity-100"
                             title="Open in Spotify"
                             aria-label={`Open ${pl.name} in Spotify`}
                           >
@@ -1040,10 +1048,17 @@ export function ProfilesTab({
           {showAllActivity || !activeProfile ? (
             <motion.div
               key="all-activity"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
+              }}
+              exit={{
+                opacity: 0,
+                y: 0,
+                transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
+              }}
               className="w-full"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-white/[0.07] px-6 pt-7 pb-6 lg:px-9">

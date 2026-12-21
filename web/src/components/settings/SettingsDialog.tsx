@@ -26,7 +26,7 @@ import { AccountSettings } from '@/components/settings/AccountSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
-import { EASE_OUT_EXPO, SPRING_SNAPPY } from '@/components/ui/motion';
+import { EASE_OUT_EXPO, EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui/motion';
 import { useListenAlongState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import { SETTINGS_TABS, nextTabIndex, type SettingsTab } from '@/lib/settingsUi';
@@ -258,8 +258,14 @@ export function SettingsDialog({
               <motion.div
                 className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-[6px]"
                 initial={{ opacity: 0 }}
-                animate={{ opacity: 1, transition: { duration: 0.22, ease: 'easeOut' } }}
-                exit={{ opacity: 0, transition: { duration: 0.16, ease: 'easeIn' } }}
+                animate={{
+                  opacity: 1,
+                  transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+                }}
+                exit={{
+                  opacity: 0,
+                  transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+                }}
               />
             </Dialog.Overlay>
 
@@ -299,29 +305,42 @@ export function SettingsDialog({
                   onDragEnd={(_, info) => {
                     if (info.offset.y > 110 || info.velocity.y > 650) onOpenChange(false);
                   }}
-                  initial={isDesktop ? { opacity: 0, scale: 0.965, y: 10 } : { y: '100%' }}
+                  initial={isDesktop ? { opacity: 0, scale: 0.96 } : { y: '100%' }}
                   animate={
                     isDesktop
                       ? {
                           opacity: 1,
                           scale: 1,
-                          y: 0,
-                          transition: { type: 'spring', stiffness: 420, damping: 34, mass: 0.8 },
+                          transition: {
+                            duration: MOTION_DURATION.overlayEnter,
+                            ease: EASE_SMOOTH_OUT,
+                          },
                         }
                       : {
                           y: 0,
-                          transition: { type: 'spring', stiffness: 380, damping: 38, mass: 0.9 },
+                          transition: {
+                            duration: MOTION_DURATION.sheetEnter,
+                            ease: EASE_SMOOTH_OUT,
+                          },
                         }
                   }
                   exit={
                     isDesktop
                       ? {
                           opacity: 0,
-                          scale: 0.98,
-                          y: 6,
-                          transition: { duration: 0.14, ease: 'easeIn' },
+                          scale: 0.96,
+                          transition: {
+                            duration: MOTION_DURATION.overlayExit,
+                            ease: EASE_SMOOTH_OUT,
+                          },
                         }
-                      : { y: '100%', transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }
+                      : {
+                          y: '100%',
+                          transition: {
+                            duration: MOTION_DURATION.sheetExit,
+                            ease: EASE_SMOOTH_OUT,
+                          },
+                        }
                   }
                   className={cn(
                     'pointer-events-auto relative flex flex-col overflow-hidden bg-[var(--surface-overlay)] text-white outline-none',

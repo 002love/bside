@@ -36,7 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import { PopoverSurface } from '@/components/ui/popover';
-import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
@@ -466,7 +466,7 @@ export function PlayerBar({
             aria-pressed={lyricsActive}
             style={lyricsActive ? { color: palette.accent } : undefined}
             className={cn(
-              'tactile-press relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors disabled:pointer-events-none disabled:opacity-35',
+              'tactile-press-icon relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors disabled:pointer-events-none disabled:opacity-35',
               !actionsInTopSlot && 'max-sm:hidden',
               lyricsActive
                 ? 'bg-white/[0.1] text-white'
@@ -540,7 +540,7 @@ export function PlayerBar({
           aria-expanded={queueOpen}
           style={queueOpen ? { color: palette.accent } : undefined}
           className={cn(
-            'tactile-press relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors',
+            'tactile-press-icon relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors',
             !actionsInTopSlot && 'max-sm:hidden',
             queueOpen
               ? 'bg-white/[0.1] text-white'
@@ -610,7 +610,7 @@ export function PlayerBar({
           aria-expanded={volumeOpen}
           style={volumeOpen ? { color: palette.accent } : undefined}
           className={cn(
-            'tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors sm:hidden',
+            'tactile-press-icon inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors sm:hidden',
             volumeOpen ? 'bg-white/[0.1] text-white' : 'text-[var(--ink-secondary)]',
           )}
         >
@@ -651,9 +651,16 @@ export function PlayerBar({
           <motion.div
             key="listen-along-strip"
             initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+            animate={{
+              height: 'auto',
+              opacity: 1,
+              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
+            }}
+            exit={{
+              height: 0,
+              opacity: 0,
+              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
+            }}
             className="accent-fade relative z-10 overflow-hidden border-b border-white/[0.07]"
             style={{
               ...accentFadeVars(`rgba(${hostPalette.rgb}, 0.18)`, `rgba(${hostPalette.rgb}, 0.06)`),
@@ -762,7 +769,7 @@ export function PlayerBar({
                     aria-expanded={laPopoverOpen && laPopoverTab === 'settings'}
                     aria-label="Listen along settings"
                     className={cn(
-                      'tactile-press inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] transition-colors',
+                      'tactile-press-icon inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] transition-colors',
                       laPopoverOpen && laPopoverTab === 'settings'
                         ? 'bg-white/[0.12] text-white'
                         : 'text-[var(--ink-secondary)] hover:bg-white/[0.08] hover:text-white',
@@ -793,9 +800,16 @@ export function PlayerBar({
           <motion.div
             key="player-error-strip"
             initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+            animate={{
+              height: 'auto',
+              opacity: 1,
+              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
+            }}
+            exit={{
+              height: 0,
+              opacity: 0,
+              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
+            }}
             className="relative z-10 overflow-hidden border-b border-[var(--danger)]/25 bg-[var(--danger-soft)]"
           >
             <div className="flex items-center justify-between gap-3 px-4 py-1.5 text-xs sm:px-6">
@@ -820,7 +834,7 @@ export function PlayerBar({
                   type="button"
                   onClick={activeError.clear}
                   aria-label="Dismiss playback error"
-                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-white/70 hover:bg-white/10 hover:text-white"
+                  className="tactile-press-icon inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-white/70 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -962,7 +976,7 @@ export function PlayerBar({
               aria-pressed={player.shuffle}
               style={player.shuffle ? { color: palette.accent } : undefined}
               className={cn(
-                'tactile-press relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
+                'tactile-press-icon relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
                 immersive ? 'inline-flex max-sm:h-11 max-sm:w-11' : 'hidden sm:inline-flex',
                 player.shuffle
                   ? 'text-[var(--accent-ember)]'
@@ -984,7 +998,7 @@ export function PlayerBar({
               disabled={!player.restrictions.can_skip_prev && !canSeek && !track}
               aria-label="Previous track"
               className={cn(
-                'tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
+                'tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
                 immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
               )}
             >
@@ -999,26 +1013,37 @@ export function PlayerBar({
               disabled={!canPlayPause}
               aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
               className={cn(
-                'tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform hover:scale-[1.06] hover:bg-white/95 active:scale-[0.95] disabled:pointer-events-none disabled:opacity-40',
+                'tactile-press-icon relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform hover:scale-[1.06] hover:bg-white/95 disabled:pointer-events-none disabled:opacity-40',
                 immersive && 'max-sm:h-16 max-sm:w-16',
               )}
             >
-              {playToggleBusy ? (
-                <Loader2
-                  className={cn('h-4 w-4 animate-spin', immersive && 'max-sm:h-7 max-sm:w-7')}
-                />
-              ) : isActivelyPlaying ? (
-                <Pause
-                  className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
-                />
-              ) : (
-                <Play
-                  className={cn(
-                    'h-4 w-4 translate-x-[0.5px] fill-current',
-                    immersive && 'max-sm:h-7 max-sm:w-7',
+              <AnimatePresence initial={false}>
+                <motion.span
+                  key={playToggleBusy ? 'busy' : isActivelyPlaying ? 'pause' : 'play'}
+                  initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+                  animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+                  exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+                  transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
+                  className="absolute inset-0 flex items-center justify-center"
+                >
+                  {playToggleBusy ? (
+                    <Loader2
+                      className={cn('h-4 w-4 animate-spin', immersive && 'max-sm:h-7 max-sm:w-7')}
+                    />
+                  ) : isActivelyPlaying ? (
+                    <Pause
+                      className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
+                    />
+                  ) : (
+                    <Play
+                      className={cn(
+                        'h-4 w-4 translate-x-[0.5px] fill-current',
+                        immersive && 'max-sm:h-7 max-sm:w-7',
+                      )}
+                    />
                   )}
-                />
-              )}
+                </motion.span>
+              </AnimatePresence>
             </button>
 
             <button
@@ -1027,7 +1052,7 @@ export function PlayerBar({
               disabled={!player.restrictions.can_skip_next && !track}
               aria-label="Next track"
               className={cn(
-                'tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
+                'tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
                 immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
               )}
             >
@@ -1048,7 +1073,7 @@ export function PlayerBar({
               aria-pressed={player.repeatMode !== 'off'}
               style={player.repeatMode !== 'off' ? { color: palette.accent } : undefined}
               className={cn(
-                'tactile-press relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
+                'tactile-press-icon relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
                 immersive ? 'inline-flex max-sm:h-11 max-sm:w-11' : 'hidden sm:inline-flex',
                 player.repeatMode !== 'off'
                   ? 'text-[var(--accent-ember)]'
@@ -1154,7 +1179,7 @@ export function PlayerBar({
                 onClick={handleToggleMute}
                 disabled={!supportsVolume}
                 aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
-                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                className="tactile-press-icon inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white disabled:pointer-events-none disabled:opacity-35"
               >
                 <VolumeIcon className="h-4 w-4" />
               </button>
@@ -1180,7 +1205,7 @@ export function PlayerBar({
                 }}
                 aria-label={immersive ? 'Exit fullscreen' : 'Open fullscreen now playing'}
                 // Phones open the view by tapping the mini player and close it from its top bar.
-                className="tactile-press inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white max-sm:hidden"
+                className="tactile-press-icon inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white max-sm:hidden"
               >
                 {immersive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
@@ -1194,15 +1219,26 @@ export function PlayerBar({
               onClick={() => void player.togglePlay()}
               disabled={!canPlayPause}
               aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
-              className="tactile-press inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white disabled:pointer-events-none disabled:opacity-40 sm:hidden"
+              className="tactile-press-icon relative inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white disabled:pointer-events-none disabled:opacity-40 sm:hidden"
             >
-              {playToggleBusy ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : isActivelyPlaying ? (
-                <Pause className="h-5 w-5 fill-current" />
-              ) : (
-                <Play className="h-5 w-5 fill-current" />
-              )}
+              <AnimatePresence initial={false}>
+                <motion.span
+                  key={playToggleBusy ? 'busy' : isActivelyPlaying ? 'pause' : 'play'}
+                  initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+                  animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+                  exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+                  transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
+                  className="absolute inset-0 flex items-center justify-center"
+                >
+                  {playToggleBusy ? (
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  ) : isActivelyPlaying ? (
+                    <Pause className="h-5 w-5 fill-current" />
+                  ) : (
+                    <Play className="h-5 w-5 translate-x-[0.5px] fill-current" />
+                  )}
+                </motion.span>
+              </AnimatePresence>
             </button>
           )}
         </div>
@@ -1237,7 +1273,7 @@ export function PlayerBar({
               type="button"
               onClick={handleToggleMute}
               aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
-              className="tactile-press inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-white/80 transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="tactile-press-icon inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-white/80 transition-colors hover:bg-white/[0.08] hover:text-white"
             >
               <VolumeIcon className="h-4.5 w-4.5" />
             </button>
@@ -1623,7 +1659,7 @@ export function PlayerBar({
                       onClick={() => void listenAlong.stop({ pause_playback: true })}
                       disabled={listenAlong.pendingAction === 'stop'}
                       title="Stop listen along and pause Spotify playback"
-                      className="tactile-press inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
+                      className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
                     >
                       <Pause className="h-3 w-3" />
                     </button>

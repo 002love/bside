@@ -1,8 +1,10 @@
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Compass, X } from 'lucide-react';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { cn, spotifyUriToUrl } from '@/lib/utils';
 import type {
   BridgeArtistRecommendation,
@@ -28,20 +30,27 @@ function pct(value: number | undefined | null): number {
  *
  * Deliberately avoids layout animations (height: auto) and backdrop blur: both forced full-page
  * reflow / repaint every frame in WebKitGTK and tanked FPS when the bridge was expanded inline.
- * The entrance is a single opacity + transform keyframe, which stays on the compositor.
+ * The entrance/exit is a single opacity + scale animation on the compositor.
  */
 export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBridgeDialogProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const [closing, setClosing] = useState(false);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
+
+  const requestClose = useCallback(() => {
+    setClosing(true);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') requestClose();
     };
     document.addEventListener('keydown', handleKeyDown);
     panelRef.current?.focus();
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [requestClose]);
 
   const scorePct = pct(pair.compatibility_score);
   const stats: { label: string; value: string; hint: string; fill: number }[] = [
@@ -95,32 +104,53 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/72 p-4 sm:p-8"
-      style={{ animation: 'bsideFadeIn 140ms ease-out' }}
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Taste bridge: ${pair.friend_a} and ${pair.friend_b}`}
-        tabIndex={-1}
-        className="flex max-h-[min(88vh,820px)] w-full max-w-[920px] flex-col overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#111114] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none"
-        style={{ animation: 'bsidePopoverIn 180ms cubic-bezier(0.16, 1, 0.3, 1)' }}
-      >
-        {/* Header */}
-        <header className="relative shrink-0 border-b border-white/[0.07] px-6 pt-6 pb-5">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="tactile-press absolute top-4 right-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+    <>
+      <AnimatePresence onExitComplete={() => onCloseRef.current()}>
+        {!closing && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{
+              opacity: 1,
+              transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+            }}
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/72 p-4 sm:p-8"
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) requestClose();
+            }}
           >
-            <X className="h-4 w-4" />
-          </button>
+            <motion.div
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Taste bridge: ${pair.friend_a} and ${pair.friend_b}`}
+              tabIndex={-1}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+              }}
+              exit={{
+                opacity: 0,
+                scale: 0.96,
+                transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+              }}
+              className="flex max-h-[min(88vh,820px)] w-full max-w-[920px] flex-col overflow-hidden rounded-[16px] border border-white/[0.09] bg-[#111114] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none"
+            >
+              {/* Header */}
+              <header className="relative shrink-0 border-b border-white/[0.07] px-6 pt-6 pb-5">
+                <button
+                  type="button"
+                  onClick={requestClose}
+                  aria-label="Close"
+                  className="tactile-press absolute top-4 right-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
 
           <div className="flex flex-wrap items-center gap-5 pr-10">
             <div className="flex shrink-0 items-center -space-x-3">
@@ -225,9 +255,12 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
             />
           </div>
         </div>
-      </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {contextMenu}
-    </div>,
+    </>,
     document.body,
   );
 }
