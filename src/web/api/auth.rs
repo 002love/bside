@@ -110,6 +110,7 @@ fn bad_request_error(msg: impl Into<String>) -> (StatusCode, Json<ApiError>) {
         Json(ApiError {
             error: msg.into(),
             code: Some("invalid_auth_input".to_string()),
+            retry_after_secs: None,
         }),
     )
 }

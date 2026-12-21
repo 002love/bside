@@ -220,6 +220,7 @@ pub(in crate::web) async fn api_player_lyrics(
             Json(ApiError {
                 error: format!("Failed to fetch lyrics: {err}"),
                 code: Some("lyrics_fetch_failed".to_string()),
+                retry_after_secs: None,
             }),
         )),
     }

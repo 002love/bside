@@ -9,11 +9,12 @@ use tokio::sync::watch;
 use super::MIN_POLL_INTERVAL_SECS;
 use super::guard::AllowedHosts;
 use super::live::{LiveHub, spawn_live_stream};
-use super::player_hub::{HubPlayerAdapter, PlayerHub};
-use super::router::build_router_with_hubs;
+use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
+use super::router::build_router_with_party;
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
+use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::TransportPreference;
 
 pub struct UiConfig {
@@ -109,6 +110,16 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
     let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
         Arc::clone(&player),
     ))));
+    let allowed_host_names: Vec<String> = config
+        .allowed_hosts
+        .iter()
+        .map(str::to_string)
+        .collect();
+    let party_network = PartyNetworkInfo::from_bind(addr.ip(), addr.port(), allowed_host_names);
+    let party = Arc::new(PartyManager::new(
+        Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+        party_network,
+    ));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     // Genres are only worth fetching for a process that writes listens; with `--no-log`
@@ -138,12 +149,13 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         None
     };
 
-    let app = build_router_with_hubs(
+    let app = build_router_with_party(
         config.db_path,
         config.cache_dir,
         live,
         player,
         listen_along,
+        party,
         config.allowed_hosts,
     );
     let mut server_shutdown_rx = shutdown_rx;
@@ -155,9 +167,12 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             let _ = server_shutdown_rx.changed().await;
         };
 
-        if let Err(err) = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_fut)
-            .await
+        if let Err(err) = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown_fut)
+        .await
         {
             eprintln!("[error] Embedded web server exited with error: {err:#}");
         }

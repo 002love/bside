@@ -10,6 +10,7 @@ mod own_session;
 pub mod player;
 mod profile;
 mod realtime;
+pub mod search;
 
 pub(super) const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
 pub(super) const LISTENING_ACTIVITY_ENDPOINT: &str = "/listening-activity/v1/feed";
@@ -60,6 +61,11 @@ pub use profile::{fetch_user_followers, fetch_user_following, fetch_user_profile
 pub use realtime::{
     ActivityEvent, StreamConfig, TransportMode, TransportPreference, spawn_activity_stream,
     spawn_activity_stream_with_targets,
+};
+#[allow(unused_imports)]
+pub use search::{
+    SearchTrackItem, lookup_track_by_uri, parse_spotify_track_uri, search_tracks,
+    spotify_track_web_url,
 };
 
 #[cfg(test)]

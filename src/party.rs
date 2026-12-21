@@ -1,0 +1,1845 @@
+//! QR Party Queue (Party / Discord Jukebox mode).
+//!
+//! Only the host's `bside` instance holds the Spotify session. Guests open `/party/:code`
+//! on their phone or browser, search or paste tracks, and queue them onto the host's
+//! active Spotify device subject to host-configured anti-spam rules.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::sync::{Arc, RwLock as StdRwLock};
+
+use chrono::Utc;
+use oauth2::CsrfToken;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex, broadcast};
+use url::Url;
+
+use crate::listen_along::BoxFuture;
+use crate::spotify::{
+    PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem,
+    parse_spotify_track_uri, spotify_track_web_url,
+};
+
+pub const DEFAULT_MAX_TRACKS_PER_GUEST: u32 = 3;
+pub const MIN_MAX_TRACKS_PER_GUEST: u32 = 1;
+pub const MAX_MAX_TRACKS_PER_GUEST: u32 = 20;
+
+pub const DEFAULT_COOLDOWN_SECS: u64 = 15;
+pub const MAX_COOLDOWN_SECS: u64 = 300;
+
+const ROOM_CODE_LEN: usize = 8;
+const ROOM_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const MAX_QUEUE_LOG_ENTRIES: usize = 100;
+const MAX_GUEST_NAME_LEN: usize = 32;
+const MAX_ROOM_NAME_LEN: usize = 64;
+const SEARCH_RATE_WINDOW_MS: i64 = 60_000;
+const SEARCH_RATE_MAX_REQUESTS: usize = 30;
+const BROADCAST_CAPACITY: usize = 64;
+
+/// Adapter bridging [`PartyManager`] to either the real [`crate::web::PlayerHub`]
+/// or the simulated [`crate::demo::player::DemoPlayer`].
+pub trait PartyPlayerAdapter: Send + Sync {
+    fn add_to_queue(
+        &self,
+        track_uri: String,
+        device_id: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>>;
+
+    fn search_tracks(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>>;
+
+    fn lookup_track(
+        &self,
+        track_uri: String,
+    ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>>;
+
+    fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyStatus {
+    #[default]
+    Inactive,
+    Open,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyRequestStatus {
+    Pending,
+    Playing,
+    Played,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartySettings {
+    pub room_name: Option<String>,
+    pub max_tracks_per_guest: u32,
+    pub cooldown_secs: u64,
+    pub allow_duplicates: bool,
+    pub require_name: bool,
+    pub device_id: Option<String>,
+    pub public_url: Option<String>,
+}
+
+impl Default for PartySettings {
+    fn default() -> Self {
+        Self {
+            room_name: None,
+            max_tracks_per_guest: DEFAULT_MAX_TRACKS_PER_GUEST,
+            cooldown_secs: DEFAULT_COOLDOWN_SECS,
+            allow_duplicates: false,
+            require_name: false,
+            device_id: None,
+            public_url: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StartPartyRequest {
+    #[serde(default)]
+    pub room_name: Option<String>,
+    #[serde(default)]
+    pub max_tracks_per_guest: Option<u32>,
+    #[serde(default)]
+    pub cooldown_secs: Option<u64>,
+    #[serde(default)]
+    pub allow_duplicates: Option<bool>,
+    #[serde(default)]
+    pub require_name: Option<bool>,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub public_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UpdatePartySettingsRequest {
+    #[serde(default)]
+    pub room_name: Option<Option<String>>,
+    #[serde(default)]
+    pub max_tracks_per_guest: Option<u32>,
+    #[serde(default)]
+    pub cooldown_secs: Option<u64>,
+    #[serde(default)]
+    pub allow_duplicates: Option<bool>,
+    #[serde(default)]
+    pub require_name: Option<bool>,
+    #[serde(default)]
+    pub device_id: Option<Option<String>>,
+    #[serde(default)]
+    pub public_url: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyNetworkInfo {
+    pub bind_host: String,
+    pub port: u16,
+    pub is_lan_accessible: bool,
+    pub lan_ip: Option<String>,
+    pub suggested_lan_url: Option<String>,
+    pub allowed_hosts: Vec<String>,
+}
+
+impl Default for PartyNetworkInfo {
+    fn default() -> Self {
+        Self {
+            bind_host: "127.0.0.1".to_string(),
+            port: 8787,
+            is_lan_accessible: false,
+            lan_ip: None,
+            suggested_lan_url: None,
+            allowed_hosts: Vec::new(),
+        }
+    }
+}
+
+impl PartyNetworkInfo {
+    pub fn from_bind(bind_ip: IpAddr, port: u16, allowed_hosts: Vec<String>) -> Self {
+        let lan_ip = match bind_ip {
+            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4.to_string()),
+            _ => detect_lan_ipv4().map(|ip| ip.to_string()),
+        };
+        let is_lan_accessible = match bind_ip {
+            IpAddr::V4(v4) => v4.is_unspecified() || !v4.is_loopback(),
+            IpAddr::V6(v6) => v6.is_unspecified() || !v6.is_loopback(),
+        };
+        let suggested_lan_url = lan_ip.as_ref().map(|ip| format!("http://{ip}:{port}"));
+        Self {
+            bind_host: bind_ip.to_string(),
+            port,
+            is_lan_accessible,
+            lan_ip,
+            suggested_lan_url,
+            allowed_hosts,
+        }
+    }
+}
+
+/// Detects the machine's primary non-loopback LAN IPv4 address using the OS routing table
+/// (no packets are sent).
+pub fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyGuestInfo {
+    pub id: String,
+    pub name: String,
+    pub joined_at_ms: i64,
+    pub last_seen_ms: i64,
+    pub queued_total: u32,
+    pub active_queued: u32,
+    pub blocked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyQueueEntry {
+    pub id: u64,
+    pub track_uri: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub album_name: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub spotify_url: String,
+    pub guest_id: String,
+    pub guest_name: String,
+    pub queued_at_ms: i64,
+    pub status: PartyRequestStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyStats {
+    pub total_queued: u32,
+    pub pending_queued: u32,
+    pub active_guests: u32,
+    pub blocked_guests: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyHostState {
+    pub active: bool,
+    pub status: PartyStatus,
+    pub code: Option<String>,
+    pub started_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+    pub host_name: Option<String>,
+    pub settings: PartySettings,
+    pub guests: Vec<PartyGuestInfo>,
+    pub requests: Vec<PartyQueueEntry>,
+    pub stats: PartyStats,
+    pub network: PartyNetworkInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestSelfStatus {
+    pub guest_id: String,
+    pub name: String,
+    pub active_queued: u32,
+    pub max_tracks_per_guest: u32,
+    pub cooldown_remaining_secs: u64,
+    pub blocked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicPartyRequestItem {
+    pub id: u64,
+    pub track_uri: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub album_name: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub spotify_url: String,
+    pub guest_name: String,
+    pub queued_at_ms: i64,
+    pub status: PartyRequestStatus,
+    pub is_mine: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuestPlayerSummary {
+    pub connected: bool,
+    pub is_playing: bool,
+    pub is_paused: bool,
+    pub is_buffering: bool,
+    pub playback_speed: f64,
+    pub position_ms: i64,
+    pub position_timestamp_ms: i64,
+    pub duration_ms: i64,
+    pub track: Option<PlayerTrack>,
+    pub queue_next: Vec<PlayerQueueItem>,
+}
+
+impl From<&PlayerSnapshot> for GuestPlayerSummary {
+    fn from(snap: &PlayerSnapshot) -> Self {
+        Self {
+            connected: snap.connected,
+            is_playing: snap.is_playing,
+            is_paused: snap.is_paused,
+            is_buffering: snap.is_buffering,
+            playback_speed: snap.playback_speed,
+            position_ms: snap.position_ms,
+            position_timestamp_ms: snap.position_timestamp_ms,
+            duration_ms: snap.duration_ms,
+            track: snap.track.clone(),
+            queue_next: snap.queue_next.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartyGuestRoomSnapshot {
+    pub code: String,
+    pub status: PartyStatus,
+    pub room_name: String,
+    pub host_name: Option<String>,
+    pub max_tracks_per_guest: u32,
+    pub cooldown_secs: u64,
+    pub allow_duplicates: bool,
+    pub require_name: bool,
+    pub guest_count: u32,
+    pub updated_at_ms: i64,
+    pub player: GuestPlayerSummary,
+    pub requests: Vec<PublicPartyRequestItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub you: Option<GuestSelfStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestQueueResponse {
+    pub ok: bool,
+    pub entry: PublicPartyRequestItem,
+    pub you: GuestSelfStatus,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuestTrackMetadataHint {
+    pub name: Option<String>,
+    pub artist_name: Option<String>,
+    pub album_name: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PartyGuardSnapshot {
+    pub active_code: Option<String>,
+    pub public_url_host: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyErrorCode {
+    RoomNotFound,
+    RoomPaused,
+    RoomNotActive,
+    InvalidInput,
+    GuestBlocked,
+    NameRequired,
+    RateLimited,
+    GuestQueueLimit,
+    DuplicateTrack,
+    Unauthenticated,
+    NoActiveDevice,
+    Offline,
+    CommandFailed,
+}
+
+impl PartyErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RoomNotFound => "room_not_found",
+            Self::RoomPaused => "room_paused",
+            Self::RoomNotActive => "room_not_active",
+            Self::InvalidInput => "invalid_input",
+            Self::GuestBlocked => "guest_blocked",
+            Self::NameRequired => "name_required",
+            Self::RateLimited => "rate_limited",
+            Self::GuestQueueLimit => "guest_queue_limit",
+            Self::DuplicateTrack => "duplicate_track",
+            Self::Unauthenticated => "unauthenticated",
+            Self::NoActiveDevice => "no_active_device",
+            Self::Offline => "offline",
+            Self::CommandFailed => "command_failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyError {
+    pub code: PartyErrorCode,
+    pub message: String,
+    pub retry_after_secs: Option<u64>,
+}
+
+impl PartyError {
+    pub fn new(code: PartyErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retry_after_secs: None,
+        }
+    }
+
+    pub fn rate_limited(message: impl Into<String>, retry_after_secs: u64) -> Self {
+        Self {
+            code: PartyErrorCode::RateLimited,
+            message: message.into(),
+            retry_after_secs: Some(retry_after_secs),
+        }
+    }
+
+    pub fn from_player_error(err: PlayerError) -> Self {
+        use crate::spotify::PlayerErrorCode;
+        let code = match err.code {
+            PlayerErrorCode::NoActiveDevice => PartyErrorCode::NoActiveDevice,
+            PlayerErrorCode::Unauthenticated => PartyErrorCode::Unauthenticated,
+            PlayerErrorCode::Offline => PartyErrorCode::Offline,
+            PlayerErrorCode::InvalidInput => PartyErrorCode::InvalidInput,
+            PlayerErrorCode::CommandFailed => PartyErrorCode::CommandFailed,
+        };
+        Self::new(code, err.message)
+    }
+}
+
+impl fmt::Display for PartyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code.as_str(), self.message)
+    }
+}
+
+impl std::error::Error for PartyError {}
+
+struct GuestRecord {
+    id: String,
+    name: String,
+    ip: Option<String>,
+    joined_at_ms: i64,
+    last_seen_ms: i64,
+    last_queued_at_ms: Option<i64>,
+    queued_total: u32,
+    blocked: bool,
+    search_timestamps_ms: VecDeque<i64>,
+}
+
+struct PartyInner {
+    status: PartyStatus,
+    code: Option<String>,
+    started_at_ms: Option<i64>,
+    updated_at_ms: i64,
+    host_name: Option<String>,
+    settings: PartySettings,
+    guests: HashMap<String, GuestRecord>,
+    blocked_ips: HashSet<String>,
+    requests: VecDeque<PartyQueueEntry>,
+    next_entry_id: u64,
+    network: PartyNetworkInfo,
+}
+
+impl PartyInner {
+    fn new(network: PartyNetworkInfo) -> Self {
+        Self {
+            status: PartyStatus::Inactive,
+            code: None,
+            started_at_ms: None,
+            updated_at_ms: 0,
+            host_name: None,
+            settings: PartySettings::default(),
+            guests: HashMap::new(),
+            blocked_ips: HashSet::new(),
+            requests: VecDeque::new(),
+            next_entry_id: 1,
+            network,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.status != PartyStatus::Inactive && self.code.is_some()
+    }
+
+    fn matches_code(&self, candidate: &str) -> bool {
+        let Some(active) = self.code.as_deref() else {
+            return false;
+        };
+        self.is_active() && normalize_room_code(candidate) == active
+    }
+
+    fn pending_count_for_guest(&self, guest_id: &str) -> u32 {
+        self.requests
+            .iter()
+            .filter(|e| e.guest_id == guest_id && e.status == PartyRequestStatus::Pending)
+            .count() as u32
+    }
+
+    fn sync_requests_with_player(&mut self, snap: &PlayerSnapshot, now_ms: i64) -> bool {
+        let current_uri = snap.track.as_ref().map(|t| t.uri.as_str());
+        let mut changed = false;
+
+        for entry in &mut self.requests {
+            match entry.status {
+                PartyRequestStatus::Playing => {
+                    if current_uri != Some(entry.track_uri.as_str()) {
+                        entry.status = PartyRequestStatus::Played;
+                        changed = true;
+                    }
+                }
+                PartyRequestStatus::Pending => {
+                    if current_uri == Some(entry.track_uri.as_str())
+                        && now_ms.saturating_sub(entry.queued_at_ms) >= 1_500
+                    {
+                        entry.status = PartyRequestStatus::Playing;
+                        changed = true;
+                    }
+                }
+                PartyRequestStatus::Played | PartyRequestStatus::Dismissed => {}
+            }
+        }
+        if changed {
+            self.updated_at_ms = now_ms;
+        }
+        changed
+    }
+
+    fn is_guest_blocked(&self, guest_id: &str, remote_ip: Option<&str>) -> bool {
+        if self.guests.get(guest_id).is_some_and(|g| g.blocked) {
+            return true;
+        }
+        if let Some(ip) = remote_ip.filter(|ip| !is_loopback_ip(ip))
+            && self.blocked_ips.contains(ip)
+        {
+            return true;
+        }
+        false
+    }
+
+    fn ensure_guest(
+        &mut self,
+        guest_id: &str,
+        requested_name: Option<&str>,
+        remote_ip: Option<&str>,
+        now_ms: i64,
+    ) -> &mut GuestRecord {
+        let sanitized_name = requested_name.and_then(sanitize_guest_name);
+        let non_loopback_ip = remote_ip
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !is_loopback_ip(s))
+            .map(str::to_string);
+        let ip_blocked = non_loopback_ip
+            .as_deref()
+            .is_some_and(|ip| self.blocked_ips.contains(ip));
+
+        let next_num = self.guests.len() + 1;
+        let record = self
+            .guests
+            .entry(guest_id.to_string())
+            .or_insert_with(|| GuestRecord {
+                id: guest_id.to_string(),
+                name: sanitized_name
+                    .clone()
+                    .unwrap_or_else(|| format!("Guest {next_num}")),
+                ip: non_loopback_ip.clone(),
+                joined_at_ms: now_ms,
+                last_seen_ms: now_ms,
+                last_queued_at_ms: None,
+                queued_total: 0,
+                blocked: ip_blocked,
+                search_timestamps_ms: VecDeque::new(),
+            });
+
+        record.last_seen_ms = now_ms;
+        if let Some(name) = sanitized_name {
+            record.name = name;
+        }
+        if let Some(ip) = non_loopback_ip {
+            record.ip = Some(ip);
+        }
+        if ip_blocked {
+            record.blocked = true;
+        }
+        record
+    }
+
+    fn cooldown_remaining_secs(&self, guest_id: &str, now_ms: i64) -> u64 {
+        let cooldown_ms = (self.settings.cooldown_secs as i64).saturating_mul(1_000);
+        if cooldown_ms <= 0 {
+            return 0;
+        }
+        let Some(last_ms) = self.guests.get(guest_id).and_then(|g| g.last_queued_at_ms) else {
+            return 0;
+        };
+        let elapsed = now_ms.saturating_sub(last_ms);
+        if elapsed >= cooldown_ms {
+            0
+        } else {
+            ((cooldown_ms - elapsed + 999) / 1_000) as u64
+        }
+    }
+
+    fn effective_room_name(&self) -> String {
+        if let Some(custom) = self.settings.room_name.as_deref()
+            && !custom.is_empty()
+        {
+            return custom.to_string();
+        }
+        if let Some(host) = self.host_name.as_deref()
+            && !host.is_empty()
+        {
+            return format!("{host}'s Party Queue");
+        }
+        "Party Queue".to_string()
+    }
+
+    fn host_state(&self) -> PartyHostState {
+        let mut guests: Vec<PartyGuestInfo> = self
+            .guests
+            .values()
+            .map(|g| PartyGuestInfo {
+                id: g.id.clone(),
+                name: g.name.clone(),
+                joined_at_ms: g.joined_at_ms,
+                last_seen_ms: g.last_seen_ms,
+                queued_total: g.queued_total,
+                active_queued: self.pending_count_for_guest(&g.id),
+                blocked: g.blocked,
+            })
+            .collect();
+        guests.sort_by(|a, b| {
+            a.blocked
+                .cmp(&b.blocked)
+                .then_with(|| b.last_seen_ms.cmp(&a.last_seen_ms))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+
+        let requests: Vec<PartyQueueEntry> = self.requests.iter().rev().cloned().collect();
+        let pending_queued = self
+            .requests
+            .iter()
+            .filter(|e| e.status == PartyRequestStatus::Pending)
+            .count() as u32;
+        let total_queued = self.guests.values().map(|g| g.queued_total).sum();
+        let active_guests = guests.iter().filter(|g| !g.blocked).count() as u32;
+        let blocked_guests = guests.iter().filter(|g| g.blocked).count() as u32;
+
+        PartyHostState {
+            active: self.is_active(),
+            status: self.status,
+            code: self.code.clone(),
+            started_at_ms: self.started_at_ms,
+            updated_at_ms: self.updated_at_ms,
+            host_name: self.host_name.clone(),
+            settings: self.settings.clone(),
+            guests,
+            requests,
+            stats: PartyStats {
+                total_queued,
+                pending_queued,
+                active_guests,
+                blocked_guests,
+            },
+            network: self.network.clone(),
+        }
+    }
+
+    fn guest_self_status(&self, guest_id: &str, remote_ip: Option<&str>, now_ms: i64) -> GuestSelfStatus {
+        let blocked = self.is_guest_blocked(guest_id, remote_ip);
+        let name = self
+            .guests
+            .get(guest_id)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
+        GuestSelfStatus {
+            guest_id: guest_id.to_string(),
+            name,
+            active_queued: self.pending_count_for_guest(guest_id),
+            max_tracks_per_guest: self.settings.max_tracks_per_guest,
+            cooldown_remaining_secs: self.cooldown_remaining_secs(guest_id, now_ms),
+            blocked,
+        }
+    }
+
+    fn guest_room_snapshot(
+        &self,
+        player: &PlayerSnapshot,
+        guest_id: Option<&str>,
+        remote_ip: Option<&str>,
+        now_ms: i64,
+    ) -> Option<PartyGuestRoomSnapshot> {
+        if !self.is_active() {
+            return None;
+        }
+        let code = self.code.clone()?;
+        let requests: Vec<PublicPartyRequestItem> = self
+            .requests
+            .iter()
+            .rev()
+            .filter(|e| e.status != PartyRequestStatus::Dismissed)
+            .take(30)
+            .map(|e| PublicPartyRequestItem {
+                id: e.id,
+                track_uri: e.track_uri.clone(),
+                track_name: e.track_name.clone(),
+                artist_name: e.artist_name.clone(),
+                album_name: e.album_name.clone(),
+                cover_url: e.cover_url.clone(),
+                duration_ms: e.duration_ms,
+                spotify_url: e.spotify_url.clone(),
+                guest_name: e.guest_name.clone(),
+                queued_at_ms: e.queued_at_ms,
+                status: e.status,
+                is_mine: guest_id.is_some_and(|gid| gid == e.guest_id),
+            })
+            .collect();
+        let guest_count = self.guests.values().filter(|g| !g.blocked).count() as u32;
+        let you = guest_id.map(|gid| self.guest_self_status(gid, remote_ip, now_ms));
+
+        Some(PartyGuestRoomSnapshot {
+            code,
+            status: self.status,
+            room_name: self.effective_room_name(),
+            host_name: self.host_name.clone(),
+            max_tracks_per_guest: self.settings.max_tracks_per_guest,
+            cooldown_secs: self.settings.cooldown_secs,
+            allow_duplicates: self.settings.allow_duplicates,
+            require_name: self.settings.require_name,
+            guest_count,
+            updated_at_ms: self.updated_at_ms.max(player.updated_at_ms),
+            player: GuestPlayerSummary::from(player),
+            requests,
+            you,
+        })
+    }
+
+    fn guard_snapshot(&self) -> PartyGuardSnapshot {
+        if !self.is_active() {
+            return PartyGuardSnapshot::default();
+        }
+        let public_url_host = self
+            .settings
+            .public_url
+            .as_deref()
+            .and_then(extract_public_url_host);
+        PartyGuardSnapshot {
+            active_code: self.code.clone(),
+            public_url_host,
+        }
+    }
+}
+
+pub struct PartyManager {
+    adapter: Arc<dyn PartyPlayerAdapter>,
+    inner: Mutex<PartyInner>,
+    guard_cache: StdRwLock<PartyGuardSnapshot>,
+    host_tx: broadcast::Sender<PartyHostState>,
+    guest_notify_tx: broadcast::Sender<i64>,
+}
+
+impl PartyManager {
+    pub fn new(adapter: Arc<dyn PartyPlayerAdapter>, network: PartyNetworkInfo) -> Self {
+        let (host_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let (guest_notify_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        Self {
+            adapter,
+            inner: Mutex::new(PartyInner::new(network)),
+            guard_cache: StdRwLock::new(PartyGuardSnapshot::default()),
+            host_tx,
+            guest_notify_tx,
+        }
+    }
+
+    pub fn subscribe_host(&self) -> broadcast::Receiver<PartyHostState> {
+        self.host_tx.subscribe()
+    }
+
+    pub fn subscribe_guest_updates(&self) -> broadcast::Receiver<i64> {
+        self.guest_notify_tx.subscribe()
+    }
+
+    /// Synchronous snapshot read used by `local_request_guard` on every request.
+    pub fn guard_snapshot(&self) -> PartyGuardSnapshot {
+        self.guard_cache
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    fn publish_locked(&self, inner: &PartyInner) -> PartyHostState {
+        if let Ok(mut guard) = self.guard_cache.write() {
+            *guard = inner.guard_snapshot();
+        }
+        let state = inner.host_state();
+        let _ = self.host_tx.send(state.clone());
+        let _ = self.guest_notify_tx.send(state.updated_at_ms);
+        state
+    }
+
+    pub async fn host_state(&self) -> PartyHostState {
+        let snap = self.adapter.player_snapshot().await;
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if inner.sync_requests_with_player(&snap, now_ms) {
+            return self.publish_locked(&inner);
+        }
+        inner.host_state()
+    }
+
+    pub async fn set_host_name(&self, host_name: Option<String>) {
+        let cleaned = host_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let mut inner = self.inner.lock().await;
+        if inner.host_name != cleaned {
+            inner.host_name = cleaned;
+            if inner.is_active() {
+                inner.updated_at_ms = Utc::now().timestamp_millis();
+                self.publish_locked(&inner);
+            }
+        }
+    }
+
+    pub async fn start(
+        &self,
+        req: StartPartyRequest,
+        host_name: Option<String>,
+    ) -> Result<PartyHostState, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+
+        if let Some(name) = host_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            inner.host_name = Some(name);
+        }
+
+        apply_start_settings(&mut inner.settings, req)?;
+
+        if !inner.is_active() {
+            inner.code = Some(generate_room_code());
+            inner.started_at_ms = Some(now_ms);
+            inner.guests.clear();
+            inner.blocked_ips.clear();
+            inner.requests.clear();
+        }
+        inner.status = PartyStatus::Open;
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn stop(&self) -> PartyHostState {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        inner.status = PartyStatus::Inactive;
+        inner.code = None;
+        inner.started_at_ms = None;
+        inner.guests.clear();
+        inner.blocked_ips.clear();
+        inner.requests.clear();
+        inner.updated_at_ms = now_ms;
+        self.publish_locked(&inner)
+    }
+
+    pub async fn pause(&self) -> Result<PartyHostState, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.is_active() {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotActive,
+                "No active party room to pause",
+            ));
+        }
+        inner.status = PartyStatus::Paused;
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn resume(&self) -> Result<PartyHostState, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.is_active() {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotActive,
+                "No active party room to resume",
+            ));
+        }
+        inner.status = PartyStatus::Open;
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn regenerate_code(&self) -> Result<PartyHostState, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.is_active() {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotActive,
+                "Start a party room before regenerating its code",
+            ));
+        }
+        let prev = inner.code.clone();
+        let mut next = generate_room_code();
+        if prev.as_deref() == Some(next.as_str()) {
+            next = generate_room_code();
+        }
+        inner.code = Some(next);
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn update_settings(
+        &self,
+        req: UpdatePartySettingsRequest,
+    ) -> Result<PartyHostState, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        apply_update_settings(&mut inner.settings, req)?;
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn block_guest(&self, guest_id: &str) -> Result<PartyHostState, PartyError> {
+        let gid = guest_id.trim();
+        if gid.is_empty() {
+            return Err(PartyError::new(
+                PartyErrorCode::InvalidInput,
+                "guest_id must not be empty",
+            ));
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.is_active() {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotActive,
+                "No active party room",
+            ));
+        }
+        let Some(guest) = inner.guests.get_mut(gid) else {
+            return Err(PartyError::new(
+                PartyErrorCode::InvalidInput,
+                "Guest not found in this party room",
+            ));
+        };
+        guest.blocked = true;
+        if let Some(ip) = guest.ip.clone()
+            && !is_loopback_ip(&ip)
+        {
+            inner.blocked_ips.insert(ip);
+        }
+        // Mark their pending party requests dismissed in the visible log.
+        for entry in &mut inner.requests {
+            if entry.guest_id == gid && entry.status == PartyRequestStatus::Pending {
+                entry.status = PartyRequestStatus::Dismissed;
+            }
+        }
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn unblock_guest(&self, guest_id: &str) -> Result<PartyHostState, PartyError> {
+        let gid = guest_id.trim();
+        if gid.is_empty() {
+            return Err(PartyError::new(
+                PartyErrorCode::InvalidInput,
+                "guest_id must not be empty",
+            ));
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.is_active() {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotActive,
+                "No active party room",
+            ));
+        }
+        let Some(guest) = inner.guests.get_mut(gid) else {
+            return Err(PartyError::new(
+                PartyErrorCode::InvalidInput,
+                "Guest not found in this party room",
+            ));
+        };
+        guest.blocked = false;
+        let ip_to_unblock = guest.ip.clone();
+        if let Some(ip) = ip_to_unblock {
+            // Only remove the IP from blocked_ips if no other blocked guest shares it.
+            let still_blocked = inner
+                .guests
+                .values()
+                .any(|g| g.blocked && g.ip.as_deref() == Some(ip.as_str()));
+            if !still_blocked {
+                inner.blocked_ips.remove(&ip);
+            }
+        }
+        inner.updated_at_ms = now_ms;
+        Ok(self.publish_locked(&inner))
+    }
+
+    pub async fn dismiss_request(&self, entry_id: u64) -> Result<PartyHostState, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if let Some(entry) = inner.requests.iter_mut().find(|e| e.id == entry_id) {
+            entry.status = PartyRequestStatus::Dismissed;
+            inner.updated_at_ms = now_ms;
+            return Ok(self.publish_locked(&inner));
+        }
+        Err(PartyError::new(
+            PartyErrorCode::InvalidInput,
+            "Queue request not found",
+        ))
+    }
+
+    /// Guest joins or refreshes their room snapshot.
+    pub async fn guest_room_snapshot(
+        &self,
+        code: &str,
+        guest_id: &str,
+        guest_name: Option<&str>,
+        remote_ip: Option<&str>,
+    ) -> Result<PartyGuestRoomSnapshot, PartyError> {
+        let player = self.adapter.player_snapshot().await;
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.matches_code(code) {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotFound,
+                "This party room is closed or the code is invalid",
+            ));
+        }
+        let prev_guests_len = inner.guests.len();
+        let prev_name = inner.guests.get(guest_id).map(|g| g.name.clone());
+        let synced = inner.sync_requests_with_player(&player, now_ms);
+        inner.ensure_guest(guest_id, guest_name, remote_ip, now_ms);
+        let guest_changed = inner.guests.len() != prev_guests_len
+            || inner.guests.get(guest_id).map(|g| g.name.as_str()) != prev_name.as_deref();
+        if synced || guest_changed {
+            inner.updated_at_ms = now_ms;
+            self.publish_locked(&inner);
+        }
+        inner
+            .guest_room_snapshot(&player, Some(guest_id), remote_ip, now_ms)
+            .ok_or_else(|| {
+                PartyError::new(
+                    PartyErrorCode::RoomNotFound,
+                    "This party room is closed or the code is invalid",
+                )
+            })
+    }
+
+    /// Read-only guest room snapshot for SSE broadcasts (does not create new guest entries).
+    pub async fn guest_room_snapshot_for_stream(
+        &self,
+        code: &str,
+        guest_id: Option<&str>,
+        remote_ip: Option<&str>,
+    ) -> Option<PartyGuestRoomSnapshot> {
+        let player = self.adapter.player_snapshot().await;
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.matches_code(code) {
+            return None;
+        }
+        inner.sync_requests_with_player(&player, now_ms);
+        inner.guest_room_snapshot(&player, guest_id, remote_ip, now_ms)
+    }
+
+    /// Guest searches tracks via the host's Spotify session (or demo catalog).
+    pub async fn guest_search(
+        &self,
+        code: &str,
+        guest_id: &str,
+        remote_ip: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SearchTrackItem>, PartyError> {
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut inner = self.inner.lock().await;
+            if !inner.matches_code(code) {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomNotFound,
+                    "This party room is closed or the code is invalid",
+                ));
+            }
+            if inner.is_guest_blocked(guest_id, remote_ip) {
+                return Err(PartyError::new(
+                    PartyErrorCode::GuestBlocked,
+                    "You have been removed from this party room by the host",
+                ));
+            }
+            let guest = inner.ensure_guest(guest_id, None, remote_ip, now_ms);
+            while let Some(&ts) = guest.search_timestamps_ms.front() {
+                if now_ms.saturating_sub(ts) > SEARCH_RATE_WINDOW_MS {
+                    guest.search_timestamps_ms.pop_front();
+                } else {
+                    break;
+                }
+            }
+            if guest.search_timestamps_ms.len() >= SEARCH_RATE_MAX_REQUESTS {
+                return Err(PartyError::rate_limited(
+                    "Too many searches right now — wait a few seconds and try again",
+                    5,
+                ));
+            }
+            guest.search_timestamps_ms.push_back(now_ms);
+        }
+
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        if trimmed.len() > 200 {
+            return Err(PartyError::new(
+                PartyErrorCode::InvalidInput,
+                "Search query is too long",
+            ));
+        }
+
+        self.adapter
+            .search_tracks(trimmed.to_string(), limit.clamp(1, 20))
+            .await
+            .map_err(PartyError::from_player_error)
+    }
+
+    /// Guest adds a track (by Spotify URI or URL) to the host's Spotify queue.
+    pub async fn guest_queue_track(
+        &self,
+        code: &str,
+        guest_id: &str,
+        guest_name: Option<&str>,
+        remote_ip: Option<&str>,
+        raw_track: &str,
+        hint: GuestTrackMetadataHint,
+    ) -> Result<GuestQueueResponse, PartyError> {
+        let canonical_uri = parse_spotify_track_uri(raw_track).ok_or_else(|| {
+            PartyError::new(
+                PartyErrorCode::InvalidInput,
+                "Enter a valid Spotify track link or spotify:track: URI",
+            )
+        })?;
+
+        let player_before = self.adapter.player_snapshot().await;
+        let now_ms = Utc::now().timestamp_millis();
+
+        let (device_id, resolved_guest_name) = {
+            let mut inner = self.inner.lock().await;
+            if !inner.matches_code(code) {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomNotFound,
+                    "This party room is closed or the code is invalid",
+                ));
+            }
+            if inner.status == PartyStatus::Paused {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomPaused,
+                    "The host has paused new song requests",
+                ));
+            }
+            if inner.is_guest_blocked(guest_id, remote_ip) {
+                return Err(PartyError::new(
+                    PartyErrorCode::GuestBlocked,
+                    "You have been removed from this party room by the host",
+                ));
+            }
+
+            inner.sync_requests_with_player(&player_before, now_ms);
+
+            if inner.settings.require_name {
+                let supplied = guest_name.and_then(sanitize_guest_name);
+                let has_existing_custom = inner
+                    .guests
+                    .get(guest_id)
+                    .is_some_and(|g| !g.name.is_empty() && !g.name.starts_with("Guest "));
+                if supplied.is_none() && !has_existing_custom {
+                    return Err(PartyError::new(
+                        PartyErrorCode::NameRequired,
+                        "Enter your name before adding songs",
+                    ));
+                }
+            }
+
+            let cooldown_rem = inner.cooldown_remaining_secs(guest_id, now_ms);
+            if cooldown_rem > 0 {
+                return Err(PartyError::rate_limited(
+                    format!("Slow down — you can add another song in {cooldown_rem}s"),
+                    cooldown_rem,
+                ));
+            }
+
+            let active_count = inner.pending_count_for_guest(guest_id);
+            if active_count >= inner.settings.max_tracks_per_guest {
+                return Err(PartyError::new(
+                    PartyErrorCode::GuestQueueLimit,
+                    format!(
+                        "You already have {} {} in the queue (limit: {}). Wait for one to play!",
+                        active_count,
+                        if active_count == 1 { "song" } else { "songs" },
+                        inner.settings.max_tracks_per_guest
+                    ),
+                ));
+            }
+
+            if !inner.settings.allow_duplicates {
+                let playing_same = player_before
+                    .track
+                    .as_ref()
+                    .is_some_and(|t| t.uri == canonical_uri);
+                let pending_same = inner.requests.iter().any(|e| {
+                    e.track_uri == canonical_uri
+                        && matches!(
+                            e.status,
+                            PartyRequestStatus::Pending | PartyRequestStatus::Playing
+                        )
+                });
+                if playing_same || pending_same {
+                    return Err(PartyError::new(
+                        PartyErrorCode::DuplicateTrack,
+                        "That song is already playing or up next in the party queue",
+                    ));
+                }
+            }
+
+            let guest_name = inner
+                .ensure_guest(guest_id, guest_name, remote_ip, now_ms)
+                .name
+                .clone();
+            (inner.settings.device_id.clone(), guest_name)
+        };
+
+        // Resolve canonical metadata (best-effort; falls back to client hint or URI).
+        let looked_up = self
+            .adapter
+            .lookup_track(canonical_uri.clone())
+            .await
+            .ok()
+            .flatten();
+
+        // Queue onto the host's Spotify device (or DemoPlayer).
+        let (queued_uri, _player_after) = self
+            .adapter
+            .add_to_queue(canonical_uri.clone(), device_id)
+            .await
+            .map_err(PartyError::from_player_error)?;
+
+        let track_name = looked_up
+            .as_ref()
+            .map(|t| t.name.clone())
+            .or_else(|| non_empty_trimmed(hint.name))
+            .unwrap_or_else(|| queued_uri.clone());
+        let artist_name = looked_up
+            .as_ref()
+            .map(|t| t.all_artists.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| non_empty_trimmed(hint.artist_name))
+            .unwrap_or_else(|| "Spotify".to_string());
+        let album_name = looked_up
+            .as_ref()
+            .and_then(|t| t.album_name.clone())
+            .or_else(|| non_empty_trimmed(hint.album_name));
+        let cover_url = looked_up
+            .as_ref()
+            .and_then(|t| t.cover_url.clone())
+            .or_else(|| non_empty_trimmed(hint.cover_url));
+        let duration_ms = looked_up
+            .as_ref()
+            .and_then(|t| t.duration_ms)
+            .or(hint.duration_ms);
+        let spotify_url = looked_up
+            .as_ref()
+            .map(|t| t.spotify_url.clone())
+            .unwrap_or_else(|| spotify_track_web_url(&queued_uri));
+
+        let queued_now = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        // Re-check room is still active after the async Spotify call.
+        if !inner.matches_code(code) {
+            return Err(PartyError::new(
+                PartyErrorCode::RoomNotFound,
+                "This party room was closed",
+            ));
+        }
+
+        let entry_id = inner.next_entry_id;
+        inner.next_entry_id = inner.next_entry_id.saturating_add(1);
+
+        let entry = PartyQueueEntry {
+            id: entry_id,
+            track_uri: queued_uri,
+            track_name,
+            artist_name,
+            album_name,
+            cover_url,
+            duration_ms,
+            spotify_url,
+            guest_id: guest_id.to_string(),
+            guest_name: resolved_guest_name,
+            queued_at_ms: queued_now,
+            status: PartyRequestStatus::Pending,
+        };
+        inner.requests.push_back(entry.clone());
+        while inner.requests.len() > MAX_QUEUE_LOG_ENTRIES {
+            inner.requests.pop_front();
+        }
+
+        let guest = inner.ensure_guest(guest_id, guest_name, remote_ip, queued_now);
+        guest.queued_total = guest.queued_total.saturating_add(1);
+        guest.last_queued_at_ms = Some(queued_now);
+        inner.updated_at_ms = queued_now;
+
+        let you = inner.guest_self_status(guest_id, remote_ip, queued_now);
+        self.publish_locked(&inner);
+
+        Ok(GuestQueueResponse {
+            ok: true,
+            entry: PublicPartyRequestItem {
+                id: entry.id,
+                track_uri: entry.track_uri,
+                track_name: entry.track_name,
+                artist_name: entry.artist_name,
+                album_name: entry.album_name,
+                cover_url: entry.cover_url,
+                duration_ms: entry.duration_ms,
+                spotify_url: entry.spotify_url,
+                guest_name: entry.guest_name,
+                queued_at_ms: entry.queued_at_ms,
+                status: entry.status,
+                is_mine: true,
+            },
+            you,
+        })
+    }
+}
+
+fn non_empty_trimmed(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn sanitize_guest_name(raw: &str) -> Option<String> {
+    let collapsed: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let truncated: String = collapsed.chars().take(MAX_GUEST_NAME_LEN).collect();
+    Some(truncated)
+}
+
+fn sanitize_room_name(raw: Option<String>) -> Option<String> {
+    let raw = raw?;
+    let collapsed: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        None
+    } else {
+        Some(collapsed.chars().take(MAX_ROOM_NAME_LEN).collect())
+    }
+}
+
+pub fn normalize_public_url(raw: Option<String>) -> Result<Option<String>, PartyError> {
+    let Some(raw) = raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = Url::parse(&raw).map_err(|_| {
+        PartyError::new(
+            PartyErrorCode::InvalidInput,
+            "Public URL must be a valid http:// or https:// URL (e.g. https://party.example.com)",
+        )
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(PartyError::new(
+            PartyErrorCode::InvalidInput,
+            "Public URL must use http:// or https:// with a valid host name",
+        ));
+    }
+    let mut clean = parsed.clone();
+    clean.set_query(None);
+    clean.set_fragment(None);
+    let formatted = clean.as_str().trim_end_matches('/').to_string();
+    Ok(Some(formatted))
+}
+
+pub fn extract_public_url_host(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    Some(host.trim_end_matches('.').to_ascii_lowercase())
+}
+
+fn apply_start_settings(
+    settings: &mut PartySettings,
+    req: StartPartyRequest,
+) -> Result<(), PartyError> {
+    if let Some(room_name) = req.room_name {
+        settings.room_name = sanitize_room_name(Some(room_name));
+    }
+    if let Some(limit) = req.max_tracks_per_guest {
+        settings.max_tracks_per_guest = limit.clamp(MIN_MAX_TRACKS_PER_GUEST, MAX_MAX_TRACKS_PER_GUEST);
+    }
+    if let Some(cooldown) = req.cooldown_secs {
+        settings.cooldown_secs = cooldown.min(MAX_COOLDOWN_SECS);
+    }
+    if let Some(allow_duplicates) = req.allow_duplicates {
+        settings.allow_duplicates = allow_duplicates;
+    }
+    if let Some(require_name) = req.require_name {
+        settings.require_name = require_name;
+    }
+    if let Some(device_id) = req.device_id {
+        settings.device_id = non_empty_trimmed(Some(device_id));
+    }
+    if let Some(public_url) = req.public_url {
+        settings.public_url = normalize_public_url(Some(public_url))?;
+    }
+    Ok(())
+}
+
+fn apply_update_settings(
+    settings: &mut PartySettings,
+    req: UpdatePartySettingsRequest,
+) -> Result<(), PartyError> {
+    if let Some(room_name) = req.room_name {
+        settings.room_name = sanitize_room_name(room_name);
+    }
+    if let Some(limit) = req.max_tracks_per_guest {
+        settings.max_tracks_per_guest = limit.clamp(MIN_MAX_TRACKS_PER_GUEST, MAX_MAX_TRACKS_PER_GUEST);
+    }
+    if let Some(cooldown) = req.cooldown_secs {
+        settings.cooldown_secs = cooldown.min(MAX_COOLDOWN_SECS);
+    }
+    if let Some(allow_duplicates) = req.allow_duplicates {
+        settings.allow_duplicates = allow_duplicates;
+    }
+    if let Some(require_name) = req.require_name {
+        settings.require_name = require_name;
+    }
+    if let Some(device_id) = req.device_id {
+        settings.device_id = non_empty_trimmed(device_id);
+    }
+    if let Some(public_url) = req.public_url {
+        settings.public_url = normalize_public_url(public_url)?;
+    }
+    Ok(())
+}
+
+pub fn normalize_room_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+fn base64url_value(b: u8) -> usize {
+    match b {
+        b'A'..=b'Z' => (b - b'A') as usize,
+        b'a'..=b'z' => (b - b'a' + 26) as usize,
+        b'0'..=b'9' => (b - b'0' + 52) as usize,
+        b'-' => 62,
+        _ => 63,
+    }
+}
+
+/// Generates an unambiguous 8-character room code (40 bits of OS CSPRNG entropy, zero modulo bias).
+pub fn generate_room_code() -> String {
+    let token = CsrfToken::new_random();
+    let bytes = token.secret().as_bytes();
+    let mut code = String::with_capacity(ROOM_CODE_LEN);
+    for &b in bytes.iter().take(ROOM_CODE_LEN) {
+        let idx = base64url_value(b) & 31;
+        code.push(ROOM_CODE_ALPHABET[idx] as char);
+    }
+    code
+}
+
+/// Generates a random guest identifier (`g_<16 base64url chars>`).
+pub fn generate_guest_id() -> String {
+    let token = CsrfToken::new_random();
+    let suffix: String = token
+        .secret()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(16)
+        .collect();
+    format!("g_{suffix}")
+}
+
+fn is_loopback_ip(raw: &str) -> bool {
+    raw.trim()
+        .parse::<IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spotify::{NamedUri, PlayerTrack};
+
+    struct MockAdapter {
+        snapshot: Mutex<PlayerSnapshot>,
+        queued: Mutex<Vec<(String, Option<String>)>>,
+        catalog: Vec<SearchTrackItem>,
+    }
+
+    impl MockAdapter {
+        fn new() -> Self {
+            let track_1 = SearchTrackItem {
+                uri: "spotify:track:1111111111111111111111".to_string(),
+                name: "Midnight City".to_string(),
+                artists: vec![NamedUri {
+                    uri: "spotify:artist:m83".to_string(),
+                    name: "M83".to_string(),
+                }],
+                all_artists: "M83".to_string(),
+                album_name: Some("Hurry Up, We're Dreaming".to_string()),
+                cover_url: Some("https://example.com/1.jpg".to_string()),
+                duration_ms: Some(243_000),
+                explicit: Some(false),
+                spotify_url: "https://open.spotify.com/track/1111111111111111111111".to_string(),
+            };
+            let track_2 = SearchTrackItem {
+                uri: "spotify:track:2222222222222222222222".to_string(),
+                name: "Digital Love".to_string(),
+                artists: vec![NamedUri {
+                    uri: "spotify:artist:dp".to_string(),
+                    name: "Daft Punk".to_string(),
+                }],
+                all_artists: "Daft Punk".to_string(),
+                album_name: Some("Discovery".to_string()),
+                cover_url: Some("https://example.com/2.jpg".to_string()),
+                duration_ms: Some(298_000),
+                explicit: Some(false),
+                spotify_url: "https://open.spotify.com/track/2222222222222222222222".to_string(),
+            };
+            let track_3 = SearchTrackItem {
+                uri: "spotify:track:3333333333333333333333".to_string(),
+                name: "Instant Crush".to_string(),
+                artists: vec![NamedUri {
+                    uri: "spotify:artist:dp".to_string(),
+                    name: "Daft Punk".to_string(),
+                }],
+                all_artists: "Daft Punk".to_string(),
+                album_name: Some("Random Access Memories".to_string()),
+                cover_url: Some("https://example.com/3.jpg".to_string()),
+                duration_ms: Some(337_000),
+                explicit: Some(false),
+                spotify_url: "https://open.spotify.com/track/3333333333333333333333".to_string(),
+            };
+
+            Self {
+                snapshot: Mutex::new(PlayerSnapshot {
+                    connected: true,
+                    is_playing: true,
+                    track: Some(PlayerTrack {
+                        uri: "spotify:track:0000000000000000000000".to_string(),
+                        name: "Opening Track".to_string(),
+                        artists: vec![],
+                        all_artists: "Host Artist".to_string(),
+                        album: None,
+                        cover_url: None,
+                        duration_ms: 200_000,
+                        item_type: "track".to_string(),
+                        spotify_url: "https://open.spotify.com/track/0000000000000000000000"
+                            .to_string(),
+                    }),
+                    ..PlayerSnapshot::default()
+                }),
+                queued: Mutex::new(Vec::new()),
+                catalog: vec![track_1, track_2, track_3],
+            }
+        }
+
+        async fn set_current_track(&self, uri: &str) {
+            let mut snap = self.snapshot.lock().await;
+            if let Some(track) = snap.track.as_mut() {
+                track.uri = uri.to_string();
+            }
+        }
+    }
+
+    impl PartyPlayerAdapter for MockAdapter {
+        fn add_to_queue(
+            &self,
+            track_uri: String,
+            device_id: Option<String>,
+        ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
+            Box::pin(async move {
+                self.queued.lock().await.push((track_uri.clone(), device_id));
+                let snap = self.snapshot.lock().await.clone();
+                Ok((track_uri, snap))
+            })
+        }
+
+        fn search_tracks(
+            &self,
+            query: String,
+            limit: usize,
+        ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>> {
+            Box::pin(async move {
+                let q = query.to_lowercase();
+                let res = self
+                    .catalog
+                    .iter()
+                    .filter(|t| {
+                        t.name.to_lowercase().contains(&q)
+                            || t.all_artists.to_lowercase().contains(&q)
+                    })
+                    .take(limit)
+                    .cloned()
+                    .collect();
+                Ok(res)
+            })
+        }
+
+        fn lookup_track(
+            &self,
+            track_uri: String,
+        ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
+            Box::pin(async move {
+                Ok(self.catalog.iter().find(|t| t.uri == track_uri).cloned())
+            })
+        }
+
+        fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
+            Box::pin(async move { self.snapshot.lock().await.clone() })
+        }
+    }
+
+    #[tokio::test]
+    async fn room_lifecycle_start_pause_resume_regenerate_stop() {
+        let adapter = Arc::new(MockAdapter::new());
+        let mgr = PartyManager::new(adapter, PartyNetworkInfo::default());
+
+        assert!(!mgr.host_state().await.active);
+        assert!(mgr.guard_snapshot().active_code.is_none());
+
+        let started = mgr
+            .start(
+                StartPartyRequest {
+                    room_name: Some("Friday Vinyl".to_string()),
+                    max_tracks_per_guest: Some(2),
+                    cooldown_secs: Some(0),
+                    public_url: Some("https://jukebox.example.com/".to_string()),
+                    ..Default::default()
+                },
+                Some("Alex".to_string()),
+            )
+            .await
+            .expect("start party");
+        assert!(started.active);
+        assert_eq!(started.status, PartyStatus::Open);
+        let code1 = started.code.clone().expect("room code");
+        assert_eq!(code1.len(), ROOM_CODE_LEN);
+        assert_eq!(
+            started.settings.public_url.as_deref(),
+            Some("https://jukebox.example.com")
+        );
+        assert_eq!(
+            mgr.guard_snapshot().public_url_host.as_deref(),
+            Some("jukebox.example.com")
+        );
+
+        // Pause blocks queuing but keeps room visible
+        let paused = mgr.pause().await.expect("pause");
+        assert_eq!(paused.status, PartyStatus::Paused);
+        let err = mgr
+            .guest_queue_track(
+                &code1,
+                "g_1",
+                Some("Sam"),
+                None,
+                "spotify:track:1111111111111111111111",
+                GuestTrackMetadataHint::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, PartyErrorCode::RoomPaused);
+
+        // Resume restores queuing
+        let resumed = mgr.resume().await.expect("resume");
+        assert_eq!(resumed.status, PartyStatus::Open);
+
+        // Regenerate invalidates old code immediately
+        let regen = mgr.regenerate_code().await.expect("regenerate");
+        let code2 = regen.code.clone().expect("new code");
+        assert_ne!(code1, code2);
+        let err = mgr
+            .guest_room_snapshot(&code1, "g_1", None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, PartyErrorCode::RoomNotFound);
+        assert!(mgr.guest_room_snapshot(&code2, "g_1", None, None).await.is_ok());
+
+        // Stop closes room & clears guard cache
+        let stopped = mgr.stop().await;
+        assert!(!stopped.active);
+        assert_eq!(stopped.status, PartyStatus::Inactive);
+        assert!(mgr.guard_snapshot().active_code.is_none());
+    }
+
+    #[tokio::test]
+    async fn enforces_per_guest_cap_duplicates_cooldown_and_block() {
+        let adapter = Arc::new(MockAdapter::new());
+        let adapter_dyn: Arc<dyn PartyPlayerAdapter> = adapter.clone();
+        let mgr = PartyManager::new(adapter_dyn, PartyNetworkInfo::default());
+        let started = mgr
+            .start(
+                StartPartyRequest {
+                    max_tracks_per_guest: Some(2),
+                    cooldown_secs: Some(0),
+                    allow_duplicates: Some(false),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .expect("start");
+        let code = started.code.unwrap();
+
+        // Guest 1 queues track 1 via Spotify share URL
+        let q1 = mgr
+            .guest_queue_track(
+                &code,
+                "g_alice",
+                Some("Alice"),
+                Some("192.168.1.50"),
+                "https://open.spotify.com/track/1111111111111111111111?si=demo",
+                GuestTrackMetadataHint::default(),
+            )
+            .await
+            .expect("queue track 1");
+        assert_eq!(q1.entry.track_name, "Midnight City");
+        assert_eq!(q1.you.active_queued, 1);
+
+        // Duplicate rejected
+        let dup = mgr
+            .guest_queue_track(
+                &code,
+                "g_bob",
+                Some("Bob"),
+                Some("192.168.1.51"),
+                "spotify:track:1111111111111111111111",
+                GuestTrackMetadataHint::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(dup.code, PartyErrorCode::DuplicateTrack);
+
+        // Guest 1 queues track 2 -> reaches cap of 2
+        let q2 = mgr
+            .guest_queue_track(
+                &code,
+                "g_alice",
+                Some("Alice"),
+                Some("192.168.1.50"),
+                "spotify:track:2222222222222222222222",
+                GuestTrackMetadataHint::default(),
+            )
+            .await
+            .expect("queue track 2");
+        assert_eq!(q2.you.active_queued, 2);
+
+        // Guest 1's 3rd track hits GuestQueueLimit
+        let cap_err = mgr
+            .guest_queue_track(
+                &code,
+                "g_alice",
+                Some("Alice"),
+                Some("192.168.1.50"),
+                "spotify:track:3333333333333333333333",
+                GuestTrackMetadataHint::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(cap_err.code, PartyErrorCode::GuestQueueLimit);
+
+        // Enable cooldown -> Guest 2 gets rate-limited on rapid second queue
+        mgr.update_settings(UpdatePartySettingsRequest {
+            cooldown_secs: Some(30),
+            ..Default::default()
+        })
+        .await
+        .expect("set cooldown");
+        mgr.guest_queue_track(
+            &code,
+            "g_bob",
+            Some("Bob"),
+            Some("192.168.1.51"),
+            "spotify:track:3333333333333333333333",
+            GuestTrackMetadataHint::default(),
+        )
+        .await
+        .expect("bob queues track 3");
+
+        let rl = mgr
+            .guest_queue_track(
+                &code,
+                "g_bob",
+                Some("Bob"),
+                Some("192.168.1.51"),
+                "spotify:track:4444444444444444444444",
+                GuestTrackMetadataHint::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(rl.code, PartyErrorCode::RateLimited);
+        assert!(rl.retry_after_secs.unwrap_or(0) >= 1);
+
+        // Host blocks Alice -> blocked both by guest_id AND by her non-loopback IP
+        mgr.block_guest("g_alice").await.expect("block alice");
+        let blk1 = mgr
+            .guest_search(&code, "g_alice", Some("192.168.1.50"), "daft", 5)
+            .await
+            .unwrap_err();
+        assert_eq!(blk1.code, PartyErrorCode::GuestBlocked);
+        let blk2 = mgr
+            .guest_search(&code, "g_alice_incognito", Some("192.168.1.50"), "daft", 5)
+            .await
+            .unwrap_err();
+        assert_eq!(blk2.code, PartyErrorCode::GuestBlocked);
+
+        // Host unblocks Alice -> can search again
+        mgr.unblock_guest("g_alice").await.expect("unblock alice");
+        let results = mgr
+            .guest_search(&code, "g_alice", Some("192.168.1.50"), "daft", 5)
+            .await
+            .expect("search after unblock");
+        assert_eq!(results.len(), 2);
+
+        // Playing track updates status via sync
+        adapter
+            .set_current_track("spotify:track:3333333333333333333333")
+            .await;
+        let _ = mgr.host_state().await;
+    }
+
+    #[test]
+    fn normalizes_public_urls_and_rejects_invalid() {
+        assert_eq!(
+            normalize_public_url(Some("https://jukebox.ts.net/".to_string())).unwrap(),
+            Some("https://jukebox.ts.net".to_string())
+        );
+        assert_eq!(normalize_public_url(Some("   ".to_string())).unwrap(), None);
+        assert!(normalize_public_url(Some("ftp://bad.example".to_string())).is_err());
+        assert!(normalize_public_url(Some("not-a-url".to_string())).is_err());
+    }
+}

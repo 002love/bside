@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use serde::Serialize;
 
 use crate::listen_along::{ListenAlongError, ListenAlongErrorCode};
+use crate::party::{PartyError, PartyErrorCode};
 use crate::spotify::{PlayerError, PlayerErrorCode};
 
 #[derive(Debug, Serialize)]
@@ -10,6 +11,8 @@ pub(crate) struct ApiError {
     pub(super) error: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) retry_after_secs: Option<u64>,
 }
 
 pub(super) fn internal_error(err: anyhow::Error) -> (StatusCode, Json<ApiError>) {
@@ -18,6 +21,7 @@ pub(super) fn internal_error(err: anyhow::Error) -> (StatusCode, Json<ApiError>)
         Json(ApiError {
             error: format!("{err:#}"),
             code: None,
+            retry_after_secs: None,
         }),
     )
 }
@@ -35,6 +39,7 @@ pub(crate) fn player_error_response(err: PlayerError) -> (StatusCode, Json<ApiEr
         Json(ApiError {
             error: err.message,
             code: Some(err.code.as_str().to_string()),
+            retry_after_secs: None,
         }),
     )
 }
@@ -56,6 +61,33 @@ pub(super) fn listen_along_error_response(err: ListenAlongError) -> (StatusCode,
         Json(ApiError {
             error: err.message,
             code: Some(err.code.as_str().to_string()),
+            retry_after_secs: None,
+        }),
+    )
+}
+
+pub(super) fn party_error_response(err: PartyError) -> (StatusCode, Json<ApiError>) {
+    let status = match err.code {
+        PartyErrorCode::RoomNotFound => StatusCode::NOT_FOUND,
+        PartyErrorCode::GuestBlocked => StatusCode::FORBIDDEN,
+        PartyErrorCode::InvalidInput | PartyErrorCode::NameRequired => StatusCode::BAD_REQUEST,
+        PartyErrorCode::RateLimited | PartyErrorCode::GuestQueueLimit => {
+            StatusCode::TOO_MANY_REQUESTS
+        }
+        PartyErrorCode::RoomPaused
+        | PartyErrorCode::RoomNotActive
+        | PartyErrorCode::DuplicateTrack
+        | PartyErrorCode::NoActiveDevice => StatusCode::CONFLICT,
+        PartyErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
+        PartyErrorCode::Offline => StatusCode::SERVICE_UNAVAILABLE,
+        PartyErrorCode::CommandFailed => StatusCode::BAD_GATEWAY,
+    };
+    (
+        status,
+        Json(ApiError {
+            error: err.message,
+            code: Some(err.code.as_str().to_string()),
+            retry_after_secs: err.retry_after_secs,
         }),
     )
 }
@@ -66,6 +98,7 @@ pub(super) async fn api_not_found() -> (StatusCode, Json<ApiError>) {
         Json(ApiError {
             error: "API endpoint not found".to_string(),
             code: None,
+            retry_after_secs: None,
         }),
     )
 }
