@@ -513,46 +513,29 @@ pub(in crate::web) async fn api_party_guest_stream(
             if closed {
                 return None;
             }
-            loop {
-                let recv_ok = tokio::select! {
-                    res = party_rx.recv() => match res {
-                        Ok(_) => true,
-                        Err(broadcast::error::RecvError::Lagged(_)) => true,
-                        Err(broadcast::error::RecvError::Closed) => return None,
-                    },
-                    res = player_rx.recv() => match res {
-                        Ok(_) => true,
-                        Err(broadcast::error::RecvError::Lagged(_)) => true,
-                        Err(broadcast::error::RecvError::Closed) => return None,
-                    },
-                };
-                if !recv_ok {
-                    return None;
-                }
-                match party
-                    .guest_room_snapshot_for_stream(
-                        &code,
-                        guest_id.as_deref(),
-                        remote_ip.as_deref(),
-                    )
-                    .await
-                {
-                    Some(snap) => {
-                        let ev = guest_room_to_sse_event(&snap);
-                        return Some((
-                            Ok::<Event, Infallible>(ev),
-                            (party, code, guest_id, remote_ip, party_rx, player_rx, false),
-                        ));
-                    }
-                    None => {
-                        let ev = guest_closed_sse_event();
-                        return Some((
-                            Ok::<Event, Infallible>(ev),
-                            (party, code, guest_id, remote_ip, party_rx, player_rx, true),
-                        ));
-                    }
-                }
+            // Any party or player change (a lagged receiver counts as one) sends a fresh
+            // snapshot; a closed channel ends the stream.
+            let res = tokio::select! {
+                res = party_rx.recv() => res.map(|_| ()),
+                res = player_rx.recv() => res.map(|_| ()),
+            };
+            if let Err(broadcast::error::RecvError::Closed) = res {
+                return None;
             }
+            let snapshot = party
+                .guest_room_snapshot_for_stream(&code, guest_id.as_deref(), remote_ip.as_deref())
+                .await;
+            let closed = snapshot.is_none();
+            let ev = match snapshot {
+                Some(snap) => guest_room_to_sse_event(&snap),
+                None => guest_closed_sse_event(),
+            };
+            Some((
+                Ok::<Event, Infallible>(ev),
+                (
+                    party, code, guest_id, remote_ip, party_rx, player_rx, closed,
+                ),
+            ))
         },
     );
 

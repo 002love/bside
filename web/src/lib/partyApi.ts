@@ -51,12 +51,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     );
   }
 
-  let body: unknown = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
+  // Error responses may have no JSON body; treat that as an empty one.
+  const body: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
     const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;

@@ -1796,6 +1796,18 @@ async fn test_party_endpoints_lifecycle_moderation_and_sse() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stopped["active"], false);
 
+    // The open guest stream is told the room closed, then ends.
+    let closed_chunk = tokio::time::timeout(Duration::from_secs(2), g_stream.next())
+        .await
+        .expect("guest closed chunk")
+        .expect("chunk")
+        .expect("bytes");
+    assert!(String::from_utf8_lossy(&closed_chunk).contains("event: party_closed"));
+    let ended = tokio::time::timeout(Duration::from_secs(2), g_stream.next())
+        .await
+        .expect("guest stream end");
+    assert!(ended.is_none(), "guest stream should end after party_closed");
+
     let (status, _) = get_json(&app, &format!("/api/party/room/{code}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
