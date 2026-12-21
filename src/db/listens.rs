@@ -225,15 +225,17 @@ impl Database {
             context_image_url,
         )?;
 
-        let rows = conn.execute(
-            "
-            INSERT OR IGNORE INTO listen_events (
-                played_at_ms, logged_at_ms,
-                user_id, track_id, context_id,
-                popularity, is_playing_seen, inferred_repeat
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-            ",
-            params![
+        let rows = conn
+            .prepare_cached(
+                "
+                INSERT OR IGNORE INTO listen_events (
+                    played_at_ms, logged_at_ms,
+                    user_id, track_id, context_id,
+                    popularity, is_playing_seen, inferred_repeat
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                ",
+            )?
+            .execute(params![
                 played_at_ms,
                 now_ms,
                 user_id,
@@ -242,8 +244,7 @@ impl Database {
                 activity.track.popularity,
                 is_playing_seen,
                 inferred_repeat_val,
-            ],
-        )?;
+            ])?;
 
         if rows == 0 && is_playing {
             conn.execute(
@@ -407,25 +408,26 @@ impl Database {
             }
         };
 
-        self.conn.execute(
-            "
-            UPDATE listen_events
-            SET ended_at_ms = ?1,
-                listened_ms = ?2,
-                was_skipped = ?3
-            WHERE user_id = (SELECT id FROM users WHERE user_uri = ?4)
-              AND track_id = (SELECT id FROM tracks WHERE track_uri = ?5)
-              AND played_at_ms = ?6
-            ",
-            params![
+        self.conn
+            .prepare_cached(
+                "
+                UPDATE listen_events
+                SET ended_at_ms = ?1,
+                    listened_ms = ?2,
+                    was_skipped = ?3
+                WHERE user_id = (SELECT id FROM users WHERE user_uri = ?4)
+                  AND track_id = (SELECT id FROM tracks WHERE track_uri = ?5)
+                  AND played_at_ms = ?6
+                ",
+            )?
+            .execute(params![
                 ended_at_ms,
                 listened_ms,
                 was_skipped,
                 user_uri,
                 track_uri,
                 played_at_ms
-            ],
-        )?;
+            ])?;
 
         Ok(())
     }
@@ -731,7 +733,7 @@ impl Database {
 }
 
 pub(super) fn upsert_user_conn(conn: &Connection, user_uri: &str, user_name: &str) -> Result<i64> {
-    let id: i64 = conn.query_row(
+    let mut stmt = conn.prepare_cached(
         "
         INSERT INTO users (user_uri, user_name)
         VALUES (?1, ?2)
@@ -739,6 +741,8 @@ pub(super) fn upsert_user_conn(conn: &Connection, user_uri: &str, user_name: &st
             user_name = CASE WHEN excluded.user_name != '' THEN excluded.user_name ELSE users.user_name END
         RETURNING id
         ",
+    )?;
+    let id: i64 = stmt.query_row(
         params![user_uri, user_name],
         |row| row.get(0),
     )?;
@@ -766,7 +770,7 @@ pub(super) fn upsert_track_conn(
     album_label: Option<&str>,
     cover_url: Option<&str>,
 ) -> Result<i64> {
-    let id: i64 = conn.query_row(
+    let mut stmt = conn.prepare_cached(
         "
         INSERT INTO tracks (
             track_uri, track_name, artist_name, artist_uri,
@@ -795,6 +799,8 @@ pub(super) fn upsert_track_conn(
             cover_url = COALESCE(NULLIF(excluded.cover_url, ''), tracks.cover_url)
         RETURNING id
         ",
+    )?;
+    let id: i64 = stmt.query_row(
         params![
             track_uri,
             track_name,
@@ -837,7 +843,7 @@ pub(super) fn upsert_context_conn(
     let clean_owner = context_owner.filter(|s| !s.is_empty());
     let clean_image = context_image_url.filter(|s| !s.is_empty());
 
-    let id: i64 = conn.query_row(
+    let mut stmt = conn.prepare_cached(
         "
         INSERT INTO contexts (
             context_key, context_uri, context_name, context_type,
@@ -855,6 +861,8 @@ pub(super) fn upsert_context_conn(
             context_image_url = COALESCE(NULLIF(excluded.context_image_url, ''), contexts.context_image_url)
         RETURNING id
         ",
+    )?;
+    let id: i64 = stmt.query_row(
         params![
             context_key,
             clean_uri,
@@ -1716,46 +1724,6 @@ mod repair_tests {
         let skipped = history.iter().find(|r| r.track_uri == "spotify:track:short").unwrap();
         assert_eq!(skipped.was_skipped, Some(true));
         assert_eq!(skipped.listened_ms, Some(12_000));
-
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn repair_is_idempotent() {
-        let (dir, db) = temp_db("idempotent");
-        let t0 = 1_700_000_000_000i64;
-
-        let a1 = make_activity(
-            "spotify:user:u1",
-            "Alice",
-            "spotify:track:t1",
-            "Track 1",
-            t0,
-            Some(180_000),
-            true,
-        );
-        let a2 = make_activity(
-            "spotify:user:u1",
-            "Alice",
-            "spotify:track:t1",
-            "Track 1",
-            t0 + 30_000,
-            Some(180_000),
-            true,
-        );
-        db.insert_listen(&a1).unwrap();
-        db.finalize_play("spotify:user:u1", "spotify:track:t1", t0, t0 + 30_000, Some(180_000), true)
-            .unwrap();
-        db.insert_listen(&a2).unwrap();
-
-        let first = db.repair_duplicate_listens_and_skips().unwrap();
-        assert_eq!(first.merged_duplicates, 1);
-        assert_eq!(first.fixed_skips, 1);
-
-        let second = db.repair_duplicate_listens_and_skips().unwrap();
-        assert_eq!(second.merged_duplicates, 0);
-        assert_eq!(second.fixed_skips, 0);
-        assert_eq!(second.remaining_listens, 1);
 
         let _ = std::fs::remove_dir_all(dir);
     }

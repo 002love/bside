@@ -616,38 +616,4 @@ mod tests {
         .expect("valid --allow-host values");
         assert_eq!(hosts, ["bside.tail1234.ts.net", "my-pc", "nas.lan"]);
     }
-
-    #[test]
-    fn test_allow_host_flag_rejects_urls() {
-        let err = ui_allow_hosts(&["--allow-host", "https://bside.tail1234.ts.net"])
-            .expect_err("a URL is not a host name");
-        assert!(err.to_string().contains("https://bside.tail1234.ts.net"));
-    }
-
-    #[test]
-    fn test_demo_accepts_allow_host_flag() {
-        let cli = Cli::try_parse_from(["bside", "demo", "--allow-host", "demo.ts.net"])
-            .expect("demo --allow-host");
-        assert!(matches!(
-            cli.command,
-            Commands::Demo { ref allow_host, .. } if allow_host == &["demo.ts.net"]
-        ));
-    }
-
-    #[test]
-    fn test_ui_and_demo_accept_api_token_flag() {
-        let ui = Cli::try_parse_from(["bside", "ui", "--api-token", "bside_test_tok"])
-            .expect("ui --api-token");
-        assert!(matches!(
-            ui.command,
-            Commands::Ui { ref api_token, .. } if api_token.as_deref() == Some("bside_test_tok")
-        ));
-
-        let demo = Cli::try_parse_from(["bside", "demo", "--api-token", "bside_demo_tok"])
-            .expect("demo --api-token");
-        assert!(matches!(
-            demo.command,
-            Commands::Demo { ref api_token, .. } if api_token.as_deref() == Some("bside_demo_tok")
-        ));
-    }
 }

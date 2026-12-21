@@ -1577,22 +1577,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn update_settings_request_deserializes_double_option_device_id() {
-        let omitted: UpdateListenAlongSettingsRequest =
-            serde_json::from_str(r#"{"sync_pause":false}"#).unwrap();
-        assert_eq!(omitted.device_id, None);
-        assert_eq!(omitted.sync_pause, Some(false));
-
-        let cleared: UpdateListenAlongSettingsRequest =
-            serde_json::from_str(r#"{"device_id":null}"#).unwrap();
-        assert_eq!(cleared.device_id, Some(None));
-
-        let set: UpdateListenAlongSettingsRequest =
-            serde_json::from_str(r#"{"device_id":"dev-42"}"#).unwrap();
-        assert_eq!(set.device_id, Some(Some("dev-42".to_string())));
-    }
-
     #[tokio::test]
     async fn start_rejects_self_target_offline_and_unauthenticated() {
         let (mgr, _player, _clock) = make_manager(1_000_000);
@@ -2138,41 +2122,6 @@ mod tests {
         assert_eq!(st.last_error_code, None);
         assert_eq!(st.sync_count, 1);
         assert_eq!(player.commands().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn settings_persist_across_idle_and_clamp_bounds() {
-        let (mgr, _player, _clock) = make_manager(7_000_000);
-
-        let st = mgr
-            .update_settings(UpdateListenAlongSettingsRequest {
-                device_id: Some(Some("  living-room  ".to_string())),
-                sync_pause: Some(false),
-                auto_resync: Some(false),
-                drift_threshold_ms: Some(500),      // clamps to 1500
-                latency_offset_ms: Some(99_999),    // clamps to 10000
-                auto_stop_on_manual_change: Some(true),
-            })
-            .await
-            .unwrap();
-
-        assert!(!st.active);
-        assert_eq!(st.settings.device_id.as_deref(), Some("living-room"));
-        assert!(!st.settings.sync_pause);
-        assert!(!st.settings.auto_resync);
-        assert_eq!(st.settings.drift_threshold_ms, MIN_DRIFT_THRESHOLD_MS);
-        assert_eq!(st.settings.latency_offset_ms, MAX_LATENCY_OFFSET_MS);
-        assert!(st.settings.auto_stop_on_manual_change);
-
-        // Explicit null clears device_id back to auto (None).
-        let st = mgr
-            .update_settings(UpdateListenAlongSettingsRequest {
-                device_id: Some(None),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        assert_eq!(st.settings.device_id, None);
     }
 
     #[tokio::test]

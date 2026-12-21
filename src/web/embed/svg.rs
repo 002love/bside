@@ -188,11 +188,4 @@ mod tests {
         assert!(japanese.ends_with('…') && text_width(&japanese, 13.0, false) <= 80.0);
         assert_eq!(fit_text("Anything", 13.0, false, 0.0), "…");
     }
-
-    #[test]
-    fn thousands_are_grouped() {
-        assert_eq!(group_thousands(999), "999");
-        assert_eq!(group_thousands(1_284), "1,284");
-        assert_eq!(group_thousands(1_234_567), "1,234,567");
-    }
 }

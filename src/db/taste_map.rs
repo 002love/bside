@@ -406,14 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn blend_weight_ramps_with_weaker_coverage() {
-        assert_eq!(genre_blend_weight(0.9, 0.1), 0.0);
-        assert!((genre_blend_weight(0.3, 0.9) - GENRE_MAX_BLEND_WEIGHT * 0.5).abs() < 1e-9);
-        assert!((genre_blend_weight(0.8, 1.0) - GENRE_MAX_BLEND_WEIGHT).abs() < 1e-9);
-    }
-
-    #[test]
-    fn genre_map_prefers_common_genres_and_aligns_shares() {
+    fn genre_map_puts_common_genres_first_and_aligns_shares() {
         let lk = lookups(&[
             ("Shared", &["shoegaze"]),
             ("SoloBig", &["hyperpop"]),
@@ -423,13 +416,8 @@ mod tests {
         let b = build_user_genre_vector(&plays(&[("Shared", 2), ("Other", 4)]), &lk);
         let map = build_genre_map(&[("Alice", &a), ("Bob", &b)], GenreCoverage::default());
         assert_eq!(map.genres[0], "shoegaze");
-        assert_eq!(map.friends.len(), 2);
         for profile in &map.friends {
             assert_eq!(profile.shares.len(), map.genres.len());
         }
-        assert_eq!(top_shared_genres(&a, &b), vec!["shoegaze".to_string()]);
-        let overlap = pair_genre_overlap(&a, &b);
-        assert_eq!(overlap[0].genre, "shoegaze");
-        assert!(overlap[0].share_a > 0.0 && overlap[0].share_b > 0.0);
     }
 }

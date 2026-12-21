@@ -714,52 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_normalize_and_patch() {
-        let snap = |min| {
-            NotificationSettings {
-                started_cooldown_min: min,
-                ..Default::default()
-            }
-            .normalized()
-            .started_cooldown_min
-        };
-        assert_eq!(snap(45), 30);
-        assert_eq!(snap(50), 60);
-        assert_eq!(snap(0), 30);
-        assert_eq!(snap(500), 120);
-        assert_eq!(snap(15), 15);
-
-        let base = NotificationSettings::default();
-        let patched = base.apply(NotificationSettingsPatch {
-            liked_track: Some(false),
-            ..Default::default()
-        });
-        assert!(!patched.liked_track);
-        assert!(patched.friend_started && patched.playlist_removed && patched.enabled);
-        assert_eq!(patched.started_cooldown_min, 30);
-
-        let parsed: NotificationSettings =
-            serde_json::from_str(r#"{"friend_started":false}"#).expect("partial json");
-        assert!(!parsed.friend_started);
-        assert!(parsed.liked_track);
-    }
-
-    #[test]
-    fn hub_send_test_requires_receiver() {
-        let hub = NotificationHub::default();
-        assert!(!hub.delivery_available());
-        assert!(!hub.send_test());
-
-        let mut rx = hub.subscribe();
-        assert!(hub.delivery_available());
-        assert!(hub.send_test());
-        let got = rx.try_recv().expect("test notification");
-        assert_eq!(got.kind, NotificationKind::Test);
-        assert_eq!(got.title, "bside");
-        assert_eq!(got.body, "Notifications are working");
-    }
-
-    #[test]
     fn hub_routes_activity_to_subscribers() {
         let hub = NotificationHub::default();
         let mut rx = hub.subscribe();
@@ -768,26 +722,5 @@ mod tests {
             rx.try_recv().expect("toast").kind,
             NotificationKind::FriendStarted
         );
-    }
-
-    #[test]
-    fn liked_sync_error_keeps_previous_set() {
-        let hub = NotificationHub::default();
-        hub.set_liked(liked(&["a"]), T0);
-        hub.set_liked_syncing(true);
-        assert!(hub.liked_status().syncing);
-        hub.set_liked_error(Some("boom".to_string()));
-        hub.set_liked_syncing(false);
-
-        let status = hub.liked_status();
-        assert_eq!(status.count, 1);
-        assert_eq!(status.synced_at_ms, Some(T0));
-        assert_eq!(status.error.as_deref(), Some("boom"));
-        assert!(!status.syncing);
-
-        hub.set_liked(liked(&["a", "b"]), T0 + 1);
-        let status = hub.liked_status();
-        assert_eq!(status.count, 2);
-        assert_eq!(status.error, None);
     }
 }

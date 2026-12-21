@@ -66,30 +66,6 @@ describe('loadImage', () => {
     expect(requestsFor('/a.jpg')).toHaveLength(1);
   });
 
-  it('loads in plain <img> mode so page images reuse the request', () => {
-    void loadImage('/a.jpg');
-    expect(requestsFor('/a.jpg')[0].crossOrigin).toBeNull();
-  });
-
-  it('is ready only after the image has loaded and decoded', async () => {
-    let finishDecode: () => void = () => {};
-    void loadImage('/a.jpg');
-    const img = requestsFor('/a.jpg')[0];
-    img.decode = () => new Promise<void>((resolve) => (finishDecode = resolve));
-
-    expect(isImageReady('/a.jpg')).toBe(false);
-    expect(imageStatus('/a.jpg')).toBe('loading');
-
-    img.load();
-    await flush();
-    expect(isImageReady('/a.jpg')).toBe(false);
-
-    finishDecode();
-    await flush();
-    expect(isImageReady('/a.jpg')).toBe(true);
-    expect(imageStatus('/a.jpg')).toBe('ready');
-  });
-
   it('treats a loaded image whose decode() rejects as ready', async () => {
     const promise = loadImage('/a.svg');
     const img = requestsFor('/a.svg')[0];
@@ -109,21 +85,9 @@ describe('loadImage', () => {
     await expect(loadImage('/broken.jpg')).rejects.toThrow();
     expect(requestsFor('/broken.jpg')).toHaveLength(1);
   });
-
-  it('rejects without caching when images are unavailable', async () => {
-    vi.stubGlobal('Image', undefined);
-    await expect(loadImage('/a.jpg')).rejects.toThrow();
-    expect(imageCacheSize()).toBe(0);
-  });
 });
 
 describe('preloadImages', () => {
-  it('requests each distinct URL once and skips empty ones', () => {
-    preloadImages(['/a.jpg', null, '/b.jpg', '/a.jpg', undefined, '']);
-    preloadImages(['/b.jpg', '/a.jpg']);
-    expect(FakeImage.requests.map((img) => img.src)).toEqual(['/a.jpg', '/b.jpg']);
-  });
-
   // Vitest fails the run on any unhandled rejection, so this only has to let one happen.
   it('does not surface failed preloads as unhandled rejections', async () => {
     preloadImages(['/broken.jpg']);

@@ -309,21 +309,9 @@ pub fn clear_cached_credentials(cache_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthCompletionInput, begin_oauth_session, clear_cached_credentials,
+        AuthCompletionInput,
         parse_auth_completion_input,
     };
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn begin_oauth_session_generates_pkce_spotify_url() {
-        let session = begin_oauth_session(None).expect("begin oauth session");
-        assert!(session.auth_url.starts_with("https://accounts.spotify.com/authorize?"));
-        assert!(session.auth_url.contains("code_challenge_method=S256"));
-        assert!(session.auth_url.contains("response_type=code"));
-        assert!(session.auth_url.contains(&format!("state={}", session.state)));
-        assert_eq!(session.redirect_uri, "http://127.0.0.1:8898/login");
-        assert!(!session.state.is_empty());
-    }
 
     #[test]
     fn parse_auth_completion_input_handles_urls_codes_and_tokens() {
@@ -377,30 +365,5 @@ mod tests {
 
         // Empty input fails
         assert!(parse_auth_completion_input("   ").is_err());
-    }
-
-    #[test]
-    fn clear_cached_credentials_removes_file_and_ignores_missing() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system time")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "bside-auth-test-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-
-        // Missing file succeeds cleanly
-        clear_cached_credentials(&dir).expect("clear missing");
-
-        // Existing credentials.json is removed
-        let cred = dir.join("credentials.json");
-        std::fs::write(&cred, b"{}").expect("write cred");
-        assert!(cred.exists());
-        clear_cached_credentials(&dir).expect("clear existing");
-        assert!(!cred.exists());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

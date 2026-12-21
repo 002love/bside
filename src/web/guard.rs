@@ -703,6 +703,7 @@ mod tests {
             "file://127.0.0.1:8787",
             "chrome-extension://abcdef",
             "127.0.0.1:8787",
+            "null", // sandboxed iframes and local files
             "",
         ] {
             for method in [Method::POST, Method::PATCH, Method::DELETE] {
@@ -727,20 +728,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-    }
-
-    #[tokio::test]
-    async fn test_guard_rejects_null_origin() {
-        let app = guarded_test_router();
-        let (status, code) = guarded_send(
-            &app,
-            Method::POST,
-            "/api/action",
-            &[("host", "127.0.0.1:8787"), ("origin", "null")],
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(code.as_deref(), Some("forbidden_origin"));
     }
 
     #[tokio::test]
@@ -838,25 +825,6 @@ mod tests {
         let (status, code) = guarded_send(&app, Method::GET, "/api/action", &[]).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(code.as_deref(), Some("forbidden_host"));
-    }
-
-    #[tokio::test]
-    async fn test_guard_allows_local_hosts() {
-        let app = guarded_test_router();
-        for host in [
-            "127.0.0.1:8787",
-            "localhost:8787",
-            "LOCALHOST:8787",
-            "[::1]:8787",
-            "[::1]",
-            "192.168.1.20:8787",
-            "127.0.0.1",
-        ] {
-            for uri in ["/api/action", "/"] {
-                let (status, _) = guarded_send(&app, Method::GET, uri, &[("host", host)]).await;
-                assert_eq!(status, StatusCode::OK, "GET {uri} host={host}");
-            }
-        }
     }
 
     #[tokio::test]

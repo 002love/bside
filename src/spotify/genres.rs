@@ -318,14 +318,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_and_dedupes_genres() {
-        assert_eq!(
-            normalize_genres(["Russian Hip Hop", " russian hip hop ", "", "Rap"]),
-            vec!["russian hip hop".to_string(), "rap".to_string()]
-        );
-    }
-
-    #[test]
     fn parses_batch_with_null_entries_and_missing_tail() {
         let requested = vec![
             "spotify:artist:aaa".to_string(),

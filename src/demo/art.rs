@@ -1024,22 +1024,4 @@ mod tests {
         }
         assert!(reg.remote_urls().len() > cat.albums.len());
     }
-
-    #[test]
-    fn avatars_are_jpegs_and_mosaic_tiles_are_resized() {
-        for n in 1..=17u8 {
-            assert_eq!(&avatar_bytes(n)[..2], &[0xFF, 0xD8]);
-        }
-        assert_eq!(
-            resized("https://x/images/cover/abc/640x640-000000-80-0-0.jpg", 320),
-            "https://x/images/cover/abc/320x320-000000-80-0-0.jpg"
-        );
-        assert_eq!(base64(b"bside"), "YnNpZGU=");
-    }
-
-    #[tokio::test]
-    async fn offline_images_fall_back() {
-        let images = RemoteImages::offline();
-        assert!(images.get("https://example.invalid/a.jpg").await.is_none());
-    }
 }

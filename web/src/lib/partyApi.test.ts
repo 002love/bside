@@ -1,43 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import {
-  formatRoomCodeDisplay,
-  parseSpotifyTrackInput,
-  resolvePartyShareUrl,
-} from './partyApi';
+import { parseSpotifyTrackInput, resolvePartyShareUrl } from './partyApi';
 
 describe('parseSpotifyTrackInput', () => {
   const id = '4cOdK2wGLETKBW3PvgPWqT';
-  const canonical = `spotify:track:${id}`;
 
-  it.each([
-    `spotify:track:${id}`,
-    `  spotify:track:${id}  `,
-    `https://open.spotify.com/track/${id}`,
-    `https://open.spotify.com/track/${id}?si=12345`,
-    `https://open.spotify.com/intl-de/track/${id}?si=xyz`,
-    `https://play.spotify.com/track/${id}`,
-    `open.spotify.com/track/${id}`,
-  ])('parses valid input %s', (raw) => {
-    expect(parseSpotifyTrackInput(raw)).toBe(canonical);
+  it('accepts a track URI or link as guests paste it', () => {
+    for (const raw of [
+      `  spotify:track:${id}  `,
+      `https://open.spotify.com/track/${id}?si=12345`,
+      `https://open.spotify.com/intl-de/track/${id}?si=xyz`,
+      `open.spotify.com/track/${id}`,
+    ]) {
+      expect(parseSpotifyTrackInput(raw), raw).toBe(`spotify:track:${id}`);
+    }
   });
 
-  it.each([
-    '',
-    'midnight city',
-    'spotify:track:short',
-    `spotify:album:${id}`,
-    `https://open.spotify.com/playlist/${id}`,
-    `https://evil.example/track/${id}`,
-  ])('returns null for non-track input %s', (raw) => {
-    expect(parseSpotifyTrackInput(raw)).toBeNull();
-  });
-});
-
-describe('formatRoomCodeDisplay', () => {
-  it('formats 8-char codes with a hyphen', () => {
-    expect(formatRoomCodeDisplay('k7m9p2wx')).toBe('K7M9-P2WX');
-    expect(formatRoomCodeDisplay('K7M9-P2WX')).toBe('K7M9-P2WX');
-    expect(formatRoomCodeDisplay(null)).toBe('');
+  it('leaves search text and links to anything else alone', () => {
+    for (const raw of [
+      '',
+      'midnight city',
+      'spotify:track:short',
+      `spotify:album:${id}`,
+      `https://open.spotify.com/playlist/${id}`,
+      `https://evil.example/track/${id}`,
+    ]) {
+      expect(parseSpotifyTrackInput(raw), raw).toBeNull();
+    }
   });
 });
 

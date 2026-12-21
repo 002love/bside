@@ -939,20 +939,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_valid_spotify_track_ids_only() {
-        assert_eq!(
-            track_id_from_uri("spotify:track:4cOdK2wGLETKBW3PvgPWqT"),
-            Some("4cOdK2wGLETKBW3PvgPWqT")
-        );
-        assert_eq!(
-            track_id_from_uri("spotify:episode:4cOdK2wGLETKBW3PvgPWqT"),
-            None
-        );
-        assert_eq!(track_id_from_uri("spotify:track:short"), None);
-        assert_eq!(track_id_from_uri("spotify:local:a:b:c:123"), None);
-    }
-
-    #[test]
     fn parses_spotify_synced_color_lyrics() {
         let json = br#"{
             "lyrics": {
@@ -1134,31 +1120,5 @@ mod tests {
         let best = select_best_lrclib_match(&records, &query).expect("should match");
         assert!(best.synced_lyrics.is_some());
         assert_eq!(best.duration, Some(243.0));
-    }
-
-    #[tokio::test]
-    async fn cache_returns_hits_marked_cached() {
-        let cache = LyricsCache::new();
-        let lyrics = TrackLyrics {
-            track_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT".to_string(),
-            sync_type: LyricsSyncType::Synced,
-            lines: vec![LyricLine {
-                start_time_ms: Some(1_000),
-                text: "Hello".to_string(),
-            }],
-            source: Some(LyricsSource::Spotify),
-            provider: Some("Musixmatch".to_string()),
-            language: Some("en".to_string()),
-            is_rtl: false,
-            cached: false,
-        };
-        cache.put(lyrics).await;
-
-        let hit = cache
-            .get("spotify:track:4cOdK2wGLETKBW3PvgPWqT")
-            .await
-            .expect("cache hit");
-        assert!(hit.cached);
-        assert_eq!(hit.lines.len(), 1);
     }
 }

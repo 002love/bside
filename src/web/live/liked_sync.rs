@@ -94,7 +94,11 @@ mod tests {
     #[tokio::test]
     async fn liked_sync_success_persists_and_updates_hub() {
         let db_path = make_temp_db_path("liked-sync-success");
-        let _ = Database::open(&db_path).expect("open db");
+        {
+            let db = Database::open(&db_path).expect("open db");
+            db.replace_liked_tracks(&["spotify:track:unliked".to_string()], 1_000)
+                .expect("seed liked");
+        }
         let hub = NotificationHub::default();
 
         apply_liked_sync(

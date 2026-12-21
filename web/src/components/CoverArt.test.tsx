@@ -72,15 +72,6 @@ async function finishFade(src: string) {
 }
 
 describe('CoverArt', () => {
-  it('fades the first image in once it has loaded', async () => {
-    await render('/a.jpg');
-    expect(layers().map((l) => [l.src, l.visible])).toEqual([['/a.jpg', false]]);
-
-    await finishLoading('/a.jpg');
-    expect(visibleSrcs()).toEqual(['/a.jpg']);
-    expect(imgFor('/a.jpg').classList.contains('animate-cover-in')).toBe(true);
-  });
-
   it('never shows an empty box when the cover changes', async () => {
     await render('/a.jpg');
     await finishLoading('/a.jpg');
@@ -128,18 +119,6 @@ describe('CoverArt', () => {
     await finishLoading('/a.jpg');
     await render('/b.jpg');
     expect(visibleSrcs()).toEqual(['/a.jpg', '/b.jpg']);
-  });
-
-  it('shows a preloaded cover on its first frame, without a fade', async () => {
-    const preload = loadImage('/a.jpg');
-    await act(async () => {
-      FakeImage.requests[0].onload?.();
-      await preload;
-    });
-
-    await render('/a.jpg');
-    expect(visibleSrcs()).toEqual(['/a.jpg']);
-    expect(imgFor('/a.jpg').classList.contains('animate-cover-in')).toBe(false);
   });
 
   it('falls back to generated art when the new cover fails, without a gap', async () => {

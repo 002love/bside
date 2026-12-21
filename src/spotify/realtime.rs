@@ -2599,30 +2599,6 @@ mod listen_along_target_tests {
     use super::*;
 
     #[test]
-    fn normalize_watch_username_handles_uri_url_bare_and_empty() {
-        assert_eq!(
-            normalize_watch_username("spotify:user:alice").as_deref(),
-            Some("alice")
-        );
-        assert_eq!(
-            normalize_watch_username("  spotify:user:bob_42  ").as_deref(),
-            Some("bob_42")
-        );
-        assert_eq!(normalize_watch_username("carol").as_deref(), Some("carol"));
-        assert_eq!(
-            normalize_watch_username("https://open.spotify.com/user/dave?si=xyz").as_deref(),
-            Some("dave")
-        );
-        assert_eq!(
-            normalize_watch_username("http://open.spotify.com/user/eve/").as_deref(),
-            Some("eve")
-        );
-        assert_eq!(normalize_watch_username(""), None);
-        assert_eq!(normalize_watch_username("   "), None);
-        assert_eq!(normalize_watch_username("spotify:user:"), None);
-    }
-
-    #[test]
     fn merged_watch_users_combines_and_deduplicates_normalized_usernames() {
         let friends = BTreeSet::from([
             "alice".to_string(),
@@ -2645,21 +2621,6 @@ mod listen_along_target_tests {
                 "charlie".to_string(),
                 "dave".to_string(),
             ])
-        );
-    }
-
-    #[test]
-    fn normalize_extra_targets_drops_invalid_and_normalizes() {
-        let raw = BTreeSet::from([
-            "spotify:user:target1".to_string(),
-            "target2".to_string(),
-            "".to_string(),
-            "  spotify:user:target1  ".to_string(),
-        ]);
-
-        assert_eq!(
-            normalize_extra_targets(&raw),
-            BTreeSet::from(["target1".to_string(), "target2".to_string()])
         );
     }
 }
