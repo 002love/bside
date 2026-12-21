@@ -3350,3 +3350,28 @@ fn repair_v7_drops_dj_voice_clips_and_settles_unjudged_plays() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dj_and_liked_songs_never_borrow_a_track_cover() {
+    let (dir, db_path) = temp_db_path("personal_context_covers");
+    let db = Database::open(&db_path).unwrap();
+    let now_ms = Utc::now().timestamp_millis();
+    for (i, context_type) in ["dj", "liked_songs", "playlist"].into_iter().enumerate() {
+        let track_uri = format!("spotify:track:{context_type}");
+        let mut play = sample_activity(now_ms - i as i64 * 1_000, &track_uri, context_type);
+        play.track.context.as_mut().unwrap().context_type = context_type.to_string();
+        db.insert_listen(&play).unwrap();
+    }
+
+    let covers: HashMap<String, Option<String>> = db
+        .query_contexts(None, false)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.context_type, c.image_url))
+        .collect();
+    assert_eq!(covers["dj"], None);
+    assert_eq!(covers["liked_songs"], None);
+    assert!(covers["playlist"].is_some(), "other playlists still fall back to a track");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

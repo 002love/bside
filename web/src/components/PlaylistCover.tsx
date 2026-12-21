@@ -41,6 +41,71 @@ function hashString(input: string): number {
   return hash;
 }
 
+/** Turntable for Spotify's DJ, which has no artwork of its own. */
+function DjCoverArt({ simplified, className }: { simplified: boolean; className?: string }) {
+  const uid = useId();
+  const baseId = `dj-base-${uid}`;
+  const lightId = `dj-light-${uid}`;
+  const labelId = `dj-label-${uid}`;
+
+  return (
+    <svg viewBox="0 0 100 100" aria-hidden="true" className={cn('block', className)}>
+      <defs>
+        <linearGradient id={baseId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#3d6bff" />
+          <stop offset="55%" stopColor="#1f35c9" />
+          <stop offset="100%" stopColor="#0d1457" />
+        </linearGradient>
+        <radialGradient id={lightId} cx="22%" cy="12%" r="80%">
+          <stop offset="0%" stopColor="#8fd0ff" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#8fd0ff" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={labelId} x1="10%" y1="0%" x2="90%" y2="100%">
+          <stop offset="0%" stopColor="#d6ffe6" />
+          <stop offset="45%" stopColor="#3df58a" />
+          <stop offset="100%" stopColor="#12b866" />
+        </linearGradient>
+      </defs>
+      <rect width="100" height="100" fill={`url(#${baseId})`} />
+      <rect width="100" height="100" fill={`url(#${lightId})`} />
+
+      <circle cx="46" cy="55" r="31" fill="#0a0e2e" />
+      {!simplified && (
+        <>
+          <g fill="none" stroke="#ffffff" strokeOpacity="0.13">
+            <circle cx="46" cy="55" r="26.5" />
+            <circle cx="46" cy="55" r="22.5" />
+            <circle cx="46" cy="55" r="18.5" />
+          </g>
+          {/* Light catching the grooves */}
+          <path
+            fill="#ffffff"
+            fillOpacity="0.1"
+            d="M46 55 24.1 33.1A31 31 0 0 1 37.4 25.2ZM46 55 67.9 76.9A31 31 0 0 1 54.6 84.8Z"
+          />
+        </>
+      )}
+      <circle cx="46" cy="55" r={simplified ? 14 : 12.5} fill={`url(#${labelId})`} />
+      <circle cx="46" cy="55" r={simplified ? 4 : 2.6} fill="#0a0e2e" />
+
+      <path
+        d="M82 20V47L66 63"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth={simplified ? 7 : 4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {!simplified && (
+        <>
+          <circle cx="82" cy="20" r="6.5" fill="#ffffff" />
+          <circle cx="82" cy="20" r="2.4" fill="#1f35c9" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export const PlaylistCover = memo(function PlaylistCover({
   name,
   imageUrl,
@@ -52,8 +117,6 @@ export const PlaylistCover = memo(function PlaylistCover({
   hoverZoom = false,
   disableCrossfade = false,
 }: PlaylistCoverProps) {
-  const svgUid = useId();
-
   const cfg = SIZE_MAP[size];
   const gradient = GRADIENT_STYLES[hashString(name || 'playlist') % GRADIENT_STYLES.length];
   const isLikedSongs = isLikedSongsContext(contextType, contextUri, name);
@@ -62,9 +125,6 @@ export const PlaylistCover = memo(function PlaylistCover({
   const FallbackIcon = isPrivate ? Lock : isAlbum ? Disc3 : Music2;
   const isTiny = size === 'xs';
   const isLarge = size === 'lg' || size === 'xl' || size === 'fluid';
-
-  const djRingGradId = `dj-ring-${svgUid}`;
-  const djGlowGradId = `dj-glow-${svgUid}`;
 
   const fallback = isLikedSongs ? (
     <div
@@ -93,65 +153,13 @@ export const PlaylistCover = memo(function PlaylistCover({
       </svg>
     </div>
   ) : isDj ? (
-    <div
-      style={{
-        background: 'linear-gradient(145deg, #1b43e8 0%, #10288f 58%, #071346 100%)',
-      }}
+    <DjCoverArt
+      simplified={isTiny}
       className={cn(
-        'relative flex h-full w-full items-center justify-center transition-transform duration-300 ease-out',
+        'h-full w-full transition-transform duration-300 ease-out',
         hoverZoom && 'group-hover:scale-[1.04]',
       )}
-    >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(circle at 50% 50%, rgba(30, 215, 96, 0.26) 0%, rgba(30, 215, 96, 0.08) 44%, rgba(7, 19, 70, 0) 74%)',
-        }}
-      />
-      <svg
-        viewBox="0 0 100 100"
-        aria-hidden="true"
-        className={cn(
-          'relative z-10',
-          isTiny ? 'h-[78%] w-[78%]' : 'h-[70%] w-[70%]',
-          isLarge && 'drop-shadow-[0_0_12px_rgba(30,215,96,0.45)]',
-        )}
-      >
-        <defs>
-          <linearGradient id={djRingGradId} x1="18%" y1="12%" x2="84%" y2="88%">
-            <stop offset="0%" stopColor="#6cf7a8" />
-            <stop offset="50%" stopColor="#1ed760" />
-            <stop offset="100%" stopColor="#0eb864" />
-          </linearGradient>
-          <radialGradient id={djGlowGradId} cx="50%" cy="50%" r="50%">
-            <stop offset="55%" stopColor="rgba(30, 215, 96, 0.34)" />
-            <stop offset="80%" stopColor="rgba(30, 215, 96, 0.14)" />
-            <stop offset="100%" stopColor="rgba(30, 215, 96, 0)" />
-          </radialGradient>
-        </defs>
-        {!isTiny && <circle cx="50" cy="50" r="46" fill={`url(#${djGlowGradId})`} />}
-        <circle
-          cx="50"
-          cy="50"
-          r="31"
-          fill="none"
-          stroke={`url(#${djRingGradId})`}
-          strokeWidth={isTiny ? 16 : 12.5}
-        />
-        {!isTiny && (
-          <circle
-            cx="50"
-            cy="50"
-            r="31"
-            fill="none"
-            stroke="rgba(186, 255, 218, 0.45)"
-            strokeWidth="2.4"
-          />
-        )}
-      </svg>
-    </div>
+    />
   ) : (
     <div
       className={cn(

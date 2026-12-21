@@ -160,7 +160,13 @@ impl Database {
                 COALESCE(
                     NULLIF(MAX(NULLIF(c.context_image_url, '')), ''),
                     MAX(fpp.image_url),
-                    MAX(NULLIF(t.cover_url, ''))
+                    -- DJ and Liked Songs have artwork of their own in the UI.
+                    MAX(
+                        CASE
+                            WHEN LOWER(COALESCE(c.context_type, '')) NOT IN ('liked_songs', 'collection', 'dj')
+                            THEN NULLIF(t.cover_url, '')
+                        END
+                    )
                 ) AS image_url,
                 COUNT(DISTINCT e.track_id) AS unique_tracks,
                 COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS total_plays,
