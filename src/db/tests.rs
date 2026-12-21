@@ -1096,6 +1096,36 @@ fn query_stats_for_users_supports_multiple_users() {
 }
 
 #[test]
+fn full_user_uris_match_one_person_and_names_still_match_in_part() {
+    let (dir, db_path) = temp_db_path("exact_user_uri");
+    let db = Database::open(&db_path).unwrap();
+    let now = Utc::now().timestamp_millis();
+    for (i, (uri, name)) in [
+        ("spotify:user:anna", "Anna"),
+        ("spotify:user:anna123", "Hannah"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut play = sample_activity(now - 60_000 * (i as i64 + 1), "spotify:track:1", "Song");
+        play.user.uri = uri.to_string();
+        play.user.name = name.to_string();
+        db.insert_listen(&play).unwrap();
+    }
+
+    let plays = |user: &str| {
+        db.query_stats_for_users(&[user.to_string()], None)
+            .unwrap()
+            .total_plays
+    };
+    assert_eq!(plays("spotify:user:anna"), 1);
+    assert_eq!(plays("SPOTIFY:USER:Anna123"), 1);
+    assert_eq!(plays("ann"), 2, "a typed name still matches in part");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn query_contexts_and_rebuild_for_users_support_days_covers_and_listeners() {
     let (dir, db_path) = temp_db_path("contexts_multi_user");
     let db = Database::open(&db_path).unwrap();

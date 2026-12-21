@@ -110,6 +110,9 @@ pub(super) fn single_user_vec(friend_filter: Option<&str>) -> Vec<String> {
 
 /// Builds a parameterized SQL predicate matching any of `users` against `uri_col` or `name_col`,
 /// appending bound values to `bind_values`. Returns `"1=1"` when `users` has no non-empty entries.
+///
+/// Names and bare ids match in part, as typed on the command line. A full `spotify:` URI names one
+/// person and must match exactly: `spotify:user:anna` is not `spotify:user:anna123`.
 pub(super) fn build_users_filter_sql(
     users: &[String],
     uri_col: &str,
@@ -128,6 +131,11 @@ pub(super) fn build_users_filter_sql(
 
     let mut parts = Vec::with_capacity(clean_users.len());
     for u in clean_users {
+        if u.starts_with("spotify:") {
+            parts.push(format!("LOWER({uri_col}) = ?"));
+            bind_values.push(SqlValue::Text(u));
+            continue;
+        }
         parts.push(format!(
             "(LOWER({uri_col}) = ? OR LOWER({name_col}) LIKE ? OR LOWER({uri_col}) LIKE ?)"
         ));
