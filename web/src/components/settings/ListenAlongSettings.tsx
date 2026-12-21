@@ -11,7 +11,7 @@ import {
 import { useSettingsSave } from '@/components/settings/shared';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerState } from '@/headless';
 import {
   DEFAULT_LISTEN_ALONG_DRIFT_THRESHOLD_MS,
   DEFAULT_LISTEN_ALONG_LATENCY_OFFSET_MS,
@@ -44,8 +44,8 @@ function clamp(value: number, min: number, max: number) {
 }
 
 export function ListenAlongSettings() {
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
   const { track } = useSettingsSave();
   const { settings } = listenAlong;
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   Car,
   Cast,
@@ -21,7 +21,7 @@ import {
 import { CoverArt, type CoverArtProps } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PixelEq } from '@/components/PixelEq';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerState } from '@/headless';
 import { cn } from '@/lib/utils';
 
 export function DeviceIcon({
@@ -79,7 +79,7 @@ export interface PlayableCoverProps extends Omit<CoverArtProps, 'alt'> {
   accentColor?: string;
 }
 
-export function PlayableCover({
+export const PlayableCover = memo(function PlayableCover({
   trackUri,
   contextUri,
   trackName,
@@ -88,7 +88,7 @@ export function PlayableCover({
   className,
   ...coverProps
 }: PlayableCoverProps) {
-  const player = usePlayerContext();
+  const player = usePlayerState();
   const [busy, setBusy] = useState(false);
 
   const isThisTrack = Boolean(trackUri && player.track?.uri === trackUri);
@@ -171,7 +171,7 @@ export function PlayableCover({
       </button>
     </div>
   );
-}
+});
 
 export interface QueueButtonProps {
   trackUri?: string | null;
@@ -186,7 +186,7 @@ export function QueueButton({
   className,
   alwaysVisible = false,
 }: QueueButtonProps) {
-  const player = usePlayerContext();
+  const player = usePlayerState();
   const [status, setStatus] = useState<'idle' | 'pending' | 'added'>('idle');
   const timerRef = useRef<number | null>(null);
 
@@ -279,7 +279,7 @@ export function ListenAlongButton({
   isIdleTarget = false,
   className,
 }: ListenAlongButtonProps) {
-  const listenAlong = useListenAlongContext();
+  const listenAlong = useListenAlongState();
   const [localBusy, setLocalBusy] = useState(false);
 
   const following = listenAlong.isFollowing(userUri);

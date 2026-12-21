@@ -67,7 +67,13 @@ export interface UsePlayerOptions {
   enabled?: boolean;
 }
 
-export interface UsePlayerResult {
+export interface PlayerProgress {
+  positionMs: number;
+  durationMs: number;
+  progress: number;
+}
+
+export interface UsePlayerStateResult {
   snapshot: PlayerSnapshot | null;
   loading: boolean;
   connected: boolean;
@@ -83,9 +89,7 @@ export interface UsePlayerResult {
   shuffle: boolean;
   repeatMode: RepeatMode;
   volumePercent: number | null;
-  positionMs: number;
   durationMs: number;
-  progress: number;
   pendingAction: string | null;
   error: PlaybackApiError | null;
   refresh: () => Promise<PlayerSnapshot | null>;
@@ -124,14 +128,52 @@ export interface UsePlayerResult {
   clearError: () => void;
 }
 
-export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
-  const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
+export interface UsePlayerResult extends UsePlayerStateResult, PlayerProgress {}
+
+function usePlayerProgressClock(
+  snapshot: PlayerSnapshot | null,
+  durationMs: number,
+  tickMs: number,
+  enabled: boolean,
+): PlayerProgress {
+  const [now, setNow] = useState<number>(() => Date.now());
+
+  // Smooth progress ticker ONLY while actively playing (never while paused, buffering, or idle)
+  const shouldTick = Boolean(
+    enabled &&
+      snapshot?.is_playing &&
+      !snapshot.is_paused &&
+      !snapshot.is_buffering,
+  );
+
+  useEffect(() => {
+    setNow(Date.now());
+  }, [snapshot]);
+
+  useEffect(() => {
+    if (!shouldTick) return;
+    setNow(Date.now());
+    const intervalMs = Math.max(50, tickMs);
+    const id = window.setInterval(() => {
+      setNow(Date.now());
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [shouldTick, tickMs]);
+
+  return useMemo(() => {
+    const positionMs = computeInterpolatedPositionMs(snapshot, now);
+    const progress =
+      durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
+    return { positionMs, durationMs, progress };
+  }, [snapshot, now, durationMs]);
+}
+
+function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
   const fallbackPollMs = options.fallbackPollMs ?? DEFAULT_FALLBACK_POLL_MS;
   const enabled = options.enabled ?? true;
 
   const [snapshot, setSnapshot] = useState<PlayerSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(enabled);
-  const [now, setNow] = useState<number>(() => Date.now());
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [error, setError] = useState<PlaybackApiError | null>(null);
 
@@ -218,7 +260,6 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
     snapshotRef.current = next;
     setSnapshot(next);
     setLoading(false);
-    setNow(nowMs);
   }, []);
 
   const fetchSnapshot = useCallback(async (): Promise<PlayerSnapshot | null> => {
@@ -315,24 +356,6 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
       }
     };
   }, [applySnapshot, enabled, fallbackPollMs, fetchSnapshot]);
-
-  // Smooth progress ticker ONLY while actively playing (never while paused, buffering, or idle)
-  const shouldTick = Boolean(
-    enabled &&
-      snapshot?.is_playing &&
-      !snapshot.is_paused &&
-      !snapshot.is_buffering,
-  );
-
-  useEffect(() => {
-    if (!shouldTick) return;
-    setNow(Date.now());
-    const intervalMs = Math.max(50, tickMs);
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [shouldTick, tickMs]);
 
   const runCommand = useCallback(
     async (
@@ -456,7 +479,6 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
         };
         snapshotRef.current = optimistic;
         setSnapshot(optimistic);
-        setNow(nowMs);
       }
 
       return runCommand('seek', () =>
@@ -592,60 +614,110 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
     return snapshot.devices.find((device) => device.is_active) ?? null;
   }, [snapshot]);
 
-  const positionMs = useMemo(
-    () => computeInterpolatedPositionMs(snapshot, now),
-    [snapshot, now],
-  );
-
   const durationMs =
     snapshot && snapshot.duration_ms > 0
       ? snapshot.duration_ms
       : snapshot?.track?.duration_ms ?? 0;
 
-  const progress =
-    durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
-
-  return {
-    snapshot,
-    loading,
-    connected: snapshot?.connected ?? false,
-    isPlaying: snapshot?.is_playing ?? false,
-    isPaused: snapshot?.is_paused ?? false,
-    isBuffering: snapshot?.is_buffering ?? false,
-    track: snapshot?.track ?? null,
-    context: snapshot?.context ?? null,
-    devices,
-    activeDevice,
-    queueNext: snapshot?.queue_next ?? EMPTY_QUEUE,
-    restrictions: snapshot?.restrictions ?? DEFAULT_RESTRICTIONS,
-    shuffle: snapshot?.shuffle ?? false,
-    repeatMode: snapshot?.repeat_mode ?? 'off',
-    volumePercent: activeDevice ? activeDevice.volume_percent : null,
-    positionMs,
-    durationMs,
-    progress,
-    pendingAction,
-    error,
-    refresh,
-    play,
-    pause,
-    resume,
-    togglePlay,
-    next,
-    previous,
-    seek,
-    setVolume,
-    setShuffle,
-    toggleShuffle,
-    setRepeat,
-    cycleRepeat,
-    addToQueue,
-    transferDevice,
-    clearError,
-  };
+  return useMemo<UsePlayerStateResult>(
+    () => ({
+      snapshot,
+      loading,
+      connected: snapshot?.connected ?? false,
+      isPlaying: snapshot?.is_playing ?? false,
+      isPaused: snapshot?.is_paused ?? false,
+      isBuffering: snapshot?.is_buffering ?? false,
+      track: snapshot?.track ?? null,
+      context: snapshot?.context ?? null,
+      devices,
+      activeDevice,
+      queueNext: snapshot?.queue_next ?? EMPTY_QUEUE,
+      restrictions: snapshot?.restrictions ?? DEFAULT_RESTRICTIONS,
+      shuffle: snapshot?.shuffle ?? false,
+      repeatMode: snapshot?.repeat_mode ?? 'off',
+      volumePercent: activeDevice ? activeDevice.volume_percent : null,
+      durationMs,
+      pendingAction,
+      error,
+      refresh,
+      play,
+      pause,
+      resume,
+      togglePlay,
+      next,
+      previous,
+      seek,
+      setVolume,
+      setShuffle,
+      toggleShuffle,
+      setRepeat,
+      cycleRepeat,
+      addToQueue,
+      transferDevice,
+      clearError,
+    }),
+    [
+      snapshot,
+      loading,
+      devices,
+      activeDevice,
+      durationMs,
+      pendingAction,
+      error,
+      refresh,
+      play,
+      pause,
+      resume,
+      togglePlay,
+      next,
+      previous,
+      seek,
+      setVolume,
+      setShuffle,
+      toggleShuffle,
+      setRepeat,
+      cycleRepeat,
+      addToQueue,
+      transferDevice,
+      clearError,
+    ],
+  );
 }
 
-const PlayerReactContext = createContext<UsePlayerResult | null>(null);
+export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
+  const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
+  const enabled = options.enabled ?? true;
+  const state = usePlayerCore(options);
+  const clock = usePlayerProgressClock(state.snapshot, state.durationMs, tickMs, enabled);
+
+  return useMemo(
+    () => ({
+      ...state,
+      ...clock,
+    }),
+    [state, clock],
+  );
+}
+
+const PlayerStateContext = createContext<UsePlayerStateResult | null>(null);
+const PlayerClockContext = createContext<PlayerProgress | null>(null);
+
+function PlayerClockProvider({
+  snapshot,
+  durationMs,
+  tickMs,
+  enabled,
+  children,
+}: {
+  snapshot: PlayerSnapshot | null;
+  durationMs: number;
+  tickMs: number;
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const progress = usePlayerProgressClock(snapshot, durationMs, tickMs, enabled);
+  return createElement(PlayerClockContext.Provider, { value: progress }, children);
+}
 
 export interface PlayerProviderProps {
   children: ReactNode;
@@ -653,14 +725,57 @@ export interface PlayerProviderProps {
 }
 
 export function PlayerProvider({ children, options }: PlayerProviderProps) {
-  const value = usePlayer(options);
-  return createElement(PlayerReactContext.Provider, { value }, children);
+  const tickMs = options?.tickMs ?? DEFAULT_TICK_MS;
+  const enabled = options?.enabled ?? true;
+  const state = usePlayerCore(options);
+
+  return createElement(
+    PlayerStateContext.Provider,
+    { value: state },
+    createElement(
+      PlayerClockProvider,
+      {
+        snapshot: state.snapshot,
+        durationMs: state.durationMs,
+        tickMs,
+        enabled,
+        children,
+      },
+    ),
+  );
+}
+
+/**
+ * Subscribe to player state & commands WITHOUT re-rendering on the 250ms playback progress tick.
+ * Prefer this everywhere that doesn't display a live seekbar or synced lyrics.
+ */
+export function usePlayerState(): UsePlayerStateResult {
+  const ctx = useContext(PlayerStateContext);
+  if (!ctx) {
+    throw new Error('usePlayerState must be used within a PlayerProvider');
+  }
+  return ctx;
+}
+
+/**
+ * Subscribe ONLY to the interpolated playback clock (`positionMs`, `durationMs`, `progress`).
+ */
+export function usePlayerProgress(): PlayerProgress {
+  const ctx = useContext(PlayerClockContext);
+  if (!ctx) {
+    throw new Error('usePlayerProgress must be used within a PlayerProvider');
+  }
+  return ctx;
 }
 
 export function usePlayerContext(): UsePlayerResult {
-  const ctx = useContext(PlayerReactContext);
-  if (!ctx) {
-    throw new Error('usePlayerContext must be used within a PlayerProvider');
-  }
-  return ctx;
+  const state = usePlayerState();
+  const clock = usePlayerProgress();
+  return useMemo(
+    () => ({
+      ...state,
+      ...clock,
+    }),
+    [state, clock],
+  );
 }

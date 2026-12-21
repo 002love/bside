@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { memo, useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { decodeImage, isImageReady, loadImage } from '@/lib/imageCache';
 import {
   frontLayer,
@@ -20,6 +20,37 @@ export interface CrossfadeImageProps {
   fallback: ReactNode;
   /** Classes for each `<img>` (they're absolutely positioned to fill the parent). */
   imgClassName?: string;
+  /**
+   * Render a plain single `<img>` without crossfade state/timers/decode promises.
+   * Use for static list rows (e.g. virtualized History) where `src` never swaps in place.
+   */
+  disableCrossfade?: boolean;
+}
+
+function StaticImage({
+  src,
+  alt,
+  fallback,
+  imgClassName,
+}: Omit<CrossfadeImageProps, 'disableCrossfade'>) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const target = src || null;
+
+  if (!target || failedSrc === target) {
+    return <div className="absolute inset-0">{fallback}</div>;
+  }
+
+  return (
+    <img
+      src={target}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => setFailedSrc(target)}
+      className={cn('absolute inset-0 h-full w-full object-cover', imgClassName)}
+    />
+  );
 }
 
 /**
@@ -28,7 +59,39 @@ export interface CrossfadeImageProps {
  * it. Renders absolutely positioned layers, so the parent must be `relative` (and
  * usually `overflow-hidden`).
  */
-export function CrossfadeImage({ src, alt, fallback, imgClassName }: CrossfadeImageProps) {
+export const CrossfadeImage = memo(function CrossfadeImage({
+  src,
+  alt,
+  fallback,
+  imgClassName,
+  disableCrossfade = false,
+}: CrossfadeImageProps) {
+  if (disableCrossfade) {
+    return (
+      <StaticImage
+        src={src}
+        alt={alt}
+        fallback={fallback}
+        imgClassName={imgClassName}
+      />
+    );
+  }
+  return (
+    <AnimatedCrossfadeImage
+      src={src}
+      alt={alt}
+      fallback={fallback}
+      imgClassName={imgClassName}
+    />
+  );
+});
+
+function AnimatedCrossfadeImage({
+  src,
+  alt,
+  fallback,
+  imgClassName,
+}: Omit<CrossfadeImageProps, 'disableCrossfade'>) {
   const target = src || null;
   const [state, setState] = useState(() => initLayers(target, isImageReady(target)));
 
