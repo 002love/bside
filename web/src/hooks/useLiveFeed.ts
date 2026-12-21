@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveSnapshot } from '@/types/api';
 
 const FALLBACK_POLL_MS = 15_000;
@@ -150,17 +150,27 @@ export function useLiveFeed(): UseLiveFeedResult {
     };
   }, [fetchSnapshot]);
 
-  // Lightweight 1s ticker ONLY while at least one friend is actively playing
-  const hasPlaying = Boolean(snapshot?.friends.some((f) => f.playing));
+  return useMemo(
+    () => ({ snapshot, loading, polling, now, pollNow }),
+    [snapshot, loading, polling, now, pollNow],
+  );
+}
+
+/**
+ * Local ticking wall-clock for live progress bars. Kept out of `useLiveFeed` so
+ * mounting `useLiveFeed` at the app root never re-renders inactive/non-live views every second.
+ */
+export function useLiveClock(enabled: boolean, intervalMs = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!hasPlaying) return;
+    if (!enabled) return;
     setNow(Date.now());
     const id = window.setInterval(() => {
       setNow(Date.now());
-    }, 1000);
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [hasPlaying]);
+  }, [enabled, intervalMs]);
 
-  return { snapshot, loading, polling, now, pollNow };
+  return now;
 }

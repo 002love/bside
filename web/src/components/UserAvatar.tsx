@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { cn } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
@@ -11,6 +12,7 @@ export interface UserAvatarProps {
   /** Optional dynamic ring accent color (e.g. from useCoverAccent or Spotify profile color). */
   ringColor?: string;
   className?: string;
+  disableCrossfade?: boolean;
 }
 
 const SIZE_CLASSES = {
@@ -63,6 +65,9 @@ export function lookupAvatar(
       return avatarMap[userName].imageUrl;
     }
     const lower = userName.toLowerCase();
+    if (avatarMap[lower]?.imageUrl) {
+      return avatarMap[lower].imageUrl;
+    }
     for (const entry of Object.values(avatarMap)) {
       if (entry.name.toLowerCase() === lower && entry.imageUrl) {
         return entry.imageUrl;
@@ -72,7 +77,7 @@ export function lookupAvatar(
   return null;
 }
 
-export function UserAvatar({
+export const UserAvatar = memo(function UserAvatar({
   name,
   imageUrl,
   size = 'md',
@@ -80,6 +85,7 @@ export function UserAvatar({
   isSelf = false,
   ringColor,
   className,
+  disableCrossfade = false,
 }: UserAvatarProps) {
   const cfg = SIZE_CLASSES[size];
   const paletteClass = FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length];
@@ -114,6 +120,7 @@ export function UserAvatar({
         <CrossfadeImage
           src={imageUrl}
           alt={name}
+          disableCrossfade={disableCrossfade}
           fallback={
             <span
               className={cn(
@@ -129,4 +136,4 @@ export function UserAvatar({
       </span>
     </span>
   );
-}
+});

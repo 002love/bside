@@ -21,7 +21,7 @@ import {
   Play,
 } from 'lucide-react';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerState } from '@/headless';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
 
 export type ContextMenuEntry =
@@ -224,8 +224,8 @@ export function TrackContextMenu({
   target,
   onClose,
 }: TrackContextMenuProps) {
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
 
   const items = useMemo<ContextMenuEntry[]>(() => {
     if (!target) return [];
@@ -401,15 +401,16 @@ export function useTrackContextMenu() {
     [],
   );
 
-  const contextMenu = (
-    <TrackContextMenu
-      open={state.open}
-      x={state.x}
-      y={state.y}
-      target={state.target}
-      onClose={closeMenu}
-    />
-  );
+  const contextMenu =
+    state.open && state.target ? (
+      <TrackContextMenu
+        open={state.open}
+        x={state.x}
+        y={state.y}
+        target={state.target}
+        onClose={closeMenu}
+      />
+    ) : null;
 
   return { openTrackMenu, closeMenu, contextMenu };
 }

@@ -52,7 +52,12 @@ export interface UseListenAlongOptions {
 
 export type StartListenAlongOptions = Omit<StartListenAlongPayload, 'user_uri'>;
 
-export interface UseListenAlongResult {
+export interface ListenAlongProgress {
+  estimatedHostPositionMs: number | null;
+  hostProgress: number | null;
+}
+
+export interface UseListenAlongStateResult {
   state: ListenAlongState | null;
   loading: boolean;
   active: boolean;
@@ -63,8 +68,6 @@ export interface UseListenAlongResult {
   driftMs: number | null;
   diverged: boolean;
   syncCount: number;
-  estimatedHostPositionMs: number | null;
-  hostProgress: number | null;
   pendingAction: string | null;
   error: PlaybackApiError | null;
   isFollowing: (userUri: string) => boolean;
@@ -87,16 +90,55 @@ export interface UseListenAlongResult {
   clearError: () => void;
 }
 
-export function useListenAlong(
+export interface UseListenAlongResult
+  extends UseListenAlongStateResult,
+    ListenAlongProgress {}
+
+function useListenAlongProgressClock(
+  state: ListenAlongState | null,
+  tickMs: number,
+  enabled: boolean,
+): ListenAlongProgress {
+  const [now, setNow] = useState<number>(() => Date.now());
+  const target = state?.target ?? null;
+
+  // Lightweight 500ms ticker ONLY while actively following a playing host
+  const shouldTick = Boolean(enabled && state?.active && target?.playing);
+
+  useEffect(() => {
+    setNow(Date.now());
+  }, [state]);
+
+  useEffect(() => {
+    if (!shouldTick) return;
+    setNow(Date.now());
+    const intervalMs = Math.max(100, tickMs);
+    const id = window.setInterval(() => {
+      setNow(Date.now());
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [shouldTick, tickMs]);
+
+  return useMemo(() => {
+    const estimatedHostPositionMs = computeEstimatedHostPositionMs(target, now);
+    const hostProgress =
+      estimatedHostPositionMs == null ||
+      !target?.duration_ms ||
+      target.duration_ms <= 0
+        ? null
+        : Math.min(1, Math.max(0, estimatedHostPositionMs / target.duration_ms));
+    return { estimatedHostPositionMs, hostProgress };
+  }, [target, now]);
+}
+
+function useListenAlongCore(
   options: UseListenAlongOptions = {},
-): UseListenAlongResult {
-  const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
+): UseListenAlongStateResult {
   const fallbackPollMs = options.fallbackPollMs ?? DEFAULT_FALLBACK_POLL_MS;
   const enabled = options.enabled ?? true;
 
   const [state, setState] = useState<ListenAlongState | null>(null);
   const [loading, setLoading] = useState<boolean>(enabled);
-  const [now, setNow] = useState<number>(() => Date.now());
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [error, setError] = useState<PlaybackApiError | null>(null);
 
@@ -119,7 +161,6 @@ export function useListenAlong(
     stateRef.current = next;
     setState(next);
     setLoading(false);
-    setNow(Date.now());
   }, []);
 
   const fetchState = useCallback(async (): Promise<ListenAlongState | null> => {
@@ -217,19 +258,6 @@ export function useListenAlong(
     };
   }, [applyState, enabled, fallbackPollMs, fetchState]);
 
-  // Lightweight 500ms ticker ONLY while actively following a playing host
-  const shouldTick = Boolean(enabled && state?.active && state.target?.playing);
-
-  useEffect(() => {
-    if (!shouldTick) return;
-    setNow(Date.now());
-    const intervalMs = Math.max(100, tickMs);
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [shouldTick, tickMs]);
-
   const runAction = useCallback(
     async (
       actionName: string,
@@ -319,49 +347,81 @@ export function useListenAlong(
 
   const target = state?.target ?? null;
 
-  const estimatedHostPositionMs = useMemo(
-    () => computeEstimatedHostPositionMs(target, now),
-    [target, now],
+  return useMemo<UseListenAlongStateResult>(
+    () => ({
+      state,
+      loading,
+      active: state?.active ?? false,
+      status: state?.status ?? 'idle',
+      target,
+      settings: state?.settings ?? DEFAULT_SETTINGS,
+      resolvedDeviceId: state?.resolved_device_id ?? null,
+      driftMs: state?.drift_ms ?? null,
+      diverged: state?.diverged ?? false,
+      syncCount: state?.sync_count ?? 0,
+      pendingAction,
+      error,
+      isFollowing,
+      refresh,
+      start,
+      stop,
+      toggle,
+      resync,
+      updateSettings,
+      clearError,
+    }),
+    [
+      state,
+      loading,
+      target,
+      pendingAction,
+      error,
+      isFollowing,
+      refresh,
+      start,
+      stop,
+      toggle,
+      resync,
+      updateSettings,
+      clearError,
+    ],
   );
-
-  const hostProgress = useMemo(() => {
-    if (
-      estimatedHostPositionMs == null ||
-      !target?.duration_ms ||
-      target.duration_ms <= 0
-    ) {
-      return null;
-    }
-    return Math.min(1, Math.max(0, estimatedHostPositionMs / target.duration_ms));
-  }, [estimatedHostPositionMs, target]);
-
-  return {
-    state,
-    loading,
-    active: state?.active ?? false,
-    status: state?.status ?? 'idle',
-    target,
-    settings: state?.settings ?? DEFAULT_SETTINGS,
-    resolvedDeviceId: state?.resolved_device_id ?? null,
-    driftMs: state?.drift_ms ?? null,
-    diverged: state?.diverged ?? false,
-    syncCount: state?.sync_count ?? 0,
-    estimatedHostPositionMs,
-    hostProgress,
-    pendingAction,
-    error,
-    isFollowing,
-    refresh,
-    start,
-    stop,
-    toggle,
-    resync,
-    updateSettings,
-    clearError,
-  };
 }
 
-const ListenAlongReactContext = createContext<UseListenAlongResult | null>(null);
+export function useListenAlong(
+  options: UseListenAlongOptions = {},
+): UseListenAlongResult {
+  const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
+  const enabled = options.enabled ?? true;
+  const core = useListenAlongCore(options);
+  const progress = useListenAlongProgressClock(core.state, tickMs, enabled);
+
+  return useMemo(
+    () => ({
+      ...core,
+      ...progress,
+    }),
+    [core, progress],
+  );
+}
+
+const ListenAlongStateContext = createContext<UseListenAlongStateResult | null>(null);
+const ListenAlongClockContext = createContext<ListenAlongProgress | null>(null);
+
+function ListenAlongClockProvider({
+  state,
+  tickMs,
+  enabled,
+  children,
+}: {
+  state: ListenAlongState | null;
+  tickMs: number;
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const progress = useListenAlongProgressClock(state, tickMs, enabled);
+  return createElement(ListenAlongClockContext.Provider, { value: progress }, children);
+}
 
 export interface ListenAlongProviderProps {
   children: ReactNode;
@@ -372,16 +432,59 @@ export function ListenAlongProvider({
   children,
   options,
 }: ListenAlongProviderProps) {
-  const value = useListenAlong(options);
-  return createElement(ListenAlongReactContext.Provider, { value }, children);
+  const tickMs = options?.tickMs ?? DEFAULT_TICK_MS;
+  const enabled = options?.enabled ?? true;
+  const core = useListenAlongCore(options);
+
+  return createElement(
+    ListenAlongStateContext.Provider,
+    { value: core },
+    createElement(
+      ListenAlongClockProvider,
+      {
+        state: core.state,
+        tickMs,
+        enabled,
+        children,
+      },
+    ),
+  );
 }
 
-export function useListenAlongContext(): UseListenAlongResult {
-  const ctx = useContext(ListenAlongReactContext);
+/**
+ * Subscribe to listen-along state & actions WITHOUT re-rendering on the 500ms host-clock tick.
+ */
+export function useListenAlongState(): UseListenAlongStateResult {
+  const ctx = useContext(ListenAlongStateContext);
   if (!ctx) {
     throw new Error(
-      'useListenAlongContext must be used within a ListenAlongProvider',
+      'useListenAlongState must be used within a ListenAlongProvider',
     );
   }
   return ctx;
+}
+
+/**
+ * Subscribe ONLY to the ticking host progress (`estimatedHostPositionMs`, `hostProgress`).
+ */
+export function useListenAlongProgress(): ListenAlongProgress {
+  const ctx = useContext(ListenAlongClockContext);
+  if (!ctx) {
+    throw new Error(
+      'useListenAlongProgress must be used within a ListenAlongProvider',
+    );
+  }
+  return ctx;
+}
+
+export function useListenAlongContext(): UseListenAlongResult {
+  const core = useListenAlongState();
+  const progress = useListenAlongProgress();
+  return useMemo(
+    () => ({
+      ...core,
+      ...progress,
+    }),
+    [core, progress],
+  );
 }

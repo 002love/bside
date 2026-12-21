@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { cn, isDjContext, isLikedSongsContext } from '@/lib/utils';
@@ -12,6 +12,7 @@ export interface PlaylistCoverProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'fluid';
   className?: string;
   hoverZoom?: boolean;
+  disableCrossfade?: boolean;
 }
 
 const SIZE_MAP = {
@@ -40,7 +41,7 @@ function hashString(input: string): number {
   return hash;
 }
 
-export function PlaylistCover({
+export const PlaylistCover = memo(function PlaylistCover({
   name,
   imageUrl,
   contextType,
@@ -49,6 +50,7 @@ export function PlaylistCover({
   size = 'md',
   className,
   hoverZoom = false,
+  disableCrossfade = false,
 }: PlaylistCoverProps) {
   const svgUid = useId();
 
@@ -178,6 +180,7 @@ export function PlaylistCover({
       <CrossfadeImage
         src={imageUrl}
         alt={name}
+        disableCrossfade={disableCrossfade}
         imgClassName={cn(
           'transition-transform duration-300 ease-out',
           hoverZoom && 'group-hover:scale-[1.04]',
@@ -186,4 +189,4 @@ export function PlaylistCover({
       />
     </div>
   );
-}
+});

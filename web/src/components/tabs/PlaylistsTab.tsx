@@ -32,7 +32,7 @@ import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
-import { usePlayerContext } from '@/headless';
+import { usePlayerState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
   cn,
@@ -709,7 +709,7 @@ export function PlaylistsTab({
     headerImageUrl,
     selectedContext?.context_uri || activeContextUri || headerTitle,
   );
-  const player = usePlayerContext();
+  const player = usePlayerState();
   const playableContextUri = !headerIsPersonalPrivate && activeContextUri ? activeContextUri : null;
   const isContextActiveInPlayer = Boolean(
     playableContextUri && player.context?.uri === playableContextUri,
@@ -1576,7 +1576,7 @@ export function PlaylistsTab({
               ) : (
                 <div>
                   {/* Sticky subtle column header */}
-                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b]/95 py-2 text-xs text-[var(--ink-muted)] backdrop-blur-md">
+                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b] py-2 text-xs text-[var(--ink-muted)]">
                     <span className="text-center">#</span>
                     <span>Title</span>
                     <span className="hidden xl:block">Album</span>
@@ -1687,6 +1687,7 @@ export function PlaylistsTab({
                               size="sm"
                               kind="track"
                               hoverZoom
+                              disableCrossfade
                               className="h-10 w-10 rounded-[6px]"
                             />
                             <div className="min-w-0 flex-1">
