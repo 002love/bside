@@ -20,24 +20,29 @@ import { useSettingsSave } from '@/components/settings/shared';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
 import {
-  buildEmbedPath,
+  LOCAL_EMBED_ROOT,
   buildEmbedUrl,
   buildReadmeSnippet,
   hasLayoutChoice,
+  isRelayUrl,
   normalizeBaseUrl,
 } from '@/lib/embedsApi';
-import { cn } from '@/lib/utils';
+import { cn, formatRelativeTime } from '@/lib/utils';
 import {
   STATS_DAY_OPTIONS,
   STATS_METRIC_OPTIONS,
   type EmbedKind,
   type EmbedSettingsPatch,
+  type EmbedSettingsResponse,
   type EmbedStatsLayout,
   type EmbedStatsMetric,
   type EmbedTheme,
 } from '@/types/embeds';
 
 const COPY_FEEDBACK_MS = 1800;
+
+const URL_INPUT_CLASS =
+  'h-8 w-full rounded-[8px] bg-[var(--surface-raised)] px-2.5 font-mono text-[12px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28),0_0_0_3px_rgba(255,255,255,0.06)] focus:outline-none sm:w-[250px]';
 
 function LoadingSkeleton() {
   return (
@@ -68,6 +73,78 @@ function CardOption({ label, children }: { label: string; children: ReactNode })
       <span className="text-[12.5px] text-[var(--ink-body)]">{label}</span>
       {children}
     </div>
+  );
+}
+
+/** The switch that sends the cards to a relay, the relay's address and how it is going. */
+function RelayRows({
+  data,
+  onSave,
+}: {
+  data: EmbedSettingsResponse;
+  onSave: (patch: EmbedSettingsPatch) => void;
+}) {
+  const { settings, relay, default_relay_url: defaultUrl } = data;
+  const [draft, setDraft] = useState<string | null>(null);
+  const url = draft ?? settings.relay_url ?? '';
+  const isInvalid = draft === null ? false : draft.trim() !== '' && !isRelayUrl(draft.trim());
+  const hasRelay = Boolean(settings.relay_url ?? defaultUrl);
+
+  const commit = () => {
+    if (draft === null || isInvalid) return;
+    setDraft(null);
+    const next = draft.trim() || null;
+    if (next !== settings.relay_url) onSave({ relay_url: next });
+  };
+
+  let status: string | null;
+  if (isInvalid) status = 'Enter an address that starts with https://';
+  else if (relay.error) status = relay.error;
+  else if (!hasRelay) status = 'Enter the address of a relay to turn this on.';
+  else if (!settings.relay_enabled) status = null;
+  else if (!relay.card_base_url) status = 'Connecting…';
+  else if (!relay.last_update_ms) status = 'Waiting for your Spotify account.';
+  else status = `Your cards are online. Last update: ${formatRelativeTime(relay.last_update_ms)}`;
+
+  return (
+    <>
+      <SettingsSwitchRow
+        label="Share cards through a relay"
+        description="For a computer GitHub can't reach. bside sends your current track and listening totals to a public server, which draws your README cards. Friends are never included, and turning this off deletes your cards there."
+        checked={settings.relay_enabled}
+        disabled={!hasRelay && !settings.relay_enabled}
+        onCheckedChange={(checked) => onSave({ relay_enabled: checked })}
+      />
+      <SettingsRow
+        label="Relay address"
+        description={
+          status && (
+            <span
+              role="status"
+              className={cn((isInvalid || relay.error) && 'text-[var(--warning)]')}
+            >
+              {status}
+            </span>
+          )
+        }
+        stack
+        control={
+          <input
+            type="url"
+            value={url}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+            }}
+            placeholder={defaultUrl ?? 'https://relay.example.com'}
+            aria-label="Relay address"
+            aria-invalid={isInvalid || undefined}
+            className={URL_INPUT_CLASS}
+          />
+        }
+      />
+    </>
   );
 }
 
@@ -117,21 +194,21 @@ export function EmbedSettings() {
     [displayedBaseUrl, data?.settings.public_base_url, origin],
   );
 
-  const previewPath = useMemo(() => {
-    const path = buildEmbedPath(snippetOpts);
-    const sep = path.includes('?') ? '&' : '?';
-    return `${path}${sep}_r=${previewNonce}`;
-  }, [snippetOpts, previewNonce]);
+  // README cards come from the relay when it is on. The overlay is always served from here.
+  const usesRelay = kind !== 'overlay' && (data?.settings.relay_enabled ?? false);
+  const relayRoot = data?.relay.card_base_url ?? null;
+  const publicRoot = usesRelay ? relayRoot : `${effectiveBaseUrl}${LOCAL_EMBED_ROOT}`;
+  const previewRoot = usesRelay ? relayRoot : LOCAL_EMBED_ROOT;
 
-  const publicUrl = useMemo(
-    () => buildEmbedUrl(effectiveBaseUrl, snippetOpts),
-    [effectiveBaseUrl, snippetOpts],
-  );
-
-  const readmeSnippet = useMemo(
-    () => buildReadmeSnippet(effectiveBaseUrl, snippetOpts),
-    [effectiveBaseUrl, snippetOpts],
-  );
+  const cardUrl = (root: string | null) =>
+    root === null ? null : buildEmbedUrl(root, snippetOpts);
+  const previewCardUrl = cardUrl(previewRoot);
+  // A relay card is loaded again whenever the relay got something new.
+  const previewVersion = usesRelay ? `${previewNonce}-${data?.relay.last_update_ms}` : previewNonce;
+  const previewUrl =
+    previewCardUrl && `${previewCardUrl}${previewCardUrl.includes('?') ? '&' : '?'}_r=${previewVersion}`;
+  const publicUrl = cardUrl(publicRoot);
+  const readmeSnippet = publicRoot === null ? null : buildReadmeSnippet(publicRoot, snippetOpts);
 
   const copyText = async (text: string, key: 'snippet' | 'url' | 'token') => {
     try {
@@ -155,8 +232,9 @@ export function EmbedSettings() {
   const { settings } = data;
   const save = (patch: EmbedSettingsPatch) => track(update(patch));
 
+  const isOn = settings.enabled || settings.relay_enabled;
   const kindEnabled =
-    settings.enabled &&
+    (usesRelay || settings.enabled) &&
     ((kind === 'now-playing' && settings.show_now_playing) ||
       (kind === 'stats' && settings.show_stats) ||
       (kind === 'overlay' && settings.show_overlay));
@@ -185,13 +263,15 @@ export function EmbedSettings() {
             if (checked) setPreviewNonce((n) => n + 1);
           }}
         />
+        <RelayRows data={data} onSave={save} />
       </SettingsGroup>
 
       <SettingsSection
         title="Live preview & README snippet"
         description="Pick a card, then paste the snippet into your README. Covers are part of the image, so nothing else has to load."
         aside={
-          kindEnabled && (
+          kindEnabled &&
+          previewCardUrl && (
             <div className="flex items-center gap-1.5">
               <SettingsButton
                 variant="ghost"
@@ -202,7 +282,7 @@ export function EmbedSettings() {
                 Refresh
               </SettingsButton>
               <a
-                href={buildEmbedPath(snippetOpts)}
+                href={previewCardUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="tactile-press inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised)] hover:text-white"
@@ -214,7 +294,7 @@ export function EmbedSettings() {
           )
         }
       >
-        <SettingsGroup disabled={!settings.enabled}>
+        <SettingsGroup disabled={!isOn}>
           <div className="space-y-3.5 px-4 py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <SegmentedControl
@@ -347,15 +427,21 @@ export function EmbedSettings() {
             >
               {!kindEnabled ? (
                 <p className="text-center text-[12.5px] text-[var(--ink-muted)]">
-                  {settings.enabled
-                    ? 'This badge endpoint is turned off below.'
-                    : 'Turn on public embeds above to preview your live badge.'}
+                  {!isOn
+                    ? 'Turn on public embeds or a relay above to preview your live badge.'
+                    : kind === 'overlay' && !settings.enabled
+                      ? 'The overlay comes from this computer. Turn on public embeds to use it.'
+                      : 'This badge endpoint is turned off below.'}
+                </p>
+              ) : !previewUrl ? (
+                <p className="text-center text-[12.5px] text-[var(--ink-muted)]">
+                  The relay has no place for your cards yet.
                 </p>
               ) : kind === 'overlay' ? (
                 <iframe
-                  key={previewPath}
+                  key={previewUrl}
                   title="OBS overlay preview"
-                  src={previewPath}
+                  src={previewUrl}
                   className={cn(
                     'w-full max-w-[432px] border-0 bg-transparent',
                     compact ? 'h-[92px]' : 'h-[116px]',
@@ -363,8 +449,8 @@ export function EmbedSettings() {
                 />
               ) : (
                 <img
-                  key={previewPath}
-                  src={previewPath}
+                  key={previewUrl}
+                  src={previewUrl}
                   alt={kind === 'now-playing' ? 'Now playing SVG preview' : 'Listening stats SVG preview'}
                   className="block max-w-full"
                 />
@@ -382,7 +468,8 @@ export function EmbedSettings() {
                     <SettingsButton
                       variant="ghost"
                       className="h-7 px-2.5 text-[12px]"
-                      onClick={() => void copyText(publicUrl, 'url')}
+                      disabled={publicUrl === null}
+                      onClick={() => publicUrl !== null && void copyText(publicUrl, 'url')}
                     >
                       {copiedKey === 'url' ? (
                         <>
@@ -400,7 +487,8 @@ export function EmbedSettings() {
                   <SettingsButton
                     variant="primary"
                     className="h-7 px-2.5 text-[12px]"
-                    onClick={() => void copyText(readmeSnippet, 'snippet')}
+                    disabled={readmeSnippet === null}
+                    onClick={() => readmeSnippet !== null && void copyText(readmeSnippet, 'snippet')}
                   >
                     {copiedKey === 'snippet' ? (
                       <>
@@ -418,7 +506,7 @@ export function EmbedSettings() {
               </div>
 
               <pre className="overflow-x-auto rounded-[9px] bg-[var(--surface-nav)] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-[#d7d7e0] shadow-[inset_0_0_0_1px_var(--hairline)] select-all">
-                {readmeSnippet}
+                {readmeSnippet ?? 'Your snippet appears here once the relay answers.'}
               </pre>
               {kind !== 'overlay' && (
                 <p className="text-[12px] text-[var(--ink-muted)]">
@@ -428,40 +516,43 @@ export function EmbedSettings() {
             </div>
           </div>
 
-          <SettingsRow
-            label="Public URL"
-            description="Optional HTTPS origin of your reverse proxy (e.g. https://bside.example.com) used in copied snippets."
-            stack
-            control={
-              <input
-                type="url"
-                value={displayedBaseUrl}
-                onChange={(e) => {
-                  setBaseUrlDraft(e.target.value);
-                }}
-                onBlur={commitBaseUrl}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                }}
-                placeholder={origin}
-                aria-label="Public base URL for embeds"
-                className="h-8 w-full rounded-[8px] bg-[var(--surface-raised)] px-2.5 font-mono text-[12px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28),0_0_0_3px_rgba(255,255,255,0.06)] focus:outline-none sm:w-[250px]"
-              />
-            }
-          />
+          {(settings.enabled || !settings.relay_enabled) && (
+            <SettingsRow
+              label="Public URL"
+              description="Optional HTTPS origin of your reverse proxy (e.g. https://bside.example.com) used in copied snippets."
+              stack
+              control={
+                <input
+                  type="url"
+                  value={displayedBaseUrl}
+                  onChange={(e) => {
+                    setBaseUrlDraft(e.target.value);
+                  }}
+                  onBlur={commitBaseUrl}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                  }}
+                  placeholder={origin}
+                  aria-label="Public base URL for embeds"
+                  className={URL_INPUT_CLASS}
+                />
+              }
+            />
+          )}
         </SettingsGroup>
 
-        {settings.enabled && isLocalOrigin && (
+        {settings.enabled && !usesRelay && isLocalOrigin && (
           <SettingsNotice tone="info">
             GitHub READMEs fetch badges over the public internet. Expose{' '}
             <code className="font-mono text-white">/embed/*</code> behind a reverse proxy or
-            Cloudflare/Tailscale tunnel, then set your public HTTPS URL above.
+            Cloudflare/Tailscale tunnel, then set your public HTTPS URL above. Without a public
+            address, share the cards through a relay instead.
           </SettingsNotice>
         )}
       </SettingsSection>
 
       <SettingsSection title="Endpoints">
-        <SettingsGroup disabled={!settings.enabled}>
+        <SettingsGroup disabled={!isOn}>
           <SettingsSwitchRow
             label="Now playing badge"
             description="Serves /embed/now-playing.svg with your current or most recently played track."

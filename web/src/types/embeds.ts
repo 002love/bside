@@ -20,6 +20,17 @@ export interface EmbedSettings {
   default_theme: EmbedTheme;
   default_stats_days: number;
   public_base_url: string | null;
+  /** Send the cards to a relay. Independent of `enabled`, which opens /embed/* on this server. */
+  relay_enabled: boolean;
+  /** Replaces the default relay. */
+  relay_url: string | null;
+}
+
+export interface RelayStatus {
+  /** Start of the card URLs, while the relay has a slot for this bside. */
+  card_base_url: string | null;
+  last_update_ms: number | null;
+  error: string | null;
 }
 
 export interface EmbedSettingsPatch {
@@ -30,6 +41,8 @@ export interface EmbedSettingsPatch {
   default_theme?: EmbedTheme;
   default_stats_days?: number;
   public_base_url?: string | null;
+  relay_enabled?: boolean;
+  relay_url?: string | null;
 }
 
 export interface EmbedSettingsResponse {
@@ -38,6 +51,8 @@ export interface EmbedSettingsResponse {
   api_token_configured: boolean;
   api_token_source: ApiTokenSource;
   api_token_preview: string | null;
+  default_relay_url: string | null;
+  relay: RelayStatus;
 }
 
 export interface GeneratedApiTokenResponse extends EmbedSettingsResponse {

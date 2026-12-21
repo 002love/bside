@@ -4,6 +4,7 @@ mod error;
 mod guard;
 mod live;
 mod player_hub;
+pub mod relay;
 mod router;
 mod server;
 mod static_files;

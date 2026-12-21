@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use axum::Router;
 use axum::routing::{get, patch, post};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, watch};
 
 use super::api::auth::{
     PendingAuthFlow, api_auth_cancel, api_auth_complete, api_auth_login, api_auth_logout,
@@ -45,6 +45,7 @@ use super::error::api_not_found;
 use super::guard::{AllowedHosts, ApiToken, RequestGuard, local_request_guard};
 use super::live::{AccountProfile, LiveHub};
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
+use super::relay;
 use super::static_files::serve_static;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
@@ -73,6 +74,8 @@ pub struct RouterOptions {
     pub api_token: Option<ApiToken>,
     pub embeds: Option<Arc<EmbedHub>>,
     pub party: Option<Arc<PartyManager>>,
+    /// Starts the task that sends cards to a relay, until this turns `true`.
+    pub relay_until: Option<watch::Receiver<bool>>,
 }
 
 pub fn build_router(db_path: PathBuf, live: Arc<LiveHub>) -> Router {
@@ -162,6 +165,9 @@ pub fn build_router_with_options(
         lyrics_cache: Arc::new(LyricsCache::new()),
         lrclib_client: build_lrclib_client(),
     };
+    if let Some(shutdown) = options.relay_until {
+        tokio::spawn(relay::client::publish(state.clone(), shutdown));
+    }
 
     let api_router = Router::new()
         .route("/overview", get(api_overview))

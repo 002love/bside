@@ -3,11 +3,12 @@ mod watch;
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::service::{self, ServiceConfig};
 use crate::spotify::{FriendActivity, TransportPreference};
+use crate::web::relay;
 
 #[derive(Parser)]
 #[command(
@@ -304,6 +305,55 @@ enum Commands {
         #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
         api_token: Option<String>,
     },
+
+    /// Run a public server that draws README cards for people whose bside GitHub cannot reach (keeps only their latest state, in its own database; see --db)
+    #[command(args_conflicts_with_subcommands = true)]
+    Relay {
+        /// Bind host address (default: 127.0.0.1; put a TLS-terminating proxy in front)
+        #[arg(long, default_value = "127.0.0.1")]
+        host: std::net::IpAddr,
+
+        /// Port to listen on (default: 8790)
+        #[arg(long, default_value_t = 8790)]
+        port: u16,
+
+        /// Trust this header for visitor addresses, e.g. CF-Connecting-IP behind Cloudflare. Only set it when every request comes through that proxy: anyone who reaches the relay directly could forge it and skip the registration limit.
+        #[arg(
+            long,
+            value_name = "HEADER",
+            env = "BSIDE_RELAY_CLIENT_IP_HEADER",
+            value_parser = parse_header_name
+        )]
+        client_ip_header: Option<axum::http::HeaderName>,
+
+        /// Slots the relay has room for (one per registered bside)
+        #[arg(long, default_value_t = 10_000)]
+        max_slots: usize,
+
+        #[command(subcommand)]
+        action: Option<RelayAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RelayAction {
+    /// Take someone's cards down and refuse their updates (works while the relay runs)
+    Block {
+        /// The part after /cards/ in the card address
+        badge_id: String,
+    },
+
+    /// Accept updates from a blocked slot again
+    Unblock {
+        /// The part after /cards/ in the card address
+        badge_id: String,
+    },
+}
+
+fn parse_header_name(raw: &str) -> Result<axum::http::HeaderName, String> {
+    raw.trim()
+        .parse()
+        .map_err(|_| format!("'{raw}' is not a header name"))
 }
 
 #[derive(Subcommand)]
@@ -587,6 +637,43 @@ pub async fn run() -> Result<()> {
                 api_token,
             })
             .await?
+        }
+
+        Commands::Relay {
+            host,
+            port,
+            client_ip_header,
+            max_slots,
+            action,
+        } => {
+            // Never the default archive: a relay has nothing to do with the operator's own plays.
+            let db_path = cli.db.unwrap_or_else(relay::default_db_path);
+            let block = |badge_id: &str, blocked| -> Result<()> {
+                if !relay::Store::open(&db_path, max_slots)?.set_blocked(badge_id, blocked)? {
+                    bail!("There is no slot {badge_id} in {}", db_path.display());
+                }
+                Ok(())
+            };
+            match action {
+                Some(RelayAction::Block { badge_id }) => {
+                    block(&badge_id, true)?;
+                    println!("Blocked {badge_id}.");
+                }
+                Some(RelayAction::Unblock { badge_id }) => {
+                    block(&badge_id, false)?;
+                    println!("Unblocked {badge_id}. Its cards return with the next update.");
+                }
+                None => {
+                    relay::run_relay(relay::RelayConfig {
+                        host,
+                        port,
+                        db_path,
+                        max_slots,
+                        client_ip_header,
+                    })
+                    .await?
+                }
+            }
         }
     }
 

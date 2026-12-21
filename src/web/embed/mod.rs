@@ -32,6 +32,7 @@ use crate::spotify::PlayerSnapshot;
 use crate::web::api::query::run_db;
 use crate::web::error::ApiError;
 use crate::web::guard::{ApiTokenSource, generate_api_token};
+use crate::web::relay::client::{DEFAULT_RELAY_URL, RelayLink, RelayStatus, relay_base_url};
 use crate::web::router::AppState;
 
 use overlay::{EmbedOverlayEvent, OverlayRenderOptions, render_overlay_html};
@@ -58,7 +59,7 @@ const COVER_CACHE_MAX_ENTRIES: usize = 32;
 const COVER_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_COVER_BYTES: usize = 1_500_000;
 const ALLOWED_STATS_DAYS: [i64; 3] = [7, 30, 90];
-const DEFAULT_STATS_DAYS: i64 = 30;
+pub(in crate::web) const DEFAULT_STATS_DAYS: i64 = 30;
 const EMBED_STREAM_KEEP_ALIVE_SECS: u64 = 15;
 
 pub type LocalArtFuture<'a> = Pin<Box<dyn Future<Output = Option<(Bytes, &'static str)>> + Send + 'a>>;
@@ -80,6 +81,11 @@ pub struct EmbedSettings {
     pub default_theme: EmbedTheme,
     pub default_stats_days: i64,
     pub public_base_url: Option<String>,
+    /// Sends the cards to a relay, for a bside that GitHub cannot reach. Independent of `enabled`,
+    /// which opens `/embed/*` on this server.
+    pub relay_enabled: bool,
+    /// Replaces [`DEFAULT_RELAY_URL`].
+    pub relay_url: Option<String>,
 }
 
 impl Default for EmbedSettings {
@@ -92,6 +98,8 @@ impl Default for EmbedSettings {
             default_theme: EmbedTheme::Dark,
             default_stats_days: DEFAULT_STATS_DAYS,
             public_base_url: None,
+            relay_enabled: false,
+            relay_url: None,
         }
     }
 }
@@ -108,6 +116,10 @@ pub struct EmbedSettingsPatch {
     /// `Some(None)` clears `public_base_url`; `Some(Some(url))` sets it; `None` leaves it unchanged.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub public_base_url: Option<Option<String>>,
+    pub relay_enabled: Option<bool>,
+    /// Like `public_base_url`.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub relay_url: Option<Option<String>>,
 }
 
 fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
@@ -132,6 +144,7 @@ impl EmbedSettings {
                     && (u.starts_with("http://") || u.starts_with("https://"))
                     && !u.chars().any(char::is_whitespace)
             });
+        self.relay_url = self.relay_url.and_then(|u| relay_base_url(&u));
         self
     }
 
@@ -147,6 +160,8 @@ impl EmbedSettings {
                 Some(next) => next,
                 None => self.public_base_url.clone(),
             },
+            relay_enabled: patch.relay_enabled.unwrap_or(self.relay_enabled),
+            relay_url: patch.relay_url.unwrap_or_else(|| self.relay_url.clone()),
         }
         .normalized()
     }
@@ -205,6 +220,7 @@ pub struct EmbedHub {
     cover_cache: Mutex<HashMap<String, CachedCover>>,
     http_client: reqwest::Client,
     local_art: Option<Arc<dyn LocalArtResolver>>,
+    relay: RelayLink,
 }
 
 impl EmbedHub {
@@ -225,6 +241,7 @@ impl EmbedHub {
             cover_cache: Mutex::new(HashMap::new()),
             http_client,
             local_art: None,
+            relay: RelayLink::default(),
         }
     }
 
@@ -253,6 +270,24 @@ impl EmbedHub {
 
     pub fn is_demo_mode(&self) -> bool {
         self.demo_mode
+    }
+
+    pub(in crate::web) fn relay(&self) -> &RelayLink {
+        &self.relay
+    }
+
+    /// The shared relay is not for made-up listeners, so the demo has none by default.
+    fn default_relay_url(&self) -> Option<&'static str> {
+        DEFAULT_RELAY_URL.filter(|_| !self.demo_mode)
+    }
+
+    /// The relay the owner wants their cards on, `None` while that is turned off.
+    pub(in crate::web) fn wanted_relay(&self) -> Option<String> {
+        let settings = self.settings();
+        settings
+            .relay_url
+            .or_else(|| self.default_relay_url().map(str::to_string))
+            .filter(|_| settings.relay_enabled)
     }
 
     pub fn settings(&self) -> EmbedSettings {
@@ -400,7 +435,7 @@ fn embeds_disabled_response() -> Response {
     resp
 }
 
-fn svg_response(svg_body: String) -> Response {
+pub(in crate::web) fn svg_response(svg_body: String) -> Response {
     let mut resp = (StatusCode::OK, svg_body).into_response();
     let headers = resp.headers_mut();
     headers.insert(
@@ -422,7 +457,7 @@ fn svg_response(svg_body: String) -> Response {
     resp
 }
 
-async fn resolve_own_user_uri(state: &AppState) -> Option<String> {
+pub(in crate::web) async fn resolve_own_user_uri(state: &AppState) -> Option<String> {
     if let Some(profile) = state.account_profile.read().await.as_ref()
         && !profile.user_uri.trim().is_empty()
     {
@@ -445,6 +480,22 @@ pub(in crate::web) struct NowPlayingEmbedQuery {
     hide_progress: Option<String>,
 }
 
+impl NowPlayingEmbedQuery {
+    pub(in crate::web) fn options(&self, default_theme: EmbedTheme) -> NowPlayingRenderOptions {
+        NowPlayingRenderOptions {
+            style: EmbedStyle::parse(self.style.as_deref()),
+            theme: EmbedTheme::parse(self.theme.as_deref(), default_theme),
+            compact: parse_bool_param(self.compact.as_deref()),
+            hide_progress: parse_bool_param(self.hide_progress.as_deref()),
+        }
+    }
+
+    /// A colour that replaces the cover's.
+    pub(in crate::web) fn accent(&self) -> Option<String> {
+        self.accent.as_deref().and_then(sanitize_hex_color)
+    }
+}
+
 pub(in crate::web) async fn embed_now_playing_svg(
     State(state): State<AppState>,
     Query(params): Query<NowPlayingEmbedQuery>,
@@ -454,25 +505,12 @@ pub(in crate::web) async fn embed_now_playing_svg(
         return embeds_disabled_response();
     }
 
-    let theme = EmbedTheme::parse(params.theme.as_deref(), settings.default_theme);
-    let compact = parse_bool_param(params.compact.as_deref());
-    let hide_progress = parse_bool_param(params.hide_progress.as_deref());
-    let custom_accent = params.accent.as_deref().and_then(sanitize_hex_color);
-
+    let options = params.options(settings.default_theme);
     let now_ms = Utc::now().timestamp_millis();
     let snap = state.player.snapshot().await;
-
-    let card = build_now_playing_card(&state, &snap, now_ms, theme, custom_accent).await;
-    let svg = render_now_playing_svg(
-        &card,
-        &NowPlayingRenderOptions {
-            style: EmbedStyle::parse(params.style.as_deref()),
-            theme,
-            compact,
-            hide_progress,
-        },
-    );
-    svg_response(svg)
+    let card =
+        build_now_playing_card(&state, &snap, now_ms, options.theme, params.accent()).await;
+    svg_response(render_now_playing_svg(&card, &options))
 }
 
 struct TrackLook {
@@ -508,7 +546,7 @@ async fn resolve_look(
     }
 }
 
-async fn build_now_playing_card(
+pub(in crate::web) async fn build_now_playing_card(
     state: &AppState,
     snap: &PlayerSnapshot,
     now_ms: i64,
@@ -539,6 +577,7 @@ async fn build_now_playing_card(
             track_name: track.name.clone(),
             artist_name,
             album_name: track.album.as_ref().map(|a| a.name.clone()),
+            cover_url: track.cover_url.clone(),
             cover_data_uri: look.cover_data_uri,
             thumbnail_data_uri: look.thumbnail_data_uri,
             palette: look.palette,
@@ -570,6 +609,7 @@ async fn build_now_playing_card(
                 track_name: last.track_name,
                 artist_name,
                 album_name: last.album_name,
+                cover_url: last.cover_url,
                 cover_data_uri: look.cover_data_uri,
                 thumbnail_data_uri: look.thumbnail_data_uri,
                 palette: look.palette,
@@ -585,6 +625,7 @@ async fn build_now_playing_card(
         track_name: "Not playing right now".to_string(),
         artist_name: "Spotify".to_string(),
         album_name: None,
+        cover_url: None,
         cover_data_uri: None,
         thumbnail_data_uri: None,
         palette: Vec::new(),
@@ -602,6 +643,37 @@ pub(in crate::web) struct StatsEmbedQuery {
     layout: Option<String>,
     theme: Option<String>,
     compact: Option<String>,
+}
+
+/// The stats card a URL asks for.
+pub(in crate::web) struct StatsChoice {
+    pub days: usize,
+    pub view: StatsView,
+    pub metric: StatsMetric,
+    pub options: StatsRenderOptions,
+}
+
+impl StatsEmbedQuery {
+    pub(in crate::web) fn choice(
+        &self,
+        default_theme: EmbedTheme,
+        default_days: i64,
+    ) -> StatsChoice {
+        let days = parse_stats_days(self.days.as_deref(), default_days) as usize;
+        StatsChoice {
+            days,
+            view: StatsView::choose(
+                days,
+                StatsLayout::parse(self.layout.as_deref()),
+                parse_bool_param(self.compact.as_deref()),
+            ),
+            metric: StatsMetric::parse(self.metric.as_deref()),
+            options: StatsRenderOptions {
+                style: EmbedStyle::parse(self.style.as_deref()),
+                theme: EmbedTheme::parse(self.theme.as_deref(), default_theme),
+            },
+        }
+    }
 }
 
 /// The nearest period the card is designed for.
@@ -629,13 +701,12 @@ pub(in crate::web) async fn embed_stats_svg(
         return embeds_disabled_response();
     }
 
-    let theme = EmbedTheme::parse(params.theme.as_deref(), settings.default_theme);
-    let days = parse_stats_days(params.days.as_deref(), settings.default_stats_days) as usize;
-    let view = StatsView::choose(
+    let StatsChoice {
         days,
-        StatsLayout::parse(params.layout.as_deref()),
-        parse_bool_param(params.compact.as_deref()),
-    );
+        view,
+        metric,
+        options,
+    } = params.choice(settings.default_theme, settings.default_stats_days);
     let bucket_days = view.bucket_days(days);
 
     let own_uri = resolve_own_user_uri(&state).await;
@@ -660,38 +731,41 @@ pub(in crate::web) async fn embed_stats_svg(
     };
     let activity =
         activity.unwrap_or_else(|| ListenActivity::empty(Local::now().date_naive(), days, bucket_days));
-    let mut card = StatsCard::new(&activity, view, StatsMetric::parse(params.metric.as_deref()));
+    let mut card = StatsCard::new(&activity, view, metric);
     if let Some(notice) = notice {
         card.notice = Some(notice.to_string());
     }
 
-    let palettes = join_all(card.artists.iter().map(|artist| async {
-        let cover = match artist.cover_url.as_deref() {
-            Some(url) => state.embeds.resolve_cover(&small_spotify_cover(url)).await,
-            None => None,
-        };
-        match cover {
-            Some(cover) => cover.palette.clone(),
-            None => vec![Swatch {
-                hex: accent_from_seed(artist.name.as_bytes()),
-                share: 1.0,
-            }],
-        }
+    let palettes = join_all(card.artists.iter().map(|artist| {
+        artist_palette(&state.embeds, &artist.name, artist.cover_url.as_deref())
     }))
     .await;
-    card.color_artists(&palettes, theme);
+    card.color_artists(&palettes, options.theme);
 
-    svg_response(render_stats_svg(
-        &card,
-        &StatsRenderOptions {
-            style: EmbedStyle::parse(params.style.as_deref()),
-            theme,
-        },
-    ))
+    svg_response(render_stats_svg(&card, &options))
+}
+
+/// Colours of an artist's cover, or one made up from the name.
+pub(in crate::web) async fn artist_palette(
+    embeds: &EmbedHub,
+    name: &str,
+    cover_url: Option<&str>,
+) -> Vec<Swatch> {
+    let cover = match cover_url {
+        Some(url) => embeds.resolve_cover(&small_spotify_cover(url)).await,
+        None => None,
+    };
+    match cover {
+        Some(cover) => cover.palette.clone(),
+        None => vec![Swatch {
+            hex: accent_from_seed(name.as_bytes()),
+            share: 1.0,
+        }],
+    }
 }
 
 /// Spotify serves every album cover in several sizes; 64 px is plenty to read its colours.
-fn small_spotify_cover(url: &str) -> String {
+pub(in crate::web) fn small_spotify_cover(url: &str) -> String {
     url.replacen("/ab67616d0000b273", "/ab67616d00004851", 1)
 }
 
@@ -828,6 +902,8 @@ pub(in crate::web) struct EmbedSettingsResponse {
     api_token_configured: bool,
     api_token_source: ApiTokenSource,
     api_token_preview: Option<String>,
+    default_relay_url: Option<&'static str>,
+    relay: RelayStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -844,6 +920,8 @@ fn build_settings_response(state: &AppState) -> EmbedSettingsResponse {
         api_token_configured: state.api_token.is_configured(),
         api_token_source: state.api_token.source(),
         api_token_preview: state.api_token.preview(),
+        default_relay_url: state.embeds.default_relay_url(),
+        relay: state.embeds.relay().status(),
     }
 }
 
@@ -864,6 +942,10 @@ pub(in crate::web) async fn api_embeds_update(
     })
     .await?;
     state.embeds.set_settings(next);
+    // Turning the relay on answers with the new card address, turning it off once the cards are
+    // deleted there.
+    state.embeds.relay().wake();
+    state.embeds.relay().settle(state.embeds.wanted_relay()).await;
     Ok(Json(build_settings_response(&state)))
 }
 
@@ -1052,6 +1134,7 @@ mod tests {
             track_name: malicious.to_string(),
             artist_name: "A & B <img onerror=alert(1)>".to_string(),
             album_name: Some("Album \"<svg/onload=1>\"".to_string()),
+            cover_url: None,
             cover_data_uri: None,
             thumbnail_data_uri: None,
             palette: Vec::new(),
