@@ -279,14 +279,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            asset_suffix: x86_64-macos
-            archive: tar.gz
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            asset_suffix: aarch64-macos
-            archive: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             asset_suffix: x86_64-windows
@@ -318,29 +310,7 @@ jobs:
         shell: bash
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package archive and checksum (Unix)
-        if: matrix.archive == 'tar.gz'
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
-          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
-          (
-            cd dist
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
-            else
-              shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
-            fi
-          )
-
       - name: Package archive and checksum (Windows)
-        if: matrix.archive == 'zip'
         shell: pwsh
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -364,9 +334,165 @@ jobs:
           path: dist/*
           retention-days: 1
 
+  build-macos:
+    name: Build macOS (CLI + Desktop, arm64 + x86_64)
+    needs: [prepare, build-web]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Download prebuilt Web UI
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            src-tauri -> target
+          key: macos-all
+
+      - name: Build and package macOS CLI binaries
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for entry in "aarch64-apple-darwin:aarch64-macos" "x86_64-apple-darwin:x86_64-macos"; do
+            TARGET="${entry%%:*}"
+            ASSET_SUFFIX="${entry##*:}"
+            echo "::group::Build CLI (${ASSET_SUFFIX})"
+            cargo build --release --target "${TARGET}"
+            mkdir -p "dist/${ASSET_SUFFIX}"
+            ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
+            tar -czf "dist/${ASSET_SUFFIX}/${ARCHIVE}" -C "target/${TARGET}/release" bside
+            (
+              cd "dist/${ASSET_SUFFIX}"
+              shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+            )
+            echo "::endgroup::"
+          done
+
+      - name: Upload macOS CLI (aarch64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-aarch64-macos
+          path: dist/aarch64-macos/*
+          retention-days: 1
+
+      - name: Upload macOS CLI (x86_64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-x86_64-macos
+          path: dist/x86_64-macos/*
+          retention-days: 1
+
+      - name: Install Tauri CLI
+        shell: bash
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Sync release version into Tauri metadata
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          export VERSION="${TAG#v}"
+          node -e '
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            const confPath = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            conf.version = version;
+            fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
+            const cargoPath = "src-tauri/Cargo.toml";
+            const cargo = fs.readFileSync(cargoPath, "utf8").replace(
+              /^version = "[^"]*"/m,
+              `version = "${version}"`
+            );
+            fs.writeFileSync(cargoPath, cargo);
+          '
+
+      - name: Build and collect macOS desktop installer bundles
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NO_STRIP: "true"
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            # Ad-hoc sign the .app bundle before DMG creation so Apple Silicon
+            # accepts the signature once macOS quarantine is cleared.
+            export APPLE_SIGNING_IDENTITY="-"
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+
+          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
+          trap 'rm -f src-tauri/ci-override.json' EXIT
+
+          shopt -s nullglob
+          for entry in "aarch64-apple-darwin:aarch64-macos" "x86_64-apple-darwin:x86_64-macos"; do
+            TARGET="${entry%%:*}"
+            ASSET_SUFFIX="${entry##*:}"
+            echo "::group::Build Desktop (${ASSET_SUFFIX})"
+            (
+              cd src-tauri
+              tauri build --target "${TARGET}" --config ci-override.json
+            )
+            OUT_DIR="release-assets/${ASSET_SUFFIX}"
+            mkdir -p "${OUT_DIR}"
+            BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
+            for f in "${BUNDLE_DIR}"/dmg/*.dmg; do
+              cp "$f" "${OUT_DIR}/bside-${TAG}-${ASSET_SUFFIX}.dmg"
+            done
+            ls -la "${OUT_DIR}"
+            if [ -z "$(ls -A "${OUT_DIR}")" ]; then
+              echo "No macOS desktop installer bundles were collected from ${BUNDLE_DIR}" >&2
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Upload macOS desktop (aarch64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-aarch64-macos
+          path: release-assets/aarch64-macos/*
+          retention-days: 1
+
+      - name: Upload macOS desktop (x86_64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-x86_64-macos
+          path: release-assets/x86_64-macos/*
+          retention-days: 1
+
   publish-cli-release:
     name: Promote GitHub Release to Latest (all CLI)
-    needs: [prepare, build-linux-cli, build-other-cli, publish-linux-release]
+    needs: [prepare, build-linux-cli, build-other-cli, build-macos, publish-linux-release]
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -411,12 +537,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            asset_suffix: aarch64-macos
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            asset_suffix: x86_64-macos
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             asset_suffix: x86_64-windows
@@ -584,7 +704,7 @@ jobs:
 
   publish-desktop-release:
     name: Attach Desktop bundles to Release
-    needs: [prepare, build-linux-cli, build-other-cli, build-desktop, publish-cli-release]
+    needs: [prepare, build-linux-cli, build-other-cli, build-macos, build-desktop, publish-cli-release]
     if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
