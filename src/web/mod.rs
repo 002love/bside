@@ -1,4 +1,5 @@
 mod api;
+pub mod embed;
 mod error;
 mod guard;
 mod live;
@@ -9,11 +10,13 @@ mod static_files;
 #[cfg(test)]
 mod tests;
 
-pub use guard::{AllowedHosts, normalize_allowed_host};
+pub use embed::{EMBED_SETTINGS_KEY, EmbedHub, EmbedSettings, LocalArtFuture, LocalArtResolver};
+pub use guard::{AllowedHosts, ApiToken, ApiTokenSource, RequestGuard, normalize_allowed_host};
 pub use live::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot};
 pub use player_hub::PlayerHub;
 pub use router::{
-    build_router, build_router_with_cache, build_router_with_hubs, build_router_with_party,
+    RouterOptions, build_router, build_router_with_cache, build_router_with_hubs,
+    build_router_with_options,
 };
 pub use server::{EmbeddedServerHandle, UiConfig, run_server, start_embedded_server};
 
@@ -23,6 +26,6 @@ pub(crate) use live::sort_live_friends;
 pub(crate) use player_hub::{
     live_friend_to_observation, player_error_to_listen_along_error, player_snapshot_to_observation,
 };
-pub(crate) use server::{print_allowed_hosts, shutdown_signal};
+pub(crate) use server::{print_allowed_hosts, print_api_token_status, shutdown_signal};
 
 const MIN_POLL_INTERVAL_SECS: u64 = 10;

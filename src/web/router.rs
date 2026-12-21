@@ -36,8 +36,13 @@ use super::api::stats::{
     api_changes, api_contexts, api_friends, api_history, api_overlap, api_overview, api_profiles,
     api_rebuild,
 };
+use super::embed::{
+    EmbedHub, api_embeds_generate_token, api_embeds_revoke_token, api_embeds_settings,
+    api_embeds_update, embed_now_playing_svg, embed_overlay_html, embed_player_stream,
+    embed_stats_svg,
+};
 use super::error::api_not_found;
-use super::guard::{AllowedHosts, GuardState, request_guard};
+use super::guard::{AllowedHosts, ApiToken, RequestGuard, local_request_guard};
 use super::live::{AccountProfile, LiveHub};
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::static_files::serve_static;
@@ -53,11 +58,21 @@ pub(super) struct AppState {
     pub(super) player: Arc<PlayerHub>,
     pub(super) listen_along: Arc<ListenAlongManager>,
     pub(super) party: Arc<PartyManager>,
+    pub(super) embeds: Arc<EmbedHub>,
+    pub(super) api_token: ApiToken,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
     pub(super) lyrics_cache: Arc<LyricsCache>,
     pub(super) lrclib_client: reqwest::Client,
+}
+
+#[derive(Default)]
+pub struct RouterOptions {
+    pub allowed_hosts: AllowedHosts,
+    pub api_token: Option<ApiToken>,
+    pub embeds: Option<Arc<EmbedHub>>,
+    pub party: Option<Arc<PartyManager>>,
 }
 
 pub fn build_router(db_path: PathBuf, live: Arc<LiveHub>) -> Router {
@@ -91,36 +106,47 @@ pub fn build_router_with_hubs(
     listen_along: Arc<ListenAlongManager>,
     allowed_hosts: AllowedHosts,
 ) -> Router {
-    let party = Arc::new(PartyManager::new(
-        Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
-        PartyNetworkInfo::default(),
-    ));
-    build_router_with_party(
+    build_router_with_options(
         db_path,
         cache_dir,
         live,
         player,
         listen_along,
-        party,
-        allowed_hosts,
+        RouterOptions {
+            allowed_hosts,
+            ..Default::default()
+        },
     )
 }
 
-pub fn build_router_with_party(
+pub fn build_router_with_options(
     db_path: PathBuf,
     cache_dir: PathBuf,
     live: Arc<LiveHub>,
     player: Arc<PlayerHub>,
     listen_along: Arc<ListenAlongManager>,
-    party: Arc<PartyManager>,
-    allowed_hosts: AllowedHosts,
+    options: RouterOptions,
 ) -> Router {
-    let account_profile = live.account_profile_handle();
-    let auth_in_progress = live.auth_in_progress_handle();
-    let guard_state = GuardState {
-        allowed_hosts,
+    let embeds = options
+        .embeds
+        .unwrap_or_else(|| Arc::new(EmbedHub::load_from_db(&db_path)));
+    let api_token = options
+        .api_token
+        .unwrap_or_else(|| ApiToken::load_with_db(None, &db_path));
+    let party = options.party.unwrap_or_else(|| {
+        Arc::new(PartyManager::new(
+            Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+            PartyNetworkInfo::default(),
+        ))
+    });
+    let request_guard = RequestGuard {
+        allowed_hosts: options.allowed_hosts,
+        api_token: api_token.clone(),
+        embeds_enabled: embeds.enabled_flag(),
         party: Some(Arc::clone(&party)),
     };
+    let account_profile = live.account_profile_handle();
+    let auth_in_progress = live.auth_in_progress_handle();
     let state = AppState {
         db_path: Arc::new(db_path),
         cache_dir: Arc::new(cache_dir),
@@ -128,6 +154,8 @@ pub fn build_router_with_party(
         player,
         listen_along,
         party,
+        embeds,
+        api_token,
         account_profile,
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
@@ -204,14 +232,30 @@ pub fn build_router_with_party(
         .route("/party/room/{code}/join", post(api_party_guest_join))
         .route("/party/room/{code}/search", get(api_party_guest_search))
         .route("/party/room/{code}/queue", post(api_party_guest_queue))
+        .route(
+            "/embeds/settings",
+            get(api_embeds_settings).put(api_embeds_update),
+        )
+        .route(
+            "/embeds/api-token",
+            post(api_embeds_generate_token).delete(api_embeds_revoke_token),
+        )
+        .fallback(api_not_found);
+
+    let embed_router = Router::new()
+        .route("/now-playing.svg", get(embed_now_playing_svg))
+        .route("/stats.svg", get(embed_stats_svg))
+        .route("/overlay", get(embed_overlay_html))
+        .route("/stream", get(embed_player_stream))
         .fallback(api_not_found);
 
     Router::new()
         .nest("/api", api_router)
+        .nest("/embed", embed_router)
         .fallback(serve_static)
         .layer(axum::middleware::from_fn_with_state(
-            guard_state,
             request_guard,
+            local_request_guard,
         ))
         .with_state(state)
 }

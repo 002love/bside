@@ -12,6 +12,7 @@ import {
   AlertCircle,
   Bell,
   Check,
+  Code2,
   Headphones,
   Info,
   Loader2,
@@ -23,6 +24,7 @@ import type { FriendOption } from '@/components/FriendMultiSelect';
 import { PixelEq } from '@/components/PixelEq';
 import { AboutSettings } from '@/components/settings/AboutSettings';
 import { AccountSettings } from '@/components/settings/AccountSettings';
+import { EmbedSettings } from '@/components/settings/EmbedSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
@@ -54,6 +56,11 @@ const TAB_META: Record<SettingsTab, TabMeta> = {
     label: 'Notifications',
     icon: Bell,
     description: 'Pick which friend activity is worth a heads-up.',
+  },
+  embeds: {
+    label: 'Embeds & Badges',
+    icon: Code2,
+    description: 'Live SVG badges for GitHub READMEs, personal sites and OBS.',
   },
   about: {
     label: 'About',
@@ -234,6 +241,9 @@ export function SettingsDialog({
       break;
     case 'notifications':
       page = <NotificationSettings friends={friends} />;
+      break;
+    case 'embeds':
+      page = <EmbedSettings />;
       break;
     case 'about':
       page = <AboutSettings />;

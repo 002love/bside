@@ -1,66 +1,246 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use oauth2::CsrfToken;
+use serde::Serialize;
 
+use super::embed::API_TOKEN_SETTINGS_KEY;
 use super::error::ApiError;
+use crate::db::Database;
 use crate::party::{PartyGuardSnapshot, PartyManager, normalize_room_code};
 
-// --- Request guard: CSRF and DNS rebinding protection ----------------------------------------
+// --- Optional Bearer API token for external native clients -----------------------------------
 
-#[derive(Clone, Default)]
-pub(super) struct GuardState {
-    pub(super) allowed_hosts: AllowedHosts,
-    pub(super) party: Option<Arc<PartyManager>>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiTokenSource {
+    None,
+    EnvOrCli,
+    Settings,
 }
 
-/// Middleware applied to every route (API, SSE and static assets) that rejects requests a foreign
-/// website could make the user's browser send. See [`check_local_request`] and
-/// [`check_party_guest_request`] for the rules.
-#[allow(dead_code)]
-pub(super) async fn local_request_guard(
-    State(allowed_hosts): State<AllowedHosts>,
-    request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> Response {
-    match check_local_request(request.method(), request.headers(), &allowed_hosts) {
-        Ok(()) => next.run(request).await,
-        Err(rejection) => rejection.into_response(),
-    }
+/// Optional Bearer token (`--api-token` / `BSIDE_API_TOKEN` or stored in `app_settings`)
+/// allowing external native clients (e.g. a standalone desktop player) to authenticate to
+/// `/api/*` safely without weakening browser CSRF protection.
+#[derive(Clone, Debug, Default)]
+pub struct ApiToken {
+    env_or_cli: Option<Arc<str>>,
+    settings: Arc<RwLock<Option<String>>>,
 }
 
-pub(super) async fn request_guard(
-    State(guard_state): State<GuardState>,
-    request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> Response {
-    let local_res = check_local_request(
-        request.method(),
-        request.headers(),
-        &guard_state.allowed_hosts,
-    );
-    if local_res.is_ok() {
-        return next.run(request).await;
-    }
-
-    if let Some(party) = guard_state.party.as_ref() {
-        let party_snap = party.guard_snapshot();
-        if check_party_guest_request(
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-            &party_snap,
-        )
-        .is_ok()
-        {
-            return next.run(request).await;
+impl ApiToken {
+    pub fn from_cli(raw: Option<String>) -> Self {
+        let env_or_cli = raw
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(Arc::<str>::from);
+        Self {
+            env_or_cli,
+            settings: Arc::new(RwLock::new(None)),
         }
     }
 
-    local_res.unwrap_err().into_response()
+    pub fn load_with_db(cli_token: Option<String>, db_path: &Path) -> Self {
+        let token = Self::from_cli(cli_token);
+        if token.env_or_cli.is_none()
+            && let Ok(db) = Database::open(db_path)
+            && let Ok(Some(Some(stored))) =
+                db.get_setting_json::<Option<String>>(API_TOKEN_SETTINGS_KEY)
+        {
+            let trimmed = stored.trim().to_string();
+            if !trimmed.is_empty() {
+                *token.settings.write().unwrap() = Some(trimmed);
+            }
+        }
+        token
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.source() != ApiTokenSource::None
+    }
+
+    pub fn source(&self) -> ApiTokenSource {
+        if self.env_or_cli.is_some() {
+            ApiTokenSource::EnvOrCli
+        } else if self.settings.read().unwrap().is_some() {
+            ApiTokenSource::Settings
+        } else {
+            ApiTokenSource::None
+        }
+    }
+
+    pub fn active_token(&self) -> Option<String> {
+        if let Some(ref cli) = self.env_or_cli {
+            Some(cli.to_string())
+        } else {
+            self.settings.read().unwrap().clone()
+        }
+    }
+
+    /// Returns a masked preview safe for display in Settings UI (never reveals the full secret).
+    pub fn preview(&self) -> Option<String> {
+        let token = self.active_token()?;
+        let chars: Vec<char> = token.chars().collect();
+        if chars.len() >= 12 {
+            let head: String = chars[..4].iter().collect();
+            let tail: String = chars[chars.len() - 4..].iter().collect();
+            Some(format!("{head}••••{tail}"))
+        } else {
+            Some("••••••••".to_string())
+        }
+    }
+
+    pub fn set_settings_token(&self, next: Option<String>) -> Result<(), &'static str> {
+        if self.env_or_cli.is_some() {
+            return Err("API token is managed by --api-token / BSIDE_API_TOKEN");
+        }
+        let cleaned = next.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        *self.settings.write().unwrap() = cleaned;
+        Ok(())
+    }
+
+    pub fn verify(&self, candidate: &str) -> bool {
+        let Some(expected) = self.active_token() else {
+            return false;
+        };
+        constant_time_eq(expected.as_bytes(), candidate.as_bytes())
+    }
+}
+
+pub fn generate_api_token() -> String {
+    format!("bside_{}", CsrfToken::new_random_len(32).secret())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Option<Result<&str, ()>> {
+    let raw = headers.get(header::AUTHORIZATION)?;
+    let Ok(text) = raw.to_str() else {
+        return Some(Err(()));
+    };
+    let trimmed = text.trim();
+    let Some((scheme, token)) = trimmed.split_once(' ') else {
+        return Some(Err(()));
+    };
+    let token = token.trim();
+    if scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() {
+        Some(Ok(token))
+    } else {
+        Some(Err(()))
+    }
+}
+
+fn is_cross_site_fetch(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|site| {
+            site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site")
+        })
+}
+
+fn request_unauthorized(code: &str, message: &str) -> Response {
+    let mut resp = (
+        StatusCode::UNAUTHORIZED,
+        Json(ApiError {
+            error: message.to_string(),
+            code: Some(code.to_string()),
+            retry_after_secs: None,
+        }),
+    )
+        .into_response();
+    resp.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static("Bearer realm=\"bside\""),
+    );
+    resp
+}
+
+// --- Request guard: CSRF, DNS rebinding, public embeds, party guests, and Bearer API auth ----
+
+#[derive(Clone, Default)]
+pub struct RequestGuard {
+    pub allowed_hosts: AllowedHosts,
+    pub api_token: ApiToken,
+    pub embeds_enabled: Arc<AtomicBool>,
+    pub party: Option<Arc<PartyManager>>,
+}
+
+/// Middleware applied to every route (API, SSE, embeds, and static assets) that rejects requests
+/// a foreign website could make the user's browser send, while allowing opt-in public `GET /embed/*`
+/// badges, Bearer-authenticated remote `/api/*` clients and the guest routes of an active party
+/// room. See [`check_local_request`] and [`check_party_guest_request`] for the host rules.
+pub(super) async fn local_request_guard(
+    State(guard): State<RequestGuard>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = request.uri().path();
+    let method = request.method();
+    let headers = request.headers();
+
+    // 1. Opt-in public read-only embed endpoints (`/embed/*`).
+    // Only bypassed when explicitly enabled by the user and strictly limited to GET/HEAD.
+    if (path == "/embed" || path.starts_with("/embed/"))
+        && guard.embeds_enabled.load(Ordering::Acquire)
+        && matches!(*method, Method::GET | Method::HEAD)
+    {
+        return next.run(request).await;
+    }
+
+    // 2. Optional Bearer API token for external native clients targeting `/api/*`.
+    // Never weakens browser CSRF protection: cross-site browser fetches are still rejected,
+    // and any malformed/wrong Authorization header when a token is configured gets 401.
+    if guard.api_token.is_configured()
+        && let Some(bearer) = extract_bearer_token(headers)
+    {
+        match bearer {
+            Ok(candidate) if guard.api_token.verify(candidate) => {
+                if is_cross_site_fetch(headers) {
+                    return request_forbidden(
+                        "forbidden_origin",
+                        "Cross-origin request rejected",
+                    )
+                    .into_response();
+                }
+                if path == "/api" || path.starts_with("/api/") {
+                    return next.run(request).await;
+                }
+            }
+            _ => {
+                return request_unauthorized("invalid_api_token", "Invalid or malformed API token");
+            }
+        }
+    }
+
+    // 3. Default local Host + Origin/Sec-Fetch-Site CSRF & DNS rebinding protection.
+    let Err(rejection) = check_local_request(method, headers, &guard.allowed_hosts) else {
+        return next.run(request).await;
+    };
+
+    // 4. Code-gated guest routes of an active party room, reachable through a public tunnel.
+    if let Some(party) = guard.party.as_ref()
+        && check_party_guest_request(method, path, headers, &party.guard_snapshot()).is_ok()
+    {
+        return next.run(request).await;
+    }
+
+    rejection.into_response()
 }
 
 /// Allows public/tunneled access strictly to an active Party Queue's code-gated guest routes
@@ -241,12 +421,7 @@ fn check_local_request(
             .ok()
             .and_then(|origin| parse_local_origin(origin, allowed_hosts))
             .is_some_and(|origin| origin == own_origin),
-        None => !headers
-            .get("sec-fetch-site")
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|site| {
-                site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site")
-            }),
+        None => !is_cross_site_fetch(headers),
     };
     if allowed {
         Ok(())
@@ -424,20 +599,29 @@ mod tests {
 
     /// [`guarded_test_router`] that also accepts the given `--allow-host` names.
     fn guarded_test_router_allowing(hosts: &[&str]) -> Router {
+        guarded_test_router_with(RequestGuard {
+            allowed_hosts: AllowedHosts::new(hosts).expect("valid allowed hosts"),
+            api_token: ApiToken::default(),
+            embeds_enabled: Arc::new(AtomicBool::new(false)),
+            party: None,
+        })
+    }
+
+    fn guarded_test_router_with(guard: RequestGuard) -> Router {
         async fn ok() -> &'static str {
             "ok"
         }
-        let allowed_hosts = AllowedHosts::new(hosts).expect("valid allowed hosts");
         Router::new()
             .route("/api/action", get(ok).post(ok).patch(ok))
+            .route("/embed/now-playing.svg", get(ok).post(ok))
             .fallback(ok)
             .layer(axum::middleware::from_fn_with_state(
-                allowed_hosts,
+                guard,
                 local_request_guard,
             ))
     }
 
-    /// Sends a request with exactly the given headers. For a 403 (except to HEAD, whose body is
+    /// Sends a request with exactly the given headers. For a 401/403 (except to HEAD, whose body is
     /// stripped), also checks the JSON error shape and returns its `code`.
     async fn guarded_send(
         app: &Router,
@@ -456,13 +640,13 @@ mod tests {
             .await
             .expect("router response");
         let status = resp.status();
-        if status != StatusCode::FORBIDDEN || is_head {
+        if !matches!(status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) || is_head {
             return (status, None);
         }
         let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
             .await
             .expect("read body");
-        let json: Value = serde_json::from_slice(&bytes).expect("403 body is json");
+        let json: Value = serde_json::from_slice(&bytes).expect("error body is json");
         assert!(json["error"].as_str().is_some_and(|e| !e.is_empty()));
         (status, json["code"].as_str().map(str::to_string))
     }
@@ -948,9 +1132,9 @@ mod tests {
             Arc::new(DummyPartyAdapter),
             PartyNetworkInfo::default(),
         ));
-        let guard_state = GuardState {
-            allowed_hosts: AllowedHosts::default(),
+        let guard = RequestGuard {
             party: Some(Arc::clone(&party)),
+            ..Default::default()
         };
         let app = Router::new()
             .route("/api/overview", get(ok))
@@ -964,8 +1148,8 @@ mod tests {
             .route("/assets/app.js", get(ok))
             .fallback(ok)
             .layer(axum::middleware::from_fn_with_state(
-                guard_state,
-                request_guard,
+                guard,
+                local_request_guard,
             ));
 
         let tunnel_host = "jukebox-123.trycloudflare.com";
@@ -1101,5 +1285,174 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(code.as_deref(), Some("forbidden_host"));
+    }
+
+    // --- Optional Bearer API token & opt-in public embeds ---
+
+    #[tokio::test]
+    async fn test_guard_bearer_token_allows_remote_api_requests() {
+        let app = guarded_test_router_with(RequestGuard {
+            allowed_hosts: AllowedHosts::default(),
+            api_token: ApiToken::from_cli(Some("bside_secret_token_123".to_string())),
+            embeds_enabled: Arc::new(AtomicBool::new(false)),
+            party: None,
+        });
+
+        for method in [Method::GET, Method::POST, Method::PATCH] {
+            let (status, _) = guarded_send(
+                &app,
+                method.clone(),
+                "/api/action",
+                &[
+                    ("host", "remote.example.com"),
+                    ("authorization", "Bearer bside_secret_token_123"),
+                ],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{method} with valid bearer token");
+        }
+
+        // Native desktop clients (e.g. Tauri) may send a custom Origin header alongside Bearer.
+        let (status, _) = guarded_send(
+            &app,
+            Method::POST,
+            "/api/action",
+            &[
+                ("host", "remote.example.com"),
+                ("origin", "tauri://localhost"),
+                ("authorization", "bearer bside_secret_token_123"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // Bearer auth is scoped to `/api/*` and does not bypass Host checks on static routes.
+        let (status, code) = guarded_send(
+            &app,
+            Method::GET,
+            "/",
+            &[
+                ("host", "remote.example.com"),
+                ("authorization", "Bearer bside_secret_token_123"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+    }
+
+    #[tokio::test]
+    async fn test_guard_bearer_token_rejects_invalid_and_preserves_browser_csrf() {
+        let app = guarded_test_router_with(RequestGuard {
+            allowed_hosts: AllowedHosts::default(),
+            api_token: ApiToken::from_cli(Some("bside_secret_token_123".to_string())),
+            embeds_enabled: Arc::new(AtomicBool::new(false)),
+            party: None,
+        });
+
+        // Wrong or malformed Authorization headers are rejected with 401 even on localhost.
+        for bad_auth in [
+            "Bearer wrong-token",
+            "Bearer ",
+            "Basic dXNlcjpwYXNz",
+            "bside_secret_token_123",
+        ] {
+            let (status, code) = guarded_send(
+                &app,
+                Method::GET,
+                "/api/action",
+                &[("host", "127.0.0.1:8787"), ("authorization", bad_auth)],
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "auth={bad_auth:?}");
+            assert_eq!(code.as_deref(), Some("invalid_api_token"));
+        }
+
+        // Browser CSRF protection stays intact: cross-origin POST without token is rejected.
+        let (status, code) = guarded_send(
+            &app,
+            Method::POST,
+            "/api/action",
+            &[("host", "127.0.0.1:8787"), ("origin", "https://evil.example")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_origin"));
+
+        // Even with a valid Bearer token, a browser cross-site fetch is rejected.
+        let (status, code) = guarded_send(
+            &app,
+            Method::POST,
+            "/api/action",
+            &[
+                ("host", "127.0.0.1:8787"),
+                ("authorization", "Bearer bside_secret_token_123"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_origin"));
+
+        // Local same-origin browser UI requests keep working without a Bearer token.
+        let (status, _) = guarded_send(
+            &app,
+            Method::POST,
+            "/api/action",
+            &[
+                ("host", "127.0.0.1:8787"),
+                ("origin", "http://127.0.0.1:8787"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_guard_embeds_bypass_host_only_when_enabled_and_readonly() {
+        let embeds_enabled = Arc::new(AtomicBool::new(false));
+        let app = guarded_test_router_with(RequestGuard {
+            allowed_hosts: AllowedHosts::default(),
+            api_token: ApiToken::default(),
+            embeds_enabled: Arc::clone(&embeds_enabled),
+            party: None,
+        });
+
+        // Disabled by default: foreign Host on /embed/* is blocked.
+        let (status, code) = guarded_send(
+            &app,
+            Method::GET,
+            "/embed/now-playing.svg",
+            &[("host", "public.example.com")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_host"));
+
+        // Once enabled, GET/HEAD on /embed/* work from any Host, while /api/*, /, and POST stay blocked.
+        embeds_enabled.store(true, Ordering::Release);
+        for method in [Method::GET, Method::HEAD] {
+            let (status, _) = guarded_send(
+                &app,
+                method.clone(),
+                "/embed/now-playing.svg",
+                &[("host", "public.example.com")],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{method} /embed/now-playing.svg");
+        }
+
+        for (method, uri) in [
+            (Method::POST, "/embed/now-playing.svg"),
+            (Method::GET, "/api/action"),
+            (Method::POST, "/api/action"),
+            (Method::GET, "/"),
+        ] {
+            let (status, code) =
+                guarded_send(&app, method.clone(), uri, &[("host", "public.example.com")]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+            assert_eq!(code.as_deref(), Some("forbidden_host"));
+        }
     }
 }

@@ -22,6 +22,7 @@ clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 futures-util = "0.3"
 http = "1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 librespot-core = "0.8"
 librespot-oauth = "0.8"
 librespot-protocol = "0.8"
