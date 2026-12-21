@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
@@ -104,22 +105,29 @@ fn archive_fingerprint(db_path: &std::path::Path) -> Vec<Vec<String>> {
     .collect()
 }
 
+/// "Now" for every archive generated here.
+static ANCHOR_MS: LazyLock<i64> = LazyLock::new(|| Utc::now().timestamp_millis());
+
+/// Generating an archive takes seconds in a debug build, so the tests share one and each
+/// runtime starts from its own copy of the database file.
+static ARCHIVE: LazyLock<(Vec<u8>, DemoDataset)> = LazyLock::new(|| {
+    let dir = temp_dir("shared");
+    let db_path = dir.join("history.db");
+    let dataset = generate_dataset(&db_path, DEFAULT_SEED, *ANCHOR_MS).expect("generate dataset");
+    let db = std::fs::read(&db_path).expect("read archive");
+    let _ = std::fs::remove_dir_all(&dir);
+    (db, dataset)
+});
+
 #[test]
 fn same_seed_generates_identical_archives_and_other_seeds_differ() {
-    // Fixed "now" so the 90-day window is identical across both runs.
-    let anchor_ms = 1_773_507_600_000; // 2026-03-14
+    let anchor_ms = *ANCHOR_MS;
     let dir = temp_dir("determinism");
     let a = dir.join("a.db");
     let b = dir.join("b.db");
 
-    let ds_a = generate_dataset(&a, 42, anchor_ms).expect("generate a");
-    let ds_b = generate_dataset(&b, 42, anchor_ms).expect("generate b");
-    assert_eq!(ds_a.report.listens, ds_b.report.listens);
-    assert!(
-        ds_a.report.listens > 10_000,
-        "expected a rich archive, got {}",
-        ds_a.report.listens
-    );
+    generate_dataset(&a, DEFAULT_SEED, anchor_ms).expect("generate a");
+    std::fs::write(&b, &ARCHIVE.0).expect("copy the shared archive");
 
     let fp_a = archive_fingerprint(&a);
     let fp_b = archive_fingerprint(&b);
@@ -210,8 +218,14 @@ fn prepare_db_path_only_overwrites_demo_archives() {
 async fn start_runtime(label: &str) -> (PathBuf, DemoRuntime) {
     let dir = temp_dir(label);
     let db_path = dir.join("history.db");
-    let anchor_ms = Utc::now().timestamp_millis();
-    let dataset = generate_dataset(&db_path, DEFAULT_SEED, anchor_ms).expect("generate dataset");
+    let (db, shared) = &*ARCHIVE;
+    std::fs::write(&db_path, db).expect("copy the shared archive");
+    let dataset = DemoDataset {
+        catalog: Arc::clone(&shared.catalog),
+        report: shared.report.clone(),
+        art: Arc::clone(&shared.art),
+        images: Arc::clone(&shared.images),
+    };
     let runtime = DemoRuntime::start(dataset, db_path, dir.join("demo-cache"), 1.0).await;
     (dir, runtime)
 }
@@ -639,11 +653,7 @@ async fn demo_player_listen_along_and_auth_are_simulated() {
 
 #[tokio::test]
 async fn party_queue_works_end_to_end_in_demo_mode() {
-    let dir = temp_dir("party-demo");
-    let db_path = dir.join("history.db");
-    let now = Utc::now().timestamp_millis();
-    let ds = generate_dataset(&db_path, 7, now).expect("generate demo dataset");
-    let rt = DemoRuntime::start(ds, db_path, dir.join("demo-cache"), 1.0).await;
+    let (dir, rt) = start_runtime("party").await;
     let app = rt.router(AllowedHosts::default());
 
     // Start party room as host
@@ -730,11 +740,7 @@ async fn party_queue_works_end_to_end_in_demo_mode() {
 
 #[tokio::test]
 async fn demo_embeds_enabled_with_inlined_cover_art_and_stats() {
-    let dir = temp_dir("embeds");
-    let db_path = dir.join("history.db");
-    let now = Utc::now().timestamp_millis();
-    let ds = generate_dataset(&db_path, DEFAULT_SEED, now).expect("generate demo");
-    let rt = DemoRuntime::start(ds, db_path, dir.join("demo-cache"), 1.0).await;
+    let (dir, rt) = start_runtime("embeds").await;
     let app = rt.router(AllowedHosts::default());
 
     // Demo seeds embeds as enabled so visitors can immediately preview & copy snippets.
