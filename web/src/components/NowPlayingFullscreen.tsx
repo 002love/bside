@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
+import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { LyricsView } from '@/components/LyricsView';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import { useListenAlongContext, usePlayerContext } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
-import { useCoverAccent } from '@/lib/extractColor';
+import { accentFadeVars, useCoverAccent } from '@/lib/extractColor';
 import { getContextLabel, isLyricsHotkey, isTypingTarget } from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
@@ -252,20 +253,27 @@ function NowPlayingView({
         !chromeVisible && 'cursor-none',
       )}
     >
-      {/* Background: blurred cover + palette wash melting into the canvas */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-        {track?.cover_url && (
-          <img
-            key={track.cover_url}
-            src={track.cover_url}
+      {/* Background: crossfaded blurred cover + smooth palette wash melting into the canvas */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute inset-0 opacity-45">
+          <CrossfadeImage
+            src={track?.cover_url}
             alt=""
-            className="absolute inset-0 h-full w-full scale-125 object-cover opacity-45 blur-[90px] saturate-150"
+            fallback={null}
+            imgClassName="scale-125 blur-[90px] saturate-150"
           />
-        )}
+        </div>
         <div
-          className="absolute inset-0 transition-[background] duration-700"
+          className="accent-fade absolute inset-0"
           style={{
-            background: `radial-gradient(ellipse 80% 70% at 50% 30%, rgba(${palette.rgb}, 0.42) 0%, rgba(${palette.rgb}, 0.14) 50%, transparent 80%), linear-gradient(180deg, ${palette.wash} 0%, ${palette.washMid} 45%, #09090b 100%)`,
+            ...accentFadeVars(
+              `rgba(${palette.rgb}, 0.42)`,
+              `rgba(${palette.rgb}, 0.14)`,
+              palette.wash,
+              palette.washMid,
+            ),
+            background:
+              'radial-gradient(ellipse 80% 70% at 50% 30%, var(--accent-fade-1) 0%, var(--accent-fade-2) 50%, transparent 80%), linear-gradient(180deg, var(--accent-fade-3) 0%, var(--accent-fade-4) 45%, #09090b 100%)',
           }}
         />
         <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/60" />
@@ -300,42 +308,112 @@ function NowPlayingView({
       </header>
 
       {/* Cover + track info (centered when lyrics are hidden; 2-column studio split when shown) */}
-      <main
-        className={cn(
-          'relative z-10 flex min-h-0 flex-1 overflow-hidden',
-          showLyricsPane
-            ? 'flex-col gap-3 px-4 pt-2 pb-40 sm:px-8 sm:pb-28 md:flex-row md:items-center md:justify-center md:gap-12 md:px-10 md:pt-4 lg:gap-16 lg:px-16 xl:gap-20 xl:px-24'
-            : 'flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32',
-        )}
-      >
-        {track ? (
-          showLyricsPane ? (
-            <>
-              {/* Compact track header on narrow screens when lyrics take the canvas */}
-              <div className="flex shrink-0 items-center gap-3 px-2 pt-1 md:hidden">
-                <CoverArt
-                  src={track.cover_url}
-                  alt={track.name}
-                  size="sm"
-                  className="h-11 w-11 shrink-0 rounded-[8px] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
-                />
-                <div className="min-w-0 flex-1 text-left">
-                  <h2 className="truncate text-base font-bold tracking-tight text-white">
-                    {track.name}
-                  </h2>
-                  <p className="truncate text-xs text-white/65">{track.all_artists}</p>
-                </div>
-              </div>
-
-              {/* Left column (md+): cover art + track metadata */}
+      <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+        <AnimatePresence mode="wait" initial={false}>
+          {track ? (
+            showLyricsPane ? (
               <motion.div
-                key={`art-${track.uri}`}
-                initial={{ opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                className="hidden shrink-0 flex-col items-start text-left md:flex md:w-[36%] md:max-w-[440px] lg:w-[38%]"
+                key="lyrics-split"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                className="flex h-full min-h-0 w-full flex-col gap-3 px-4 pt-2 pb-40 sm:px-8 sm:pb-28 md:flex-row md:items-center md:justify-center md:gap-12 md:px-10 md:pt-4 lg:gap-16 lg:px-16 xl:gap-20 xl:px-24"
               >
-                <div className="w-full max-w-[min(36vw,44vh,420px)]">
+                {/* Compact track header on narrow screens when lyrics take the canvas */}
+                <div className="flex shrink-0 items-center gap-3 px-2 pt-1 md:hidden">
+                  <CoverArt
+                    src={track.cover_url}
+                    alt={track.name}
+                    size="sm"
+                    className="h-11 w-11 shrink-0 rounded-[8px] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+                  />
+                  <div className="min-w-0 flex-1 text-left">
+                    <h2 className="truncate text-base font-bold tracking-tight text-white">
+                      {track.name}
+                    </h2>
+                    <p className="truncate text-xs text-white/65">{track.all_artists}</p>
+                  </div>
+                </div>
+
+                {/* Left column (md+): cover art + track metadata sized to match cover width */}
+                <div className="hidden shrink-0 flex-col items-start text-left md:flex md:w-[min(34vw,44vh,400px)] lg:w-[min(34vw,46vh,420px)]">
+                  <div className="w-full">
+                    <CoverArt
+                      src={track.cover_url}
+                      alt={track.name}
+                      size="fluid"
+                      className="rounded-[14px] shadow-[0_30px_80px_rgba(0,0,0,0.6)]"
+                    />
+                  </div>
+
+                  <motion.div
+                    key={track.uri}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                    className="mt-6 w-full"
+                  >
+                    <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words lg:text-3xl xl:text-4xl">
+                      {track.name}
+                    </h2>
+                    <p className="mt-1.5 line-clamp-1 text-base text-white/70 lg:text-lg">
+                      {track.all_artists}
+                    </p>
+
+                    {listenAlong.active && listenAlong.target && (
+                      <div className="mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/30 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
+                        <UserAvatar
+                          name={listenAlong.target.user_name}
+                          imageUrl={hostAvatarUrl}
+                          size="xs"
+                          isLive={listenAlong.target.playing}
+                          ringColor={hostPalette.accent}
+                        />
+                        <Headphones
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: hostPalette.accent }}
+                        />
+                        <span className="truncate">
+                          Listening along with{' '}
+                          <span className="font-semibold text-white">
+                            {listenAlong.target.user_name}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                  </motion.div>
+                </div>
+
+                {/* Right column: full-height synced / unsynced lyrics */}
+                <section
+                  aria-label="Song lyrics"
+                  className="flex h-full min-h-0 w-full max-w-[740px] flex-1 flex-col"
+                >
+                  <LyricsView
+                    lyrics={lyrics}
+                    loading={lyricsLoading}
+                    error={lyricsError}
+                    onRetry={retryLyrics}
+                    positionMs={player.positionMs}
+                    isActivelyPlaying={isActivelyPlaying}
+                    isBuffering={player.isBuffering}
+                    canSeek={canSeek}
+                    onSeek={handleSeekLyric}
+                    palette={palette}
+                  />
+                </section>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="cover-solo"
+                initial={{ opacity: 0, scale: 0.985 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.985 }}
+                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32"
+              >
+                <div className="w-[min(84vw,48vh,600px)] shrink">
                   <CoverArt
                     src={track.cover_url}
                     alt={track.name}
@@ -344,16 +422,22 @@ function NowPlayingView({
                   />
                 </div>
 
-                <div className="mt-6 w-full">
-                  <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words lg:text-3xl xl:text-4xl">
+                <motion.div
+                  key={track.uri}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                  className="flex w-full max-w-[min(92vw,900px)] flex-col items-center"
+                >
+                  <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words sm:text-4xl lg:text-5xl">
                     {track.name}
                   </h2>
-                  <p className="mt-1.5 line-clamp-1 text-base text-white/70 lg:text-lg">
+                  <p className="mt-2 line-clamp-1 text-base text-white/70 sm:text-lg lg:text-xl">
                     {track.all_artists}
                   </p>
 
                   {listenAlong.active && listenAlong.target && (
-                    <div className="mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/30 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
+                    <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
                       <UserAvatar
                         name={listenAlong.target.user_name}
                         imageUrl={hostAvatarUrl}
@@ -361,99 +445,35 @@ function NowPlayingView({
                         isLive={listenAlong.target.playing}
                         ringColor={hostPalette.accent}
                       />
-                      <Headphones
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: hostPalette.accent }}
-                      />
+                      <Headphones className="h-3.5 w-3.5 shrink-0" style={{ color: hostPalette.accent }} />
                       <span className="truncate">
                         Listening along with{' '}
-                        <span className="font-semibold text-white">
-                          {listenAlong.target.user_name}
-                        </span>
+                        <span className="font-semibold text-white">{listenAlong.target.user_name}</span>
                       </span>
                     </div>
                   )}
-                </div>
+                </motion.div>
               </motion.div>
-
-              {/* Right column: full-height synced / unsynced lyrics */}
-              <motion.section
-                key="lyrics-pane"
-                aria-label="Song lyrics"
-                initial={{ opacity: 0, x: 16 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                className="flex h-full min-h-0 w-full max-w-[780px] flex-1 flex-col"
-              >
-                <LyricsView
-                  lyrics={lyrics}
-                  loading={lyricsLoading}
-                  error={lyricsError}
-                  onRetry={retryLyrics}
-                  positionMs={player.positionMs}
-                  isActivelyPlaying={isActivelyPlaying}
-                  isBuffering={player.isBuffering}
-                  canSeek={canSeek}
-                  onSeek={handleSeekLyric}
-                  palette={palette}
-                />
-              </motion.section>
-            </>
+            )
           ) : (
-            <>
-              <motion.div
-                key={track.uri}
-                initial={{ opacity: 0, scale: 0.97 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.4, ease: EASE_OUT_EXPO }}
-                className="w-[min(84vw,48vh,600px)] shrink"
-              >
-                <CoverArt
-                  src={track.cover_url}
-                  alt={track.name}
-                  size="fluid"
-                  className="rounded-[14px] shadow-[0_30px_80px_rgba(0,0,0,0.6)]"
-                />
-              </motion.div>
-
-              <div className="flex w-full max-w-[min(92vw,900px)] flex-col items-center">
-                <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words sm:text-4xl lg:text-5xl">
-                  {track.name}
-                </h2>
-                <p className="mt-2 line-clamp-1 text-base text-white/70 sm:text-lg lg:text-xl">
-                  {track.all_artists}
-                </p>
-
-                {listenAlong.active && listenAlong.target && (
-                  <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
-                    <UserAvatar
-                      name={listenAlong.target.user_name}
-                      imageUrl={hostAvatarUrl}
-                      size="xs"
-                      isLive={listenAlong.target.playing}
-                      ringColor={hostPalette.accent}
-                    />
-                    <Headphones className="h-3.5 w-3.5 shrink-0" style={{ color: hostPalette.accent }} />
-                    <span className="truncate">
-                      Listening along with{' '}
-                      <span className="font-semibold text-white">{listenAlong.target.user_name}</span>
-                    </span>
-                  </div>
-                )}
+            <motion.div
+              key="idle"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+              className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32"
+            >
+              <div className="flex aspect-square w-[min(50vw,28vh)] items-center justify-center rounded-[14px] bg-white/[0.04] ring-1 ring-inset ring-white/[0.08]">
+                <Disc3 className="h-10 w-10 text-[var(--ink-muted)]" />
               </div>
-            </>
-          )
-        ) : (
-          <>
-            <div className="flex aspect-square w-[min(50vw,28vh)] items-center justify-center rounded-[14px] bg-white/[0.04] ring-1 ring-inset ring-white/[0.08]">
-              <Disc3 className="h-10 w-10 text-[var(--ink-muted)]" />
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold tracking-tight sm:text-4xl">Nothing playing</h2>
-              <p className="mt-2 text-sm text-white/60 sm:text-base">{idleHint}</p>
-            </div>
-          </>
-        )}
+              <div>
+                <h2 className="text-2xl font-bold tracking-tight sm:text-4xl">Nothing playing</h2>
+                <p className="mt-2 text-sm text-white/60 sm:text-base">{idleHint}</p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* Thin progress line that stays when the controls fade out */}
@@ -466,7 +486,7 @@ function NowPlayingView({
           )}
         >
           <div
-            className="h-full"
+            className="h-full transition-[background-color] duration-700"
             style={{ width: `${player.progress * 100}%`, backgroundColor: palette.accent }}
           />
         </div>

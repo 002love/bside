@@ -837,15 +837,16 @@ export function PlayerBar({
           // Phones: a compact mini player, or (fullscreen) seek above large transport controls.
           !immersive && 'max-sm:h-16',
           immersive &&
-            'max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-0 max-sm:px-5 max-sm:pt-2 max-sm:pb-6',
+            'sm:grid sm:grid-cols-[minmax(148px,1fr)_minmax(0,680px)_minmax(148px,1fr)] xl:grid-cols-[minmax(168px,1fr)_minmax(0,760px)_minmax(168px,1fr)] max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-0 max-sm:px-5 max-sm:pt-2 max-sm:pb-6',
         )}
       >
-        {/* LEFT: Track info (the fullscreen view already shows it big: keep the slot for
-            centering on wide screens, drop it on phones to give the seek bar room) */}
+        {/* LEFT: Track info (the fullscreen view already shows it big: keep an equal grid slot
+            for true centering on sm+, drop it on phones to give the seek bar room) */}
         <div
           className={cn(
-            'relative flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none',
-            immersive && 'invisible max-sm:hidden',
+            immersive
+              ? 'invisible h-0 min-w-0 overflow-hidden max-sm:hidden'
+              : 'relative flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none',
           )}
         >
           {/* Phones: tapping the mini player opens the fullscreen view, like Spotify */}
@@ -940,9 +941,10 @@ export function PlayerBar({
         {/* CENTER: Transport & Seek */}
         <div
           className={cn(
-            'flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 lg:max-w-[680px] xl:max-w-[760px]',
-            !immersive && 'max-sm:hidden',
-            immersive && 'max-sm:flex-none max-sm:flex-col-reverse max-sm:gap-3',
+            'flex min-w-0 flex-col items-center justify-center gap-1.5',
+            immersive
+              ? 'w-full max-sm:flex-none max-sm:flex-col-reverse max-sm:gap-3'
+              : 'flex-1 lg:max-w-[680px] xl:max-w-[760px] max-sm:hidden',
           )}
         >
           {/* Transport Buttons */}
@@ -1127,8 +1129,8 @@ export function PlayerBar({
         {/* RIGHT: Listen Along, Queue, Devices, Volume, Fullscreen */}
         <div
           className={cn(
-            'flex shrink-0 items-center justify-end gap-1 sm:gap-1.5 lg:w-[25%] xl:w-[24%]',
-            immersive && 'max-sm:hidden',
+            'flex shrink-0 items-center justify-end gap-1 sm:gap-1.5',
+            immersive ? 'max-sm:hidden' : 'lg:w-[25%] xl:w-[24%]',
           )}
         >
           {actionsInTopSlot && immersiveTopSlot
