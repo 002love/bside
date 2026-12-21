@@ -3,14 +3,14 @@ name: Docker
 # Publishes ghcr.io/002love/bside as a multi-arch (linux/amd64 + linux/arm64) image.
 #
 # Triggers:
-# - workflow_call from release.yml after `prepare` (release tags). release.yml creates
-#   and pushes the version tag with GITHUB_TOKEN, and events created by GITHUB_TOKEN
-#   do not trigger other workflows, so an `on: push: tags` trigger would never fire.
+# - workflow_call from release.yml after `build-linux-cli` (release tags): packages the
+#   prebuilt Linux CLI binaries directly (`prebuilt: true`), skipping duplicate Node/Rust
+#   compilation and avoiding GHA layer cache bloat.
 # - push to dev (the integration branch; main only receives release merges, which
-#   release.yml already publishes): `edge` + `sha-<short>` tags.
+#   release.yml already publishes): builds from source and publishes `edge` + `sha-<short>`.
 # - workflow_dispatch: manual (re)build of any ref, optionally as a release version.
 #
-# Each architecture is compiled natively (no QEMU) on its own runner and pushed by
+# Each architecture is built/packaged natively (no QEMU) on its own runner and pushed by
 # digest; the `merge` job then combines the digests into one tagged manifest list.
 
 on:
@@ -25,6 +25,11 @@ on:
         type: string
         required: false
         default: ""
+      prebuilt:
+        description: "Package prebuilt Linux CLI artifacts from the caller workflow instead of compiling from source"
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       ref:
@@ -65,6 +70,7 @@ jobs:
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -75,9 +81,11 @@ jobs:
           - platform: linux/amd64
             runner: ubuntu-latest
             slug: amd64
+            cli_suffix: x86_64-linux
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
             slug: arm64
+            cli_suffix: aarch64-linux
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -99,6 +107,32 @@ jobs:
           flavor: latest=false
           tags: ${{ env.META_TAGS }}
 
+      - name: Check if checkout supports prebuilt Docker target
+        id: prebuilt
+        shell: bash
+        run: |
+          if [[ "${{ inputs.prebuilt }}" == "true" ]] && grep -q 'AS runtime-prebuilt' Dockerfile; then
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Download prebuilt Linux CLI artifact
+        if: steps.prebuilt.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: cli-${{ matrix.cli_suffix }}
+          path: ${{ runner.temp }}/cli
+
+      - name: Extract prebuilt binary
+        if: steps.prebuilt.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/prebuilt"
+          tar -xzf "${RUNNER_TEMP}"/cli/bside-*.tar.gz -C "${RUNNER_TEMP}/prebuilt" bside
+          chmod +x "${RUNNER_TEMP}/prebuilt/bside"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -109,8 +143,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push by digest
-        id: build
+      - name: Package prebuilt binary and push by digest
+        if: steps.prebuilt.outputs.enabled == 'true'
+        id: build-prebuilt
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime-prebuilt
+          build-contexts: prebuilt=${{ runner.temp }}/prebuilt
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Build from source and push by digest
+        if: steps.prebuilt.outputs.enabled != 'true'
+        id: build-source
         uses: docker/build-push-action@v7
         with:
           # Path context: build the checkout above, not the event's default git context.
@@ -123,7 +170,7 @@ jobs:
 
       - name: Export digest
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build-prebuilt.outputs.digest || steps.build-source.outputs.digest }}
           DIGEST_DIR: ${{ runner.temp }}/digests
         run: |
           mkdir -p "${DIGEST_DIR}"
@@ -141,6 +188,7 @@ jobs:
     name: Publish multi-arch manifest
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write

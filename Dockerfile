@@ -36,31 +36,36 @@ WORKDIR /src
 # release version bump does not invalidate the (slow) dependency pre-build.
 FROM rust-base AS manifests
 COPY Cargo.toml Cargo.lock ./
+COPY src-tauri/Cargo.toml ./src-tauri/Cargo.toml
 RUN sed -i '0,/^version = /s/^version = .*/version = "0.0.0"/' Cargo.toml \
- && sed -i '/^name = "bside"$/{n;s/^version = .*/version = "0.0.0"/}' Cargo.lock
+ && sed -i '0,/^version = /s/^version = .*/version = "0.0.0"/' src-tauri/Cargo.toml \
+ && sed -i '/^name = "bside"$/{n;s/^version = .*/version = "0.0.0"/}' Cargo.lock \
+ && sed -i '/^name = "bside-desktop"$/{n;s/^version = .*/version = "0.0.0"/}' Cargo.lock
 
 # Compile all dependencies against a stub crate. This layer is reused until the
 # dependency set changes (also across CI runs via the GHA layer cache).
 FROM rust-base AS deps
 COPY --from=manifests /src/Cargo.toml /src/Cargo.lock ./
+COPY --from=manifests /src/src-tauri/Cargo.toml ./src-tauri/Cargo.toml
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    mkdir src \
+    mkdir -p src src-tauri/src \
  && echo 'fn main() {}' > src/main.rs \
  && touch src/lib.rs \
- && cargo build --release --locked \
+ && echo 'fn main() {}' > src-tauri/src/main.rs \
+ && cargo build --package bside --release --locked \
  && rm -rf src
 
 FROM deps AS build
 COPY Cargo.toml Cargo.lock ./
+COPY src-tauri/Cargo.toml ./src-tauri/Cargo.toml
 COPY src ./src
 COPY --from=web /web/dist ./web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     touch src/main.rs src/lib.rs \
- && cargo build --release --locked \
+ && cargo build --package bside --release --locked \
  && install -D -m 0755 target/release/bside /out/bside \
- && strip /out/bside \
  && /out/bside --version
 
 # ---------------------------------------------------------------------------
@@ -71,7 +76,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # Ctrl-C / `docker stop` work for every subcommand (PID 1 ignores signals it
 # has no handler for, e.g. during `bside login`). `tzdata` lets TZ=Area/City
 # work: stats and heatmaps are bucketed in local time (default UTC).
-FROM debian:${DEBIAN_RELEASE}-slim AS runtime
+FROM debian:${DEBIAN_RELEASE}-slim AS runtime-base
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -82,7 +87,6 @@ RUN apt-get update \
       --shell /usr/sbin/nologin bside \
  && install -d -o bside -g bside -m 0755 /data
 
-COPY --from=build /out/bside /usr/local/bin/bside
 COPY LICENSE /usr/share/doc/bside/LICENSE
 
 LABEL org.opencontainers.image.title="bside" \
@@ -112,3 +116,13 @@ STOPSIGNAL SIGINT
 # docker-compose.yml defines one for the dashboard service.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/bside"]
 CMD ["ui", "--host", "0.0.0.0", "--no-open"]
+
+# Fast release target: packages a prebuilt Linux binary (passed via
+# `--build-context prebuilt=...`) without recompiling Web UI or Rust.
+FROM runtime-base AS runtime-prebuilt
+COPY --from=prebuilt --chmod=0755 bside /usr/local/bin/bside
+RUN /usr/local/bin/bside --version
+
+# Default target (`docker build .`): packages the binary built from source above.
+FROM runtime-base AS runtime
+COPY --from=build /out/bside /usr/local/bin/bside

@@ -14,8 +14,10 @@ compose.yml
 target
 **/target
 
-# Desktop (Tauri) crate is not part of the image
-src-tauri
+# Desktop (Tauri) crate sources are not part of the image; keep only its
+# Cargo.toml so Cargo can resolve the unified workspace manifest.
+src-tauri/**
+!src-tauri/Cargo.toml
 
 # Web: dependencies and build output are produced inside the image
 web/node_modules

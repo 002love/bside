@@ -124,9 +124,8 @@ function updateJsonVersion(filePath, version) {
 
 function writeAllVersions(version) {
   updatePackageToml("Cargo.toml", version);
-  updateCargoLock("Cargo.lock", ["bside"], version);
+  updateCargoLock("Cargo.lock", ["bside", "bside-desktop"], version);
   updatePackageToml("src-tauri/Cargo.toml", version);
-  updateCargoLock("src-tauri/Cargo.lock", ["bside", "bside-desktop"], version);
   updateJsonVersion("src-tauri/tauri.conf.json", version);
   updateJsonVersion("web/package.json", version);
 }
