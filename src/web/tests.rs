@@ -1356,6 +1356,72 @@ async fn social_and_social_network_endpoints_return_expected_reports() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+#[tokio::test]
+async fn feed_endpoint_reports_facts_about_friends_only() {
+    let db_path = make_temp_db_path("feed_api");
+    seed_sample_db(&db_path);
+    let live = Arc::new(LiveHub::new(15, true));
+    let app = build_router(db_path.clone(), Arc::clone(&live));
+
+    // Without a known account only Alice's new playlist is worth telling.
+    let (status, feed) = get_json(&app, "/api/feed").await;
+    assert_eq!(status, StatusCode::OK);
+    let items = feed.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{feed:#}");
+    assert_eq!(items[0]["kind"], "playlist_added");
+    assert_eq!(items[0]["user_uri"], "spotify:user:alice");
+    assert_eq!(items[0]["user_name"], "Alice");
+    assert_eq!(items[0]["user_image_url"], "https://example.com/alice.jpg");
+    assert_eq!(items[0]["context_uri"], "spotify:playlist:p2");
+    assert_eq!(items[0]["context_name"], "Morning Coffee");
+    assert_eq!(items[0]["count"], 1);
+    for key in ["artist_name", "track_name", "track_uri", "cover_url"] {
+        assert!(items[0].as_object().unwrap().contains_key(key));
+        assert!(items[0][key].is_null());
+    }
+
+    // Signed in as Bob, Alice also shares a track and her taste with me.
+    live.set_account_profile(Some(AccountProfile {
+        user_uri: "spotify:user:bob".to_string(),
+        username: "bob".to_string(),
+        display_name: "Bob".to_string(),
+        image_url: None,
+    }))
+    .await;
+    let (status, feed) = get_json(&app, "/api/feed?limit=50").await;
+    assert_eq!(status, StatusCode::OK);
+    let items = feed.as_array().unwrap();
+    let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["playlist_added", "shared_track", "taste_match"]);
+    assert!(items.iter().all(|i| i["user_uri"] == "spotify:user:alice"));
+    assert_eq!(items[1]["track_uri"], "spotify:track:111");
+    assert_eq!(items[1]["track_name"], "Midnight City");
+    assert_eq!(items[1]["artist_name"], "M83");
+    assert_eq!(items[1]["cover_url"], "https://example.com/cover1.jpg");
+    assert_eq!(items[1]["count"], 2);
+    assert_eq!(items[2]["count"], 100);
+    assert_eq!(items[2]["at_ms"], 0);
+
+    let (status, limited) = get_json(&app, "/api/feed?limit=2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(limited.as_array().unwrap().len(), 2);
+
+    // Signed in as Alice, nothing about herself remains except through Bob.
+    live.set_account_profile(Some(AccountProfile {
+        user_uri: "spotify:user:alice".to_string(),
+        username: "alice".to_string(),
+        display_name: "Alice".to_string(),
+        image_url: None,
+    }))
+    .await;
+    let (_, feed) = get_json(&app, "/api/feed").await;
+    let items = feed.as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|i| i["user_uri"] == "spotify:user:bob"));
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
 fn notifications_app(db_path: &Path) -> Router {
     let hub = Arc::new(load_notification_hub(db_path));
     let live = Arc::new(LiveHub::new(15, true).with_notifications(hub));

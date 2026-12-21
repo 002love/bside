@@ -1,6 +1,7 @@
 mod activity;
 mod app_settings;
 mod contexts;
+mod feed;
 mod genres;
 mod listens;
 mod overlap;
@@ -22,6 +23,8 @@ use rusqlite::{Connection, types::Value as SqlValue};
 #[allow(unused_imports)]
 pub use activity::{ActivityTotals, ArtistActivity, ListenActivity};
 pub use contexts::{ContextListener, ContextSummary, RebuiltTrack};
+#[allow(unused_imports)]
+pub use feed::{FeedItem, FeedKind};
 #[allow(unused_imports)]
 pub use genres::{
     ArtistGenreState, GENRE_MISSING_RETRY_AFTER_MS, GENRE_REFRESH_AFTER_MS, PendingGenreArtist,

@@ -33,8 +33,8 @@ use super::api::player::{
 };
 use super::api::social::{api_social, api_social_network};
 use super::api::stats::{
-    api_changes, api_contexts, api_friends, api_history, api_overlap, api_overview, api_profiles,
-    api_rebuild,
+    api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overview,
+    api_profiles, api_rebuild,
 };
 use super::embed::{
     EmbedHub, api_embeds_generate_token, api_embeds_revoke_token, api_embeds_settings,
@@ -166,6 +166,7 @@ pub fn build_router_with_options(
     let api_router = Router::new()
         .route("/overview", get(api_overview))
         .route("/friends", get(api_friends))
+        .route("/feed", get(api_feed))
         .route("/history", get(api_history))
         .route("/contexts", get(api_contexts))
         .route("/rebuild", get(api_rebuild))
