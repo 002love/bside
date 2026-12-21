@@ -298,7 +298,7 @@ function NowPlayingView({
         <div className="min-w-0 flex-1">
           {contextLabel && (
             <>
-              <div className="text-[11.5px] text-white/60">Playing from</div>
+              <div className="text-[12px] text-white/60">Playing from</div>
               <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
             </>
           )}

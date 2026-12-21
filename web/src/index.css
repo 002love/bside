@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@theme {
+  /* Tailwind's 12px reads too small next to the 13–14px used for names and rows. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: calc(1.125 / 0.8125);
+}
+
 /* transitions-ds tokens: primitive scale (omitting --ease-out and --ease-in-out
    so Tailwind v4's ease-out / ease-in-out utilities keep their curves),
    followed by the semantic --motion-* layer. */
@@ -115,7 +121,7 @@
     /* High-contrast crisp ink */
     --ink-primary: #ffffff;
     --ink-secondary: #b3b3bd;
-    --ink-muted: #747480;
+    --ink-muted: #8e8e9a;
     --ink-on-accent: #050507;
 
     /* Dynamic & default accents */

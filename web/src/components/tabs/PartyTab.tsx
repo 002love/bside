@@ -268,7 +268,7 @@ function PartyRoom({
               className="group relative shrink-0 cursor-pointer self-start rounded-[14px] shadow-[0_24px_60px_-18px_rgba(0,0,0,0.85)] transition-transform duration-200 ease-[var(--motion-ease)] hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:ring-offset-4 focus-visible:ring-offset-transparent sm:self-center"
             >
               <QrCode value={share.url} size={152} />
-              <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-[8px] bg-[#09090b]/90 py-1.5 text-[11.5px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+              <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-center gap-1.5 rounded-[8px] bg-[#09090b]/90 py-1.5 text-[12px] font-medium text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
                 <Maximize2 className="h-3 w-3" />
                 Full screen
               </span>

@@ -524,7 +524,7 @@ export function PlayerBar({
         >
           <Headphones className="h-4 w-4 shrink-0" />
           {!listenAlong.active && liveHosts.length > 0 && (
-            <span className="hidden font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)] xl:inline">
+            <span className="hidden font-mono text-[12px] tabular-nums text-[var(--ink-muted)] xl:inline">
               {liveHosts.length}
             </span>
           )}
@@ -594,7 +594,7 @@ export function PlayerBar({
             className="h-4 w-4 shrink-0"
           />
           {activeDevice && (
-            <span className="hidden truncate text-[11.5px] xl:inline">
+            <span className="hidden truncate text-[12px] xl:inline">
               {activeDevice.name}
             </span>
           )}
@@ -718,7 +718,7 @@ export function PlayerBar({
 
                 <span
                   className={cn(
-                    'truncate font-mono text-[11px] tabular-nums',
+                    'truncate font-mono text-[12px] tabular-nums',
                     laStatusInfo.tone === 'accent' && 'text-white/80',
                     laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
                     laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
@@ -734,7 +734,7 @@ export function PlayerBar({
                   (listenAlong.diverged ||
                     listenAlong.status === 'host_paused' ||
                     (track && track.uri !== listenAlong.target.track_uri)) && (
-                    <span className="hidden max-w-[240px] truncate text-[11.5px] text-white/70 lg:inline">
+                    <span className="hidden max-w-[240px] truncate text-[12px] text-white/70 lg:inline">
                       &middot; Host: {listenAlong.target.track_name}
                     </span>
                   )}
@@ -747,7 +747,7 @@ export function PlayerBar({
                     onClick={() => void listenAlong.resync()}
                     disabled={listenAlong.pendingAction === 'resync'}
                     className={cn(
-                      'tactile-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium transition-colors',
+                      'tactile-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium transition-colors',
                       listenAlong.diverged || listenAlong.status === 'error'
                         ? 'bg-[var(--warning-soft)] text-[var(--warning)] hover:bg-[var(--warning)]/25'
                         : 'text-[var(--ink-secondary)] hover:bg-white/[0.08] hover:text-white',
@@ -789,7 +789,7 @@ export function PlayerBar({
                   type="button"
                   onClick={() => void listenAlong.stop()}
                   disabled={listenAlong.pendingAction === 'stop'}
-                  className="tactile-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white"
+                  className="tactile-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white"
                 >
                   <X className="h-3 w-3" />
                   <span>Stop</span>
@@ -831,7 +831,7 @@ export function PlayerBar({
                       activeError.clear();
                       setDevicesOpen(true);
                     }}
-                    className="tactile-press cursor-pointer rounded-[6px] bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-white/15"
+                    className="tactile-press cursor-pointer rounded-[6px] bg-white/10 px-2 py-0.5 text-[12px] font-medium text-white hover:bg-white/15"
                   >
                     Choose device
                   </button>
@@ -920,13 +920,13 @@ export function PlayerBar({
                         <button
                           type="button"
                           onClick={() => onSelectPlaylist?.(player.context!.uri)}
-                          className="hidden max-w-[140px] shrink-0 cursor-pointer truncate text-[11px] text-[var(--ink-muted)] transition-colors hover:text-white xl:inline"
+                          className="hidden max-w-[140px] shrink-0 cursor-pointer truncate text-[12px] text-[var(--ink-muted)] transition-colors hover:text-white xl:inline"
                           title={`Inspect ${contextLabel}`}
                         >
                           {contextLabel}
                         </button>
                       ) : (
-                        <span className="hidden max-w-[140px] shrink-0 truncate text-[11px] text-[var(--ink-muted)] xl:inline">
+                        <span className="hidden max-w-[140px] shrink-0 truncate text-[12px] text-[var(--ink-muted)] xl:inline">
                           {contextLabel}
                         </span>
                       )}
@@ -944,7 +944,7 @@ export function PlayerBar({
                 <div className="truncate text-[13px] font-medium text-white/80">
                   Nothing playing
                 </div>
-                <div className="truncate text-[11.5px] text-[var(--ink-muted)]">
+                <div className="truncate text-[12px] text-[var(--ink-muted)]">
                   {activeDevice
                     ? `Ready on ${activeDevice.name}`
                     : player.devices.length > 0
@@ -1102,7 +1102,7 @@ export function PlayerBar({
 
           {/* Interactive Seek Scrubber */}
           <div className="flex w-full items-center gap-2.5">
-            <span className="w-9 shrink-0 text-right font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
+            <span className="w-9 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
               {track ? formatDuration(displayPositionMs) : '--:--'}
             </span>
 
@@ -1151,7 +1151,7 @@ export function PlayerBar({
               </div>
             </div>
 
-            <span className="w-9 shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
+            <span className="w-9 shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
               {track && player.durationMs > 0 ? formatDuration(player.durationMs) : '--:--'}
             </span>
           </div>
@@ -1284,7 +1284,7 @@ export function PlayerBar({
               <VolumeIcon className="h-4.5 w-4.5" />
             </button>
             {renderVolumeSlider('flex-1 h-8')}
-            <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+            <span className="w-9 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
               {currentVolume}%
             </span>
           </div>
@@ -1310,7 +1310,7 @@ export function PlayerBar({
         <div className="flex items-baseline justify-between px-4 pt-3.5 pb-1.5">
           <span className="text-[13px] font-semibold tracking-tight text-white">Queue</span>
           {player.queueNext.length > 0 && (
-            <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+            <span className="font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
               {player.queueNext.length}
             </span>
           )}
@@ -1319,7 +1319,7 @@ export function PlayerBar({
         <div className="max-h-[380px] overflow-y-auto px-2 pb-2.5">
           {track && (
             <div className="pb-2">
-              <div className="px-2 pb-1 text-[11px] font-medium text-[var(--ink-muted)]">
+              <div className="px-2 pb-1 text-[12px] font-medium text-[var(--ink-muted)]">
                 Now playing
               </div>
               <div className="flex items-center gap-2.5 rounded-[8px] px-2 py-1.5">
@@ -1336,7 +1336,7 @@ export function PlayerBar({
                   >
                     {track.name}
                   </div>
-                  <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                  <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                     {track.all_artists}
                   </div>
                 </div>
@@ -1352,7 +1352,7 @@ export function PlayerBar({
           {track && <div className="mx-2 mb-2.5 h-px bg-white/[0.06]" />}
 
           <div>
-            <div className="px-2 pb-1 text-[11px] font-medium text-[var(--ink-muted)]">
+            <div className="px-2 pb-1 text-[12px] font-medium text-[var(--ink-muted)]">
               Next up
             </div>
             {player.queueNext.length === 0 ? (
@@ -1380,12 +1380,12 @@ export function PlayerBar({
                       <div className="truncate text-xs font-medium text-white">
                         {item.name}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                      <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                         {item.artist_name}
                       </div>
                     </div>
                     {item.duration_ms != null && item.duration_ms > 0 && (
-                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
+                      <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
                         {formatDuration(item.duration_ms)}
                       </span>
                     )}
@@ -1437,7 +1437,7 @@ export function PlayerBar({
           {player.devices.length === 0 ? (
             <div className="space-y-1 px-2.5 py-5 text-center">
               <div className="text-xs font-medium text-white/85">No devices found</div>
-              <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
+              <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
                 Open Spotify on your computer, phone, or speaker to appear here.
               </p>
             </div>
@@ -1480,7 +1480,7 @@ export function PlayerBar({
                       >
                         {device.name}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--ink-muted)]">
+                      <div className="truncate text-[12px] text-[var(--ink-muted)]">
                         {formatDeviceTypeLabel(device.device_type)}
                         {device.is_private_session ? ' · Private session' : ''}
                         {device.is_restricted ? ' · Restricted' : ''}
@@ -1494,7 +1494,7 @@ export function PlayerBar({
                         className="h-2.5 shrink-0"
                       />
                     ) : (
-                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
+                      <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
                         {device.supports_volume ? `${device.volume_percent}%` : ''}
                       </span>
                     )}
@@ -1532,7 +1532,7 @@ export function PlayerBar({
               type="button"
               onClick={() => setLaPopoverTab('hosts')}
               className={cn(
-                'cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                'cursor-pointer rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors',
                 laPopoverTab === 'hosts'
                   ? 'bg-white/[0.12] text-white'
                   : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-white',
@@ -1544,7 +1544,7 @@ export function PlayerBar({
               type="button"
               onClick={() => setLaPopoverTab('settings')}
               className={cn(
-                'cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors',
+                'cursor-pointer rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors',
                 laPopoverTab === 'settings'
                   ? 'bg-white/[0.12] text-white'
                   : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-white',
@@ -1583,7 +1583,7 @@ export function PlayerBar({
                     </div>
                     <span
                       className={cn(
-                        'shrink-0 font-mono text-[10.5px] tabular-nums',
+                        'shrink-0 font-mono text-[12px] tabular-nums',
                         laStatusInfo.tone === 'accent' && 'text-white/85',
                         laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
                         laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
@@ -1619,13 +1619,13 @@ export function PlayerBar({
                             </a>
                           )}
                         </div>
-                        <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                        <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                           {listenAlong.target.all_artists}
                         </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[11.5px] text-[var(--ink-secondary)]">
+                    <div className="text-[12px] text-[var(--ink-secondary)]">
                       Waiting for {listenAlong.target.user_name} to play a track…
                     </div>
                   )}
@@ -1643,7 +1643,7 @@ export function PlayerBar({
                             }}
                           />
                         </div>
-                        <div className="flex justify-between font-mono text-[10px] tabular-nums text-white/60">
+                        <div className="flex justify-between font-mono text-[12px] tabular-nums text-white/60">
                           <span>
                             {listenAlong.estimatedHostPositionMs != null
                               ? formatDuration(listenAlong.estimatedHostPositionMs)
@@ -1660,7 +1660,7 @@ export function PlayerBar({
                       onClick={() => void listenAlong.resync()}
                       disabled={listenAlong.pendingAction === 'resync'}
                       className={cn(
-                        'tactile-press inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] text-[11.5px] font-medium transition-colors disabled:opacity-50',
+                        'tactile-press inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-medium transition-colors disabled:opacity-50',
                         listenAlong.diverged || listenAlong.status === 'error'
                           ? 'bg-[var(--warning)] text-[#09090b] hover:bg-[#f5c470]'
                           : 'bg-white/[0.12] text-white hover:bg-white/[0.18]',
@@ -1678,7 +1678,7 @@ export function PlayerBar({
                       type="button"
                       onClick={() => void listenAlong.stop()}
                       disabled={listenAlong.pendingAction === 'stop'}
-                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] px-2.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
+                      className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] px-2.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
                     >
                       Stop
                     </button>
@@ -1697,7 +1697,7 @@ export function PlayerBar({
 
               {/* Live Friends Quick Picker */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between px-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-[var(--ink-muted)]">
                   <span>Live friends</span>
                   {liveHosts.length > 0 && (
                     <span className="font-mono tabular-nums">{liveHosts.length}</span>
@@ -1705,7 +1705,7 @@ export function PlayerBar({
                 </div>
 
                 {liveHosts.length === 0 ? (
-                  <p className="px-0.5 py-1 text-[11.5px] text-[var(--ink-muted)]">
+                  <p className="px-0.5 py-1 text-[12px] text-[var(--ink-muted)]">
                     No friends playing right now. Follow someone below to join automatically.
                   </p>
                 ) : (
@@ -1739,7 +1739,7 @@ export function PlayerBar({
                             <div className="truncate text-xs font-medium text-white">
                               {friend.user_name}
                             </div>
-                            <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                            <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                               {friend.track_name} · {friend.all_artists}
                             </div>
                           </div>
@@ -1764,7 +1764,7 @@ export function PlayerBar({
                 onSubmit={(e) => void handleQuickFollowSubmit(e)}
                 className="space-y-2 border-t border-white/[0.06] pt-3.5"
               >
-                <label className="block px-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                <label className="block px-0.5 text-[12px] font-medium text-[var(--ink-muted)]">
                   Follow any Spotify user
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -1774,12 +1774,12 @@ export function PlayerBar({
                     onChange={(e) => setLaCustomInput(e.target.value)}
                     placeholder="Username, URI, or profile link"
                     aria-label="Spotify username, URI, or profile link"
-                    className="h-8 flex-1 rounded-[8px] border-0 bg-white/[0.05] px-2.5 text-[11.5px] text-white placeholder:text-[var(--ink-muted)] transition-colors focus:bg-white/[0.08] focus:outline-none"
+                    className="h-8 flex-1 rounded-[8px] border-0 bg-white/[0.05] px-2.5 text-[12px] text-white placeholder:text-[var(--ink-muted)] transition-colors focus:bg-white/[0.08] focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={!laCustomInput.trim() || laCustomBusy}
-                    className="tactile-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white px-3 text-[11.5px] font-semibold text-[#09090b] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-45"
+                    className="tactile-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white px-3 text-[12px] font-semibold text-[#09090b] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-45"
                   >
                     {laCustomBusy ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -1805,12 +1805,12 @@ export function PlayerBar({
                       setLaPopoverOpen(false);
                       void listenAlong.stop({ pause_playback: true });
                     }}
-                    className="tactile-press flex-1 cursor-pointer rounded-[8px] bg-white/[0.06] px-2.5 py-1.5 text-center text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white"
+                    className="tactile-press flex-1 cursor-pointer rounded-[8px] bg-white/[0.06] px-2.5 py-1.5 text-center text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white"
                   >
                     Stop &amp; pause playback
                   </button>
                   {listenAlong.syncCount > 0 && (
-                    <span className="inline-flex items-center gap-1 font-mono text-[10.5px] tabular-nums text-[var(--ink-muted)]">
+                    <span className="inline-flex items-center gap-1 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
                       <Check className="h-3 w-3 text-[var(--accent-sage)]" />
                       {listenAlong.syncCount}
                     </span>
@@ -1830,7 +1830,7 @@ export function PlayerBar({
                 setLaPopoverOpen(false);
                 onOpenListenAlong();
               }}
-              className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+              className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <span>All listen along options</span>
               <ArrowUpRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />

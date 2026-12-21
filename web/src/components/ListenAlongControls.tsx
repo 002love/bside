@@ -90,7 +90,7 @@ export function ListenAlongSettingsFields({
             <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
           </div>
           {!compact && resolvedDevice && settings.device_id == null && (
-            <p className="text-[11px] text-[var(--ink-muted)]">
+            <p className="text-[12px] text-[var(--ink-muted)]">
               Currently syncing to <span className="text-[var(--ink-secondary)]">{resolvedDevice.name}</span>.
             </p>
           )}
@@ -107,7 +107,7 @@ export function ListenAlongSettingsFields({
             <div className="min-w-0">
               <div className="text-xs font-medium text-white/90">Pause when host pauses</div>
               {!compact && (
-                <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
                   Automatically pause your player if the host stops playing the synced track.
                 </p>
               )}
@@ -125,7 +125,7 @@ export function ListenAlongSettingsFields({
             <div className="min-w-0">
               <div className="text-xs font-medium text-white/90">Auto-resync on drift</div>
               {!compact && (
-                <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
                   Seek back to the host automatically when drift exceeds your threshold.
                 </p>
               )}
@@ -143,7 +143,7 @@ export function ListenAlongSettingsFields({
             <div className="min-w-0">
               <div className="text-xs font-medium text-white/90">Stop on manual skip</div>
               {!compact && (
-                <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
+                <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
                   End the session if you switch tracks yourself, instead of marking it out of sync.
                 </p>
               )}
@@ -189,7 +189,7 @@ export function ListenAlongSettingsFields({
               >
                 <Minus className="h-3 w-3" />
               </button>
-              <span className="min-w-[58px] text-center font-mono text-[11.5px] font-medium tabular-nums text-white">
+              <span className="min-w-[58px] text-center font-mono text-[12px] font-medium tabular-nums text-white">
                 {formatLatencyMs(settings.latency_offset_ms)}
               </span>
               <button
@@ -219,7 +219,7 @@ export function ListenAlongSettingsFields({
                       : undefined
                   }
                   className={cn(
-                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[10.5px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[12px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
                     active
                       ? 'bg-white/[0.14] font-semibold text-white'
                       : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white',
@@ -231,7 +231,7 @@ export function ListenAlongSettingsFields({
             })}
           </div>
           {!compact && (
-            <p className="text-[11px] text-[var(--ink-muted)]">
+            <p className="text-[12px] text-[var(--ink-muted)]">
               Range: -5s to +10s in 250ms steps. Default is +500ms.
             </p>
           )}
@@ -257,7 +257,7 @@ export function ListenAlongSettingsFields({
               >
                 <Minus className="h-3 w-3" />
               </button>
-              <span className="min-w-[44px] text-center font-mono text-[11.5px] font-medium tabular-nums text-white">
+              <span className="min-w-[44px] text-center font-mono text-[12px] font-medium tabular-nums text-white">
                 {formatDriftThresholdSeconds(settings.drift_threshold_ms)}
               </span>
               <button
@@ -287,7 +287,7 @@ export function ListenAlongSettingsFields({
                       : undefined
                   }
                   className={cn(
-                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[10.5px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[12px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
                     active
                       ? 'bg-white/[0.14] font-semibold text-white'
                       : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white',
@@ -299,7 +299,7 @@ export function ListenAlongSettingsFields({
             })}
           </div>
           {!compact && (
-            <p className="text-[11px] text-[var(--ink-muted)]">
+            <p className="text-[12px] text-[var(--ink-muted)]">
               Range: 1.5s to 60s. Auto-resync waits 15s between corrections to prevent seek loops.
             </p>
           )}

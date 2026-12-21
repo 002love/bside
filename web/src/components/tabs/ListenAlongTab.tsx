@@ -207,7 +207,7 @@ function LiveHostRow({
               }}
             />
           </div>
-          <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-[var(--ink-muted)]">
+          <div className="flex items-center justify-between font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
             <span>{elapsed != null ? formatDuration(elapsed) : 'Live'}</span>
             <span>{hasDuration ? formatDuration(friend.duration_ms) : '--:--'}</span>
           </div>
@@ -441,7 +441,7 @@ export function ListenAlongTab({
                     {sessionElapsed && (
                       <span className="text-white/60">
                         &middot;{' '}
-                        <span className="font-mono text-[11px] tabular-nums">
+                        <span className="font-mono text-[12px] tabular-nums">
                           {sessionElapsed}
                         </span>
                       </span>
@@ -669,7 +669,7 @@ export function ListenAlongTab({
                       {target.track_uri && (
                         <div className="max-w-2xl space-y-2 pt-1">
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
+                            <div className="flex items-center justify-between text-[12px]">
                               <span className="font-medium text-white/80">
                                 {target.user_name}
                                 {!target.playing && (
@@ -694,7 +694,7 @@ export function ListenAlongTab({
                           </div>
 
                           <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
+                            <div className="flex items-center justify-between text-[12px]">
                               <span className="text-white/65">
                                 Your player
                                 {sameTrackAsHost && listenAlong.driftMs != null ? (
@@ -779,7 +779,7 @@ export function ListenAlongTab({
                                 .updateSettings({ device_id: dev.id })
                                 .then(() => listenAlong.resync({ device_id: dev.id }));
                             }}
-                            className="tactile-press inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/25"
+                            className="tactile-press inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-white/15 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-white/25"
                           >
                             <DeviceIcon deviceType={dev.device_type} className="h-3 w-3" />
                             <span>Use {dev.name}</span>
@@ -948,7 +948,7 @@ export function ListenAlongTab({
                                 <>
                                   Last played {friend.last_track}
                                   {friend.last_active_ms ? (
-                                    <span className="font-mono text-[11px]">
+                                    <span className="font-mono text-[12px]">
                                       {' '}
                                       &middot; {formatRelativeTime(friend.last_active_ms)}
                                     </span>
@@ -1030,7 +1030,7 @@ export function ListenAlongTab({
                 </div>
               )}
 
-              <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
+              <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
                 Note: The user must have &ldquo;Share my listening activity&rdquo; enabled on Spotify for their playback to appear.
               </p>
             </form>

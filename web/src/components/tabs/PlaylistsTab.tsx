@@ -314,7 +314,7 @@ function GalleryTile({
           />
 
           {isLive && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white ring-1 ring-white/15 backdrop-blur-md">
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[12px] font-medium text-white ring-1 ring-white/15 backdrop-blur-md">
               <PixelEq active color={tilePalette.accent} className="h-2.5" />
               <span>Live</span>
             </div>
@@ -362,7 +362,7 @@ function GalleryTile({
                   );
                 })}
               </div>
-              <span className="truncate text-[11px] text-[var(--ink-muted)]">
+              <span className="truncate text-[12px] text-[var(--ink-muted)]">
                 {isLive
                   ? liveHere.map((l) => l.user_name).join(', ')
                   : listeners.length > 1
@@ -1127,7 +1127,7 @@ export function PlaylistsTab({
                   aria-selected={active}
                   onClick={() => setTypeFilter(item.id)}
                   className={cn(
-                    'relative inline-flex h-full items-center justify-center rounded-[5px] px-1 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+                    'relative inline-flex h-full items-center justify-center rounded-[5px] px-1 text-[12px] font-medium transition-colors cursor-pointer select-none',
                     active ? 'text-white' : 'text-[var(--ink-secondary)] hover:text-white',
                   )}
                 >
@@ -1152,7 +1152,7 @@ export function PlaylistsTab({
                 aria-label="Sort playlists"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="h-7 w-full appearance-none rounded-[7px] border border-white/[0.07] bg-white/[0.03] pl-8 pr-6 text-[11.5px] font-medium text-[var(--ink-primary)] transition-colors hover:border-white/[0.15] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
+                className="h-7 w-full appearance-none rounded-[7px] border border-white/[0.07] bg-white/[0.03] pl-8 pr-6 text-[12px] font-medium text-[var(--ink-primary)] transition-colors hover:border-white/[0.15] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
               >
                 {SORT_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id} className="bg-[#121216] text-white">

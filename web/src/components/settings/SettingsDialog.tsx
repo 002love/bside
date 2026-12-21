@@ -469,9 +469,9 @@ export function SettingsDialog({
                       </div>
 
                       {isDesktop && (
-                        <div className="mt-auto px-5 pb-5 text-[11.5px] leading-relaxed text-[var(--ink-muted)]">
+                        <div className="mt-auto px-5 pb-5 text-[12px] leading-relaxed text-[var(--ink-muted)]">
                           Changes save automatically.
-                          <div className="mt-0.5 font-mono text-[11px]">v{__APP_VERSION__}</div>
+                          <div className="mt-0.5 font-mono text-[12px]">v{__APP_VERSION__}</div>
                         </div>
                       )}
                     </div>

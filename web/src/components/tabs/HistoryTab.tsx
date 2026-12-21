@@ -362,14 +362,14 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 5. Duration */}
-      <div className="hidden text-right font-mono text-[11.5px] tabular-nums text-[var(--ink-muted)] lg:block">
+      <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] lg:block">
         {formatDuration(item.duration_ms)}
       </div>
 
       {/* 6. When */}
       <div
         title={item.played_at_local}
-        className="text-right font-mono text-[11.5px] tabular-nums text-[var(--ink-muted)]"
+        className="text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]"
       >
         {formatRelativeTime(item.played_at_ms)}
       </div>
@@ -837,7 +837,7 @@ export const HistoryTab = memo(function HistoryTab({
           <div
             className={cn(
               HISTORY_GRID_COLS,
-              'border-b border-white/[0.06] pb-2 text-[11.5px] font-medium text-[var(--ink-muted)]',
+              'border-b border-white/[0.06] pb-2 text-[12px] font-medium text-[var(--ink-muted)]',
             )}
           >
             <div>Track</div>
@@ -868,7 +868,7 @@ export const HistoryTab = memo(function HistoryTab({
                       {row.label}
                     </h2>
                     <div className="h-px flex-1 bg-white/[0.07]" />
-                    <span className="text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {row.count} {row.count === 1 ? 'listen' : 'listens'}
                     </span>
                   </div>

@@ -591,7 +591,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
 
             {track && durationMs > 0 && (
               <div className="mt-4 flex items-center gap-3">
-                <span className="w-9 font-mono text-[11px] text-white/60">
+                <span className="w-9 font-mono text-[12px] text-white/60">
                   {formatDuration(positionMs)}
                 </span>
                 <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.16]">
@@ -600,7 +600,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
                     style={{ width: `${progressPct}%`, backgroundColor: palette.accent }}
                   />
                 </div>
-                <span className="w-9 text-right font-mono text-[11px] text-white/60">
+                <span className="w-9 text-right font-mono text-[12px] text-white/60">
                   {formatDuration(durationMs)}
                 </span>
               </div>

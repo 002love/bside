@@ -83,7 +83,7 @@ function ChartTooltip({
 
   return (
     <div className="bside-popover px-3 py-2 text-xs">
-      <div className="text-[11px] font-medium text-[var(--ink-secondary)]">{label}</div>
+      <div className="text-[12px] font-medium text-[var(--ink-secondary)]">{label}</div>
       <div className="mt-0.5 text-xs font-semibold text-white tabular-nums">
         {val.toLocaleString()} {val === 1 ? 'play' : 'plays'}
       </div>
@@ -461,7 +461,7 @@ export function OverviewTab({
                   <span className="text-[13px] font-medium text-white">
                     Plays by hour
                   </span>
-                  <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                  <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
                     <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
                     24-hour distribution
                   </span>
@@ -525,7 +525,7 @@ export function OverviewTab({
                   <span className="text-[13px] font-medium text-white">
                     Plays by weekday
                   </span>
-                  <span className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                  <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
                     <span className="h-2 w-2 rounded-full bg-[var(--chart-2)]" />
                     Monday to Sunday
                   </span>
@@ -618,7 +618,7 @@ export function OverviewTab({
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
-                          <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                          <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <PlayableCover
@@ -696,7 +696,7 @@ export function OverviewTab({
                     <div className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
-                          <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                          <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <span className="truncate text-[13px] font-medium text-white">
@@ -894,7 +894,7 @@ export function OverviewTab({
                                 {friend.user_name}
                               </span>
                               {friend.is_self && (
-                                <span className="text-[11px] text-[var(--ink-muted)]">· You</span>
+                                <span className="text-[12px] text-[var(--ink-muted)]">· You</span>
                               )}
                             </div>
                             <div className="truncate text-xs text-[var(--ink-secondary)]">
@@ -907,7 +907,7 @@ export function OverviewTab({
                           <div className="text-xs font-medium text-white tabular-nums">
                             {friend.total_plays.toLocaleString()}
                           </div>
-                          <div className="font-mono text-[11px] text-[var(--ink-muted)]">
+                          <div className="font-mono text-[12px] text-[var(--ink-muted)]">
                             {formatRelativeTime(friend.last_active_ms)}
                           </div>
                         </div>
@@ -979,7 +979,7 @@ export function OverviewTab({
                             <div className="truncate text-xs text-[var(--ink-secondary)]">
                               {listen.all_artists || listen.artist_name}
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-muted)]">
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--ink-muted)]">
                               <button
                                 type="button"
                                 onClick={() => onOpenFriend?.(listen.user_uri)}
@@ -1017,7 +1017,7 @@ export function OverviewTab({
                           </div>
                         </div>
 
-                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                        <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
                           {formatRelativeTime(listen.played_at_ms)}
                         </span>
                       </div>

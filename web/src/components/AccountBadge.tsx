@@ -126,7 +126,7 @@ export function AccountBadge({
             {displayName}
           </div>
           {layout === 'sidebar' && (
-            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--ink-muted)]">
+            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-[var(--ink-muted)]">
               {isListening ? (
                 <>
                   <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
@@ -166,7 +166,7 @@ export function AccountBadge({
             <div className="truncate text-[13px] font-semibold text-white">
               {displayName}
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+            <p className="mt-0.5 truncate text-[12px] text-[var(--ink-muted)]">
               @{profile.username}
             </p>
           </div>
@@ -176,7 +176,7 @@ export function AccountBadge({
           <>
             <div className="mx-2 my-1 h-px bg-white/[0.06]" />
             <div className="px-2.5 py-2">
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+              <div className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
                 {isListening ? (
                   <>
                     <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
@@ -189,7 +189,7 @@ export function AccountBadge({
               <div className="mt-1 truncate text-xs font-medium text-white">
                 {liveItem.track_name}
               </div>
-              <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+              <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                 {liveItem.all_artists}
               </div>
             </div>

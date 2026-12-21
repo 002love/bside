@@ -156,7 +156,7 @@ function ListenerAvatarStack({
         })}
       </div>
       {overflow > 0 && (
-        <span className="ml-2 text-[11px] text-[var(--ink-muted)] tabular-nums">
+        <span className="ml-2 text-[12px] text-[var(--ink-muted)] tabular-nums">
           +{overflow}
         </span>
       )}
@@ -272,7 +272,7 @@ function OverlapPeoplePicker({
           <>
             <Users className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
             <span>People</span>
-            <span className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+            <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
               All {people.length}
             </span>
           </>
@@ -329,7 +329,7 @@ function OverlapPeoplePicker({
         <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2">
           <div>
             <div className="text-[12.5px] font-semibold text-white">Select people</div>
-            <div className="text-[11px] text-[var(--ink-muted)]">
+            <div className="text-[12px] text-[var(--ink-muted)]">
               Pick 1 to focus, or 2+ to compare
             </div>
           </div>
@@ -337,7 +337,7 @@ function OverlapPeoplePicker({
             <button
               type="button"
               onClick={() => onChangePeople([])}
-              className="h-6 cursor-pointer rounded-[6px] px-2 text-[11.5px] font-medium text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised)] hover:text-white"
+              className="h-6 cursor-pointer rounded-[6px] px-2 text-[12px] font-medium text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised)] hover:text-white"
             >
               Clear
             </button>
@@ -350,7 +350,7 @@ function OverlapPeoplePicker({
             type="button"
             onClick={() => onChangePeople([])}
             className={cn(
-              'tactile-press inline-flex h-6.5 cursor-pointer items-center rounded-full px-2.5 text-[11.5px] font-medium transition-colors',
+              'tactile-press inline-flex h-6.5 cursor-pointer items-center rounded-full px-2.5 text-[12px] font-medium transition-colors',
               selectedPeople.length === 0
                 ? 'bg-white text-[#09090b]'
                 : 'text-[var(--ink-body)] shadow-[inset_0_0_0_1px_var(--hairline-strong)] hover:bg-[var(--surface-raised)] hover:text-white',
@@ -363,7 +363,7 @@ function OverlapPeoplePicker({
               type="button"
               onClick={() => onChangePeople([selfPerson.name])}
               className={cn(
-                'tactile-press inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition-colors',
+                'tactile-press inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors',
                 isOnlySelf
                   ? 'bg-white text-[#09090b]'
                   : 'text-[var(--ink-body)] shadow-[inset_0_0_0_1px_var(--hairline-strong)] hover:bg-[var(--surface-raised)] hover:text-white',
@@ -382,7 +382,7 @@ function OverlapPeoplePicker({
                 type="button"
                 onClick={() => onChangeMode('between')}
                 className={cn(
-                  'cursor-pointer rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors',
+                  'cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors',
                   peopleMode === 'between'
                     ? 'bg-[var(--surface-raised-hover)] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)]'
                     : 'text-[var(--ink-muted)] hover:text-white',
@@ -394,7 +394,7 @@ function OverlapPeoplePicker({
                 type="button"
                 onClick={() => onChangeMode('involving')}
                 className={cn(
-                  'cursor-pointer rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors',
+                  'cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors',
                   peopleMode === 'involving'
                     ? 'bg-[var(--surface-raised-hover)] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)]'
                     : 'text-[var(--ink-muted)] hover:text-white',
@@ -482,10 +482,10 @@ function OverlapPeoplePicker({
                           {person.name}
                         </span>
                         {person.isSelf && (
-                          <span className="text-[11px] text-[var(--ink-muted)]">you</span>
+                          <span className="text-[12px] text-[var(--ink-muted)]">you</span>
                         )}
                       </div>
-                      <div className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      <div className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {person.activePairCount > 0
                           ? `Best ${person.bestMatchPct}% · ${person.activePairCount} ${person.activePairCount === 1 ? 'match' : 'matches'}`
                           : 'No overlap yet'}
@@ -497,7 +497,7 @@ function OverlapPeoplePicker({
                     type="button"
                     onClick={() => focusPerson(person.name)}
                     title={`Show all matches for ${person.name}`}
-                    className="tactile-press pointer-events-none absolute right-1.5 h-6 cursor-pointer rounded-[6px] bg-[var(--surface-raised-hover)] px-2 text-[11px] font-medium text-white opacity-0 shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                    className="tactile-press pointer-events-none absolute right-1.5 h-6 cursor-pointer rounded-[6px] bg-[var(--surface-raised-hover)] px-2 text-[12px] font-medium text-white opacity-0 shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
                   >
                     Focus
                   </button>
@@ -633,7 +633,7 @@ const PairRow = memo(function PairRow({
           </div>
           <div
             title={MATCH_EXPLAINER}
-            className="mt-1 text-[11px] text-[var(--ink-muted)]"
+            className="mt-1 text-[12px] text-[var(--ink-muted)]"
           >
             Match
           </div>
@@ -697,7 +697,7 @@ const PairRow = memo(function PairRow({
             type="button"
             aria-haspopup="dialog"
             onClick={() => setBridgeOpen(true)}
-            className="tactile-press inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            className="tactile-press inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
           >
             <Compass className="h-3.5 w-3.5 text-[var(--accent-ember)]" />
             <span>Bridge taste</span>
@@ -707,13 +707,13 @@ const PairRow = memo(function PairRow({
       </div>
 
       {topSharedArtists.length > 0 && (
-        <div className="mt-1.5 truncate text-[11px] text-[var(--ink-muted)]">
+        <div className="mt-1.5 truncate text-[12px] text-[var(--ink-muted)]">
           <span>Top shared: </span>
           <span className="text-[var(--ink-secondary)]">{topSharedArtists.join(' · ')}</span>
         </div>
       )}
       {topSharedGenres.length > 0 && (
-        <div className="mt-1 truncate text-[11px] text-[var(--ink-muted)]">
+        <div className="mt-1 truncate text-[12px] text-[var(--ink-muted)]">
           <span>Shared genres: </span>
           <span className="text-[var(--ink-secondary)]">{topSharedGenres.join(' · ')}</span>
         </div>
@@ -1184,7 +1184,7 @@ export const OverlapTab = memo(function OverlapTab({
               );
             })}
             {scopeSummary && (
-              <span className="ml-1 text-[11.5px] text-[var(--ink-muted)]">
+              <span className="ml-1 text-[12px] text-[var(--ink-muted)]">
                 {scopeSummary}
               </span>
             )}
@@ -1367,7 +1367,7 @@ export const OverlapTab = memo(function OverlapTab({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <button
@@ -1487,7 +1487,7 @@ export const OverlapTab = memo(function OverlapTab({
                             />
                             <span>{t.first_player_name}</span>
                           </button>
-                          <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                          <span className="font-mono text-[12px] text-[var(--ink-muted)]">
                             {formatRelativeTime(t.first_played_ms)}
                           </span>
                         </span>
@@ -1583,7 +1583,7 @@ export const OverlapTab = memo(function OverlapTab({
                   className="-mx-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="w-5 shrink-0 font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
                     <div className="min-w-0">
