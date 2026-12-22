@@ -6,6 +6,7 @@
 //! | `PUT /cards/state` | bside | replaces the slot's latest state |
 //! | `DELETE /cards/slot` | bside | deletes the slot |
 //! | `GET /cards/{badge_id}/now-playing.svg`, `stats.svg` | anyone | the cards |
+//! | `GET /cards/{badge_id}/now-playing` | anyone | redirects to the track on the card |
 //! | `GET /healthz` | the operator | whether it runs |
 
 use std::net::{IpAddr, SocketAddr};
@@ -24,6 +25,7 @@ use bytes::Bytes;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+use crate::web::embed::link::open_track;
 use crate::web::embed::svg::{EmbedTheme, render_now_playing_svg, render_stats_svg};
 use crate::web::embed::{DEFAULT_STATS_DAYS, NowPlayingEmbedQuery, StatsEmbedQuery, svg_response};
 use crate::web::error::{ApiError, api_not_found};
@@ -74,6 +76,7 @@ pub(super) fn relay_router(store: Arc<Store>, client_ip: ClientIp) -> Result<Rou
         .route("/slot", post(register).delete(delete_slot))
         .route("/state", put(put_state))
         .route("/{badge_id}/now-playing.svg", get(now_playing_card))
+        .route("/{badge_id}/now-playing", get(now_playing_link))
         .route("/{badge_id}/stats.svg", get(stats_card));
     Ok(Router::new()
         .nest(CARDS_PATH, cards)
@@ -242,6 +245,15 @@ async fn now_playing_card(
     }
     let options = query.options(EmbedTheme::default());
     Ok(card_response(render_now_playing_svg(&card, &options)))
+}
+
+async fn now_playing_link(
+    State(state): State<RelayState>,
+    Path(badge_id): Path<String>,
+) -> Result<Response, Failure> {
+    let slot = find_slot(&state, badge_id).await?;
+    let now = slot.now.ok_or(Failure::NoCard)?;
+    Ok(open_track(now.uri.as_deref()))
 }
 
 async fn stats_card(

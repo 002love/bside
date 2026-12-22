@@ -542,7 +542,8 @@ export function EmbedSettings() {
               </pre>
               {kind !== 'overlay' && (
                 <p className="text-[12px] text-[var(--ink-muted)]">
-                  Readers see the version that matches their own GitHub theme.
+                  Readers see the version that matches their own GitHub theme. A click opens{' '}
+                  {kind === 'now-playing' ? 'the track on Spotify' : 'bside on GitHub'}.
                 </p>
               )}
             </div>

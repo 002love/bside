@@ -277,6 +277,7 @@ Show your own listening on your GitHub profile or on stream. Turn it on under **
 | Path | What it shows | Options |
 | --- | --- | --- |
 | `/embed/now-playing.svg` | The track you are playing, or the last one you played | `style=native\|scarf`, `theme=dark\|light`, `compact=1` |
+| `/embed/now-playing` | Opens the track on that card in Spotify | |
 | `/embed/stats.svg` | Your top artists and how much you listened each day | `style`, `theme`, `compact=1`, `days=7\|30\|90`, `metric=plays\|time\|tracks`, `layout=calendar\|bars` |
 | `/embed/overlay` | A live now-playing browser source for OBS, 420 × 120 | `theme`, `align=right`, `hide_idle=1` |
 
@@ -286,6 +287,8 @@ The default style, `native`, looks like a part of GitHub. With `style=scarf` the
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/embeds/scarf-dark.svg">
   <img alt="Now playing as a knitted scarf: the cover, the title and the artist are made of stitches, and a needle marks the position in the track" src="docs/assets/embeds/scarf-light.svg">
 </picture>
+
+The cards in the snippet are links. A click on the now-playing card opens the track it shows, on Spotify; the address in your README stays the same while the tracks change. If there is nothing to open, for example for a local file, it leads to this page, and so does the stats card. A snippet you copied from an older bside has no link, so copy it again.
 
 Embeds are off by default. GitHub loads images over the public internet, so there are two ways to get a card into a README:
 
@@ -424,9 +427,10 @@ Everything bside records lives in one directory on your machine:
 - To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
 - By default bside talks only to Spotify: OAuth, the access point, spclient, Dealer and Mercury. There is no telemetry and no analytics. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts.
 - **Cards through a relay** are the one feature that sends your listening to another server. They are off by default. While they are on:
-  - **What is sent**: the track you are playing or played last (title, artists, cover address and colours, length, position, whether it is paused), and for the last 7, 30 and 90 days your totals per day or week for plays, minutes and different tracks, with the names and cover colours of the artists your cards show. Never your Spotify name or credentials, single plays from your history, or anything about your friends. Like any server, the relay also sees your IP address; it uses it to limit new registrations and does not save it.
+  - **What is sent**: the track you are playing or played last (title, artists, its Spotify link unless it is a local file, cover address and colours, length, position, whether it is paused), and for the last 7, 30 and 90 days your totals per day or week for plays, minutes and different tracks, with the names and cover colours of the artists your cards show. Never your Spotify name or credentials, single plays from your history, or anything about your friends. Like any server, the relay also sees your IP address; it uses it to limit new registrations and does not save it.
   - **When**: when the track changes, is paused or skipped to another position, at most every 15 seconds; at least every 5 minutes while music plays; totals every 15 minutes if they changed. If you turn off the now-playing or the stats card in the settings, that part is not sent.
   - **Who sees it**: anyone who has the card address. The relay keeps only the latest state, no history.
+  - **Your readers**: GitHub loads the cards for them, so the relay does not see who looks at your README. A click on the now-playing card goes through the relay, which then sees the reader's IP address. It does not save it.
   - **How to delete it**: turn the switch off. bside asks the relay to delete your slot at once, and the settings tell you if the relay did not answer; bside then tries again until it does. A card can stay in caches for about 20 seconds more. A slot that hears nothing for 30 days is deleted by itself. If you turn the switch on again, you get the same address back.
 - The dashboard binds to `127.0.0.1` by default and has **no authentication**. Anyone who can reach the port can read your history and control your playback. Only use `--host 0.0.0.0` on a trusted network or behind an authenticating proxy.
 - Against DNS rebinding and cross-site requests, the dashboard only answers requests whose `Host` is `localhost` or an IP address, and rejects state-changing requests from other origins. To open it under a host name through a reverse proxy, allow that name: `bside ui --allow-host my-pc.tailnet.ts.net` (repeatable or comma-separated, or `BSIDE_ALLOWED_HOSTS`). The proxy must keep the browser's `Host` and, when it terminates TLS, send `X-Forwarded-Proto: https`. Tailscale Serve (`tailscale serve --bg 8787`) and Caddy do both by default; nginx needs `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`. Tailscale Funnel would put the dashboard on the public internet, so stick to Serve.

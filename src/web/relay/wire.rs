@@ -12,6 +12,7 @@ use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::db::ListenActivity;
+use crate::web::embed::link::has_spotify_page;
 use crate::web::embed::palette::{Swatch, accent_from_seed};
 use crate::web::embed::stats::{
     NO_PLAYS_NOTICE, StatsArtist, StatsBucket, StatsCard, StatsMetric, StatsView,
@@ -106,6 +107,9 @@ pub struct NowPlaying {
     pub state: PlayState,
     /// Seconds since it was paused or stopped.
     pub age_secs: i64,
+    /// What a click opens, for tracks and episodes that are on Spotify.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
     pub track: String,
     pub artist: String,
     pub position_ms: i64,
@@ -127,6 +131,7 @@ impl NowPlaying {
         Self {
             state,
             age_secs,
+            uri: card.track_uri.clone().filter(|uri| has_spotify_page(uri)),
             track: cut(&card.track_name, MAX_TEXT_CHARS),
             artist: cut(&card.artist_name, MAX_TEXT_CHARS),
             position_ms: card.position_ms,
@@ -142,6 +147,9 @@ impl NowPlaying {
 
     fn checked(self) -> Result<Self, String> {
         unpack_palette(&self.palette).ok_or("palette is not a list of colours")?;
+        if self.uri.as_deref().is_some_and(|uri| !has_spotify_page(uri)) {
+            return Err("uri is not a track or an episode on Spotify".into());
+        }
         let cover = match self.cover {
             Some(url) => {
                 Some(spotify_cover_url(&url).ok_or("cover is not on Spotify's image hosts")?)
@@ -152,6 +160,7 @@ impl NowPlaying {
         Ok(Self {
             state: self.state,
             age_secs: self.age_secs.clamp(0, MAX_AGE_SECS),
+            uri: self.uri,
             track: cut(&self.track, MAX_TEXT_CHARS),
             artist: cut(&self.artist, MAX_TEXT_CHARS),
             position_ms: self.position_ms.clamp(0, MAX_TRACK_MS),
@@ -187,6 +196,7 @@ impl NowPlaying {
         };
         NowPlayingCard {
             state,
+            track_uri: self.uri.clone(),
             track_name: self.track.clone(),
             artist_name: self.artist.clone(),
             album_name: None,

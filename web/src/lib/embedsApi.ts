@@ -1,4 +1,5 @@
 import { requestPlaybackJson } from '@/lib/playerApi';
+import { REPO_URL } from '@/lib/project';
 import {
   EMBED_STYLE_OPTIONS,
   type EmbedKind,
@@ -119,9 +120,16 @@ export function buildEmbedUrl(root: string, opts: EmbedSnippetOptions): string {
   return query ? `${url}?${query}` : url;
 }
 
+/** What a click on a README card opens: the track of the moment, or the project. */
+function buildCardLink(root: string, kind: EmbedKind): string {
+  return kind === 'now-playing' ? `${root.replace(/\/+$/, '')}/now-playing` : REPO_URL;
+}
+
 /**
  * README snippet that follows the reader's GitHub theme. The cards have no background, so a
  * single image would be unreadable for half of the visitors.
+ *
+ * There must be no empty line between the tags: GitHub would take the image out of the link.
  */
 export function buildReadmeSnippet(root: string, opts: EmbedSnippetOptions): string {
   if (opts.kind === 'overlay') {
@@ -134,9 +142,11 @@ export function buildReadmeSnippet(root: string, opts: EmbedSnippetOptions): str
       ? 'Now playing on Spotify, via bside'
       : `My last ${opts.days} days on Spotify, via bside`;
   return [
-    '<picture>',
-    `  <source media="(prefers-color-scheme: dark)" srcset="${url('dark')}">`,
-    `  <img alt="${alt}" src="${url('light')}">`,
-    '</picture>',
+    `<a href="${buildCardLink(root, opts.kind)}">`,
+    '  <picture>',
+    `    <source media="(prefers-color-scheme: dark)" srcset="${url('dark')}">`,
+    `    <img alt="${alt}" src="${url('light')}">`,
+    '  </picture>',
+    '</a>',
   ].join('\n');
 }

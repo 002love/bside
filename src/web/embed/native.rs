@@ -702,6 +702,7 @@ mod tests {
     fn playing(position_ms: i64) -> NowPlayingCard {
         NowPlayingCard {
             state: NowPlayingState::Playing,
+            track_uri: None,
             track_name: "See You Again".into(),
             artist_name: "Tyler, The Creator".into(),
             album_name: None,

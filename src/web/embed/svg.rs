@@ -72,6 +72,8 @@ pub enum NowPlayingState {
 #[derive(Debug, Clone)]
 pub struct NowPlayingCard {
     pub state: NowPlayingState,
+    /// Spotify URI of the track, which a click on the card opens.
+    pub track_uri: Option<String>,
     pub track_name: String,
     pub artist_name: String,
     pub album_name: Option<String>,

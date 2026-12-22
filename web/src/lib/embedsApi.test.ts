@@ -20,10 +20,12 @@ describe('embedsApi snippet helpers', () => {
     });
     expect(snippet).toBe(
       [
-        '<picture>',
-        '  <source media="(prefers-color-scheme: dark)" srcset="https://bside.example.com/embed/stats.svg?theme=dark&amp;days=30&amp;metric=time">',
-        '  <img alt="My last 30 days on Spotify, via bside" src="https://bside.example.com/embed/stats.svg?theme=light&amp;days=30&amp;metric=time">',
-        '</picture>',
+        '<a href="https://github.com/002love/bside">',
+        '  <picture>',
+        '    <source media="(prefers-color-scheme: dark)" srcset="https://bside.example.com/embed/stats.svg?theme=dark&amp;days=30&amp;metric=time">',
+        '    <img alt="My last 30 days on Spotify, via bside" src="https://bside.example.com/embed/stats.svg?theme=light&amp;days=30&amp;metric=time">',
+        '  </picture>',
+        '</a>',
       ].join('\n'),
     );
   });
@@ -37,6 +39,17 @@ describe('embedsApi snippet helpers', () => {
     });
     expect(snippet).toContain(
       'src="https://relay.example.com/cards/k3j9x2m4p7qa/now-playing.svg?theme=light&amp;compact=1"',
+    );
+    // Without the options of the card: they change how it looks, not where it leads.
+    expect(snippet).toContain(
+      '<a href="https://relay.example.com/cards/k3j9x2m4p7qa/now-playing">',
+    );
+  });
+
+  it('gives OBS the bare address of the overlay', () => {
+    const opts = { kind: 'overlay', theme: 'dark', compact: false, days: 30 } as const;
+    expect(buildReadmeSnippet('http://127.0.0.1:8787/embed', opts)).toBe(
+      'http://127.0.0.1:8787/embed/overlay',
     );
   });
 });
