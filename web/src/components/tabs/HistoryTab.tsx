@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Download,
@@ -18,6 +18,10 @@ import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useVirtualWindow } from '@/hooks/useVirtualWindow';
+import { mergeFreshPage } from '@/lib/historyPages';
+import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage } from '@/lib/pageRequests';
+import { cachedResource, fetchResource, loadResource } from '@/lib/resourceCache';
 import {
   cn,
   downloadTextFile,
@@ -33,7 +37,6 @@ import {
   buildUsersParam,
   type AvatarMap,
   type ListenRecord,
-  type PaginatedHistoryResponse,
 } from '@/types/api';
 
 export interface HistoryTabProps {
@@ -47,11 +50,9 @@ export interface HistoryTabProps {
 
 type PlaybackFilter = 'all' | 'completed' | 'skipped' | 'repeats';
 
-const PAGE_SIZE = 50;
 const DAY_HEADER_FIRST_PX = 34;
 const DAY_HEADER_NEXT_PX = 56;
 const LISTEN_ROW_HEIGHT_PX = 56;
-const VIRTUAL_OVERSCAN_PX = 640;
 
 const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -117,53 +118,6 @@ function formatDayGroup(ms: number): { key: string; label: string } {
     ...(sameYear ? {} : { year: 'numeric' }),
   });
   return { key, label };
-}
-
-function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
-  let node = el?.parentElement ?? null;
-  while (node) {
-    const style = window.getComputedStyle(node);
-    const overflowY = style.overflowY;
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-      return node;
-    }
-    node = node.parentElement;
-  }
-  return null;
-}
-
-/** Binary search for the first row index whose bottom offset exceeds `targetPx`. */
-function findStartIndex(offsets: number[], targetPx: number): number {
-  const count = offsets.length - 1;
-  if (count <= 0) return 0;
-  let lo = 0;
-  let hi = count - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid + 1] <= targetPx) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  return lo;
-}
-
-/** Binary search for the exclusive end index whose top offset is strictly below `targetPx`. */
-function findEndIndex(offsets: number[], targetPx: number): number {
-  const count = offsets.length - 1;
-  if (count <= 0) return 0;
-  let lo = 0;
-  let hi = count;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid] < targetPx) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  return lo;
 }
 
 interface HistoryListenRowProps {
@@ -398,7 +352,8 @@ export const HistoryTab = memo(function HistoryTab({
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const requestIdRef = useRef<number>(0);
+  /** Goes up when the filters change; answers for earlier filters are dropped. */
+  const filterSeqRef = useRef<number>(0);
   const lastFilterKeyRef = useRef<string | null>(null);
 
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
@@ -408,78 +363,46 @@ export const HistoryTab = memo(function HistoryTab({
     return () => window.clearTimeout(id);
   }, [query]);
 
+  /** The first page replaces the list, or is merged into it by a silent background refresh. */
   const fetchPage = useCallback(
-    async (nextOffset: number, replace: boolean, silent = false) => {
-      const reqId = ++requestIdRef.current;
-      if (!silent) {
-        if (replace) {
-          setLoading(true);
-        } else {
-          setLoadingMore(true);
-        }
-      }
+    async (nextOffset: number, silent = false) => {
+      const seq = filterSeqRef.current;
+      const isFirst = nextOffset === 0;
+      if (!isFirst) setLoadingMore(true);
 
-      const params = new URLSearchParams();
-      params.set('limit', String(PAGE_SIZE));
-      params.set('offset', String(nextOffset));
-      if (usersParam) params.set('users', usersParam);
-      if (days != null) params.set('days', String(days));
-      if (debouncedQuery) params.set('q', debouncedQuery);
-
+      const url = historyUrl(usersParam, days, { offset: nextOffset, query: debouncedQuery });
       try {
-        const res = await fetch(`/api/history?${params.toString()}`);
-        const data: PaginatedHistoryResponse | ListenRecord[] = await res.json();
-        if (reqId !== requestIdRef.current) return;
+        // Only what the tab opens with is worth keeping, not every page scrolled through.
+        const page =
+          isFirst && !debouncedQuery
+            ? await loadResource(url, isHistoryPage)
+            : await fetchResource(url, isHistoryPage);
+        if (seq !== filterSeqRef.current) return;
 
-        if (Array.isArray(data)) {
-          setItems((prev) => {
-            if (replace && !silent) return data;
-            if (replace && silent) {
-              if (prev.length <= PAGE_SIZE) return data;
-              const freshIds = new Set(data.map((r) => r.id));
-              return [...data, ...prev.filter((r) => !freshIds.has(r.id))];
-            }
-            const seen = new Set(prev.map((r) => r.id));
-            return [...prev, ...data.filter((r) => !seen.has(r.id))];
-          });
-          setTotal((prev) => (replace ? data.length : prev + data.length));
-          if (!silent) {
-            setOffset(nextOffset);
-            setHasMore(false);
-          }
-        } else {
-          const pageItems = Array.isArray(data.items) ? data.items : [];
-          const nextTotal = typeof data.total === 'number' ? data.total : pageItems.length;
-          setItems((prev) => {
-            if (replace && !silent) return pageItems;
-            if (replace && silent) {
-              if (prev.length <= PAGE_SIZE) return pageItems;
-              const freshIds = new Set(pageItems.map((r) => r.id));
-              return [...pageItems, ...prev.filter((r) => !freshIds.has(r.id))];
-            }
-            const seen = new Set(prev.map((r) => r.id));
-            return [...prev, ...pageItems.filter((r) => !seen.has(r.id))];
-          });
-          setTotal(nextTotal);
-          if (!silent) {
-            setOffset(typeof data.offset === 'number' ? data.offset : nextOffset);
-            setHasMore(Boolean(data.has_more));
-          } else {
-            setHasMore((prevHasMore) => prevHasMore || Boolean(data.has_more));
-          }
+        setTotal(page.total);
+        if (isFirst && silent) {
+          setItems((prev) => mergeFreshPage(prev, page.items, HISTORY_PAGE_SIZE));
+          setHasMore((prev) => prev || page.has_more);
+          return;
         }
+        setItems((prev) => {
+          if (isFirst) return page.items;
+          const seen = new Set(prev.map((r) => r.id));
+          return [...prev, ...page.items.filter((r) => !seen.has(r.id))];
+        });
+        setOffset(page.offset);
+        setHasMore(page.has_more);
       } catch {
-        if (reqId !== requestIdRef.current) return;
-        if (replace && !silent) {
+        if (seq !== filterSeqRef.current) return;
+        if (isFirst && !silent) {
           setItems([]);
           setTotal(0);
           setHasMore(false);
         }
       } finally {
-        // A background refresh can overtake the first load, so whichever is latest ends it.
-        if (reqId === requestIdRef.current) {
-          setLoading(false);
-          setLoadingMore(false);
+        if (seq === filterSeqRef.current) {
+          if (isFirst) setLoading(false);
+          else setLoadingMore(false);
         }
       }
     },
@@ -491,20 +414,28 @@ export const HistoryTab = memo(function HistoryTab({
     const filterKey = `${usersParam ?? ''}|${days ?? 'all'}|${debouncedQuery}`;
     const filtersChanged = lastFilterKeyRef.current !== filterKey;
     lastFilterKeyRef.current = filterKey;
-
-    if (filtersChanged) {
-      setItems([]);
-      setOffset(0);
-      setHasMore(false);
-      void fetchPage(0, true, false);
-    } else {
-      void fetchPage(0, true, true);
+    if (!filtersChanged) {
+      void fetchPage(0, true);
+      return;
     }
+
+    filterSeqRef.current += 1;
+    const cached = cachedResource(
+      historyUrl(usersParam, days, { query: debouncedQuery }),
+      isHistoryPage,
+    );
+    setItems(cached?.items ?? []);
+    if (cached) setTotal(cached.total);
+    setOffset(0);
+    setHasMore(cached?.has_more ?? false);
+    setLoading(cached === null);
+    setLoadingMore(false);
+    void fetchPage(0, cached !== null);
   }, [fetchPage, usersParam, days, debouncedQuery, refreshTick]);
 
   const handleLoadMore = useCallback(() => {
     if (loading || loadingMore || !hasMore) return;
-    void fetchPage(offset + PAGE_SIZE, false);
+    void fetchPage(offset + HISTORY_PAGE_SIZE);
   }, [fetchPage, hasMore, loading, loadingMore, offset]);
 
   const filteredItems = useMemo(() => {
@@ -571,90 +502,15 @@ export const HistoryTab = memo(function HistoryTab({
     return { flatRows: rows, offsets: nextOffsets, totalHeight: y };
   }, [dayGroups]);
 
-  const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>({
-    start: 0,
-    end: 40,
-  });
-
-  const offsetsRef = useRef(offsets);
-  offsetsRef.current = offsets;
-
-  useLayoutEffect(() => {
-    const listEl = listRef.current;
-    if (!listEl || offsets.length <= 1) return;
-
-    const scroller = findScrollContainer(listEl);
-    let rafId: number | null = null;
-
-    const measure = () => {
-      rafId = null;
-      const curOffsets = offsetsRef.current;
-      const count = curOffsets.length - 1;
-      if (count <= 0) {
-        setVisibleRange((prev) => (prev.start === 0 && prev.end === 0 ? prev : { start: 0, end: 0 }));
-        return;
-      }
-
-      let scrollTop: number;
-      let viewportHeight = window.innerHeight || 900;
-      let listTop: number;
-
-      if (scroller) {
-        scrollTop = scroller.scrollTop;
-        viewportHeight = scroller.clientHeight || viewportHeight;
-        listTop =
-          listEl.getBoundingClientRect().top -
-          scroller.getBoundingClientRect().top +
-          scroller.scrollTop;
-      } else {
-        scrollTop = window.scrollY;
-        listTop = listEl.getBoundingClientRect().top + window.scrollY;
-      }
-
-      const relStart = Math.max(0, scrollTop - listTop - VIRTUAL_OVERSCAN_PX);
-      const relEnd = Math.max(0, scrollTop - listTop + viewportHeight + VIRTUAL_OVERSCAN_PX);
-
-      const start = findStartIndex(curOffsets, relStart);
-      const end = Math.min(count, Math.max(start + 1, findEndIndex(curOffsets, relEnd)));
-
-      setVisibleRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
-    };
-
-    const scheduleMeasure = () => {
-      if (rafId != null) return;
-      rafId = window.requestAnimationFrame(measure);
-    };
-
-    measure();
-
-    const scrollTarget: EventTarget = scroller ?? window;
-    scrollTarget.addEventListener('scroll', scheduleMeasure, { passive: true });
-    window.addEventListener('resize', scheduleMeasure, { passive: true });
-
-    let resizeObserver: ResizeObserver | null = null;
-    if (scroller && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(scheduleMeasure);
-      resizeObserver.observe(scroller);
-    }
-
-    return () => {
-      if (rafId != null) window.cancelAnimationFrame(rafId);
-      scrollTarget.removeEventListener('scroll', scheduleMeasure);
-      window.removeEventListener('resize', scheduleMeasure);
-      resizeObserver?.disconnect();
-    };
-  }, [offsets]);
-
-  const clampedStart = Math.min(visibleRange.start, flatRows.length);
-  const clampedEnd = Math.min(Math.max(visibleRange.end, clampedStart), flatRows.length);
+  const { start: windowStart, end: windowEnd } = useVirtualWindow(listRef, offsets);
 
   // Trigger infinite scroll early as the virtual window nears the end of loaded rows
   useEffect(() => {
     if (!hasMore || loading || loadingMore) return;
-    if (flatRows.length > 0 && clampedEnd >= flatRows.length - 12) {
+    if (flatRows.length > 0 && windowEnd >= flatRows.length - 12) {
       handleLoadMore();
     }
-  }, [clampedEnd, flatRows.length, hasMore, loading, loadingMore, handleLoadMore]);
+  }, [windowEnd, flatRows.length, hasMore, loading, loadingMore, handleLoadMore]);
 
   // Keep IntersectionObserver as a fallback for short lists where everything fits on screen
   useEffect(() => {
@@ -726,9 +582,9 @@ export const HistoryTab = memo(function HistoryTab({
       ? `${total.toLocaleString()} ${total === 1 ? 'listen' : 'listens'}`
       : `${items.length.toLocaleString()} ${items.length === 1 ? 'listen' : 'listens'}`;
 
-  const topSpacerHeight = offsets[clampedStart] ?? 0;
-  const bottomSpacerHeight = Math.max(0, totalHeight - (offsets[clampedEnd] ?? totalHeight));
-  const visibleSlice = flatRows.slice(clampedStart, clampedEnd);
+  const topSpacerHeight = offsets[windowStart] ?? 0;
+  const bottomSpacerHeight = Math.max(0, totalHeight - (offsets[windowEnd] ?? totalHeight));
+  const visibleSlice = flatRows.slice(windowStart, windowEnd);
 
   return (
     <div className="w-full bg-[#09090b] px-6 pt-1 pb-6 lg:px-8">

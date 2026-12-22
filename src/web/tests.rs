@@ -1850,3 +1850,35 @@ async fn test_party_endpoints_lifecycle_moderation_and_sse() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[tokio::test]
+async fn large_answers_are_compressed_and_event_streams_are_not() {
+    let db_path = make_temp_db_path("compression");
+    seed_sample_db(&db_path);
+    let app = build_router(db_path.clone(), Arc::new(LiveHub::new(15, true)));
+
+    let get = |uri: &'static str| {
+        app.clone().oneshot(
+            local_request()
+                .uri(uri)
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+
+    let overview = get("/api/overview").await.unwrap();
+    assert_eq!(overview.status(), StatusCode::OK);
+    assert_eq!(overview.headers()[header::CONTENT_ENCODING], "gzip");
+
+    // A compressed stream would sit in the encoder's buffer instead of reaching the page.
+    for uri in ["/api/live/stream", "/api/player/stream", "/embed/stream"] {
+        let stream = get(uri).await.unwrap();
+        assert!(
+            !stream.headers().contains_key(header::CONTENT_ENCODING),
+            "{uri} must not be compressed"
+        );
+    }
+
+    let _ = std::fs::remove_file(&db_path);
+}

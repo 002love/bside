@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use axum::Router;
 use axum::routing::{get, patch, post};
 use tokio::sync::{Mutex, RwLock, watch};
+use tower_http::compression::CompressionLayer;
 
 use super::api::auth::{
     PendingAuthFlow, api_auth_cancel, api_auth_complete, api_auth_login, api_auth_logout,
@@ -257,10 +258,12 @@ pub fn build_router_with_options(
         .route("/stream", get(embed_player_stream))
         .fallback(api_not_found);
 
+    // Event streams and pictures are left alone by the default predicate.
     Router::new()
         .nest("/api", api_router)
-        .nest("/embed", embed_router)
         .fallback(serve_static)
+        .layer(CompressionLayer::new())
+        .nest("/embed", embed_router)
         .layer(axum::middleware::from_fn_with_state(
             request_guard,
             local_request_guard,

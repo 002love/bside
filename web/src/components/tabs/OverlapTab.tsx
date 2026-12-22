@@ -39,6 +39,8 @@ import {
   type OverlapPersonOption,
   type OverlapSortKey,
 } from '@/lib/overlapFilters';
+import { isOverlapReport, overlapUrl } from '@/lib/pageRequests';
+import { cachedResource, loadResource } from '@/lib/resourceCache';
 import { cn, formatRelativeTime, matchesSelectedUsers, spotifyUriToUrl } from '@/lib/utils';
 import {
   buildUsersParam,
@@ -781,24 +783,17 @@ export const OverlapTab = memo(function OverlapTab({
     const isFilterChange = lastFilterKeyRef.current !== filterKey;
     lastFilterKeyRef.current = filterKey;
 
-    if (isFilterChange) {
-      setLoading(true);
-    }
+    const url = overlapUrl(backendUsersParam, days);
+    const cached = isFilterChange ? cachedResource(url, isOverlapReport) : null;
+    if (cached) setRawReport(cached);
+    if (isFilterChange) setLoading(cached === null);
 
-    const params = new URLSearchParams();
-    if (backendUsersParam) {
-      params.set('users', backendUsersParam);
-      params.set('friends', backendUsersParam);
-    }
-    if (days != null) params.set('days', String(days));
-
-    fetch(`/api/overlap?${params.toString()}`)
-      .then((res) => res.json())
-      .then((data: OverlapReport) => {
+    loadResource(url, isOverlapReport)
+      .then((data) => {
         if (active) setRawReport(data);
       })
       .catch(() => {
-        if (active && isFilterChange) setRawReport(null);
+        if (active && isFilterChange && !cached) setRawReport(null);
       })
       .finally(() => {
         if (active) setLoading(false);

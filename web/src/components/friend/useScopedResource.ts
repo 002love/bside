@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { cachedResource, loadResource, type Validator } from '@/lib/resourceCache';
 
 export interface ResourceState<T> {
   /** Whose data this is. Anything else on screen must never be filled from it. */
@@ -67,12 +68,13 @@ export interface ScopedResourceOptions<T> {
   refreshTick: number;
   /** Set to false to hold requests back; data already loaded stays available. */
   enabled?: boolean;
-  isValid: (value: unknown) => value is T;
+  isValid: Validator<T>;
 }
 
 /**
  * Loads JSON for one person. Switching person or period aborts the running request; background
- * refreshes (`refreshTick`) swap the data in place without going back to a loading state.
+ * refreshes (`refreshTick`) swap the data in place without going back to a loading state. What was
+ * loaded before, here or on another page, is shown right away and then refreshed the same way.
  */
 export function useScopedResource<T>({
   owner,
@@ -89,13 +91,8 @@ export function useScopedResource<T>({
     if (!enabled) return;
     const controller = new AbortController();
 
-    fetch(url, { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<unknown>;
-      })
+    loadResource(url, isValid, controller.signal)
       .then((json) => {
-        if (!isValid(json)) throw new Error('Unexpected response');
         if (!controller.signal.aborted) setState(resourceLoaded(owner, url, days, json));
       })
       .catch(() => {
@@ -110,21 +107,8 @@ export function useScopedResource<T>({
     setAttempt((n) => n + 1);
   }, []);
 
-  return { ...viewResource(state, owner, url), retry };
-}
-
-export function buildApiUrl(
-  path: string,
-  params: Record<string, string | number | null | undefined>,
-): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value != null && value !== '') search.set(key, String(value));
-  }
-  const query = search.toString();
-  return query ? `${path}?${query}` : path;
-}
-
-export function isArrayOf<T>(value: unknown): value is T[] {
-  return Array.isArray(value);
+  const isCurrent = state?.owner === owner && state.loadedUrl === url;
+  const cached = isCurrent ? null : cachedResource(url, isValid);
+  const shown = cached === null ? state : resourceLoaded(owner, url, days, cached);
+  return { ...viewResource(shown, owner, url), retry };
 }

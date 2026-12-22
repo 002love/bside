@@ -2,8 +2,8 @@
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearResourceCache } from '@/lib/resourceCache';
 import {
-  buildApiUrl,
   useScopedResource,
   type ResourceView,
   type ScopedResourceOptions,
@@ -51,6 +51,7 @@ const answer = (index: number, body: unknown, ok = true) =>
 
 beforeEach(() => {
   requests = [];
+  clearResourceCache();
   vi.stubGlobal(
     'fetch',
     vi.fn(
@@ -137,13 +138,28 @@ describe('useScopedResource', () => {
     await render('anna', { enabled: false });
     expect(view.data).toEqual({ who: 'anna' });
   });
-});
 
-describe('buildApiUrl', () => {
-  it('encodes values and leaves out empty ones', () => {
-    expect(buildApiUrl('/api/overview', { users: 'spotify:user:a&b', days: 30 })).toBe(
-      '/api/overview?users=spotify%3Auser%3Aa%26b&days=30',
-    );
-    expect(buildApiUrl('/api/overview', { users: '', days: null })).toBe('/api/overview');
+  it('shows what was loaded before right away when a page opens again, then refreshes it', async () => {
+    await render('anna');
+    await answer(0, { who: 'anna' });
+    await act(async () => root.unmount());
+
+    root = createRoot(document.createElement('div'));
+    await render('anna');
+    expect(view).toMatchObject({ data: { who: 'anna' }, loading: false, stale: false });
+    await answer(1, { who: 'anna, later' });
+    expect(view.data).toEqual({ who: 'anna, later' });
+  });
+
+  it('goes back to a person seen before without a loading state', async () => {
+    await render('anna');
+    await answer(0, { who: 'anna' });
+    await render('bob');
+    await answer(1, { who: 'bob' });
+
+    await render('anna');
+    expect(view).toMatchObject({ data: { who: 'anna' }, loading: false });
+    await answer(2, null, false);
+    expect(view).toMatchObject({ data: { who: 'anna' }, failed: false });
   });
 });

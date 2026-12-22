@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig } from 'motion/react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
@@ -35,7 +35,9 @@ import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useStableOrder } from '@/hooks/useStableOrder';
+import { useWarmPages } from '@/hooks/useWarmPages';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
+import { clearResourceCache } from '@/lib/resourceCache';
 import {
   currentSettingsShortcutLabel,
   isEditableTarget,
@@ -153,6 +155,7 @@ function AppShell() {
 
   const handleSpotifyConnected = useCallback(() => {
     setSignedOutLocally(false);
+    clearResourceCache();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -160,6 +163,7 @@ function AppShell() {
   const handleSignedOut = useCallback(() => {
     autoPromptedAuthRef.current = true;
     setSignedOutLocally(true);
+    clearResourceCache();
     void live.pollNow();
   }, [live]);
   const { openTrackMenu, contextMenu: sidebarContextMenu } = useTrackContextMenu();
@@ -460,6 +464,8 @@ function AppShell() {
   );
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
+  useWarmPages({ days, selfUri, avatarMap, snapshot: live.snapshot });
+
   const statsUsers = useMemo(
     () => scopeUsers(statsScope, selfUri),
     [statsScope, selfUri],
@@ -484,6 +490,12 @@ function AppShell() {
     setNowPlayingOpen(false);
     navigateTab(tab);
   };
+
+  // Pages share one scroll container, and each opens at its top.
+  const mainRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [activeTab]);
 
   // Playlists uses an internal full-height split scroll; other tabs scroll smoothly as one full-bleed stage
   const isSplitViewport = activeTab === 'playlists';
@@ -549,6 +561,7 @@ function AppShell() {
 
             {/* Full-Bleed View Stage (NO centered max-w webpage container!) */}
             <main
+              ref={mainRef}
               className={cn(
                 'min-h-0 flex-1 w-full',
                 isSplitViewport ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
@@ -590,113 +603,111 @@ function AppShell() {
                 </SectionBar>
               )}
 
-              <AnimatePresence mode="wait">
-                {activeTab === 'live' && (
-                  <PageTransition key="live" className="w-full">
-                    <NowTab
-                      live={live}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      selfUri={selfUri}
-                      partyGuests={party?.guests ?? null}
-                      onOpenFriend={handleOpenFriend}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenParty={() => navigateTab('party')}
-                      onConnectSpotify={handleOpenConnectSpotify}
-                    />
-                  </PageTransition>
-                )}
+              {activeTab === 'live' && (
+                <PageTransition className="w-full">
+                  <NowTab
+                    live={live}
+                    refreshTick={refreshTick}
+                    avatarMap={avatarMap}
+                    selfUri={selfUri}
+                    partyGuests={party?.guests ?? null}
+                    onOpenFriend={handleOpenFriend}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenParty={() => navigateTab('party')}
+                    onConnectSpotify={handleOpenConnectSpotify}
+                  />
+                </PageTransition>
+              )}
 
-                {activeTab === 'listen-along' && (
-                  <PageTransition key="listen-along" className="w-full">
-                    <ListenAlongTab
-                      live={live}
-                      friends={friends}
-                      selectedUsers={NOBODY}
-                      avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </PageTransition>
-                )}
+              {activeTab === 'listen-along' && (
+                <PageTransition className="w-full">
+                  <ListenAlongTab
+                    live={live}
+                    friends={friends}
+                    selectedUsers={NOBODY}
+                    avatarMap={avatarMap}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </PageTransition>
+              )}
 
-                {activeTab === 'party' && (
-                  <PageTransition key="party" className="w-full">
-                    <PartyTab party={partyHost} />
-                  </PageTransition>
-                )}
+              {activeTab === 'party' && (
+                <PageTransition className="w-full">
+                  <PartyTab party={partyHost} />
+                </PageTransition>
+              )}
 
-                {activeTab === 'overview' && (
-                  <PageTransition key="overview" className="w-full">
-                    <OverviewTab
-                      selectedUsers={statsUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </PageTransition>
-                )}
+              {activeTab === 'overview' && (
+                <PageTransition className="w-full">
+                  <OverviewTab
+                    selectedUsers={statsUsers}
+                    days={days}
+                    refreshTick={refreshTick}
+                    avatarMap={avatarMap}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </PageTransition>
+              )}
 
-                {activeTab === 'history' && (
-                  <PageTransition key="history" className="w-full">
-                    <HistoryTab
-                      selectedUsers={selectedUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </PageTransition>
-                )}
+              {activeTab === 'history' && (
+                <PageTransition className="w-full">
+                  <HistoryTab
+                    selectedUsers={selectedUsers}
+                    days={days}
+                    refreshTick={refreshTick}
+                    avatarMap={avatarMap}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </PageTransition>
+              )}
 
-                {activeTab === 'playlists' && (
-                  <PageTransition key="playlists" className="min-h-0 w-full flex-1">
-                    <PlaylistsTab
-                      selectedUsers={selectedUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      liveSnapshot={live.snapshot}
-                      avatarMap={avatarMap}
-                      focusedContextUri={focusedContextUri}
-                      onClearFocusedContext={clearPlaylistContext}
-                      onSelectContextUri={navigatePlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </PageTransition>
-                )}
+              {activeTab === 'playlists' && (
+                <PageTransition className="min-h-0 w-full flex-1">
+                  <PlaylistsTab
+                    selectedUsers={selectedUsers}
+                    days={days}
+                    refreshTick={refreshTick}
+                    liveSnapshot={live.snapshot}
+                    avatarMap={avatarMap}
+                    focusedContextUri={focusedContextUri}
+                    onClearFocusedContext={clearPlaylistContext}
+                    onSelectContextUri={navigatePlaylist}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </PageTransition>
+              )}
 
-                {activeTab === 'overlap' && (
-                  <PageTransition key="overlap" className="w-full">
-                    <OverlapTab
-                      selectedUsers={statsUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </PageTransition>
-                )}
+              {activeTab === 'overlap' && (
+                <PageTransition className="w-full">
+                  <OverlapTab
+                    selectedUsers={statsUsers}
+                    days={days}
+                    refreshTick={refreshTick}
+                    avatarMap={avatarMap}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </PageTransition>
+              )}
 
-                {activeTab === 'profiles' && (
-                  <PageTransition key="profiles" className="w-full">
-                    <ProfilesTab
-                      days={days}
-                      timeControl={<TimeControl value={timeframe} onChange={setTimeframe} />}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      focusedFriendUri={focusedFriendUri}
-                      liveSnapshot={live.snapshot}
-                      selfUri={selfUri}
-                      onOpenFriend={handleOpenFriend}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenHistory={handleOpenHistory}
-                    />
-                  </PageTransition>
-                )}
-              </AnimatePresence>
+              {activeTab === 'profiles' && (
+                <PageTransition className="w-full">
+                  <ProfilesTab
+                    days={days}
+                    timeControl={<TimeControl value={timeframe} onChange={setTimeframe} />}
+                    refreshTick={refreshTick}
+                    avatarMap={avatarMap}
+                    focusedFriendUri={focusedFriendUri}
+                    liveSnapshot={live.snapshot}
+                    selfUri={selfUri}
+                    onOpenFriend={handleOpenFriend}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenHistory={handleOpenHistory}
+                  />
+                </PageTransition>
+              )}
             </main>
           </div>
           </div>

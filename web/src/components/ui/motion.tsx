@@ -41,6 +41,7 @@ export interface PageTransitionProps {
   className?: string;
 }
 
+/** Fades a page in. The old page leaves without an exit, so the new one never waits for it. */
 export function PageTransition({ children, className }: PageTransitionProps) {
   return (
     <motion.div
@@ -49,11 +50,6 @@ export function PageTransition({ children, className }: PageTransitionProps) {
         opacity: 1,
         y: 0,
         transition: { duration: 0.22, ease: EASE_SMOOTH_OUT },
-      }}
-      exit={{
-        opacity: 0,
-        y: 0,
-        transition: { duration: 0.14, ease: EASE_SMOOTH_OUT },
       }}
       className={className}
     >
