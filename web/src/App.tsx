@@ -5,18 +5,21 @@ import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
 import { SpotifyConnectModal } from '@/components/SpotifyConnectModal';
 import { FiltersPopover } from '@/components/FiltersPopover';
+import { ListenerPicker } from '@/components/ListenerPicker';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
-import { ScopeControl, type StatsScope } from '@/components/shell/ScopeControl';
+import { ScopeControl } from '@/components/shell/ScopeControl';
 import { SectionBar } from '@/components/shell/SectionBar';
 import { Sidebar } from '@/components/shell/Sidebar';
 import { SECTIONS, sectionOf, type SectionKey } from '@/components/shell/sections';
+import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
+import { PopoverSurface } from '@/components/ui/popover';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
@@ -170,6 +173,9 @@ function AppShell() {
     if (sectionKey) lastTabRef.current[sectionKey] = activeTab;
   }, [sectionKey, activeTab]);
 
+  // Library and You each have their own filters; an open panel does not follow to the other one.
+  useEffect(() => setFiltersOpen(false), [sectionKey]);
+
   const handleSelectSection = useCallback(
     (key: SectionKey) => {
       const target = SECTIONS.find((s) => s.key === key)!;
@@ -203,7 +209,7 @@ function AppShell() {
   );
 
   // Keyboard shortcuts: Ctrl/Cmd+, opens settings; outside text fields, "Shift+F" toggles
-  // fullscreen now-playing and a bare "f" toggles the library filters.
+  // fullscreen now-playing and a bare "f" toggles the filters of Library or You.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSettingsShortcut(event)) {
@@ -220,8 +226,8 @@ function AppShell() {
         return;
       }
       if (!isFiltersShortcut(event)) return;
-      // Only the library has filters, and the fullscreen view covers them.
-      if (nowPlayingOpen || sectionKey !== 'library') return;
+      // Only these two sections have filters, and the fullscreen view covers them.
+      if (nowPlayingOpen || (sectionKey !== 'library' && sectionKey !== 'you')) return;
       event.preventDefault();
       setFiltersOpen((prev) => !prev);
     };
@@ -455,16 +461,11 @@ function AppShell() {
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
   const statsUsers = useMemo(
-    () => (statsScope === 'me' && selfUri ? [selfUri] : NOBODY),
+    () => scopeUsers(statsScope, selfUri),
     [statsScope, selfUri],
   );
-  const filteredNames = useMemo(
-    () =>
-      selectedUsers.map(
-        (uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri,
-      ),
-    [selectedUsers, friendOptions],
-  );
+  const namesOf = (users: string[]) =>
+    users.map((uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri);
   const party = partyHost.state?.active
     ? {
         paused: partyHost.state.status === 'paused',
@@ -565,7 +566,7 @@ function AppShell() {
                       buttonRef={filtersButtonRef}
                       open={filtersOpen}
                       timeframe={timeframe}
-                      people={filteredNames}
+                      people={namesOf(selectedUsers)}
                       onToggle={() => setFiltersOpen((prev) => !prev)}
                       onReset={() => {
                         setSelectedUsers([]);
@@ -574,7 +575,15 @@ function AppShell() {
                     />
                   ) : (
                     <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
-                      {selfUri && <ScopeControl value={statsScope} onChange={setStatsScope} />}
+                      <ScopeControl
+                        scope={statsScope}
+                        hasSelf={selfUri != null}
+                        people={namesOf(statsUsers)}
+                        pickerRef={filtersButtonRef}
+                        pickerOpen={filtersOpen}
+                        onChange={setStatsScope}
+                        onTogglePicker={() => setFiltersOpen((prev) => !prev)}
+                      />
                       <TimeControl value={timeframe} onChange={setTimeframe} />
                     </div>
                   )}
@@ -731,6 +740,23 @@ function AppShell() {
             selectedUsers={selectedUsers}
             onSelectedUsersChange={setSelectedUsers}
           />
+          <PopoverSurface
+            open={filtersOpen && sectionKey === 'you'}
+            onClose={() => setFiltersOpen(false)}
+            anchorRef={filtersButtonRef}
+            align="start"
+            preferredWidth={340}
+            role="dialog"
+            aria-label="Choose people"
+            className="flex flex-col overflow-hidden"
+          >
+            <ListenerPicker
+              friends={friendOptions}
+              selectedUsers={statsUsers}
+              onChange={(users) => setStatsScope(scopeFromUsers(users, selfUri))}
+              onDone={() => setFiltersOpen(false)}
+            />
+          </PopoverSurface>
           <SettingsDialog
             open={settingsOpen}
             onOpenChange={setSettingsOpen}

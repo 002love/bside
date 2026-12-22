@@ -992,9 +992,11 @@ export const OverlapTab = memo(function OverlapTab({
       <header className="space-y-4 border-b border-white/[0.07] pb-5">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <p className="text-[14px] text-[var(--ink-secondary)]">
-            {selectedUsers.length === 1
-              ? 'Who you match with, and the music you share'
-              : 'Who matches with whom, and the music they share'}
+            {globalFocusName == null
+              ? 'Who matches with whom, and the music they share'
+              : globalFocusName === selfName
+                ? 'Who you match with, and the music you share'
+                : `Who ${globalFocusName} matches with, and the music they share`}
           </p>
           <span className="text-xs text-[var(--ink-muted)] tabular-nums">
             {activePairs.length} {activePairs.length === 1 ? 'match' : 'matches'}

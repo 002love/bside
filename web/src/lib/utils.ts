@@ -204,3 +204,9 @@ export function matchesSelectedUsers(
   }
   return false;
 }
+
+/** Who a page is limited to, in words; no names means everyone. */
+export function describePeople(names: readonly string[]): string {
+  if (names.length === 0) return 'Everyone';
+  return names.length <= 2 ? names.join(' and ') : `${names.length} people`;
+}
