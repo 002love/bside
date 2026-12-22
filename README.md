@@ -141,7 +141,7 @@ bside service install
 bside ui --no-log
 ```
 
-You can also run `bside ui` and click **Connect Spotify** in the dashboard. It runs the same OAuth flow.
+You can also run `bside ui` and click **Continue with Spotify** on the start screen. It runs the same OAuth flow.
 
 **Headless server or VPS**: `bside login --no-browser` prints the authorization URL instead of opening a browser. The OAuth callback goes to `127.0.0.1:8898` on the machine running bside, so open the URL on your own computer while an SSH tunnel is up: `ssh -L 8898:127.0.0.1:8898 you@server`. The same works for the dashboard (`-L 8787:127.0.0.1:8787`). On Linux, run `loginctl enable-linger $USER` so the systemd user service keeps running after you log out.
 
@@ -184,9 +184,9 @@ All tags are multi-arch (`linux/amd64`, `linux/arm64`).
 
 Inside a container, the usual OAuth callback listener on `127.0.0.1:8898` is the container's own loopback, unreachable through `-p`. Finish the login by pasting the redirect URL instead:
 
-1. Open the dashboard, click **Connect Spotify** and approve access with the link from the dialog.
+1. Open the dashboard, click **Continue with Spotify** and approve access.
 2. The browser lands on a "can't connect" page at `http://127.0.0.1:8898/login?code=...`. That is expected.
-3. Copy the full URL from the address bar and paste it into the dialog (the code is single-use and expires within minutes).
+3. Copy the full URL from the address bar, click **Finish it here** in the dashboard and paste it (the code is single-use and expires within minutes).
 
 The same paste flow works from the command line:
 

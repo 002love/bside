@@ -49,5 +49,11 @@
    - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
    - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters (`FiltersPopover`) and the people picker in You stay in lightweight popovers because they are changed while looking at the data. Both list people with `ListenerPicker`.
 
+9. **First Run and Empty Pages**:
+   - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
+   - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
+   - The sleeves and faces on side A are drawn in `art.tsx`. Don't load real covers before someone signs in.
+   - An empty page says what will be there and how it gets there (`EmptyState`), with something to do when there is something. It never shows a shell command.
+
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).

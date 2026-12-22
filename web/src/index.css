@@ -483,6 +483,107 @@
   animation: bsideOrbitCcw 34s linear infinite;
 }
 
+/*
+ * The record behind the first-run steps. `--record` is its diameter; it hangs off the right edge
+ * on wide windows and off the top on narrow ones.
+ */
+.record-stage {
+  --record: clamp(520px, 74vh, 760px);
+  left: 50%;
+  top: 14%;
+  transition: top 700ms var(--motion-ease);
+  width: var(--record);
+  height: var(--record);
+  translate: -50% -50%;
+  perspective: 1800px;
+}
+
+@media (min-width: 860px) {
+  .record-stage {
+    --record: clamp(640px, min(122vh, 80vw), 1500px);
+    left: 82%;
+    top: 51%;
+  }
+}
+
+@media (max-width: 859px) {
+  [data-long] > .record-stage {
+    top: -2%;
+  }
+
+  [data-long] > .record-scrim {
+    --scrim-start: 12%;
+    --scrim-end: 42%;
+  }
+}
+
+.record-scrim {
+  --scrim-start: 30%;
+  --scrim-end: 58%;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0.5) 0%,
+    transparent 14%,
+    transparent var(--scrim-start),
+    #09090b var(--scrim-end)
+  );
+}
+
+@media (min-width: 860px) {
+  .record-scrim {
+    background: linear-gradient(
+      90deg,
+      #09090b 0%,
+      rgba(9, 9, 11, 0.86) 24%,
+      rgba(9, 9, 11, 0.38) 40%,
+      transparent 52%
+    );
+  }
+}
+
+.record-vinyl {
+  background:
+    radial-gradient(circle closest-side, transparent 98.6%, rgba(255, 255, 255, 0.16) 99.3%, transparent 100%),
+    radial-gradient(
+      circle closest-side,
+      transparent 31%,
+      rgba(0, 0, 0, 0.55) 31.4%,
+      rgba(0, 0, 0, 0.55) 34%,
+      transparent 34.4%,
+      transparent 63.4%,
+      rgba(0, 0, 0, 0.6) 63.8%,
+      rgba(0, 0, 0, 0.6) 65%,
+      transparent 65.4%
+    ),
+    repeating-radial-gradient(circle closest-side, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 5px),
+    #0d0d11;
+}
+
+/* Light on the grooves. It stays still while the record turns, as it does on a real one. */
+.record-sheen {
+  background: conic-gradient(
+    from 285deg,
+    transparent 0deg,
+    rgba(212, 181, 255, 0.24) 16deg,
+    rgba(167, 216, 255, 0.38) 28deg,
+    rgba(252, 228, 196, 0.2) 40deg,
+    transparent 60deg,
+    transparent 180deg,
+    rgba(255, 184, 201, 0.16) 197deg,
+    rgba(200, 182, 255, 0.24) 209deg,
+    rgba(184, 242, 230, 0.13) 221deg,
+    transparent 240deg
+  );
+}
+
+.record-spin {
+  animation: bsideOrbitCw 160s linear infinite;
+}
+
+.record-upright {
+  animation: bsideOrbitCcw 160s linear infinite;
+}
+
 /* Reduced motion: neutralize spatial motion and stop decorative loops,
    while keeping opacity/color state transitions and functional spinners readable. */
 @media (prefers-reduced-motion: reduce) {
@@ -514,6 +615,8 @@
     transform: none;
   }
 
+  .record-spin,
+  .record-upright,
   .bside-wave-cw,
   .bside-wave-ccw,
   .animate-audio-bar-1,

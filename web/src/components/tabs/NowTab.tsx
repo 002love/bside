@@ -1,6 +1,7 @@
 import { useCallback, useMemo, type MouseEvent } from 'react';
-import { AlertCircle, Loader2, LogIn, QrCode, RefreshCw, WifiOff } from 'lucide-react';
+import { AlertCircle, Loader2, LogIn, QrCode, RefreshCw, Users, WifiOff } from 'lucide-react';
 import { EmptyState } from '@/components/EmptyState';
+import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { sameUser } from '@/components/friend/people';
 import { EarlierList } from '@/components/now/EarlierList';
 import { FeedList } from '@/components/now/FeedList';
@@ -160,9 +161,14 @@ export function NowTab({
 
         {!waiting && !notice && playing.length === 0 && earlier.length === 0 && (
           <EmptyState
+            icon={Users}
             title="No friends here yet"
-            description="Spotify only shows people you follow who share their listening activity. They appear here the next time they play something."
-          />
+            description="They show up here the next time they play something. Two things make that happen:"
+          >
+            <div className="max-w-[28rem] text-left">
+              <FriendsGuide />
+            </div>
+          </EmptyState>
         )}
 
         <div
