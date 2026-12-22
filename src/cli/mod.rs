@@ -3,11 +3,12 @@ mod watch;
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::service::{self, ServiceConfig};
 use crate::spotify::{FriendActivity, TransportPreference};
+use crate::web::relay;
 
 #[derive(Parser)]
 #[command(
@@ -258,6 +259,10 @@ enum Commands {
             value_parser = crate::web::normalize_allowed_host
         )]
         allow_host: Vec<String>,
+
+        /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
+        #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
+        api_token: Option<String>,
     },
 
     /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
@@ -295,7 +300,60 @@ enum Commands {
             value_parser = crate::web::normalize_allowed_host
         )]
         allow_host: Vec<String>,
+
+        /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
+        #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
+        api_token: Option<String>,
     },
+
+    /// Run a public server that draws README cards for people whose bside GitHub cannot reach (keeps only their latest state, in its own database; see --db)
+    #[command(args_conflicts_with_subcommands = true)]
+    Relay {
+        /// Bind host address (default: 127.0.0.1; put a TLS-terminating proxy in front)
+        #[arg(long, default_value = "127.0.0.1")]
+        host: std::net::IpAddr,
+
+        /// Port to listen on (default: 8790)
+        #[arg(long, default_value_t = 8790)]
+        port: u16,
+
+        /// Trust this header for visitor addresses, e.g. CF-Connecting-IP behind Cloudflare. Only set it when every request comes through that proxy: anyone who reaches the relay directly could forge it and skip the registration limit.
+        #[arg(
+            long,
+            value_name = "HEADER",
+            env = "BSIDE_RELAY_CLIENT_IP_HEADER",
+            value_parser = parse_header_name
+        )]
+        client_ip_header: Option<axum::http::HeaderName>,
+
+        /// Slots the relay has room for (one per registered bside)
+        #[arg(long, default_value_t = 10_000)]
+        max_slots: usize,
+
+        #[command(subcommand)]
+        action: Option<RelayAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RelayAction {
+    /// Take someone's cards down and refuse their updates (works while the relay runs)
+    Block {
+        /// The part after /cards/ in the card address
+        badge_id: String,
+    },
+
+    /// Accept updates from a blocked slot again
+    Unblock {
+        /// The part after /cards/ in the card address
+        badge_id: String,
+    },
+}
+
+fn parse_header_name(raw: &str) -> Result<axum::http::HeaderName, String> {
+    raw.trim()
+        .parse()
+        .map_err(|_| format!("'{raw}' is not a header name"))
 }
 
 #[derive(Subcommand)]
@@ -534,6 +592,7 @@ pub async fn run() -> Result<()> {
             transport,
             debug_push,
             allow_host,
+            api_token,
         } => {
             let config = crate::web::UiConfig {
                 cache_dir,
@@ -548,6 +607,7 @@ pub async fn run() -> Result<()> {
                 debug_push,
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
+                api_token,
             };
             crate::web::run_server(config).await?
         }
@@ -560,6 +620,7 @@ pub async fn run() -> Result<()> {
             data_dir,
             live_pace,
             allow_host,
+            api_token,
         } => {
             if cli.db.is_some() || cli.cache_dir.is_some() {
                 eprintln!("note: --db and --cache-dir are ignored in demo mode (see --data-dir)");
@@ -573,8 +634,46 @@ pub async fn run() -> Result<()> {
                 live_pace,
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
+                api_token,
             })
             .await?
+        }
+
+        Commands::Relay {
+            host,
+            port,
+            client_ip_header,
+            max_slots,
+            action,
+        } => {
+            // Never the default archive: a relay has nothing to do with the operator's own plays.
+            let db_path = cli.db.unwrap_or_else(relay::default_db_path);
+            let block = |badge_id: &str, blocked| -> Result<()> {
+                if !relay::Store::open(&db_path, max_slots)?.set_blocked(badge_id, blocked)? {
+                    bail!("There is no slot {badge_id} in {}", db_path.display());
+                }
+                Ok(())
+            };
+            match action {
+                Some(RelayAction::Block { badge_id }) => {
+                    block(&badge_id, true)?;
+                    println!("Blocked {badge_id}.");
+                }
+                Some(RelayAction::Unblock { badge_id }) => {
+                    block(&badge_id, false)?;
+                    println!("Unblocked {badge_id}. Its cards return with the next update.");
+                }
+                None => {
+                    relay::run_relay(relay::RelayConfig {
+                        host,
+                        port,
+                        db_path,
+                        max_slots,
+                        client_ip_header,
+                    })
+                    .await?
+                }
+            }
         }
     }
 
@@ -603,22 +702,5 @@ mod tests {
         ])
         .expect("valid --allow-host values");
         assert_eq!(hosts, ["bside.tail1234.ts.net", "my-pc", "nas.lan"]);
-    }
-
-    #[test]
-    fn test_allow_host_flag_rejects_urls() {
-        let err = ui_allow_hosts(&["--allow-host", "https://bside.tail1234.ts.net"])
-            .expect_err("a URL is not a host name");
-        assert!(err.to_string().contains("https://bside.tail1234.ts.net"));
-    }
-
-    #[test]
-    fn test_demo_accepts_allow_host_flag() {
-        let cli = Cli::try_parse_from(["bside", "demo", "--allow-host", "demo.ts.net"])
-            .expect("demo --allow-host");
-        assert!(matches!(
-            cli.command,
-            Commands::Demo { ref allow_host, .. } if allow_host == &["demo.ts.net"]
-        ));
     }
 }

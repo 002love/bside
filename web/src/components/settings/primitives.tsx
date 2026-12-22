@@ -276,7 +276,7 @@ export function SettingsNotice({
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-[6px] bg-[var(--surface-raised)] px-1.5 font-mono text-[11px] font-medium text-white shadow-[inset_0_0_0_1px_var(--hairline-strong),0_1px_0_rgba(0,0,0,0.6)]">
+    <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-[6px] bg-[var(--surface-raised)] px-1.5 font-mono text-[12px] font-medium text-white shadow-[inset_0_0_0_1px_var(--hairline-strong),0_1px_0_rgba(0,0,0,0.6)]">
       {children}
     </kbd>
   );

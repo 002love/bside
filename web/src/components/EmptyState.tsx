@@ -3,14 +3,11 @@ import { Terminal } from 'lucide-react';
 export interface EmptyStateProps {
   title: string;
   description: string;
+  /** Shell command that fills this place, when there is one. */
   command?: string;
 }
 
-export function EmptyState({
-  title,
-  description,
-  command = 'bside watch',
-}: EmptyStateProps) {
+export function EmptyState({ title, description, command }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center rounded-[var(--radius-card)] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/50 px-6 py-16 text-center">
       <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--ink-secondary)]">

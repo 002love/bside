@@ -7,10 +7,11 @@ use anyhow::{Context, Result};
 use tokio::sync::watch;
 
 use super::MIN_POLL_INTERVAL_SECS;
-use super::guard::AllowedHosts;
+use super::embed::EmbedHub;
+use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
 use super::live::{LiveHub, spawn_live_stream};
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
-use super::router::build_router_with_party;
+use super::router::{RouterOptions, build_router_with_options};
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
@@ -30,6 +31,8 @@ pub struct UiConfig {
     pub debug_push: bool,
     /// Host names accepted in `Host`/`Origin` besides localhost and IP literals (`--allow-host`).
     pub allowed_hosts: AllowedHosts,
+    /// Optional Bearer API token (`--api-token` / `BSIDE_API_TOKEN`) for remote native clients.
+    pub api_token: Option<String>,
 }
 
 impl UiConfig {
@@ -49,6 +52,7 @@ impl UiConfig {
             transport: TransportPreference::Auto,
             debug_push: false,
             allowed_hosts: AllowedHosts::default(),
+            api_token: None,
         }
     }
 }
@@ -149,14 +153,21 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         None
     };
 
-    let app = build_router_with_party(
+    let embeds = Arc::new(EmbedHub::load_from_db(&config.db_path));
+    let api_token = ApiToken::load_with_db(config.api_token, &config.db_path);
+    let app = build_router_with_options(
         config.db_path,
         config.cache_dir,
         live,
         player,
         listen_along,
-        party,
-        config.allowed_hosts,
+        RouterOptions {
+            allowed_hosts: config.allowed_hosts,
+            party: Some(party),
+            api_token: Some(api_token),
+            embeds: Some(embeds),
+            relay_until: Some(shutdown_rx.clone()),
+        },
     );
     let mut server_shutdown_rx = shutdown_rx;
     let task = tokio::spawn(async move {
@@ -197,6 +208,7 @@ pub async fn run_server(config: UiConfig) -> Result<()> {
     let transport = config.transport;
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
     let allowed_hosts = config.allowed_hosts.clone();
+    let api_token_preview = ApiToken::load_with_db(config.api_token.clone(), &config.db_path);
 
     let handle = start_embedded_server(config).await?;
     let ip = handle.addr.ip();
@@ -211,6 +223,7 @@ pub async fn run_server(config: UiConfig) -> Result<()> {
     let url = format!("http://{display_host}:{port}");
     println!("bside UI running at {url}");
     print_allowed_hosts(&allowed_hosts);
+    print_api_token_status(&api_token_preview);
     if offline {
         println!("Mode: offline archive only");
     } else {
@@ -238,6 +251,19 @@ pub(crate) fn print_allowed_hosts(allowed_hosts: &AllowedHosts) {
     if !allowed_hosts.is_empty() {
         let names: Vec<&str> = allowed_hosts.iter().collect();
         println!("Also accepting host names: {}", names.join(", "));
+    }
+}
+
+/// Startup banner line noting whether Bearer API token authentication is active.
+pub(crate) fn print_api_token_status(api_token: &ApiToken) {
+    match api_token.source() {
+        ApiTokenSource::EnvOrCli => {
+            println!("Bearer API token auth: enabled (via --api-token / BSIDE_API_TOKEN)");
+        }
+        ApiTokenSource::Settings => {
+            println!("Bearer API token auth: enabled (configured in Settings)");
+        }
+        ApiTokenSource::None => {}
     }
 }
 

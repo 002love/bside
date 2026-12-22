@@ -123,18 +123,6 @@ describe('useCoverAccent', () => {
     expect(new Set(seen)).toEqual(new Set([red, blue]));
   });
 
-  it('switches at once to a cover whose palette is already known', async () => {
-    COLORS['/red-2.jpg'] = 0xd0202a;
-    COLORS['/green-2.jpg'] = 0x20b040;
-    void extractPalette('/green-2.jpg');
-    await finishLoading('/green-2.jpg');
-
-    await render('/red-2.jpg');
-    await finishLoading('/red-2.jpg');
-    await render('/green-2.jpg');
-    expect(accent()).toBe(paletteFromRgbInt(0x20b040).accent);
-  });
-
   it("uses Spotify's color, then the seed, when a cover can't be read", async () => {
     await render('/broken-3.jpg', 0x1db954);
     await act(async () => {

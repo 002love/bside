@@ -6,7 +6,8 @@ use rusqlite::{OptionalExtension, params_from_iter, types::Value as SqlValue};
 use serde::Serialize;
 
 use super::{
-    Database, build_users_filter_sql, millis_to_local, single_user_vec, spotify_uri_to_url,
+    Database, RECORDING_KEY, build_users_filter_sql, millis_to_local, single_user_vec,
+    spotify_uri_to_url,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,6 +89,8 @@ impl Database {
 
         let mut base_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut base_params)?;
+        // A skipped track is no play. Only the skip counters below look at skips.
+        let plays_clause = format!("{user_clause} AND COALESCE(e.was_skipped, 0) = 0");
 
         struct AggregateStatsRow {
             total_plays: i64,
@@ -97,7 +100,6 @@ impl Database {
             last_played_ms: Option<i64>,
             total_listened_ms: i64,
             known_duration_plays: i64,
-            skipped_plays: i64,
             completed_plays: i64,
             avg_popularity: Option<f64>,
             explicit_plays: i64,
@@ -107,20 +109,19 @@ impl Database {
             "
             SELECT
                 COUNT(*),
-                COUNT(DISTINCT e.track_id),
+                COUNT(DISTINCT {RECORDING_KEY}),
                 COUNT(DISTINCT t.artist_name),
                 MIN(e.played_at_ms),
                 MAX(e.played_at_ms),
                 COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)), 0),
                 COALESCE(SUM(CASE WHEN e.listened_ms IS NOT NULL OR t.duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN e.was_skipped = 1 THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN e.was_skipped = 0 THEN 1 ELSE 0 END), 0),
                 AVG(CAST(e.popularity AS REAL)),
                 COALESCE(SUM(CASE WHEN t.explicit = 1 THEN 1 ELSE 0 END), 0)
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
             "
         );
         let agg = self.conn.query_row(
@@ -135,10 +136,9 @@ impl Database {
                     last_played_ms: row.get(4)?,
                     total_listened_ms: row.get(5)?,
                     known_duration_plays: row.get(6)?,
-                    skipped_plays: row.get(7)?,
-                    completed_plays: row.get(8)?,
-                    avg_popularity: row.get(9)?,
-                    explicit_plays: row.get(10)?,
+                    completed_plays: row.get(7)?,
+                    avg_popularity: row.get(8)?,
+                    explicit_plays: row.get(9)?,
                 })
             },
         )?;
@@ -150,53 +150,26 @@ impl Database {
             last_played_ms,
             total_listened_ms,
             known_duration_plays,
-            skipped_plays,
             completed_plays,
             avg_popularity,
             explicit_plays,
         } = agg;
 
-        let top_tracks_sql = format!(
-            "
-            WITH grouped AS (
-                SELECT e.track_id, COUNT(*) AS cnt, MAX(e.played_at_ms) AS last_ms
+        let skipped_plays: i64 = self.conn.query_row(
+            &format!(
+                "
+                SELECT COUNT(*)
                 FROM listen_events e
                 WHERE e.played_at_ms >= ?
                   AND {user_clause}
-                GROUP BY e.track_id
-                ORDER BY cnt DESC, last_ms DESC
-                LIMIT 10
-            )
-            SELECT
-                t.track_uri,
-                t.track_name,
-                t.artist_name,
-                NULLIF(t.cover_url, '') AS cover_url,
-                g.cnt
-            FROM grouped g
-            JOIN tracks t ON t.id = g.track_id
-            ORDER BY g.cnt DESC, g.last_ms DESC
-            "
-        );
-        let mut top_tracks_stmt = self.conn.prepare(&top_tracks_sql)?;
-        let top_tracks_detailed: Vec<TopTrackStat> = top_tracks_stmt
-            .query_map(params_from_iter(base_params.iter()), |row| {
-                let track_uri: String = row.get(0)?;
-                let track_name: String = row.get(1)?;
-                let artist_name: String = row.get(2)?;
-                let cover_url: Option<String> = row.get(3)?;
-                let play_count: i64 = row.get(4)?;
-                let spotify_url = spotify_uri_to_url(&track_uri);
-                Ok(TopTrackStat {
-                    track_uri,
-                    track_name,
-                    artist_name,
-                    cover_url,
-                    spotify_url,
-                    play_count,
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+                  AND e.was_skipped = 1
+                "
+            ),
+            params_from_iter(base_params.iter()),
+            |row| row.get(0),
+        )?;
+
+        let top_tracks_detailed = self.query_top_recordings(&plays_clause, &base_params)?;
         let top_tracks: Vec<(String, String, i64)> = top_tracks_detailed
             .iter()
             .map(|t| (t.artist_name.clone(), t.track_name.clone(), t.play_count))
@@ -208,7 +181,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
             GROUP BY t.artist_name
             ORDER BY cnt DESC, MAX(e.played_at_ms) DESC
             LIMIT 10
@@ -221,30 +194,11 @@ impl Database {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let most_skipped_sql = format!(
-            "
-            WITH grouped AS (
-                SELECT e.track_id, COUNT(*) AS cnt, MAX(e.played_at_ms) AS last_ms
-                FROM listen_events e
-                WHERE e.played_at_ms >= ?
-                  AND {user_clause}
-                  AND e.was_skipped = 1
-                GROUP BY e.track_id
-                ORDER BY cnt DESC, last_ms DESC
-                LIMIT 10
-            )
-            SELECT t.artist_name, t.track_name, g.cnt
-            FROM grouped g
-            JOIN tracks t ON t.id = g.track_id
-            ORDER BY g.cnt DESC, g.last_ms DESC
-            "
-        );
-        let mut most_skipped_stmt = self.conn.prepare(&most_skipped_sql)?;
-        let most_skipped_tracks = most_skipped_stmt
-            .query_map(params_from_iter(base_params.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let most_skipped_tracks = self
+            .query_top_recordings(&format!("{user_clause} AND e.was_skipped = 1"), &base_params)?
+            .into_iter()
+            .map(|t| (t.artist_name, t.track_name, t.play_count))
+            .collect();
 
         let most_obscure_sql = format!(
             "
@@ -252,7 +206,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
               AND e.popularity IS NOT NULL
             ORDER BY e.popularity ASC, e.played_at_ms DESC
             LIMIT 1
@@ -273,7 +227,7 @@ impl Database {
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
               AND e.popularity IS NOT NULL
             ORDER BY e.popularity DESC, e.played_at_ms DESC
             LIMIT 1
@@ -296,7 +250,7 @@ impl Database {
                 FROM listen_events e
                 JOIN tracks t ON t.id = e.track_id
                 WHERE e.played_at_ms >= ?
-                  AND {user_clause}
+                  AND {plays_clause}
                   AND t.release_date IS NOT NULL
                   AND t.release_date != ''
                 "
@@ -328,7 +282,7 @@ impl Database {
             FROM listen_events e
             LEFT JOIN contexts c ON c.id = e.context_id
             WHERE e.played_at_ms >= ?
-              AND {user_clause}
+              AND {plays_clause}
             GROUP BY ct
             ORDER BY cnt DESC, ct ASC
             "
@@ -372,7 +326,7 @@ impl Database {
                 FROM listen_events e
                 JOIN tracks t ON t.id = e.track_id
                 WHERE e.played_at_ms >= ?
-                  AND {user_clause}
+                  AND {plays_clause}
                 "
             );
             let mut ts_stmt = self.conn.prepare(&ts_sql)?;
@@ -481,6 +435,57 @@ impl Database {
             session_count,
             avg_session_ms,
         })
+    }
+
+    /// The ten recordings with the most events matching `clause`, shown as their most frequent
+    /// version. `params` bind the start of the window, then `clause`.
+    fn query_top_recordings(
+        &self,
+        clause: &str,
+        params: &[SqlValue],
+    ) -> Result<Vec<TopTrackStat>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "
+            WITH versions AS (
+                SELECT {RECORDING_KEY} AS recording, t.id AS track_id,
+                       COUNT(*) AS plays, MAX(e.played_at_ms) AS last_ms
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.played_at_ms >= ?
+                  AND {clause}
+                GROUP BY t.id
+            ),
+            ranked AS (
+                SELECT track_id,
+                       SUM(plays) OVER (PARTITION BY recording) AS cnt,
+                       MAX(last_ms) OVER (PARTITION BY recording) AS latest_ms,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY recording ORDER BY plays DESC, last_ms DESC
+                       ) AS version
+                FROM versions
+            )
+            SELECT t.track_uri, t.track_name, t.artist_name, NULLIF(t.cover_url, ''), r.cnt
+            FROM ranked r
+            JOIN tracks t ON t.id = r.track_id
+            WHERE r.version = 1
+            ORDER BY r.cnt DESC, r.latest_ms DESC
+            LIMIT 10
+            "
+        ))?;
+        let tracks = stmt
+            .query_map(params_from_iter(params), |row| {
+                let track_uri: String = row.get(0)?;
+                Ok(TopTrackStat {
+                    spotify_url: spotify_uri_to_url(&track_uri),
+                    track_uri,
+                    track_name: row.get(1)?,
+                    artist_name: row.get(2)?,
+                    cover_url: row.get(3)?,
+                    play_count: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(tracks)
     }
 }
 

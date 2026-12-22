@@ -50,13 +50,13 @@ const TAB_TO_PATH: Record<NavKey, string> = {
 };
 
 const TAB_TITLES: Record<NavKey, string> = {
-  live: 'Live — bside',
+  live: 'Now — bside',
   'listen-along': 'Listen along — bside',
   party: 'Party queue — bside',
-  overview: 'Overview — bside',
+  overview: 'Your stats — bside',
   history: 'History — bside',
   playlists: 'Playlists — bside',
-  overlap: 'Overlap — bside',
+  overlap: 'Taste match — bside',
   profiles: 'Friends — bside',
 };
 

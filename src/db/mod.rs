@@ -1,5 +1,7 @@
+mod activity;
 mod app_settings;
 mod contexts;
+mod feed;
 mod genres;
 mod listens;
 mod overlap;
@@ -19,7 +21,10 @@ use chrono::{DateTime, Local, TimeZone};
 use rusqlite::{Connection, types::Value as SqlValue};
 
 #[allow(unused_imports)]
+pub use activity::{ActivityTotals, ArtistActivity, ListenActivity};
 pub use contexts::{ContextListener, ContextSummary, RebuiltTrack};
+#[allow(unused_imports)]
+pub use feed::{FeedItem, FeedKind};
 #[allow(unused_imports)]
 pub use genres::{
     ArtistGenreState, GENRE_MISSING_RETRY_AFTER_MS, GENRE_REFRESH_AFTER_MS, PendingGenreArtist,
@@ -98,6 +103,16 @@ pub fn escape_csv(value: &str) -> String {
     }
 }
 
+/// SQL key of the recording behind a `tracks` row `t`, for counting different tracks.
+///
+/// Spotify gives a single and its album version separate URIs but the same ISRC. The artist is
+/// part of the key because labels sometimes reuse a code for an unrelated song.
+pub(super) const RECORDING_KEY: &str = "
+    CASE WHEN LENGTH(REPLACE(t.isrc, '-', '')) = 12
+         THEN UPPER(REPLACE(t.isrc, '-', '')) || ' ' || t.artist_name
+         ELSE t.track_uri
+    END";
+
 pub(super) fn single_user_vec(friend_filter: Option<&str>) -> Vec<String> {
     friend_filter
         .map(|f| f.trim().to_string())
@@ -108,6 +123,9 @@ pub(super) fn single_user_vec(friend_filter: Option<&str>) -> Vec<String> {
 
 /// Builds a parameterized SQL predicate matching any of `users` against `uri_col` or `name_col`,
 /// appending bound values to `bind_values`. Returns `"1=1"` when `users` has no non-empty entries.
+///
+/// Names and bare ids match in part, as typed on the command line. A full `spotify:` URI names one
+/// person and must match exactly: `spotify:user:anna` is not `spotify:user:anna123`.
 pub(super) fn build_users_filter_sql(
     users: &[String],
     uri_col: &str,
@@ -126,6 +144,11 @@ pub(super) fn build_users_filter_sql(
 
     let mut parts = Vec::with_capacity(clean_users.len());
     for u in clean_users {
+        if u.starts_with("spotify:") {
+            parts.push(format!("LOWER({uri_col}) = ?"));
+            bind_values.push(SqlValue::Text(u));
+            continue;
+        }
         parts.push(format!(
             "(LOWER({uri_col}) = ? OR LOWER({name_col}) LIKE ? OR LOWER({uri_col}) LIKE ?)"
         ));

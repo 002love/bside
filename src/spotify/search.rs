@@ -78,7 +78,7 @@ impl SearchTrackItem {
     }
 }
 
-fn is_valid_spotify_id(id: &str) -> bool {
+pub(crate) fn is_valid_spotify_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 

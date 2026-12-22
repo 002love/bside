@@ -227,12 +227,19 @@ impl PlayTracker {
                 return outcome;
             }
 
+            // Spotify often stamps a pause with the time the track started. A timestamp we
+            // already know says nothing about when playback stopped, so take its arrival.
+            let paused_at_ms = if item.timestamp > prev.last_event_ts_ms {
+                item.timestamp
+            } else {
+                now_ms
+            };
             prev.last_event_ts_ms = prev.last_event_ts_ms.max(item.timestamp);
             prev.last_activity = item.clone();
 
             if prev.is_playing {
                 if !prev.stuck_finalized {
-                    let ended_at_ms = item.timestamp.clamp(prev.segment_started_at_ms, now_ms);
+                    let ended_at_ms = paused_at_ms.clamp(prev.segment_started_at_ms, now_ms);
                     if let Some(pending) = prev.pending_repeat.take() {
                         let pending_listened = (ended_at_ms - pending.started_at_ms).max(0);
                         let confirm_ms = confirm_repeat_threshold(prev.duration_ms);
@@ -323,7 +330,7 @@ impl PlayTracker {
         if !prev.is_playing && item.playing {
             // Resuming the same track after a pause or offline gap (within 12h).
             let prev_completed = is_play_completed(prev.accumulated_played_ms, prev.duration_ms);
-            let resume_seg_start = if item.timestamp >= prev.last_event_ts_ms {
+            let resume_seg_start = if item.timestamp > prev.last_event_ts_ms {
                 item.timestamp
             } else {
                 now_ms
@@ -769,6 +776,10 @@ impl PlayTracker {
         mut session_id: Option<i64>,
         outcome: &mut ActivityOutcome,
     ) {
+        if let Err(e) = db.settle_play_before(user_uri, item.timestamp) {
+            eprintln!("[error] settle_play_before failed: {e}");
+        }
+
         let skip_duplicate_last = !item.playing
             && db
                 .has_recent_listen_near(
@@ -1064,24 +1075,6 @@ mod tests {
     const T0: i64 = 1_700_000_000_000;
 
     #[test]
-    fn session_started_false_on_first_sighting_and_rehydrate() {
-        let db_path = make_temp_db_path("session-started-first-sighting");
-        let db = Database::open(&db_path).expect("open db");
-        let item = make_activity("alice", "Alice", "t1", "Song One", T0, true, Some(200_000));
-
-        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
-        let first = tracker.handle_friend_updated(&db, item.clone(), T0 + 1_000);
-        assert!(!first.session_started);
-        assert!(first.session_item.is_none());
-
-        let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
-        let rehydrated = restarted.handle_friend_updated(&db, item, T0 + 2_000);
-        assert!(!rehydrated.session_started);
-
-        let _ = std::fs::remove_file(&db_path);
-    }
-
-    #[test]
     fn first_sighting_flag_marks_users_not_yet_tracked_in_this_run() {
         let db_path = make_temp_db_path("first-sighting-flag");
         let db = Database::open(&db_path).expect("open db");
@@ -1089,7 +1082,7 @@ mod tests {
 
         let first = make_activity("alice", "Alice", "t1", "Song One", T0, true, Some(200_000));
         let out = tracker.handle_friend_updated(&db, first, T0 + 1_000);
-        assert!(out.first_sighting);
+        assert!(out.first_sighting && !out.session_started);
         assert_eq!(out.inserted_live.len(), 1);
 
         let next = make_activity("alice", "Alice", "t2", "Song Two", T0 + 60_000, true, Some(200_000));
@@ -1100,7 +1093,7 @@ mod tests {
         let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
         let moved_on = make_activity("alice", "Alice", "t3", "Song Three", T0 + 120_000, true, Some(200_000));
         let out = restarted.handle_friend_updated(&db, moved_on, T0 + 120_500);
-        assert!(out.first_sighting);
+        assert!(out.first_sighting && !out.session_started);
 
         let _ = std::fs::remove_file(&db_path);
     }
@@ -1510,6 +1503,66 @@ mod tests {
         let bob_bp: Vec<_> = bob_hist.iter().filter(|r| r.track_uri == "spotify:track:bp").collect();
         assert_eq!(bob_bp.len(), 2, "genuine back-to-back repeat must count as 2 plays");
         assert!(bob_bp.iter().all(|r| r.was_skipped == Some(false)));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn pause_repeating_the_start_time_counts_playback_until_it_arrived() {
+        let db_path = make_temp_db_path("stale-pause-time");
+        let db = Database::open(&db_path).expect("open db");
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+        let dur = 182_000i64;
+        let play = |track: &str, ts: i64, playing: bool| {
+            make_activity("alice", "Alice", track, track, ts, playing, Some(dur))
+        };
+
+        // Spotify sends the pause with the time the track started, not the time it stopped.
+        tracker.handle_friend_updated(&db, play("full", T0, true), T0 + 500);
+        tracker.handle_friend_updated(&db, play("full", T0, false), T0 + dur);
+
+        let t1 = T0 + dur + 7_000;
+        tracker.handle_friend_updated(&db, play("resumed", t1, true), t1);
+        tracker.handle_friend_updated(&db, play("resumed", t1, false), t1 + 40_000);
+        tracker.handle_friend_updated(&db, play("resumed", t1, true), t1 + 600_000);
+        tracker.handle_friend_updated(&db, play("next", t1 + 660_000, true), t1 + 660_000);
+
+        let mut history = db.query_history(Some("alice"), None, None).unwrap();
+        history.sort_by_key(|r| r.played_at_ms);
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].listened_ms, Some(dur));
+        assert_eq!(history[0].was_skipped, Some(false));
+        assert_eq!(history[1].listened_ms, Some(100_000), "the pause itself is not listening");
+        assert_eq!(history[1].was_skipped, Some(false));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn track_left_after_a_pause_is_judged_once_the_next_one_starts() {
+        let db_path = make_temp_db_path("skip-after-pause");
+        let db = Database::open(&db_path).expect("open db");
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+        let play = |track: &str, ts: i64, playing: bool| {
+            make_activity("alice", "Alice", track, track, ts, playing, Some(200_000))
+        };
+        let verdict = |track: &str| {
+            let uri = format!("spotify:track:{track}");
+            let history = db.query_history(Some("alice"), None, None).unwrap();
+            history.iter().find(|r| r.track_uri == uri).unwrap().was_skipped
+        };
+
+        tracker.handle_friend_updated(&db, play("short", T0, true), T0);
+        tracker.handle_friend_updated(&db, play("short", T0 + 10_000, false), T0 + 10_000);
+        assert_eq!(verdict("short"), None, "a paused track can still be resumed");
+        tracker.handle_friend_updated(&db, play("long", T0 + 30_000, true), T0 + 30_000);
+        assert_eq!(verdict("short"), Some(true));
+
+        // The verdict must not depend on this process having seen the pause.
+        tracker.handle_friend_updated(&db, play("long", T0 + 150_000, false), T0 + 150_000);
+        let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
+        restarted.handle_friend_updated(&db, play("next", T0 + 300_000, true), T0 + 300_000);
+        assert_eq!(verdict("long"), Some(false));
 
         let _ = std::fs::remove_file(&db_path);
     }

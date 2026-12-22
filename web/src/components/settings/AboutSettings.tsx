@@ -7,9 +7,8 @@ import {
   SettingsSection,
 } from '@/components/settings/primitives';
 import { settingsButtonClass } from '@/components/settings/shared';
+import { REPO_URL } from '@/lib/project';
 import { currentSettingsShortcutLabel } from '@/lib/settingsUi';
-
-const REPO_URL = 'https://github.com/002love/bside';
 
 const LINKS = [
   {

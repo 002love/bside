@@ -393,6 +393,10 @@ impl FriendActivity {
 
 pub const SPOTIFY_DJ_PLAYLIST_ID: &str = "37i9dQZF1EYkqdzj48dyYq";
 
+/// URI prefix of the clips DJ X talks over between tracks. They come with a title and an
+/// artist ("Up next" by "DJ X") but are not music anyone chose to play.
+pub const SPOTIFY_VOICE_CLIP_PREFIX: &str = "spotify:media:";
+
 pub fn is_spotify_dj_context(uri: Option<&str>, context_type: Option<&str>) -> bool {
     if let Some(u) = uri {
         let u_lc = u.trim().to_ascii_lowercase();

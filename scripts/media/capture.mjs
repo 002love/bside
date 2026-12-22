@@ -147,40 +147,20 @@ async function byText(page, text, { selector = 'button', where = () => true } = 
   throw new Error(`no visible ${selector} with text "${text}"`);
 }
 
-/**
- * "Listen along" button in the Live view's spotlight hero. The spotlight shows whoever
- * started a track most recently (possibly you), so put a friend there first by clicking
- * their track in "Also listening".
- */
-async function spotlightFollowButton(page, onClick = (el) => el.click()) {
-  const find = async () => {
-    const btns = page.getByRole('button', { name: /^Listen along/ });
-    for (let i = 0; i < (await btns.count()); i += 1) {
-      const el = btns.nth(i);
-      const box = (await el.isVisible()) ? await el.boundingBox() : null;
-      if (box && box.x > 260 && box.y < 320 && box.width > 60) return el;
-    }
-    return null;
-  };
-  let btn = await find();
-  if (btn) return btn;
+/** "Listen along" button on a friend's card on the Now page. */
+async function followButton(page) {
   const live = await api('/api/live');
   const friends = live.friends.filter((f) => f.playing && !f.is_self);
   const host = friends.find((f) => f.user_name === 'maya') ?? friends[0];
-  // Click the track title of their row (clicking the listener name filters by listener).
-  const title = page.getByText(host.track_name, { exact: true });
-  for (let i = 0; i < (await title.count()); i += 1) {
-    const el = title.nth(i);
-    const box = (await el.isVisible()) ? await el.boundingBox() : null;
-    if (box && box.x > 260 && box.x < 700 && box.y > 280) {
-      await onClick(el);
-      await page.waitForTimeout(900);
-      break;
-    }
-  }
-  btn = await find();
-  if (!btn) throw new Error('no Listen along button in the Live spotlight');
-  return btn;
+  const card = page.locator('article').filter({ hasText: host.user_name }).first();
+  return card.getByRole('button', { name: /^Listen along/ });
+}
+
+/** Opens a section from the sidebar, then one of its pages. */
+async function openPage(page, section, tab) {
+  await glideClick(page, page.locator('nav').getByRole('button', { name: section }).first(), 650);
+  await page.waitForTimeout(400);
+  await glideClick(page, page.getByRole('radio', { name: tab, exact: true }).first(), 500);
 }
 
 let cursor = { x: VIDEO_VIEWPORT.width * 0.6, y: VIDEO_VIEWPORT.height * 0.55 };
@@ -231,10 +211,10 @@ async function captureScreenshots() {
     console.log(`saved docs/assets/screenshots/${name}.png`);
   };
 
-  // On Air + Listen Along: follow the spotlighted friend from the Live view.
+  // On Air + Listen Along: follow a friend from the Now page.
   await page.goto(`${base}/live`);
   await settle(page);
-  await (await spotlightFollowButton(page)).click();
+  await (await followButton(page)).click();
   await page.waitForTimeout(2500);
   await page.mouse.move(SHOT_VIEWPORT.width - 5, 5);
   await save('on-air');
@@ -243,10 +223,7 @@ async function captureScreenshots() {
   // Heatmap: 7d timeframe shows the 7×24 weekday-by-hour grid.
   await page.goto(`${base}/overview`);
   await settle(page);
-  await page.getByRole('button', { name: 'Controls and filters' }).first().click();
-  await page.waitForTimeout(400);
-  await page.getByRole('button', { name: '7d', exact: true }).first().click();
-  await page.keyboard.press('Escape');
+  await page.getByRole('radio', { name: '7 days' }).click();
   await page.waitForTimeout(1200);
   await page.getByRole('tab', { name: 'Heatmap' }).first().click();
   await page.waitForTimeout(1200);
@@ -290,13 +267,13 @@ async function captureVideo() {
   await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
   const startedAt = Date.now() / 1000;
 
-  // 1. Live feed → Listen along with the spotlighted friend.
+  // 1. Now → Listen along with a friend.
   await page.waitForTimeout(900);
-  await glideClick(page, await spotlightFollowButton(page, (el) => glideClick(page, el, 650)), 650);
+  await glideClick(page, await followButton(page), 650);
   await page.waitForTimeout(2000);
 
-  // 2. Overview → heatmap.
-  await glideClick(page, await byText(page, 'Overview', { where: (b) => b.x < 240 }), 650);
+  // 2. Your stats → heatmap.
+  await openPage(page, 'You', 'Stats');
   await page.waitForTimeout(900);
   await glideClick(page, page.getByRole('tab', { name: 'Heatmap' }).first(), 650);
   await page.waitForTimeout(300);
@@ -304,7 +281,7 @@ async function captureVideo() {
   await page.waitForTimeout(1500);
 
   // 3. Playlists → a friend's private playlist, rebuilt from observed plays.
-  await glideClick(page, await byText(page, 'Playlists', { where: (b) => b.x < 240 }), 650);
+  await openPage(page, 'Library', 'Playlists');
   await page.waitForTimeout(600);
   await glideClick(page, await byText(page, 'Private'), 500);
   await page.waitForTimeout(400);
@@ -317,8 +294,8 @@ async function captureVideo() {
   await glideClick(page, item, 600);
   await page.waitForTimeout(2200);
 
-  // 4. Overlap → taste bridge for the best-matching pair.
-  await glideClick(page, await byText(page, 'Overlap', { where: (b) => b.x < 240 }), 650);
+  // 4. Taste match → taste bridge for the best-matching pair.
+  await openPage(page, 'You', 'Taste match');
   await page.waitForTimeout(1200);
   await glideClick(page, page.getByRole('button', { name: /Bridge taste/ }).first(), 650);
   await page.waitForTimeout(2800);

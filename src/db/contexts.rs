@@ -27,7 +27,9 @@ pub struct ContextSummary {
     pub is_private: bool,
     pub image_url: Option<String>,
     pub listeners: Vec<ContextListener>,
+    /// Skipped tracks included: they are part of the playlist all the same.
     pub unique_tracks: i64,
+    /// Skips excluded.
     pub total_plays: i64,
     pub first_seen_ms: i64,
     pub last_seen_ms: i64,
@@ -44,6 +46,7 @@ pub struct RebuiltTrack {
     pub duration_ms: Option<i64>,
     pub release_date: Option<String>,
     pub popularity: Option<i32>,
+    /// Skips excluded, so 0 for a track that was only ever skipped.
     pub play_count: i64,
     pub first_seen_ms: i64,
     pub last_seen_ms: i64,
@@ -157,10 +160,16 @@ impl Database {
                 COALESCE(
                     NULLIF(MAX(NULLIF(c.context_image_url, '')), ''),
                     MAX(fpp.image_url),
-                    MAX(NULLIF(t.cover_url, ''))
+                    -- DJ and Liked Songs have artwork of their own in the UI.
+                    MAX(
+                        CASE
+                            WHEN LOWER(COALESCE(c.context_type, '')) NOT IN ('liked_songs', 'collection', 'dj')
+                            THEN NULLIF(t.cover_url, '')
+                        END
+                    )
                 ) AS image_url,
                 COUNT(DISTINCT e.track_id) AS unique_tracks,
-                COUNT(*) AS total_plays,
+                COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS total_plays,
                 MIN(e.played_at_ms) AS first_seen_ms,
                 MAX(e.played_at_ms) AS last_seen_ms,
                 COALESCE(NULLIF(c.context_uri, ''), c.context_name) AS ctx_key
@@ -270,7 +279,7 @@ impl Database {
                 t.duration_ms,
                 t.release_date,
                 MAX(e.popularity) AS popularity,
-                COUNT(*) AS play_count,
+                COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS play_count,
                 MIN(e.played_at_ms) AS first_seen_ms,
                 MAX(e.played_at_ms) AS last_seen_ms
             FROM listen_events e

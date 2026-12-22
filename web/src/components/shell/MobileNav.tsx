@@ -1,0 +1,84 @@
+import { Settings } from 'lucide-react';
+import { BrandMark } from '@/components/BrandMark';
+import { SECTIONS, type SectionKey } from '@/components/shell/sections';
+import { cn } from '@/lib/utils';
+
+export function MobileTopBar({
+  animated,
+  onOpenNow,
+  onOpenSettings,
+}: {
+  animated: boolean;
+  onOpenNow: () => void;
+  onOpenSettings: () => void;
+}) {
+  return (
+    <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[var(--bg-canvas)] pr-3.5 pl-6 lg:hidden">
+      <button
+        type="button"
+        onClick={onOpenNow}
+        title="Open Now"
+        className="flex h-10 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+      >
+        <BrandMark size={20} animated={animated} />
+        <span className="font-display text-[16px] font-bold tracking-[-0.035em] text-white">
+          bside
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        aria-haspopup="dialog"
+        aria-label="Settings"
+        className="tactile-press inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-[9px] text-[var(--ink-secondary)] hover:bg-[var(--surface-group)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+      >
+        <Settings className="h-[18px] w-[18px]" />
+      </button>
+    </div>
+  );
+}
+
+/** The sections, under the thumb. Sits below the player like in other music apps. */
+export function MobileTabBar({
+  activeSection,
+  liveCount,
+  onSelectSection,
+}: {
+  activeSection: SectionKey | null;
+  liveCount: number;
+  onSelectSection: (section: SectionKey) => void;
+}) {
+  return (
+    <nav
+      aria-label="Sections"
+      className="grid shrink-0 grid-cols-4 border-t border-white/[0.07] bg-[var(--bg-rail)] lg:hidden"
+    >
+      {SECTIONS.map(({ key, label, icon: Icon }) => {
+        const active = key === activeSection;
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-current={active ? 'page' : undefined}
+            onClick={() => onSelectSection(key)}
+            className={cn(
+              'tactile-press flex h-14 cursor-pointer flex-col items-center justify-center gap-1 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]',
+              active ? 'text-white' : 'text-[var(--ink-body)]',
+            )}
+          >
+            <span className="relative">
+              <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
+              {key === 'now' && liveCount > 0 && (
+                <span className="absolute -top-1 left-[17px] text-[12px] leading-none font-semibold text-[var(--accent-sage)] tabular-nums">
+                  {liveCount}
+                  <span className="sr-only"> playing</span>
+                </span>
+              )}
+            </span>
+            {label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

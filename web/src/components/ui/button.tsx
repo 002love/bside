@@ -19,7 +19,7 @@ const buttonStyles = cva(
           'border border-[var(--border-strong)] bg-transparent text-[var(--ink-primary)] hover:border-[var(--border-focus)] hover:bg-[var(--bg-hover)]',
       },
       size: {
-        sm: 'tactile-press h-7 px-2.5 text-[11.5px]',
+        sm: 'tactile-press h-7 px-2.5 text-[12px]',
         md: 'tactile-press h-8 px-3 text-xs',
         lg: 'tactile-press h-9 px-4 text-[13px]',
         icon: 'tactile-press-icon h-8 w-8',

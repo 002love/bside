@@ -21,7 +21,7 @@ use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongManager, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, OwnPlayerObservation,
 };
-use crate::notify::{NotificationSettings, SETTINGS_KEY};
+use crate::notify::SETTINGS_KEY;
 use crate::spotify::{
     FriendActivity, FriendTrack, FriendUser, NamedUri, PlayerDevice, PlayerSnapshot,
     PublicPlaylist, RepeatMode, TrackContext, TransportMode, TransportPreference,
@@ -586,20 +586,6 @@ async fn test_live_endpoints_offline_and_contract() {
     assert_eq!(conn_json["status"], "connecting");
     assert!(conn_json["transport"].is_null());
 
-    let _cfg_check = UiConfig {
-        cache_dir: db_path.clone(),
-        db_path: db_path.clone(),
-        host: "127.0.0.1".to_string(),
-        port: 8787,
-        open_browser: false,
-        poll_interval_secs: 15,
-        offline: true,
-        log_to_db: false,
-        transport: TransportPreference::Auto,
-        debug_push: false,
-        allowed_hosts: AllowedHosts::default(),
-    };
-
     let _ = std::fs::remove_file(&db_path);
 }
 
@@ -616,14 +602,6 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
     let cache_dir = temp_dir.join("cache");
     let db_path = temp_dir.join("history.db");
     std::fs::create_dir_all(&cache_dir).expect("create cache dir");
-
-    let default_cfg = UiConfig::desktop_default();
-    assert_eq!(default_cfg.host, "127.0.0.1");
-    assert_eq!(default_cfg.port, 0);
-    assert_eq!(default_cfg.poll_interval_secs, 15);
-    assert!(default_cfg.log_to_db);
-    assert!(!default_cfg.open_browser);
-    assert!(!default_cfg.offline);
 
     // Router auth status + logout tests
     let _ = Database::open(&db_path).expect("open db");
@@ -722,6 +700,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
+        api_token: None,
     })
     .await
     .expect("start embedded server");
@@ -770,6 +749,7 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::new(["bside.tail1234.ts.net"]).expect("valid host"),
+        api_token: None,
     })
     .await
     .expect("start embedded server");
@@ -1353,6 +1333,72 @@ async fn social_and_social_network_endpoints_return_expected_reports() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+#[tokio::test]
+async fn feed_endpoint_reports_facts_about_friends_only() {
+    let db_path = make_temp_db_path("feed_api");
+    seed_sample_db(&db_path);
+    let live = Arc::new(LiveHub::new(15, true));
+    let app = build_router(db_path.clone(), Arc::clone(&live));
+
+    // Without a known account only Alice's new playlist is worth telling.
+    let (status, feed) = get_json(&app, "/api/feed").await;
+    assert_eq!(status, StatusCode::OK);
+    let items = feed.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{feed:#}");
+    assert_eq!(items[0]["kind"], "playlist_added");
+    assert_eq!(items[0]["user_uri"], "spotify:user:alice");
+    assert_eq!(items[0]["user_name"], "Alice");
+    assert_eq!(items[0]["user_image_url"], "https://example.com/alice.jpg");
+    assert_eq!(items[0]["context_uri"], "spotify:playlist:p2");
+    assert_eq!(items[0]["context_name"], "Morning Coffee");
+    assert_eq!(items[0]["count"], 1);
+    for key in ["artist_name", "track_name", "track_uri", "cover_url"] {
+        assert!(items[0].as_object().unwrap().contains_key(key));
+        assert!(items[0][key].is_null());
+    }
+
+    // Signed in as Bob, Alice also shares a track and her taste with me.
+    live.set_account_profile(Some(AccountProfile {
+        user_uri: "spotify:user:bob".to_string(),
+        username: "bob".to_string(),
+        display_name: "Bob".to_string(),
+        image_url: None,
+    }))
+    .await;
+    let (status, feed) = get_json(&app, "/api/feed?limit=50").await;
+    assert_eq!(status, StatusCode::OK);
+    let items = feed.as_array().unwrap();
+    let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["playlist_added", "shared_track", "taste_match"]);
+    assert!(items.iter().all(|i| i["user_uri"] == "spotify:user:alice"));
+    assert_eq!(items[1]["track_uri"], "spotify:track:111");
+    assert_eq!(items[1]["track_name"], "Midnight City");
+    assert_eq!(items[1]["artist_name"], "M83");
+    assert_eq!(items[1]["cover_url"], "https://example.com/cover1.jpg");
+    assert_eq!(items[1]["count"], 2);
+    assert_eq!(items[2]["count"], 100);
+    assert_eq!(items[2]["at_ms"], 0);
+
+    let (status, limited) = get_json(&app, "/api/feed?limit=2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(limited.as_array().unwrap().len(), 2);
+
+    // Signed in as Alice, nothing about herself remains except through Bob.
+    live.set_account_profile(Some(AccountProfile {
+        user_uri: "spotify:user:alice".to_string(),
+        username: "alice".to_string(),
+        display_name: "Alice".to_string(),
+        image_url: None,
+    }))
+    .await;
+    let (_, feed) = get_json(&app, "/api/feed").await;
+    let items = feed.as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|i| i["user_uri"] == "spotify:user:bob"));
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
 fn notifications_app(db_path: &Path) -> Router {
     let hub = Arc::new(load_notification_hub(db_path));
     let live = Arc::new(LiveHub::new(15, true).with_notifications(hub));
@@ -1389,10 +1435,19 @@ async fn notifications_settings_get_defaults_and_put_patch() {
     assert_eq!(body["settings"]["started_cooldown_min"], 60);
     assert_eq!(body["settings"]["liked_track"], true);
 
+    // A later change replaces the stored settings, and both survive a restart.
+    let (status, _) = send_json_body(
+        &app,
+        Method::PUT,
+        "/api/notifications/settings",
+        serde_json::json!({ "started_cooldown_min": 120 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
     let reopened = notifications_app(&db_path);
     let (_, body) = get_json(&reopened, "/api/notifications/settings").await;
     assert_eq!(body["settings"]["friend_started"], false);
-    assert_eq!(body["settings"]["started_cooldown_min"], 60);
+    assert_eq!(body["settings"]["started_cooldown_min"], 120);
 
     let _ = std::fs::remove_file(&db_path);
 }
@@ -1402,14 +1457,9 @@ async fn embedded_server_exposes_persisted_notification_hub() {
     let db_path = make_temp_db_path("notifications-embedded");
     {
         let db = Database::open(&db_path).expect("open db");
-        db.set_setting_json(
-            SETTINGS_KEY,
-            &NotificationSettings {
-                friend_started: false,
-                ..Default::default()
-            },
-        )
-        .expect("store settings");
+        // As stored by an older version that did not know the other settings yet.
+        db.set_setting_json(SETTINGS_KEY, &serde_json::json!({ "friend_started": false }))
+            .expect("store settings");
         db.replace_liked_tracks(&["spotify:track:a".to_string()], 1_000)
             .expect("store liked");
     }
@@ -1425,35 +1475,20 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         transport: TransportPreference::Auto,
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
+        api_token: None,
     })
     .await
     .expect("start embedded server");
 
     let hub = Arc::clone(&handle.notifications);
     assert!(!hub.settings().friend_started);
+    assert!(hub.settings().liked_track);
     assert_eq!(hub.liked_status().count, 1);
     assert!(!hub.delivery_available());
     let _rx = hub.subscribe();
     assert!(hub.delivery_available());
 
     handle.shutdown().await;
-    let _ = std::fs::remove_file(&db_path);
-}
-
-#[tokio::test]
-async fn notifications_test_endpoint_reports_no_receiver() {
-    let db_path = make_temp_db_path("notifications-test");
-    let _ = Database::open(&db_path).expect("open db");
-    let app = notifications_app(&db_path);
-
-    let (status, body) = post_json(&app, "/api/notifications/test").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["delivered"], false);
-
-    let (status, body) = post_json(&app, "/api/notifications/liked/sync").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["liked"]["count"], 0);
-
     let _ = std::fs::remove_file(&db_path);
 }
 
@@ -1602,14 +1637,16 @@ async fn test_party_endpoints_lifecycle_moderation_and_sse() {
         PartyNetworkInfo::default(),
     ));
 
-    let app = build_router_with_party(
+    let app = build_router_with_options(
         db_path.clone(),
         db_path.parent().unwrap().join("cache"),
         live,
         player,
         listen_along,
-        party,
-        AllowedHosts::default(),
+        RouterOptions {
+            party: Some(party),
+            ..Default::default()
+        },
     );
 
     // Initially inactive

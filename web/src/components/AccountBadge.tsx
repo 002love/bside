@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   ChevronsUpDown,
   ExternalLink,
-  Filter,
   Loader2,
   LogIn,
   LogOut,
   Settings,
-  Users,
 } from 'lucide-react';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
@@ -21,8 +20,8 @@ import type { AccountProfile, LiveFriendItem } from '@/types/api';
 export interface AccountBadgeProps {
   profile: AccountProfile | null;
   liveItem?: LiveFriendItem | null;
-  isFilteredToSelf?: boolean;
-  onFilterSelf?: () => void;
+  /** Opens your own stats. */
+  onOpenStats?: () => void;
   onConnectSpotify?: () => void;
   onSignedOut?: () => void;
   onOpenSettings?: () => void;
@@ -33,8 +32,7 @@ export interface AccountBadgeProps {
 export function AccountBadge({
   profile,
   liveItem,
-  isFilteredToSelf = false,
-  onFilterSelf,
+  onOpenStats,
   onConnectSpotify,
   onSignedOut,
   onOpenSettings,
@@ -128,7 +126,7 @@ export function AccountBadge({
             {displayName}
           </div>
           {layout === 'sidebar' && (
-            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--ink-muted)]">
+            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-[var(--ink-muted)]">
               {isListening ? (
                 <>
                   <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
@@ -168,7 +166,7 @@ export function AccountBadge({
             <div className="truncate text-[13px] font-semibold text-white">
               {displayName}
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+            <p className="mt-0.5 truncate text-[12px] text-[var(--ink-muted)]">
               @{profile.username}
             </p>
           </div>
@@ -178,7 +176,7 @@ export function AccountBadge({
           <>
             <div className="mx-2 my-1 h-px bg-white/[0.06]" />
             <div className="px-2.5 py-2">
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+              <div className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
                 {isListening ? (
                   <>
                     <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
@@ -191,7 +189,7 @@ export function AccountBadge({
               <div className="mt-1 truncate text-xs font-medium text-white">
                 {liveItem.track_name}
               </div>
-              <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+              <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                 {liveItem.all_artists}
               </div>
             </div>
@@ -201,26 +199,17 @@ export function AccountBadge({
         <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
         <div className="flex flex-col gap-0.5">
-          {onFilterSelf && (
+          {onOpenStats && (
             <button
               type="button"
               onClick={() => {
-                onFilterSelf();
+                onOpenStats();
                 setOpen(false);
               }}
               className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/[0.07] hover:text-white"
             >
-              {isFilteredToSelf ? (
-                <>
-                  <Users className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
-                  <span>Show everyone</span>
-                </>
-              ) : (
-                <>
-                  <Filter className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
-                  <span>Filter to my stats</span>
-                </>
-              )}
+              <BarChart3 className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
+              <span>Your stats</span>
             </button>
           )}
           <a

@@ -18,7 +18,7 @@ export interface GenreTasteMapProps {
   avatarMap: AvatarMap;
   findUserUri: (name: string) => string | null;
   onSelectPerson?: (name: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }
 
 interface HoveredCell {
@@ -60,17 +60,17 @@ function FriendHeader({
   avatarMap,
   findUserUri,
   onSelectPerson,
-  onFilterByUser,
+  onOpenFriend,
 }: {
   name: string;
   avatarMap: AvatarMap;
   findUserUri: (name: string) => string | null;
   onSelectPerson?: (name: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }) {
   const uri = findUserUri(name);
   const img = lookupAvatar(avatarMap, uri, name);
-  const clickable = Boolean(onSelectPerson || (uri && onFilterByUser));
+  const clickable = Boolean(onSelectPerson || (uri && onOpenFriend));
   return (
     <button
       type="button"
@@ -79,7 +79,7 @@ function FriendHeader({
         if (onSelectPerson) {
           onSelectPerson(name);
         } else if (uri) {
-          onFilterByUser?.(uri);
+          onOpenFriend?.(uri);
         }
       }}
       title={clickable ? `Focus on ${name}` : name}
@@ -96,13 +96,13 @@ function SignatureList({
   avatarMap,
   findUserUri,
   onSelectPerson,
-  onFilterByUser,
+  onOpenFriend,
 }: {
   profiles: FriendGenreProfile[];
   avatarMap: AvatarMap;
   findUserUri: (name: string) => string | null;
   onSelectPerson?: (name: string) => void;
-  onFilterByUser?: (userUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
 }) {
   return (
     <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
@@ -111,7 +111,7 @@ function SignatureList({
         const img = lookupAvatar(avatarMap, uri, profile.friend);
         const top = profile.top_genres.slice(0, 3);
         const maxShare = Math.max(0.0001, ...top.map((g) => g.share));
-        const clickable = Boolean(onSelectPerson || (uri && onFilterByUser));
+        const clickable = Boolean(onSelectPerson || (uri && onOpenFriend));
 
         return (
           <div
@@ -126,7 +126,7 @@ function SignatureList({
                   if (onSelectPerson) {
                     onSelectPerson(profile.friend);
                   } else if (uri) {
-                    onFilterByUser?.(uri);
+                    onOpenFriend?.(uri);
                   }
                 }}
                 className="tactile-press inline-flex min-w-0 items-center gap-2 text-[13px] font-medium text-white transition-colors enabled:cursor-pointer enabled:hover:text-[var(--accent-ember)]"
@@ -197,7 +197,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
   avatarMap,
   findUserUri,
   onSelectPerson,
-  onFilterByUser,
+  onOpenFriend,
 }: GenreTasteMapProps) {
   const { genres, friends } = genreMap;
   const maxShare = useMemo(() => Math.max(0, ...friends.flatMap((f) => f.shares)), [friends]);
@@ -297,7 +297,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
                     avatarMap={avatarMap}
                     findUserUri={findUserUri}
                     onSelectPerson={onSelectPerson}
-                    onFilterByUser={onFilterByUser}
+                    onOpenFriend={onOpenFriend}
                   />
                 </div>
               ))}
@@ -362,7 +362,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
           avatarMap={avatarMap}
           findUserUri={findUserUri}
           onSelectPerson={onSelectPerson}
-          onFilterByUser={onFilterByUser}
+          onOpenFriend={onOpenFriend}
         />
         {friends.length > 8 && (
           <div className="pt-3">

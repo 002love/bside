@@ -1,20 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Search, X } from 'lucide-react';
 import type { FriendOption } from '@/components/FriendMultiSelect';
+import { DEFAULT_TIMEFRAME, TIMEFRAMES } from '@/components/shell/TimeControl';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PopoverSurface } from '@/components/ui/popover';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { cn } from '@/lib/utils';
 import type { TimeframeKey } from '@/types/api';
-
-export const DEFAULT_TIMEFRAME: TimeframeKey = '30';
-
-const TIMEFRAMES: { value: TimeframeKey; label: string }[] = [
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-  { value: '90', label: '90 days' },
-  { value: 'all', label: 'All time' },
-];
 
 const SEARCH_THRESHOLD = 5;
 
@@ -274,13 +266,13 @@ function FiltersPanel({
                     <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-white">
                       {friend.user_name}
                       {friend.is_self && (
-                        <span className="ml-1.5 text-[11.5px] font-normal text-[var(--ink-muted)]">
+                        <span className="ml-1.5 text-[12px] font-normal text-[var(--ink-muted)]">
                           you
                         </span>
                       )}
                     </span>
                     {typeof friend.play_count === 'number' && (
-                      <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--ink-muted)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+                      <span className="shrink-0 text-[12px] tabular-nums text-[var(--ink-muted)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
                         {friend.play_count.toLocaleString()}
                       </span>
                     )}
@@ -292,7 +284,7 @@ function FiltersPanel({
                       onClose();
                     }}
                     aria-label={`Show only ${friend.user_name}`}
-                    className="tactile-press pointer-events-none absolute right-1.5 h-6 cursor-pointer rounded-[6px] bg-[var(--surface-raised-hover)] px-2 text-[11.5px] font-medium text-white opacity-0 shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25"
+                    className="tactile-press pointer-events-none absolute right-1.5 h-6 cursor-pointer rounded-[6px] bg-[var(--surface-raised-hover)] px-2 text-[12px] font-medium text-white opacity-0 shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25"
                   >
                     Only
                   </button>

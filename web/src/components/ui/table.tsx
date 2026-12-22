@@ -37,7 +37,7 @@ export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCel
   return (
     <th
       className={cn(
-        'h-9 px-3 text-left align-middle text-[11.5px] font-medium text-[var(--ink-muted)]',
+        'h-9 px-3 text-left align-middle text-[12px] font-medium text-[var(--ink-muted)]',
         className,
       )}
       {...props}

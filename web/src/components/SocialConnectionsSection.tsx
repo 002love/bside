@@ -348,16 +348,16 @@ export function SocialConnectionsSection({
   const syncedTimeMs = report?.followers_synced_at_ms ?? report?.following_synced_at_ms ?? null;
 
   return (
-    <section className="space-y-4 border-t border-white/[0.07] pt-8">
+    <section className="space-y-4">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Users className="h-4 w-4 text-[var(--ink-muted)]" />
+          <Users className="h-4 w-4 text-[var(--ink-secondary)]" />
           <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
             Followers &amp; following
           </h2>
           {syncedTimeMs != null && (
-            <span className="text-xs text-[var(--ink-muted)]">
+            <span className="text-[13px] text-[var(--ink-secondary)]">
               &middot; Synced {formatRelativeTime(syncedTimeMs)}
             </span>
           )}
@@ -368,7 +368,7 @@ export function SocialConnectionsSection({
           <div
             role="tablist"
             aria-label="Social connections"
-            className="inline-flex items-center rounded-[8px] border border-white/[0.08] bg-white/[0.03] p-0.5"
+            className="inline-flex max-w-full items-center overflow-x-auto rounded-[8px] border border-white/[0.08] bg-white/[0.03] p-0.5"
           >
             {subTabs.map((tab) => {
               const active = subTab === tab.key;
@@ -380,10 +380,10 @@ export function SocialConnectionsSection({
                   aria-selected={active}
                   onClick={() => setSubTab(tab.key)}
                   className={cn(
-                    'tactile-press relative inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer select-none',
+                    'tactile-press relative inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium sm:h-8 transition-colors cursor-pointer select-none',
                     active
                       ? 'text-white'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                      : 'text-[var(--ink-secondary)] hover:text-white',
                   )}
                 >
                   {active && (
@@ -397,12 +397,12 @@ export function SocialConnectionsSection({
                   <RollingNumber
                     value={tab.count}
                     className={cn(
-                      'relative z-10 text-[11px]',
+                      'relative z-10 text-[12px]',
                       tab.highlight
                         ? 'text-[var(--accent-sage)] font-semibold'
                         : active
                           ? 'text-white/80'
-                          : 'text-[var(--ink-muted)]',
+                          : 'text-[var(--ink-secondary)]',
                     )}
                   />
                 </button>
@@ -426,7 +426,7 @@ export function SocialConnectionsSection({
           ))}
         </div>
       ) : !hasSyncedSocial ? (
-        <p className="py-5 text-sm text-[var(--ink-muted)]">
+        <p className="py-5 text-sm text-[var(--ink-secondary)]">
           Followers &amp; following will appear after the next profile sync.
         </p>
       ) : (
@@ -445,10 +445,10 @@ export function SocialConnectionsSection({
                           type="button"
                           onClick={() => setStatusFilter(opt.value)}
                           className={cn(
-                            'tactile-press rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors cursor-pointer',
+                            'tactile-press h-10 rounded-[6px] px-2.5 text-[13px] font-medium sm:h-8 transition-colors cursor-pointer',
                             active
                               ? 'bg-white/[0.1] text-white'
-                              : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-[var(--ink-secondary)]',
+                              : 'text-[var(--ink-secondary)] hover:bg-white/[0.05] hover:text-white',
                           )}
                         >
                           {opt.label}
@@ -459,12 +459,12 @@ export function SocialConnectionsSection({
                 )}
 
                 {subTab === 'following' && (
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.04] hover:text-[var(--ink-secondary)] select-none">
+                  <label className="inline-flex cursor-pointer items-center min-h-10 gap-1.5 rounded-[6px] px-2 text-[13px] sm:min-h-8 text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.04] hover:text-white select-none">
                     <input
                       type="checkbox"
                       checked={includeArtists}
                       onChange={(e) => setIncludeArtists(e.target.checked)}
-                      className="h-3 w-3 rounded border-white/20 bg-transparent accent-white cursor-pointer"
+                      className="h-4 w-4 rounded border-white/20 bg-transparent accent-white cursor-pointer"
                     />
                     <span>Include artists</span>
                   </label>
@@ -474,20 +474,20 @@ export function SocialConnectionsSection({
               <div className="flex flex-wrap items-center gap-2">
                 {showSearch && (
                   <div className="relative w-44 sm:w-52">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-secondary)]" />
                     <input
                       type="text"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="Filter people..."
-                      className="h-7 w-full rounded-[6px] border border-white/[0.08] bg-white/[0.03] pr-7 pl-8 text-xs text-white placeholder:text-[var(--ink-muted)] focus:border-white/[0.22] focus:outline-none"
+                      className="h-10 w-full rounded-[6px] border border-white/[0.08] bg-white/[0.03] pr-9 pl-8 text-[13px] sm:h-8 text-white placeholder:text-[var(--ink-secondary)] focus:border-white/[0.22] focus:outline-none"
                     />
                     {query && (
                       <button
                         type="button"
                         onClick={() => setQuery('')}
                         aria-label="Clear filter"
-                        className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-white cursor-pointer"
+                        className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-[var(--ink-secondary)] hover:text-white cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -496,12 +496,12 @@ export function SocialConnectionsSection({
                 )}
 
                 <div className="relative inline-flex items-center">
-                  <ArrowUpDown className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--ink-muted)]" />
+                  <ArrowUpDown className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--ink-secondary)]" />
                   <select
                     aria-label="Sort connections"
                     value={sortMode}
                     onChange={(e) => setSortMode(e.target.value as SortMode)}
-                    className="h-7 cursor-pointer appearance-none rounded-[6px] border border-white/[0.08] bg-white/[0.03] pr-6 pl-6.5 text-[11.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-white/[0.15] hover:text-white focus:border-white/[0.22] focus:outline-none"
+                    className="h-10 cursor-pointer appearance-none sm:h-8 rounded-[6px] border border-white/[0.08] bg-white/[0.03] pr-6 pl-7 text-[13px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-white/[0.15] hover:text-white focus:border-white/[0.22] focus:outline-none"
                   >
                     {SORT_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value} className="bg-[#16161b] text-white">
@@ -517,7 +517,7 @@ export function SocialConnectionsSection({
           {/* Content: Changes Sub-tab */}
           {subTab === 'changes' ? (
             changeItems.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--ink-muted)]">
+              <p className="py-6 text-sm text-[var(--ink-secondary)]">
                 No follower or following changes recorded for {userName} yet.
               </p>
             ) : (
@@ -564,7 +564,7 @@ export function SocialConnectionsSection({
                                 <button
                                   type="button"
                                   onClick={() => onSelectFriend(item.targetUri!)}
-                                  className="truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
+                                  className="truncate text-[14px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
                                 >
                                   {item.targetName}
                                 </button>
@@ -573,19 +573,19 @@ export function SocialConnectionsSection({
                                   href={spotifyUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="truncate text-[13px] font-medium text-white transition-colors hover:underline"
+                                  className="truncate text-[14px] font-medium text-white transition-colors hover:underline"
                                 >
                                   {item.targetName}
                                 </a>
                               ) : (
-                                <span className="truncate text-[13px] font-medium text-white">
+                                <span className="truncate text-[14px] font-medium text-white">
                                   {item.targetName}
                                 </span>
                               )}
 
                               <span
                                 className={cn(
-                                  'text-xs font-medium',
+                                  'text-[13px] font-medium',
                                   isAdded ? 'text-[var(--accent-sage)]' : 'text-[var(--danger)]',
                                 )}
                               >
@@ -596,7 +596,7 @@ export function SocialConnectionsSection({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2">
-                          <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+                          <span className="font-mono text-[12px] text-[var(--ink-secondary)] tabular-nums">
                             {formatRelativeTime(item.timestampMs)}
                           </span>
                           {spotifyUrl && (
@@ -606,7 +606,7 @@ export function SocialConnectionsSection({
                               rel="noreferrer"
                               title="Open in Spotify"
                               aria-label={`Open ${item.targetName} in Spotify`}
-                              className="tactile-press-icon inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                              className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                             </a>
@@ -619,7 +619,7 @@ export function SocialConnectionsSection({
               </div>
             )
           ) : visibleEdges.length === 0 ? (
-            <p className="py-6 text-sm text-[var(--ink-muted)]">
+            <p className="py-6 text-sm text-[var(--ink-secondary)]">
               {query.trim()
                 ? `No matches for "${query.trim()}".`
                 : subTab === 'mutuals'
@@ -658,7 +658,7 @@ export function SocialConnectionsSection({
                                 onClick={() => onSelectFriend(item.target_uri)}
                                 title={`View ${item.target_name}'s profile`}
                                 className={cn(
-                                  'truncate text-[13px] font-medium transition-colors hover:text-[var(--accent-ember)] cursor-pointer',
+                                  'truncate text-[14px] font-medium transition-colors hover:text-[var(--accent-ember)] cursor-pointer',
                                   isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
                                 )}
                               >
@@ -670,7 +670,7 @@ export function SocialConnectionsSection({
                                 target="_blank"
                                 rel="noreferrer"
                                 className={cn(
-                                  'truncate text-[13px] font-medium transition-colors hover:underline',
+                                  'truncate text-[14px] font-medium transition-colors hover:underline',
                                   isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
                                 )}
                               >
@@ -679,7 +679,7 @@ export function SocialConnectionsSection({
                             ) : (
                               <span
                                 className={cn(
-                                  'truncate text-[13px] font-medium',
+                                  'truncate text-[14px] font-medium',
                                   isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
                                 )}
                               >
@@ -689,7 +689,7 @@ export function SocialConnectionsSection({
 
                             {item.is_tracked_friend && (
                               <span
-                                className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-muted)]"
+                                className="inline-flex items-center gap-1 text-[12px] text-[var(--ink-secondary)]"
                                 title="Tracked in your circle"
                               >
                                 <UserCheck className="h-3 w-3" />
@@ -697,23 +697,23 @@ export function SocialConnectionsSection({
                             )}
 
                             {item.target_type === 'artist' && (
-                              <span className="text-[11px] text-[var(--ink-muted)]">Artist</span>
+                              <span className="text-[12px] text-[var(--ink-secondary)]">Artist</span>
                             )}
 
                             {item.is_mutual && !isRemoved && subTab !== 'mutuals' && (
-                              <span className="text-[11.5px] font-medium text-[var(--accent-blue)]">
+                              <span className="text-[12px] font-medium text-[var(--accent-blue)]">
                                 Mutual
                               </span>
                             )}
 
                             {item.is_new && !isRemoved && (
-                              <span className="text-[11.5px] font-medium text-[var(--accent-sage)]">
+                              <span className="text-[12px] font-medium text-[var(--accent-sage)]">
                                 New
                               </span>
                             )}
 
                             {isRemoved && (
-                              <span className="text-[11.5px] font-medium text-[var(--danger)]">
+                              <span className="text-[12px] font-medium text-[var(--danger)]">
                                 {removedLabel}
                                 {item.removed_at_ms
                                   ? ` · ${formatRelativeTime(item.removed_at_ms)}`
@@ -731,7 +731,7 @@ export function SocialConnectionsSection({
                               ? new Date(item.first_seen_ms).toLocaleString()
                               : undefined
                           }
-                          className="text-[11.5px] text-[var(--ink-muted)] tabular-nums"
+                          className="text-[12px] text-[var(--ink-secondary)] tabular-nums"
                         >
                           {formatSinceLabel(item)}
                         </span>
@@ -743,7 +743,7 @@ export function SocialConnectionsSection({
                             rel="noreferrer"
                             title="Open in Spotify"
                             aria-label={`Open ${item.target_name} in Spotify`}
-                            className="tactile-press-icon inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--ink-muted)] opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                            className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>

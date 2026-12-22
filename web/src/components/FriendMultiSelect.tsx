@@ -151,7 +151,7 @@ export function FriendMultiSelect({
             )}
             <span className="whitespace-nowrap">Everyone</span>
             {friends.length > 0 && (
-              <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
+              <span className="tabular-nums text-[12px] text-[var(--ink-muted)]">
                 {friends.length}
               </span>
             )}
@@ -208,7 +208,7 @@ export function FriendMultiSelect({
               type="button"
               onClick={selectAll}
               className={cn(
-                'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                'rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer',
                 selectedUsers.length === 0
                   ? 'bg-[var(--bg-active)] text-[var(--ink-primary)]'
                   : 'text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]',
@@ -221,7 +221,7 @@ export function FriendMultiSelect({
                 type="button"
                 onClick={selectOnlyMe}
                 className={cn(
-                  'rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                  'rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer',
                   isOnlyMeActive
                     ? 'bg-[var(--bg-active)] text-[var(--ink-primary)]'
                     : 'text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]',
@@ -235,7 +235,7 @@ export function FriendMultiSelect({
                 type="button"
                 onClick={selectLiveNow}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer',
                   isLiveNowActive
                     ? 'bg-[var(--bg-active)] text-[var(--accent-sage)]'
                     : 'text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-sage)]',
@@ -251,7 +251,7 @@ export function FriendMultiSelect({
             <button
               type="button"
               onClick={selectAll}
-              className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+              className="inline-flex items-center gap-1 text-[12px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
               title="Clear selection"
             >
               <X className="h-3 w-3" />
@@ -334,10 +334,10 @@ export function FriendMultiSelect({
                           {friend.user_name}
                         </span>
                         {friend.is_self && (
-                          <span className="text-[10px] text-[var(--ink-muted)]">You</span>
+                          <span className="text-[12px] text-[var(--ink-muted)]">You</span>
                         )}
                         {friend.is_live && (
-                          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-[var(--accent-sage)]">
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-[var(--accent-sage)]">
                             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-sage)]" />
                             Live
                           </span>
@@ -348,7 +348,7 @@ export function FriendMultiSelect({
 
                   <div className="relative flex shrink-0 items-center">
                     {typeof friend.play_count === 'number' && (
-                      <span className="tabular-nums text-[11px] text-[var(--ink-muted)] group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity">
+                      <span className="tabular-nums text-[12px] text-[var(--ink-muted)] group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity">
                         {friend.play_count.toLocaleString()}
                       </span>
                     )}
@@ -360,7 +360,7 @@ export function FriendMultiSelect({
                       }}
                       title={`Solo filter to ${friend.user_name}`}
                       className={cn(
-                        'tactile-press rounded-[5px] border border-white/[0.12] bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-white transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.16] cursor-pointer',
+                        'tactile-press rounded-[5px] border border-white/[0.12] bg-white/[0.08] px-1.5 py-0.5 text-[12px] font-medium text-white transition-[opacity,background-color,color] duration-150 hover:bg-white/[0.16] cursor-pointer',
                         typeof friend.play_count === 'number'
                           ? 'absolute right-0 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'
                           : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto',
@@ -375,10 +375,10 @@ export function FriendMultiSelect({
           )}
         </div>
 
-        <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-[11px] leading-snug text-[var(--ink-muted)]">
+        <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-[12px] leading-snug text-[var(--ink-muted)]">
           <span className="inline-flex items-center gap-1.5">
             <span>Press</span>
-            <kbd className="rounded border border-white/[0.14] bg-white/[0.06] px-1 py-px font-mono text-[10px] text-[var(--ink-secondary)]">
+            <kbd className="rounded border border-white/[0.14] bg-white/[0.06] px-1 py-px font-mono text-[12px] text-[var(--ink-secondary)]">
               F
             </kbd>
             <span>to filter · Filters views & sidebar</span>
