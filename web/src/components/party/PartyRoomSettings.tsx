@@ -13,7 +13,7 @@ import { SegmentedControl } from '@/components/ui/segmented';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { partyLanCommand } from '@/lib/partyApi';
 import { cn } from '@/lib/utils';
-import type { PartyNetworkInfo } from '@/types/party';
+import type { PartyNetworkInfo, PartyRelayStatus } from '@/types/party';
 
 export const MIN_SONGS_PER_GUEST = 1;
 export const MAX_SONGS_PER_GUEST = 20;
@@ -50,6 +50,10 @@ export interface PartyRoomSettingsProps {
   onPublicUrlChange: (value: string) => void;
   onPublicUrlCommit?: () => void;
 
+  useRelay: boolean;
+  onUseRelayChange: (value: boolean) => void;
+  relay: PartyRelayStatus | null | undefined;
+
   network: PartyNetworkInfo | null | undefined;
 
   devices?: { id: string; name: string }[];
@@ -84,6 +88,9 @@ export function PartyRoomSettings({
   publicUrl,
   onPublicUrlChange,
   onPublicUrlCommit,
+  useRelay,
+  onUseRelayChange,
+  relay,
   network,
   devices = [],
   deviceId = null,
@@ -92,6 +99,9 @@ export function PartyRoomSettings({
   layout = 'stack',
 }: PartyRoomSettingsProps) {
   const songs = rules.max_tracks_per_guest;
+  const hasOwnAddress = publicUrl.trim() !== '';
+  const relayName = relay?.server?.replace(/^https?:\/\//, '');
+  const isShared = Boolean(relayName) && useRelay && !hasOwnAddress;
 
   const roomAndRules = (
     <>
@@ -173,11 +183,31 @@ export function PartyRoomSettings({
     <>
       <SettingsSection title="Sharing">
         <SettingsGroup disabled={disabled}>
-          <WifiRow network={network} />
+          {relayName && (
+            <SettingsSwitchRow
+              label="Open to any network"
+              description={
+                hasOwnAddress ? (
+                  'Not needed while you use your own address.'
+                ) : (
+                  <>
+                    Guests come in through{' '}
+                    <span className="font-mono text-[12px] text-white">{relayName}</span>, so they
+                    don&rsquo;t need your Wi-Fi. It passes on the party and stores none of it.
+                  </>
+                )
+              }
+              checked={useRelay && !hasOwnAddress}
+              disabled={hasOwnAddress}
+              onCheckedChange={onUseRelayChange}
+            />
+          )}
+          {/* With a relay nobody has to restart bside, so this only matters without one. */}
+          {!isShared && <WifiRow network={network} />}
           <SettingsRow
             htmlFor="party-public-url"
-            label="Public link"
-            description="For friends outside your Wi-Fi: a Tailscale Funnel, Cloudflare Tunnel or ngrok address. Only the party page is reachable through it."
+            label="Your own address"
+            description="Optional: a domain, Tailscale Funnel or Cloudflare Tunnel that leads to this bside. Only the party page is reachable through it."
           >
             <input
               id="party-public-url"

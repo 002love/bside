@@ -37,6 +37,7 @@ import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
+import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache } from '@/lib/resourceCache';
 import {
   currentSettingsShortcutLabel,
@@ -815,8 +816,13 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  if (guestPartyCode) {
-    return <PartyGuestPage code={guestPartyCode} />;
+  const guestApi = useMemo(
+    () => (guestPartyCode ? directPartyGuest(guestPartyCode) : null),
+    [guestPartyCode],
+  );
+
+  if (guestApi) {
+    return <PartyGuestPage key={guestPartyCode} api={guestApi} />;
   }
 
   return (

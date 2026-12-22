@@ -150,6 +150,9 @@ function RoomSettingsBody({
         publicUrl={publicUrl}
         onPublicUrlChange={setPublicUrl}
         onPublicUrlCommit={commitPublicUrl}
+        useRelay={settings.use_relay}
+        onUseRelayChange={(use_relay) => void party.updateSettings({ use_relay })}
+        relay={state.relay}
         network={state.network}
         devices={devices}
         deviceId={settings.device_id}
