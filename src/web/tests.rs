@@ -650,7 +650,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         bad_complete["error"]
             .as_str()
             .unwrap_or("")
-            .contains("does not match")
+            .contains("belongs to an earlier sign-in")
     );
 
     // Cancelling clears pending session and releases port 8898
@@ -672,7 +672,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         no_session["error"]
             .as_str()
             .unwrap_or("")
-            .contains("No active Spotify login session")
+            .contains("This sign-in is no longer active")
     );
 
     // Write dummy credentials.json and verify logout removes it and sets unauthenticated

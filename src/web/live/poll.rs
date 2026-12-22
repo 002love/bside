@@ -407,6 +407,18 @@ pub(in crate::web) fn spawn_live_stream(
                 continue;
             }
 
+            // Someone just signed in: stop asking for it while the first snapshot is on its way.
+            let prev = live.snapshot().await;
+            if prev.status == "unauthenticated" {
+                live.publish(LiveSnapshot {
+                    status: "connecting".to_string(),
+                    message: Some("Connecting to Spotify...".to_string()),
+                    updated_at_ms: Some(Utc::now().timestamp_millis()),
+                    ..prev
+                })
+                .await;
+            }
+
             // The account's own session drives its player, playback controls and Liked Songs
             // sync. `own_check` rebuilds it whenever it fails to connect or breaks later on.
             let cached_account = cached_username(&cache_dir);

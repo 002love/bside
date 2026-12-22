@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MotionGlobalConfig } from 'motion/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Onboarding, type OnboardingProps } from './Onboarding';
+import type { LiveSnapshot } from '@/types/api';
+
+// Motion keeps the `requestAnimationFrame` it finds on import, so the clock is replaced before that.
+vi.hoisted(() => vi.useFakeTimers());
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const AUTH_URL = 'https://accounts.spotify.com/authorize?state=1';
+const ROBIN = { user_uri: 'me', username: 'id31', display_name: 'robin', image_url: null };
+
+let container: HTMLDivElement;
+let root: Root;
+let authenticated: boolean;
+let inProgress: boolean;
+let completeReply: { status: number; body: unknown };
+let requests: { url: string; body: unknown }[];
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+const live = (friends: unknown[]) =>
+  ({ connected: true, status: 'live', account_uri: 'me', friends }) as unknown as LiveSnapshot;
+
+const props: OnboardingProps = {
+  open: true,
+  snapshot: null,
+  hasArchive: false,
+  onConnected: () => {},
+  onClose: () => {},
+};
+
+const render = (patch: Partial<OnboardingProps> = {}) =>
+  act(async () => root.render(<Onboarding {...props} {...patch} />));
+
+/** Lets polling, requests and step changes run. React only renders between the slices. */
+const settle = async (ms = 1200) => {
+  for (let slice = 0; slice < 10; slice += 1) {
+    await act(async () => vi.advanceTimersByTimeAsync(ms / 10));
+  }
+};
+
+const text = () => document.querySelector('[role="dialog"]')?.textContent ?? '';
+const control = (label: string) => {
+  const found = [...document.querySelectorAll<HTMLElement>('button, a')].find(
+    (el) => el.textContent?.trim() === label || el.getAttribute('aria-label') === label,
+  );
+  if (!found) throw new Error(`No control "${label}" in: ${text()}`);
+  return found;
+};
+const click = async (label: string) => {
+  await act(async () => control(label).click());
+  await settle(600);
+};
+
+async function paste(value: string) {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(event, { clipboardData: { getData: () => value } });
+  await act(async () => document.querySelector('input')!.dispatchEvent(event));
+  await settle(600);
+}
+
+beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+  authenticated = false;
+  inProgress = false;
+  completeReply = { status: 200, body: { ok: true, authenticated: true } };
+  requests = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      requests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url === '/api/auth/login') {
+        inProgress = true;
+        return json({ auth_url: AUTH_URL, redirect_uri: 'http://127.0.0.1:8898/login' });
+      }
+      if (url === '/api/auth/status') {
+        return json({ authenticated, in_progress: inProgress, account_profile: authenticated ? ROBIN : null });
+      }
+      if (url === '/api/auth/complete') {
+        authenticated = completeReply.status === 200;
+        return json(completeReply.body, completeReply.status);
+      }
+      return json({});
+    }),
+  );
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  // jsdom can't follow links to other sites.
+  document.addEventListener('click', preventNavigation);
+});
+
+const preventNavigation = (event: Event) => event.preventDefault();
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  document.removeEventListener('click', preventNavigation);
+});
+
+describe('Onboarding', () => {
+  it('goes from the welcome to the app when Spotify sends the browser back', async () => {
+    const onConnected = vi.fn();
+    const onClose = vi.fn();
+    await render({ onConnected, onClose });
+    await settle(100);
+    expect(text()).toContain('See what your friends are playing');
+    expect(control('Continue with Spotify').getAttribute('href')).toBe(AUTH_URL);
+
+    await click('Continue with Spotify');
+    expect(text()).toContain('Now press Agree on Spotify');
+    expect(onConnected).not.toHaveBeenCalled();
+
+    authenticated = true;
+    await settle(2000);
+    expect(onConnected).toHaveBeenCalledTimes(1);
+    expect(text()).toContain('Hi, robin');
+    expect(text()).toContain('Looking for your friends');
+
+    await render({
+      onConnected,
+      onClose,
+      hasArchive: true,
+      snapshot: live([{ user_uri: 'a', user_name: 'Ana', track_name: 'Song', playing: true }]),
+    });
+    await settle();
+    expect(text()).toContain('We found 1 friend');
+
+    // Recording started meanwhile; that must not turn a first run into a plain sign-in.
+    await click('Continue');
+    expect(text()).toContain('Good to know');
+    await click('Open bside');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a pasted address at once and shows why it was refused', async () => {
+    await render();
+    await settle(100);
+    await click('Continue with Spotify');
+    await click('Finish it here');
+
+    completeReply = { status: 400, body: { error: 'That address belongs to an earlier sign-in.' } };
+    await paste('http://127.0.0.1:8898/login?code=old');
+    expect(text()).toContain('That address belongs to an earlier sign-in.');
+
+    completeReply = { status: 200, body: { ok: true, authenticated: true } };
+    await paste('http://127.0.0.1:8898/login?code=new');
+    expect(requests.filter((r) => r.url === '/api/auth/complete').map((r) => r.body)).toEqual([
+      { input: 'http://127.0.0.1:8898/login?code=old' },
+      { input: 'http://127.0.0.1:8898/login?code=new' },
+    ]);
+    await settle();
+    expect(text()).toContain('Hi, robin');
+  });
+
+  it('explains how friends appear when there are none', async () => {
+    authenticated = true;
+    await render({ snapshot: live([]) });
+    await settle(2000);
+    expect(text()).toContain('Follow them on Spotify');
+    expect(text()).toContain('Ask them to share what they play');
+  });
+
+  it('can be put off only when there are recorded plays to go back to', async () => {
+    const onClose = vi.fn();
+    await render({ onClose });
+    await settle(100);
+    expect(() => control('Not now')).toThrow();
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await render({ onClose, hasArchive: true });
+    expect(text()).toContain('Back to your friends');
+    await click('Not now');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a link that stopped working, and cancels an unfinished sign-in', async () => {
+    await render();
+    await settle(100);
+    const logins = () => requests.filter((r) => r.url === '/api/auth/login').length;
+    await settle(5000);
+    expect(logins()).toBe(1);
+    inProgress = false;
+    await settle(5000);
+    expect(logins()).toBe(2);
+
+    await render({ open: false });
+    await settle(1000);
+    expect(requests.some((r) => r.url === '/api/auth/cancel')).toBe(true);
+  });
+});

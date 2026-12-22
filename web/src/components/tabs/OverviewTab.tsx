@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  ChartNoAxesColumn,
   Clock,
   Disc3,
   ExternalLink,
@@ -237,9 +238,13 @@ export function OverviewTab({
       <div className="w-full">
         <div className="px-6 py-8 lg:px-8">
           <EmptyState
-            title={days == null ? 'Nothing recorded yet' : 'Nothing recorded in this period'}
-            description="Plays show up here while bside is running and connected to Spotify. A longer period may have more."
-            command="bside watch"
+            icon={ChartNoAxesColumn}
+            title={days == null || days >= 30 ? 'Your stats start here' : 'Nothing recorded in this period'}
+            description={
+              days == null || days >= 30
+                ? 'bside counts songs while it’s running. Play some music and the first numbers appear here.'
+                : 'bside counts songs while it’s running. A longer period may have more.'
+            }
           />
         </div>
       </div>

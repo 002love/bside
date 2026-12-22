@@ -2,10 +2,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Download,
+  History as HistoryIcon,
   Loader2,
   Lock,
   Repeat,
   Search,
+  SearchX,
   SkipForward,
   X,
 } from 'lucide-react';
@@ -672,19 +674,19 @@ export const HistoryTab = memo(function HistoryTab({
       ) : !loading && filteredItems.length === 0 ? (
         <div className="py-10">
           <EmptyState
+            icon={debouncedQuery || hasActiveLocalFilter ? SearchX : HistoryIcon}
             title={
               debouncedQuery || hasActiveLocalFilter
                 ? 'No matching listens'
-                : 'No history recorded yet'
+                : 'No songs here yet'
             }
             description={
               debouncedQuery
                 ? `No listens matched "${debouncedQuery}" in the current view.`
                 : hasActiveLocalFilter
                   ? `No ${playbackFilter} listens found in the currently loaded history.`
-                  : 'Run bside watch to begin logging Spotify Friend Activity.'
+                  : 'Every song you and your friends play while bside is running lands in this list.'
             }
-            command={debouncedQuery || hasActiveLocalFilter ? undefined : 'bside watch'}
           />
         </div>
       ) : (
