@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+
+use axum::body::Bytes;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
@@ -42,6 +45,36 @@ fn cache_control(path: &str) -> HeaderValue {
     } else {
         "no-cache"
     })
+}
+
+/// The page a relay shows to party guests. It is built apart from the dashboard, for its own path.
+pub(super) struct GuestPage;
+
+impl GuestPage {
+    const FOLDER: &str = "p";
+
+    pub fn html() -> Option<Bytes> {
+        Some(Self::file("guest.html")?.1)
+    }
+
+    /// Something the page loads, with its content type.
+    pub fn asset(name: &str) -> Option<(String, Bytes)> {
+        // Debug builds read from the disk, where `..` would lead to the dashboard.
+        let is_name = name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        Self::file(&format!("assets/{name}")).filter(|_| is_name)
+    }
+
+    fn file(path: &str) -> Option<(String, Bytes)> {
+        let file = WebAssets::get(&format!("{}/{path}", Self::FOLDER))?;
+        let content_type = mime_guess::from_path(path).first_or_octet_stream();
+        let bytes = match file.data {
+            Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+            Cow::Owned(bytes) => Bytes::from(bytes),
+        };
+        Some((content_type.to_string(), bytes))
+    }
 }
 
 fn asset_response(path: &str, bytes: Vec<u8>) -> Response {

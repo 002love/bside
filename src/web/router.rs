@@ -75,7 +75,8 @@ pub struct RouterOptions {
     pub api_token: Option<ApiToken>,
     pub embeds: Option<Arc<EmbedHub>>,
     pub party: Option<Arc<PartyManager>>,
-    /// Starts the task that sends cards to a relay, until this turns `true`.
+    /// Starts the tasks that send cards to a relay and keep a party open there, until this turns
+    /// `true`.
     pub relay_until: Option<watch::Receiver<bool>>,
 }
 
@@ -167,7 +168,8 @@ pub fn build_router_with_options(
         lrclib_client: build_lrclib_client(),
     };
     if let Some(shutdown) = options.relay_until {
-        tokio::spawn(relay::client::publish(state.clone(), shutdown));
+        tokio::spawn(relay::client::publish(state.clone(), shutdown.clone()));
+        tokio::spawn(relay::party::host::keep_open(state.clone(), shutdown));
     }
 
     let api_router = Router::new()

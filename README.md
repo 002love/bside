@@ -21,7 +21,7 @@
 - **Listen Along**: follow a friend and your Spotify jumps to their track and position, then stays in sync through track changes, pauses and drift.
 - **Hidden Playlist Rebuild**: reconstruct friends' Liked Songs and private playlists from observed plays, then export them as Spotify links, M3U8, CSV or JSON.
 - **Zero `sp_dc` cookies**: sign in with Spotify's OAuth flow through [`librespot`](https://github.com/librespot-org/librespot). No cookie scraping, no headless browser, no developer app to register.
-- **Local-first**: one binary with embedded SQLite and an embedded web UI. Your data stays on your machine unless you turn on [cards through a relay](#cards-without-a-public-server).
+- **Local-first**: one binary with embedded SQLite and an embedded web UI. Your data stays on your machine, with two exceptions you control: [cards through a relay](#cards-without-a-public-server), which are off by default, and a [party queue](#party-queue) while it runs.
 
 https://github.com/user-attachments/assets/5847103a-a3b8-4106-99fd-20f26e454562
 
@@ -265,6 +265,19 @@ Two more pages open from what they act on: **Listen along** (sync status, drift 
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
+### Party queue
+
+Guests add songs to your Spotify queue from their phones. Open **Party queue**, press **Start the party** and show the QR code. Guests need no Spotify account and no app, and they do not have to be on your Wi-Fi: the link goes through the shared relay at `https://bside.dentry.rocks`, run by the author of bside. Your bside opens the connection to it, so there are no ports to open and no tunnel to set up. This works with `bside ui` and with the desktop app.
+
+- Guests can join, see what plays and what comes next, search, and add songs. Nothing else of your bside can be reached through the relay, neither the dashboard nor the player.
+- You decide how many songs a guest can have waiting, how long they wait between requests and whether they have to give a name. You can pause requests, block a guest and make a new link. Blocking also covers the guest's address, unless other guests are at the party from the same one, as on a shared Wi-Fi.
+- When you end the party, the link stops working. If only your connection drops, the link and the QR code stay the same, and guests see that you are offline until you are back. After 15 minutes the relay gives up and closes the room.
+- If the relay cannot be reached, the party starts anyway with a local link, and bside keeps trying. Phones on your Wi-Fi can open the local link if you started bside with `bside ui --host 0.0.0.0`.
+- To do without the relay, turn off **Open to any network** in the room settings, or enter **Your own address** there: a domain, Tailscale Funnel or Cloudflare Tunnel that leads to your bside. Only the party page is reachable through it.
+- If you entered a relay of your own for README cards, parties use it too.
+
+What goes through the relay is under [Data & privacy](#data--privacy).
+
 ### README cards and OBS overlay
 
 <picture>
@@ -312,10 +325,12 @@ Exactly what is sent, and how to delete it, is under [Data & privacy](#data--pri
 bside relay --client-ip-header CF-Connecting-IP   # behind Cloudflare
 ```
 
-The relay listens on `127.0.0.1:8790` and speaks plain HTTP, so put a proxy with HTTPS in front of it. It needs no Spotify account, serves nothing but the cards, and keeps one row per bside in `relay.db`.
+The relay listens on `127.0.0.1:8790` and speaks plain HTTP, so put a proxy with HTTPS in front of it. It needs no Spotify account and serves nothing but the cards and the pages for party guests. In `relay.db` it keeps one row per bside that shares cards, and the key it signs room codes with. Parties are only in memory. If you keep `relay.db`, their links survive a restart of the relay.
 
-- The cards are under `/cards/`, and bside sends its updates to `/api/v1/cards/`. If the host name also serves something else, pass on both paths.
-- `--client-ip-header` names the header in which your proxy passes on the visitor's address: `CF-Connecting-IP` for Cloudflare, `X-Forwarded-For` for most others. New slots are limited to 3 per hour and address. Without this option everyone behind the proxy counts as one visitor. Set it only if the relay cannot be reached without the proxy, because anyone could forge the header otherwise.
+- The cards are under `/cards/`, the pages for guests under `/p/`, and bside talks to the relay under `/api/v1/`. If the host name also serves something else, pass on all three paths.
+- The host of a party holds a WebSocket open at `/api/v1/party/host`, and guests read an event stream under `/p/`. The proxy must allow WebSockets and must not buffer or cache these answers. Caddy and Cloudflare do that by themselves; nginx needs the `Upgrade` and `Connection` headers and `proxy_read_timeout` above 30 seconds.
+- `--max-rooms` is the number of parties at the same time, 200 by default. With 0 the relay only serves cards, and parties fall back to their local link. One party has room for 300 guests.
+- `--client-ip-header` names the header in which your proxy passes on the visitor's address: `CF-Connecting-IP` for Cloudflare, `X-Forwarded-For` for most others. New slots are limited to 3 per hour and address, new parties to 20, and wrong party codes to 30 per minute. Without this option everyone behind the proxy counts as one visitor, and hosts cannot block guests by their address. Set it only if the relay cannot be reached without the proxy, because anyone could forge the header otherwise.
 - Cards ask GitHub's image proxy not to cache them, and let Cloudflare keep them for 20 seconds. In Cloudflare, set **Caching → Configuration → Browser Cache TTL** to **Respect Existing Headers**, or it replaces the first part.
 - `bside relay block <ID>` takes a card down for good, `unblock` allows it again. The id is the part after `/cards/` in the address. Pass the same `--db` as the running relay, if you set one.
 
@@ -346,7 +361,7 @@ Global options work with every command: `--db <PATH>` (SQLite file) and `--cache
 | `bside watch` | Foreground logger: realtime feed, plays, skips, repeats, sessions, profile sync | `-f, --friend` (repeatable), `-i, --interval <SECS>` (15, min 10), `--profile-interval <SECS>` (1800, `0` disables), `--max-inferred-repeats <N>` (0 = off), `--transport <auto\|dealer\|mercury\|poll>` (auto), `--debug-push` |
 | `bside ui` | Local web dashboard with live feed, player and Listen Along. Logs to SQLite unless told not to. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--poll-interval <SECS>` (15), `--offline` (archive only), `--no-log`, `--transport`, `--debug-push`, `--allow-host <HOST>` (repeatable; env `BSIDE_ALLOWED_HOSTS`), `--api-token <TOKEN>` (env `BSIDE_API_TOKEN`) |
 | `bside demo` | Full dashboard over a made-up friend circle and real albums, with a simulated live feed, player and Listen Along. No Spotify account needed. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--seed <N>` (1), `--data-dir <DIR>` (keep the generated archive instead of a temp dir), `--live-pace <X>` (1.0; higher means more track changes and friends tuning in), `--allow-host <HOST>`, `--api-token <TOKEN>` |
-| `bside relay` | Public server that draws README cards for people whose bside GitHub cannot reach. See [Run your own relay](#run-your-own-relay). | `--host <IP>` (127.0.0.1), `--port <PORT>` (8790), `--client-ip-header <NAME>` (env `BSIDE_RELAY_CLIENT_IP_HEADER`), `--max-slots <N>` (10000), `block <ID>`, `unblock <ID>` |
+| `bside relay` | Public server that draws README cards for people whose bside GitHub cannot reach, and lets guests into their parties. See [Run your own relay](#run-your-own-relay). | `--host <IP>` (127.0.0.1), `--port <PORT>` (8790), `--client-ip-header <NAME>` (env `BSIDE_RELAY_CLIENT_IP_HEADER`), `--max-slots <N>` (10000), `--max-rooms <N>` (200, `0` = no parties), `block <ID>`, `unblock <ID>` |
 | `bside service` | Background logger (launchd, systemd `--user`, Task Scheduler) | `install` (`-f`, `-i`, `--profile-interval`, `--max-inferred-repeats`), `uninstall`, `start`, `stop`, `status`, `logs` (`-n, --lines <N>`, 50) |
 | `bside profiles` | Stored profiles: followers, public playlists, recently played artists | `-f, --friend`, `--refresh` (fetch fresh snapshots first) |
 | `bside changes` | Changelog of profile, follower and playlist changes | `-f, --friend`, `-d, --days <N>`, `-l, --limit <N>` (30) |
@@ -422,17 +437,24 @@ Everything bside records lives in one directory on your machine:
 | `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
 | `history.db` (+ `-wal`, `-shm`) | SQLite database: listens, sessions, contexts, profiles, changelog, social graph |
 | `bside.log` | Output of the background service |
-| `relay.db` | Only if you run `bside relay`: the latest state of every card on it |
+| `relay.db` | Only if you run `bside relay`: the latest state of every card on it, and the key it signs party codes with |
 
 - Override the locations with `--cache-dir <DIR>` and `--db <PATH>`. `bside service install` writes them into the service definition. The desktop app always uses the defaults, so it shares data with the CLI.
 - To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
-- By default bside talks only to Spotify: OAuth, the access point, spclient, Dealer and Mercury. There is no telemetry and no analytics. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts.
-- **Cards through a relay** are the one feature that sends your listening to another server. They are off by default, and bside does not contact a relay until you turn them on. The server is the shared relay at `bside.dentry.rocks`, run by the author of bside, or the one whose address you enter. While they are on:
+- Until you start a party or turn on cards through a relay, bside talks only to Spotify: OAuth, the access point, spclient, Dealer and Mercury. There is no telemetry and no analytics. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts.
+- Two features send data to another server: cards through a relay and the party queue. `bside demo` does not contact the shared relay for either.
+- **Cards through a relay** are off by default, and bside does not contact a relay for them until you turn them on. The server is the shared relay at `bside.dentry.rocks`, run by the author of bside, or the one whose address you enter. While they are on:
   - **What is sent**: the track you are playing or played last (title, artists, its Spotify link unless it is a local file, cover address and colours, length, position, whether it is paused), and for the last 7, 30 and 90 days your totals per day or week for plays, minutes and different tracks, with the names and cover colours of the artists your cards show. Never your Spotify name or credentials, single plays from your history, or anything about your friends. Like any server, the relay also sees your IP address; it uses it to limit new registrations and does not save it.
   - **When**: when the track changes, is paused or skipped to another position, at most every 15 seconds; at least every 5 minutes while music plays; totals every 15 minutes if they changed. If you turn off the now-playing or the stats card in the settings, that part is not sent.
   - **Who sees it**: anyone who has the card address. The relay keeps only the latest state, no history.
   - **Your readers**: GitHub loads the cards for them, so the relay does not see who looks at your README. A click on the now-playing card goes through the relay, which then sees the reader's IP address. It does not save it.
   - **How to delete it**: turn the switch off. bside asks the relay to delete your slot at once, and the settings tell you if the relay did not answer; bside then tries again until it does. A card can stay in caches for about 20 seconds more. A slot that hears nothing for 30 days is deleted by itself. If you turn the switch on again, you get the same address back.
+- **A party queue** goes through the same relay by default, so guests can join from any network. bside contacts the relay for it when you start the party, not before, and closes the connection when the party ends. While it runs:
+  - **What the relay passes on**: the name of the room, which contains your Spotify display name unless you choose another; what is playing and the next songs in your queue; the songs guests added and the names they gave; what guests search for and what is found. Never your credentials, your history or anything about your friends.
+  - **What it keeps**: nothing. The current state is in memory until the party ends, or until you have been offline for 15 minutes. It is neither saved nor written to a log.
+  - **Who sees it**: anyone who has the link. The code in it is random, and guessing codes is limited. The relay itself could read what it passes on, so use your own address or [your own relay](#run-your-own-relay) if you would rather not trust ours.
+  - **Your guests**: the relay sees their IP address, like any server, and tells it to your bside, so that blocking someone works. Both only keep it in memory. A cookie with a random id, valid for a day, lets the relay recognise a guest who comes back. Their browser loads covers from Spotify's CDN and fonts from Google Fonts.
+  - **How to turn it off**: switch off **Open to any network** in the room settings before you start. Like all room settings, it is back to its default after a restart of bside.
 - The dashboard binds to `127.0.0.1` by default and has **no authentication**. Anyone who can reach the port can read your history and control your playback. Only use `--host 0.0.0.0` on a trusted network or behind an authenticating proxy.
 - Against DNS rebinding and cross-site requests, the dashboard only answers requests whose `Host` is `localhost` or an IP address, and rejects state-changing requests from other origins. To open it under a host name through a reverse proxy, allow that name: `bside ui --allow-host my-pc.tailnet.ts.net` (repeatable or comma-separated, or `BSIDE_ALLOWED_HOSTS`). The proxy must keep the browser's `Host` and, when it terminates TLS, send `X-Forwarded-Proto: https`. Tailscale Serve (`tailscale serve --bg 8787`) and Caddy do both by default; nginx needs `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`. Tailscale Funnel would put the dashboard on the public internet, so stick to Serve.
 - Public embeds are the exception to the host check. Once you enable them, anyone who can reach the port can load `/embed/*` under any host name. Those pages are read-only and show only your own listening, never your friends'.

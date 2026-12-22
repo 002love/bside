@@ -25,7 +25,12 @@ import type { UsePartyHostResult } from '@/hooks/usePartyHost';
 import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
 import { partyLanCommand, resolvePartyShareUrl } from '@/lib/partyApi';
 import { cn, formatDuration } from '@/lib/utils';
-import type { PartyGuestInfo, PartyHostState, PartyQueueEntry } from '@/types/party';
+import type {
+  PartyGuestInfo,
+  PartyHostState,
+  PartyQueueEntry,
+  PartyRelayStatus,
+} from '@/types/party';
 
 export interface PartyTabProps {
   party: UsePartyHostResult;
@@ -89,15 +94,17 @@ function PartySetup({
   );
   const [roomName, setRoomName] = useState(state?.settings.room_name ?? '');
   const [publicUrl, setPublicUrl] = useState(state?.settings.public_url ?? '');
+  const [useRelay, setUseRelay] = useState(state?.settings.use_relay ?? true);
 
   const start = useCallback(() => {
     void party.start({
       ...rules,
-      room_name: roomName.trim() || undefined,
-      public_url: publicUrl.trim() || undefined,
+      room_name: roomName.trim(),
+      public_url: publicUrl.trim(),
+      use_relay: useRelay,
       device_id: player.activeDevice?.id,
     });
-  }, [party, rules, roomName, publicUrl, player.activeDevice?.id]);
+  }, [party, rules, roomName, publicUrl, useRelay, player.activeDevice?.id]);
 
   const starting = party.pendingAction === 'start';
 
@@ -155,6 +162,9 @@ function PartySetup({
             roomNamePlaceholder={defaultRoomName(state?.host_name)}
             publicUrl={publicUrl}
             onPublicUrlChange={setPublicUrl}
+            useRelay={useRelay}
+            onUseRelayChange={setUseRelay}
+            relay={state?.relay}
             network={state?.network}
           />
         </div>
@@ -201,17 +211,21 @@ function PartyRoom({
   const busy = party.pendingAction !== null;
   const roomName = state.settings.room_name || defaultRoomName(state.host_name);
 
+  // Until the relay has answered there is no telling which link is right, and a wrong QR code would
+  // be scanned at once.
+  const isConnecting = state.relay.state === 'connecting';
   const share = useMemo(
     () =>
-      state.code
+      state.code && !isConnecting
         ? resolvePartyShareUrl(
             state.code,
             state.settings.public_url,
+            state.relay,
             state.network,
             typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8787',
           )
         : null,
-    [state.code, state.settings.public_url, state.network],
+    [state.code, state.settings.public_url, state.relay, state.network, isConnecting],
   );
 
   const copyLink = useCallback(async () => {
@@ -260,6 +274,11 @@ function PartyRoom({
       <section className="relative overflow-hidden border-b border-white/[0.075]">
         <AmbientArtGlow palette={palette} intensity="vivid" />
         <div className="relative z-10 flex flex-col gap-7 px-6 pt-8 pb-8 sm:flex-row sm:items-center lg:gap-9 lg:px-8 lg:pt-10 lg:pb-10">
+          {!share && (
+            <div className="flex h-[152px] w-[152px] shrink-0 items-center justify-center self-start rounded-[14px] bg-[#09090b]/70 shadow-[inset_0_0_0_1px_var(--hairline-strong)] sm:self-center">
+              <Loader2 className="h-6 w-6 animate-spin text-white/70" aria-hidden="true" />
+            </div>
+          )}
           {share && (
             <button
               type="button"
@@ -344,11 +363,22 @@ function PartyRoom({
               </div>
             )}
 
+            {!share && (
+              <p role="status" className="mt-4 flex h-9 items-center text-[13px] text-white/75">
+                Making a link that opens from any network…
+              </p>
+            )}
+
+            <RelayNotice relay={state.relay} />
+
             {share?.source === 'localhost_only' && (
               <p className="mt-3 max-w-[40rem] text-[12.5px] leading-relaxed text-white/70">
                 This link only opens on this computer. Restart with{' '}
                 <code className="font-mono text-white">{partyLanCommand(state.network.port)}</code> for
-                phones on your Wi-Fi, or add a public link in room settings.
+                phones on your Wi-Fi
+                {state.relay.server && !state.settings.use_relay
+                  ? ', or open the party to any network in room settings.'
+                  : '.'}
               </p>
             )}
 
@@ -356,6 +386,7 @@ function PartyRoom({
               <button
                 type="button"
                 onClick={() => setPresenting(true)}
+                disabled={!share}
                 style={{ backgroundColor: palette.accent, color: 'var(--ink-on-accent)' }}
                 className={cn(heroButton, 'font-semibold hover:brightness-110')}
               >
@@ -538,6 +569,22 @@ function formatCooldown(secs: number): string {
 /* ------------------------------------------------------------------------------------------ */
 /* Pieces                                                                                      */
 /* ------------------------------------------------------------------------------------------ */
+
+function RelayNotice({ relay }: { relay: PartyRelayStatus }) {
+  const isReconnecting = relay.state === 'reconnecting';
+  if (!isReconnecting && relay.state !== 'unavailable') return null;
+  return (
+    <p role="status" className="mt-3 max-w-[40rem] text-[12.5px] leading-relaxed text-white/85">
+      <span className="font-semibold text-[var(--warning)]">
+        {isReconnecting ? 'Guests can’t reach the party right now.' : 'No link for other networks yet.'}
+      </span>{' '}
+      {relay.message}{' '}
+      {isReconnecting
+        ? 'bside is reconnecting, and the link and QR code stay the same.'
+        : 'bside keeps trying. Until then, this is the local link.'}
+    </p>
+  );
+}
 
 function SectionHeading({
   id,

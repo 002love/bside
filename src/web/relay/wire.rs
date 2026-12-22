@@ -544,7 +544,7 @@ impl Stats {
 
 // --- Text forms --------------------------------------------------------------------------------
 
-fn cut(text: &str, max_chars: usize) -> String {
+pub(super) fn cut(text: &str, max_chars: usize) -> String {
     text.trim().chars().take(max_chars).collect()
 }
 

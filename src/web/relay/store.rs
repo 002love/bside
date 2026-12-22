@@ -142,12 +142,33 @@ impl Store {
                  now_received_ms INTEGER,
                  stats_json TEXT,
                  blocked INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS party_key (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 key BLOB NOT NULL
              );",
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
             max_slots,
         })
+    }
+
+    /// Signs the keys of party rooms, so hosts get their rooms back after a restart. The parties
+    /// themselves are never stored.
+    pub fn party_key(&self) -> Result<[u8; 32]> {
+        let random = CsrfToken::new_random_len(32);
+        let fresh: [u8; 32] = Sha256::digest(random.secret()).into();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO party_key (id, key) VALUES (1, ?1)",
+            [fresh],
+        )?;
+        Ok(
+            conn.query_row("SELECT key FROM party_key WHERE id = 1", [], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     /// Whether the secret's slot exists.

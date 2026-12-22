@@ -1,0 +1,490 @@
+//! What a relay and the bside of a party's host tell each other: JSON text messages over one
+//! WebSocket that the host opens.
+//!
+//! The relay cannot send requests, only the [`GuestAction`]s below, so the worst relay can do no
+//! more than a guest. Everything a guest gets to see is one of these types too. Texts are cut and
+//! addresses checked on both sides, because neither knows who is at the other end.
+//!
+//! People update bside when they like, so fields may only be added, with a default. Both sides
+//! skip messages of a type they do not know.
+
+use std::net::IpAddr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::party::{
+    GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyGuestView, PartyRequestStatus,
+    PartyStatus, PublicPartyRequestItem,
+};
+use crate::spotify::{SearchTrackItem, parse_spotify_track_uri};
+use crate::web::relay::covers::spotify_cover_url;
+use crate::web::relay::wire::cut;
+
+/// Room for the longest state in the widest script.
+pub const MAX_HOST_MESSAGE_BYTES: usize = 128 * 1024;
+pub const MAX_RELAY_MESSAGE_BYTES: usize = 8 * 1024;
+/// What a guest may send with one action.
+pub const MAX_GUEST_BODY_BYTES: usize = 4 * 1024;
+
+pub const MAX_FOUND: usize = 20;
+/// Guests per [`State`] message; the others follow in the next one.
+pub const MAX_GUESTS_PER_STATE: usize = 100;
+
+const MAX_TEXT_CHARS: usize = 120;
+const MAX_NAME_CHARS: usize = 64;
+const MAX_URI_CHARS: usize = 200;
+const MAX_QUEUE: usize = 20;
+const MAX_REQUESTS: usize = 30;
+
+const GUEST_TAG_PREFIX: &str = "r_";
+const GUEST_TAG_CHARS: usize = 24;
+
+/// Names a guest towards the host. The id in the guest's cookie never leaves the relay.
+pub fn guest_tag(digest: &[u8]) -> String {
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{GUEST_TAG_PREFIX}{}", &hex[..GUEST_TAG_CHARS])
+}
+
+pub fn is_guest_tag(text: &str) -> bool {
+    text.strip_prefix(GUEST_TAG_PREFIX).is_some_and(|hex| {
+        hex.len() == GUEST_TAG_CHARS && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+// --- From the relay to the host ------------------------------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToHost {
+    /// The first message: the room is open under `code`. `key` opens it again after the
+    /// connection was lost.
+    Welcome {
+        code: String,
+        key: String,
+    },
+    Ask(Ask),
+    #[serde(other)]
+    Unknown,
+}
+
+/// A guest wants something. The host answers with the same `id`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Ask {
+    pub id: u64,
+    pub guest: String,
+    /// Where the guest is, as seen by the relay. The host blocks by it.
+    pub address: IpAddr,
+    pub action: GuestAction,
+}
+
+/// Everything a guest can do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum GuestAction {
+    Join {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    Search {
+        query: String,
+    },
+    Queue(Wish),
+    #[serde(other)]
+    Unknown,
+}
+
+/// A track a guest wants to hear. The host looks it up; the rest is for when that fails.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Wish {
+    pub track_uri: String,
+    #[serde(default)]
+    pub guest_name: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub artist_name: Option<String>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+}
+
+impl GuestAction {
+    /// The action with everything too long cut off, or what is wrong with it. Both sides call it.
+    pub fn checked(self) -> Result<Self, &'static str> {
+        let name = |name: Option<String>| name.map(|n| cut(&n, MAX_NAME_CHARS));
+        Ok(match self {
+            Self::Join { name: given } => Self::Join { name: name(given) },
+            Self::Search { query } if query.chars().count() > MAX_TEXT_CHARS => {
+                return Err("Search query is too long");
+            }
+            Self::Search { query } => Self::Search { query },
+            Self::Queue(wish) => Self::Queue(Wish {
+                track_uri: parse_spotify_track_uri(&wish.track_uri)
+                    .ok_or("Enter a valid Spotify track link or spotify:track: URI")?,
+                guest_name: name(wish.guest_name),
+                name: wish.name.map(|n| cut(&n, MAX_TEXT_CHARS)),
+                artist_name: wish.artist_name.map(|n| cut(&n, MAX_TEXT_CHARS)),
+                cover_url: cover(wish.cover_url),
+                duration_ms: wish.duration_ms.map(track_ms),
+            }),
+            Self::Unknown => return Err("This bside is too old for that"),
+        })
+    }
+}
+
+impl Wish {
+    pub fn hint(&self) -> GuestTrackMetadataHint {
+        GuestTrackMetadataHint {
+            name: self.name.clone(),
+            artist_name: self.artist_name.clone(),
+            album_name: None,
+            cover_url: self.cover_url.clone(),
+            duration_ms: self.duration_ms,
+        }
+    }
+}
+
+// --- From the host to the relay ------------------------------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToRelay {
+    State(State),
+    Answer {
+        id: u64,
+        answer: Answer,
+    },
+    /// The party is over.
+    End,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What changed: the room for everyone, and for each guest what only they see.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    /// The host's clock, which the times in here are from.
+    pub sent_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<Room>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Guest {
+    pub guest: String,
+    pub you: You,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Answer {
+    Joined { you: You },
+    Found { items: Vec<FoundTrack> },
+    Queued { entry: Request, you: You },
+    Refused(Refusal),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Refusal {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_secs: Option<u64>,
+}
+
+/// The room as every guest sees it. The field names are the ones of the dashboard's own guest API,
+/// so one page can show both.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Room {
+    pub status: PartyStatus,
+    pub room_name: String,
+    pub max_tracks_per_guest: u32,
+    pub require_name: bool,
+    pub guest_count: u32,
+    pub player: Player,
+    pub requests: Vec<Request>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Player {
+    pub is_playing: bool,
+    pub is_paused: bool,
+    pub is_buffering: bool,
+    pub playback_speed: f64,
+    pub position_ms: i64,
+    pub position_timestamp_ms: i64,
+    pub duration_ms: i64,
+    pub track: Option<Track>,
+    pub queue_next: Vec<QueuedTrack>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub uri: String,
+    pub name: String,
+    pub all_artists: String,
+    pub cover_url: Option<String>,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedTrack {
+    pub uri: String,
+    pub name: String,
+    pub artist_name: String,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoundTrack {
+    pub uri: String,
+    pub name: String,
+    pub all_artists: String,
+    pub cover_url: Option<String>,
+    pub duration_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: u64,
+    pub track_uri: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub cover_url: Option<String>,
+    pub guest_name: String,
+    pub queued_at_ms: i64,
+    pub status: PartyRequestStatus,
+}
+
+/// What only one guest sees.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct You {
+    pub name: String,
+    pub active_queued: u32,
+    pub cooldown_remaining_secs: u64,
+    pub blocked: bool,
+    /// Which requests in the room are theirs.
+    pub request_ids: Vec<u64>,
+}
+
+fn cover(url: Option<String>) -> Option<String> {
+    url.filter(|url| spotify_cover_url(url).is_some())
+}
+
+fn track_ms(ms: i64) -> i64 {
+    ms.clamp(0, 24 * 60 * 60 * 1_000)
+}
+
+fn text(text: &str) -> String {
+    cut(text, MAX_TEXT_CHARS)
+}
+
+impl From<PartyGuestRoomSnapshot> for Room {
+    fn from(room: PartyGuestRoomSnapshot) -> Self {
+        let player = room.player;
+        Self {
+            status: room.status,
+            room_name: room.room_name,
+            max_tracks_per_guest: room.max_tracks_per_guest,
+            require_name: room.require_name,
+            guest_count: room.guest_count,
+            player: Player {
+                is_playing: player.is_playing,
+                is_paused: player.is_paused,
+                is_buffering: player.is_buffering,
+                playback_speed: player.playback_speed,
+                position_ms: player.position_ms,
+                position_timestamp_ms: player.position_timestamp_ms,
+                duration_ms: player.duration_ms,
+                track: player.track.map(|track| Track {
+                    uri: track.uri,
+                    name: track.name,
+                    all_artists: track.all_artists,
+                    cover_url: track.cover_url,
+                    duration_ms: track.duration_ms,
+                }),
+                queue_next: player
+                    .queue_next
+                    .into_iter()
+                    .map(|track| QueuedTrack {
+                        uri: track.uri,
+                        name: track.name,
+                        artist_name: track.artist_name,
+                        cover_url: track.cover_url,
+                    })
+                    .collect(),
+            },
+            requests: room.requests.into_iter().map(Request::from).collect(),
+        }
+        .checked()
+    }
+}
+
+impl Room {
+    /// The room with everything too long cut off and foreign image addresses left out.
+    pub fn checked(self) -> Self {
+        let player = self.player;
+        Self {
+            room_name: cut(&self.room_name, MAX_NAME_CHARS),
+            player: Player {
+                playback_speed: match player.playback_speed {
+                    speed if speed.is_finite() => speed.clamp(0.0, 10.0),
+                    _ => 1.0,
+                },
+                position_ms: track_ms(player.position_ms),
+                duration_ms: track_ms(player.duration_ms),
+                track: player.track.map(|track| Track {
+                    uri: cut(&track.uri, MAX_URI_CHARS),
+                    name: text(&track.name),
+                    all_artists: text(&track.all_artists),
+                    cover_url: cover(track.cover_url),
+                    duration_ms: track_ms(track.duration_ms),
+                }),
+                queue_next: player
+                    .queue_next
+                    .into_iter()
+                    .take(MAX_QUEUE)
+                    .map(|track| QueuedTrack {
+                        uri: cut(&track.uri, MAX_URI_CHARS),
+                        name: text(&track.name),
+                        artist_name: text(&track.artist_name),
+                        cover_url: cover(track.cover_url),
+                    })
+                    .collect(),
+                ..player
+            },
+            requests: self
+                .requests
+                .into_iter()
+                .take(MAX_REQUESTS)
+                .map(Request::checked)
+                .collect(),
+            ..self
+        }
+    }
+
+    /// Whether a guest who was sent `self` still sees the right thing now that it is `now`.
+    pub fn still_shows(&self, now: &Self) -> bool {
+        /// A seek or a repeat moves the track by more than this, jitter by less.
+        const TOLERANCE_MS: i64 = 2_000;
+        let (was, is) = (&self.player, &now.player);
+        let moves = is.is_playing && !is.is_paused && !is.is_buffering;
+        let passed_ms = match moves {
+            true => is.position_timestamp_ms - was.position_timestamp_ms,
+            false => 0,
+        };
+        let expected_ms = was.position_ms + (passed_ms as f64 * was.playback_speed) as i64;
+        if (expected_ms - is.position_ms).abs() > TOLERANCE_MS {
+            return false;
+        }
+        let mut same_moment = self.clone();
+        same_moment.player.position_ms = is.position_ms;
+        same_moment.player.position_timestamp_ms = is.position_timestamp_ms;
+        same_moment == *now
+    }
+}
+
+impl From<PublicPartyRequestItem> for Request {
+    fn from(item: PublicPartyRequestItem) -> Self {
+        Self {
+            id: item.id,
+            track_uri: item.track_uri,
+            track_name: item.track_name,
+            artist_name: item.artist_name,
+            cover_url: item.cover_url,
+            guest_name: item.guest_name,
+            queued_at_ms: item.queued_at_ms,
+            status: item.status,
+        }
+        .checked()
+    }
+}
+
+impl Request {
+    fn checked(self) -> Self {
+        Self {
+            track_uri: cut(&self.track_uri, MAX_URI_CHARS),
+            track_name: text(&self.track_name),
+            artist_name: text(&self.artist_name),
+            cover_url: cover(self.cover_url),
+            guest_name: cut(&self.guest_name, MAX_NAME_CHARS),
+            ..self
+        }
+    }
+}
+
+impl From<PartyGuestView> for You {
+    fn from(view: PartyGuestView) -> Self {
+        Self {
+            name: view.status.name,
+            active_queued: view.status.active_queued,
+            cooldown_remaining_secs: view.status.cooldown_remaining_secs,
+            blocked: view.status.blocked,
+            request_ids: view.request_ids,
+        }
+        .checked()
+    }
+}
+
+impl You {
+    pub fn checked(mut self) -> Self {
+        self.name = cut(&self.name, MAX_NAME_CHARS);
+        self.request_ids.truncate(MAX_REQUESTS);
+        self
+    }
+
+    /// Whether a guest who was sent `self` some time ago still sees the right thing. The page
+    /// counts the seconds down by itself.
+    pub fn still_shows(&self, now: &Self, secs_ago: u64) -> bool {
+        let expected_secs = self.cooldown_remaining_secs.saturating_sub(secs_ago);
+        let same_moment = Self {
+            cooldown_remaining_secs: now.cooldown_remaining_secs,
+            ..self.clone()
+        };
+        expected_secs.abs_diff(now.cooldown_remaining_secs) <= 1 && same_moment == *now
+    }
+}
+
+impl From<SearchTrackItem> for FoundTrack {
+    fn from(item: SearchTrackItem) -> Self {
+        Self {
+            uri: item.uri,
+            name: item.name,
+            all_artists: item.all_artists,
+            cover_url: item.cover_url,
+            duration_ms: item.duration_ms,
+        }
+    }
+}
+
+impl Answer {
+    pub fn checked(self) -> Self {
+        match self {
+            Self::Joined { you } => Self::Joined { you: you.checked() },
+            Self::Found { items } => Self::Found {
+                items: items
+                    .into_iter()
+                    .take(MAX_FOUND)
+                    .map(|item| FoundTrack {
+                        uri: cut(&item.uri, MAX_URI_CHARS),
+                        name: text(&item.name),
+                        all_artists: text(&item.all_artists),
+                        cover_url: cover(item.cover_url),
+                        duration_ms: item.duration_ms.map(track_ms),
+                    })
+                    .collect(),
+            },
+            Self::Queued { entry, you } => Self::Queued {
+                entry: entry.checked(),
+                you: you.checked(),
+            },
+            Self::Refused(refusal) => Self::Refused(Refusal {
+                message: cut(&refusal.message, 200),
+                ..refusal
+            }),
+        }
+    }
+}

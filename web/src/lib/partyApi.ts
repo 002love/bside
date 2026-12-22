@@ -1,24 +1,13 @@
 import type {
-  GuestQueuePayload,
-  GuestQueueResponse,
-  GuestSearchResponse,
   PartyErrorCode,
-  PartyGuestRoomSnapshot,
   PartyHostState,
   PartyNetworkInfo,
+  PartyRelayStatus,
   StartPartyPayload,
   UpdatePartySettingsPayload,
 } from '@/types/party';
 
 export const PARTY_HOST_STREAM_URL = '/api/party/stream';
-
-export function partyGuestStreamUrl(code: string, guestId?: string | null): string {
-  const base = `/api/party/room/${encodeURIComponent(code)}/stream`;
-  if (guestId) {
-    return `${base}?guest_id=${encodeURIComponent(guestId)}`;
-  }
-  return base;
-}
 
 export class PartyApiError extends Error {
   readonly code: PartyErrorCode;
@@ -39,7 +28,7 @@ export class PartyApiError extends Error {
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, init);
@@ -134,82 +123,6 @@ export function dismissPartyRequest(id: number): Promise<PartyHostState> {
   });
 }
 
-// --- Guest API -------------------------------------------------------------------------------
-
-function guestHeaders(guestId?: string | null, extra?: Record<string, string>): HeadersInit {
-  const headers: Record<string, string> = { ...(extra ?? {}) };
-  if (guestId) {
-    headers['X-Party-Guest-Id'] = guestId;
-  }
-  return headers;
-}
-
-export function getGuestPartyRoom(
-  code: string,
-  guestId?: string | null,
-  guestName?: string | null,
-): Promise<PartyGuestRoomSnapshot> {
-  const params = new URLSearchParams();
-  if (guestName && guestName.trim()) {
-    params.set('name', guestName.trim());
-  }
-  const qs = params.toString();
-  const url = `/api/party/room/${encodeURIComponent(code)}${qs ? `?${qs}` : ''}`;
-  return requestJson<PartyGuestRoomSnapshot>(url, {
-    headers: guestHeaders(guestId),
-  });
-}
-
-export function joinGuestPartyRoom(
-  code: string,
-  name: string | undefined,
-  guestId?: string | null,
-): Promise<PartyGuestRoomSnapshot> {
-  return requestJson<PartyGuestRoomSnapshot>(
-    `/api/party/room/${encodeURIComponent(code)}/join`,
-    {
-      method: 'POST',
-      headers: guestHeaders(guestId, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name: name?.trim() || undefined }),
-    },
-  );
-}
-
-export function searchGuestPartyTracks(
-  code: string,
-  query: string,
-  guestId?: string | null,
-  limit = 10,
-  signal?: AbortSignal,
-): Promise<GuestSearchResponse> {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(limit),
-  });
-  return requestJson<GuestSearchResponse>(
-    `/api/party/room/${encodeURIComponent(code)}/search?${params.toString()}`,
-    {
-      headers: guestHeaders(guestId),
-      signal,
-    },
-  );
-}
-
-export function queueGuestPartyTrack(
-  code: string,
-  payload: GuestQueuePayload,
-  guestId?: string | null,
-): Promise<GuestQueueResponse> {
-  return requestJson<GuestQueueResponse>(
-    `/api/party/room/${encodeURIComponent(code)}/queue`,
-    {
-      method: 'POST',
-      headers: guestHeaders(guestId, { 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-    },
-  );
-}
-
 // --- URL & Code helpers ----------------------------------------------------------------------
 
 export function formatRoomCodeDisplay(code: string | null | undefined): string {
@@ -238,20 +151,22 @@ export function isLoopbackOrigin(origin: string): boolean {
 
 export interface ShareUrlResolution {
   url: string;
-  source: 'public_url' | 'origin' | 'lan' | 'localhost_only';
+  source: 'public_url' | 'relay' | 'origin' | 'lan' | 'localhost_only';
   lanUrl: string | null;
 }
 
 /**
  * Picks the best shareable party URL for the QR code & copy link button:
  * 1. Explicit host-configured `public_url` (e.g. Tailscale Serve / Cloudflare Tunnel / domain).
- * 2. Current browser origin when it's already a non-loopback address (LAN IP or reverse proxy).
- * 3. Server-detected LAN IP URL when bound to a LAN-accessible interface (`0.0.0.0` / LAN IP).
- * 4. Fallback to current browser origin (with `localhost_only` hint so host knows how to expose).
+ * 2. The link through the relay, which works from any network.
+ * 3. Current browser origin when it's already a non-loopback address (LAN IP or reverse proxy).
+ * 4. Server-detected LAN IP URL when bound to a LAN-accessible interface (`0.0.0.0` / LAN IP).
+ * 5. Fallback to current browser origin (with `localhost_only` hint so host knows how to expose).
  */
 export function resolvePartyShareUrl(
   code: string,
   publicUrl: string | null | undefined,
+  relay: PartyRelayStatus | null | undefined,
   network: PartyNetworkInfo | null | undefined,
   browserOrigin: string,
 ): ShareUrlResolution {
@@ -266,6 +181,10 @@ export function resolvePartyShareUrl(
       source: 'public_url',
       lanUrl,
     };
+  }
+
+  if (relay?.url) {
+    return { url: relay.url, source: 'relay', lanUrl };
   }
 
   const cleanOrigin = browserOrigin.replace(/\/+$/, '');
@@ -341,18 +260,6 @@ export function isPartyHostState(value: unknown): value is PartyHostState {
     typeof obj.status === 'string' &&
     typeof obj.settings === 'object' &&
     Array.isArray(obj.guests) &&
-    Array.isArray(obj.requests)
-  );
-}
-
-export function isPartyGuestRoomSnapshot(value: unknown): value is PartyGuestRoomSnapshot {
-  if (!value || typeof value !== 'object') return false;
-  const obj = value as Record<string, unknown>;
-  return (
-    typeof obj.code === 'string' &&
-    typeof obj.status === 'string' &&
-    typeof obj.room_name === 'string' &&
-    typeof obj.player === 'object' &&
     Array.isArray(obj.requests)
   );
 }

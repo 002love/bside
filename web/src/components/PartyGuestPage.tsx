@@ -14,62 +14,10 @@ import { CoverArt } from '@/components/CoverArt';
 import { PixelEq } from '@/components/PixelEq';
 import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { useCoverAccent } from '@/lib/extractColor';
-import {
-  PartyApiError,
-  getGuestPartyRoom,
-  isPartyGuestRoomSnapshot,
-  joinGuestPartyRoom,
-  parseSpotifyTrackInput,
-  partyGuestStreamUrl,
-  queueGuestPartyTrack,
-  searchGuestPartyTracks,
-} from '@/lib/partyApi';
+import { PartyApiError, parseSpotifyTrackInput } from '@/lib/partyApi';
+import type { PartyGuestApi, PartyWish } from '@/lib/partyGuest';
 import { cn, formatDuration } from '@/lib/utils';
-import type {
-  PartyGuestRoomSnapshot,
-  PublicPartyRequestItem,
-  SearchTrackItem,
-} from '@/types/party';
-
-const GUEST_ID_STORAGE_KEY = 'bside:party-guest-id';
-const GUEST_NAME_STORAGE_KEY = 'bside:party-guest-name';
-
-function loadOrCreateGuestId(): string {
-  try {
-    const existing = window.localStorage.getItem(GUEST_ID_STORAGE_KEY);
-    if (existing && /^[A-Za-z0-9_-]{4,64}$/.test(existing)) {
-      return existing;
-    }
-    const bytes = new Uint8Array(12);
-    window.crypto.getRandomValues(bytes);
-    const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    const fresh = `g_${suffix}`;
-    window.localStorage.setItem(GUEST_ID_STORAGE_KEY, fresh);
-    return fresh;
-  } catch {
-    return `g_${Math.random().toString(36).slice(2, 14)}`;
-  }
-}
-
-function loadStoredGuestName(): string {
-  try {
-    return window.localStorage.getItem(GUEST_NAME_STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function saveStoredGuestName(name: string) {
-  try {
-    if (name.trim()) {
-      window.localStorage.setItem(GUEST_NAME_STORAGE_KEY, name.trim());
-    } else {
-      window.localStorage.removeItem(GUEST_NAME_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore private-mode storage errors
-  }
-}
+import type { PartyGuestRequest, PartyGuestRoom, PartyTrackChoice } from '@/types/party';
 
 function ordinal(n: number): string {
   const mod100 = n % 100;
@@ -89,23 +37,25 @@ function ordinal(n: number): string {
 type Toast = { id: number; kind: 'success' | 'error'; message: string };
 
 export interface PartyGuestPageProps {
-  code: string;
+  /** The way to the party. */
+  api: PartyGuestApi;
 }
 
-export function PartyGuestPage({ code }: PartyGuestPageProps) {
-  const [guestId] = useState<string>(() => loadOrCreateGuestId());
-  const [guestName, setGuestName] = useState<string>(() => loadStoredGuestName());
+export function PartyGuestPage({ api }: PartyGuestPageProps) {
+  const [guestName, setGuestName] = useState<string>(() => api.savedName());
   const [editingName, setEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState(() => loadStoredGuestName());
+  const [nameDraft, setNameDraft] = useState(guestName);
   const [savingName, setSavingName] = useState(false);
 
-  const [room, setRoom] = useState<PartyGuestRoomSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [closedReason, setClosedReason] = useState<string | null>(null);
+  const [room, setRoom] = useState<PartyGuestRoom | null>(null);
+  /** Why the party cannot be reached, while the page tries again. */
+  const [awayReason, setAwayReason] = useState<string | null>(null);
+  const [isClosed, setIsClosed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
-  const [searchResults, setSearchResults] = useState<SearchTrackItem[]>([]);
+  const [searchResults, setSearchResults] = useState<PartyTrackChoice[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
@@ -140,98 +90,23 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
     document.title = room ? `${room.room_name} — bside` : 'Party queue — bside';
   }, [room]);
 
-  // Initial fetch + real-time SSE subscription
-  const fetchRoom = useCallback(async () => {
-    try {
-      const snap = await getGuestPartyRoom(code, guestId, guestName || undefined);
-      setRoom(snap);
-      setClosedReason(null);
-      if (snap.you?.cooldown_remaining_secs != null) {
-        setCooldownLeft(snap.you.cooldown_remaining_secs);
-      }
-    } catch (err) {
-      if (err instanceof PartyApiError && err.code === 'room_not_found') {
-        setClosedReason(err.message);
-        setRoom(null);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [code, guestId, guestName]);
-
-  useEffect(() => {
-    let active = true;
-    let source: EventSource | null = null;
-    let pollTimer: number | null = null;
-
-    const clearPoll = () => {
-      if (pollTimer != null) {
-        window.clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    };
-
-    const startPoll = () => {
-      if (!active || pollTimer != null) return;
-      pollTimer = window.setInterval(() => {
-        if (active) void fetchRoom();
-      }, 6_000);
-    };
-
-    void fetchRoom();
-
-    const handleSnapshot = (raw: string) => {
-      if (!active || !raw) return;
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (isPartyGuestRoomSnapshot(parsed)) {
-          setRoom(parsed);
-          setClosedReason(null);
-          setLoading(false);
-          if (parsed.you?.cooldown_remaining_secs != null) {
-            setCooldownLeft(parsed.you.cooldown_remaining_secs);
-          }
-        }
-      } catch {
-        // Ignore malformed events
-      }
-    };
-
-    if (typeof EventSource !== 'undefined') {
-      try {
-        source = new EventSource(partyGuestStreamUrl(code, guestId));
-        source.onopen = () => clearPoll();
-        source.addEventListener('party_room', (e) =>
-          handleSnapshot((e as MessageEvent<string>).data),
-        );
-        source.addEventListener('party_closed', () => {
-          if (!active) return;
-          setClosedReason('The host ended the party or made a new link.');
+  useEffect(
+    () =>
+      api.watch({
+        onRoom: (next) => {
+          setRoom(next);
+          setAwayReason(null);
+          if (next.you) setCooldownLeft(next.you.cooldown_remaining_secs);
+        },
+        onAway: setAwayReason,
+        onClosed: () => {
+          setIsClosed(true);
           setRoom(null);
-          setLoading(false);
-          source?.close();
-        });
-        source.onerror = () => {
-          if (!active) return;
-          if (source && source.readyState === EventSource.CLOSED) {
-            source.close();
-            source = null;
-          }
-          startPoll();
-        };
-      } catch {
-        startPoll();
-      }
-    } else {
-      startPoll();
-    }
-
-    return () => {
-      active = false;
-      clearPoll();
-      source?.close();
-    };
-  }, [code, guestId, fetchRoom]);
+          setAwayReason(null);
+        },
+      }),
+    [api, attempt],
+  );
 
   // Smooth Now Playing progress ticker
   const isPlaying = Boolean(
@@ -271,15 +146,9 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
       setSearching(true);
       setSearchError(null);
       try {
-        const res = await searchGuestPartyTracks(
-          code,
-          trimmed,
-          guestId,
-          12,
-          controller.signal,
-        );
+        const found = await api.search(trimmed, controller.signal);
         if (!controller.signal.aborted) {
-          setSearchResults(res.items);
+          setSearchResults(found);
         }
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -300,7 +169,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
       window.clearTimeout(timerId);
       controller.abort();
     };
-  }, [query, code, guestId, pastedUri]);
+  }, [api, query, pastedUri]);
 
   // When results take over, slide the search bar to the top so they get the whole screen.
   const wasSearchActive = useRef(false);
@@ -334,10 +203,8 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
       const cleaned = nameDraft.trim();
       setSavingName(true);
       try {
-        const snap = await joinGuestPartyRoom(code, cleaned || undefined, guestId);
-        setRoom(snap);
+        await api.rename(cleaned);
         setGuestName(cleaned);
-        saveStoredGuestName(cleaned);
         setEditingName(false);
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Couldn’t save your name.');
@@ -345,20 +212,11 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
         setSavingName(false);
       }
     },
-    [code, guestId, nameDraft, showToast],
+    [api, nameDraft, showToast],
   );
 
   const handleQueueTrack = useCallback(
-    async (
-      trackUri: string,
-      meta?: {
-        name?: string;
-        artist_name?: string;
-        album_name?: string | null;
-        cover_url?: string | null;
-        duration_ms?: number | null;
-      },
-    ) => {
+    async (track: PartyWish) => {
       if (queueingUri) return;
       if (room?.require_name && !guestName.trim()) {
         setNameDraft('');
@@ -367,22 +225,10 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
         return;
       }
 
-      setQueueingUri(trackUri);
+      setQueueingUri(track.uri);
       try {
-        const res = await queueGuestPartyTrack(
-          code,
-          {
-            track_uri: trackUri,
-            guest_name: guestName.trim() || undefined,
-            name: meta?.name,
-            artist_name: meta?.artist_name,
-            album_name: meta?.album_name,
-            cover_url: meta?.cover_url,
-            duration_ms: meta?.duration_ms,
-          },
-          guestId,
-        );
-        const addedUri = res.entry.track_uri;
+        const entry = await api.queue(track);
+        const addedUri = entry.track_uri;
         setJustAddedUris((prev) => new Set(prev).add(addedUri));
         window.setTimeout(() => {
           setJustAddedUris((prev) => {
@@ -391,20 +237,8 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
             return next;
           });
         }, 15_000);
-        if (res.you.cooldown_remaining_secs > 0) {
-          setCooldownLeft(res.you.cooldown_remaining_secs);
-        }
-        setRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                you: res.you,
-                requests: [res.entry, ...prev.requests.filter((r) => r.id !== res.entry.id)],
-              }
-            : prev,
-        );
-        showToast('success', `Added ${res.entry.track_name}`);
-        if (pastedUri && pastedUri === trackUri) {
+        showToast('success', `Added ${entry.track_name}`);
+        if (pastedUri && pastedUri === track.uri) {
           setQuery('');
           setSearchResults([]);
         }
@@ -424,11 +258,11 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
         setQueueingUri(null);
       }
     },
-    [code, guestId, guestName, pastedUri, queueingUri, room?.require_name, showToast],
+    [api, guestName, pastedUri, queueingUri, room?.require_name, showToast],
   );
 
   const track = room?.player.track ?? null;
-  const palette = useCoverAccent(track?.cover_url, track?.uri || code);
+  const palette = useCoverAccent(track?.cover_url, track?.uri || 'party-queue');
 
   const durationMs =
     room && room.player.duration_ms > 0 ? room.player.duration_ms : track?.duration_ms ?? 0;
@@ -459,7 +293,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
   }, [room?.player.queue_next]);
 
   const pickerByUri = useMemo(() => {
-    const map = new Map<string, PublicPartyRequestItem>();
+    const map = new Map<string, PartyGuestRequest>();
     for (const req of room?.requests ?? []) {
       if (req.status === 'pending' && !map.has(req.track_uri)) map.set(req.track_uri, req);
     }
@@ -482,39 +316,39 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
       });
   }, [room?.requests, queueIndexByUri]);
 
-  // --- Loading state ------------------------------------------------------------------------
-  if (loading && !room && !closedReason) {
+  if (isClosed) {
     return (
-      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] px-6 text-white">
-        <BrandMark size={28} animated />
-        <p className="text-[13px] text-[var(--ink-muted)]">Joining the party…</p>
-      </div>
-    );
-  }
-
-  // --- Closed / Not Found state -------------------------------------------------------------
-  if (closedReason || !room) {
-    return (
-      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-8 text-center text-white">
-        <BrandMark size={32} />
-        <h1 className="mt-5 font-display text-[26px] font-bold tracking-[-0.035em] text-white">
-          This party is over
-        </h1>
-        <p className="mt-2 max-w-[19rem] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
-          {closedReason || 'The link doesn’t work anymore.'} If the host made a new link, scan
-          their QR code again.
+      <FullScreenNote title="This party is over">
+        <p>
+          The host ended it or made a new link. If there is a new one, scan their QR code again.
         </p>
         <button
           type="button"
           onClick={() => {
-            setLoading(true);
-            setClosedReason(null);
-            void fetchRoom();
+            setIsClosed(false);
+            setAttempt((n) => n + 1);
           }}
           className="tactile-press mt-7 inline-flex h-11 cursor-pointer items-center rounded-[12px] bg-[var(--surface-raised)] px-5 text-[14px] font-medium text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] hover:bg-[var(--surface-raised-hover)]"
         >
           Try again
         </button>
+      </FullScreenNote>
+    );
+  }
+
+  if (!room && awayReason) {
+    return (
+      <FullScreenNote title="Waiting for the party" animated>
+        <p role="status">{awayReason} This page keeps trying, so you can leave it open.</p>
+      </FullScreenNote>
+    );
+  }
+
+  if (!room) {
+    return (
+      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] px-6 text-white">
+        <BrandMark size={28} animated />
+        <p className="text-[13px] text-[var(--ink-muted)]">Joining the party…</p>
       </div>
     );
   }
@@ -524,13 +358,15 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
   const activeCount = room.you?.active_queued ?? 0;
   const maxCount = room.max_tracks_per_guest;
   const remainingSlots = Math.max(0, maxCount - activeCount);
-  const canQueueNow = !isBlocked && !isPaused && remainingSlots > 0 && cooldownLeft === 0;
+  const isAway = awayReason !== null;
+  const canQueueNow =
+    !isAway && !isBlocked && !isPaused && remainingSlots > 0 && cooldownLeft === 0;
   const displayGuestName = guestName.trim() || room.you?.name || 'Guest';
   const needsName = room.require_name && !guestName.trim();
   const showNameForm = editingName || needsName;
   const upNext = room.player.queue_next.slice(0, 12);
 
-  const songStatus = (req: PublicPartyRequestItem): { label: string; accent?: boolean } => {
+  const songStatus = (req: PartyGuestRequest): { label: string; accent?: boolean } => {
     if (req.status === 'playing') return { label: 'Playing now', accent: true };
     if (req.status === 'played') return { label: 'Played' };
     const idx = queueIndexByUri.get(req.track_uri);
@@ -614,6 +450,15 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
           className="sticky top-0 z-30 border-b border-[var(--hairline)] bg-[var(--bg-canvas)]"
         >
           <div className="mx-auto max-w-2xl px-5 pt-3 pb-3">
+            {isAway && (
+              <p
+                role="status"
+                className="mb-3 flex items-start gap-2.5 text-[14px] leading-snug text-[var(--warning)]"
+              >
+                <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                {awayReason} This page keeps trying.
+              </p>
+            )}
             {isBlocked ? (
               <p className="py-2 text-[14px] leading-snug text-[#ffb1b4]">
                 The host turned off requests from you. You can still see what&rsquo;s playing.
@@ -643,7 +488,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
                         if (e.key === 'Escape') clearSearch(true);
                         if (e.key === 'Enter') e.currentTarget.blur();
                       }}
-                      disabled={isPaused}
+                      disabled={isPaused || isAway}
                       placeholder={isPaused ? 'Requests are paused' : 'Search for a song'}
                       className="h-12 w-full appearance-none rounded-[14px] bg-[var(--surface-control)] pr-11 pl-11 text-[16px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] outline-none transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-55 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
                     />
@@ -756,7 +601,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
         <main className="mx-auto max-w-2xl px-5 pb-28">
           {searchActive && !isBlocked ? (
             <div className="min-h-[calc(100dvh-80px)] pt-2">
-              {!canQueueNow && (
+              {!canQueueNow && !isAway && (
                 <p className="flex items-center gap-2 py-2 text-[13px] text-[var(--ink-secondary)]">
                   <Clock className="h-3.5 w-3.5 shrink-0" />
                   {isPaused
@@ -783,7 +628,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
                       busy={queueingUri === pastedUri}
                       added={false}
                       disabled={!canQueueNow || queueingUri !== null}
-                      onClick={() => void handleQueueTrack(pastedUri)}
+                      onClick={() => void handleQueueTrack({ uri: pastedUri })}
                     />
                   }
                 />
@@ -813,15 +658,7 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
                         busy={queueingUri === item.uri}
                         added={justAdded}
                         disabled={!canQueueNow || queueingUri !== null || justAdded}
-                        onClick={() =>
-                          void handleQueueTrack(item.uri, {
-                            name: item.name,
-                            artist_name: item.all_artists,
-                            album_name: item.album_name,
-                            cover_url: item.cover_url,
-                            duration_ms: item.duration_ms,
-                          })
-                        }
+                        onClick={() => void handleQueueTrack(item)}
                       />
                     }
                   />
@@ -913,6 +750,28 @@ export function PartyGuestPage({ code }: PartyGuestPageProps) {
 }
 
 /* ------------------------------------------------------------------------------------------ */
+
+function FullScreenNote({
+  title,
+  animated = false,
+  children,
+}: {
+  title: string;
+  animated?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-8 text-center text-white">
+      <BrandMark size={32} animated={animated} />
+      <h1 className="mt-5 font-display text-[26px] font-bold tracking-[-0.035em] text-white">
+        {title}
+      </h1>
+      <div className="mt-2 max-w-[20rem] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+        {children}
+      </div>
+    </div>
+  );
+}
 
 function Allowance({
   paused,

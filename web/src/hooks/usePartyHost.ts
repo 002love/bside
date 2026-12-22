@@ -46,6 +46,8 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
 
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
+  /** Counts the states the stream has sent, which come in the order they happened. */
+  const streamedRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -54,12 +56,22 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
     };
   }, []);
 
+  /** Shows an answer, unless the stream has sent something newer while it was on its way. */
+  const showAnswer = useCallback((next: PartyHostState, streamedBefore: number) => {
+    if (
+      mountedRef.current &&
+      streamedRef.current === streamedBefore &&
+      isPartyHostState(next)
+    ) {
+      setState(next);
+    }
+  }, []);
+
   const fetchState = useCallback(async () => {
+    const streamedBefore = streamedRef.current;
     try {
       const next = await getPartyHostState();
-      if (mountedRef.current && isPartyHostState(next)) {
-        setState(next);
-      }
+      showAnswer(next, streamedBefore);
       return next;
     } catch {
       return null;
@@ -68,7 +80,7 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
         setLoading(false);
       }
     }
-  }, []);
+  }, [showAnswer]);
 
   useEffect(() => {
     if (!enabled) {
@@ -101,6 +113,7 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
       try {
         const parsed: unknown = JSON.parse(raw);
         if (isPartyHostState(parsed)) {
+          streamedRef.current += 1;
           setState(parsed);
           setLoading(false);
         }
@@ -143,13 +156,12 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
       fn: () => Promise<PartyHostState>,
     ): Promise<PartyHostState | null> => {
       const seq = ++seqRef.current;
+      const streamedBefore = streamedRef.current;
       setPendingAction(name);
       setError(null);
       try {
         const next = await fn();
-        if (mountedRef.current && isPartyHostState(next)) {
-          setState(next);
-        }
+        showAnswer(next, streamedBefore);
         return next;
       } catch (err) {
         if (mountedRef.current) {
@@ -169,7 +181,7 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
         }
       }
     },
-    [],
+    [showAnswer],
   );
 
   return {

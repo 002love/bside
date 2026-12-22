@@ -14,11 +14,16 @@ export type PartyErrorCode =
   | 'rate_limited'
   | 'guest_queue_limit'
   | 'duplicate_track'
+  | 'room_full'
   | 'unauthenticated'
   | 'no_active_device'
   | 'offline'
   | 'command_failed'
   | 'network_error'
+  // From a relay, about the way to the host.
+  | 'host_away'
+  | 'host_slow'
+  | 'not_joined'
   | 'unknown';
 
 export interface PartySettings {
@@ -28,7 +33,26 @@ export interface PartySettings {
   allow_duplicates: boolean;
   require_name: boolean;
   device_id: string | null;
+  /** The host's own address for the party. With one, no relay is used. */
   public_url: string | null;
+  /** Lets guests in through the relay. */
+  use_relay: boolean;
+}
+
+/**
+ * `off`: no party, or the host shares it another way. `reconnecting`: the link stays the same.
+ * `unavailable`: there is no link, and bside keeps trying.
+ */
+export type PartyRelayState = 'off' | 'connecting' | 'online' | 'reconnecting' | 'unavailable';
+
+export interface PartyRelayStatus {
+  /** Address of the relay a party would use. */
+  server: string | null;
+  state: PartyRelayState;
+  /** The link for guests. */
+  url: string | null;
+  /** Why there is no connection. */
+  message: string | null;
 }
 
 export interface PartyNetworkInfo {
@@ -84,6 +108,7 @@ export interface PartyHostState {
   requests: PartyQueueEntry[];
   stats: PartyStats;
   network: PartyNetworkInfo;
+  relay: PartyRelayStatus;
 }
 
 export interface StartPartyPayload {
@@ -93,7 +118,9 @@ export interface StartPartyPayload {
   allow_duplicates?: boolean;
   require_name?: boolean;
   device_id?: string;
+  /** An empty text removes the saved one. */
   public_url?: string;
+  use_relay?: boolean;
 }
 
 export interface UpdatePartySettingsPayload {
@@ -104,6 +131,7 @@ export interface UpdatePartySettingsPayload {
   require_name?: boolean;
   device_id?: string | null;
   public_url?: string | null;
+  use_relay?: boolean;
 }
 
 export interface GuestSelfStatus {
@@ -159,6 +187,38 @@ export interface PartyGuestRoomSnapshot {
   you?: GuestSelfStatus;
 }
 
+/** What the guest page shows, whichever way the guest came in. */
+export interface PartyGuestRoom {
+  status: PartyStatus;
+  room_name: string;
+  max_tracks_per_guest: number;
+  require_name: boolean;
+  guest_count: number;
+  player: Omit<GuestPlayerSummary, 'connected' | 'track' | 'queue_next'> & {
+    track: Pick<
+      PlayerTrack,
+      'uri' | 'name' | 'all_artists' | 'cover_url' | 'duration_ms'
+    > | null;
+    queue_next: Pick<PlayerQueueItem, 'uri' | 'name' | 'artist_name' | 'cover_url'>[];
+  };
+  requests: PartyGuestRequest[];
+  you?: Pick<
+    GuestSelfStatus,
+    'name' | 'active_queued' | 'cooldown_remaining_secs' | 'blocked'
+  >;
+}
+
+export type PartyGuestRequest = Omit<
+  PublicPartyRequestItem,
+  'album_name' | 'duration_ms' | 'spotify_url'
+>;
+
+/** A track a guest can add. */
+export type PartyTrackChoice = Pick<
+  SearchTrackItem,
+  'uri' | 'name' | 'all_artists' | 'cover_url' | 'duration_ms'
+>;
+
 export interface SearchTrackItem {
   uri: string;
   name: string;
@@ -174,16 +234,6 @@ export interface SearchTrackItem {
 export interface GuestSearchResponse {
   query: string;
   items: SearchTrackItem[];
-}
-
-export interface GuestQueuePayload {
-  track_uri: string;
-  guest_name?: string;
-  name?: string;
-  artist_name?: string;
-  album_name?: string | null;
-  cover_url?: string | null;
-  duration_ms?: number | null;
 }
 
 export interface GuestQueueResponse {

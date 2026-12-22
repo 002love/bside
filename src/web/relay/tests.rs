@@ -15,6 +15,7 @@ use tokio::sync::watch;
 use tower::ServiceExt;
 
 use super::limits::ClientIp;
+use super::party::Parties;
 use super::server::relay_router;
 use super::store::{Refused, Store};
 use super::wire::{
@@ -59,7 +60,8 @@ fn temp_store(max_slots: usize) -> TempStore {
 }
 
 fn relay(temp: &TempStore) -> Router {
-    relay_router(Arc::clone(&temp.store), ClientIp::default()).unwrap()
+    let parties = Arc::new(Parties::new([7; 32], 10));
+    relay_router(Arc::clone(&temp.store), parties, ClientIp::default()).unwrap()
 }
 
 /// Sends a request from `203.0.113.9` and returns status, headers and body.

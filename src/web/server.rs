@@ -68,6 +68,9 @@ impl EmbeddedServerHandle {
     pub async fn shutdown(self) {
         let _ = self.shutdown_tx.send(true);
         let _ = self.task.await;
+        // The tasks drop their receivers when they are done. One of them still has to tell the
+        // relay that the party is over.
+        let _ = tokio::time::timeout(Duration::from_secs(3), self.shutdown_tx.closed()).await;
     }
 }
 
