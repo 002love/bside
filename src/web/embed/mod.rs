@@ -288,13 +288,17 @@ impl EmbedHub {
         (!self.demo_mode).then_some(DEFAULT_RELAY_URL)
     }
 
-    /// The relay the owner wants their cards on, `None` while that is turned off.
-    pub(in crate::web) fn wanted_relay(&self) -> Option<String> {
-        let settings = self.settings();
-        settings
+    /// The relay for everything that needs one, whether or not anything does.
+    pub(in crate::web) fn relay_server(&self) -> Option<String> {
+        self.settings()
             .relay_url
             .or_else(|| self.default_relay_url().map(str::to_string))
-            .filter(|_| settings.relay_enabled)
+    }
+
+    /// The relay the owner wants their cards on, `None` while that is turned off.
+    pub(in crate::web) fn wanted_relay(&self) -> Option<String> {
+        self.relay_server()
+            .filter(|_| self.settings().relay_enabled)
     }
 
     pub fn settings(&self) -> EmbedSettings {

@@ -145,7 +145,7 @@ pub(super) fn extract_bearer_token(headers: &HeaderMap) -> Option<Result<&str, (
     }
 }
 
-fn is_cross_site_fetch(headers: &HeaderMap) -> bool {
+pub(super) fn is_cross_site_fetch(headers: &HeaderMap) -> bool {
     headers
         .get("sec-fetch-site")
         .and_then(|value| value.to_str().ok())
@@ -439,12 +439,15 @@ fn check_local_request(
 /// A page can't attach this header to a cross-origin request without a CORS preflight, which
 /// this server never approves, so it can't be used to forge a matching origin.
 fn implied_host_port(headers: &HeaderMap) -> u16 {
-    let forwarded_https = headers
+    if is_forwarded_https(headers) { 443 } else { 80 }
+}
+
+pub(super) fn is_forwarded_https(headers: &HeaderMap) -> bool {
+    headers
         .get("x-forwarded-proto")
         .and_then(|value| value.to_str().ok())
         .and_then(|protos| protos.split(',').next())
-        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
-    if forwarded_https { 443 } else { 80 }
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"))
 }
 
 fn request_forbidden(code: &str, message: &str) -> (StatusCode, Json<ApiError>) {

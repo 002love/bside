@@ -79,7 +79,7 @@ pub(super) fn party_error_response(err: PartyError) -> (StatusCode, Json<ApiErro
         | PartyErrorCode::DuplicateTrack
         | PartyErrorCode::NoActiveDevice => StatusCode::CONFLICT,
         PartyErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
-        PartyErrorCode::Offline => StatusCode::SERVICE_UNAVAILABLE,
+        PartyErrorCode::Offline | PartyErrorCode::RoomFull => StatusCode::SERVICE_UNAVAILABLE,
         PartyErrorCode::CommandFailed => StatusCode::BAD_GATEWAY,
     };
     (

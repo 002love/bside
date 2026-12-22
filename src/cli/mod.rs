@@ -306,7 +306,7 @@ enum Commands {
         api_token: Option<String>,
     },
 
-    /// Run a public server that draws README cards for people whose bside GitHub cannot reach (keeps only their latest state, in its own database; see --db)
+    /// Run a public server that draws README cards for people whose bside GitHub cannot reach, and lets guests into their parties (keeps only the latest state of the cards, in its own database; see --db)
     #[command(args_conflicts_with_subcommands = true)]
     Relay {
         /// Bind host address (default: 127.0.0.1; put a TLS-terminating proxy in front)
@@ -317,7 +317,7 @@ enum Commands {
         #[arg(long, default_value_t = 8790)]
         port: u16,
 
-        /// Trust this header for visitor addresses, e.g. CF-Connecting-IP behind Cloudflare. Only set it when every request comes through that proxy: anyone who reaches the relay directly could forge it and skip the registration limit.
+        /// Trust this header for visitor addresses, e.g. CF-Connecting-IP behind Cloudflare. Only set it when every request comes through that proxy: anyone who reaches the relay directly could forge it and skip the limits.
         #[arg(
             long,
             value_name = "HEADER",
@@ -329,6 +329,10 @@ enum Commands {
         /// Slots the relay has room for (one per registered bside)
         #[arg(long, default_value_t = 10_000)]
         max_slots: usize,
+
+        /// Parties the relay hosts at the same time (0 turns them off)
+        #[arg(long, default_value_t = relay::DEFAULT_MAX_ROOMS)]
+        max_rooms: usize,
 
         #[command(subcommand)]
         action: Option<RelayAction>,
@@ -644,6 +648,7 @@ pub async fn run() -> Result<()> {
             port,
             client_ip_header,
             max_slots,
+            max_rooms,
             action,
         } => {
             // Never the default archive: a relay has nothing to do with the operator's own plays.
@@ -669,6 +674,7 @@ pub async fn run() -> Result<()> {
                         port,
                         db_path,
                         max_slots,
+                        max_rooms,
                         client_ip_header,
                     })
                     .await?

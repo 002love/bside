@@ -3,6 +3,10 @@
 //! Only the host's `bside` instance holds the Spotify session. Guests open `/party/:code`
 //! on their phone or browser, search or paste tracks, and queue them onto the host's
 //! active Spotify device subject to host-configured anti-spam rules.
+//!
+//! Guests who are not on the host's network come in through a relay, see
+//! [`crate::web::relay`]. The relay has a room code of its own; the link to it only knows the
+//! guest methods of [`PartyManager`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -31,6 +35,10 @@ pub const MAX_COOLDOWN_SECS: u64 = 300;
 const ROOM_CODE_LEN: usize = 8;
 const ROOM_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_QUEUE_LOG_ENTRIES: usize = 100;
+/// How many of the newest requests guests get to see.
+const MAX_SHOWN_REQUESTS: usize = 30;
+/// Bounds what someone who keeps coming back as a new guest can take.
+const MAX_GUESTS: usize = 300;
 const MAX_GUEST_NAME_LEN: usize = 32;
 const MAX_ROOM_NAME_LEN: usize = 64;
 const SEARCH_RATE_WINDOW_MS: i64 = 60_000;
@@ -86,7 +94,10 @@ pub struct PartySettings {
     pub allow_duplicates: bool,
     pub require_name: bool,
     pub device_id: Option<String>,
+    /// The host's own address for the party. With one, no relay is used.
     pub public_url: Option<String>,
+    /// Lets guests in through the relay.
+    pub use_relay: bool,
 }
 
 impl Default for PartySettings {
@@ -99,6 +110,7 @@ impl Default for PartySettings {
             require_name: false,
             device_id: None,
             public_url: None,
+            use_relay: true,
         }
     }
 }
@@ -119,11 +131,14 @@ pub struct StartPartyRequest {
     pub device_id: Option<String>,
     #[serde(default)]
     pub public_url: Option<String>,
+    #[serde(default)]
+    pub use_relay: Option<bool>,
 }
 
+/// In the doubly optional fields `null` clears the setting and a missing field keeps it.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct UpdatePartySettingsRequest {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub room_name: Option<Option<String>>,
     #[serde(default)]
     pub max_tracks_per_guest: Option<u32>,
@@ -133,10 +148,46 @@ pub struct UpdatePartySettingsRequest {
     pub allow_duplicates: Option<bool>,
     #[serde(default)]
     pub require_name: Option<bool>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub device_id: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     pub public_url: Option<Option<String>>,
+    #[serde(default)]
+    pub use_relay: Option<bool>,
+}
+
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartyRelayState {
+    /// No party, or the host shares it another way.
+    #[default]
+    Off,
+    /// Opening the room for the first time.
+    Connecting,
+    Online,
+    /// The room was open and the connection is lost. Its link comes back unchanged.
+    Reconnecting,
+    /// There is no room. bside keeps trying.
+    Unavailable,
+}
+
+/// How the party is doing on the relay.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PartyRelayStatus {
+    /// Address of the relay a party would use, `None` if there is none.
+    pub server: Option<String>,
+    pub state: PartyRelayState,
+    /// The link for guests, once there is a room.
+    pub url: Option<String>,
+    /// Why there is no room.
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +294,7 @@ pub struct PartyHostState {
     pub requests: Vec<PartyQueueEntry>,
     pub stats: PartyStats,
     pub network: PartyNetworkInfo,
+    pub relay: PartyRelayStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -327,6 +379,21 @@ pub struct GuestQueueResponse {
     pub you: GuestSelfStatus,
 }
 
+/// What only one guest may know about themselves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyGuestView {
+    pub status: GuestSelfStatus,
+    /// Which of the shown requests are theirs.
+    pub request_ids: Vec<u64>,
+}
+
+/// The room for many guests at once: one snapshot for all, without `you`, and the rest per guest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartyRoomView {
+    pub room: PartyGuestRoomSnapshot,
+    pub guests: Vec<PartyGuestView>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GuestTrackMetadataHint {
     pub name: Option<String>,
@@ -348,6 +415,7 @@ pub enum PartyErrorCode {
     RoomNotFound,
     RoomPaused,
     RoomNotActive,
+    RoomFull,
     InvalidInput,
     GuestBlocked,
     NameRequired,
@@ -366,6 +434,7 @@ impl PartyErrorCode {
             Self::RoomNotFound => "room_not_found",
             Self::RoomPaused => "room_paused",
             Self::RoomNotActive => "room_not_active",
+            Self::RoomFull => "room_full",
             Self::InvalidInput => "invalid_input",
             Self::GuestBlocked => "guest_blocked",
             Self::NameRequired => "name_required",
@@ -449,6 +518,7 @@ struct PartyInner {
     requests: VecDeque<PartyQueueEntry>,
     next_entry_id: u64,
     network: PartyNetworkInfo,
+    relay: PartyRelayStatus,
 }
 
 impl PartyInner {
@@ -465,6 +535,7 @@ impl PartyInner {
             requests: VecDeque::new(),
             next_entry_id: 1,
             network,
+            relay: PartyRelayStatus::default(),
         }
     }
 
@@ -477,6 +548,59 @@ impl PartyInner {
             return false;
         };
         self.is_active() && normalize_room_code(candidate) == active
+    }
+
+    fn wants_relay(&self) -> bool {
+        self.is_active()
+            && self.settings.use_relay
+            && self.settings.public_url.is_none()
+            && self.relay.server.is_some()
+    }
+
+    /// Call after anything [`Self::wants_relay`] depends on has changed.
+    fn refresh_relay(&mut self) {
+        if !self.wants_relay() {
+            self.reset_relay();
+        } else if self.relay.state == PartyRelayState::Off {
+            self.relay.state = PartyRelayState::Connecting;
+        }
+    }
+
+    fn reset_relay(&mut self) {
+        self.relay = PartyRelayStatus {
+            server: self.relay.server.take(),
+            ..Default::default()
+        };
+    }
+
+    /// The requests guests see, newest first.
+    fn shown_requests(&self) -> impl Iterator<Item = &PartyQueueEntry> {
+        self.requests
+            .iter()
+            .rev()
+            .filter(|e| e.status != PartyRequestStatus::Dismissed)
+            .take(MAX_SHOWN_REQUESTS)
+    }
+
+    fn check_guest_fits(&self, guest_id: &str) -> Result<(), PartyError> {
+        if self.guests.len() < MAX_GUESTS || self.guests.contains_key(guest_id) {
+            return Ok(());
+        }
+        Err(PartyError::new(
+            PartyErrorCode::RoomFull,
+            "This party has no room for more guests",
+        ))
+    }
+
+    fn guest_view(&self, guest: &GuestRecord, now_ms: i64) -> PartyGuestView {
+        PartyGuestView {
+            status: self.guest_self_status(&guest.id, guest.ip.as_deref(), now_ms),
+            request_ids: self
+                .shown_requests()
+                .filter(|e| e.guest_id == guest.id)
+                .map(|e| e.id)
+                .collect(),
+        }
     }
 
     fn pending_count_for_guest(&self, guest_id: &str) -> u32 {
@@ -652,6 +776,7 @@ impl PartyInner {
                 blocked_guests,
             },
             network: self.network.clone(),
+            relay: self.relay.clone(),
         }
     }
 
@@ -684,11 +809,7 @@ impl PartyInner {
         }
         let code = self.code.clone()?;
         let requests: Vec<PublicPartyRequestItem> = self
-            .requests
-            .iter()
-            .rev()
-            .filter(|e| e.status != PartyRequestStatus::Dismissed)
-            .take(30)
+            .shown_requests()
             .map(|e| PublicPartyRequestItem {
                 id: e.id,
                 track_uri: e.track_uri.clone(),
@@ -837,6 +958,7 @@ impl PartyManager {
         }
         inner.status = PartyStatus::Open;
         inner.updated_at_ms = now_ms;
+        inner.refresh_relay();
         Ok(self.publish_locked(&inner))
     }
 
@@ -850,6 +972,7 @@ impl PartyManager {
         inner.blocked_ips.clear();
         inner.requests.clear();
         inner.updated_at_ms = now_ms;
+        inner.refresh_relay();
         self.publish_locked(&inner)
     }
 
@@ -897,6 +1020,9 @@ impl PartyManager {
         }
         inner.code = Some(next);
         inner.updated_at_ms = now_ms;
+        // The old room closes with the old code.
+        inner.reset_relay();
+        inner.refresh_relay();
         Ok(self.publish_locked(&inner))
     }
 
@@ -908,6 +1034,7 @@ impl PartyManager {
         let mut inner = self.inner.lock().await;
         apply_update_settings(&mut inner.settings, req)?;
         inner.updated_at_ms = now_ms;
+        inner.refresh_relay();
         Ok(self.publish_locked(&inner))
     }
 
@@ -934,8 +1061,14 @@ impl PartyManager {
             ));
         };
         guest.blocked = true;
+        // Everyone on one Wi-Fi reaches a public address from the same IP. While others are at
+        // the party from there, only this guest is blocked, not the whole house.
         if let Some(ip) = guest.ip.clone()
             && !is_loopback_ip(&ip)
+            && !inner
+                .guests
+                .values()
+                .any(|g| !g.blocked && g.ip.as_deref() == Some(ip.as_str()))
         {
             inner.blocked_ips.insert(ip);
         }
@@ -974,14 +1107,8 @@ impl PartyManager {
         guest.blocked = false;
         let ip_to_unblock = guest.ip.clone();
         if let Some(ip) = ip_to_unblock {
-            // Only remove the IP from blocked_ips if no other blocked guest shares it.
-            let still_blocked = inner
-                .guests
-                .values()
-                .any(|g| g.blocked && g.ip.as_deref() == Some(ip.as_str()));
-            if !still_blocked {
-                inner.blocked_ips.remove(&ip);
-            }
+            // Otherwise the address would block them again. Others who are blocked stay blocked.
+            inner.blocked_ips.remove(&ip);
         }
         inner.updated_at_ms = now_ms;
         Ok(self.publish_locked(&inner))
@@ -1001,6 +1128,80 @@ impl PartyManager {
         ))
     }
 
+    // --- The relay's side of the party ---
+
+    /// Sets the relay parties go through, `None` if there is none.
+    pub async fn set_relay_server(&self, server: Option<String>) {
+        let mut inner = self.inner.lock().await;
+        if inner.relay.server != server {
+            inner.relay.server = server;
+            inner.reset_relay();
+            inner.refresh_relay();
+            self.publish_locked(&inner);
+        }
+    }
+
+    /// Code of the party that should have a room on the relay right now.
+    pub async fn code_for_relay(&self) -> Option<String> {
+        let inner = self.inner.lock().await;
+        inner.code.clone().filter(|_| inner.wants_relay())
+    }
+
+    /// Records how the room of the party `code` is doing. Ignored once that party is over.
+    pub async fn set_relay_room(
+        &self,
+        code: &str,
+        state: PartyRelayState,
+        url: Option<String>,
+        message: Option<String>,
+    ) {
+        let mut inner = self.inner.lock().await;
+        if !inner.wants_relay() || !inner.matches_code(code) {
+            return;
+        }
+        let next = PartyRelayStatus {
+            server: inner.relay.server.clone(),
+            state,
+            url,
+            message,
+        };
+        if inner.relay != next {
+            inner.relay = next;
+            self.publish_locked(&inner);
+        }
+    }
+
+    /// The room as all guests see it, and what each of them sees besides.
+    pub async fn room_view(&self, code: &str) -> Option<PartyRoomView> {
+        let player = self.adapter.player_snapshot().await;
+        let now_ms = Utc::now().timestamp_millis();
+        let mut inner = self.inner.lock().await;
+        if !inner.matches_code(code) {
+            return None;
+        }
+        if inner.sync_requests_with_player(&player, now_ms) {
+            self.publish_locked(&inner);
+        }
+        Some(PartyRoomView {
+            room: inner.guest_room_snapshot(&player, None, None, now_ms)?,
+            guests: inner
+                .guests
+                .values()
+                .map(|guest| inner.guest_view(guest, now_ms))
+                .collect(),
+        })
+    }
+
+    /// One guest's part of [`Self::room_view`].
+    pub async fn guest_view(&self, code: &str, guest_id: &str) -> Option<PartyGuestView> {
+        let inner = self.inner.lock().await;
+        let guest = inner
+            .guests
+            .get(guest_id)
+            .filter(|_| inner.matches_code(code))?;
+        Some(inner.guest_view(guest, Utc::now().timestamp_millis()))
+    }
+
     /// Guest joins or refreshes their room snapshot.
     pub async fn guest_room_snapshot(
         &self,
@@ -1018,6 +1219,7 @@ impl PartyManager {
                 "This party room is closed or the code is invalid",
             ));
         }
+        inner.check_guest_fits(guest_id)?;
         let prev_guests_len = inner.guests.len();
         let prev_name = inner.guests.get(guest_id).map(|g| g.name.clone());
         let synced = inner.sync_requests_with_player(&player, now_ms);
@@ -1079,6 +1281,7 @@ impl PartyManager {
                     "You have been removed from this party room by the host",
                 ));
             }
+            inner.check_guest_fits(guest_id)?;
             let guest = inner.ensure_guest(guest_id, None, remote_ip, now_ms);
             while let Some(&ts) = guest.search_timestamps_ms.front() {
                 if now_ms.saturating_sub(ts) > SEARCH_RATE_WINDOW_MS {
@@ -1154,6 +1357,7 @@ impl PartyManager {
                 ));
             }
 
+            inner.check_guest_fits(guest_id)?;
             inner.sync_requests_with_player(&player_before, now_ms);
 
             if inner.settings.require_name {
@@ -1411,6 +1615,9 @@ fn apply_start_settings(
     if let Some(public_url) = req.public_url {
         settings.public_url = normalize_public_url(Some(public_url))?;
     }
+    if let Some(use_relay) = req.use_relay {
+        settings.use_relay = use_relay;
+    }
     Ok(())
 }
 
@@ -1439,6 +1646,9 @@ fn apply_update_settings(
     if let Some(public_url) = req.public_url {
         settings.public_url = normalize_public_url(public_url)?;
     }
+    if let Some(use_relay) = req.use_relay {
+        settings.use_relay = use_relay;
+    }
     Ok(())
 }
 
@@ -1457,6 +1667,11 @@ fn base64url_value(b: u8) -> usize {
         b'-' => 62,
         _ => 63,
     }
+}
+
+/// Whether `text` is a room code exactly as [`generate_room_code`] writes it.
+pub fn is_room_code(text: &str) -> bool {
+    text.len() == ROOM_CODE_LEN && text.bytes().all(|b| ROOM_CODE_ALPHABET.contains(&b))
 }
 
 /// Generates an unambiguous 8-character room code (40 bits of OS CSPRNG entropy, zero modulo bias).
@@ -1825,11 +2040,53 @@ mod tests {
             .expect("search after unblock");
         assert_eq!(results.len(), 2);
 
+        // Without the block, others at her address are welcome again too
+        assert!(
+            mgr.guest_search(&code, "g_alice_incognito", Some("192.168.1.50"), "daft", 5)
+                .await
+                .is_ok()
+        );
+
+        // Now somebody else is there, so only she has to go
+        mgr.block_guest("g_alice").await.expect("block alice again");
+        for (guest, is_blocked) in [("g_alice", true), ("g_alice_incognito", false)] {
+            let search = mgr.guest_search(&code, guest, Some("192.168.1.50"), "daft", 5);
+            assert_eq!(search.await.is_err(), is_blocked, "{guest}");
+        }
+
         // Playing track updates status via sync
         adapter
             .set_current_track("spotify:track:3333333333333333333333")
             .await;
         let _ = mgr.host_state().await;
+    }
+
+    #[tokio::test]
+    async fn a_party_has_room_for_a_limited_number_of_guests() {
+        let adapter = Arc::new(MockAdapter::new());
+        let mgr = PartyManager::new(adapter, PartyNetworkInfo::default());
+        let started = mgr.start(StartPartyRequest::default(), None).await.unwrap();
+        let code = started.code.unwrap();
+        let join = async |guest: String| mgr.guest_room_snapshot(&code, &guest, None, None).await;
+        for i in 0..MAX_GUESTS {
+            join(format!("g_{i}")).await.unwrap();
+        }
+        let refused = join("g_late".to_string()).await.unwrap_err();
+        assert_eq!(refused.code, PartyErrorCode::RoomFull);
+        assert!(join("g_0".to_string()).await.is_ok(), "who is in stays in");
+
+        let view = mgr.room_view(&code).await.unwrap();
+        assert_eq!(view.guests.len(), MAX_GUESTS);
+        assert!(view.room.you.is_none());
+    }
+
+    #[test]
+    fn only_null_clears_a_setting() {
+        let parse = |json| serde_json::from_str::<UpdatePartySettingsRequest>(json).unwrap();
+        assert_eq!(parse("{}").public_url, None);
+        assert_eq!(parse(r#"{"public_url":null}"#).public_url, Some(None));
+        let set = parse(r#"{"public_url":"https://a.example"}"#).public_url;
+        assert_eq!(set, Some(Some("https://a.example".to_string())));
     }
 
     #[test]
