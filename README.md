@@ -258,12 +258,12 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | **Friends** | A page per friend: what they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
 | **Library: Playlists** | Every discovered playlist, album, Liked Songs and private context, as a list or cover gallery, with rebuilt tracklists and exports |
 | **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
-| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show everyone together. |
+| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
 Two more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice) and **Party queue** (from Now or the player's queue).
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in the Library, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
 ### README cards and OBS overlay
 
@@ -297,7 +297,7 @@ Embeds are off by default. GitHub loads images over the public internet, so ther
 
 #### Cards without a public server
 
-A relay is a small public server that draws the cards for you. Under **Settings → Embeds & Badges**, enter the address of a relay and turn on **Share cards through a relay**. The snippet builder then produces addresses on the relay, with the same options.
+A relay is a small public server that draws the cards for you. Under **Settings → Embeds & Badges**, turn on **Share cards through a relay**. The snippet builder then produces addresses on the relay, with the same options. bside uses the shared relay at `https://bside.dentry.rocks`, run by the author of bside, unless you enter the address of [another one](#run-your-own-relay).
 
 - bside sends an update when the track changes, at most every 15 seconds, and your listening totals every 15 minutes. Only the dashboard (`bside ui`) and the desktop app do this; the background service does not.
 - When your computer is off, the relay keeps showing the last state. A track that would be over by now is shown as last played, so a closed laptop does not look like it is still playing. A stats card that has not been updated today names the day its numbers go up to.
@@ -314,6 +314,7 @@ bside relay --client-ip-header CF-Connecting-IP   # behind Cloudflare
 
 The relay listens on `127.0.0.1:8790` and speaks plain HTTP, so put a proxy with HTTPS in front of it. It needs no Spotify account, serves nothing but the cards, and keeps one row per bside in `relay.db`.
 
+- The cards are under `/cards/`, and bside sends its updates to `/api/v1/cards/`. If the host name also serves something else, pass on both paths.
 - `--client-ip-header` names the header in which your proxy passes on the visitor's address: `CF-Connecting-IP` for Cloudflare, `X-Forwarded-For` for most others. New slots are limited to 3 per hour and address. Without this option everyone behind the proxy counts as one visitor. Set it only if the relay cannot be reached without the proxy, because anyone could forge the header otherwise.
 - Cards ask GitHub's image proxy not to cache them, and let Cloudflare keep them for 20 seconds. In Cloudflare, set **Caching → Configuration → Browser Cache TTL** to **Respect Existing Headers**, or it replaces the first part.
 - `bside relay block <ID>` takes a card down for good, `unblock` allows it again. The id is the part after `/cards/` in the address. Pass the same `--db` as the running relay, if you set one.
@@ -426,7 +427,7 @@ Everything bside records lives in one directory on your machine:
 - Override the locations with `--cache-dir <DIR>` and `--db <PATH>`. `bside service install` writes them into the service definition. The desktop app always uses the defaults, so it shares data with the CLI.
 - To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
 - By default bside talks only to Spotify: OAuth, the access point, spclient, Dealer and Mercury. There is no telemetry and no analytics. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts.
-- **Cards through a relay** are the one feature that sends your listening to another server. They are off by default. While they are on:
+- **Cards through a relay** are the one feature that sends your listening to another server. They are off by default, and bside does not contact a relay until you turn them on. The server is the shared relay at `bside.dentry.rocks`, run by the author of bside, or the one whose address you enter. While they are on:
   - **What is sent**: the track you are playing or played last (title, artists, its Spotify link unless it is a local file, cover address and colours, length, position, whether it is paused), and for the last 7, 30 and 90 days your totals per day or week for plays, minutes and different tracks, with the names and cover colours of the artists your cards show. Never your Spotify name or credentials, single plays from your history, or anything about your friends. Like any server, the relay also sees your IP address; it uses it to limit new registrations and does not save it.
   - **When**: when the track changes, is paused or skipped to another position, at most every 15 seconds; at least every 5 minutes while music plays; totals every 15 minutes if they changed. If you turn off the now-playing or the stats card in the settings, that part is not sent.
   - **Who sees it**: anyone who has the card address. The relay keeps only the latest state, no history.

@@ -90,7 +90,7 @@ async fn call(
 }
 
 async fn register(app: &Router) -> (String, String) {
-    let (status, _, body) = call(app, Method::POST, "/cards/slot", None, "").await;
+    let (status, _, body) = call(app, Method::POST, "/api/v1/cards/slot", None, "").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let body: Value = serde_json::from_str(&body).unwrap();
     let field = |name: &str| body[name].as_str().unwrap().to_string();
@@ -115,12 +115,26 @@ async fn a_slot_is_written_only_with_its_secret_and_gone_when_deleted() {
     let hostile = playing("</text><script>alert(1)</script>").to_string();
     let forged = format!("bsr_{}", "A".repeat(43));
     for wrong in [None, Some("bsr_short"), Some(forged.as_str()), Some(&badge)] {
-        let put = call(&app, Method::PUT, "/cards/state", wrong, hostile.clone()).await;
+        let put = call(
+            &app,
+            Method::PUT,
+            "/api/v1/cards/state",
+            wrong,
+            hostile.clone(),
+        )
+        .await;
         assert_eq!(put.0, StatusCode::UNAUTHORIZED, "{wrong:?}");
-        let delete = call(&app, Method::DELETE, "/cards/slot", wrong, "").await;
+        let delete = call(&app, Method::DELETE, "/api/v1/cards/slot", wrong, "").await;
         assert_eq!(delete.0, StatusCode::UNAUTHORIZED, "{wrong:?}");
     }
-    let put = call(&app, Method::PUT, "/cards/state", Some(&secret), hostile).await;
+    let put = call(
+        &app,
+        Method::PUT,
+        "/api/v1/cards/state",
+        Some(&secret),
+        hostile,
+    )
+    .await;
     assert_eq!(put.0, StatusCode::NO_CONTENT, "{}", put.2);
 
     let (status, headers, svg) = call(&app, Method::GET, &card, None, "").await;
@@ -136,7 +150,14 @@ async fn a_slot_is_written_only_with_its_secret_and_gone_when_deleted() {
     assert_eq!(call(&app, Method::GET, &stats, None, "").await.0, 404);
 
     let again = playing("Too soon").to_string();
-    let (status, headers, _) = call(&app, Method::PUT, "/cards/state", Some(&secret), again).await;
+    let (status, headers, _) = call(
+        &app,
+        Method::PUT,
+        "/api/v1/cards/state",
+        Some(&secret),
+        again,
+    )
+    .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(headers.contains_key(header::RETRY_AFTER));
 
@@ -148,13 +169,20 @@ async fn a_slot_is_written_only_with_its_secret_and_gone_when_deleted() {
         })
     };
     assert!(on_disk("Someone") && !on_disk(&secret));
-    let delete = call(&app, Method::DELETE, "/cards/slot", Some(&secret), "").await;
+    let delete = call(
+        &app,
+        Method::DELETE,
+        "/api/v1/cards/slot",
+        Some(&secret),
+        "",
+    )
+    .await;
     assert_eq!(delete.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&app, Method::GET, &card, None, "").await.0, 404);
     assert!(!on_disk("Someone") && !on_disk(&badge));
 
     // The owner gets the same address back.
-    let (status, _, body) = call(&app, Method::POST, "/cards/slot", Some(&secret), "").await;
+    let (status, _, body) = call(&app, Method::POST, "/api/v1/cards/slot", Some(&secret), "").await;
     assert_eq!(status, StatusCode::CREATED);
     assert!(body.contains(&badge));
 }
@@ -178,7 +206,7 @@ async fn a_click_opens_the_track_and_never_another_site() {
         let put = call(
             &app,
             Method::PUT,
-            "/cards/state",
+            "/api/v1/cards/state",
             Some(secret.expose()),
             state,
         )
@@ -216,7 +244,7 @@ async fn a_click_opens_the_track_and_never_another_site() {
 async fn registering_is_limited_and_closed_to_web_pages() {
     let temp = temp_store(10);
     let app = relay(&temp);
-    let from_a_page = Request::post("/cards/slot")
+    let from_a_page = Request::post("/api/v1/cards/slot")
         .extension(ConnectInfo(SocketAddr::from(([203, 0, 113, 9], 5000))))
         .header(header::ORIGIN, "https://example.com")
         .body(Body::empty())
@@ -227,11 +255,11 @@ async fn registering_is_limited_and_closed_to_web_pages() {
     let (_, secret) = register(&app).await;
     register(&app).await;
     register(&app).await;
-    let (status, headers, _) = call(&app, Method::POST, "/cards/slot", None, "").await;
+    let (status, headers, _) = call(&app, Method::POST, "/api/v1/cards/slot", None, "").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(headers.contains_key(header::RETRY_AFTER));
     // Asking for a slot one already has is not a registration.
-    let known = call(&app, Method::POST, "/cards/slot", Some(&secret), "").await;
+    let known = call(&app, Method::POST, "/api/v1/cards/slot", Some(&secret), "").await;
     assert_eq!(known.0, StatusCode::OK);
 }
 
@@ -251,6 +279,8 @@ async fn the_relay_serves_nothing_but_cards() {
         "/party/ABCDEFGH",
         "/api/party/room/ABCDEFGH",
         "/cards",
+        "/cards/slot",
+        "/api/v1/cards",
         "/cards/../api/overview",
         "/cards/abcdefghijkm/now-playing.svg",
         "/cards/abcdefghijkm/now-playing",
@@ -403,7 +433,14 @@ async fn a_body_over_the_limit_is_not_read() {
     let (_, secret) = register(&app).await;
     let mut body = playing("Song").to_string();
     body.push_str(&" ".repeat(MAX_BODY_BYTES + 1 - body.len()));
-    let put = call(&app, Method::PUT, "/cards/state", Some(&secret), body).await;
+    let put = call(
+        &app,
+        Method::PUT,
+        "/api/v1/cards/state",
+        Some(&secret),
+        body,
+    )
+    .await;
     assert_eq!(put.0, StatusCode::PAYLOAD_TOO_LARGE);
 }
 

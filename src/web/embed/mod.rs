@@ -285,7 +285,7 @@ impl EmbedHub {
 
     /// The shared relay is not for made-up listeners, so the demo has none by default.
     fn default_relay_url(&self) -> Option<&'static str> {
-        DEFAULT_RELAY_URL.filter(|_| !self.demo_mode)
+        (!self.demo_mode).then_some(DEFAULT_RELAY_URL)
     }
 
     /// The relay the owner wants their cards on, `None` while that is turned off.
@@ -1145,6 +1145,25 @@ mod tests {
 
         db.insert_listen(&owner_play).expect("insert owner");
         db.insert_listen(&friend_play).expect("insert friend");
+    }
+
+    #[test]
+    fn the_shared_relay_is_used_only_when_turned_on_and_never_by_the_demo() {
+        let hub = |relay_enabled: bool, relay_url: Option<&str>| {
+            EmbedHub::new(EmbedSettings {
+                relay_enabled,
+                relay_url: relay_url.map(str::to_string),
+                ..Default::default()
+            })
+        };
+        let shared = Some("https://bside.dentry.rocks".to_string());
+        let own = "https://relay.example.com";
+
+        assert_eq!(EmbedHub::new(EmbedSettings::default()).wanted_relay(), None);
+        assert_eq!(hub(false, None).wanted_relay(), None);
+        assert_eq!(hub(true, None).wanted_relay(), shared);
+        assert_eq!(hub(true, Some(own)).wanted_relay().as_deref(), Some(own));
+        assert_eq!(hub(true, None).with_demo_mode(true).wanted_relay(), None);
     }
 
     #[test]

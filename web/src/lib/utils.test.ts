@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { escapeCsvCell, isPersonalPrivateContext, matchesSelectedUsers } from './utils';
+import {
+  describePeople,
+  escapeCsvCell,
+  isPersonalPrivateContext,
+  matchesSelectedUsers,
+} from './utils';
 
 describe('escapeCsvCell', () => {
   it.each([
@@ -42,5 +47,16 @@ describe('matchesSelectedUsers', () => {
     expect(matchesSelectedUsers(['x', 'alice'], 'spotify:user:a1', '  Alice ')).toBe(true);
     expect(matchesSelectedUsers(['carol'], 'spotify:user:bob', 'Bob')).toBe(false);
     expect(matchesSelectedUsers(['', '   '], '', '  ')).toBe(false);
+  });
+});
+
+describe('describePeople', () => {
+  it.each([
+    [[], 'Everyone'],
+    [['Anna'], 'Anna'],
+    [['Anna', 'Boris'], 'Anna and Boris'],
+    [['Anna', 'Boris', 'Clara'], '3 people'],
+  ])('describes %j as %j', (names, expected) => {
+    expect(describePeople(names)).toBe(expected);
   });
 });

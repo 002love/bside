@@ -23,9 +23,13 @@ mod wire;
 pub use server::{RelayConfig, run_relay};
 pub use store::{Store, default_db_path};
 
-/// Path under which everything about cards lives, on any relay. Card URLs stay in READMEs for
-/// years, so this must not change.
+/// Path of the cards on any relay. Card addresses stay in READMEs for years, so this must not
+/// change, and it has no version.
 const CARDS_PATH: &str = "/cards";
+
+/// Path of what bside sends about its cards. People update bside when they like, so a relay keeps
+/// answering old versions: a change that older ones would not understand gets a new number here.
+const CARDS_API_PATH: &str = "/api/v1/cards";
 
 /// Reads a response body, giving up as soon as it is longer than `max` bytes.
 async fn read_capped(mut response: reqwest::Response, max: usize) -> Option<Vec<u8>> {
