@@ -30,11 +30,11 @@ use crate::web::router::AppState;
 use super::server::{Registered, SLOT_BLOCKED, UNKNOWN_SLOT};
 use super::store::{WriteSecret, is_badge_id};
 use super::wire::{Activity, NowPlaying, PlayState, StateUpdate, Stats};
-use super::{CARDS_PATH, read_capped};
+use super::{CARDS_API_PATH, CARDS_PATH, read_capped};
 
-/// The relay everyone uses unless they enter another one. Until the shared server has a public
-/// name, people have to enter one.
-pub const DEFAULT_RELAY_URL: Option<&str> = None;
+/// The relay everyone uses unless they enter another one. It ends up in READMEs, so it has to keep
+/// answering at this address.
+pub const DEFAULT_RELAY_URL: &str = "https://bside.dentry.rocks";
 
 /// `app_settings` key holding the slots this bside registered.
 const SLOTS_KEY: &str = "relay_slots";
@@ -304,7 +304,7 @@ impl Publisher {
             for slot in left {
                 let request = self
                     .http
-                    .delete(format!("{}{CARDS_PATH}/slot", slot.relay_url))
+                    .delete(format!("{}{CARDS_API_PATH}/slot", slot.relay_url))
                     .bearer_auth(&slot.write_secret);
                 match send(request).await {
                     // Either refusal means that nothing of ours is left there.
@@ -374,7 +374,7 @@ impl Publisher {
         }
         let request = self
             .http
-            .put(format!("{relay_url}{CARDS_PATH}/state"))
+            .put(format!("{relay_url}{CARDS_API_PATH}/state"))
             .bearer_auth(&slot.write_secret)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(serde_json::to_vec(&update).unwrap_or_default());
@@ -396,7 +396,7 @@ impl Publisher {
     }
 
     async fn register(&mut self, relay_url: &str) -> Result<OwnSlot, Problem> {
-        let mut request = self.http.post(format!("{relay_url}{CARDS_PATH}/slot"));
+        let mut request = self.http.post(format!("{relay_url}{CARDS_API_PATH}/slot"));
         if let Some(former) = self.slots.iter().find(|s| s.relay_url == relay_url) {
             request = request.bearer_auth(&former.write_secret);
         }

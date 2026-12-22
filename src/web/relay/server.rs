@@ -2,9 +2,9 @@
 //!
 //! | Route | Who | What |
 //! | --- | --- | --- |
-//! | `POST /cards/slot` | bside | registers a slot, or brings a deleted one back |
-//! | `PUT /cards/state` | bside | replaces the slot's latest state |
-//! | `DELETE /cards/slot` | bside | deletes the slot |
+//! | `POST /api/v1/cards/slot` | bside | registers a slot, or brings a deleted one back |
+//! | `PUT /api/v1/cards/state` | bside | replaces the slot's latest state |
+//! | `DELETE /api/v1/cards/slot` | bside | deletes the slot |
 //! | `GET /cards/{badge_id}/now-playing.svg`, `stats.svg` | anyone | the cards |
 //! | `GET /cards/{badge_id}/now-playing` | anyone | redirects to the track on the card |
 //! | `GET /healthz` | the operator | whether it runs |
@@ -32,11 +32,11 @@ use crate::web::error::{ApiError, api_not_found};
 use crate::web::guard::extract_bearer_token;
 use crate::web::server::shutdown_signal;
 
-use super::CARDS_PATH;
 use super::covers::Covers;
 use super::limits::{ClientIp, RegistrationLimiter};
 use super::store::{Refused, Slot, Store, WriteSecret, is_badge_id};
 use super::wire::{MAX_BODY_BYTES, StateUpdate};
+use super::{CARDS_API_PATH, CARDS_PATH};
 
 /// Long enough for a slow cover, short enough to not collect half-sent requests.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -72,13 +72,15 @@ pub(super) fn relay_router(store: Arc<Store>, client_ip: ClientIp) -> Result<Rou
         limiter: Arc::default(),
         client_ip,
     };
-    let cards = Router::new()
+    let api = Router::new()
         .route("/slot", post(register).delete(delete_slot))
-        .route("/state", put(put_state))
+        .route("/state", put(put_state));
+    let cards = Router::new()
         .route("/{badge_id}/now-playing.svg", get(now_playing_card))
         .route("/{badge_id}/now-playing", get(now_playing_link))
         .route("/{badge_id}/stats.svg", get(stats_card));
     Ok(Router::new()
+        .nest(CARDS_API_PATH, api)
         .nest(CARDS_PATH, cards)
         .route("/healthz", get(|| async { "ok" }))
         .fallback(api_not_found)
