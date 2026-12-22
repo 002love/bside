@@ -273,13 +273,22 @@ jobs:
             dist/*.sha256
 
   build-macos:
-    name: Build macOS (CLI + Desktop, arm64 + x86_64)
+    name: Build macOS (CLI + Desktop, ${{ matrix.asset_suffix }})
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
     # Intel runner avoids GitHub Actions' macOS arm64 capacity queue timeouts
-    # while cross-compiling both aarch64-apple-darwin and x86_64-apple-darwin.
+    # while cross-compiling aarch64-apple-darwin. It is slow, so each architecture
+    # has its own runner, and a cold build needs well over 10 minutes.
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            asset_suffix: aarch64-macos
+          - target: x86_64-apple-darwin
+            asset_suffix: x86_64-macos
     steps:
       - name: Checkout release commit
         uses: actions/checkout@v7
@@ -295,38 +304,36 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: macos-all
+          key: ${{ matrix.target }}
+          # Otherwise a build that runs out of time leaves the next one just as cold.
+          cache-on-failure: true
 
       - name: Install Tauri CLI
         uses: taiki-e/install-action@v2
         with:
           tool: tauri-cli
 
-      - name: Build and package macOS CLI binaries
+      - name: Build and package macOS CLI binary
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          for entry in "aarch64-apple-darwin:aarch64-macos" "x86_64-apple-darwin:x86_64-macos"; do
-            TARGET="${entry%%:*}"
-            ASSET_SUFFIX="${entry##*:}"
-            echo "::group::Build CLI (${ASSET_SUFFIX})"
-            cargo build --release --target "${TARGET}"
-            ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
-            tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
-            (
-              cd dist
-              shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
-            )
-            echo "::endgroup::"
-          done
+          cargo build --release --target "${TARGET}"
+          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
+          (
+            cd dist
+            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          )
 
       - name: Sync release version into Tauri metadata (if needed)
         shell: bash
@@ -354,10 +361,12 @@ jobs:
                   f.write(updated)
           PY
 
-      - name: Build and collect macOS desktop installer bundles
+      - name: Build and collect macOS desktop installer bundle
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
           NO_STRIP: "true"
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -377,36 +386,30 @@ jobs:
           printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
 
+          (
+            cd src-tauri
+            cargo tauri build --target "${TARGET}" --config ci-override.json
+          )
+          BUNDLE_DIR="target/${TARGET}/release/bundle"
+          if [[ ! -d "${BUNDLE_DIR}" ]]; then
+            BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
+          fi
           shopt -s nullglob
-          for entry in "aarch64-apple-darwin:aarch64-macos" "x86_64-apple-darwin:x86_64-macos"; do
-            TARGET="${entry%%:*}"
-            ASSET_SUFFIX="${entry##*:}"
-            echo "::group::Build Desktop (${ASSET_SUFFIX})"
-            (
-              cd src-tauri
-              cargo tauri build --target "${TARGET}" --config ci-override.json
-            )
-            BUNDLE_DIR="target/${TARGET}/release/bundle"
-            if [[ ! -d "${BUNDLE_DIR}" ]]; then
-              BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
-            fi
-            FOUND=0
-            for f in "${BUNDLE_DIR}"/dmg/*.dmg; do
-              cp "$f" "dist/bside-${TAG}-${ASSET_SUFFIX}.dmg"
-              FOUND=1
-            done
-            if [[ "${FOUND}" -eq 0 ]]; then
-              echo "No macOS desktop installer bundles were collected from ${BUNDLE_DIR}" >&2
-              exit 1
-            fi
-            echo "::endgroup::"
+          FOUND=0
+          for f in "${BUNDLE_DIR}"/dmg/*.dmg; do
+            cp "$f" "dist/bside-${TAG}-${ASSET_SUFFIX}.dmg"
+            FOUND=1
           done
+          if [[ "${FOUND}" -eq 0 ]]; then
+            echo "No macOS desktop installer bundle was collected from ${BUNDLE_DIR}" >&2
+            exit 1
+          fi
           ls -la dist
 
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: assets-macos
+          name: assets-${{ matrix.asset_suffix }}
           path: dist/*
           retention-days: 1
 
