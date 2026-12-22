@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Award,
+  Blend,
   Check,
   ChevronDown,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   Music2,
   RotateCcw,
   Search,
+  SearchX,
   Users,
   X,
 } from 'lucide-react';
@@ -942,9 +944,9 @@ export const OverlapTab = memo(function OverlapTab({
     return (
       <div className="w-full space-y-6 px-6 pt-1 pb-6 lg:px-8">
         <EmptyState
-          title="Not enough friend overlap data yet"
-          description="Taste compatibility and trendsetter leaderboards appear once listens from at least two friends have been logged."
-          command="bside watch"
+          icon={Blend}
+          title="Your taste match is on its way"
+          description="bside compares what you and your friends play. Keep it running for a few days and the first matches show up."
         />
       </div>
     );
@@ -1217,6 +1219,7 @@ export const OverlapTab = memo(function OverlapTab({
 
           {activePairs.length === 0 ? (
             <EmptyState
+              icon={SearchX}
               title="No matching friend pairs"
               description={
                 filtersActive

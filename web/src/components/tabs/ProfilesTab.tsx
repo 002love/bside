@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
+import { Users } from 'lucide-react';
 import { EmptyState } from '@/components/EmptyState';
+import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { CircleActivity } from '@/components/friend/CircleActivity';
 import { FriendPage, type FriendTab } from '@/components/friend/FriendPage';
 import { FriendSwitcher } from '@/components/friend/FriendSwitcher';
@@ -131,10 +133,14 @@ export function ProfilesTab({
           <LoadError what="your friends" onRetry={profiles.retry} />
         ) : (
           <EmptyState
+            icon={Users}
             title="No friends here yet"
-            description="Friends show up once they play something with listening activity shared, or after their profiles are synced."
-            command="bside profiles --refresh"
-          />
+            description="They show up the first time bside sees them play something. Two things make that happen:"
+          >
+            <div className="max-w-[28rem] text-left">
+              <FriendsGuide />
+            </div>
+          </EmptyState>
         )}
       </div>
     );
