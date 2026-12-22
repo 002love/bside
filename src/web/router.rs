@@ -38,8 +38,8 @@ use super::api::stats::{
 };
 use super::embed::{
     EmbedHub, api_embeds_generate_token, api_embeds_revoke_token, api_embeds_settings,
-    api_embeds_update, embed_now_playing_svg, embed_overlay_html, embed_player_stream,
-    embed_stats_svg,
+    api_embeds_update, embed_now_playing_link, embed_now_playing_svg, embed_overlay_html,
+    embed_player_stream, embed_stats_svg,
 };
 use super::error::api_not_found;
 use super::guard::{AllowedHosts, ApiToken, RequestGuard, local_request_guard};
@@ -251,6 +251,7 @@ pub fn build_router_with_options(
 
     let embed_router = Router::new()
         .route("/now-playing.svg", get(embed_now_playing_svg))
+        .route("/now-playing", get(embed_now_playing_link))
         .route("/stats.svg", get(embed_stats_svg))
         .route("/overlay", get(embed_overlay_html))
         .route("/stream", get(embed_player_stream))

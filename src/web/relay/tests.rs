@@ -160,6 +160,59 @@ async fn a_slot_is_written_only_with_its_secret_and_gone_when_deleted() {
 }
 
 #[tokio::test]
+async fn a_click_opens_the_track_and_never_another_site() {
+    let temp = temp_store(10);
+    let app = relay(&temp);
+    let track = "spotify:track:4uLU6hMCjMI75M1A2tKUQC";
+    let with_uri = |uri: Value| {
+        let mut state = playing("Song");
+        state["now"]["uri"] = uri;
+        state.to_string()
+    };
+    // Every card of its own slot, because a slot takes one update in a while.
+    let click = async |state: String| {
+        let secret = temp.store.register(None, Utc::now().timestamp_millis());
+        let secret = secret.unwrap().ok().unwrap();
+        let link = format!("/cards/{}/now-playing", secret.badge_id());
+        assert_eq!(call(&app, Method::GET, &link, None, "").await.0, 404);
+        let put = call(
+            &app,
+            Method::PUT,
+            "/cards/state",
+            Some(secret.expose()),
+            state,
+        )
+        .await;
+        assert_eq!(put.0, StatusCode::NO_CONTENT, "{}", put.2);
+        let (status, headers, _) = call(&app, Method::GET, &link, None, "").await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        headers[header::LOCATION].to_str().unwrap().to_string()
+    };
+    assert_eq!(
+        click(with_uri(json!(track))).await,
+        "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
+    );
+    // Nothing on Spotify to open, or a bside that does not send the address yet.
+    let project = "https://github.com/002love/bside";
+    assert_eq!(click(with_uri(Value::Null)).await, project);
+    assert_eq!(click(playing("Song").to_string()).await, project);
+    let idle = json!({ "now": { "state": "idle" } });
+    assert_eq!(click(idle.to_string()).await, project);
+
+    for hostile in [
+        "https://example.com",
+        "spotify:track:../../example.com/aaaaaaa",
+        "spotify:track:4uLU6hMCjMI75M1A2tKUQC\r\nX: y",
+        "spotify:user:4uLU6hMCjMI75M1A2tKUQC",
+        "spotify:local:Artist:Album:Song:200",
+    ] {
+        let state = with_uri(json!(hostile));
+        assert!(StateUpdate::parse(state.as_bytes()).is_err(), "{hostile}");
+    }
+}
+
+#[tokio::test]
 async fn registering_is_limited_and_closed_to_web_pages() {
     let temp = temp_store(10);
     let app = relay(&temp);
@@ -200,6 +253,7 @@ async fn the_relay_serves_nothing_but_cards() {
         "/cards",
         "/cards/../api/overview",
         "/cards/abcdefghijkm/now-playing.svg",
+        "/cards/abcdefghijkm/now-playing",
         "/cards/%2e%2e/stats.svg",
     ] {
         let (status, _, body) = call(&app, Method::GET, path, None, "").await;
@@ -610,7 +664,13 @@ async fn bside_shares_only_the_owner_and_only_while_turned_on() {
     {
         let db = Database::open(&db_path).unwrap();
         for play in [
-            listen("owner", "OwnTrack", "OwnArtist", now_ms - 3_600_000),
+            FriendActivity {
+                track: FriendTrack {
+                    uri: "spotify:track:4uLU6hMCjMI75M1A2tKUQC".to_string(),
+                    ..listen("owner", "OwnTrack", "OwnArtist", 0).track
+                },
+                ..listen("owner", "OwnTrack", "OwnArtist", now_ms - 3_600_000)
+            },
             listen("friend", "FriendTrack", "FriendArtist", now_ms - 60_000),
         ] {
             db.insert_listen(&play).unwrap();
@@ -646,6 +706,15 @@ async fn bside_shares_only_the_owner_and_only_while_turned_on() {
         let response = reqwest::get(url).await.unwrap();
         (response.status().as_u16(), response.text().await.unwrap())
     };
+    let click = async |base: &str| {
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let answer = http.get(format!("{base}/now-playing")).send().await;
+        let location = answer.unwrap().headers()[header::LOCATION].clone();
+        location.to_str().unwrap().to_string()
+    };
     let slots = || {
         let conn = rusqlite::Connection::open(&temp.path).unwrap();
         conn.query_row("SELECT COUNT(*) FROM card_slots", [], |r| {
@@ -680,6 +749,10 @@ async fn bside_shares_only_the_owner_and_only_while_turned_on() {
     let (status, now) = fetch(format!("{base}/now-playing.svg")).await;
     assert_eq!(status, 200);
     assert!(now.contains("OwnTrack") && now.contains("Last played 1 hour ago"));
+    assert_eq!(
+        click(&base).await,
+        "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
+    );
     let (status, stats) = fetch(format!("{base}/stats.svg?days=7")).await;
     assert_eq!(status, 200);
     assert!(stats.contains("1 play in the last 7 days") && stats.contains("OwnArtist"));
@@ -704,7 +777,7 @@ async fn bside_shares_only_the_owner_and_only_while_turned_on() {
             position_timestamp_ms: Utc::now().timestamp_millis(),
             duration_ms: 180_000,
             track: Some(PlayerTrack {
-                uri: "spotify:track:live".to_string(),
+                uri: "spotify:local:LiveArtist::LiveTrack:180".to_string(),
                 name: "LiveTrack".to_string(),
                 artists: Vec::new(),
                 all_artists: "LiveArtist".to_string(),
@@ -724,6 +797,8 @@ async fn bside_shares_only_the_owner_and_only_while_turned_on() {
     assert_eq!(answer["relay"]["card_base_url"], json!(base));
     let (_, now) = fetch(format!("{base}/now-playing.svg")).await;
     assert!(now.contains("LiveTrack") && now.contains("Now playing"));
+    // A file of one's own is not on Spotify, and its path is nobody's business.
+    assert_eq!(click(&base).await, "https://github.com/002love/bside");
     assert_eq!(fetch(format!("{base}/stats.svg")).await.0, 404);
 
     // Blocking wipes the slot, so there is nothing left to delete or to warn about.

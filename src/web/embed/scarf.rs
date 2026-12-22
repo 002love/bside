@@ -1102,6 +1102,7 @@ mod tests {
     fn card(state: NowPlayingState, title: &str, artist: &str) -> NowPlayingCard {
         NowPlayingCard {
             state,
+            track_uri: None,
             track_name: title.into(),
             artist_name: artist.into(),
             album_name: None,

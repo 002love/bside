@@ -528,9 +528,10 @@ fn still_shows(sent: &Option<NowPlaying>, now: &Option<NowPlaying>, ago: Duratio
         _ => return false,
     };
     let ago_ms = ago.as_millis() as i64;
-    let is_same_track = (sent.state, &sent.track, &sent.artist, &sent.cover)
-        == (now.state, &now.track, &now.artist, &now.cover)
-        && (sent.duration_ms, &sent.palette) == (now.duration_ms, &now.palette);
+    let is_same_track = (sent.state, &sent.uri, &sent.track, &sent.artist)
+        == (now.state, &now.uri, &now.track, &now.artist)
+        && (sent.duration_ms, &sent.cover, &sent.palette)
+            == (now.duration_ms, &now.cover, &now.palette);
     is_same_track
         && ago < REPEAT_ANYTHING_AFTER
         && match now.state {
@@ -659,5 +660,9 @@ mod tests {
         assert!(!still_shows(&sent, &paused, minute));
         assert!(still_shows(&paused, &paused, 60 * minute));
         assert!(!still_shows(&sent, &None, minute));
+        // The same song from another album looks alike and opens something else.
+        let mut reissue = playing(161_000);
+        reissue.as_mut().unwrap().uri = Some("spotify:track:4uLU6hMCjMI75M1A2tKUQC".into());
+        assert!(!still_shows(&sent, &reissue, minute));
     }
 }

@@ -1,4 +1,5 @@
 mod knit_font;
+pub(in crate::web) mod link;
 mod native;
 pub mod overlay;
 pub mod palette;
@@ -29,7 +30,7 @@ use tokio::sync::Mutex;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
-use crate::db::{Database, ListenActivity};
+use crate::db::{Database, ListenActivity, ListenRecord};
 use crate::spotify::PlayerSnapshot;
 use crate::web::api::query::run_db;
 use crate::web::error::ApiError;
@@ -519,6 +520,31 @@ pub(in crate::web) async fn embed_now_playing_svg(
     svg_response(render_now_playing_svg(&card, &options))
 }
 
+/// Opens the track the card shows.
+pub(in crate::web) async fn embed_now_playing_link(State(state): State<AppState>) -> Response {
+    let settings = state.embeds.settings();
+    if !settings.enabled || !settings.show_now_playing {
+        return embeds_disabled_response();
+    }
+
+    let uri = match state.player.snapshot().await.track {
+        Some(track) => Some(track.uri),
+        None => last_own_listen(&state).await.map(|last| last.track_uri),
+    };
+    link::open_track(uri.as_deref())
+}
+
+/// The most recent listen of the connected owner, never a friend's.
+async fn last_own_listen(state: &AppState) -> Option<ListenRecord> {
+    let own_uri = resolve_own_user_uri(state).await?;
+    let mut records = run_db(Arc::clone(&state.db_path), move |db| {
+        db.query_history(Some(&own_uri), None, Some(1))
+    })
+    .await
+    .ok()?;
+    records.pop()
+}
+
 struct TrackLook {
     cover_data_uri: Option<String>,
     thumbnail_data_uri: Option<String>,
@@ -582,6 +608,7 @@ pub(in crate::web) async fn build_now_playing_card(
         };
         return NowPlayingCard {
             state: playing_state,
+            track_uri: Some(track.uri.clone()),
             track_name: track.name.clone(),
             artist_name,
             album_name: track.album.as_ref().map(|a| a.name.clone()),
@@ -596,42 +623,34 @@ pub(in crate::web) async fn build_now_playing_card(
         };
     }
 
-    // Idle in PlayerHub: fall back ONLY to the connected owner's own most recent listen (never a friend's).
-    if let Some(own_uri) = resolve_own_user_uri(state).await {
-        let db_path = Arc::clone(&state.db_path);
-        if let Ok(mut records) = run_db(db_path, move |db| {
-            db.query_history(Some(&own_uri), None, Some(1))
-        })
-        .await
-            && let Some(last) = records.pop()
-        {
-            let look =
-                resolve_look(state, last.cover_url.as_deref(), custom_accent, &last.track_uri)
-                    .await;
-            let artist_name = last
-                .all_artists
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(last.artist_name);
-            let age_secs = ((now_ms - last.played_at_ms) / 1_000).max(0);
-            return NowPlayingCard {
-                state: NowPlayingState::LastPlayed { age_secs },
-                track_name: last.track_name,
-                artist_name,
-                album_name: last.album_name,
-                cover_url: last.cover_url,
-                cover_data_uri: look.cover_data_uri,
-                thumbnail_data_uri: look.thumbnail_data_uri,
-                knitted_cover: look.knitted_cover,
-                palette: look.palette,
-                accent_hex: look.accent_hex,
-                position_ms: 0,
-                duration_ms: last.duration_ms.unwrap_or(0),
-            };
-        }
+    if let Some(last) = last_own_listen(state).await {
+        let look =
+            resolve_look(state, last.cover_url.as_deref(), custom_accent, &last.track_uri).await;
+        let artist_name = last
+            .all_artists
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(last.artist_name);
+        let age_secs = ((now_ms - last.played_at_ms) / 1_000).max(0);
+        return NowPlayingCard {
+            state: NowPlayingState::LastPlayed { age_secs },
+            track_uri: Some(last.track_uri),
+            track_name: last.track_name,
+            artist_name,
+            album_name: last.album_name,
+            cover_url: last.cover_url,
+            cover_data_uri: look.cover_data_uri,
+            thumbnail_data_uri: look.thumbnail_data_uri,
+            knitted_cover: look.knitted_cover,
+            palette: look.palette,
+            accent_hex: look.accent_hex,
+            position_ms: 0,
+            duration_ms: last.duration_ms.unwrap_or(0),
+        };
     }
 
     NowPlayingCard {
         state: NowPlayingState::Idle,
+        track_uri: None,
         track_name: "Not playing right now".to_string(),
         artist_name: "Spotify".to_string(),
         album_name: None,
@@ -1081,7 +1100,7 @@ mod tests {
                 image_url: None,
             },
             track: FriendTrack {
-                uri: "spotify:track:own1".to_string(),
+                uri: "spotify:track:0wnTrack00000000000001".to_string(),
                 name: "Nights & <Days>".to_string(),
                 album: Some(NamedUri {
                     uri: "spotify:album:a1".to_string(),
@@ -1143,6 +1162,7 @@ mod tests {
 
         let card = NowPlayingCard {
             state: NowPlayingState::Playing,
+            track_uri: None,
             track_name: malicious.to_string(),
             artist_name: "A & B <img onerror=alert(1)>".to_string(),
             album_name: Some("Album \"<svg/onload=1>\"".to_string()),
@@ -1239,6 +1259,7 @@ mod tests {
         // 1. Disabled by default: localhost gets 404 embeds_disabled; foreign Host gets 403 forbidden_host.
         for path in [
             "/embed/now-playing.svg",
+            "/embed/now-playing",
             "/embed/stats.svg",
             "/embed/overlay",
             "/embed/stream",
@@ -1332,6 +1353,24 @@ mod tests {
         assert!(!idle_svg.contains("Private Friend Track"));
         assert!(!idle_svg.contains("Secret Friend"));
 
+        // A click opens what the card shows: the owner's last track, then the one that is playing.
+        let click = async || {
+            let request = Request::builder()
+                .uri("/embed/now-playing")
+                .header(header::HOST, "badges.example.com")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FOUND);
+            assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+            resp.headers()[header::LOCATION].to_str().unwrap().to_string()
+        };
+        assert_eq!(
+            click().await,
+            "https://open.spotify.com/track/0wnTrack00000000000001"
+        );
+
         // 4. Live PlayerHub track renders as Now playing with progress bar.
         let now_ms = Utc::now().timestamp_millis();
         player
@@ -1350,7 +1389,7 @@ mod tests {
                 shuffle: false,
                 repeat_mode: RepeatMode::Off,
                 track: Some(PlayerTrack {
-                    uri: "spotify:track:live1".to_string(),
+                    uri: "spotify:track:L1veTrack0000000000001".to_string(),
                     name: "Live <Track> & Groove".to_string(),
                     artists: vec![NamedUri {
                         uri: "spotify:artist:a1".to_string(),
@@ -1364,7 +1403,7 @@ mod tests {
                     cover_url: None,
                     duration_ms: 240_000,
                     item_type: "track".to_string(),
-                    spotify_url: "https://open.spotify.com/track/live1".to_string(),
+                    spotify_url: "https://open.spotify.com/track/L1veTrack0000000000001".to_string(),
                 }),
                 context: None,
                 queue_next: Vec::new(),
@@ -1394,6 +1433,10 @@ mod tests {
         assert!(live_svg.contains("Live &lt;Track&gt; &amp; Groove"));
         assert!(live_svg.contains("Daft Punk"));
         assert!(live_svg.contains("#1f2328")); // light theme text
+        assert_eq!(
+            click().await,
+            "https://open.spotify.com/track/L1veTrack0000000000001"
+        );
 
         // 5. Stats SVG includes ONLY owner's stats and never leaks Secret Friend's artist.
         let stats_resp = app
