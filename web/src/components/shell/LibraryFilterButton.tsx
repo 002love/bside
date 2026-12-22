@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { ChevronDown, SlidersHorizontal, X } from 'lucide-react';
 import { DEFAULT_TIMEFRAME, TIMEFRAMES } from '@/components/shell/TimeControl';
-import { cn } from '@/lib/utils';
+import { cn, describePeople } from '@/lib/utils';
 import type { TimeframeKey } from '@/types/api';
 
 export interface LibraryFilterButtonProps {
@@ -24,12 +24,6 @@ export function LibraryFilterButton({
   onReset,
 }: LibraryFilterButtonProps) {
   const period = TIMEFRAMES.find((t) => t.value === timeframe)?.label ?? '';
-  const who =
-    people.length === 0
-      ? 'Everyone'
-      : people.length <= 2
-        ? people.join(' and ')
-        : `${people.length} people`;
   const changed = people.length > 0 || timeframe !== DEFAULT_TIMEFRAME;
 
   return (
@@ -50,7 +44,7 @@ export function LibraryFilterButton({
       >
         <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" aria-hidden="true" />
         <span className="min-w-0 truncate">
-          {who} · {period}
+          {describePeople(people)} · {period}
         </span>
         <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" aria-hidden="true" />
       </button>

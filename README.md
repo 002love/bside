@@ -258,12 +258,12 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | **Friends** | A page per friend: what they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
 | **Library: Playlists** | Every discovered playlist, album, Liked Songs and private context, as a list or cover gallery, with rebuilt tracklists and exports |
 | **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
-| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show everyone together. |
+| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
 Two more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice) and **Party queue** (from Now or the player's queue).
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in the Library, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
 ### README cards and OBS overlay
 

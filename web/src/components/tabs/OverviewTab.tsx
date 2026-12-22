@@ -196,12 +196,13 @@ export function OverviewTab({
     });
   }, [stats, trackCoverLookup]);
 
-  const selectedSet = useMemo(
-    () => new Set(selectedUsers.map((u) => u.toLowerCase())),
-    [selectedUsers],
-  );
-
-  const isOwn = selectedUsers.length === 1;
+  const onePerson = selectedUsers.length === 1;
+  const person = onePerson ? avatarMap[selectedUsers[0]] : undefined;
+  const whoListens = !person
+    ? 'People listen'
+    : person.isSelf
+      ? 'You listen'
+      : `${person.name} listens`;
   const now = useLiveClock(days != null, 60_000);
 
   // The same request over twice the period; what is left after subtracting is the one before.
@@ -268,7 +269,11 @@ export function OverviewTab({
     (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
     null;
 
-  const friendsSummary = isOwn ? [] : (data?.friends_summary ?? []);
+  const friendsSummary = onePerson
+    ? []
+    : (data?.friends_summary ?? []).filter((f) =>
+        matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
+      );
   const recentListens = (data?.recent_listens ?? []).filter((l) =>
     matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
   );
@@ -350,7 +355,7 @@ export function OverviewTab({
           </>
         )}
         .
-        {usualHours && ` ${isOwn ? 'You listen' : 'People listen'} mostly ${formatUsualHours(usualHours)}.`}
+        {usualHours && ` ${whoListens} mostly ${formatUsualHours(usualHours)}.`}
       </p>
 
       {/* Hairline KPI Strip — Zero Card Boxes */}
@@ -852,13 +857,12 @@ export function OverviewTab({
                   Listeners
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  Everyone in your circle
+                  {selectedUsers.length > 0 ? 'The people you picked' : 'Everyone in your circle'}
                 </p>
               </div>
 
               <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
                 {friendsSummary.slice(0, 8).map((friend, idx) => {
-                  const isActive = selectedSet.has(friend.user_uri.toLowerCase());
                   const avatarUrl =
                     friend.image_url ??
                     lookupAvatar(avatarMap, friend.user_uri, friend.user_name);
@@ -868,12 +872,7 @@ export function OverviewTab({
                       <button
                         type="button"
                         onClick={() => onOpenFriend?.(friend.user_uri)}
-                        className={cn(
-                          'tactile-press -mx-2.5 flex w-[calc(100%+20px)] cursor-pointer items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors',
-                          isActive
-                            ? 'bg-[var(--accent-ember-soft)]'
-                            : 'hover:bg-white/[0.055]',
-                        )}
+                        className="tactile-press -mx-2.5 flex w-[calc(100%+20px)] cursor-pointer items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.055]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <UserAvatar
@@ -885,12 +884,7 @@ export function OverviewTab({
                           />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span
-                                className={cn(
-                                  'truncate text-[13px] font-medium',
-                                  isActive ? 'text-[var(--accent-ember)]' : 'text-white',
-                                )}
-                              >
+                              <span className="truncate text-[13px] font-medium text-white">
                                 {friend.user_name}
                               </span>
                               {friend.is_self && (
