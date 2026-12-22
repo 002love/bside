@@ -44,12 +44,14 @@ URL instead.
 
 ### Easiest: Connect Spotify in the dashboard
 
-1. Open the dashboard (<http://127.0.0.1:8787>) and click **Connect Spotify**.
-2. Open the authorization link from the dialog and approve access.
+1. Open the dashboard (<http://127.0.0.1:8787>). Without an account it opens on the start
+   screen; later on, click **Connect Spotify**.
+2. Click **Continue with Spotify** and approve access on Spotify's page.
 3. The browser is redirected to `http://127.0.0.1:8898/login?code=...` and shows a
    "can't connect" error page. That is expected.
-4. Copy the full URL from the address bar and paste it into the dialog. The code is
-   single-use and expires after a few minutes.
+4. Copy the full URL from the address bar and go back to the dashboard. If it says it is
+   waiting for Spotify, click **Finish it here**. Paste the URL: it is sent right away.
+   The code is single-use and expires after a few minutes. An access token works too.
 
 ### From the command line: paste the redirect URL
 
