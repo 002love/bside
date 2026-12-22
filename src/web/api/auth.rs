@@ -139,17 +139,56 @@ fn callback_socket_addr(redirect_uri: &str) -> Option<SocketAddr> {
     url.socket_addrs(|| None).ok()?.into_iter().next()
 }
 
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The page Spotify sends the browser to after someone agrees or declines. It continues the
+/// dashboard's start screen: the same record, turned to its colored side once it worked.
 fn build_callback_html(title: &str, body: &str, ok: bool) -> String {
-    let accent = if ok { "#1db954" } else { "#ef4444" };
+    const STYLE: &str = "body{margin:0;min-height:100vh;display:grid;place-items:center;overflow:hidden;\
+        background:#09090b;color:#fff;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}\
+        main{position:relative;padding:32px;text-align:center}\
+        .record{position:relative;width:240px;height:240px;margin:0 auto 44px;border-radius:50%;\
+        background:repeating-radial-gradient(circle closest-side,rgba(255,255,255,.06) 0 1px,transparent 1px 4px),#0d0d11}\
+        .record::before{content:'';position:absolute;inset:0;border-radius:50%;\
+        background:conic-gradient(from 285deg,transparent,rgba(167,216,255,.38) 28deg,transparent 60deg 180deg,\
+        rgba(200,182,255,.26) 209deg,transparent 240deg)}\
+        .label{position:absolute;inset:33%;border-radius:50%}\
+        .label::after{content:'';position:absolute;inset:44%;border-radius:50%;background:#09090b}\
+        .ok .record{box-shadow:0 0 90px rgba(146,122,255,.5)}\
+        .ok .label{background:conic-gradient(from 210deg,#d4b5ff,#a7d8ff,#b8f2e6,#fce4c4,#ffb8c9,#d4b5ff)}\
+        .failed .label{background:#2b2b34}\
+        h1{margin:0;font-size:clamp(34px,6vw,52px);line-height:1.05;letter-spacing:-.045em}\
+        p{max-width:26em;margin:18px auto 0;color:#b3b3bd;font-size:18px;line-height:1.6;overflow-wrap:anywhere}";
+    let title = escape_html(title);
+    let body = escape_html(body);
+    let class = if ok { "ok" } else { "failed" };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><title>{title}</title>\
-         <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0e;\
-         color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;}}\
-         .card{{max-width:420px;padding:28px 32px;border-radius:16px;background:#141418;\
-         border:1px solid rgba(255,255,255,0.09);text-align:center;}}\
-         .dot{{width:12px;height:12px;border-radius:999px;background:{accent};margin:0 auto 14px;}}\
-         h1{{margin:0 0 8px;font-size:18px;}}p{{margin:0;color:#a1a1aa;font-size:14px;line-height:1.5;}}</style>\
-         </head><body><div class=\"card\"><div class=\"dot\"></div><h1>{title}</h1><p>{body}</p></div></body></html>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/>\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\
+         <title>{title}</title><style>{STYLE}</style></head>\
+         <body class=\"{class}\"><main><div class=\"record\"><div class=\"label\"></div></div>\
+         <h1>{title}</h1><p>{body}</p></main></body></html>"
+    )
+}
+
+/// What to tell someone whose sign-in came back from Spotify without an account.
+fn build_callback_failure_html(error: &str) -> String {
+    if error.contains("access_denied") {
+        return build_callback_html(
+            "Nothing was connected",
+            "bside needs you to press Agree on Spotify\u{2019}s page. Go back to bside and open Spotify again.",
+            false,
+        );
+    }
+    build_callback_html(
+        "That didn\u{2019}t work",
+        &format!("Go back to bside and open Spotify again. Spotify said: {error}"),
+        false,
     )
 }
 
@@ -172,7 +211,7 @@ async fn complete_oauth_with_code(
         && received_state != pending_session.state
     {
         return Err(bad_request_error(
-            "This redirect URL does not match the active login session. Open the latest Spotify login link and try again.",
+            "That address belongs to an earlier sign-in. Open Spotify again, press Agree, and paste the new address.",
         ));
     }
 
@@ -397,8 +436,8 @@ pub(in crate::web) async fn api_auth_login(
                                             &mut stream,
                                             "200 OK",
                                             &build_callback_html(
-                                                "Spotify connected",
-                                                "Authorization successful! You can close this tab and return to bside.",
+                                                "You\u{2019}re in",
+                                                "Go back to bside, your friends are waiting there. You can close this page.",
                                                 true,
                                             ),
                                         )
@@ -418,7 +457,7 @@ pub(in crate::web) async fn api_auth_login(
                                         write_http_html(
                                             &mut stream,
                                             "400 Bad Request",
-                                            &build_callback_html("Spotify login failed", &err.error, false),
+                                            &build_callback_failure_html(&err.error),
                                         )
                                         .await;
                                     }
@@ -440,7 +479,7 @@ pub(in crate::web) async fn api_auth_login(
                                 write_http_html(
                                     &mut stream,
                                     "400 Bad Request",
-                                    &build_callback_html("Spotify login failed", &format!("{err:#}"), false),
+                                    &build_callback_failure_html(&format!("{err:#}")),
                                 )
                                 .await;
                             }
@@ -536,12 +575,12 @@ pub(in crate::web) async fn api_auth_complete(
                         }
                         state.auth_in_progress.store(false, Ordering::SeqCst);
                         return Err(bad_request_error(
-                            "The Spotify login session expired. Generate a fresh login link and try again.",
+                            "This sign-in took too long and expired. Open Spotify again, press Agree, and paste the new address.",
                         ));
                     }
                     None => {
                         return Err(bad_request_error(
-                            "No active Spotify login session. Click 'Open Spotify Login' to generate a fresh link, or paste a Spotify access token directly.",
+                            "This sign-in is no longer active. Open Spotify again, press Agree, and paste the new address.",
                         ));
                     }
                 }
@@ -612,4 +651,23 @@ pub(in crate::web) async fn api_auth_logout(
         ok: true,
         authenticated: false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callback_page_escapes_text_from_the_redirect_url() {
+        let html = build_callback_failure_html("<script>alert(\"x\")</script> & more");
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; more"));
+    }
+
+    #[test]
+    fn declining_on_spotify_says_what_to_do_next() {
+        let html = build_callback_failure_html("Spotify authorization declined: access_denied");
+        assert!(html.contains("press Agree"));
+        assert!(!html.contains("access_denied"));
+    }
 }
