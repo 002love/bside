@@ -41,8 +41,8 @@ const PLAYING_TRUST_MS: i64 = 11 * MINUTE_MS;
 /// A track paused for longer than this is one that was played.
 const PAUSED_FOR_SECS: i64 = 10 * 60;
 
-/// Body of `PUT /cards/state`. A missing section keeps what the relay has, `null` takes the card
-/// down. Stats change slowly, so most updates carry only `now`.
+/// Body of `PUT /api/v1/cards/state`. A missing section keeps what the relay has, `null` takes the
+/// card down. Stats change slowly, so most updates carry only `now`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StateUpdate {
     #[serde(

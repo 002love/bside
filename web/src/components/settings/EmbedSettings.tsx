@@ -104,7 +104,8 @@ function RelayRows({
   if (isInvalid) status = 'Enter an address that starts with https://';
   else if (relay.error) status = relay.error;
   else if (!hasRelay) status = 'Enter the address of a relay to turn this on.';
-  else if (!settings.relay_enabled) status = null;
+  else if (!settings.relay_enabled)
+    status = settings.relay_url ? null : 'Leave this empty to use the shared bside relay.';
   else if (!relay.card_base_url) status = 'Connecting…';
   else if (!relay.last_update_ms) status = 'Waiting for your Spotify account.';
   else status = `Your cards are online. Last update: ${formatRelativeTime(relay.last_update_ms)}`;
