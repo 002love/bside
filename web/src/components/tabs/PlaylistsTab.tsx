@@ -854,13 +854,13 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#09090b] p-8">
         <EmptyState
-          title={privateOnly ? 'No private playlists discovered yet' : 'No playlists captured yet'}
+          icon={ListMusic}
+          title={privateOnly ? 'No private playlists found yet' : 'No playlists yet'}
           description={
             privateOnly
-              ? 'Switch back to All to browse every playlist and album, or keep watching to capture Liked Songs and private collections.'
-              : 'Once bside watch logs listens with playlist or album contexts, they will appear here.'
+              ? 'Switch back to All to see every playlist and album. Private ones and Liked Songs appear when a friend plays from them.'
+              : 'When someone plays from a playlist or an album, it appears here and fills up song by song.'
           }
-          command="bside watch"
         />
       </div>
     );

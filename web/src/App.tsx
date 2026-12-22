@@ -3,7 +3,7 @@ import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
-import { SpotifyConnectModal } from '@/components/SpotifyConnectModal';
+import { Onboarding } from '@/components/onboarding/Onboarding';
 import { FiltersPopover } from '@/components/FiltersPopover';
 import { ListenerPicker } from '@/components/ListenerPicker';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
@@ -37,6 +37,7 @@ import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
+import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache } from '@/lib/resourceCache';
 import {
@@ -57,6 +58,8 @@ import type {
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 const NOBODY: string[] = [];
+/** How long a first visit waits to learn whether it needs the start screen. */
+const START_WAIT_MS = 1500;
 
 function AppShell() {
   const {
@@ -72,8 +75,9 @@ function AppShell() {
   const [timeframe, setTimeframe] = useState<TimeframeKey>(DEFAULT_TIMEFRAME);
   const [refreshTick, setRefreshTick] = useState(0);
   const [statsScope, setStatsScope] = useState<StatsScope>('me');
-  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const autoPromptedAuthRef = useRef(false);
+  const [startSettled, setStartSettled] = useState(hasConnectedBefore);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -128,23 +132,29 @@ function AppShell() {
     listenAlong.target?.cover_url,
   ]);
 
-  // First-visit onboarding: open Spotify Connect modal once when the server is unauthenticated
-  useEffect(() => {
-    const status = live.snapshot?.status;
-    if (status === 'live') {
+  // Without an account there is nothing to show, so the start screen opens on its own, once.
+  // Before paint, so that the empty app never flashes up first.
+  const liveStatus = live.snapshot?.status;
+  useLayoutEffect(() => {
+    if (liveStatus === 'live') {
       autoPromptedAuthRef.current = false;
-      return;
-    }
-    if (status === 'unauthenticated' && !autoPromptedAuthRef.current) {
+      rememberConnected();
+    } else if (liveStatus === 'unauthenticated' && !autoPromptedAuthRef.current) {
       autoPromptedAuthRef.current = true;
-      setConnectModalOpen(true);
+      setOnboardingOpen(true);
     }
-  }, [live.snapshot?.status]);
+    if (liveStatus && liveStatus !== 'connecting') setStartSettled(true);
+  }, [liveStatus]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setStartSettled(true), START_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleOpenConnectSpotify = useCallback(() => {
     setSettingsOpen(false);
     setNowPlayingOpen(false);
-    setConnectModalOpen(true);
+    setOnboardingOpen(true);
   }, []);
 
   const openSettings = useCallback((tab?: SettingsTab) => {
@@ -219,11 +229,11 @@ function AppShell() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSettingsShortcut(event)) {
         event.preventDefault();
-        if (!connectModalOpen) openSettings();
+        if (!onboardingOpen) openSettings();
         return;
       }
       if (isEditableTarget(event.target)) return;
-      if (settingsOpen || connectModalOpen) return;
+      if (settingsOpen || onboardingOpen) return;
       if (isNowPlayingHotkey(event)) {
         event.preventDefault();
         setFiltersOpen(false);
@@ -239,7 +249,7 @@ function AppShell() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openSettings, settingsOpen, connectModalOpen, nowPlayingOpen, sectionKey]);
+  }, [openSettings, settingsOpen, onboardingOpen, nowPlayingOpen, sectionKey]);
 
   // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
   const liveFingerprint = useMemo(() => {
@@ -504,7 +514,10 @@ function AppShell() {
   return (
     <MotionConfig reducedMotion="user">
       <TooltipProvider delayDuration={180}>
-        <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+        <div
+          inert={onboardingOpen || !startSettled}
+          className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
+        >
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
               <Sidebar
@@ -780,11 +793,6 @@ function AppShell() {
             onConnectSpotify={handleOpenConnectSpotify}
             onSignedOut={handleSignedOut}
           />
-          <SpotifyConnectModal
-            open={connectModalOpen}
-            onClose={() => setConnectModalOpen(false)}
-            onConnected={handleSpotifyConnected}
-          />
           {sidebarContextMenu}
           <NowPlayingFullscreen
             open={nowPlayingOpen}
@@ -797,6 +805,14 @@ function AppShell() {
             onToggleLyrics={() => setLyricsPreference((prev) => !prev)}
           />
         </div>
+        {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
+        <Onboarding
+          open={onboardingOpen}
+          snapshot={live.snapshot}
+          hasArchive={friends.length > 0}
+          onConnected={handleSpotifyConnected}
+          onClose={() => setOnboardingOpen(false)}
+        />
       </TooltipProvider>
     </MotionConfig>
   );
