@@ -422,6 +422,7 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     // Open SSE streams never finish on their own, so don't wait on them forever.
     let _ = tokio::time::timeout(Duration::from_secs(3), server).await;
     let _ = tokio::time::timeout(Duration::from_secs(3), sim_handle).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), shutdown_tx.closed()).await;
     prefetch.abort();
     drop(runtime);
     drop(temp_guard);

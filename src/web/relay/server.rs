@@ -8,6 +8,8 @@
 //! | `GET /cards/{badge_id}/now-playing.svg`, `stats.svg` | anyone | the cards |
 //! | `GET /cards/{badge_id}/now-playing` | anyone | redirects to the track on the card |
 //! | `GET /healthz` | the operator | whether it runs |
+//!
+//! The routes for parties are in [`super::party`].
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -33,7 +35,8 @@ use crate::web::guard::extract_bearer_token;
 use crate::web::server::shutdown_signal;
 
 use super::covers::Covers;
-use super::limits::{ClientIp, RegistrationLimiter};
+use super::limits::{ClientIp, Limiter, network};
+use super::party::{Parties, party_router};
 use super::store::{Refused, Slot, Store, WriteSecret, is_badge_id};
 use super::wire::{MAX_BODY_BYTES, StateUpdate};
 use super::{CARDS_API_PATH, CARDS_PATH};
@@ -41,6 +44,9 @@ use super::{CARDS_API_PATH, CARDS_PATH};
 /// Long enough for a slow cover, short enough to not collect half-sent requests.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const PARTY_CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
+/// Slots one network may register.
+const REGISTRATIONS: (usize, Duration) = (3, Duration::from_secs(60 * 60));
 
 /// For GitHub's image proxy, which would otherwise keep showing an old track.
 const VIEWER_CACHE: &str = "no-cache, no-store, must-revalidate, max-age=0";
@@ -53,6 +59,8 @@ pub struct RelayConfig {
     pub port: u16,
     pub db_path: PathBuf,
     pub max_slots: usize,
+    /// Parties at the same time. With 0 the relay has none.
+    pub max_rooms: usize,
     /// Header in which a trusted proxy names the visitor, such as `CF-Connecting-IP`.
     pub client_ip_header: Option<HeaderName>,
 }
@@ -61,15 +69,21 @@ pub struct RelayConfig {
 struct RelayState {
     store: Arc<Store>,
     covers: Arc<Covers>,
-    limiter: Arc<RegistrationLimiter>,
+    limiter: Arc<Limiter<IpAddr>>,
     client_ip: ClientIp,
 }
 
-pub(super) fn relay_router(store: Arc<Store>, client_ip: ClientIp) -> Result<Router> {
+pub(super) fn relay_router(
+    store: Arc<Store>,
+    parties: Arc<Parties>,
+    client_ip: ClientIp,
+) -> Result<Router> {
+    let has_parties = parties.has_rooms();
+    let party_routes = party_router(parties, client_ip.clone());
     let state = RelayState {
         store,
         covers: Arc::new(Covers::new().context("Failed to set up cover downloads")?),
-        limiter: Arc::default(),
+        limiter: Arc::new(Limiter::new(REGISTRATIONS.0, REGISTRATIONS.1)),
         client_ip,
     };
     let api = Router::new()
@@ -79,22 +93,27 @@ pub(super) fn relay_router(store: Arc<Store>, client_ip: ClientIp) -> Result<Rou
         .route("/{badge_id}/now-playing.svg", get(now_playing_card))
         .route("/{badge_id}/now-playing", get(now_playing_link))
         .route("/{badge_id}/stats.svg", get(stats_card));
-    Ok(Router::new()
+    let mut router = Router::new()
         .nest(CARDS_API_PATH, api)
         .nest(CARDS_PATH, cards)
         .route("/healthz", get(|| async { "ok" }))
-        .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(axum::middleware::from_fn(limit_time))
-        .with_state(state))
+        .with_state(state);
+    if has_parties {
+        router = router.merge(party_routes);
+    }
+    Ok(router
+        .fallback(api_not_found)
+        .layer(axum::middleware::from_fn(limit_time)))
 }
 
 pub async fn run_relay(config: RelayConfig) -> Result<()> {
     let store = Arc::new(Store::open(&config.db_path, config.max_slots)?);
+    let parties = Arc::new(Parties::new(store.party_key()?, config.max_rooms));
     let client_ip = ClientIp {
         trusted_header: config.client_ip_header.clone(),
     };
-    let app = relay_router(Arc::clone(&store), client_ip)?;
+    let app = relay_router(Arc::clone(&store), Arc::clone(&parties), client_ip)?;
     let listener = tokio::net::TcpListener::bind((config.host, config.port))
         .await
         .with_context(|| format!("Failed to bind relay on {}:{}", config.host, config.port))?;
@@ -119,14 +138,29 @@ pub async fn run_relay(config: RelayConfig) -> Result<()> {
             }
         }
     });
+    let party_cleanup = tokio::spawn({
+        let parties = Arc::clone(&parties);
+        async move {
+            let mut timer = tokio::time::interval(PARTY_CLEANUP_INTERVAL);
+            loop {
+                timer.tick().await;
+                parties.sweep(Instant::now());
+            }
+        }
+    });
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // Guests keep their streams open for hours, and the server waits for them.
+        parties.stop();
+    })
     .await
     .context("Relay server failed")?;
     cleanup.abort();
+    party_cleanup.abort();
     println!("\nbside relay stopped.");
     Ok(())
 }
@@ -183,7 +217,7 @@ async fn register(
     let visitor = state.client_ip.of(peer.ip(), &headers);
     state
         .limiter
-        .register(visitor, Instant::now())
+        .take(network(visitor), Instant::now())
         .map_err(Refused::TooSoon)?;
     let now_ms = Utc::now().timestamp_millis();
     let secret = with_store(&state.store, move |s| s.register(former, now_ms)).await??;

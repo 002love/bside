@@ -14,7 +14,7 @@ use futures_util::stream::{self, StreamExt};
 use reqwest::redirect::Policy;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 use url::{Host, Url};
 
@@ -86,11 +86,11 @@ pub struct RelayStatus {
     settled: Option<Option<String>>,
 }
 
-/// Connects the settings API with the publishing task.
+/// Connects the settings API with the tasks that talk to the relay.
 #[derive(Default)]
 pub struct RelayLink {
     status: watch::Sender<RelayStatus>,
-    wake: Notify,
+    wakes: watch::Sender<()>,
 }
 
 impl RelayLink {
@@ -98,9 +98,13 @@ impl RelayLink {
         self.status.borrow().clone()
     }
 
-    /// Tells the task that settings changed.
+    /// Tells the tasks that settings changed.
     pub fn wake(&self) {
-        self.wake.notify_one();
+        self.wakes.send_replace(());
+    }
+
+    pub fn subscribe_wakes(&self) -> watch::Receiver<()> {
+        self.wakes.subscribe()
     }
 
     /// Waits until the task has acted on the relay setting `wanted`, successfully or not.
@@ -188,6 +192,7 @@ struct Publisher {
 
 /// Runs until `shutdown`.
 pub async fn publish(state: AppState, mut shutdown: watch::Receiver<bool>) {
+    let mut wakes = state.embeds.relay().subscribe_wakes();
     let http = reqwest::Client::builder()
         .redirect(Policy::none())
         .timeout(REQUEST_TIMEOUT)
@@ -202,7 +207,6 @@ pub async fn publish(state: AppState, mut shutdown: watch::Receiver<bool>) {
     })
     .await;
     let mut player = state.player.subscribe();
-    let embeds = Arc::clone(&state.embeds);
     let mut publisher = Publisher {
         state,
         http,
@@ -219,7 +223,7 @@ pub async fn publish(state: AppState, mut shutdown: watch::Receiver<bool>) {
         let is_on = publisher.target.is_some();
         tokio::select! {
             _ = shutdown.changed() => return,
-            () = embeds.relay().wake.notified() => {}
+            _ = wakes.changed() => {}
             _ = player.recv(), if is_on => {}
             () = tokio::time::sleep(wait) => {}
         }

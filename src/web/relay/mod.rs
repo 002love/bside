@@ -1,25 +1,29 @@
-//! Cards for people whose bside has no public address.
+//! Cards and parties for people whose bside has no public address.
 //!
 //! `bside relay` is a public server that keeps only the latest state each bside sent and draws the
-//! README cards from it. It shares the card renderer with the dashboard and nothing else: no
-//! Spotify session, no archive, no dashboard routes.
+//! README cards from it. It also lets the guests of a party reach the host, see [`party`]. It
+//! shares the card renderer with the dashboard and nothing else: no Spotify session, no archive,
+//! no dashboard routes.
 //!
 //! * [`wire`]: what a bside sends, how it is checked, and how it becomes a card again.
 //! * [`store`]: one slot per bside, in SQLite.
-//! * [`limits`]: whose request it is and how often they may register.
+//! * [`limits`]: whose request it is and how much they may do.
 //! * [`covers`]: the only outgoing requests, album covers from Spotify's image hosts.
 //! * [`server`]: the routes.
 //! * [`client`]: the other end, which sends the owner's state from the dashboard process.
+//! * [`party`]: everything about parties, both ends.
 
 pub(in crate::web) mod client;
 mod covers;
 mod limits;
+pub(in crate::web) mod party;
 mod server;
 mod store;
 #[cfg(test)]
 mod tests;
 mod wire;
 
+pub use party::DEFAULT_MAX_ROOMS;
 pub use server::{RelayConfig, run_relay};
 pub use store::{Store, default_db_path};
 

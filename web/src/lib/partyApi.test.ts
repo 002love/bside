@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { PartyRelayStatus } from '@/types/party';
 import { parseSpotifyTrackInput, resolvePartyShareUrl } from './partyApi';
 
 describe('parseSpotifyTrackInput', () => {
@@ -30,6 +31,12 @@ describe('parseSpotifyTrackInput', () => {
 });
 
 describe('resolvePartyShareUrl', () => {
+  const relay: PartyRelayStatus = {
+    server: 'https://relay.example',
+    state: 'online',
+    url: 'https://relay.example/p/ABCDEFGH',
+    message: null,
+  };
   const lanNetwork = {
     bind_host: '0.0.0.0',
     port: 8787,
@@ -39,10 +46,11 @@ describe('resolvePartyShareUrl', () => {
     allowed_hosts: [],
   };
 
-  it('prefers explicit public_url over origin and LAN IP', () => {
+  it('prefers explicit public_url over everything else', () => {
     const res = resolvePartyShareUrl(
       'K7M9P2WX',
       'https://jukebox.trycloudflare.com/',
+      relay,
       lanNetwork,
       'http://127.0.0.1:8787',
     );
@@ -50,9 +58,24 @@ describe('resolvePartyShareUrl', () => {
     expect(res.url).toBe('https://jukebox.trycloudflare.com/party/K7M9P2WX');
   });
 
+  it('uses the relay link, whose code is not the local one, also while reconnecting', () => {
+    for (const state of ['online', 'reconnecting'] as const) {
+      const res = resolvePartyShareUrl(
+        'K7M9P2WX',
+        null,
+        { ...relay, state },
+        lanNetwork,
+        'https://bside.tailnet.ts.net',
+      );
+      expect(res.source).toBe('relay');
+      expect(res.url).toBe('https://relay.example/p/ABCDEFGH');
+    }
+  });
+
   it('uses current browser origin when already non-loopback', () => {
     const res = resolvePartyShareUrl(
       'K7M9P2WX',
+      null,
       null,
       lanNetwork,
       'https://bside.tailnet.ts.net',
@@ -65,6 +88,7 @@ describe('resolvePartyShareUrl', () => {
     const res = resolvePartyShareUrl(
       'K7M9P2WX',
       null,
+      null,
       lanNetwork,
       'http://127.0.0.1:8787',
     );
@@ -76,6 +100,7 @@ describe('resolvePartyShareUrl', () => {
     const res = resolvePartyShareUrl(
       'K7M9P2WX',
       null,
+      { ...relay, state: 'unavailable', url: null },
       { ...lanNetwork, bind_host: '127.0.0.1', is_lan_accessible: false },
       'http://127.0.0.1:8787',
     );
