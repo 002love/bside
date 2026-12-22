@@ -3,12 +3,9 @@ import { ArrowLeftRight, ArrowRight } from 'lucide-react';
 import { EventsTimeline } from '@/components/friend/EventsTimeline';
 import { formatPeriod } from '@/components/friend/friendStats';
 import { LoadError, SectionHeading, SkeletonRows } from '@/components/friend/parts';
-import {
-  buildApiUrl,
-  isArrayOf,
-  useScopedResource,
-} from '@/components/friend/useScopedResource';
+import { useScopedResource } from '@/components/friend/useScopedResource';
 import { lookupAvatar, UserAvatar } from '@/components/UserAvatar';
+import { buildApiUrl, isArrayOf } from '@/lib/pageRequests';
 import { cn } from '@/lib/utils';
 import type {
   AvatarMap,

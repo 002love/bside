@@ -24,14 +24,16 @@ import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motio
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
 import { findUsualHours, formatUsualHours } from '@/components/friend/friendStats';
-import { buildApiUrl, useScopedResource } from '@/components/friend/useScopedResource';
+import { useScopedResource } from '@/components/friend/useScopedResource';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useLiveClock } from '@/hooks/useLiveFeed';
+import { isOverview, overviewUrl } from '@/lib/pageRequests';
 import { describeChange, playsChange } from '@/lib/periodChange';
+import { cachedResource, loadResource } from '@/lib/resourceCache';
 import {
   cn,
   formatContextLabel,
@@ -58,10 +60,6 @@ export interface OverviewTabProps {
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenFriend?: (userUri: string) => void;
-}
-
-function isOverviewResponse(value: unknown): value is OverviewResponse {
-  return typeof (value as OverviewResponse | null)?.stats?.total_plays === 'number';
 }
 
 interface CustomTooltipPayloadItem {
@@ -109,20 +107,16 @@ export function OverviewTab({
 
   useEffect(() => {
     let active = true;
-    if (!hasDataRef.current) {
-      setLoading(true);
+    const url = overviewUrl(usersParam, days);
+    const cached = cachedResource(url, isOverview);
+    if (cached) {
+      hasDataRef.current = true;
+      setData(cached);
     }
+    setLoading(!hasDataRef.current);
 
-    const params = new URLSearchParams();
-    if (usersParam) params.set('users', usersParam);
-    if (days != null) params.set('days', String(days));
-
-    fetch(`/api/overview?${params.toString()}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json: OverviewResponse) => {
+    loadResource(url, isOverview)
+      .then((json) => {
         if (!active) return;
         hasDataRef.current = true;
         setData(json);
@@ -208,10 +202,10 @@ export function OverviewTab({
   // The same request over twice the period; what is left after subtracting is the one before.
   const comparison = useScopedResource({
     owner: `${usersParam ?? ''}|${days ?? 'all'}`,
-    url: buildApiUrl('/api/overview', { users: usersParam, days: days == null ? null : days * 2 }),
+    url: overviewUrl(usersParam, days == null ? null : days * 2),
     refreshTick: Math.floor(refreshTick / 10),
     enabled: days != null,
-    isValid: isOverviewResponse,
+    isValid: isOverview,
   });
 
   if (loading && !stats) {

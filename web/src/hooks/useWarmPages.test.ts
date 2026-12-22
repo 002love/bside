@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  contextsUrl,
+  historyUrl,
+  overlapUrl,
+  overviewUrl,
+  playlistTracksUrl,
+  PROFILES_URL,
+} from '@/lib/pageRequests';
+import { clearResourceCache } from '@/lib/resourceCache';
+import type { ContextSummary, LiveSnapshot } from '@/types/api';
+import { warmPages, type WarmPagesInput } from './useWarmPages';
+
+const ME = 'spotify:user:me';
+const ANNA = 'spotify:user:anna';
+
+const contexts = ['quiet', 'live'].map((id) => ({
+  user_uri: ANNA,
+  context_uri: `spotify:playlist:${id}`,
+  context_name: id,
+  context_type: 'playlist',
+})) as ContextSummary[];
+
+const input: WarmPagesInput = {
+  days: 30,
+  selfUri: ME,
+  avatarMap: {},
+  snapshot: {
+    friends: [
+      {
+        user_uri: ANNA,
+        user_name: 'Anna',
+        playing: true,
+        context_uri: 'spotify:playlist:live',
+        context_type: 'playlist',
+      },
+    ],
+  } as LiveSnapshot,
+};
+
+let requested: string[];
+let failing: boolean;
+
+beforeEach(() => {
+  requested = [];
+  failing = false;
+  vi.stubGlobal('fetch', async (url: string) => {
+    requested.push(url);
+    const body = url.startsWith('/api/contexts') ? contexts : [];
+    return { ok: !failing, status: failing ? 500 : 200, json: async () => body };
+  });
+});
+
+afterEach(() => {
+  clearResourceCache();
+  vi.unstubAllGlobals();
+});
+
+describe('warmPages', () => {
+  it('requests exactly what the pages open with', async () => {
+    await warmPages(input, () => true);
+    expect(requested).toEqual([
+      contextsUrl(null, 30),
+      // Someone is playing from the second playlist, so that is the one shown first.
+      playlistTracksUrl(contexts[1], null, null, 30),
+      historyUrl(null, 30),
+      PROFILES_URL,
+      overviewUrl(ANNA, 30),
+      overlapUrl(`${ME},${ANNA}`, 30),
+      overviewUrl(ME, 30),
+      overviewUrl(ME, 60),
+      overlapUrl(null, 30),
+    ]);
+  });
+
+  it('goes on when requests fail, and stops when the app is closed', async () => {
+    failing = true;
+    await warmPages(input, () => true);
+    expect(requested).toContain(overlapUrl(null, 30));
+
+    requested = [];
+    await warmPages(input, () => requested.length === 0);
+    expect(requested).toEqual([contextsUrl(null, 30)]);
+  });
+});

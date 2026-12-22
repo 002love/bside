@@ -50,4 +50,4 @@
    - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters (`FiltersPopover`) and the people picker in You stay in lightweight popovers because they are changed while looking at the data. Both list people with `ListenerPicker`.
 
 ## Motion (`web/src/components/ui/motion.tsx`)
-- Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for stage switches, `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).
+- Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).

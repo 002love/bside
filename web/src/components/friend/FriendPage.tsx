@@ -4,21 +4,21 @@ import { FriendHero } from '@/components/friend/FriendHero';
 import { FriendListening } from '@/components/friend/FriendListening';
 import { FriendPlaylists } from '@/components/friend/FriendPlaylists';
 import { resolveHeroTrack, type FriendPerson } from '@/components/friend/people';
-import {
-  buildApiUrl,
-  isArrayOf,
-  useScopedResource,
-} from '@/components/friend/useScopedResource';
+import { useScopedResource } from '@/components/friend/useScopedResource';
 import type { SocialSubTab } from '@/components/SocialConnectionsSection';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
-import type {
-  AvatarMap,
-  ContextSummary,
-  OverlapReport,
-  OverviewResponse,
-  ProfileEvent,
-} from '@/types/api';
+import {
+  buildApiUrl,
+  contextsUrl,
+  isArrayOf,
+  isContextList,
+  isOverlapReport,
+  isOverview,
+  overlapUrl,
+  overviewUrl,
+} from '@/lib/pageRequests';
+import type { AvatarMap, ProfileEvent } from '@/types/api';
 
 export type FriendTab = 'listening' | 'playlists' | 'connections';
 
@@ -28,27 +28,7 @@ const TABS: { value: FriendTab; label: string }[] = [
   { value: 'connections', label: 'Connections' },
 ];
 
-const isContextList = isArrayOf<ContextSummary>;
 const isEventList = isArrayOf<ProfileEvent>;
-
-function isOverview(value: unknown): value is OverviewResponse {
-  const data = value as OverviewResponse | null;
-  return (
-    typeof data === 'object' &&
-    data !== null &&
-    typeof data.stats?.total_plays === 'number' &&
-    Array.isArray(data.recent_listens) &&
-    Array.isArray(data.friends_summary)
-  );
-}
-
-function isOverlapReport(value: unknown): value is OverlapReport {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    Array.isArray((value as OverlapReport).friend_pairs)
-  );
-}
 
 export interface FriendPageProps {
   person: FriendPerson;
@@ -93,7 +73,7 @@ export function FriendPage({
   const scope = { owner: uri, days, refreshTick };
   const overview = useScopedResource({
     ...scope,
-    url: buildApiUrl('/api/overview', { users: uri, days }),
+    url: overviewUrl(uri, days),
     // The hero falls back to it for "last played" when the live feed has nothing on them.
     enabled: tab === 'listening' || !person.live,
     isValid: isOverview,
@@ -101,13 +81,13 @@ export function FriendPage({
   const showMatch = self != null && !person.isSelf;
   const overlap = useScopedResource({
     ...scope,
-    url: buildApiUrl('/api/overlap', { users: `${self?.uri ?? ''},${uri}`, days }),
+    url: overlapUrl(`${self?.uri ?? ''},${uri}`, days),
     enabled: tab === 'listening' && showMatch,
     isValid: isOverlapReport,
   });
   const contexts = useScopedResource({
     ...scope,
-    url: buildApiUrl('/api/contexts', { users: uri, days }),
+    url: contextsUrl(uri, days),
     enabled: tab === 'playlists',
     isValid: isContextList,
   });

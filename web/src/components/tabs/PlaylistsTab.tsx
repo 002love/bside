@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowUpDown,
@@ -27,6 +27,7 @@ import {
   SPRING_SNAPPY,
   StaggerItem,
 } from '@/components/ui/motion';
+import { VirtualList } from '@/components/ui/VirtualList';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
 import { PlaylistCover } from '@/components/PlaylistCover';
@@ -35,6 +36,14 @@ import { PixelEq } from '@/components/PixelEq';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { usePlayerState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
+import {
+  canonicalLiveContextUri,
+  contextsUrl,
+  isContextList,
+  isTrackList,
+  playlistTracksUrl,
+} from '@/lib/pageRequests';
+import { cachedResource, loadResource } from '@/lib/resourceCache';
 import {
   cn,
   downloadTextFile,
@@ -76,6 +85,11 @@ type TypeFilter = 'all' | 'playlist' | 'album' | 'private';
 type SortOption = 'plays' | 'recent' | 'tracks' | 'name';
 type ViewMode = 'library' | 'gallery';
 
+/** Heights of the rows in the two virtualized lists, each with a 2px gap below. */
+const RAIL_ROW_PX = 62;
+const RAIL_PADDING_PX = 8;
+const TRACK_ROW_PX = 58;
+
 const TYPE_FILTERS: { id: TypeFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'playlist', label: 'Playlists' },
@@ -89,23 +103,6 @@ const SORT_OPTIONS: { id: SortOption; label: string }[] = [
   { id: 'tracks', label: 'Most tracks' },
   { id: 'name', label: 'Name A–Z' },
 ];
-
-function canonicalLiveContextUri(f: LiveFriendItem): string | null {
-  if (!f.context_uri) return null;
-  if (isLikedSongsContext(f.context_type, f.context_uri)) {
-    const uid = f.user_uri.startsWith('spotify:user:')
-      ? f.user_uri.slice('spotify:user:'.length)
-      : f.user_uri;
-    return `spotify:user:${uid}:collection`;
-  }
-  if (isDjContext(f.context_type, f.context_uri)) {
-    const uid = f.user_uri.startsWith('spotify:user:')
-      ? f.user_uri.slice('spotify:user:'.length)
-      : f.user_uri;
-    return `spotify:user:${uid}:dj`;
-  }
-  return f.context_uri;
-}
 
 function contextTypeLabel(type?: string | null, uri?: string | null): string {
   if (isLikedSongsContext(type, uri)) return 'Liked Songs';
@@ -183,7 +180,6 @@ interface PlaylistRailItemProps {
   isSelected: boolean;
   isLive: boolean;
   onSelect: () => void;
-  buttonRef: (el: HTMLButtonElement | null) => void;
 }
 
 function PlaylistRailItem({
@@ -192,7 +188,6 @@ function PlaylistRailItem({
   isSelected,
   isLive,
   onSelect,
-  buttonRef,
 }: PlaylistRailItemProps) {
   const displayName = contextDisplayName(ctx);
   const isPersonalPrivate = isPersonalPrivateContext(ctx.context_type, ctx.context_uri, displayName);
@@ -203,11 +198,10 @@ function PlaylistRailItem({
 
   return (
     <button
-      ref={buttonRef}
       type="button"
       onClick={onSelect}
       className={cn(
-        'group tactile-press relative flex w-full items-center gap-3 rounded-[8px] px-2.5 py-2 text-left transition-colors duration-150 cursor-pointer',
+        'group tactile-press relative flex h-[60px] w-full items-center gap-3 rounded-[8px] px-2.5 text-left transition-colors duration-150 cursor-pointer',
         !isSelected && 'hover:bg-white/[0.055]',
       )}
     >
@@ -377,7 +371,7 @@ function GalleryTile({
   );
 }
 
-export function PlaylistsTab({
+export const PlaylistsTab = memo(function PlaylistsTab({
   selectedUsers,
   days,
   refreshTick,
@@ -408,9 +402,10 @@ export function PlaylistsTab({
 
   // The same playlist is listed once per listener, so its URI alone doesn't say which was picked.
   const pickedKeyRef = useRef<string | null>(null);
-  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   const lastContextFilterKeyRef = useRef<string | null>(null);
-  const lastTrackFilterKeyRef = useRef<string | null>(null);
+  const lastTracksUrlRef = useRef<string | null>(null);
   const prevFocusedContextRef = useRef<string | null | undefined>(focusedContextUri);
 
   const privateOnly = typeFilter === 'private';
@@ -442,23 +437,17 @@ export function PlaylistsTab({
     const isFilterChange = lastContextFilterKeyRef.current !== filterKey;
     lastContextFilterKeyRef.current = filterKey;
 
-    if (isFilterChange) {
-      setLoadingContexts(true);
-    }
-    const params = new URLSearchParams();
-    if (usersParam) params.set('users', usersParam);
-    if (days != null) params.set('days', String(days));
-    if (privateOnly) params.set('private_only', 'true');
+    const url = contextsUrl(usersParam, days, { privateOnly });
+    const cached = isFilterChange ? cachedResource(url, isContextList) : null;
+    if (cached) setContexts(cached);
+    if (isFilterChange) setLoadingContexts(cached === null);
 
-    fetch(`/api/contexts?${params.toString()}`)
-      .then((res) => res.json())
-      .then((data: ContextSummary[]) => {
-        if (!active) return;
-        const list = Array.isArray(data) ? data : [];
-        setContexts(list);
+    loadResource(url, isContextList)
+      .then((data) => {
+        if (active) setContexts(data);
       })
       .catch(() => {
-        if (active && isFilterChange) setContexts([]);
+        if (active && isFilterChange && !cached) setContexts([]);
       })
       .finally(() => {
         if (active) setLoadingContexts(false);
@@ -513,6 +502,26 @@ export function PlaylistsTab({
     });
   }, [contexts, typeFilter, playlistQuery, sortBy, liveByContext]);
 
+  // The rail only renders the rows on screen, so a selected one is scrolled to by its position.
+  const railKeysRef = useRef<string[]>([]);
+  useEffect(() => {
+    railKeysRef.current = sortedAndFilteredContexts.map(contextKey);
+  }, [sortedAndFilteredContexts]);
+  const scrollRailTo = useCallback((key: string) => {
+    window.requestAnimationFrame(() => {
+      const rail = railRef.current;
+      const index = railKeysRef.current.indexOf(key);
+      if (!rail || index < 0) return;
+      const top = index * RAIL_ROW_PX;
+      const bottom = top + RAIL_ROW_PX + RAIL_PADDING_PX * 2;
+      if (top < rail.scrollTop) {
+        rail.scrollTo({ top, behavior: 'smooth' });
+      } else if (bottom > rail.scrollTop + rail.clientHeight) {
+        rail.scrollTo({ top: bottom - rail.clientHeight, behavior: 'smooth' });
+      }
+    });
+  }, []);
+
   // Derive active selection synchronously so there is never a stale or blank intermediate frame
   const effectiveSelectedKey = useMemo(() => {
     if (externalContextUri) return null;
@@ -546,9 +555,7 @@ export function PlaylistsTab({
         setPlaylistQuery('');
         setTrackQuery('');
         setViewMode('library');
-        window.requestAnimationFrame(() => {
-          itemRefs.current[key]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        });
+        scrollRailTo(key);
       }
     } else if (!loadingContexts) {
       setExternalContextUri(focusedContextUri);
@@ -558,7 +565,7 @@ export function PlaylistsTab({
         setViewMode('library');
       }
     }
-  }, [focusedContextUri, contexts, loadingContexts]);
+  }, [focusedContextUri, contexts, loadingContexts, scrollRailTo]);
 
   const selectedContext = useMemo(
     () =>
@@ -590,52 +597,26 @@ export function PlaylistsTab({
   }, [activeLiveListeners]);
 
   // Fetch rebuilt tracklist
+  const tracksUrl = playlistTracksUrl(selectedContext, externalContextUri, usersParam, days);
   useEffect(() => {
-    const targetContext =
-      externalContextUri ||
-      (selectedContext
-        ? selectedContext.context_uri || selectedContext.context_name || selectedContext.context_type
-        : null);
-
-    if (!targetContext) {
+    const isSelectionChange = lastTracksUrlRef.current !== tracksUrl;
+    lastTracksUrlRef.current = tracksUrl;
+    if (!tracksUrl) {
       setTracks([]);
       return;
     }
 
     let active = true;
-    const trackKey = `${targetContext}|${selectedContext?.user_uri ?? ''}|${usersParam ?? ''}|${days ?? 'all'}`;
-    const isSelectionChange = lastTrackFilterKeyRef.current !== trackKey;
-    lastTrackFilterKeyRef.current = trackKey;
+    const cached = isSelectionChange ? cachedResource(tracksUrl, isTrackList) : null;
+    if (cached) setTracks(cached);
+    if (isSelectionChange) setLoadingTracks(cached === null);
 
-    if (isSelectionChange) {
-      setLoadingTracks(true);
-    }
-    const params = new URLSearchParams();
-    if (
-      selectedContext &&
-      isPersonalPrivateContext(selectedContext.context_type, selectedContext.context_uri)
-    ) {
-      if (selectedContext.user_uri) {
-        params.set('friend', selectedContext.user_uri);
-      }
-    } else if (usersParam) {
-      params.set('users', usersParam);
-    } else if (
-      selectedContext?.user_uri &&
-      (!selectedContext.listeners || selectedContext.listeners.length <= 1)
-    ) {
-      params.set('friend', selectedContext.user_uri);
-    }
-    if (days != null) params.set('days', String(days));
-    params.set('context', targetContext);
-
-    fetch(`/api/rebuild?${params.toString()}`)
-      .then((res) => res.json())
-      .then((data: RebuiltTrack[]) => {
-        if (active) setTracks(Array.isArray(data) ? data : []);
+    loadResource(tracksUrl, isTrackList)
+      .then((data) => {
+        if (active) setTracks(data);
       })
       .catch(() => {
-        if (active && isSelectionChange) setTracks([]);
+        if (active && isSelectionChange && !cached) setTracks([]);
       })
       .finally(() => {
         if (active) setLoadingTracks(false);
@@ -644,7 +625,7 @@ export function PlaylistsTab({
     return () => {
       active = false;
     };
-  }, [selectedContext, externalContextUri, usersParam, days, refreshTick]);
+  }, [tracksUrl, refreshTick]);
 
   // Filter tracks by inline search
   const filteredTracks = useMemo(() => {
@@ -738,6 +719,10 @@ export function PlaylistsTab({
   };
 
   const inspectorKey = activeContextUri || effectiveSelectedKey || 'empty';
+  // Another playlist starts at its top, also when it was opened from far down the last one.
+  useLayoutEffect(() => {
+    if (stageRef.current) stageRef.current.scrollTop = 0;
+  }, [inspectorKey]);
 
   const heroTypeEyebrow = headerIsPrivate
     ? `Private · ${contextTypeLabel(headerContextType, activeContextUri)}`
@@ -792,9 +777,7 @@ export function PlaylistsTab({
     }
     if (switchToLibrary) {
       setViewMode('library');
-      window.requestAnimationFrame(() => {
-        itemRefs.current[key]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      });
+      scrollRailTo(key);
     }
   };
 
@@ -1209,7 +1192,7 @@ export function PlaylistsTab({
         </div>
 
         {/* Independently scrollable playlist list */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
+        <div ref={railRef} className="flex-1 min-h-0 overflow-y-auto p-2">
           {loadingContexts && contexts.length === 0 ? (
             <div className="space-y-1 p-1">
               {Array.from({ length: 8 }).map((_, idx) => (
@@ -1239,32 +1222,31 @@ export function PlaylistsTab({
               </button>
             </div>
           ) : (
-            sortedAndFilteredContexts.map((ctx) => {
-              const key = contextKey(ctx);
-              const isSelected = !externalContextUri && key === effectiveSelectedKey;
-              const liveHere = ctx.context_uri ? liveByContext.get(ctx.context_uri) ?? [] : [];
-              const isLive = liveHere.length > 0;
-
-              return (
-                <PlaylistRailItem
-                  key={key}
-                  ctx={ctx}
-                  itemKey={key}
-                  isSelected={isSelected}
-                  isLive={isLive}
-                  onSelect={() => handleSelectContext(ctx)}
-                  buttonRef={(el) => {
-                    itemRefs.current[key] = el;
-                  }}
-                />
-              );
-            })
+            <VirtualList
+              items={sortedAndFilteredContexts}
+              rowHeight={RAIL_ROW_PX}
+              getKey={contextKey}
+              renderRow={(ctx) => {
+                const key = contextKey(ctx);
+                const liveHere = ctx.context_uri ? liveByContext.get(ctx.context_uri) : undefined;
+                return (
+                  <PlaylistRailItem
+                    ctx={ctx}
+                    itemKey={key}
+                    isSelected={!externalContextUri && key === effectiveSelectedKey}
+                    isLive={liveHere !== undefined}
+                    onSelect={() => handleSelectContext(ctx)}
+                  />
+                );
+              }}
+            />
           )}
         </div>
       </aside>
 
       {/* Right Full-Bleed Playlist Stage */}
       <section
+        ref={stageRef}
         className={cn(
           'h-full min-w-0 flex-1 overflow-y-auto bg-[#09090b]',
           !detailOpen && 'max-md:hidden',
@@ -1617,205 +1599,200 @@ export function PlaylistsTab({
                   </div>
 
                   {/* Track rows */}
-                  <div className="space-y-0.5 pt-1">
-                    {filteredTracks.map((track, idx) => {
-                      const trackUrl =
-                        (track.spotify_url && track.spotify_url.startsWith('https://')
-                          ? track.spotify_url
-                          : spotifyUriToUrl(track.track_uri)) ?? null;
-                      const spinningNow = liveByTrackUri.get(track.track_uri) ?? [];
-                      const isSpinning = spinningNow.length > 0;
-                      const isPlayerTrack = player.track?.uri === track.track_uri;
-                      const isPlayerTrackPlaying =
-                        isPlayerTrack && player.isPlaying && !player.isPaused;
-                      const isHighlighted = isSpinning || isPlayerTrack;
-                      const playBarPct =
-                        track.play_count > 0
-                          ? Math.max(8, Math.round((track.play_count / maxTrackPlays) * 100))
-                          : 0;
+                  <div className="pt-1">
+                    <VirtualList
+                      items={filteredTracks}
+                      rowHeight={TRACK_ROW_PX}
+                      getKey={(track) => track.track_uri}
+                      renderRow={(track, idx) => {
+                        const trackUrl =
+                          (track.spotify_url && track.spotify_url.startsWith('https://')
+                            ? track.spotify_url
+                            : spotifyUriToUrl(track.track_uri)) ?? null;
+                        const spinningNow = liveByTrackUri.get(track.track_uri) ?? [];
+                        const isSpinning = spinningNow.length > 0;
+                        const isPlayerTrack = player.track?.uri === track.track_uri;
+                        const isPlayerTrackPlaying =
+                          isPlayerTrack && player.isPlaying && !player.isPaused;
+                        const isHighlighted = isSpinning || isPlayerTrack;
+                        const playBarPct =
+                          track.play_count > 0
+                            ? Math.max(8, Math.round((track.play_count / maxTrackPlays) * 100))
+                            : 0;
 
-                      const handlePlayRow = () => {
-                        if (isPlayerTrack) {
-                          void player.togglePlay();
-                        } else if (playableContextUri) {
-                          void player.play({
-                            context_uri: playableContextUri,
-                            skip_to_uri: track.track_uri,
-                          });
-                        } else {
-                          void player.play({ track_uri: track.track_uri });
-                        }
-                      };
-
-                      const rowContent = (
-                        <div
-                          onContextMenu={(e) =>
-                            openTrackMenu(e, {
-                              trackUri: track.track_uri,
-                              trackName: track.track_name,
-                              spotifyUrl: trackUrl,
-                              contextUri: playableContextUri,
-                              contextType: headerContextType,
-                              contextLabel: headerTitle,
-                            })
+                        const handlePlayRow = () => {
+                          if (isPlayerTrack) {
+                            void player.togglePlay();
+                          } else if (playableContextUri) {
+                            void player.play({
+                              context_uri: playableContextUri,
+                              skip_to_uri: track.track_uri,
+                            });
+                          } else {
+                            void player.play({ track_uri: track.track_uri });
                           }
-                          style={
-                            isHighlighted
-                              ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
-                              : undefined
-                          }
-                          className={cn(
-                            'group grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 rounded-[7px] px-2 -mx-2 py-2 transition-colors duration-150',
-                            !isHighlighted && 'hover:bg-white/[0.06]',
-                          )}
-                        >
-                          {/* # Index / Play Toggle / Live EQ */}
-                          <div className="flex items-center justify-center">
-                            <button
-                              type="button"
-                              onClick={handlePlayRow}
-                              title={
-                                isPlayerTrackPlaying
-                                  ? `Pause ${track.track_name}`
-                                  : `Play ${track.track_name}`
-                              }
-                              aria-label={
-                                isPlayerTrackPlaying
-                                  ? `Pause ${track.track_name}`
-                                  : `Play ${track.track_name}`
-                              }
-                              className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
-                            >
-                              {isPlayerTrackPlaying ? (
-                                <>
-                                  <span className="flex items-center justify-center group-hover:hidden">
-                                    <PixelEq active color={selectedPalette.accent} className="h-3.5" />
-                                  </span>
-                                  <Pause className="hidden h-3.5 w-3.5 fill-current group-hover:block" />
-                                </>
-                              ) : isSpinning ? (
-                                <>
-                                  <span className="flex items-center justify-center group-hover:hidden">
-                                    <PixelEq active color={selectedPalette.accent} className="h-3.5" />
-                                  </span>
-                                  <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
-                                </>
-                              ) : (
-                                <>
-                                  <span className="text-xs text-[var(--ink-muted)] tabular-nums group-hover:hidden">
-                                    {idx + 1}
-                                  </span>
-                                  <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
-                                </>
-                              )}
-                            </button>
-                          </div>
+                        };
 
-                          {/* 40x40 Cover + Title + Artist */}
-                          <div className="flex min-w-0 items-center gap-3">
-                            <CoverArt
-                              src={track.cover_url}
-                              alt={track.track_name}
-                              size="sm"
-                              kind="track"
-                              hoverZoom
-                              disableCrossfade
-                              className="h-10 w-10 rounded-[6px]"
-                            />
-                            <div className="min-w-0 flex-1">
-                              {trackUrl ? (
-                                <a
-                                  href={trackUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  style={isHighlighted ? { color: selectedPalette.accent } : undefined}
-                                  className={cn(
-                                    'block truncate text-[13.5px] font-medium leading-snug transition-colors hover:underline',
-                                    !isHighlighted && 'text-white',
-                                  )}
-                                >
-                                  {track.track_name}
-                                </a>
-                              ) : (
-                                <div
-                                  style={isHighlighted ? { color: selectedPalette.accent } : undefined}
-                                  className={cn(
-                                    'truncate text-[13.5px] font-medium leading-snug',
-                                    !isHighlighted && 'text-white',
-                                  )}
-                                >
-                                  {track.track_name}
-                                </div>
-                              )}
-                              <div className="mt-0.5 flex items-center gap-1.5">
-                                <span className="truncate text-xs text-[var(--ink-secondary)]">
-                                  {track.all_artists}
-                                </span>
-                                {isSpinning && (
-                                  <span className="inline-flex shrink-0 items-center -space-x-1">
-                                    {spinningNow.map((lf) => (
-                                      <UserAvatar
-                                        key={lf.user_uri}
-                                        name={lf.user_name}
-                                        imageUrl={
-                                          lf.user_image_url ??
-                                          lookupAvatar(avatarMap, lf.user_uri, lf.user_name)
-                                        }
-                                        size="xs"
-                                        isLive
-                                        ringColor={selectedPalette.accent}
-                                      />
-                                    ))}
-                                  </span>
+                        return (
+                          <div
+                            onContextMenu={(e) =>
+                              openTrackMenu(e, {
+                                trackUri: track.track_uri,
+                                trackName: track.track_name,
+                                spotifyUrl: trackUrl,
+                                contextUri: playableContextUri,
+                                contextType: headerContextType,
+                                contextLabel: headerTitle,
+                              })
+                            }
+                            style={
+                              isHighlighted
+                                ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
+                                : undefined
+                            }
+                            className={cn(
+                              'group grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] h-14 items-center gap-3 rounded-[7px] px-2 -mx-2 transition-colors duration-150',
+                              !isHighlighted && 'hover:bg-white/[0.06]',
+                            )}
+                          >
+                            {/* # Index / Play Toggle / Live EQ */}
+                            <div className="flex items-center justify-center">
+                              <button
+                                type="button"
+                                onClick={handlePlayRow}
+                                title={
+                                  isPlayerTrackPlaying
+                                    ? `Pause ${track.track_name}`
+                                    : `Play ${track.track_name}`
+                                }
+                                aria-label={
+                                  isPlayerTrackPlaying
+                                    ? `Pause ${track.track_name}`
+                                    : `Play ${track.track_name}`
+                                }
+                                className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
+                              >
+                                {isPlayerTrackPlaying ? (
+                                  <>
+                                    <span className="flex items-center justify-center group-hover:hidden">
+                                      <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+                                    </span>
+                                    <Pause className="hidden h-3.5 w-3.5 fill-current group-hover:block" />
+                                  </>
+                                ) : isSpinning ? (
+                                  <>
+                                    <span className="flex items-center justify-center group-hover:hidden">
+                                      <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+                                    </span>
+                                    <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
+                                  </>
+                                ) : (
+                                  <>
+                                    <span className="text-xs text-[var(--ink-muted)] tabular-nums group-hover:hidden">
+                                      {idx + 1}
+                                    </span>
+                                    <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
+                                  </>
                                 )}
+                              </button>
+                            </div>
+
+                            {/* 40x40 Cover + Title + Artist */}
+                            <div className="flex min-w-0 items-center gap-3">
+                              <CoverArt
+                                src={track.cover_url}
+                                alt={track.track_name}
+                                size="sm"
+                                kind="track"
+                                hoverZoom
+                                disableCrossfade
+                                className="h-10 w-10 rounded-[6px]"
+                              />
+                              <div className="min-w-0 flex-1">
+                                {trackUrl ? (
+                                  <a
+                                    href={trackUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={isHighlighted ? { color: selectedPalette.accent } : undefined}
+                                    className={cn(
+                                      'block truncate text-[13.5px] font-medium leading-snug transition-colors hover:underline',
+                                      !isHighlighted && 'text-white',
+                                    )}
+                                  >
+                                    {track.track_name}
+                                  </a>
+                                ) : (
+                                  <div
+                                    style={isHighlighted ? { color: selectedPalette.accent } : undefined}
+                                    className={cn(
+                                      'truncate text-[13.5px] font-medium leading-snug',
+                                      !isHighlighted && 'text-white',
+                                    )}
+                                  >
+                                    {track.track_name}
+                                  </div>
+                                )}
+                                <div className="mt-0.5 flex items-center gap-1.5">
+                                  <span className="truncate text-xs text-[var(--ink-secondary)]">
+                                    {track.all_artists}
+                                  </span>
+                                  {isSpinning && (
+                                    <span className="inline-flex shrink-0 items-center -space-x-1">
+                                      {spinningNow.map((lf) => (
+                                        <UserAvatar
+                                          key={lf.user_uri}
+                                          name={lf.user_name}
+                                          imageUrl={
+                                            lf.user_image_url ??
+                                            lookupAvatar(avatarMap, lf.user_uri, lf.user_name)
+                                          }
+                                          size="xs"
+                                          isLive
+                                          ringColor={selectedPalette.accent}
+                                        />
+                                      ))}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
-                          </div>
 
-                          {/* Album */}
-                          <div className="hidden xl:block min-w-0 truncate text-xs text-[var(--ink-secondary)]">
-                            {track.album_name || '—'}
-                          </div>
-
-                          {/* Proportional Accent Play Bar + Count */}
-                          <div className="flex items-center justify-end gap-2">
-                            <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
-                              <div
-                                className="h-full rounded-full transition-[width,background-color] duration-300"
-                                style={{
-                                  width: `${playBarPct}%`,
-                                  backgroundColor: selectedPalette.accent,
-                                }}
-                              />
+                            {/* Album */}
+                            <div className="hidden xl:block min-w-0 truncate text-xs text-[var(--ink-secondary)]">
+                              {track.album_name || '—'}
                             </div>
-                            <span
-                              style={isHighlighted ? { color: selectedPalette.accent } : undefined}
-                              className={cn(
-                                'min-w-[22px] text-right text-xs font-medium tabular-nums',
-                                !isHighlighted && 'text-[var(--ink-primary)]',
-                              )}
-                            >
-                              {track.play_count}
-                            </span>
-                          </div>
 
-                          {/* Duration */}
-                          <div className="hidden text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums sm:block">
-                            {formatDuration(track.duration_ms)}
-                          </div>
-                        </div>
-                      );
+                            {/* Proportional Accent Play Bar + Count */}
+                            <div className="flex items-center justify-end gap-2">
+                              <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
+                                <div
+                                  className="h-full rounded-full transition-[width,background-color] duration-300"
+                                  style={{
+                                    width: `${playBarPct}%`,
+                                    backgroundColor: selectedPalette.accent,
+                                  }}
+                                />
+                              </div>
+                              <span
+                                style={isHighlighted ? { color: selectedPalette.accent } : undefined}
+                                className={cn(
+                                  'min-w-[22px] text-right text-xs font-medium tabular-nums',
+                                  !isHighlighted && 'text-[var(--ink-primary)]',
+                                )}
+                              >
+                                {track.play_count}
+                              </span>
+                            </div>
 
-                      if (idx < 14) {
-                        return (
-                          <StaggerItem key={track.track_uri} index={idx}>
-                            {rowContent}
-                          </StaggerItem>
+                            {/* Duration */}
+                            <div className="hidden text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums sm:block">
+                              {formatDuration(track.duration_ms)}
+                            </div>
+                          </div>
                         );
-                      }
-
-                      return <div key={track.track_uri}>{rowContent}</div>;
-                    })}
+                      }}
+                    />
                   </div>
                 </div>
               )}
@@ -1826,4 +1803,4 @@ export function PlaylistsTab({
       {contextMenu}
     </div>
   );
-}
+});

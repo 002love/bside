@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { EmptyState } from '@/components/EmptyState';
 import { CircleActivity } from '@/components/friend/CircleActivity';
 import { FriendPage, type FriendTab } from '@/components/friend/FriendPage';
@@ -12,9 +12,10 @@ import {
   sameUser,
   unknownPerson,
 } from '@/components/friend/people';
-import { isArrayOf, useScopedResource } from '@/components/friend/useScopedResource';
+import { useScopedResource } from '@/components/friend/useScopedResource';
 import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { useCoverAccent } from '@/lib/extractColor';
+import { isProfileList, PROFILES_URL } from '@/lib/pageRequests';
 import type { AvatarMap, LiveSnapshot, StoredProfile } from '@/types/api';
 
 export interface ProfilesTabProps {
@@ -32,7 +33,6 @@ export interface ProfilesTabProps {
   onOpenHistory?: (userUri: string) => void;
 }
 
-const isProfileList = isArrayOf<StoredProfile>;
 const NO_PROFILES: StoredProfile[] = [];
 
 const STAGE_MOTION = {
@@ -41,10 +41,6 @@ const STAGE_MOTION = {
     opacity: 1,
     y: 0,
     transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
-  },
-  exit: {
-    opacity: 0,
-    transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
   },
 };
 
@@ -67,7 +63,7 @@ export function ProfilesTab({
 
   const profiles = useScopedResource({
     owner: 'circle',
-    url: '/api/profiles',
+    url: PROFILES_URL,
     refreshTick,
     isValid: isProfileList,
   });
@@ -164,38 +160,36 @@ export function ProfilesTab({
       />
 
       <div className="relative z-10">
-        <AnimatePresence mode="wait" initial={false}>
-          {showActivity ? (
-            <motion.div key="activity" {...STAGE_MOTION} className="w-full">
-              <CircleActivity
-                days={days}
-                refreshTick={refreshTick}
-                avatarMap={avatarMap}
-                timeControl={timeControl}
-                onOpenFriend={handleOpenFriend}
-              />
-            </motion.div>
-          ) : person ? (
-            <motion.div key={person.uri} {...STAGE_MOTION} className="w-full">
-              <FriendPage
-                person={person}
-                self={self}
-                tab={tab}
-                onTabChange={setTab}
-                heroPalette={heroPalette}
-                days={days}
-                timeControl={timeControl}
-                refreshTick={refreshTick}
-                avatarMap={avatarMap}
-                onOpenFriend={handleOpenFriend}
-                onSelectPlaylist={onSelectPlaylist}
-                onOpenHistory={onOpenHistory}
-              />
-            </motion.div>
-          ) : (
-            <HeroSkeleton key="loading" />
-          )}
-        </AnimatePresence>
+        {showActivity ? (
+          <motion.div key="activity" {...STAGE_MOTION} className="w-full">
+            <CircleActivity
+              days={days}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              timeControl={timeControl}
+              onOpenFriend={handleOpenFriend}
+            />
+          </motion.div>
+        ) : person ? (
+          <motion.div key={person.uri} {...STAGE_MOTION} className="w-full">
+            <FriendPage
+              person={person}
+              self={self}
+              tab={tab}
+              onTabChange={setTab}
+              heroPalette={heroPalette}
+              days={days}
+              timeControl={timeControl}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              onOpenFriend={handleOpenFriend}
+              onSelectPlaylist={onSelectPlaylist}
+              onOpenHistory={onOpenHistory}
+            />
+          </motion.div>
+        ) : (
+          <HeroSkeleton key="loading" />
+        )}
       </div>
     </div>
   );
