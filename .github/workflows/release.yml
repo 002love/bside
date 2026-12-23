@@ -275,9 +275,10 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
 
-  # Build both macOS architectures on Apple Silicon (`macos-15`), which is faster
-  # than the shrinking Intel runner pool. If GitHub fails to allocate a runner in
-  # time (job cancelled before starting), fall back automatically to `macos-26`.
+  # Both macOS architectures are built on Intel. GitHub is short of Apple Silicon machines: from
+  # 21 to 23 December 2026 only 1 of 7 jobs got one, and 20 of 21 got an Intel one. A job
+  # that gets none within 15 minutes is dropped, so each build has a second try. What `result`
+  # says about a dropped job is not documented, so anything but a success starts that try.
   build-macos-arm64:
     name: Build macOS (CLI + Desktop, aarch64-macos)
     needs: prepare
@@ -288,24 +289,24 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
       target: aarch64-apple-darwin
       asset_suffix: aarch64-macos
-      runner: macos-15
+      runner: macos-15-intel
     secrets: inherit
 
-  build-macos-arm64-fallback:
-    name: Build macOS fallback (CLI + Desktop, aarch64-macos)
+  build-macos-arm64-retry:
+    name: Build macOS, second try (CLI + Desktop, aarch64-macos)
     needs: [prepare, build-macos-arm64]
     if: >-
-      always() && !cancelled() &&
+      !cancelled() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.skip != 'true' &&
-      needs.build-macos-arm64.result == 'cancelled'
+      needs.build-macos-arm64.result != 'success'
     uses: ./.github/workflows/build-macos.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       tag: ${{ needs.prepare.outputs.tag }}
       target: aarch64-apple-darwin
       asset_suffix: aarch64-macos
-      runner: macos-26
+      runner: macos-15-intel
     secrets: inherit
 
   build-macos-x64:
@@ -318,24 +319,24 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
       target: x86_64-apple-darwin
       asset_suffix: x86_64-macos
-      runner: macos-15
+      runner: macos-15-intel
     secrets: inherit
 
-  build-macos-x64-fallback:
-    name: Build macOS fallback (CLI + Desktop, x86_64-macos)
+  build-macos-x64-retry:
+    name: Build macOS, second try (CLI + Desktop, x86_64-macos)
     needs: [prepare, build-macos-x64]
     if: >-
-      always() && !cancelled() &&
+      !cancelled() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.skip != 'true' &&
-      needs.build-macos-x64.result == 'cancelled'
+      needs.build-macos-x64.result != 'success'
     uses: ./.github/workflows/build-macos.yml
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       tag: ${{ needs.prepare.outputs.tag }}
       target: x86_64-apple-darwin
       asset_suffix: x86_64-macos
-      runner: macos-26
+      runner: macos-15-intel
     secrets: inherit
 
   build-windows:
@@ -674,9 +675,9 @@ jobs:
       - prepare
       - build-linux-cli
       - build-macos-arm64
-      - build-macos-arm64-fallback
+      - build-macos-arm64-retry
       - build-macos-x64
-      - build-macos-x64-fallback
+      - build-macos-x64-retry
       - build-windows
       - build-linux-desktop
       - publish-linux-release
@@ -688,8 +689,8 @@ jobs:
       needs.build-windows.result == 'success' &&
       needs.build-linux-desktop.result == 'success' &&
       needs.publish-linux-release.result == 'success' &&
-      (needs.build-macos-arm64.result == 'success' || needs.build-macos-arm64-fallback.result == 'success') &&
-      (needs.build-macos-x64.result == 'success' || needs.build-macos-x64-fallback.result == 'success')
+      (needs.build-macos-arm64.result == 'success' || needs.build-macos-arm64-retry.result == 'success') &&
+      (needs.build-macos-x64.result == 'success' || needs.build-macos-x64-retry.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
