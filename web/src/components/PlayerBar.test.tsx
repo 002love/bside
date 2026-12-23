@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import type { UsePlayerResult } from '@/hooks/usePlayer';
+import { PlayerBar } from './PlayerBar';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const DEVICE = {
+  id: 'dev',
+  name: "Alexander's MacBook Pro 16-inch",
+  device_type: 'computer',
+  is_active: true,
+  is_private_session: false,
+  is_restricted: false,
+  is_offline: false,
+  volume_percent: 60,
+  supports_volume: true,
+};
+
+const TRACK = {
+  uri: 'spotify:track:mine',
+  name: 'Pier 4',
+  artists: [],
+  all_artists: 'Clairo',
+  album: null,
+  cover_url: null,
+  duration_ms: 180_000,
+  item_type: 'track',
+  spotify_url: 'https://open.spotify.com/track/mine',
+};
+
+let player: Partial<UsePlayerResult>;
+let listenAlong: Record<string, unknown>;
+
+vi.mock('@/headless', () => ({
+  usePlayerContext: () => player,
+  useListenAlongContext: () => listenAlong,
+}));
+vi.mock('@/components/ListenAlongControls', () => ({ ListenAlongSettingsFields: () => null }));
+
+let container: HTMLDivElement;
+let root: Root;
+
+const render = () =>
+  act(() =>
+    root.render(
+      <TooltipProvider>
+        <PlayerBar avatarMap={{}} onToggleNowPlaying={() => {}} onToggleLyrics={() => {}} />
+      </TooltipProvider>,
+    ),
+  );
+const byLabel = (label: string) => container.querySelector(`[aria-label="${label}"]`);
+const click = (label: string) => act(() => (byLabel(label) as HTMLElement).click());
+const popover = (label: string) => document.body.querySelector(`.bside-popover[aria-label="${label}"]`);
+
+beforeEach(() => {
+  player = {
+    track: TRACK,
+    context: null,
+    devices: [DEVICE],
+    activeDevice: DEVICE,
+    queueNext: [],
+    restrictions: {
+      can_seek: true,
+      can_skip_next: true,
+      can_skip_prev: true,
+      can_toggle_shuffle: true,
+      can_toggle_repeat_context: true,
+      can_toggle_repeat_track: true,
+    },
+    connected: true,
+    isPlaying: true,
+    isPaused: false,
+    shuffle: false,
+    repeatMode: 'off',
+    volumePercent: 60,
+    positionMs: 1_000,
+    durationMs: 180_000,
+    pendingAction: null,
+    error: null,
+    refresh: vi.fn(),
+  } as unknown as Partial<UsePlayerResult>;
+  listenAlong = { active: false, status: 'idle', target: null, error: null, driftMs: null };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe('PlayerBar', () => {
+  it('has every control, with the whole device name for the layout to cut only if it must', () => {
+    render();
+    for (const label of [
+      'Enable shuffle',
+      'Previous track',
+      'Pause',
+      'Next track',
+      'Enable repeat',
+      'Seek position',
+      'Show lyrics',
+      'Listen along',
+      'Playback queue',
+      'Spotify devices',
+      'Change volume',
+      'Mute',
+      'Volume',
+      'Open now playing',
+      'Open fullscreen now playing',
+    ]) {
+      expect(byLabel(label), label).not.toBeNull();
+    }
+    expect(byLabel('Spotify devices')?.textContent).toBe(DEVICE.name);
+  });
+
+  it('marks shuffle and repeat as on, for the eye and for screen readers', () => {
+    render();
+    expect((byLabel('Enable shuffle') as HTMLElement).getAttribute('style')).toBeNull();
+
+    player = { ...player, shuffle: true, repeatMode: 'track' };
+    render();
+    for (const label of ['Disable shuffle', 'Repeat one (click to turn off)']) {
+      const button = byLabel(label) as HTMLElement;
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+      expect(button.style.color).not.toBe('');
+    }
+  });
+
+  it('opens one popover at a time and closes it when its button is gone at a new width', () => {
+    render();
+    click('Playback queue');
+    expect(popover('Playback queue')).not.toBeNull();
+    click('Spotify devices');
+    expect(popover('Spotify Connect devices')).not.toBeNull();
+    expect(byLabel('Playback queue')?.getAttribute('aria-expanded')).toBe('false');
+
+    const button = byLabel('Spotify devices') as HTMLElement;
+    button.getClientRects = () => [{}] as unknown as DOMRectList;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+
+    button.getClientRects = () => [] as unknown as DOMRectList;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it.each([
+    ['synced', TRACK.uri, 'Synced'],
+    ['diverged', 'spotify:track:theirs', 'Out of sync, they play MY EYES'],
+    ['host_paused', 'spotify:track:theirs', 'Host paused on MY EYES'],
+  ])('says in the Listen along strip who and how it is going: %s', (status, uri, line) => {
+    listenAlong = {
+      ...listenAlong,
+      active: true,
+      status,
+      diverged: status === 'diverged',
+      driftMs: 800,
+      target: {
+        user_uri: 'spotify:user:frogboy',
+        user_name: 'frogboy',
+        user_image_url: null,
+        playing: true,
+        track_uri: uri,
+        track_name: 'MY EYES',
+        cover_url: null,
+      },
+    };
+    render();
+    const strip = container.querySelector('[title="Open Listen along view"]');
+    expect(strip?.textContent).toContain('frogboy');
+    expect(strip?.textContent?.endsWith(line)).toBe(true);
+    expect(byLabel('Stop listening along')).not.toBeNull();
+  });
+});

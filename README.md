@@ -17,6 +17,10 @@
   One Rust binary that streams your Spotify Friend Activity in real time and keeps every play in a local database.
 </p>
 
+<p align="center">
+  <a href="https://bside.dentry.rocks"><strong>Try the live demo</strong></a> in your browser, with made-up friends. bside itself needs Spotify Premium.
+</p>
+
 - **Friend Activity**: a realtime feed of what your friends are playing, pushed over Spotify's Dealer WebSocket, with every play, skip and repeat logged.
 - **Listen Along**: follow a friend and your Spotify jumps to their track and position, then stays in sync through track changes, pauses and drift.
 - **Hidden Playlist Rebuild**: reconstruct friends' Liked Songs and private playlists from observed plays, then export them as Spotify links, M3U8, CSV or JSON.
@@ -64,7 +68,7 @@ https://github.com/user-attachments/assets/5847103a-a3b8-4106-99fd-20f26e454562
 
 ## Try it in 10 seconds
 
-No Spotify account needed. `bside demo` serves the full dashboard on <http://127.0.0.1:8787> with a made-up friend circle listening to real albums, a simulated live feed, a working player and Listen Along. Cover art and artist photos are downloaded on first run and cached; offline, the demo falls back to generated artwork.
+In your browser: <https://bside.dentry.rocks>. Or on your own computer, no Spotify account needed: `bside demo` serves the full dashboard on <http://127.0.0.1:8787> with a made-up friend circle listening to real albums, a simulated live feed, a working player and Listen Along. Cover art and artist photos are downloaded on first run and cached; offline, the demo falls back to generated artwork.
 
 ```bash
 bside demo
@@ -87,6 +91,8 @@ curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.
 ```
 
 Downloads the latest release for your platform (x86_64 or arm64), verifies its SHA-256 checksum, and installs `bside` to `~/.local/bin`. Set `BSIDE_VERSION=v0.7.0` to pin a version or `BSIDE_INSTALL_DIR` to change the destination.
+
+On Linux it needs glibc 2.35 and OpenSSL 3, so Ubuntu 22.04, Debian 12, Raspberry Pi OS 12 or newer. On anything older, or on Alpine, use [Docker](#docker).
 
 ### Windows (PowerShell)
 
@@ -129,13 +135,15 @@ cargo build --release                  # binary at target/release/bside
 
 bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it.
 
-- **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.18.0 cannot do it either: [install](#desktop-app) the newest release over them once.
-- **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.18.0 do not have this command, so run the [installer](#install) again.
+- **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
+- **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.19.0 do not have this command, so run the [installer](#install) again.
 - **Docker**: run `docker compose pull && docker compose up -d`.
 
 A dashboard that is open in another terminal keeps running the old version until you restart it. How to turn the daily check off is under [Data & privacy](#data--privacy).
 
 ## Quickstart
+
+You need a Spotify Premium account.
 
 ```bash
 # 1. Sign in once in your browser (credentials are cached locally)
@@ -156,6 +164,8 @@ You can also run `bside ui` and click **Continue with Spotify** on the start scr
 **Headless server or VPS**: `bside login --no-browser` prints the authorization URL instead of opening a browser. The OAuth callback goes to `127.0.0.1:8898` on the machine running bside, so open the URL on your own computer while an SSH tunnel is up: `ssh -L 8898:127.0.0.1:8898 you@server`. The same works for the dashboard (`-L 8787:127.0.0.1:8787`). On Linux, run `loginctl enable-linger $USER` so the systemd user service keeps running after you log out.
 
 ## Docker
+
+From a checkout of this repository, on the computer you browse with (for a home server, see [below](#on-a-home-server)):
 
 ```bash
 docker compose up -d
@@ -189,6 +199,29 @@ All tags are multi-arch (`linux/amd64`, `linux/arm64`).
 
 > [!WARNING]
 > The dashboard has no authentication and can control your Spotify playback. The container must bind `0.0.0.0`, so publish the port on localhost only (`127.0.0.1:8787:8787`), or put it behind a reverse proxy that handles authentication.
+
+### On a home server
+
+Save this as `compose.yaml` on the server, run `docker compose up -d` and open `http://<server-ip>:8787` from any device at home. You don't need the rest of the repository.
+
+```yaml
+services:
+  bside:
+    image: ghcr.io/002love/bside:latest
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Europe/Berlin                       # your time zone, for stats and the heatmap
+      # BSIDE_ALLOWED_HOSTS: homeserver.local # to open bside by name instead of by IP
+    volumes:
+      - bside-data:/data
+    restart: unless-stopped
+
+volumes:
+  bside-data:
+```
+
+This lets everyone on your network open the dashboard and control your Spotify, so use it only on a network you trust, and don't forward the port to the internet.
 
 ### Signing in to Spotify from a container
 
@@ -516,6 +549,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 
 ## Notes & limitations
 
+- **Spotify Premium is required.** librespot, which bside uses to talk to Spotify, does not work with other plans.
 - **Visibility.** Only friends who have enabled *Share my listening activity on Spotify* show up. This is the same data as the Friend Activity panel in Spotify's desktop app.
 - **Rebuilds only see what was played.** bside captures only tracks that were actually played while a logger was running (`watch`, `service`, `ui` or the desktop app). It never sees unplayed tracks in a private playlist or Liked Songs. Rebuilt lists are ordered by play count, not by the original playlist order. Without `--friend`, a query like `-c liked_songs` merges everyone's Liked Songs.
 - **Unofficial API.** bside relies on librespot and Spotify's internal endpoints (spclient, Dealer, Mercury, connect-state). These are undocumented and may change without notice. Use them responsibly.

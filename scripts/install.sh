@@ -193,9 +193,11 @@ main() {
         return
     fi
     say "Next steps:"
-    say "  bside login"
-    say "  bside service install"
-    say "  bside watch"
+    say "  bside ui      open the dashboard and sign in (needs Spotify Premium)"
+    say "  bside demo    look around first with made-up friends, no account needed"
+    say ""
+    say "bside records while the dashboard runs. To record in the background instead:"
+    say "  https://github.com/${REPO}#quickstart"
 }
 
 main "$@"
