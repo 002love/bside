@@ -57,3 +57,12 @@
 
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).
+
+## Player Bar (`web/src/components/PlayerBar.tsx`)
+- Track on the left, transport and seek line in the middle, tools on the right. The outer columns are equally wide at every size, so the play button is always in the middle of the window.
+- The bar follows its own width (container query steps `dock`, `wide`, `roomy` in `index.css`), not the window's breakpoints. Below `dock` it is a mini player and the track opens the fullscreen view, which has everything the mini player leaves out. When space runs out, drop a control that is one tap away elsewhere; never let things overlap or shrink the seek line to a stub.
+- Its icons come from `playerIcons.tsx`: solid shapes on one grid, 20px or larger. No thin outline icons in the bar.
+- Nothing sits behind an icon: no plate, outline or dot, in any state. Off is dim, hover is white, on (shuffle, repeat, Listen along) is the cover's color with heavier lines.
+- Plain dark, no color wash and no glow. Only the song's own line and what is switched on take the cover's color; the volume line is neutral.
+- The Listen along strip uses the same three columns: who, how it is going, what you can do. On phones the first two are two lines.
+- Popovers open above the bar's top edge and never cover the transport.

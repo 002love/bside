@@ -232,6 +232,9 @@ function NowPlayingView({
       ? 'Pick a device from the player to start'
       : 'Open Spotify on any device';
 
+  // While the controls show, the bar's strip already says who you listen along with.
+  const hostChipClass = cn('transition-opacity duration-500', chromeVisible && 'opacity-0');
+
   const chromeClass = cn(
     'transition-opacity duration-500',
     chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
@@ -362,7 +365,12 @@ function NowPlayingView({
                     </p>
 
                     {listenAlong.active && listenAlong.target && (
-                      <div className="mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/30 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
+                      <div
+                        className={cn(
+                          'mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/30 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
+                          hostChipClass,
+                        )}
+                      >
                         <UserAvatar
                           name={listenAlong.target.user_name}
                           imageUrl={hostAvatarUrl}
@@ -437,7 +445,12 @@ function NowPlayingView({
                   </p>
 
                   {listenAlong.active && listenAlong.target && (
-                    <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md">
+                    <div
+                      className={cn(
+                        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
+                        hostChipClass,
+                      )}
+                    >
                       <UserAvatar
                         name={listenAlong.target.user_name}
                         imageUrl={hostAvatarUrl}

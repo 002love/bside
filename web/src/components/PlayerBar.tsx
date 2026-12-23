@@ -9,46 +9,38 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import {
-  AlertCircle,
-  ArrowUpRight,
-  Check,
-  Disc3,
-  ExternalLink,
-  Headphones,
-  ListMusic,
-  Loader2,
-  Maximize2,
-  MicVocal,
-  Minimize2,
-  Pause,
-  Play,
-  RefreshCw,
-  QrCode,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  SlidersHorizontal,
-  Volume1,
-  Volume2,
-  VolumeX,
-  X,
-} from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Check, ExternalLink, Loader2, QrCode } from 'lucide-react';
 import { PopoverSurface } from '@/components/ui/popover';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
-import { DeviceIcon } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
+import {
+  CloseIcon,
+  CollapseIcon,
+  DeviceIcon,
+  ExpandIcon,
+  HeadphonesIcon,
+  LyricsIcon,
+  NextIcon,
+  PauseIcon,
+  PlayIcon,
+  PreviousIcon,
+  QueueIcon,
+  RepeatIcon,
+  RepeatOneIcon,
+  ShuffleIcon,
+  SlidersIcon,
+  SyncIcon,
+  VolumeIcon,
+} from '@/components/playerIcons';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongContext } from '@/headless';
 import { usePlaybackTransport } from '@/hooks/usePlaybackTransport';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
-import { accentFadeVars, useCoverAccent } from '@/lib/extractColor';
-import { getContextLabel } from '@/lib/nowPlaying';
+import { useCoverAccent } from '@/lib/extractColor';
+import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -115,6 +107,84 @@ function formatDeviceTypeLabel(deviceType: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]';
+
+/** Every icon button of the bar: 40px to touch in the mini player, 36px in the full bar. */
+const BAR_BUTTON_BASE = cn(
+  'tactile-press-icon inline-flex h-10 cursor-pointer items-center justify-center rounded-[9px] disabled:pointer-events-none disabled:opacity-35 @dock/bar:h-9',
+  FOCUS_RING,
+);
+const BAR_BUTTON = cn(BAR_BUTTON_BASE, 'w-10 shrink-0 @dock/bar:w-9');
+/** The same with a word or number next to the icon. */
+const BAR_BUTTON_LABELED = cn(BAR_BUTTON_BASE, 'min-w-10 px-2 @dock/bar:min-w-9');
+
+/** Buttons of the strips above the bar. */
+const STRIP_BUTTON = cn(
+  'tactile-press inline-flex h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-2 text-[13px] font-medium disabled:opacity-50 @dock/bar:h-8 @dock/bar:min-w-8',
+  FOCUS_RING,
+);
+
+/**
+ * The three columns of the full bar, shared with the Listen along strip above it. The outer two are
+ * equally wide, so the play button is always in the middle of the window. `--side` is the least
+ * they need at that width (the buttons on the right have to fit); the middle takes the rest.
+ */
+const BAR_COLUMNS =
+  '[--side:max(14.25rem,28cqw)] @wide/bar:[--side:max(19.5rem,28cqw)] @roomy/bar:[--side:max(26.5rem,28cqw)] @dock/bar:grid-cols-[minmax(var(--side),1fr)_minmax(0,max(45rem,34cqw))_minmax(var(--side),1fr)] @dock/bar:gap-4 @dock/bar:px-4 @wide/bar:gap-5 @wide/bar:px-5';
+
+const SEEK_TIME = 'min-w-10 shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]';
+
+const SLIDER_THUMB =
+  'pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white transition-opacity duration-150';
+
+function PlayToggleGlyph({
+  busy,
+  playing,
+  className,
+}: {
+  busy: boolean;
+  playing: boolean;
+  className?: string;
+}) {
+  return (
+    <AnimatePresence initial={false}>
+      <motion.span
+        key={busy ? 'busy' : playing ? 'pause' : 'play'}
+        initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+        animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+        exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+        transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
+        className="absolute inset-0 flex items-center justify-center"
+      >
+        {busy ? (
+          <Loader2 className={cn(className, 'animate-spin')} />
+        ) : playing ? (
+          <PauseIcon className={className} />
+        ) : (
+          <PlayIcon className={className} />
+        )}
+      </motion.span>
+    </AnimatePresence>
+  );
+}
+
+/** Nothing plays: a record without a sleeve stands where the cover goes. */
+function IdleRecord({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 56 56" fill="none" aria-hidden="true" className={className}>
+      <circle cx="28" cy="28" r="27" fill="var(--surface-raised)" />
+      <g stroke="rgba(255,255,255,0.09)">
+        <circle cx="28" cy="28" r="22.5" />
+        <circle cx="28" cy="28" r="18.5" />
+        <circle cx="28" cy="28" r="14.5" />
+      </g>
+      <circle cx="28" cy="28" r="9.5" fill="var(--ink-muted)" />
+      <circle cx="28" cy="28" r="2.2" fill="#050507" />
+    </svg>
+  );
+}
+
 export function PlayerBar({
   avatarMap,
   liveFriends = [],
@@ -149,6 +219,8 @@ export function PlayerBar({
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
+  // The strip has its own settings button; on phones the one in the bar is not there at all.
+  const [laPopoverAnchor, setLaPopoverAnchor] = useState<'bar' | 'strip'>('bar');
   const [laPopoverTab, setLaPopoverTab] = useState<'hosts' | 'settings'>('hosts');
   const [laCustomInput, setLaCustomInput] = useState('');
   const [laCustomBusy, setLaCustomBusy] = useState(false);
@@ -156,6 +228,7 @@ export function PlayerBar({
   const queueBtnRef = useRef<HTMLButtonElement>(null);
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
+  const laStripBtnRef = useRef<HTMLButtonElement>(null);
   const volumeBtnRef = useRef<HTMLButtonElement>(null);
 
   const refreshPlayerRef = useRef(player.refresh);
@@ -297,12 +370,7 @@ export function PlayerBar({
     }
   }, [supportsVolume, currentVolume, player]);
 
-  const VolumeIcon =
-    !supportsVolume || currentVolume === 0
-      ? VolumeX
-      : currentVolume < 50
-        ? Volume1
-        : Volume2;
+  const volumeLevel = !supportsVolume || currentVolume === 0 ? 0 : currentVolume < 50 ? 1 : 2;
 
   const activeError = useMemo(() => {
     if (player.error) {
@@ -357,6 +425,36 @@ export function PlayerBar({
     [listenAlong.status, listenAlong.driftMs, listenAlong.state?.last_error],
   );
 
+  // What the host plays, when it isn't what plays here.
+  const hostTrackElsewhere =
+    listenAlong.target?.track_name &&
+    (listenAlong.diverged ||
+      listenAlong.status === 'host_paused' ||
+      (track && track.uri !== listenAlong.target.track_uri))
+      ? listenAlong.target.track_name
+      : null;
+  // The strip only says how it is going; how many tenths of a second are off is in the tooltip.
+  const laStatusLine = (
+    <>
+      <span
+        className={cn(
+          laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
+          laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
+          (laStatusInfo.tone === 'accent' || laStatusInfo.tone === 'default') &&
+            'text-[var(--ink-secondary)]',
+        )}
+      >
+        {listenAlong.status === 'synced' ? 'Synced' : laStatusInfo.shortLabel}
+      </span>
+      {hostTrackElsewhere && (
+        <span className="hidden text-[var(--ink-secondary)] @min-[30rem]/bar:inline">
+          {listenAlong.status === 'host_paused' ? ' on ' : ', they play '}
+          {hostTrackElsewhere}
+        </span>
+      )}
+    </>
+  );
+
   const hostAvatarUrl = listenAlong.target
     ? listenAlong.target.user_image_url ??
       lookupAvatar(avatarMap, listenAlong.target.user_uri, listenAlong.target.user_name)
@@ -404,22 +502,16 @@ export function PlayerBar({
         supportsVolume ? 'cursor-pointer' : 'cursor-default opacity-35',
       )}
     >
-      <div className="relative h-[3px] w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-[4px]">
+      {/* Plain, not in the cover's color: the only colored line in the bar is the song. */}
+      <div className="relative h-1 w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-1.5 group-focus-visible/vol:h-1.5">
         <div
-          className="h-full rounded-full"
-          style={{
-            width: `${currentVolume}%`,
-            backgroundColor: supportsVolume
-              ? track
-                ? palette.accent
-                : '#ffffff'
-              : 'rgba(255,255,255,0.3)',
-          }}
+          className="h-full rounded-full bg-[var(--ink-secondary)] transition-colors duration-150 group-hover/vol:bg-white"
+          style={{ width: `${currentVolume}%` }}
         />
         {supportsVolume && (
           <span
             className={cn(
-              'pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-opacity duration-150',
+              SLIDER_THUMB,
               dragVolume != null
                 ? 'opacity-100'
                 : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
@@ -438,13 +530,51 @@ export function PlayerBar({
 
   const actionsInTopSlot = immersive && immersiveTopSlot != null;
   const sideTooltipSide = actionsInTopSlot ? 'bottom' : 'top';
+  // The buttons sit in the middle of the bar's height: from there up to clear its top edge, so an
+  // open popover never covers the transport.
+  const popoverOffset = actionsInTopSlot ? 8 : 30;
 
   // Lyrics, Listen Along, queue and devices. In the fullscreen view they move to its top-right
-  // corner (rendered there through a portal, so their state and popovers stay here).
+  // corner (rendered there through a portal, so their state and popovers stay here). That corner
+  // is outside the bar, so what shows there can't depend on the bar's own width.
   const lyricsActive = immersive && lyricsOpen;
+  const onColor = immersive;
+  // No plates behind the icons, in any state: hovering, or an open popover, turns the icon white.
+  const barButton = (active = false, shape = BAR_BUTTON) =>
+    cn(
+      shape,
+      active
+        ? 'text-white'
+        : onColor
+          ? 'text-white/60 hover:text-white'
+          : 'text-[var(--ink-secondary)] hover:text-white',
+    );
+  const closePopovers = () => {
+    setQueueOpen(false);
+    setDevicesOpen(false);
+    setLaPopoverOpen(false);
+    setVolumeOpen(false);
+  };
+
+  const volumeButton = (visibility: string) => (
+    <button
+      ref={volumeBtnRef}
+      type="button"
+      onClick={() => {
+        const next = !volumeOpen;
+        closePopovers();
+        setVolumeOpen(next);
+      }}
+      aria-label="Change volume"
+      aria-expanded={volumeOpen}
+      className={cn(barButton(volumeOpen), visibility)}
+    >
+      <VolumeIcon level={volumeLevel} />
+    </button>
+  );
+
   const sideActions = (
     <>
-      {/* Lyrics Toggle Button */}
       {onToggleLyrics && (
         <InfoTooltip
           content={
@@ -457,34 +587,24 @@ export function PlayerBar({
                 : 'Lyrics'
           }
           side={sideTooltipSide}
+          className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
         >
           <button
             type="button"
             disabled={!track && !lyricsActive}
             onClick={() => {
-              setQueueOpen(false);
-              setDevicesOpen(false);
-              setLaPopoverOpen(false);
-              setVolumeOpen(false);
+              closePopovers();
               onToggleLyrics();
             }}
             aria-label={lyricsActive ? 'Hide lyrics' : 'Show lyrics'}
             aria-pressed={lyricsActive}
-            style={lyricsActive ? { color: palette.accent } : undefined}
-            className={cn(
-              'tactile-press-icon relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors disabled:pointer-events-none disabled:opacity-35',
-              !actionsInTopSlot && 'max-sm:hidden',
-              lyricsActive
-                ? 'bg-white/[0.1] text-white'
-                : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-            )}
+            className={barButton(lyricsActive)}
           >
-            <MicVocal className="h-4 w-4" />
+            <LyricsIcon />
           </button>
         </InfoTooltip>
       )}
 
-      {/* Listen Along Trigger Button (always accessible) */}
       <InfoTooltip
         content={
           listenAlong.active
@@ -494,70 +614,66 @@ export function PlayerBar({
               : 'Listen along'
         }
         side={sideTooltipSide}
+        className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
       >
         <button
           ref={laTriggerBtnRef}
           type="button"
           onClick={() => {
-            setQueueOpen(false);
-            setDevicesOpen(false);
-            setVolumeOpen(false);
+            const next = !laPopoverOpen;
+            closePopovers();
             setLaPopoverTab('hosts');
-            setLaPopoverOpen((v) => !v);
+            setLaPopoverAnchor('bar');
+            setLaPopoverOpen(next);
           }}
           aria-label="Listen along"
           aria-expanded={laPopoverOpen}
           style={
-            listenAlong.active
-              ? { color: hostPalette.accent }
-              : laPopoverOpen
-                ? { color: palette.accent }
-                : undefined
+            listenAlong.active && !onColor
+              ? { color: switchedOnColor(hostPalette.rgb) }
+              : undefined
           }
           className={cn(
-            'tactile-press relative inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors',
-            !actionsInTopSlot && 'max-sm:hidden',
-            laPopoverOpen || listenAlong.active
-              ? 'bg-white/[0.1] text-white'
-              : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+            barButton(laPopoverOpen || listenAlong.active, BAR_BUTTON_LABELED),
+            'shrink-0 gap-1.5',
           )}
         >
-          <Headphones className="h-4 w-4 shrink-0" />
+          <HeadphonesIcon className="h-5 w-5 shrink-0" />
           {!listenAlong.active && liveHosts.length > 0 && (
-            <span className="hidden font-mono text-[12px] tabular-nums text-[var(--ink-muted)] xl:inline">
+            <span
+              className={cn(
+                'text-[13px] font-medium tabular-nums',
+                actionsInTopSlot ? 'hidden xl:inline' : 'hidden @min-[100rem]/bar:inline',
+              )}
+            >
               {liveHosts.length}
             </span>
           )}
         </button>
       </InfoTooltip>
 
-      {/* Queue Button */}
-      <InfoTooltip content="Queue" side={sideTooltipSide}>
+      <InfoTooltip
+        content="Queue"
+        side={sideTooltipSide}
+        className={cn('shrink-0', !actionsInTopSlot && 'hidden @min-[30rem]/bar:inline-flex')}
+      >
         <button
           ref={queueBtnRef}
           type="button"
           onClick={() => {
-            setQueueOpen((v) => !v);
-            setDevicesOpen(false);
-            setLaPopoverOpen(false);
-            setVolumeOpen(false);
+            const next = !queueOpen;
+            closePopovers();
+            setQueueOpen(next);
           }}
           aria-label="Playback queue"
           aria-expanded={queueOpen}
-          style={queueOpen ? { color: palette.accent } : undefined}
-          className={cn(
-            'tactile-press-icon relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors',
-            !actionsInTopSlot && 'max-sm:hidden',
-            queueOpen
-              ? 'bg-white/[0.1] text-white'
-              : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-          )}
+          className={barButton(queueOpen)}
         >
-          <ListMusic className="h-4 w-4" />
+          <QueueIcon />
         </button>
       </InfoTooltip>
 
-      {/* Devices Picker Button */}
+      {/* The device name takes the room that is left and is cut only when there is none. */}
       <InfoTooltip
         content={
           activeDevice
@@ -565,93 +681,79 @@ export function PlayerBar({
             : 'Connect to a device'
         }
         side={sideTooltipSide}
+        className="min-w-10 @dock/bar:min-w-9"
       >
         <button
           ref={devicesBtnRef}
           type="button"
           onClick={() => {
-            setDevicesOpen((v) => !v);
-            setQueueOpen(false);
-            setLaPopoverOpen(false);
-            setVolumeOpen(false);
+            const next = !devicesOpen;
+            closePopovers();
+            setDevicesOpen(next);
           }}
           aria-label="Spotify devices"
           aria-expanded={devicesOpen}
-          style={
-            activeDevice || devicesOpen
-              ? { color: activeDevice ? palette.accent : '#ffffff' }
-              : undefined
-          }
-          className={cn(
-            'tactile-press inline-flex h-8 max-w-[110px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2 text-xs font-medium transition-colors 2xl:max-w-[155px]',
-            devicesOpen
-              ? 'bg-white/[0.1]'
-              : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-          )}
+          className={cn(barButton(devicesOpen, BAR_BUTTON_LABELED), 'max-w-full gap-2')}
         >
-          <DeviceIcon
-            deviceType={activeDevice?.device_type}
-            className="h-4 w-4 shrink-0"
-          />
+          <DeviceIcon deviceType={activeDevice?.device_type} className="h-5 w-5 shrink-0" />
           {activeDevice && (
-            <span className="hidden truncate text-[12px] xl:inline">
+            <span
+              className={cn(
+                'min-w-0 truncate pr-0.5 text-[13px] font-medium',
+                actionsInTopSlot
+                  ? 'hidden max-w-[15rem] md:inline'
+                  : 'hidden max-w-[16rem] @roomy/bar:inline',
+              )}
+            >
               {activeDevice.name}
             </span>
           )}
         </button>
       </InfoTooltip>
 
-      {/* Phone volume: a button that opens a slider (the dock slider doesn't fit on phones) */}
-      {actionsInTopSlot && (
-        <button
-          ref={volumeBtnRef}
-          type="button"
-          onClick={() => {
-            setVolumeOpen((v) => !v);
-            setQueueOpen(false);
-            setDevicesOpen(false);
-            setLaPopoverOpen(false);
-          }}
-          aria-label="Change volume"
-          aria-expanded={volumeOpen}
-          style={volumeOpen ? { color: palette.accent } : undefined}
-          className={cn(
-            'tactile-press-icon inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] transition-colors sm:hidden',
-            volumeOpen ? 'bg-white/[0.1] text-white' : 'text-[var(--ink-secondary)]',
-          )}
-        >
-          <VolumeIcon className="h-4 w-4" />
-        </button>
-      )}
+      {/* On phones the slider doesn't fit: a button opens it. */}
+      {actionsInTopSlot && volumeButton('sm:hidden')}
     </>
   );
+
+  const transportButton = cn(
+    BAR_BUTTON,
+    onColor
+      ? 'text-white/80 hover:text-white'
+      : 'text-[var(--ink-secondary)] hover:text-white',
+  );
+  // Shuffle and repeat are dimmer than the rest when off, and in the cover's color and bolder when on.
+  const modeButton = (on: boolean) => ({
+    className: cn(
+      transportButton,
+      immersive && 'max-sm:h-11 max-sm:w-11',
+      !on && (onColor ? 'text-white/55' : 'text-[var(--ink-muted)]'),
+    ),
+    style: on ? { color: switchedOnColor(palette.rgb) } : undefined,
+  });
+  const skipButton = cn(
+    transportButton,
+    immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
+  );
+  const modeIcon = cn('h-5 w-5', immersive && 'max-sm:h-6 max-sm:w-6');
+  const skipIcon = cn('h-[22px] w-[22px]', immersive && 'max-sm:h-8 max-sm:w-8');
+  const canSkipPrev = player.restrictions.can_skip_prev || canSeek || Boolean(track);
+  const canSkipNext = player.restrictions.can_skip_next || Boolean(track);
 
   return (
     <footer
       aria-label="Playback controls"
       className={cn(
-        'relative w-full shrink-0 border-t select-none transition-opacity duration-500',
+        // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
+        '@container/bar relative w-full shrink-0 border-t select-none transition-opacity duration-500',
         immersive
           ? 'z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
-          : 'z-30 border-white/[0.08] bg-[#050507]',
+          : 'z-30 border-[var(--hairline)] bg-[#050507]',
         // Never fade out from under an open popover.
         immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
       )}
     >
-      {/* Subtle dynamic album-art ambient tint along left side of dock */}
-      {track && !immersive && (
-        <div
-          aria-hidden="true"
-          className="accent-fade pointer-events-none absolute inset-0"
-          style={{
-            ...accentFadeVars(`rgba(${palette.rgb}, 0.14)`, `rgba(${palette.rgb}, 0.035)`),
-            background:
-              'linear-gradient(90deg, var(--accent-fade-1) 0%, var(--accent-fade-2) 32%, transparent 64%)',
-          }}
-        />
-      )}
-
-      {/* Active Listen Along Strip */}
+      {/* Listen along: who, how it is going, and the way out, always on one line */}
       <AnimatePresence initial={false}>
         {listenAlong.active && (
           <motion.div
@@ -667,121 +769,115 @@ export function PlayerBar({
               opacity: 0,
               transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
             }}
-            className="accent-fade relative z-10 overflow-hidden border-b border-white/[0.07]"
-            style={{
-              ...accentFadeVars(`rgba(${hostPalette.rgb}, 0.18)`, `rgba(${hostPalette.rgb}, 0.06)`),
-              background:
-                'linear-gradient(90deg, var(--accent-fade-1) 0%, var(--accent-fade-2) 45%, rgba(9, 9, 11, 0.7) 100%)',
-            }}
+            className={cn(
+              'overflow-hidden border-b',
+              immersive
+                ? 'border-white/[0.08]'
+                : 'border-[var(--hairline)] bg-[var(--surface-overlay)]',
+            )}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenListenAlong) {
-                      onOpenListenAlong();
-                    } else {
-                      setLaPopoverTab('hosts');
-                      setLaPopoverOpen(true);
-                    }
-                  }}
-                  title="Open Listen along view"
-                  className="tactile-press flex min-w-0 cursor-pointer items-center gap-2 rounded-[6px] py-0.5 pr-1.5 text-left transition-colors hover:bg-white/[0.06]"
-                >
-                  <Headphones
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: hostPalette.accent }}
-                  />
-
+            <div
+              className={cn(
+                'grid h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 text-[13px] leading-[18px] @dock/bar:h-12',
+                BAR_COLUMNS,
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenListenAlong) {
+                    onOpenListenAlong();
+                  } else {
+                    setLaPopoverTab('hosts');
+                    setLaPopoverAnchor('strip');
+                    setLaPopoverOpen(true);
+                  }
+                }}
+                title="Open Listen along view"
+                className={cn(
+                  'tactile-press flex h-11 w-fit max-w-full min-w-0 cursor-pointer items-center gap-3 rounded-[8px] text-left text-[var(--ink-secondary)] hover:text-white @dock/bar:h-9 @wide/bar:gap-3.5',
+                  FOCUS_RING,
+                )}
+              >
+                {/* As wide as the cover below, so the name stands above the track's name. */}
+                <span className="flex w-12 shrink-0 justify-center @dock/bar:w-14">
                   {listenAlong.target && (
                     <UserAvatar
                       name={listenAlong.target.user_name}
                       imageUrl={hostAvatarUrl}
-                      size="xs"
+                      size="md"
                       isLive={listenAlong.target.playing}
                       ringColor={hostPalette.accent}
                     />
                   )}
-
-                  <span className="truncate text-[var(--ink-secondary)]">
-                    Listening along with{' '}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate">
+                    <span className="hidden @min-[30rem]/bar:inline @dock/bar:hidden @wide/bar:inline">
+                      Listening along with{' '}
+                    </span>
+                    <span className="@min-[30rem]/bar:hidden @dock/bar:inline @wide/bar:hidden">
+                      With{' '}
+                    </span>
                     <span className="font-semibold text-white">
                       {listenAlong.target?.user_name || 'host'}
                     </span>
                   </span>
-
-                  {listenAlong.target?.playing && listenAlong.status === 'synced' && (
-                    <PixelEq active color={hostPalette.accent} className="h-2.5 shrink-0" />
-                  )}
-                </button>
-
-                <span
-                  className={cn(
-                    'truncate font-mono text-[12px] tabular-nums',
-                    laStatusInfo.tone === 'accent' && 'text-white/80',
-                    laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
-                    laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
-                    laStatusInfo.tone === 'default' && 'text-[var(--ink-muted)]',
-                  )}
-                >
-                  &middot;{' '}
-                  <span className="sm:hidden">{laStatusInfo.shortLabel}</span>
-                  <span className="hidden sm:inline">{laStatusInfo.label}</span>
+                  <span className="block truncate @dock/bar:hidden">{laStatusLine}</span>
                 </span>
+              </button>
 
-                {listenAlong.target?.track_name &&
-                  (listenAlong.diverged ||
-                    listenAlong.status === 'host_paused' ||
-                    (track && track.uri !== listenAlong.target.track_uri)) && (
-                    <span className="hidden max-w-[240px] truncate text-[12px] text-white/70 lg:inline">
-                      &middot; Host: {listenAlong.target.track_name}
-                    </span>
-                  )}
+              <div className="hidden min-w-0 truncate text-center @dock/bar:block">
+                {laStatusLine}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex min-w-0 items-center justify-end @dock/bar:gap-1">
                 <InfoTooltip content="Force resync to host position" side="top">
                   <button
                     type="button"
                     onClick={() => void listenAlong.resync()}
                     disabled={listenAlong.pendingAction === 'resync'}
+                    aria-label={listenAlong.diverged ? 'Rejoin' : 'Resync'}
                     className={cn(
-                      'tactile-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium transition-colors',
+                      STRIP_BUTTON,
                       listenAlong.diverged || listenAlong.status === 'error'
                         ? 'bg-[var(--warning-soft)] text-[var(--warning)] hover:bg-[var(--warning)]/25'
-                        : 'text-[var(--ink-secondary)] hover:bg-white/[0.08] hover:text-white',
+                        : 'text-[var(--ink-secondary)] hover:text-white',
                     )}
                   >
-                    <RefreshCw
+                    <SyncIcon
                       className={cn(
-                        'h-3 w-3',
+                        'h-[18px] w-[18px]',
                         listenAlong.pendingAction === 'resync' && 'animate-spin',
                       )}
                     />
-                    <span>{listenAlong.diverged ? 'Rejoin' : 'Resync'}</span>
+                    <span className={cn(!listenAlong.diverged && 'hidden @dock/bar:inline')}>
+                      {listenAlong.diverged ? 'Rejoin' : 'Resync'}
+                    </span>
                   </button>
                 </InfoTooltip>
 
                 <InfoTooltip content="Listen along settings" side="top">
                   <button
+                    ref={laStripBtnRef}
                     type="button"
                     onClick={() => {
-                      setQueueOpen(false);
-                      setDevicesOpen(false);
+                      const next = !(laPopoverOpen && laPopoverTab === 'settings');
+                      closePopovers();
                       setLaPopoverTab('settings');
-                      setLaPopoverOpen((v) => !(v && laPopoverTab === 'settings'));
+                      setLaPopoverAnchor('strip');
+                      setLaPopoverOpen(next);
                     }}
                     aria-expanded={laPopoverOpen && laPopoverTab === 'settings'}
                     aria-label="Listen along settings"
                     className={cn(
-                      'tactile-press-icon inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] transition-colors',
+                      STRIP_BUTTON,
                       laPopoverOpen && laPopoverTab === 'settings'
-                        ? 'bg-white/[0.12] text-white'
-                        : 'text-[var(--ink-secondary)] hover:bg-white/[0.08] hover:text-white',
+                        ? 'text-white'
+                        : 'text-[var(--ink-secondary)] hover:text-white',
                     )}
                   >
-                    <SlidersHorizontal className="h-3 w-3" />
+                    <SlidersIcon className="h-[18px] w-[18px]" />
                   </button>
                 </InfoTooltip>
 
@@ -789,10 +885,14 @@ export function PlayerBar({
                   type="button"
                   onClick={() => void listenAlong.stop()}
                   disabled={listenAlong.pendingAction === 'stop'}
-                  className="tactile-press inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.1] hover:text-white"
+                  aria-label="Stop listening along"
+                  className={cn(
+                    STRIP_BUTTON,
+                    'text-[var(--ink-secondary)] hover:text-white',
+                  )}
                 >
-                  <X className="h-3 w-3" />
-                  <span>Stop</span>
+                  <CloseIcon className="h-[18px] w-[18px]" />
+                  <span className="hidden @dock/bar:inline">Stop</span>
                 </button>
               </div>
             </div>
@@ -816,161 +916,141 @@ export function PlayerBar({
               opacity: 0,
               transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
             }}
-            className="relative z-10 overflow-hidden border-b border-[var(--danger)]/25 bg-[var(--danger-soft)]"
+            className="overflow-hidden border-b border-[var(--danger)]/25 bg-[var(--danger-soft)]"
           >
-            <div className="flex items-center justify-between gap-3 px-4 py-1.5 text-xs sm:px-6">
-              <div className="flex min-w-0 items-center gap-2 text-white">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
-                <span className="truncate">{activeError.text}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {activeError.code === 'no_active_device' && player.devices.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      activeError.clear();
-                      setDevicesOpen(true);
-                    }}
-                    className="tactile-press cursor-pointer rounded-[6px] bg-white/10 px-2 py-0.5 text-[12px] font-medium text-white hover:bg-white/15"
-                  >
-                    Choose device
-                  </button>
-                )}
+            <div className="flex min-h-11 items-center gap-2.5 px-3 text-[13px] @dock/bar:px-4 @wide/bar:px-5">
+              <AlertCircle className="h-[18px] w-[18px] shrink-0 text-[var(--danger)]" />
+              <span className="min-w-0 flex-1 py-1.5 text-white">{activeError.text}</span>
+              {activeError.code === 'no_active_device' && player.devices.length > 0 && (
                 <button
                   type="button"
-                  onClick={activeError.clear}
-                  aria-label="Dismiss playback error"
-                  className="tactile-press-icon inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+                  onClick={() => {
+                    activeError.clear();
+                    setDevicesOpen(true);
+                  }}
+                  className={cn(STRIP_BUTTON, 'bg-white/10 px-3 text-white hover:bg-white/15')}
                 >
-                  <X className="h-3 w-3" />
+                  Choose device
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={activeError.clear}
+                aria-label="Dismiss playback error"
+                className={cn(STRIP_BUTTON, 'text-white/70 hover:text-white')}
+              >
+                <CloseIcon className="h-[18px] w-[18px]" />
+              </button>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Main Player Row */}
+      {/* Track, transport and tools */}
       <div
         className={cn(
-          'relative z-10 flex h-[74px] items-center justify-between gap-3 px-3 sm:gap-5 sm:px-5',
-          // Phones: a compact mini player, or (fullscreen) seek above large transport controls.
-          !immersive && 'max-sm:h-16',
-          immersive &&
-            'sm:grid sm:grid-cols-[minmax(148px,1fr)_minmax(0,680px)_minmax(148px,1fr)] xl:grid-cols-[minmax(168px,1fr)_minmax(0,760px)_minmax(168px,1fr)] max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-0 max-sm:px-5 max-sm:pt-2 max-sm:pb-6',
+          'relative items-center',
+          immersive
+            ? 'flex flex-col items-stretch px-5 pt-2 pb-6 sm:grid sm:h-20 sm:grid-cols-[minmax(9.5rem,1fr)_minmax(0,45rem)_minmax(9.5rem,1fr)] sm:items-center sm:gap-4 sm:py-0'
+            : cn('grid h-16 grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 @dock/bar:h-20', BAR_COLUMNS),
         )}
       >
-        {/* LEFT: Track info (the fullscreen view already shows it big: keep an equal grid slot
-            for true centering on sm+, drop it on phones to give the seek bar room) */}
-        <div
-          className={cn(
-            immersive
-              ? 'invisible h-0 min-w-0 overflow-hidden max-sm:hidden'
-              : 'relative flex min-w-0 flex-1 items-center gap-3 lg:w-[25%] xl:w-[24%] lg:flex-none',
-          )}
-        >
-          {/* Phones: tapping the mini player opens the fullscreen view, like Spotify */}
-          {!immersive && onToggleNowPlaying && (
-            <button
-              type="button"
-              onClick={() => {
-                setQueueOpen(false);
-                setDevicesOpen(false);
-                setLaPopoverOpen(false);
-                onToggleNowPlaying();
-              }}
-              aria-label="Open now playing"
-              className="absolute inset-0 z-10 cursor-pointer sm:hidden"
-            />
-          )}
-          {track ? (
-            <>
-              <div className="group relative shrink-0">
+        {/* LEFT: what plays. The fullscreen view already shows it big, so there it is only an
+            empty column that keeps the transport centered. */}
+        {immersive ? (
+          <div aria-hidden="true" className="max-sm:hidden" />
+        ) : (
+          <div className="relative flex min-w-0 items-center gap-3 @wide/bar:gap-3.5 @wide/bar:pr-5">
+            {/* Mini player: tapping it opens the fullscreen view, like Spotify */}
+            {onToggleNowPlaying && (
+              <button
+                type="button"
+                onClick={() => {
+                  closePopovers();
+                  onToggleNowPlaying();
+                }}
+                aria-label="Open now playing"
+                className="absolute inset-0 z-10 cursor-pointer rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] @dock/bar:hidden"
+              />
+            )}
+            {track ? (
+              <>
                 <CoverArt
                   src={track.cover_url}
                   alt={track.name}
                   size="md"
                   hoverZoom
-                  className="h-12 w-12 rounded-[7px] shadow-[0_6px_20px_rgba(0,0,0,0.55)]"
+                  className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
                 />
-              </div>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
+                <div className="min-w-0 flex-1">
                   <a
                     href={track.spotify_url}
                     target="_blank"
                     rel="noreferrer"
-                    className="truncate text-[13.5px] font-semibold leading-tight text-white hover:underline"
+                    className="block w-fit max-w-full truncate text-[14px] leading-5 font-semibold text-white hover:underline focus-visible:underline focus-visible:outline-none"
                     title={`${track.name} — Open in Spotify`}
                   >
                     {track.name}
                   </a>
-                  {isActivelyPlaying && (
-                    <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
-                  )}
-                </div>
 
-                <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
-                  <span className="truncate">{track.all_artists}</span>
-                  {contextLabel && (
-                    <>
-                      <span className="hidden text-[var(--ink-muted)] xl:inline">&middot;</span>
-                      {canOpenContext && player.context?.uri ? (
-                        <button
-                          type="button"
-                          onClick={() => onSelectPlaylist?.(player.context!.uri)}
-                          className="hidden max-w-[140px] shrink-0 cursor-pointer truncate text-[12px] text-[var(--ink-muted)] transition-colors hover:text-white xl:inline"
-                          title={`Inspect ${contextLabel}`}
-                        >
-                          {contextLabel}
-                        </button>
-                      ) : (
-                        <span className="hidden max-w-[140px] shrink-0 truncate text-[12px] text-[var(--ink-muted)] xl:inline">
-                          {contextLabel}
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[18px]">
+                    <span className="truncate text-[var(--ink-secondary)]" title={track.all_artists}>
+                      {track.all_artists}
+                    </span>
+                    {contextLabel && canOpenContext && player.context?.uri ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectPlaylist?.(player.context!.uri)}
+                        className="hidden max-w-[45%] shrink-0 cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
+                        title={`Inspect ${contextLabel}`}
+                      >
+                        from {contextLabel}
+                      </button>
+                    ) : (
+                      player.context?.name && (
+                        <span className="hidden max-w-[45%] shrink-0 truncate text-[var(--ink-muted)] @min-[80rem]/bar:inline">
+                          from {player.context.name}
                         </span>
-                      )}
-                    </>
-                  )}
+                      )
+                    )}
+                  </div>
                 </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[7px] bg-white/[0.04] ring-1 ring-inset ring-white/[0.08]">
-                <Disc3 className="h-4.5 w-4.5 text-[var(--ink-muted)]" />
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium text-white/80">
-                  Nothing playing
+              </>
+            ) : (
+              <>
+                <IdleRecord className="h-12 w-12 shrink-0 @dock/bar:h-14 @dock/bar:w-14" />
+                <div className="min-w-0">
+                  <div className="truncate text-[14px] leading-5 font-semibold text-white">
+                    Nothing playing
+                  </div>
+                  <div className="mt-0.5 truncate text-[13px] leading-[18px] text-[var(--ink-secondary)]">
+                    {activeDevice
+                      ? `Ready on ${activeDevice.name}`
+                      : player.devices.length > 0
+                        ? `${player.devices.length} ${player.devices.length === 1 ? 'device' : 'devices'} available`
+                        : player.connected
+                          ? 'Open Spotify on any device'
+                          : 'Playback idle'}
+                  </div>
                 </div>
-                <div className="truncate text-[12px] text-[var(--ink-muted)]">
-                  {activeDevice
-                    ? `Ready on ${activeDevice.name}`
-                    : player.devices.length > 0
-                      ? `${player.devices.length} ${player.devices.length === 1 ? 'device' : 'devices'} available`
-                      : player.connected
-                        ? 'Open Spotify on any device'
-                        : 'Playback idle'}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+              </>
+            )}
+          </div>
+        )}
 
-        {/* CENTER: Transport & Seek */}
+        {/* CENTER: transport above the seek line (below it on phones in the fullscreen view) */}
         <div
           className={cn(
-            'flex min-w-0 flex-col items-center justify-center gap-1.5',
+            'min-w-0 flex-col items-center justify-center',
             immersive
-              ? 'w-full max-sm:flex-none max-sm:flex-col-reverse max-sm:gap-3'
-              : 'flex-1 lg:max-w-[680px] xl:max-w-[760px] max-sm:hidden',
+              ? 'flex w-full gap-1 max-sm:flex-col-reverse max-sm:gap-3'
+              : 'hidden gap-1 @dock/bar:flex',
           )}
         >
-          {/* Transport Buttons */}
           <div
             className={cn(
-              'flex items-center gap-2 sm:gap-3.5',
+              'flex items-center gap-1 @wide/bar:gap-2',
               immersive && 'max-sm:w-full max-sm:justify-between',
             )}
           >
@@ -980,37 +1060,19 @@ export function PlayerBar({
               disabled={!player.restrictions.can_toggle_shuffle && !activeDevice}
               aria-label={player.shuffle ? 'Disable shuffle' : 'Enable shuffle'}
               aria-pressed={player.shuffle}
-              style={player.shuffle ? { color: palette.accent } : undefined}
-              className={cn(
-                'tactile-press-icon relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
-                immersive ? 'inline-flex max-sm:h-11 max-sm:w-11' : 'hidden sm:inline-flex',
-                player.shuffle
-                  ? 'text-[var(--accent-ember)]'
-                  : 'text-[var(--ink-secondary)] hover:text-white',
-              )}
+              {...modeButton(player.shuffle)}
             >
-              <Shuffle className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
-              {player.shuffle && (
-                <span
-                  className="absolute -bottom-0.5 h-1 w-1 rounded-full transition-colors duration-700"
-                  style={{ backgroundColor: palette.accent }}
-                />
-              )}
+              <ShuffleIcon className={modeIcon} bold={player.shuffle} />
             </button>
 
             <button
               type="button"
               onClick={handlePrevious}
-              disabled={!player.restrictions.can_skip_prev && !canSeek && !track}
+              disabled={!canSkipPrev}
               aria-label="Previous track"
-              className={cn(
-                'tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
-                immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
-              )}
+              className={skipButton}
             >
-              <SkipBack
-                className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
-              />
+              <PreviousIcon className={skipIcon} />
             </button>
 
             <button
@@ -1019,52 +1081,25 @@ export function PlayerBar({
               disabled={!canPlayPause}
               aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
               className={cn(
-                'tactile-press-icon relative inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] shadow-[0_2px_10px_rgba(0,0,0,0.45)] transition-transform hover:scale-[1.06] hover:bg-white/95 disabled:pointer-events-none disabled:opacity-40',
+                'tactile-press-icon relative mx-1 inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#050507] disabled:pointer-events-none disabled:opacity-40',
                 immersive && 'max-sm:h-16 max-sm:w-16',
               )}
             >
-              <AnimatePresence initial={false}>
-                <motion.span
-                  key={playToggleBusy ? 'busy' : isActivelyPlaying ? 'pause' : 'play'}
-                  initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
-                  transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
-                  className="absolute inset-0 flex items-center justify-center"
-                >
-                  {playToggleBusy ? (
-                    <Loader2
-                      className={cn('h-4 w-4 animate-spin', immersive && 'max-sm:h-7 max-sm:w-7')}
-                    />
-                  ) : isActivelyPlaying ? (
-                    <Pause
-                      className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
-                    />
-                  ) : (
-                    <Play
-                      className={cn(
-                        'h-4 w-4 translate-x-[0.5px] fill-current',
-                        immersive && 'max-sm:h-7 max-sm:w-7',
-                      )}
-                    />
-                  )}
-                </motion.span>
-              </AnimatePresence>
+              <PlayToggleGlyph
+                busy={playToggleBusy}
+                playing={isActivelyPlaying}
+                className={cn('h-[22px] w-[22px]', immersive && 'max-sm:h-8 max-sm:w-8')}
+              />
             </button>
 
             <button
               type="button"
               onClick={() => void player.next()}
-              disabled={!player.restrictions.can_skip_next && !track}
+              disabled={!canSkipNext}
               aria-label="Next track"
-              className={cn(
-                'tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-35',
-                immersive && 'max-sm:h-12 max-sm:w-12 max-sm:text-white',
-              )}
+              className={skipButton}
             >
-              <SkipForward
-                className={cn('h-4 w-4 fill-current', immersive && 'max-sm:h-7 max-sm:w-7')}
-              />
+              <NextIcon className={skipIcon} />
             </button>
 
             <button
@@ -1077,33 +1112,20 @@ export function PlayerBar({
               }
               aria-label={formatRepeatTooltip(player.repeatMode)}
               aria-pressed={player.repeatMode !== 'off'}
-              style={player.repeatMode !== 'off' ? { color: palette.accent } : undefined}
-              className={cn(
-                'tactile-press-icon relative h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35',
-                immersive ? 'inline-flex max-sm:h-11 max-sm:w-11' : 'hidden sm:inline-flex',
-                player.repeatMode !== 'off'
-                  ? 'text-[var(--accent-ember)]'
-                  : 'text-[var(--ink-secondary)] hover:text-white',
-              )}
+              {...modeButton(player.repeatMode !== 'off')}
             >
               {player.repeatMode === 'track' ? (
-                <Repeat1 className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
+                <RepeatOneIcon className={modeIcon} bold />
               ) : (
-                <Repeat className={cn('h-3.5 w-3.5', immersive && 'max-sm:h-5 max-sm:w-5')} />
-              )}
-              {player.repeatMode !== 'off' && (
-                <span
-                  className="absolute -bottom-0.5 h-1 w-1 rounded-full transition-colors duration-700"
-                  style={{ backgroundColor: palette.accent }}
-                />
+                <RepeatIcon className={modeIcon} bold={player.repeatMode !== 'off'} />
               )}
             </button>
           </div>
 
           {/* Interactive Seek Scrubber */}
-          <div className="flex w-full items-center gap-2.5">
-            <span className="w-9 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-              {track ? formatDuration(displayPositionMs) : '--:--'}
+          <div className="flex w-full items-center gap-2">
+            <span className={cn(SEEK_TIME, 'text-right', onColor && 'text-white/60')}>
+              {track ? formatDuration(displayPositionMs) : ''}
             </span>
 
             <div
@@ -1118,31 +1140,25 @@ export function PlayerBar({
               aria-disabled={!canSeek}
               {...seekHandlers}
               className={cn(
-                'group/seek relative flex h-4 flex-1 items-center touch-none focus-visible:outline-none',
-                immersive && 'max-sm:h-7',
-                canSeek ? 'cursor-pointer' : 'cursor-default opacity-60',
+                'group/seek relative flex h-5 min-w-0 flex-1 items-center touch-none focus-visible:outline-none',
+                immersive && 'max-sm:h-10',
+                canSeek ? 'cursor-pointer' : 'cursor-default',
               )}
             >
-              <div
-                className={cn(
-                  'relative h-[3px] w-full overflow-visible rounded-full bg-white/[0.12] transition-[height] duration-150 group-hover/seek:h-[4px]',
-                  immersive && 'max-sm:h-1',
-                )}
-              >
+              <div className="relative h-1 w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/seek:h-1.5 group-focus-visible/seek:h-1.5">
                 <div
-                  className="h-full rounded-full transition-[background-color,box-shadow] duration-700"
+                  className="h-full rounded-full transition-[background-color] duration-700"
                   style={{
                     width: `${displayProgress * 100}%`,
-                    backgroundColor: track ? palette.accent : 'rgba(255,255,255,0.25)',
-                    boxShadow: track ? `0 0 10px ${palette.soft}` : undefined,
+                    backgroundColor: track ? palette.accent : undefined,
                   }}
                 />
                 {canSeek && (
                   <span
                     className={cn(
-                      'pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-opacity duration-150',
+                      SLIDER_THUMB,
                       scrubbing
-                        ? 'opacity-100 scale-110'
+                        ? 'opacity-100'
                         : 'opacity-0 group-hover/seek:opacity-100 group-focus-visible/seek:opacity-100',
                     )}
                     style={{ left: `${displayProgress * 100}%` }}
@@ -1151,25 +1167,31 @@ export function PlayerBar({
               </div>
             </div>
 
-            <span className="w-9 shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-              {track && player.durationMs > 0 ? formatDuration(player.durationMs) : '--:--'}
+            <span className={cn(SEEK_TIME, onColor && 'text-white/60')}>
+              {track && player.durationMs > 0 ? formatDuration(player.durationMs) : ''}
             </span>
           </div>
         </div>
 
-        {/* RIGHT: Listen Along, Queue, Devices, Volume, Fullscreen */}
+        {/* RIGHT: Lyrics, Listen Along, Queue, Devices, Volume, Fullscreen */}
         <div
           className={cn(
-            'flex shrink-0 items-center justify-end gap-1 sm:gap-1.5',
-            immersive ? 'max-sm:hidden' : 'lg:w-[25%] xl:w-[24%]',
+            'flex min-w-0 items-center justify-end gap-0.5',
+            immersive && 'max-sm:hidden',
           )}
         >
           {actionsInTopSlot && immersiveTopSlot
             ? createPortal(sideActions, immersiveTopSlot)
             : sideActions}
 
-          {/* Volume Control */}
-          <div className="hidden items-center gap-1.5 sm:flex">
+          {/* Volume: a slider where it fits, otherwise a button that opens it */}
+          {!immersive && volumeButton('hidden @dock/bar:inline-flex @wide/bar:hidden')}
+          <div
+            className={cn(
+              'shrink-0 items-center gap-1',
+              immersive ? 'hidden sm:flex' : 'hidden @wide/bar:flex',
+            )}
+          >
             <InfoTooltip
               content={
                 !supportsVolume
@@ -1185,76 +1207,81 @@ export function PlayerBar({
                 onClick={handleToggleMute}
                 disabled={!supportsVolume}
                 aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
-                className="tactile-press-icon inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white disabled:pointer-events-none disabled:opacity-35"
+                className={barButton()}
               >
-                <VolumeIcon className="h-4 w-4" />
+                <VolumeIcon level={volumeLevel} />
               </button>
             </InfoTooltip>
 
-            {renderVolumeSlider('w-16 lg:w-[72px] xl:w-20 2xl:w-24')}
+            {renderVolumeSlider('mr-2 w-18 @min-[100rem]/bar:w-24')}
           </div>
 
-          {/* Fullscreen Now Playing */}
+          {/* Fullscreen Now Playing. The mini player opens it by tapping the track; phones close
+              it from its top bar. */}
           {onToggleNowPlaying && (
             <InfoTooltip
               content={immersive ? 'Exit fullscreen (Esc)' : 'Fullscreen (Shift+F)'}
               side="top"
+              className={cn('shrink-0', immersive ? 'max-sm:hidden' : 'hidden @dock/bar:inline-flex')}
             >
               <button
                 type="button"
                 onClick={() => {
-                  setQueueOpen(false);
-                  setDevicesOpen(false);
-                  setLaPopoverOpen(false);
-                  setVolumeOpen(false);
+                  closePopovers();
                   onToggleNowPlaying();
                 }}
                 aria-label={immersive ? 'Exit fullscreen' : 'Open fullscreen now playing'}
-                // Phones open the view by tapping the mini player and close it from its top bar.
-                className="tactile-press-icon inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white max-sm:hidden"
+                className={barButton()}
               >
-                {immersive ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                {immersive ? <CollapseIcon /> : <ExpandIcon />}
               </button>
             </InfoTooltip>
           )}
 
-          {/* Phone mini player: play/pause next to the device button */}
+          {/* Mini player: play, with previous and next once there is room for them */}
           {!immersive && (
-            <button
-              type="button"
-              onClick={() => void player.togglePlay()}
-              disabled={!canPlayPause}
-              aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
-              className="tactile-press-icon relative inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white disabled:pointer-events-none disabled:opacity-40 sm:hidden"
-            >
-              <AnimatePresence initial={false}>
-                <motion.span
-                  key={playToggleBusy ? 'busy' : isActivelyPlaying ? 'pause' : 'play'}
-                  initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
-                  transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
-                  className="absolute inset-0 flex items-center justify-center"
-                >
-                  {playToggleBusy ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  ) : isActivelyPlaying ? (
-                    <Pause className="h-5 w-5 fill-current" />
-                  ) : (
-                    <Play className="h-5 w-5 translate-x-[0.5px] fill-current" />
-                  )}
-                </motion.span>
-              </AnimatePresence>
-            </button>
+            <div className="flex shrink-0 items-center @dock/bar:hidden">
+              <button
+                type="button"
+                onClick={handlePrevious}
+                disabled={!canSkipPrev}
+                aria-label="Previous track"
+                className={cn(transportButton, 'hidden @min-[30rem]/bar:inline-flex')}
+              >
+                <PreviousIcon className="h-6 w-6" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void player.togglePlay()}
+                disabled={!canPlayPause}
+                aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
+                className={cn(transportButton, 'relative h-11 w-11 text-white')}
+              >
+                <PlayToggleGlyph
+                  busy={playToggleBusy}
+                  playing={isActivelyPlaying}
+                  className="h-7 w-7"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => void player.next()}
+                disabled={!canSkipNext}
+                aria-label="Next track"
+                className={cn(transportButton, 'hidden @min-[30rem]/bar:inline-flex')}
+              >
+                <NextIcon className="h-6 w-6" />
+              </button>
+            </div>
           )}
         </div>
       </div>
 
-      {/* Phone mini player: thin progress line along the bottom edge */}
+      {/* Mini player: thin progress line along the bottom edge */}
       {!immersive && track && (
         <div
           aria-hidden="true"
-          className="absolute inset-x-3 bottom-0 z-10 h-[2px] overflow-hidden rounded-full bg-white/[0.12] sm:hidden"
+          className="absolute inset-x-3 bottom-0 h-[2px] overflow-hidden rounded-full bg-white/[0.14] @dock/bar:hidden"
         >
           <div
             className="h-full"
@@ -1263,11 +1290,12 @@ export function PlayerBar({
         </div>
       )}
 
-      {/* Phone volume popover (fullscreen view) */}
+      {/* Volume popover, where the slider doesn't fit in the bar */}
       <PopoverSurface
         open={volumeOpen}
         onClose={() => setVolumeOpen(false)}
         anchorRef={volumeBtnRef}
+        sideOffset={popoverOffset}
         preferredWidth={240}
         align="end"
         aria-label="Volume"
@@ -1279,9 +1307,12 @@ export function PlayerBar({
               type="button"
               onClick={handleToggleMute}
               aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
-              className="tactile-press-icon inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[7px] text-white/80 transition-colors hover:bg-white/[0.08] hover:text-white"
+              className={cn(
+                BAR_BUTTON,
+                'text-[var(--ink-secondary)] hover:text-white',
+              )}
             >
-              <VolumeIcon className="h-4.5 w-4.5" />
+              <VolumeIcon level={volumeLevel} />
             </button>
             {renderVolumeSlider('flex-1 h-8')}
             <span className="w-9 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
@@ -1302,6 +1333,7 @@ export function PlayerBar({
         open={queueOpen}
         onClose={() => setQueueOpen(false)}
         anchorRef={queueBtnRef}
+        sideOffset={popoverOffset}
         preferredWidth={336}
         align="end"
         aria-label="Playback queue"
@@ -1424,6 +1456,7 @@ export function PlayerBar({
         open={devicesOpen}
         onClose={() => setDevicesOpen(false)}
         anchorRef={devicesBtnRef}
+        sideOffset={popoverOffset}
         preferredWidth={292}
         align="end"
         aria-label="Spotify Connect devices"
@@ -1471,7 +1504,7 @@ export function PlayerBar({
                   >
                     <DeviceIcon
                       deviceType={device.device_type}
-                      className="h-4 w-4 shrink-0"
+                      className="h-5 w-5 shrink-0"
                     />
                     <div className="min-w-0 flex-1">
                       <div
@@ -1510,7 +1543,8 @@ export function PlayerBar({
       <PopoverSurface
         open={laPopoverOpen}
         onClose={() => setLaPopoverOpen(false)}
-        anchorRef={laTriggerBtnRef}
+        anchorRef={laPopoverAnchor === 'strip' ? laStripBtnRef : laTriggerBtnRef}
+        sideOffset={laPopoverAnchor === 'strip' ? 14 : popoverOffset}
         preferredWidth={340}
         align="end"
         aria-label="Listen along"
@@ -1518,10 +1552,7 @@ export function PlayerBar({
       >
         <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
           <div className="flex items-center gap-2">
-            <Headphones
-              className="h-3.5 w-3.5 text-[var(--ink-secondary)]"
-              style={listenAlong.active ? { color: hostPalette.accent } : undefined}
-            />
+            <HeadphonesIcon className="h-[18px] w-[18px] text-[var(--ink-secondary)]" />
             <span className="text-[13px] font-semibold tracking-tight text-white">
               Listen along
             </span>
@@ -1560,14 +1591,7 @@ export function PlayerBar({
             <div className="space-y-4">
               {/* Active Session Section */}
               {listenAlong.active && listenAlong.target && (
-                <div
-                  className="accent-fade space-y-2.5 rounded-[10px] p-3"
-                  style={{
-                    ...accentFadeVars(`rgba(${hostPalette.rgb}, 0.16)`),
-                    background:
-                      'linear-gradient(135deg, var(--accent-fade-1) 0%, rgba(255, 255, 255, 0.03) 100%)',
-                  }}
-                >
+                <div className="space-y-2.5 rounded-[10px] bg-[var(--surface-group)] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <UserAvatar
@@ -1666,9 +1690,9 @@ export function PlayerBar({
                           : 'bg-white/[0.12] text-white hover:bg-white/[0.18]',
                       )}
                     >
-                      <RefreshCw
+                      <SyncIcon
                         className={cn(
-                          'h-3 w-3',
+                          'h-4 w-4',
                           listenAlong.pendingAction === 'resync' && 'animate-spin',
                         )}
                       />
@@ -1689,7 +1713,7 @@ export function PlayerBar({
                       title="Stop listen along and pause Spotify playback"
                       className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
                     >
-                      <Pause className="h-3 w-3" />
+                      <PauseIcon className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -1750,7 +1774,7 @@ export function PlayerBar({
                               className="h-2.5 shrink-0"
                             />
                           ) : (
-                            <Headphones className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                            <HeadphonesIcon className="h-[18px] w-[18px] shrink-0 text-[var(--ink-muted)]" />
                           )}
                         </button>
                       );
