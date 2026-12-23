@@ -95,7 +95,10 @@ function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[
   switch (installer) {
     case 'windows':
       return [
-        'Open the file you just downloaded.',
+        <>
+          Open the file you just downloaded. If your browser holds it back, open the menu next to it
+          in the list of downloads and choose <Name>Keep</Name>.
+        </>,
         <>
           If Windows says it protected your PC, press <Name>More info</Name>, then{' '}
           <Name>Run anyway</Name>.
