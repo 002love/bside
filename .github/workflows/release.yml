@@ -215,7 +215,8 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          # Shared with docker.yml, which compiles the same binary on dev.
+          shared-key: linux-cli-${{ matrix.target }}-${{ matrix.os }}
 
       - name: Build release binary
         shell: bash
@@ -318,23 +319,6 @@ jobs:
         with:
           tool: tauri-cli
 
-      - name: Build and package macOS CLI binary
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cargo build --release --target "${TARGET}"
-          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
-          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
-          (
-            cd dist
-            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
-          )
-
       - name: Sync release version into Tauri metadata (if needed)
         shell: bash
         env:
@@ -361,7 +345,9 @@ jobs:
                   f.write(updated)
           PY
 
-      - name: Build and collect macOS desktop installer bundle
+      # One cargo run for both binaries. Built one after the other, each compiled the bside
+      # crate again, and SQLite too: Tauri sets MACOSX_DEPLOYMENT_TARGET for its own build only.
+      - name: Build and collect macOS CLI and desktop installer bundle
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -386,10 +372,28 @@ jobs:
           printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
 
+          if grep -q '^\[workspace\]' Cargo.toml; then
+            (
+              cd src-tauri
+              cargo tauri build --target "${TARGET}" --config ci-override.json -- -p bside -p bside-desktop
+            )
+          else
+            # Tags before v0.15.0 keep the desktop crate in a workspace of its own.
+            cargo build --release --target "${TARGET}"
+            (
+              cd src-tauri
+              cargo tauri build --target "${TARGET}" --config ci-override.json
+            )
+          fi
+
+          mkdir -p dist
+          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
           (
-            cd src-tauri
-            cargo tauri build --target "${TARGET}" --config ci-override.json
+            cd dist
+            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
           )
+
           BUNDLE_DIR="target/${TARGET}/release/bundle"
           if [[ ! -d "${BUNDLE_DIR}" ]]; then
             BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
@@ -452,25 +456,6 @@ jobs:
           path: ~/AppData/Local/tauri
           key: windows-tauri-bundler-v2
 
-      - name: Build Windows CLI binary
-        shell: bash
-        run: cargo build --release --target x86_64-pc-windows-msvc
-
-      - name: Package Windows CLI archive and checksum
-        shell: pwsh
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $archive = "bside-$env:TAG-x86_64-windows.zip"
-          $archivePath = Join-Path "dist" $archive
-          $binaryPath = "target\x86_64-pc-windows-msvc\release\bside.exe"
-          Compress-Archive -Path $binaryPath -DestinationPath $archivePath -Force
-          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $line = "$hash  $archive`n"
-          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "dist") "$archive.sha256"), $line, [System.Text.UTF8Encoding]::new($false))
-
       - name: Sync release version into Tauri metadata (if needed)
         shell: pwsh
         env:
@@ -491,7 +476,8 @@ jobs:
             Set-Content -Path $cargoPath -Value $updated -NoNewline -Encoding UTF8
           }
 
-      - name: Build and collect Windows desktop installer bundles
+      # One cargo run for both binaries, see build-macos.
+      - name: Build Windows CLI and collect desktop installer bundles
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -499,15 +485,25 @@ jobs:
           set -euo pipefail
           printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
-          (
-            cd src-tauri
-            cargo tauri build --target x86_64-pc-windows-msvc --config ci-override.json
-          )
+          if grep -q '^\[workspace\]' Cargo.toml; then
+            (
+              cd src-tauri
+              cargo tauri build --target x86_64-pc-windows-msvc --config ci-override.json -- -p bside -p bside-desktop
+            )
+          else
+            # Tags before v0.15.0 keep the desktop crate in a workspace of its own.
+            cargo build --release --target x86_64-pc-windows-msvc
+            (
+              cd src-tauri
+              cargo tauri build --target x86_64-pc-windows-msvc --config ci-override.json
+            )
+          fi
 
           BUNDLE_DIR="target/x86_64-pc-windows-msvc/release/bundle"
           if [[ ! -d "${BUNDLE_DIR}" ]]; then
             BUNDLE_DIR="src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
           fi
+          mkdir -p dist
           shopt -s nullglob
           FOUND=0
           for f in "${BUNDLE_DIR}"/msi/*.msi; do
@@ -523,6 +519,21 @@ jobs:
             echo "No Windows desktop installer bundles were collected from ${BUNDLE_DIR}" >&2
             exit 1
           fi
+
+      - name: Package Windows CLI archive and checksum
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $archive = "bside-$env:TAG-x86_64-windows.zip"
+          $archivePath = Join-Path "dist" $archive
+          $binaryPath = "target\x86_64-pc-windows-msvc\release\bside.exe"
+          Compress-Archive -Path $binaryPath -DestinationPath $archivePath -Force
+          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash  $archive`n"
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "dist") "$archive.sha256"), $line, [System.Text.UTF8Encoding]::new($false))
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v7
@@ -549,17 +560,39 @@ jobs:
           name: web-dist
           path: web/dist
 
+      - name: Name the Linux package cache
+        id: debs
+        shell: bash
+        run: echo "key=desktop-debs-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache Linux desktop packages
+        uses: actions/cache@v5
+        with:
+          path: ~/desktop-debs
+          key: ${{ steps.debs.outputs.key }}
+
+      # Same step as in ci.yml. The Ubuntu mirror sometimes takes 5 minutes for these
+      # 50 MB, so they are kept for a week or until the runner image changes.
       - name: Install Linux desktop dependencies
         shell: bash
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=("${HOME}"/desktop-debs/*.deb)
+          if (( ${#debs[@]} )) && sudo apt-get install -y --no-install-recommends --no-download "${debs[@]}"; then
+            exit 0
+          fi
+          sudo apt-get clean
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             libssl-dev \
             pkg-config
+          mkdir -p "${HOME}/desktop-debs"
+          cp /var/cache/apt/archives/*.deb "${HOME}/desktop-debs/"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
