@@ -14,12 +14,13 @@ export interface AccentPalette {
   rgb: string;
 }
 
+/** The lilac of the logo, for when there is no picture to take a color from. */
 const DEFAULT_PALETTE: AccentPalette = {
-  accent: '#e88b5a',
-  soft: 'rgba(232, 139, 90, 0.2)',
-  wash: 'rgba(138, 66, 36, 0.55)',
-  washMid: 'rgba(62, 30, 18, 0.28)',
-  rgb: '232, 139, 90',
+  accent: '#c8b6ff',
+  soft: 'rgba(200, 182, 255, 0.2)',
+  wash: 'rgba(72, 54, 138, 0.55)',
+  washMid: 'rgba(33, 25, 62, 0.28)',
+  rgb: '200, 182, 255',
 };
 
 const FALLBACK_HUES = [18, 345, 212, 152, 268, 36, 188, 326] as const;

@@ -130,8 +130,8 @@
     --ink-muted: #8e8e9a;
     --ink-on-accent: #050507;
 
-    /* The accent: the color of the cover in the player (hooks/useAppAccent.ts), orange until something plays */
-    --accent-ember: #e88b5a;
+    /* The accent: the color of the cover in the player (hooks/useAppAccent.ts), the logo's lilac until something plays */
+    --accent-ember: #c8b6ff;
     --accent-ember-soft: color-mix(in srgb, var(--accent-ember) 18%, transparent);
     --accent-hover: color-mix(in srgb, var(--accent-ember) 84%, white);
     /* Fixed colors, for things told apart by color */
@@ -172,7 +172,7 @@
     --heat-2: color-mix(in srgb, var(--accent-ember) 40%, var(--heat-0));
     --heat-3: color-mix(in srgb, var(--accent-ember) 70%, var(--heat-0));
     --heat-4: var(--accent-ember);
-    --heat-ink-3: #ffffff; /* dark when the accent is bright (useAppAccent.ts) */
+    --heat-ink-3: var(--ink-on-accent); /* white when the accent is darker (useAppAccent.ts) */
 
     /* Clean shadows */
     --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
@@ -428,7 +428,7 @@
 @property --accent-ember {
   syntax: '<color>';
   inherits: true;
-  initial-value: #e88b5a;
+  initial-value: #c8b6ff;
 }
 
 :root {

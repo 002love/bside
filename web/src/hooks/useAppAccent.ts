@@ -18,7 +18,7 @@ function paint(accent: string) {
   );
 }
 
-/** Starts with the color the app was closed with. Call before the first render, so nothing flashes orange. */
+/** Starts with the color the app was closed with. Call before the first render, so the default never flashes up. */
 export function restoreAppAccent() {
   try {
     const accent = window.localStorage.getItem(STORAGE_KEY);
