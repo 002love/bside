@@ -47,7 +47,9 @@ services:
         - CMD
         - bash
         - -c
-        - exec 3<>/dev/tcp/127.0.0.1/8787 && printf 'GET /api/auth/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 && head -c 12 <&3 | grep -q ' 200'
+        # A block, because "Host: " would make a plain line a mapping.
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8787 && printf 'GET /api/auth/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 && head -c 12 <&3 | grep -q ' 200'
       interval: 30s
       timeout: 5s
       start_period: 15s
