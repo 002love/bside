@@ -486,6 +486,7 @@ dependencies = [
  "librespot-core",
  "librespot-oauth",
  "librespot-protocol",
+ "log",
  "mime_guess",
  "oauth2",
  "open",
