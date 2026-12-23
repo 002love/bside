@@ -5,6 +5,7 @@ mod feed;
 mod genres;
 mod listens;
 mod overlap;
+mod play_history;
 mod profiles;
 mod schema;
 mod social;

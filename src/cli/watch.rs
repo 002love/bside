@@ -7,8 +7,10 @@ use anyhow::{Result, anyhow};
 use chrono::Utc;
 use tokio::sync::{Notify, watch};
 
+use crate::background::AbortOnDrop;
 use crate::db::{Database, ProfileDiff, format_timestamp_local};
 use crate::format::format_duration_ms;
+use crate::history_import::spawn_history_import;
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
     OwnSession, OwnSessionStatus, StreamConfig, TransportPreference, cached_username,
@@ -301,6 +303,7 @@ pub(super) async fn run_watch(
         shutdown_rx,
     );
 
+    let watches_everyone = friend.is_empty();
     let mut tracker = PlayTracker::new(friend, max_inferred_repeats, grace_ms);
     let mut last_profile_sync: Option<Instant> = None;
     let mut fatal_error: Option<anyhow::Error> = None;
@@ -326,6 +329,7 @@ pub(super) async fn run_watch(
         (own_uri, own_name, own_image_url) = (Some(uri), name, image_url);
     }
     let mut own_updates_rx: Option<watch::Receiver<u64>> = None;
+    let mut _history_import: Option<AbortOnDrop> = None;
 
     loop {
         tokio::select! {
@@ -342,6 +346,14 @@ pub(super) async fn run_watch(
                         (own_uri, own_name, own_image_url) = (Some(uri), name, image_url);
                     }
                     own_updates_rx = Some(observer.subscribe_updates());
+                    // Asked for certain people only, the archive stays about them.
+                    if watches_everyone {
+                        _history_import = Some(spawn_history_import(
+                            session.clone(),
+                            db_path.to_path_buf(),
+                            |added| println!("[HISTORY] Added {added} plays from your Spotify history"),
+                        ));
+                    }
                 }
             }
             event = event_rx.recv() => {

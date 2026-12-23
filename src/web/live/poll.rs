@@ -8,9 +8,11 @@ use chrono::Utc;
 use librespot_core::session::Session;
 use tokio::sync::{broadcast, watch};
 
-use super::liked_sync::{AbortOnDrop, spawn_liked_sync};
+use super::liked_sync::spawn_liked_sync;
 use super::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot, sort_live_friends};
+use crate::background::AbortOnDrop;
 use crate::db::{Database, ProfileDiff};
+use crate::history_import::spawn_history_import;
 use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
@@ -267,6 +269,21 @@ fn spawn_own_liked_sync(
     ))
 }
 
+fn spawn_own_history_import(
+    log_to_db: bool,
+    session: Option<&Session>,
+    db_path: &Path,
+    live: &Arc<LiveHub>,
+) -> Option<AbortOnDrop> {
+    let session = session.filter(|_| log_to_db)?;
+    let live = Arc::clone(live);
+    Some(spawn_history_import(
+        session.clone(),
+        db_path.to_path_buf(),
+        move |_| live.notify_history_added(),
+    ))
+}
+
 /// Subscribes to a freshly started own-playback observer and publishes its current player.
 async fn attach_own_observer(
     own: &OwnSession,
@@ -437,6 +454,8 @@ pub(in crate::web) fn spawn_live_stream(
             player_hub.set_session(own.session().cloned()).await;
             // Dropped (and aborted) when the session is replaced or this iteration of the loop ends.
             let mut _liked_sync = spawn_own_liked_sync(log_to_db, own.session(), &db_path, &live);
+            let mut _history_import =
+                spawn_own_history_import(log_to_db, own.session(), &db_path, &live);
 
             let mut current_account: Option<String> = own
                 .session()
@@ -573,6 +592,8 @@ pub(in crate::web) fn spawn_live_stream(
                                 player_hub.set_session(own.session().cloned()).await;
                                 _liked_sync =
                                     spawn_own_liked_sync(log_to_db, own.session(), &db_path, &live);
+                                _history_import =
+                                    spawn_own_history_import(log_to_db, own.session(), &db_path, &live);
                                 (own_updates_rx, own_player_rx) =
                                     attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
                             }
@@ -581,6 +602,7 @@ pub(in crate::web) fn spawn_live_stream(
                                 // a reconnect succeeds.
                                 player_hub.set_session(None).await;
                                 _liked_sync = None;
+                                _history_import = None;
                             }
                             OwnSessionStatus::Unavailable => {}
                         }

@@ -6,6 +6,7 @@ use anyhow::Result;
 use chrono::Utc;
 use librespot_core::session::Session;
 
+use crate::background::AbortOnDrop;
 use crate::db::Database;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub};
 use crate::spotify::fetch_liked_track_uris;
@@ -49,15 +50,6 @@ where
         }
     }
     hub.set_liked_syncing(false);
-}
-
-/// Aborts the wrapped task when dropped, tying a background job to the scope that owns it.
-pub(super) struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 /// Keeps the account's Liked Songs fresh for the lifetime of one Spotify session:

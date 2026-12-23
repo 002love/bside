@@ -1,8 +1,10 @@
+pub mod background;
 pub mod cli;
 pub mod db;
 pub mod demo;
 pub mod format;
 pub mod genre_sync;
+pub mod history_import;
 pub mod listen_along;
 pub mod notify;
 pub mod party;

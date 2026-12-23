@@ -93,6 +93,8 @@ pub struct ListenRecord {
     pub listened_ms: Option<i64>,
     pub was_skipped: Option<bool>,
     pub inferred_repeat: bool,
+    /// Taken over from the account's Spotify history instead of being recorded by bside.
+    pub imported: bool,
 }
 
 impl Database {
@@ -564,7 +566,7 @@ impl Database {
                 t.duration_ms, e.popularity, t.explicit,
                 t.album_type, t.release_date, t.album_label, t.cover_url, t.isrc,
                 c.context_type, c.context_owner, COALESCE(c.context_is_private, 0), c.context_image_url,
-                e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat
+                e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat, e.imported
             FROM listen_events e
             JOIN users u ON u.id = e.user_id
             JOIN tracks t ON t.id = e.track_id
@@ -644,7 +646,7 @@ impl Database {
                 t.duration_ms, e.popularity, t.explicit,
                 t.album_type, t.release_date, t.album_label, t.cover_url, t.isrc,
                 c.context_type, c.context_owner, COALESCE(c.context_is_private, 0), c.context_image_url,
-                e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat
+                e.ended_at_ms, e.listened_ms, e.was_skipped, e.inferred_repeat, e.imported
             FROM listen_events e
             JOIN users u ON u.id = e.user_id
             JOIN tracks t ON t.id = e.track_id
@@ -1147,6 +1149,7 @@ fn row_to_listen_record(row: &Row<'_>) -> rusqlite::Result<ListenRecord> {
         listened_ms: row.get(28)?,
         was_skipped: skipped_int.map(|v| v != 0),
         inferred_repeat: inferred_repeat_int != 0,
+        imported: row.get(31)?,
     })
 }
 
@@ -1248,6 +1251,7 @@ fn repair_duplicate_listens_and_skips_pass(conn: &Connection) -> Result<(usize, 
                 listened_ms, was_skipped, inferred_repeat,
                 context_image_url
             FROM listens
+            WHERE imported = 0
             ORDER BY user_uri ASC, played_at_ms ASC, id ASC
             ",
         )?;

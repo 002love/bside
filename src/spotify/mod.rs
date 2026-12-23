@@ -7,6 +7,7 @@ mod metadata;
 mod models;
 mod own_observer;
 mod own_session;
+mod play_history;
 pub mod player;
 mod premium;
 mod profile;
@@ -52,6 +53,9 @@ pub use models::{
 };
 pub use own_observer::OwnPlaybackObserver;
 pub use own_session::{OWN_SESSION_CHECK_INTERVAL, OwnSession, OwnSessionStatus};
+pub use play_history::{
+    HistoryPage, HistoryPlay, fetch_history_tracks, fetch_play_history_page,
+};
 #[allow(unused_imports)]
 pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,

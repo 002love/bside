@@ -590,6 +590,37 @@ async fn test_live_endpoints_offline_and_contract() {
 }
 
 #[tokio::test]
+async fn an_open_dashboard_hears_when_past_plays_were_added() {
+    let db_path = make_temp_db_path("history-added");
+    let live = Arc::new(LiveHub::new(15, false));
+    let app = build_router(db_path.clone(), Arc::clone(&live));
+    let resp = app
+        .oneshot(
+            local_request()
+                .uri("/api/live/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("sse response");
+    let mut stream = resp.into_body().into_data_stream();
+    let mut next_event = async || {
+        let bytes = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("sse timeout")
+            .expect("sse chunk")
+            .expect("sse bytes");
+        String::from_utf8(bytes.to_vec()).expect("utf8")
+    };
+    assert!(next_event().await.contains("event: snapshot"));
+
+    live.notify_history_added();
+
+    assert!(next_event().await.contains("event: history_added"));
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
 async fn test_auth_endpoints_and_embedded_server_lifecycle() {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
