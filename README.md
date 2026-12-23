@@ -188,7 +188,30 @@ docker compose --profile demo up bside-demo   # http://127.0.0.1:8788
 All tags are multi-arch (`linux/amd64`, `linux/arm64`).
 
 > [!WARNING]
-> The dashboard has no authentication and can control your Spotify playback. The container must bind `0.0.0.0`, so publish the port on localhost only (`127.0.0.1:8787:8787`), or put it behind a reverse proxy that handles authentication.
+> The dashboard can control your Spotify playback, and has no password until you [set one](#password). The container must bind `0.0.0.0`, so without a password publish the port on localhost only (`127.0.0.1:8787:8787`).
+
+### On a home server
+
+Save this as `compose.yaml` on the server, run `docker compose up -d` and open `http://<server-ip>:8787` from any device at home. You don't need the rest of the repository.
+
+```yaml
+services:
+  bside:
+    image: ghcr.io/002love/bside:latest
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Europe/Berlin                       # your time zone, for stats and the heatmap
+      # BSIDE_ALLOWED_HOSTS: homeserver.local # to open bside by name instead of by IP
+    volumes:
+      - bside-data:/data
+    restart: unless-stopped
+
+volumes:
+  bside-data:
+```
+
+The first time you open it from another device, bside offers to set a [password](#password). Without one, everyone on your network can open the dashboard and control your Spotify. Don't forward the port to the internet: to reach bside from outside, use [Tailscale](#tailscale).
 
 ### On a home server
 
@@ -298,6 +321,27 @@ Two more pages open from what they act on: **Listen along** (sync status, drift 
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
+### Password
+
+The dashboard asks for a password once you set one: on the start screen when you open a new bside from another device, or any time under **Settings → Account**. Every browser enters it once and stays signed in for a year.
+
+- Changing the password needs the old one and signs out every other browser.
+- Forgot it? `bside password reset` removes it, also while the dashboard runs. In Docker: `docker compose exec bside bside password reset`.
+- Party guests, [README cards](#readme-cards-and-obs-overlay) that you turned on and clients with an API token don't need it. The desktop app and the demo have no password.
+- On plain `http` the password crosses the network unencrypted. At home that is usually fine; from anywhere else use Tailscale or a proxy with HTTPS.
+
+### Tailscale
+
+Open your bside from any of your devices, wherever you are, without opening a port. On the computer or server that runs it:
+
+```bash
+tailscale serve --bg 8787
+```
+
+Then open `https://<machine>.<tailnet>.ts.net`. bside accepts the names of your tailnet by itself, so there is nothing to set up. With `bside ui --host 0.0.0.0` you can also go straight to the port, by name (`http://<machine>:8787`) or by Tailscale IP. Set a [password](#password) if you share your tailnet with others.
+
+**Funnel** opens an address to the whole internet. bside recognises such visitors (Tailscale 1.74 or newer) and only lets them into a running [party](#party-queue). The dashboard stays closed to them unless you both set a password and allow the name with `--allow-host`.
+
 ### Party queue
 
 Guests add songs to your Spotify queue from their phones. Open **Party queue**, press **Start the party** and show the QR code. Guests need no Spotify account and no app, and they do not have to be on your Wi-Fi: the link goes through the shared relay at `https://bside.dentry.rocks`, run by the author of bside. Your bside opens the connection to it, so there are no ports to open and no tunnel to set up. This works with `bside ui` and with the desktop app.
@@ -394,6 +438,7 @@ Global options work with every command: `--db <PATH>` (SQLite file) and `--cache
 | `bside watch` | Foreground logger: realtime feed, plays, skips, repeats, sessions, profile sync | `-f, --friend` (repeatable), `-i, --interval <SECS>` (15, min 10), `--profile-interval <SECS>` (1800, `0` disables), `--max-inferred-repeats <N>` (0 = off), `--transport <auto\|dealer\|mercury\|poll>` (auto), `--debug-push` |
 | `bside ui` | Local web dashboard with live feed, player and Listen Along. Logs to SQLite unless told not to. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--poll-interval <SECS>` (15), `--offline` (archive only), `--no-log`, `--transport`, `--debug-push`, `--allow-host <HOST>` (repeatable; env `BSIDE_ALLOWED_HOSTS`), `--api-token <TOKEN>` (env `BSIDE_API_TOKEN`) |
 | `bside demo` | Full dashboard over a made-up friend circle and real albums, with a simulated live feed, player and Listen Along. No Spotify account needed. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--seed <N>` (1), `--data-dir <DIR>` (keep the generated archive instead of a temp dir), `--live-pace <X>` (1.0; higher means more track changes and friends tuning in), `--allow-host <HOST>`, `--api-token <TOKEN>` |
+| `bside password reset` | Removes a forgotten [password](#password) of the dashboard | |
 | `bside relay` | Public server that draws README cards for people whose bside GitHub cannot reach, and lets guests into their parties. See [Run your own relay](#run-your-own-relay). | `--host <IP>` (127.0.0.1), `--port <PORT>` (8790), `--client-ip-header <NAME>` (env `BSIDE_RELAY_CLIENT_IP_HEADER`), `--max-slots <N>` (10000), `--max-rooms <N>` (200, `0` = no parties), `block <ID>`, `unblock <ID>` |
 | `bside service` | Background logger (launchd, systemd `--user`, Task Scheduler) | `install` (`-f`, `-i`, `--profile-interval`, `--max-inferred-repeats`), `uninstall`, `start`, `stop`, `status`, `logs` (`-n, --lines <N>`, 50) |
 | `bside profiles` | Stored profiles: followers, public playlists, recently played artists | `-f, --friend`, `--refresh` (fetch fresh snapshots first) |
@@ -488,10 +533,10 @@ Everything bside records lives in one directory on your machine:
   - **Who sees it**: anyone who has the link. The code in it is random, and guessing codes is limited. The relay itself could read what it passes on, so use your own address or [your own relay](#run-your-own-relay) if you would rather not trust ours.
   - **Your guests**: the relay sees their IP address, like any server, and tells it to your bside, so that blocking someone works. Both only keep it in memory. A cookie with a random id, valid for a day, lets the relay recognise a guest who comes back. Their browser loads covers from Spotify's CDN and fonts from Google Fonts.
   - **How to turn it off**: switch off **Open to any network** in the room settings before you start. Like all room settings, it is back to its default after a restart of bside.
-- The dashboard binds to `127.0.0.1` by default and has **no authentication**. Anyone who can reach the port can read your history and control your playback. Only use `--host 0.0.0.0` on a trusted network or behind an authenticating proxy.
-- Against DNS rebinding and cross-site requests, the dashboard only answers requests whose `Host` is `localhost` or an IP address, and rejects state-changing requests from other origins. To open it under a host name through a reverse proxy, allow that name: `bside ui --allow-host my-pc.tailnet.ts.net` (repeatable or comma-separated, or `BSIDE_ALLOWED_HOSTS`). The proxy must keep the browser's `Host` and, when it terminates TLS, send `X-Forwarded-Proto: https`. Tailscale Serve (`tailscale serve --bg 8787`) and Caddy do both by default; nginx needs `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`. Tailscale Funnel would put the dashboard on the public internet, so stick to Serve.
+- The dashboard binds to `127.0.0.1` by default and has no password until you [set one](#password). Without it, anyone who can reach the port can read your history and control your playback, so only use `--host 0.0.0.0` with a password, on a trusted network or behind an authenticating proxy. `history.db` keeps a salted hash of the password (PBKDF2), not the password itself.
+- Against DNS rebinding and cross-site requests, the dashboard only answers requests whose `Host` is `localhost`, an IP address, a [Tailscale](#tailscale) name (`*.ts.net`) or the name of the computer it runs on, and rejects state-changing requests from other origins. To open it under another name through a reverse proxy, allow that name: `bside ui --allow-host bside.example.com` (repeatable or comma-separated, or `BSIDE_ALLOWED_HOSTS`). The proxy must keep the browser's `Host` and, when it terminates TLS, send `X-Forwarded-Proto: https`. Tailscale Serve (`tailscale serve --bg 8787`) and Caddy do both by default; nginx needs `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`.
 - Public embeds are the exception to the host check. Once you enable them, anyone who can reach the port can load `/embed/*` under any host name. Those pages are read-only and show only your own listening, never your friends'.
-- An API token (`--api-token`, `BSIDE_API_TOKEN` or **Settings → Embeds & Badges**) lets a native client call `/api/*` under any host name with `Authorization: Bearer <TOKEN>`. It grants full access, including playback, so treat it like a password. The dashboard itself does not ask for it.
+- An API token (`--api-token`, `BSIDE_API_TOKEN` or **Settings → Embeds & Badges**) lets a native client call `/api/*` under any host name with `Authorization: Bearer <TOKEN>`. It grants full access, including playback, so treat it like a password. It is not the [password of the dashboard](#password), and setting it does not protect the dashboard.
 
 ## How it works
 
