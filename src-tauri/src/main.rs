@@ -19,10 +19,18 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
 use url::Url;
 
+mod update;
+
 struct AppState {
     server: Arc<Mutex<Option<EmbeddedServerHandle>>>,
     quitting: AtomicBool,
     has_tray: AtomicBool,
+}
+
+impl AppState {
+    fn is_serving(&self) -> bool {
+        self.server.lock().is_ok_and(|server| server.is_some())
+    }
 }
 
 fn is_external_http_url(url: &Url) -> bool {
@@ -40,12 +48,16 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn shutdown_server(app: &AppHandle) {
+async fn stop_server(app: &AppHandle) {
     let state = app.state::<AppState>();
     let handle = state.server.lock().ok().and_then(|mut guard| guard.take());
     if let Some(handle) = handle {
-        tauri::async_runtime::block_on(handle.shutdown());
+        handle.shutdown().await;
     }
+}
+
+fn shutdown_server(app: &AppHandle) {
+    tauri::async_runtime::block_on(stop_server(app));
 }
 
 /// Shows every notification the embedded server emits as a native desktop toast.
@@ -142,6 +154,13 @@ fn main() {
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
+        // An AppImage unpacks itself first where FUSE is missing. After an update the new one is
+        // started without the option that said so.
+        if std::env::var_os("APPDIR")
+            .is_some_and(|dir| dir.to_string_lossy().contains("/appimage_extracted_"))
+        {
+            std::env::set_var("APPIMAGE_EXTRACT_AND_RUN", "1");
+        }
     }
 
     let app = tauri::Builder::default()
@@ -162,6 +181,7 @@ fn main() {
             None,
         ))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
@@ -174,17 +194,22 @@ fn main() {
             }
         })
         .setup(|app| {
-            let config = UiConfig::desktop_default();
+            let config = UiConfig {
+                distribution: update::distribution(),
+                ..UiConfig::desktop_default()
+            };
             let server = tauri::async_runtime::block_on(start_embedded_server(config))
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             let url = Url::parse(&format!("http://127.0.0.1:{}", server.addr.port()))?;
             spawn_notification_forwarder(app.handle().clone(), server.notifications.subscribe());
+            let updates = Arc::clone(&server.updates);
 
             app.manage(AppState {
                 server: Arc::new(Mutex::new(Some(server))),
                 quitting: AtomicBool::new(false),
                 has_tray: AtomicBool::new(false),
             });
+            update::spawn_installer(app.handle().clone(), updates);
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("bside")

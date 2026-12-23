@@ -374,6 +374,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
           if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
@@ -383,7 +385,12 @@ jobs:
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           fi
 
-          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
+          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            # A fork has no key to sign updates with, and the build would stop without one.
+            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          printf '%s\n' "${OVERRIDE}" > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
 
           (
@@ -404,6 +411,13 @@ jobs:
             echo "No macOS desktop installer bundle was collected from ${BUNDLE_DIR}" >&2
             exit 1
           fi
+          # What the app downloads to replace itself. The signature is only needed for latest.json.
+          for f in "${BUNDLE_DIR}"/macos/*.app.tar.gz; do
+            if [[ -f "$f.sig" ]]; then
+              cp "$f" "dist/bside-${TAG}-${ASSET_SUFFIX}-app.tar.gz"
+              cp "$f.sig" "dist/bside-${TAG}-${ASSET_SUFFIX}-app.tar.gz.sig"
+            fi
+          done
           ls -la dist
 
       - name: Upload macOS release artifacts
@@ -495,9 +509,16 @@ jobs:
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
-          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
+          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            # A fork has no key to sign updates with, and the build would stop without one.
+            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          printf '%s\n' "${OVERRIDE}" > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
           (
             cd src-tauri
@@ -508,14 +529,22 @@ jobs:
           if [[ ! -d "${BUNDLE_DIR}" ]]; then
             BUNDLE_DIR="src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
           fi
+          # A signature stays next to its file. It is only needed for latest.json.
+          collect() {
+            cp "$1" "dist/$2"
+            if [[ -f "$1.sig" ]]; then
+              cp "$1.sig" "dist/$2.sig"
+            fi
+          }
+
           shopt -s nullglob
           FOUND=0
           for f in "${BUNDLE_DIR}"/msi/*.msi; do
-            cp "$f" "dist/bside-${TAG}-x86_64-windows.msi"
+            collect "$f" "bside-${TAG}-x86_64-windows.msi"
             FOUND=1
           done
           for f in "${BUNDLE_DIR}"/nsis/*-setup.exe; do
-            cp "$f" "dist/bside-${TAG}-x86_64-windows-setup.exe"
+            collect "$f" "bside-${TAG}-x86_64-windows-setup.exe"
             FOUND=1
           done
           ls -la dist
@@ -613,9 +642,16 @@ jobs:
         working-directory: src-tauri
         env:
           NO_STRIP: "true"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
-          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > ci-override.json
+          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            # A fork has no key to sign updates with, and the build would stop without one.
+            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          printf '%s\n' "${OVERRIDE}" > ci-override.json
           trap 'rm -f ci-override.json' EXIT
           cargo tauri build --target x86_64-unknown-linux-gnu --config ci-override.json
 
@@ -633,15 +669,23 @@ jobs:
             BIN_PATH="src-tauri/target/x86_64-unknown-linux-gnu/release/bside-desktop"
           fi
 
+          # A signature stays next to its file. It is only needed for latest.json.
+          collect() {
+            cp "$1" "dist/$2"
+            if [[ -f "$1.sig" ]]; then
+              cp "$1.sig" "dist/$2.sig"
+            fi
+          }
+
           shopt -s nullglob
           for f in "${BUNDLE_DIR}"/appimage/*.AppImage; do
-            cp "$f" "dist/bside-${TAG}-x86_64-linux.AppImage"
+            collect "$f" "bside-${TAG}-x86_64-linux.AppImage"
           done
           for f in "${BUNDLE_DIR}"/deb/*.deb; do
-            cp "$f" "dist/bside-${TAG}-x86_64-linux.deb"
+            collect "$f" "bside-${TAG}-x86_64-linux.deb"
           done
           for f in "${BUNDLE_DIR}"/rpm/*.rpm; do
-            cp "$f" "dist/bside-${TAG}-x86_64-linux.rpm"
+            collect "$f" "bside-${TAG}-x86_64-linux.rpm"
           done
 
           # Package a standalone native Linux desktop tarball for Arch and other
@@ -688,6 +732,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
       - name: Download Linux CLI artifacts
         uses: actions/download-artifact@v8
         with:
@@ -702,6 +751,21 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Write the update manifest
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CAN_SIGN: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/updater-manifest.mjs ]]; then
+            echo "::notice::${TAG} is older than the updater, so it gets no latest.json."
+          elif [[ "${CAN_SIGN}" != "true" ]]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set, so ${TAG} gets no latest.json."
+          else
+            node scripts/updater-manifest.mjs "${TAG}" dist
+          fi
+
       - name: Generate combined SHA256SUMS.txt
         shell: bash
         run: |
@@ -712,13 +776,15 @@ jobs:
           LC_ALL=C sha256sum "${files[@]}" | LC_ALL=C sort -k 2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-      - name: Publish full release as Latest
+      # The action edits the release before it uploads anything. In one step the release would be
+      # Latest for a while without its files, and everyone who looks for an update would miss it.
+      - name: Upload all files to the prerelease
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: bside ${{ needs.prepare.outputs.tag }}
-          prerelease: false
-          make_latest: "true"
+          prerelease: true
+          make_latest: "false"
           files: |
             dist/*-macos.tar.gz
             dist/*-macos.tar.gz.sha256
@@ -731,7 +797,17 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*-desktop.tar.gz
+            dist/*-macos-app.tar.gz
             dist/SHA256SUMS.txt
+            dist/latest.json
+
+      - name: Promote the release to Latest
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: bside ${{ needs.prepare.outputs.tag }}
+          prerelease: false
+          make_latest: "true"
 
   docker:
     name: Publish Docker image (GHCR)

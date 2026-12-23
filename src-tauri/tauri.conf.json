@@ -16,6 +16,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -25,5 +26,17 @@
     ],
     "shortDescription": "Local-first Spotify listening & friend-circle analytics",
     "category": "Music"
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/002love/bside/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM3N0VGMDc3NDU2NDYyQzcKUldUSFltUkZkL0IrTjVqYmtXNkE3OVUzYzU0SndQMFZUMnh6ZnJQZWNaeFcwNlFIS3BFSi9sSjUK",
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
