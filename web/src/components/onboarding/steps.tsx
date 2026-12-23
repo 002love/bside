@@ -12,7 +12,6 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   Check,
   Copy,
   Headphones,
@@ -113,18 +112,10 @@ export function PrimaryButton({ children, ...props }: ButtonHTMLAttributes<HTMLB
   );
 }
 
-/** The second choice next to a PrimaryButton, for a page outside bside. */
-export function OutsideLink({ href, children }: { href: string; children: ReactNode }) {
+/** The second choice next to a PrimaryButton. */
+export function SecondaryButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(QUIET_PILL_CLASS, 'max-[859px]:w-full')}
-    >
-      {children}
-      <ArrowUpRight className="h-5 w-5" />
-    </a>
+    <button type="button" className={cn(QUIET_PILL_CLASS, 'max-[859px]:w-full')} {...props} />
   );
 }
 

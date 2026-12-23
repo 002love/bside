@@ -3,22 +3,30 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { RecordStage } from '@/components/onboarding/RecordStage';
 import { StartScreen } from '@/components/onboarding/StartScreen';
-import { Lead, OutsideLink, PrimaryButton, Step } from '@/components/onboarding/steps';
-import { INSTALL_URL } from '@/lib/project';
+import { Lead, PrimaryButton, SecondaryButton, Step } from '@/components/onboarding/steps';
 
 /** The first thing visitors of the public demo see: what bside is, and where to get it. */
-export function DemoWelcome({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function DemoWelcome({
+  open,
+  onClose,
+  onGet,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onGet: () => void;
+}) {
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <AnimatePresence>{open && <DemoWelcomeScreen onClose={onClose} />}</AnimatePresence>,
+    <AnimatePresence>{open && <DemoWelcomeScreen onClose={onClose} onGet={onGet} />}</AnimatePresence>,
     document.body,
   );
 }
 
-function DemoWelcomeScreen({ onClose }: { onClose: () => void }) {
+function DemoWelcomeScreen({ onClose, onGet }: { onClose: () => void; onGet: () => void }) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      // The download window on top of this one closes first.
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -37,7 +45,7 @@ function DemoWelcomeScreen({ onClose }: { onClose: () => void }) {
           </Lead>,
           <div key="actions" className="mt-9 flex flex-wrap gap-3">
             <PrimaryButton onClick={onClose}>Try the demo</PrimaryButton>
-            <OutsideLink href={INSTALL_URL}>Get bside on GitHub</OutsideLink>
+            <SecondaryButton onClick={onGet}>Get bside</SecondaryButton>
           </div>,
           <p
             key="facts"
