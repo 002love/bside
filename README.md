@@ -131,6 +131,16 @@ cd bside
 cargo build --release                  # binary at target/release/bside
 ```
 
+## Updating
+
+bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it.
+
+- **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
+- **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.19.0 do not have this command, so run the [installer](#install) again.
+- **Docker**: run `docker compose pull && docker compose up -d`.
+
+A dashboard that is open in another terminal keeps running the old version until you restart it. How to turn the daily check off is under [Data & privacy](#data--privacy).
+
 ## Quickstart
 
 You need a Spotify Premium account.
@@ -413,11 +423,12 @@ Global options work with every command: `--db <PATH>` (SQLite file) and `--cache
 | `bside login` | Browser OAuth via librespot. Credentials are cached for future runs. | `--no-browser` (print the URL only), `--redirect-uri <URI>` (`http://127.0.0.1:8898/login`) |
 | `bside friends` | One-shot snapshot of everyone visible in Friend Activity | `-f, --friend <NAME\|URI>` (repeatable), `--raw` (raw spclient JSON) |
 | `bside watch` | Foreground logger: realtime feed, plays, skips, repeats, sessions, profile sync | `-f, --friend` (repeatable), `-i, --interval <SECS>` (15, min 10), `--profile-interval <SECS>` (1800, `0` disables), `--max-inferred-repeats <N>` (0 = off), `--transport <auto\|dealer\|mercury\|poll>` (auto), `--debug-push` |
-| `bside ui` | Local web dashboard with live feed, player and Listen Along. Logs to SQLite unless told not to. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--poll-interval <SECS>` (15), `--offline` (archive only), `--no-log`, `--transport`, `--debug-push`, `--allow-host <HOST>` (repeatable; env `BSIDE_ALLOWED_HOSTS`), `--api-token <TOKEN>` (env `BSIDE_API_TOKEN`) |
+| `bside ui` | Local web dashboard with live feed, player and Listen Along. Logs to SQLite unless told not to. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--poll-interval <SECS>` (15), `--offline` (archive only), `--no-log`, `--transport`, `--debug-push`, `--allow-host <HOST>` (repeatable; env `BSIDE_ALLOWED_HOSTS`), `--api-token <TOKEN>` (env `BSIDE_API_TOKEN`), `--no-update-check` (env `BSIDE_NO_UPDATE_CHECK`) |
 | `bside demo` | Full dashboard over a made-up friend circle and real albums, with a simulated live feed, player and Listen Along. No Spotify account needed. | `--host <IP>` (127.0.0.1), `--port <PORT>` (8787), `--no-open`, `--seed <N>` (1), `--data-dir <DIR>` (keep the generated archive instead of a temp dir), `--live-pace <X>` (1.0; higher means more track changes and friends tuning in), `--allow-host <HOST>`, `--api-token <TOKEN>` |
 | `bside password reset` | Removes a forgotten [password](#password) of the dashboard | |
 | `bside relay` | Public server that draws README cards for people whose bside GitHub cannot reach, and lets guests into their parties. See [Run your own relay](#run-your-own-relay). | `--host <IP>` (127.0.0.1), `--port <PORT>` (8790), `--client-ip-header <NAME>` (env `BSIDE_RELAY_CLIENT_IP_HEADER`), `--max-slots <N>` (10000), `--max-rooms <N>` (200, `0` = no parties), `block <ID>`, `unblock <ID>` |
-| `bside service` | Background logger (launchd, systemd `--user`, Task Scheduler) | `install` (`-f`, `-i`, `--profile-interval`, `--max-inferred-repeats`), `uninstall`, `start`, `stop`, `status`, `logs` (`-n, --lines <N>`, 50) |
+| `bside service` | Background logger (launchd, systemd `--user`, Task Scheduler) | `install` (`-f`, `-i`, `--profile-interval`, `--max-inferred-repeats`), `uninstall`, `start`, `stop`, `restart` (only if it is running), `status`, `logs` (`-n, --lines <N>`, 50) |
+| `bside update` | Replace the program with the newest release. See [Updating](#updating). | `--check` (only say whether there is a newer version) |
 | `bside profiles` | Stored profiles: followers, public playlists, recently played artists | `-f, --friend`, `--refresh` (fetch fresh snapshots first) |
 | `bside changes` | Changelog of profile, follower and playlist changes | `-f, --friend`, `-d, --days <N>`, `-l, --limit <N>` (30) |
 | `bside contexts` | Every context seen: Liked Songs, private and public playlists, albums, artists | `-f, --friend`, `--private-only` |
@@ -496,8 +507,9 @@ Everything bside records lives in one directory on your machine:
 
 - Override the locations with `--cache-dir <DIR>` and `--db <PATH>`. `bside service install` writes them into the service definition. The desktop app always uses the defaults, so it shares data with the CLI.
 - To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
-- Until you start a party or turn on cards through a relay, bside talks only to Spotify: OAuth, the access point, spclient, Dealer and Mercury. There is no telemetry and no analytics. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts.
-- Two features send data to another server: cards through a relay and the party queue. `bside demo` does not contact the shared relay for either.
+- There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay and the party queue. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts. `bside demo` never contacts the shared relay, and gets its pictures from Deezer.
+- **The update check** asks GitHub once a day for the number of the newest version. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → About**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.
+- **Lyrics** come from Spotify. If you open them in the player and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. LRCLIB also sees your IP address and which version of bside you have.
 - **Cards through a relay** are off by default, and bside does not contact a relay for them until you turn them on. The server is the shared relay at `bside.dentry.rocks`, run by the author of bside, or the one whose address you enter. While they are on:
   - **What is sent**: the track you are playing or played last (title, artists, its Spotify link unless it is a local file, cover address and colours, length, position, whether it is paused), and for the last 7, 30 and 90 days your totals per day or week for plays, minutes and different tracks, with the names and cover colours of the artists your cards show. Never your Spotify name or credentials, single plays from your history, or anything about your friends. Like any server, the relay also sees your IP address; it uses it to limit new registrations and does not save it.
   - **When**: when the track changes, is paused or skipped to another position, at most every 15 seconds; at least every 5 minutes while music plays; totals every 15 minutes if they changed. If you turn off the now-playing or the stats card in the settings, that part is not sent.
@@ -553,6 +565,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
 | `GET /listen-along`, `GET /listen-along/stream` (SSE), `POST /listen-along/{start,stop,resync}`, `PATCH /listen-along/settings` | Listen Along |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
+| `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, daily check, update of the desktop app |
 
 </details>
 
@@ -587,7 +600,7 @@ cargo check --manifest-path src-tauri/Cargo.toml      # desktop crate
 ```
 
 - The binary embeds `web/dist` at compile time. Build the web UI before `cargo build --release`, or the dashboard won't load.
-- Desktop builds need the Tauri CLI v2 (`npm install -g @tauri-apps/cli@^2`), then `tauri build` inside `src-tauri/`. On Linux, also install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev` and `pkg-config`.
+- Desktop builds need the Tauri CLI v2 (`npm install -g @tauri-apps/cli@^2`), then `tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` inside `src-tauri/`. Without that option the build asks for the key that signs updates. On Linux, also install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev` and `pkg-config`.
 - UI conventions are documented in [DESIGN.md](DESIGN.md).
 - README screenshots and the demo GIF are generated from `bside demo`, so they never contain real listening data: build the web UI and binary, then run `cd scripts/media && npm install && npm run capture` (needs Chrome or Chromium and `ffmpeg`). The demo's music catalog (`src/demo/catalog.json`) is rebuilt from Deezer's public API with `node scripts/media/catalog.mjs`. It also writes a full-quality `scripts/media/out/demo.mp4`.
 - Feature branches start from `dev` and pull requests target `dev`. Merging `dev` into `main` cuts a release automatically (binaries, desktop installers and the `ghcr.io/002love/bside` image). The version bump follows Conventional Commits: `feat:` bumps the minor version, `BREAKING CHANGE` the major, anything else the patch.

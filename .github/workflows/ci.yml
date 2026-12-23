@@ -106,7 +106,7 @@ jobs:
         with:
           key: desktop-check
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
-      - name: Check desktop crate
-        run: cargo check -p bside-desktop
+      - name: Test desktop crate
+        run: cargo test -p bside-desktop
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings

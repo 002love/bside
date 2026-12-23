@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Settings } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { SECTIONS, type SectionKey } from '@/components/shell/sections';
@@ -5,10 +6,13 @@ import { cn } from '@/lib/utils';
 
 export function MobileTopBar({
   animated,
+  updateNotice,
   onOpenNow,
   onOpenSettings,
 }: {
   animated: boolean;
+  /** Shown in a narrow window, not on phones: bside is not updated from there. */
+  updateNotice: ReactNode;
   onOpenNow: () => void;
   onOpenSettings: () => void;
 }) {
@@ -18,19 +22,20 @@ export function MobileTopBar({
         type="button"
         onClick={onOpenNow}
         title="Open Now"
-        className="flex h-10 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+        className="flex h-10 shrink-0 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
       >
         <BrandMark size={20} animated={animated} />
         <span className="font-display text-[16px] font-bold tracking-[-0.035em] text-white">
           bside
         </span>
       </button>
+      <div className="ml-auto hidden min-w-0 pl-6 md:block">{updateNotice}</div>
       <button
         type="button"
         onClick={onOpenSettings}
         aria-haspopup="dialog"
         aria-label="Settings"
-        className="tactile-press inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-[9px] text-[var(--ink-secondary)] hover:bg-[var(--surface-group)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+        className="tactile-press inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-[var(--ink-secondary)] hover:bg-[var(--surface-group)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
       >
         <Settings className="h-[18px] w-[18px]" />
       </button>

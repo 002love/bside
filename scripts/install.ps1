@@ -112,6 +112,55 @@ function Add-ToUserPath {
     }
 }
 
+# Windows can neither overwrite nor delete a program that is running, but it can rename it.
+function Install-Binary {
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+
+    $newPath = "$Destination.new"
+    $oldPath = "$Destination.old"
+    try {
+        Copy-Item -Path $Source -Destination $newPath -Force
+        if (Test-Path -Path $Destination) {
+            Remove-Item -Path $oldPath -Force -ErrorAction SilentlyContinue
+            if (Test-Path -Path $oldPath) {
+                throw "An older bside is still running from $oldPath. Close it and try again."
+            }
+            Move-Item -Path $Destination -Destination $oldPath
+        }
+        try {
+            Move-Item -Path $newPath -Destination $Destination
+        } catch {
+            if (Test-Path -Path $oldPath) {
+                Move-Item -Path $oldPath -Destination $Destination
+            }
+            throw
+        }
+    } finally {
+        Remove-Item -Path $newPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Restart-BsideService {
+    param(
+        [Parameter(Mandatory = $true)][string]$Program
+    )
+
+    # Windows PowerShell turns whatever a program writes to stderr into an error.
+    $ErrorActionPreference = 'Continue'
+    # An older BSIDE_VERSION does not know this command, and the restart itself can fail.
+    $restarted = & $Program service restart 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "If you use the background service, restart it:"
+        Write-Host "  bside service stop"
+        Write-Host "  bside service start"
+    } elseif ("$restarted" -like 'Restarted*') {
+        Write-Host $restarted
+    }
+}
+
 $tag = Resolve-BsideVersion
 $archiveName = "bside-$tag-x86_64-windows.zip"
 $baseUrl = "https://github.com/$Repo/releases/download/$tag"
@@ -143,19 +192,27 @@ try {
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $destPath = Join-Path $InstallDir $BinaryName
-    Copy-Item -Path $extractedBinary -Destination $destPath -Force
+    $updating = Test-Path -Path $destPath
+    Install-Binary -Source $extractedBinary -Destination $destPath
 
     Add-ToUserPath -Directory $InstallDir
 
     Write-Host ""
     Write-Host "Installed bside $tag to $destPath"
     Write-Host ""
-    Write-Host "Next steps (open a new terminal if 'bside' is not yet recognized):"
-    Write-Host "  bside ui      open the dashboard and sign in (needs Spotify Premium)"
-    Write-Host "  bside demo    look around first with made-up friends, no account needed"
-    Write-Host ""
-    Write-Host "bside records while the dashboard runs. To record in the background instead:"
-    Write-Host "  https://github.com/$Repo#quickstart"
+    if ($updating) {
+        Restart-BsideService -Program $destPath
+        # Works only if nothing runs the old version any more. Otherwise the next update does it.
+        Remove-Item -Path "$destPath.old" -Force -ErrorAction SilentlyContinue
+        Write-Host "If a bside dashboard is open in another terminal, restart it to use this version."
+    } else {
+        Write-Host "Next steps (open a new terminal if 'bside' is not yet recognized):"
+        Write-Host "  bside ui      open the dashboard and sign in (needs Spotify Premium)"
+        Write-Host "  bside demo    look around first with made-up friends, no account needed"
+        Write-Host ""
+        Write-Host "bside records while the dashboard runs. To record in the background instead:"
+        Write-Host "  https://github.com/$Repo#quickstart"
+    }
 } finally {
     if (Test-Path -Path $tempDir) {
         Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue

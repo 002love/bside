@@ -9,4 +9,5 @@ pub mod party;
 pub mod service;
 pub mod spotify;
 pub mod tracker;
+pub mod update;
 pub mod web;
