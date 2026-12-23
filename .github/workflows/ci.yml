@@ -6,10 +6,23 @@ on:
   pull_request:
     branches: [main, dev]
 
+# A new push to a pull request makes its previous run pointless. Pushes to main and dev
+# all run to the end: they save the caches.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  # Debug info doubles the size of the build and so of its cache. Panics still report
+  # their file and line without it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+# Three independent jobs, so that a run takes as long as the slowest one and not their sum.
 jobs:
-  check:
+  web:
+    name: Web UI
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -26,37 +39,74 @@ jobs:
       - name: Test web UI
         working-directory: web
         run: npm test
+
+  test:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # The tests do not need the real web UI, only its pages: one checks that the dashboard
+      # is served, others that the relay does not serve it. Those would pass without a page.
+      - name: Put placeholders in web/dist
+        run: |
+          mkdir -p web/dist/p/assets
+          echo '<html></html>' | tee web/dist/index.html > web/dist/p/guest.html
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - name: Run tests
         run: cargo test --all-targets
-      - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
 
   desktop-check:
-    name: Desktop crate check
+    name: Clippy & desktop crate check
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Name the Linux package cache
+        id: debs
+        run: echo "key=desktop-debs-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
+      - name: Cache Linux desktop packages
+        uses: actions/cache@v5
+        with:
+          path: ~/desktop-debs
+          key: ${{ steps.debs.outputs.key }}
+      # Same step as in release.yml. The Ubuntu mirror sometimes takes 5 minutes for these
+      # 50 MB, so they are kept for a week or until the runner image changes.
       - name: Install Linux desktop dependencies
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=("${HOME}"/desktop-debs/*.deb)
+          if (( ${#debs[@]} )); then
+            # Without any sources, apt can only take these files and never asks the mirror.
+            if sudo apt-get install -y --no-install-recommends \
+              -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null "${debs[@]}"; then
+              exit 0
+            fi
+            echo "::warning::The cached desktop packages did not install, downloading them instead."
+          fi
+          sudo apt-get clean
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             libssl-dev \
             pkg-config
+          mkdir -p "${HOME}/desktop-debs"
+          cp /var/cache/apt/archives/*.deb "${HOME}/desktop-debs/"
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: desktop-check
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - name: Check desktop crate
         run: cargo check -p bside-desktop
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
