@@ -37,6 +37,9 @@ use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overview,
     api_profiles, api_rebuild,
 };
+use super::api::update::{
+    api_update_check, api_update_install, api_update_settings, api_update_status,
+};
 use super::embed::{
     EmbedHub, api_embeds_generate_token, api_embeds_revoke_token, api_embeds_settings,
     api_embeds_update, embed_now_playing_link, embed_now_playing_svg, embed_overlay_html,
@@ -51,6 +54,7 @@ use super::static_files::serve_static;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::{LyricsCache, build_lrclib_client};
+use crate::update::UpdateHub;
 
 #[derive(Clone)]
 pub(super) struct AppState {
@@ -61,6 +65,7 @@ pub(super) struct AppState {
     pub(super) listen_along: Arc<ListenAlongManager>,
     pub(super) party: Arc<PartyManager>,
     pub(super) embeds: Arc<EmbedHub>,
+    pub(super) updates: Arc<UpdateHub>,
     pub(super) api_token: ApiToken,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
@@ -75,6 +80,8 @@ pub struct RouterOptions {
     pub api_token: Option<ApiToken>,
     pub embeds: Option<Arc<EmbedHub>>,
     pub party: Option<Arc<PartyManager>>,
+    /// Without one, bside does not look for updates.
+    pub updates: Option<Arc<UpdateHub>>,
     /// Starts the tasks that send cards to a relay and keep a party open there, until this turns
     /// `true`.
     pub relay_until: Option<watch::Receiver<bool>>,
@@ -160,6 +167,9 @@ pub fn build_router_with_options(
         listen_along,
         party,
         embeds,
+        updates: options
+            .updates
+            .unwrap_or_else(|| Arc::new(UpdateHub::disabled())),
         api_token,
         account_profile,
         auth_in_progress,
@@ -250,6 +260,10 @@ pub fn build_router_with_options(
             "/embeds/api-token",
             post(api_embeds_generate_token).delete(api_embeds_revoke_token),
         )
+        .route("/update", get(api_update_status))
+        .route("/update/settings", patch(api_update_settings))
+        .route("/update/check", post(api_update_check))
+        .route("/update/install", post(api_update_install))
         .fallback(api_not_found);
 
     let embed_router = Router::new()

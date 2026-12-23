@@ -263,6 +263,14 @@ enum Commands {
         /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
         #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
         api_token: Option<String>,
+
+        /// Never ask GitHub whether a newer bside is out
+        #[arg(
+            long,
+            env = "BSIDE_NO_UPDATE_CHECK",
+            value_parser = clap::builder::FalseyValueParser::new()
+        )]
+        no_update_check: bool,
     },
 
     /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
@@ -597,6 +605,7 @@ pub async fn run() -> Result<()> {
             debug_push,
             allow_host,
             api_token,
+            no_update_check,
         } => {
             let config = crate::web::UiConfig {
                 cache_dir,
@@ -612,6 +621,8 @@ pub async fn run() -> Result<()> {
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
                 api_token,
+                distribution: crate::update::Distribution::detect(),
+                no_update_check,
             };
             crate::web::run_server(config).await?
         }

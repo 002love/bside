@@ -701,6 +701,8 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
         api_token: None,
+        distribution: crate::update::Distribution::Cli,
+        no_update_check: true,
     })
     .await
     .expect("start embedded server");
@@ -750,6 +752,8 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         debug_push: false,
         allowed_hosts: AllowedHosts::new(["bside.tail1234.ts.net"]).expect("valid host"),
         api_token: None,
+        distribution: crate::update::Distribution::Cli,
+        no_update_check: true,
     })
     .await
     .expect("start embedded server");
@@ -1476,6 +1480,8 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
         api_token: None,
+        distribution: crate::update::Distribution::Cli,
+        no_update_check: true,
     })
     .await
     .expect("start embedded server");

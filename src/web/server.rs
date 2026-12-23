@@ -17,6 +17,7 @@ use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::TransportPreference;
+use crate::update::{Distribution, UpdateHub};
 
 pub struct UiConfig {
     pub cache_dir: PathBuf,
@@ -33,6 +34,10 @@ pub struct UiConfig {
     pub allowed_hosts: AllowedHosts,
     /// Optional Bearer API token (`--api-token` / `BSIDE_API_TOKEN`) for remote native clients.
     pub api_token: Option<String>,
+    /// Which copy of bside this is, for updates.
+    pub distribution: Distribution,
+    /// Never ask GitHub for a newer version (`--no-update-check`).
+    pub no_update_check: bool,
 }
 
 impl UiConfig {
@@ -53,6 +58,8 @@ impl UiConfig {
             debug_push: false,
             allowed_hosts: AllowedHosts::default(),
             api_token: None,
+            distribution: Distribution::DesktopArchive,
+            no_update_check: false,
         }
     }
 }
@@ -60,6 +67,7 @@ impl UiConfig {
 pub struct EmbeddedServerHandle {
     pub addr: std::net::SocketAddr,
     pub notifications: Arc<NotificationHub>,
+    pub updates: Arc<UpdateHub>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -158,6 +166,12 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
 
     let embeds = Arc::new(EmbedHub::load_from_db(&config.db_path));
     let api_token = ApiToken::load_with_db(config.api_token, &config.db_path);
+    let updates = Arc::new(UpdateHub::load(
+        config.db_path.clone(),
+        config.distribution,
+        config.offline || config.no_update_check,
+    ));
+    tokio::spawn(Arc::clone(&updates).check_daily(shutdown_rx.clone()));
     let app = build_router_with_options(
         config.db_path,
         config.cache_dir,
@@ -169,6 +183,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             party: Some(party),
             api_token: Some(api_token),
             embeds: Some(embeds),
+            updates: Some(Arc::clone(&updates)),
             relay_until: Some(shutdown_rx.clone()),
         },
     );
@@ -199,6 +214,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
     Ok(EmbeddedServerHandle {
         addr,
         notifications,
+        updates,
         shutdown_tx,
         task,
     })
