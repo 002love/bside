@@ -27,8 +27,8 @@ export interface TestNotificationResponse {
 }
 
 export const STARTED_COOLDOWN_OPTIONS: { minutes: number; label: string }[] = [
-  { minutes: 15, label: '15m' },
-  { minutes: 30, label: '30m' },
-  { minutes: 60, label: '1h' },
-  { minutes: 120, label: '2h' },
+  { minutes: 15, label: '15 min' },
+  { minutes: 30, label: '30 min' },
+  { minutes: 60, label: '1 h' },
+  { minutes: 120, label: '2 h' },
 ];

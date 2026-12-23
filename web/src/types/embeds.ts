@@ -74,13 +74,13 @@ export const EMBED_STYLE_OPTIONS: readonly {
 ];
 
 export const STATS_DAY_OPTIONS: readonly { days: EmbedStatsDays; label: string }[] = [
-  { days: 7, label: '7d' },
-  { days: 30, label: '30d' },
-  { days: 90, label: '90d' },
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
 ];
 
 export const STATS_METRIC_OPTIONS: readonly { metric: EmbedStatsMetric; label: string }[] = [
   { metric: 'plays', label: 'Plays' },
-  { metric: 'time', label: 'Minutes' },
+  { metric: 'time', label: 'Time' },
   { metric: 'tracks', label: 'Tracks' },
 ];

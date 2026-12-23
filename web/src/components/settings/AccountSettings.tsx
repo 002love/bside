@@ -1,22 +1,24 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, Loader2, LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { ExternalLink, LogIn } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
-import { PixelEq } from '@/components/PixelEq';
+import { CoverArt } from '@/components/CoverArt';
+import { trackProgress } from '@/components/friend/friendStats';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PasswordSettings } from '@/components/settings/PasswordSettings';
 import {
   SettingsButton,
   SettingsGroup,
-  SettingsNotice,
+  SettingsHint,
   SettingsRow,
-  SettingsSection,
 } from '@/components/settings/primitives';
-import { settingsButtonClass } from '@/components/settings/shared';
+import { SettingsScene } from '@/components/settings/SettingsScene';
+import { TEXT_LINK_CLASS } from '@/components/settings/shared';
+import { StageRecord } from '@/components/settings/StageRecord';
 import { signOutOfSpotify, spotifyProfileUrl } from '@/lib/authApi';
 import { useCoverAccent } from '@/lib/extractColor';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
 
-const CONFIRM_WINDOW_MS = 4000;
+const CONFIRM_WINDOW_MS = 6000;
 
 export interface AccountSettingsProps {
   profile: AccountProfile | null;
@@ -31,181 +33,175 @@ export function AccountSettings({
   onConnectSpotify,
   onSignedOut,
 }: AccountSettingsProps) {
-  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutFailed, setSignOutFailed] = useState(false);
-
-  const palette = useCoverAccent(
-    liveItem?.cover_url ?? profile?.image_url,
-    liveItem?.track_uri || profile?.user_uri,
-  );
-
-  useEffect(() => {
-    if (!confirmingSignOut) return;
-    const timer = window.setTimeout(() => setConfirmingSignOut(false), CONFIRM_WINDOW_MS);
-    return () => window.clearTimeout(timer);
-  }, [confirmingSignOut]);
-
   if (!profile) {
     return (
-      <div className="space-y-8">
-        <SettingsGroup>
-          <div className="flex flex-col items-center px-6 py-10 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-[16px] bg-[rgba(29,185,84,0.12)] shadow-[inset_0_0_0_1px_rgba(29,185,84,0.3)]">
-              <BrandMark size={30} />
-            </div>
-            <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-white">
-              Connect your Spotify account
-            </h3>
-            <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-[var(--ink-body)]">
-              bside needs Spotify access to stream your friends&apos; live activity and keep your
-              listening history in sync.
-            </p>
-            <SettingsButton variant="spotify" className="mt-5 h-9 px-4" onClick={onConnectSpotify}>
+      <SettingsScene
+        title="Connect Spotify"
+        lead={
+          <>
+            <SettingsHint className="text-[16px]">
+              Then you see what your friends play, and bside starts to keep your history.
+            </SettingsHint>
+            <SettingsButton
+              variant="spotify"
+              className="mt-5 mb-9 h-11 px-6 text-[15px]"
+              onClick={onConnectSpotify}
+            >
               <LogIn className="h-4 w-4" />
               Connect Spotify
             </SettingsButton>
-          </div>
+          </>
+        }
+        stage={<AccountStage profile={null} liveItem={null} />}
+      >
+        <SettingsGroup>
+          <PasswordSettings />
         </SettingsGroup>
-        <PasswordSettings />
-      </div>
+      </SettingsScene>
     );
   }
 
-  const displayName = profile.display_name || profile.username;
-  const isListening = Boolean(liveItem?.playing);
+  return (
+    <SettingsScene
+      title={profile.display_name || profile.username}
+      stageFirst
+      stage={<AccountStage profile={profile} liveItem={liveItem} />}
+    >
+      <SettingsGroup>
+        <SettingsRow
+          label="Spotify"
+          control={
+            <a
+              href={spotifyProfileUrl(profile.username)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`${profile.username} on Spotify (opens in a new tab)`}
+              className={`${TEXT_LINK_CLASS} max-w-[240px]`}
+            >
+              <span className="truncate">{profile.username}</span>
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            </a>
+          }
+        />
+        <SettingsRow
+          label="Friends stopped updating?"
+          control={<SettingsButton onClick={onConnectSpotify}>Sign in again</SettingsButton>}
+        />
+        <PasswordSettings />
+        <SignOutRow onSignedOut={onSignedOut} />
+      </SettingsGroup>
+    </SettingsScene>
+  );
+}
 
-  const handleSignOut = async () => {
-    if (!confirmingSignOut) {
-      setConfirmingSignOut(true);
-      setSignOutFailed(false);
-      return;
-    }
-    setSigningOut(true);
+function SignOutRow({ onSignedOut }: { onSignedOut: () => void }) {
+  const [phase, setPhase] = useState<'idle' | 'asking' | 'busy' | 'failed'>('idle');
+
+  useEffect(() => {
+    if (phase !== 'asking') return;
+    const timer = window.setTimeout(() => setPhase('idle'), CONFIRM_WINDOW_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  const handleClick = async () => {
+    if (phase !== 'asking') return setPhase('asking');
+    setPhase('busy');
     const ok = await signOutOfSpotify();
-    setSigningOut(false);
-    setConfirmingSignOut(false);
-    if (ok) {
-      onSignedOut();
-    } else {
-      setSignOutFailed(true);
-    }
+    setPhase(ok ? 'idle' : 'failed');
+    if (ok) onSignedOut();
   };
 
   return (
-    <div className="space-y-8">
-      {/* Profile hero, tinted with whatever the user is playing (or their avatar) */}
-      <div className="relative overflow-hidden rounded-[14px] bg-[var(--surface-group)] shadow-[inset_0_0_0_1px_var(--hairline),inset_0_1px_0_rgba(255,255,255,0.04)]">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 transition-[background] duration-700"
-          style={{
-            background: `radial-gradient(120% 140% at 0% 0%, rgba(${palette.rgb}, 0.32) 0%, rgba(${palette.rgb}, 0.1) 45%, rgba(19, 19, 23, 0) 80%)`,
-          }}
+    <SettingsRow
+      label="Sign out of Spotify"
+      control={
+        <span className="flex items-center gap-4">
+          {phase === 'asking' && (
+            <button type="button" onClick={() => setPhase('idle')} className={TEXT_LINK_CLASS}>
+              Cancel
+            </button>
+          )}
+          <SettingsButton
+            variant="danger"
+            disabled={phase === 'busy'}
+            onClick={() => void handleClick()}
+          >
+            {phase === 'asking' ? 'Yes, sign out' : 'Sign out'}
+          </SettingsButton>
+        </span>
+      }
+    >
+      {phase === 'asking' && <SettingsHint>Your listening history stays here.</SettingsHint>}
+      {phase === 'failed' && (
+        <SettingsHint tone="danger">
+          That did not work. Check that bside is running and try again.
+        </SettingsHint>
+      )}
+    </SettingsRow>
+  );
+}
+
+/** You as your friends are shown on Now: what you play, and your face on the record. */
+function AccountStage({
+  profile,
+  liveItem,
+}: {
+  profile: AccountProfile | null;
+  liveItem: LiveFriendItem | null;
+}) {
+  const playing = liveItem?.playing && liveItem.track_name ? liveItem : null;
+  const palette = useCoverAccent(playing?.cover_url, playing?.track_uri);
+  const isPlaying = playing !== null;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isPlaying]);
+  const played = playing
+    ? (trackProgress(playing.timestamp_ms, playing.duration_ms, now)?.percent ?? 100) / 100
+    : null;
+  const face = profile ? (
+    <UserAvatar
+      name={profile.display_name || profile.username}
+      imageUrl={profile.image_url}
+      size="2xl"
+      className="h-full w-full"
+    />
+  ) : (
+    <span className="flex h-full w-full items-center justify-center bg-[#15151a]">
+      <BrandMark size={96} className="h-1/2 w-1/2" />
+    </span>
+  );
+
+  if (!playing) {
+    return (
+      <StageRecord
+        label={face}
+        className="w-[min(72vw,300px)] self-center justify-self-center max-lg:my-5 lg:mb-10 lg:w-[min(76%,66vh)]"
+      />
+    );
+  }
+  return (
+    <div className="w-[min(86vw,420px)] self-center justify-self-center max-lg:my-5 lg:mb-10 lg:w-[min(84%,100vh)]">
+      <div className="relative aspect-[1.66]">
+        <StageRecord
+          label={face}
+          progress={played}
+          color={palette.accent}
+          spinning
+          className="absolute top-[2.5%] right-0 h-[95%]"
         />
-        <div className="relative flex items-center gap-4 px-5 py-5">
-          <UserAvatar
-            name={displayName}
-            imageUrl={profile.image_url}
-            size="xl"
-            isSelf
-            isLive={isListening}
-            ringColor={isListening ? palette.accent : undefined}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[18px] font-semibold tracking-[-0.02em] text-white">
-              {displayName}
-            </div>
-            <div className="mt-0.5 truncate text-[13px] text-[var(--ink-body)]">
-              @{profile.username}
-            </div>
-            <div className="mt-2.5 flex min-w-0 items-center gap-1.5 text-[12px]">
-              {isListening && liveItem ? (
-                <>
-                  <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
-                  <span className="truncate text-[var(--ink-body)]">
-                    <span className="font-medium text-white">{liveItem.track_name}</span>
-                    {liveItem.all_artists ? ` · ${liveItem.all_artists}` : ''}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--spotify)]" />
-                  <span className="text-[var(--ink-body)]">Connected to Spotify</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
+        <CoverArt
+          src={playing.cover_url}
+          alt=""
+          className="absolute inset-y-0 left-0 aspect-square h-full w-auto rounded-[4px] shadow-[8px_0_24px_rgba(0,0,0,0.55)]"
+        />
       </div>
-
-      <SettingsSection title="Spotify">
-        <SettingsGroup>
-          <SettingsRow
-            label="Spotify profile"
-            description={`open.spotify.com/user/${profile.username}`}
-            control={
-              <a
-                href={spotifyProfileUrl(profile.username)}
-                target="_blank"
-                rel="noreferrer"
-                className={settingsButtonClass('default')}
-              >
-                Open
-                <ExternalLink className="h-3.5 w-3.5 text-[var(--ink-body)]" />
-              </a>
-            }
-          />
-          <SettingsRow
-            label="Reconnect"
-            description="Sign in again if the live feed stops updating."
-            control={
-              <SettingsButton onClick={onConnectSpotify}>
-                <RefreshCw className="h-3.5 w-3.5 text-[var(--ink-body)]" />
-                Reconnect
-              </SettingsButton>
-            }
-          />
-        </SettingsGroup>
-      </SettingsSection>
-
-      <PasswordSettings />
-
-      <SettingsSection title="Sign out">
-        <SettingsGroup>
-          <SettingsRow
-            label="Sign out of Spotify"
-            description="Removes the saved Spotify sign-in from this bside server. Your listening history is kept."
-            control={
-              <div className="flex items-center gap-1.5">
-                {confirmingSignOut && !signingOut && (
-                  <SettingsButton variant="ghost" onClick={() => setConfirmingSignOut(false)}>
-                    Cancel
-                  </SettingsButton>
-                )}
-                <SettingsButton
-                  variant="danger"
-                  disabled={signingOut}
-                  onClick={() => void handleSignOut()}
-                  className="min-w-[96px]"
-                >
-                  {signingOut ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <LogOut className="h-3.5 w-3.5" />
-                  )}
-                  {confirmingSignOut ? 'Confirm sign out' : 'Sign out'}
-                </SettingsButton>
-              </div>
-            }
-          />
-        </SettingsGroup>
-        {signOutFailed && (
-          <SettingsNotice tone="danger">
-            Couldn&apos;t sign out. Check that the bside server is reachable and try again.
-          </SettingsNotice>
-        )}
-      </SettingsSection>
+      <p className="mt-4 truncate text-[15px] text-white lg:text-[18px]">{playing.track_name}</p>
+      <p className="truncate text-[14px] text-[var(--ink-secondary)] lg:text-[16px]">
+        {playing.all_artists}
+      </p>
     </div>
   );
 }
