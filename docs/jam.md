@@ -14,10 +14,24 @@ You and your friends hear the same song at the same time, and share one queue. E
 
 ## Who can do what
 
-- Everyone who listens can pause, skip, seek, and add, move and remove songs. The buttons of the player mean the whole room as long as you are in a Jam.
+- Everyone who listens can pause, skip, seek, and add, move and remove songs. The buttons of the player in bside mean the whole room as long as you listen along.
 - The host can keep the controls to themselves with **Everyone can pause and skip**. Then the others can add songs, remove their own, and pause for themselves.
-- Only the host can remove people and end the Jam.
-- Songs that people add play before the rest of the host's playlist, which goes on after them. The host's bside gives them to Spotify one at a time, about ten seconds before they are due.
+- Only the host can remove people, end the Jam, play whole playlists, and change shuffle and repeat.
+
+The Spotify app works too. What the host does there, everyone hears. In a friend's app:
+
+| You do this in your Spotify app | It is |
+| --- | --- |
+| Skip to the next song, seek, or press play while the Jam is paused | for everyone, unless the host keeps the controls |
+| Add a song to the queue | for everyone |
+| Pause | only for you |
+| Play another song | only for you |
+
+## The queue
+
+There is one queue, and everyone sees the same. Songs in it play before the rest of the host's playlist, which goes on after them. The host's bside gives them to Spotify one at a time, about fifteen seconds before they are due.
+
+Songs that somebody adds to the queue of their Spotify app show up there as well, where everyone can move or remove them. What a friend had queued before they joined stays theirs. If you move or remove songs that the host queued in the Spotify app, the host may hear the start of the wrong song for a moment before bside skips it, because Spotify's own queue cannot be reordered from outside.
 
 ## On a phone, or without bside
 
@@ -25,7 +39,9 @@ The same link opens a page in the browser. It shows what plays and what comes ne
 
 ## When something is different for you
 
-- **You pick another song in Spotify yourself**: the Jam lets you go and does not pull you back. Press **Listen again** to return.
+- **You pick another song or pause in Spotify yourself**: the Jam lets you go and does not pull you back. From then on, the buttons in bside are only for your own Spotify. Press **Listen again** to return. After a pause, play does the same.
+- **The Jam cannot be reached**: pause still works, but only for you.
+- **You use crossfade in Spotify**: when your app goes on to another song early, bside keeps it quiet until the room is there.
 - **Spotify does not have the song in your country**: you hear nothing until the next one.
 - **Local files and podcasts**: only the host hears them. The others wait for the next song.
 - **Somebody's connection drops, or their laptop sleeps**: they catch up as soon as they are back. If it is the host, the song goes on for the others, and the link stays the same for 15 minutes.
