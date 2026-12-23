@@ -727,7 +727,8 @@ impl PartyInner {
 
     fn sync_requests_with_player(&mut self, snap: &PlayerSnapshot, now_ms: i64) -> bool {
         if let Some(jam) = &mut self.jam {
-            let has_changed = jam.follow(&mut self.requests, snap, now_ms);
+            let mut has_changed = jam.follow(&mut self.requests, snap, now_ms);
+            has_changed |= self.take_from_app_queue(snap, now_ms);
             if has_changed {
                 self.updated_at_ms = now_ms;
             }

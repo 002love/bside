@@ -48,12 +48,19 @@ pub struct SimSpotify {
     /// What is really played instead of a song, or `None` if it does not exist here.
     pub releases: HashMap<String, Option<String>>,
     pub is_open: bool,
+    pub device: Option<String>,
     song: Option<Song>,
     is_playing: bool,
     position_ms: i64,
     at_ms: i64,
+    /// Whether nobody picked the song: Spotify got there by itself or with its Next button.
+    came_by_itself: bool,
     /// Plays after the song, if anything does.
     pub upcoming: VecDeque<String>,
+    /// How many of those somebody put into the queue. They come first.
+    pub queued: usize,
+    /// How long before the end of a song the next one starts.
+    pub crossfade_ms: i64,
     arriving: Vec<(i64, Command)>,
     pushes: VecDeque<(i64, Own)>,
     dice: Dice,
@@ -67,11 +74,15 @@ impl SimSpotify {
             songs: songs.iter().map(|s| (s.uri.clone(), s.clone())).collect(),
             releases: HashMap::new(),
             is_open: true,
+            device: Some("laptop".to_string()),
             song: None,
             is_playing: false,
             position_ms: 0,
             at_ms: 0,
+            came_by_itself: false,
             upcoming: VecDeque::new(),
+            queued: 0,
+            crossfade_ms: 0,
             arriving: Vec::new(),
             pushes: VecDeque::new(),
             dice: Dice::new(seed),
@@ -124,14 +135,12 @@ impl SimSpotify {
     }
 
     pub fn skip(&mut self, now: i64) {
+        self.queued = self.queued.saturating_sub(1);
         match self.upcoming.pop_front() {
-            Some(uri) => self.carry_out(
-                Command::Play {
-                    uri,
-                    position_ms: 0,
-                },
-                now,
-            ),
+            Some(uri) => {
+                self.start(uri, 0, true, now);
+                self.tell(now);
+            }
             None => {
                 self.is_playing = false;
                 self.position_ms = 0;
@@ -141,9 +150,17 @@ impl SimSpotify {
         }
     }
 
-    /// Plays `uri` after this song.
+    /// Plays `uri` after what is in the queue already, but before the rest of the playlist.
     pub fn add_to_queue(&mut self, uri: String, now: i64) {
-        self.upcoming.push_front(uri);
+        self.upcoming.insert(self.queued, uri);
+        self.queued += 1;
+        self.tell(now);
+    }
+
+    /// Takes `uri` out of the queue again.
+    pub fn take_from_queue(&mut self, uri: &str, now: i64) {
+        self.upcoming.retain(|queued| queued != uri);
+        self.queued -= 1;
         self.tell(now);
     }
 
@@ -156,9 +173,10 @@ impl SimSpotify {
         }
         if let Some(song) = &self.song
             && self.is_playing
-            && self.position(now) >= song.duration_ms
+            && self.position(now) >= song.duration_ms - self.crossfade_ms
         {
-            self.skip(self.at_ms + song.duration_ms - self.position_ms);
+            let end_ms = self.at_ms + song.duration_ms - self.crossfade_ms - self.position_ms;
+            self.skip(end_ms.max(self.at_ms));
         }
         let mut told = Vec::new();
         while self.pushes.front().is_some_and(|(due, _)| *due <= now) {
@@ -175,23 +193,33 @@ impl SimSpotify {
         self.at_ms = now;
         match command {
             Command::Play { uri, position_ms } => {
-                let release = match self.releases.get(&uri) {
-                    Some(Some(release)) => release.clone(),
-                    Some(None) => return,
-                    None => uri,
-                };
-                let Some(song) = self.songs.get(&release) else {
+                if !self.start(uri, position_ms, false, now) {
                     return;
-                };
-                self.song = Some(song.clone());
-                self.position_ms = position_ms.min(song.duration_ms);
-                self.is_playing = true;
+                }
             }
             Command::Resume => self.is_playing = self.song.is_some(),
             Command::Pause => self.is_playing = false,
             Command::Seek { position_ms } => self.position_ms = position_ms,
         }
         self.tell(now);
+    }
+
+    /// Returns whether there is such a song here.
+    fn start(&mut self, uri: String, position_ms: i64, by_itself: bool, now: i64) -> bool {
+        let release = match self.releases.get(&uri) {
+            Some(Some(release)) => release.clone(),
+            Some(None) => return false,
+            None => uri,
+        };
+        let Some(song) = self.songs.get(&release) else {
+            return false;
+        };
+        self.position_ms = position_ms.min(song.duration_ms);
+        self.at_ms = now;
+        self.song = Some(song.clone());
+        self.came_by_itself = by_itself;
+        self.is_playing = true;
+        true
     }
 
     fn tell(&mut self, now: i64) {
@@ -205,9 +233,12 @@ impl SimSpotify {
     pub fn own(&self, now: i64) -> Own {
         Own {
             has_device: self.is_open,
+            device: self.device.clone(),
             song: self.song.clone(),
             is_playing: self.is_playing,
             is_buffering: false,
+            came_by_itself: self.came_by_itself,
+            next: self.upcoming.front().cloned(),
             position_ms: self.position(now),
             at_ms: now + self.delays.clock_error,
         }

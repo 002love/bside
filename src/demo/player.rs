@@ -317,7 +317,9 @@ impl DemoPlayer {
             track,
             context,
             queue_next,
+            queued: st.user_queue.len(),
             restrictions: PlayerRestrictions::default(),
+            ..Default::default()
         }
     }
 

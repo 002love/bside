@@ -1546,6 +1546,7 @@ mod tests {
                 context: None,
                 queue_next: Vec::new(),
                 restrictions: Default::default(),
+                ..Default::default()
             })
             .await;
 

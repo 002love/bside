@@ -10,7 +10,7 @@ use crate::jam::follow::{Command, Own, Song};
 use crate::jam::sim::{Delays, SimSpotify};
 use crate::listen_along::{ListenAlongError, ListenAlongPlayCommand, ListenAlongPlayerAdapter};
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
-use crate::spotify::PlayerDevice;
+use crate::spotify::{PlayerDevice, TrackSource};
 use crate::web::player_hub::player_error_to_listen_along_error;
 
 /// Farther apart than this, two people in one room would hear an echo.
@@ -19,6 +19,11 @@ const SONG_MS: i64 = 200_000;
 
 fn uri(n: usize) -> String {
     format!("spotify:track:{n:022}")
+}
+
+fn number(uri: &str) -> usize {
+    let n = uri.trim_start_matches("spotify:track:").parse();
+    n.unwrap_or(0)
 }
 
 fn now_ms() -> i64 {
@@ -50,12 +55,13 @@ impl Spotify {
         let weak = Arc::downgrade(&spotify);
         tokio::spawn(async move {
             while let Some(spotify) = weak.upgrade() {
-                let (told, upcoming) = {
+                let told: Vec<_> = {
                     let mut sim = spotify.sim.lock().unwrap();
-                    (sim.step(now_ms()), sim.upcoming.clone())
+                    let told = sim.step(now_ms());
+                    told.into_iter().map(|own| snapshot(own, &sim)).collect()
                 };
-                for own in told {
-                    spotify.hub.publish(snapshot(own, &upcoming)).await;
+                for snapshot in told {
+                    spotify.hub.publish(snapshot).await;
                 }
                 drop(spotify);
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -66,6 +72,23 @@ impl Spotify {
 
     fn by_hand(&self, command: Command) {
         self.sim.lock().unwrap().by_hand(command, now_ms());
+    }
+
+    fn queue_by_hand(&self, n: usize) {
+        self.sim.lock().unwrap().add_to_queue(uri(n), now_ms());
+    }
+
+    fn take_from_queue_by_hand(&self, n: usize) {
+        self.sim.lock().unwrap().take_from_queue(&uri(n), now_ms());
+    }
+
+    fn skip_by_hand(&self) {
+        self.sim.lock().unwrap().skip(now_ms());
+    }
+
+    /// What the playlist goes on with.
+    fn plans(&self, songs: &[usize]) {
+        self.sim.lock().unwrap().upcoming = songs.iter().map(|n| uri(*n)).collect();
     }
 
     fn play(&self, n: usize) {
@@ -96,7 +119,7 @@ impl Spotify {
     }
 }
 
-fn snapshot(own: Own, upcoming: &std::collections::VecDeque<String>) -> PlayerSnapshot {
+fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
     let device = PlayerDevice {
         id: "laptop".to_string(),
         name: "Laptop".to_string(),
@@ -132,11 +155,17 @@ fn snapshot(own: Own, upcoming: &std::collections::VecDeque<String>) -> PlayerSn
             item_type: "track".to_string(),
             spotify_url: String::new(),
         }),
-        queue_next: upcoming
+        source: match own.came_by_itself {
+            true => TrackSource::Autoplay,
+            false => TrackSource::Context,
+        },
+        queued: sim.queued,
+        queue_next: sim
+            .upcoming
             .iter()
             .map(|uri| PlayerQueueItem {
                 uri: uri.clone(),
-                name: "Song".to_string(),
+                name: format!("Song {}", number(uri)),
                 artist_name: "Someone".to_string(),
                 album_name: None,
                 cover_url: Some(COVER.to_string()),
@@ -176,10 +205,7 @@ impl PartyPlayerAdapter for Remote {
         &self,
         track_uri: String,
     ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
-        let n = track_uri
-            .trim_start_matches("spotify:track:")
-            .parse::<usize>();
-        let name = format!("Song {}", n.unwrap_or(0));
+        let name = format!("Song {}", number(&track_uri));
         Box::pin(async move { Ok(Some(song(&track_uri, &name))) })
     }
 
@@ -424,6 +450,177 @@ async fn friends_hear_the_same_and_share_the_controls() {
     let is_there = async || host.spotify.hears().filter(|(_, at)| *at >= 90_000);
     eventually("the host is where the friend wanted", is_there).await;
     together(&host, &other).await;
+}
+
+/// A host and one friend who hear the same song.
+async fn two_people(seed: u64) -> (TestRelay, [Bside; 2]) {
+    let relay = TestRelay::start(10).await;
+    let people = [0, 1].map(|n| Bside::start(&relay.url, seed + n));
+    let [host, friend] = &people;
+    host.spotify.play(1);
+    let link = host.start_jam().await;
+    friend.join(&link, "Sam").await;
+    friend.is_in_sync().await;
+    together(host, friend).await;
+    (relay, people)
+}
+
+/// The Spotify of a test only listens to a Jam. For everything else there is none.
+const OWN_SPOTIFY: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+
+#[tokio::test]
+async fn the_spotify_app_of_a_friend_moves_everyone() {
+    let (_relay, [host, friend]) = two_people(81).await;
+    host.spotify.plans(&[2, 3]);
+    let position_ms = 120_000;
+    friend.spotify.by_hand(Command::Seek { position_ms });
+    let is_there = async || host.spotify.hears().filter(|(_, at)| *at >= 120_000);
+    eventually("the host is where the friend wanted", is_there).await;
+    together(&host, &friend).await;
+
+    friend.spotify.skip_by_hand();
+    let next = |jam: &Value| jam["track"]["uri"] == uri(2);
+    host.sees("the next song", next).await;
+    together(&host, &friend).await;
+
+    host.spotify.by_hand(Command::Pause);
+    let is_silent = async || friend.spotify.hears().is_none().then_some(());
+    eventually("silence", is_silent).await;
+    // Until their bside knows.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    friend.spotify.by_hand(Command::Resume);
+    let goes_on = |jam: &Value| jam["is_playing"] == true;
+    host.sees("music again", goes_on).await;
+    together(&host, &friend).await;
+}
+
+#[tokio::test]
+async fn a_song_queued_in_any_spotify_app_is_in_everyones_queue() {
+    let (_relay, [host, friend]) = two_people(91).await;
+    friend.spotify.queue_by_hand(6);
+    let jam = host.sees("the song of the friend", |jam| {
+        names(jam, "queue") == ["Song 6"]
+    });
+    assert_eq!(jam.await["queue"][0]["added_by"], "Sam");
+    host.spotify.plans(&[15]);
+    host.spotify.queue_by_hand(7);
+    host.spotify.queue_by_hand(8);
+    let all = ["Song 6", "Song 7", "Song 8"];
+    let jam = friend.sees("the songs of the host", |jam| names(jam, "queue") == all);
+    let jam = jam.await;
+    assert_eq!(jam["queue"][1]["added_by"], "Host");
+    let id = |n: usize| jam["queue"][n]["id"].clone();
+    let to_the_front = json!({ "id": id(2), "before": id(0) });
+    friend.post("/api/jam/queue/move", to_the_front).await;
+    let gone = json!({ "id": id(1) });
+    friend.post("/api/jam/queue/remove", gone).await;
+
+    // The playlist of the host goes on after them, and nobody hears what was removed.
+    let mut heard = Vec::new();
+    for n in [8, 6, 15] {
+        let near_the_end = json!({ "position_ms": SONG_MS - 4_000 });
+        friend.post("/api/player/seek", near_the_end).await;
+        let jam = friend
+            .sees("another song", |jam| {
+                let is_new = !heard.contains(&jam["track"]["uri"]);
+                is_new && jam["track"]["uri"] != uri(1) && jam["is_playing"] == true
+            })
+            .await;
+        assert_eq!(jam["track"]["uri"], uri(n), "after {heard:?}");
+        heard.push(jam["track"]["uri"].clone());
+        together(&host, &friend).await;
+    }
+}
+
+#[tokio::test]
+async fn what_the_host_takes_out_of_the_spotify_app_is_gone_for_everyone() {
+    let (_relay, [host, friend]) = two_people(131).await;
+    host.spotify.queue_by_hand(7);
+    host.spotify.queue_by_hand(8);
+    let both = |jam: &Value| names(jam, "queue") == ["Song 7", "Song 8"];
+    friend.sees("the songs of the host", both).await;
+    host.spotify.take_from_queue_by_hand(7);
+    let one = |jam: &Value| names(jam, "queue") == ["Song 8"];
+    friend.sees("one song less", one).await;
+}
+
+#[tokio::test]
+async fn a_song_queued_while_the_host_is_away_arrives_later() {
+    let (relay, [host, friend]) = two_people(141).await;
+    relay.parties.cut_all_hosts();
+    let is_away = |jam: &Value| jam["connection"] == "host_away";
+    friend.sees("nobody", is_away).await;
+    friend.spotify.queue_by_hand(6);
+    let song = |jam: &Value| names(jam, "queue") == ["Song 6"];
+    host.sees("the song", song).await;
+}
+
+#[tokio::test]
+async fn whoever_left_has_buttons_of_their_own() {
+    let (_relay, [host, friend]) = two_people(101).await;
+    friend.spotify.play(8);
+    let left = |jam: &Value| jam["sync"] == "stepped_out";
+    friend.sees("having left", left).await;
+    for (command, body) in [
+        ("toggle", json!({})),
+        ("pause", json!({})),
+        ("next", json!({})),
+        ("seek", json!({ "position_ms": 5_000 })),
+        ("play", json!({ "track_uri": uri(9) })),
+        ("queue", json!({ "track_uri": uri(9) })),
+        ("shuffle", json!({ "enabled": true })),
+    ] {
+        let path = format!("/api/player/{command}");
+        let (status, answer) = friend.call(Method::POST, &path, body).await;
+        assert_eq!(status, OWN_SPOTIFY, "{command}: {answer}");
+    }
+    friend.spotify.queue_by_hand(10);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let jam = friend.jam().await;
+    assert!(left(&jam), "{jam}");
+    assert_eq!(names(&jam, "queue"), [""; 0]);
+    assert_eq!(host.spotify.hears().unwrap().0, uri(1));
+
+    // After a pause of one's own, play leads back.
+    friend.post("/api/jam/rejoin", json!({})).await;
+    together(&host, &friend).await;
+    friend.spotify.by_hand(Command::Pause);
+    friend.sees("a break", left).await;
+    friend.post("/api/player/toggle", json!({})).await;
+    together(&host, &friend).await;
+}
+
+#[tokio::test]
+async fn the_play_button_waits_for_the_music() {
+    let (_relay, [host, friend]) = two_people(111).await;
+    for is_paused in [true, false, true] {
+        let answer = friend.post("/api/player/toggle", json!({})).await;
+        assert_eq!(answer["player"]["is_paused"], is_paused);
+    }
+    eventually("silence", async || {
+        host.spotify.hears().is_none().then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pause_works_while_the_room_cannot_be_reached() {
+    let (relay, [host, friend]) = two_people(121).await;
+    relay.parties.cut_all_hosts();
+    for command in ["pause", "toggle"] {
+        let path = format!("/api/player/{command}");
+        let (status, answer) = friend.call(Method::POST, &path, json!({})).await;
+        assert_eq!(status, OWN_SPOTIFY, "{command}: {answer}");
+    }
+    relay.stop().await;
+    friend
+        .sees("no relay", |jam| jam["connection"] == "reconnecting")
+        .await;
+    let (status, answer) = friend
+        .call(Method::POST, "/api/player/pause", json!({}))
+        .await;
+    assert_eq!(status, OWN_SPOTIFY, "{answer}");
+    assert!(host.spotify.hears().is_some());
 }
 
 #[tokio::test]

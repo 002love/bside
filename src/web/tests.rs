@@ -1122,6 +1122,7 @@ async fn test_player_endpoints_and_sse_contract() {
             context: None,
             queue_next: Vec::new(),
             restrictions: Default::default(),
+            ..Default::default()
         })
         .await;
 

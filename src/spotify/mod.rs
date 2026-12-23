@@ -60,7 +60,7 @@ pub use play_history::{
 #[allow(unused_imports)]
 pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
+    PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode, TrackSource,
 };
 pub use premium::NEEDS_PREMIUM;
 pub use profile::{fetch_user_followers, fetch_user_following, fetch_user_profile};

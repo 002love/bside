@@ -4,7 +4,7 @@
 //! go to Spotify one at a time, shortly before they are due. That way the playlist the host was
 //! listening to simply goes on after them.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -16,9 +16,11 @@ use super::{
     PartyRelayStatus, PartyRequestStatus, PartyStatus, PlayerCommand, PublicPartyRequestItem,
     generate_room_code,
 };
+use crate::jam::app_queue::AppQueue;
 use crate::jam::follow::Sync;
 use crate::spotify::{
-    PlayerQueueItem, PlayerSnapshot, RepeatMode, SearchTrackItem, parse_spotify_track_uri,
+    PlayerQueueItem, PlayerSnapshot, RepeatMode, SearchTrackItem, TrackSource,
+    parse_spotify_track_uri, spotify_track_web_url,
 };
 
 /// How many songs can wait at once.
@@ -28,8 +30,9 @@ pub const HOST_PERSON: u32 = 0;
 /// Whose songs the host's own ones are.
 const HOST_ID: &str = "host";
 
-/// How long before the end of a song Spotify gets the next one.
-const HAND_OVER_MS: i64 = 10_000;
+/// How long before the end of a song Spotify gets the next one. It may fade into that one 12 seconds
+/// early.
+const HAND_OVER_MS: i64 = 15_000;
 const RETRY_MS: i64 = 3_000;
 /// Until Spotify must have shown a song we gave it.
 const LOST_AFTER_MS: i64 = 6_000;
@@ -124,6 +127,15 @@ pub(super) struct Jam {
     handed: Vec<Handed>,
     /// Songs Spotify lost once already.
     lost: Vec<u64>,
+    /// What everyone knows of the songs that Spotify has queued itself.
+    app_queue: AppQueue,
+    /// The queue of Spotify when we looked last, and the device that had it.
+    queued: Vec<String>,
+    device: Option<String>,
+    /// Songs that were removed here but are still in the queue of Spotify.
+    dropped: HashSet<String>,
+    /// Whether Spotify went on with one of those.
+    plays_dropped: bool,
     /// What the host's Spotify played when we looked last, and what it had planned next.
     track: Option<String>,
     planned: Option<String>,
@@ -145,6 +157,11 @@ impl Jam {
             next_person: HOST_PERSON + 1,
             handed: Vec::new(),
             lost: Vec::new(),
+            app_queue: AppQueue::default(),
+            queued: Vec::new(),
+            device: None,
+            dropped: HashSet::new(),
+            plays_dropped: false,
             track: None,
             planned: None,
             was_playing: false,
@@ -191,6 +208,7 @@ impl Jam {
 
         let uri = snap.track.as_ref().map(|track| track.uri.clone());
         let position_ms = snap.estimated_position_ms(now_ms);
+        has_changed |= self.follow_app_queue(requests, snap, uri == self.track);
         if uri != self.track {
             has_changed = true;
             for entry in requests.iter_mut() {
@@ -203,18 +221,35 @@ impl Jam {
                 entries.any(|entry| entry.id == handed.id && plays(snap, entry))
             });
             let was_planned = uri.is_some() && uri == self.planned;
-            if let Some(ours) = ours {
-                let handed = self.handed.remove(ours);
-                if let Some(entry) = requests.iter_mut().find(|entry| entry.id == handed.id) {
+            let ours = match ours {
+                Some(ours) => Some(self.handed.remove(ours).id),
+                // Spotify had it queued as well, and got to it before we asked for it.
+                None if self.handed.is_empty()
+                    && (was_planned || snap.source == TrackSource::Queue) =>
+                {
+                    let first = requests.iter().find(|entry| self.waits(entry));
+                    first
+                        .filter(|entry| plays(snap, entry))
+                        .map(|entry| entry.id)
+                }
+                None => None,
+            };
+            self.plays_dropped = uri.as_ref().is_some_and(|uri| self.dropped.remove(uri));
+            if let Some(uri) = uri.as_ref().filter(|uri| !self.queued.contains(uri)) {
+                self.app_queue.started(uri);
+            }
+            if let Some(id) = ours {
+                if let Some(entry) = requests.iter_mut().find(|entry| entry.id == id) {
                     entry.status = PartyRequestStatus::Playing;
                 }
                 self.must_skip = false;
                 self.hold_until_ms = 0;
             } else if was_planned
                 && position_ms < JUST_STARTED_MS
-                && requests
-                    .iter()
-                    .any(|e| e.status == PartyRequestStatus::Pending)
+                && (self.plays_dropped
+                    || requests
+                        .iter()
+                        .any(|e| e.status == PartyRequestStatus::Pending))
             {
                 // The host skipped in the Spotify app, which knows nothing of the songs here.
                 // Had they picked this song themselves, it would not have been the planned one.
@@ -259,6 +294,38 @@ impl Jam {
         has_changed
     }
 
+    /// Takes in what the host does with the queue of the Spotify app. Returns whether that
+    /// changes what people see.
+    fn follow_app_queue(
+        &mut self,
+        requests: &mut VecDeque<PartyQueueEntry>,
+        snap: &PlayerSnapshot,
+        is_same_track: bool,
+    ) -> bool {
+        let queued: Vec<String> = snap.queued().iter().map(|t| t.uri.clone()).collect();
+        let is_same_device =
+            snap.active_device_id.is_some() && self.device == snap.active_device_id;
+        // A long queue is not shown to the end, so songs at the end can also come and go.
+        let got_shorter = queued.len() < self.queued.len();
+        let mut has_changed = false;
+        if is_same_track && is_same_device && got_shorter {
+            for uri in self.queued.iter().filter(|uri| !queued.contains(uri)) {
+                self.dropped.remove(uri);
+                let mut entries = requests.iter_mut();
+                if let Some(entry) = entries.find(|entry| {
+                    entry.status == PartyRequestStatus::Pending && entry.track_uri == *uri
+                }) {
+                    entry.status = PartyRequestStatus::Dismissed;
+                    self.handed.retain(|handed| handed.id != entry.id);
+                    has_changed = true;
+                }
+            }
+        }
+        self.device = snap.active_device_id.clone();
+        self.queued = queued;
+        has_changed
+    }
+
     fn room(
         &self,
         requests: &VecDeque<PartyQueueEntry>,
@@ -277,30 +344,44 @@ impl Jam {
                 name: host.to_string(),
                 sync: host_sync,
             }],
-            next: snap
-                .queue_next
-                .first()
-                .filter(|_| {
-                    snap.repeat_mode != RepeatMode::Track
-                        && !self.must_skip
-                        && !requests
-                            .iter()
-                            .any(|entry| self.waits(entry) && self.handed.is_empty())
-                })
-                .cloned(),
+            next: self
+                .next(requests, snap)
+                .filter(|_| snap.repeat_mode != RepeatMode::Track && !self.must_skip),
         }
+    }
+
+    /// The song after this one, if Spotify has it already.
+    fn next(
+        &self,
+        requests: &VecDeque<PartyQueueEntry>,
+        snap: &PlayerSnapshot,
+    ) -> Option<PlayerQueueItem> {
+        if let Some(handed) = self.handed.first() {
+            let entry = requests.iter().find(|entry| entry.id == handed.id)?;
+            let has = |track: &&PlayerQueueItem| track.uri == entry.track_uri;
+            return snap.queue_next.iter().find(has).cloned();
+        }
+        if requests.iter().any(|entry| self.waits(entry)) {
+            return None;
+        }
+        let mut planned = snap.queue_next.iter();
+        planned
+            .find(|track| !self.dropped.contains(&track.uri))
+            .cloned()
     }
 }
 
 /// Whether the host's Spotify plays `entry`, or the release of it for the host's country.
 fn plays(snap: &PlayerSnapshot, entry: &PartyQueueEntry) -> bool {
-    snap.track.as_ref().is_some_and(|track| {
-        let is_as_long = entry
-            .duration_ms
-            .is_none_or(|ms| (ms - track.duration_ms).abs() <= RETRY_MS);
-        track.uri == entry.track_uri
-            || (is_as_long && track.name.to_lowercase() == entry.track_name.to_lowercase())
-    })
+    snap.track
+        .as_ref()
+        .is_some_and(|track| is_release_of(entry, &track.uri, &track.name, Some(track.duration_ms)))
+}
+
+fn is_release_of(entry: &PartyQueueEntry, uri: &str, name: &str, duration_ms: Option<i64>) -> bool {
+    let lengths = entry.duration_ms.zip(duration_ms);
+    let is_as_long = lengths.is_none_or(|(a, b)| (a - b).abs() <= RETRY_MS);
+    uri == entry.track_uri || (is_as_long && name.to_lowercase() == entry.track_name.to_lowercase())
 }
 
 /// What the queue needs from Spotify now.
@@ -368,12 +449,57 @@ impl PartyInner {
                 item_type: "track".to_string(),
             });
         let mut upcoming: Vec<PlayerQueueItem> = waiting.collect();
-        for track in &snap.queue_next {
+        // What Spotify has queued is among those already, unless it was removed here.
+        for track in snap.queue_next.iter().skip(snap.queued) {
             if !upcoming.iter().any(|item| item.uri == track.uri) {
                 upcoming.push(track.clone());
             }
         }
         upcoming
+    }
+
+    /// Puts the songs that the host queued in the Spotify app into the queue of everyone.
+    /// Returns whether there were any.
+    pub(super) fn take_from_app_queue(&mut self, snap: &PlayerSnapshot, now_ms: i64) -> bool {
+        let host_name = self.host_display_name();
+        let Some(jam) = &mut self.jam else {
+            return false;
+        };
+        let is_pending = |entry: &&PartyQueueEntry| entry.status == PartyRequestStatus::Pending;
+        let mut has_changed = false;
+        for track in jam.app_queue.news(snap.queued(), now_ms) {
+            if self.requests.iter().filter(is_pending).count() >= MAX_WAITING {
+                break;
+            }
+            jam.app_queue.know(&track.uri, now_ms);
+            let is_there = |entry: &PartyQueueEntry| {
+                is_release_of(entry, &track.uri, &track.name, track.duration_ms)
+            };
+            // Podcasts stay with the host, like everywhere else in the queue.
+            if track.item_type != "track" || self.requests.iter().filter(is_pending).any(is_there) {
+                continue;
+            }
+            self.requests.push_back(PartyQueueEntry {
+                id: self.next_entry_id,
+                track_uri: track.uri.clone(),
+                track_name: track.name.clone(),
+                artist_name: track.artist_name.clone(),
+                album_name: track.album_name.clone(),
+                cover_url: track.cover_url.clone(),
+                duration_ms: track.duration_ms,
+                spotify_url: spotify_track_web_url(&track.uri),
+                guest_id: HOST_ID.to_string(),
+                guest_name: host_name.clone(),
+                queued_at_ms: now_ms,
+                status: PartyRequestStatus::Pending,
+            });
+            self.next_entry_id = self.next_entry_id.saturating_add(1);
+            has_changed = true;
+        }
+        while self.requests.len() > MAX_QUEUE_LOG_ENTRIES {
+            self.requests.pop_front();
+        }
+        has_changed
     }
 
     fn next_step(&mut self, snap: &PlayerSnapshot, now_ms: i64) -> Step {
@@ -400,8 +526,8 @@ impl PartyInner {
                     uri,
                     then_skip: true,
                 },
-                (true, None) => Step::Wait(None),
-                (false, _) => Step::Skip,
+                (true, None) if !jam.plays_dropped => Step::Wait(None),
+                _ => Step::Skip,
             };
         }
         let Some((id, uri)) = waiting.filter(|_| jam.handed.is_empty()) else {
@@ -485,10 +611,16 @@ impl PartyInner {
         if jam.is_handed(id) {
             return Err(about_to_start());
         }
+        let uri = entry.track_uri.clone();
         for entry in &mut self.requests {
             if entry.id == id {
                 entry.status = PartyRequestStatus::Dismissed;
             }
+        }
+        if let Some(jam) = &mut self.jam
+            && jam.queued.contains(&uri)
+        {
+            jam.dropped.insert(uri);
         }
         Ok(())
     }
@@ -824,9 +956,13 @@ impl PartyManager {
                     if snap.repeat_mode == RepeatMode::Track {
                         command(PlayerCommand::StopRepeatingTrack).await?;
                     }
+                    if snap.queued().iter().any(|track| track.uri == uri) {
+                        return Ok(());
+                    }
                     self.adapter
                         .add_to_queue(uri, None)
                         .await
+                        .map(|_| ())
                         .map_err(PartyError::from_player_error)
                 };
                 if let Err(err) = added.await {
@@ -850,12 +986,17 @@ impl PartyManager {
     }
 
     async fn mark_handed(&self, id: u64, is_handed: bool) {
-        let mut inner = self.inner.lock().await;
+        let mut guard = self.inner.lock().await;
+        let inner = &mut *guard;
         if let Some(jam) = &mut inner.jam {
             jam.handed.retain(|handed| handed.id != id);
             if is_handed {
                 let at_ms = Utc::now().timestamp_millis();
                 jam.handed.push(Handed { id, at_ms });
+                if let Some(entry) = inner.requests.iter().find(|entry| entry.id == id) {
+                    jam.app_queue.know(&entry.track_uri, at_ms);
+                    jam.dropped.remove(&entry.track_uri);
+                }
             }
         }
     }
@@ -988,9 +1129,24 @@ mod tests {
         }
     }
 
+    /// The same with songs the host put into the queue of the Spotify app.
+    fn with_queue(track: &str, position_ms: i64, queued: &[&str], now_ms: i64) -> PlayerSnapshot {
+        let mut snap = playing(track, position_ms, "Planned", now_ms);
+        let planned = snap.queue_next[0].clone();
+        let queued_songs = queued.iter().map(|name| PlayerQueueItem {
+            uri: uri(name),
+            name: name.to_string(),
+            ..planned.clone()
+        });
+        snap.queue_next = queued_songs.chain([planned.clone()]).collect();
+        snap.queued = queued.len();
+        snap
+    }
+
     fn jam_with(songs: &[&str]) -> PartyInner {
         let mut inner = PartyInner::new(PartyNetworkInfo::default());
         inner.jam = Some(Jam::new(true));
+        inner.next_entry_id = songs.len() as u64 + 1;
         inner.requests = (1..)
             .zip(songs)
             .map(|(id, song)| PartyQueueEntry {
@@ -1028,6 +1184,11 @@ mod tests {
             let waiting = waiting.filter(|e| e.status == PartyRequestStatus::Pending);
             waiting.map(|entry| entry.track_name.as_str()).collect()
         }
+    }
+
+    fn app_id(jam: &PartyInner, song: &str) -> u64 {
+        let entry = jam.requests.iter().find(|entry| entry.track_name == song);
+        entry.unwrap().id
     }
 
     fn hand_over(id: u64, song: &str, then_skip: bool) -> Step {
@@ -1077,6 +1238,101 @@ mod tests {
         jam.sees(&playing("Own", 50_000, "Planned", 0), 0);
         let picked = playing("Picked", 100, "Later", 1_000);
         assert!(matches!(jam.sees(&picked, 1_000), Step::Wait(Some(_))));
+    }
+
+    #[test]
+    fn what_the_host_queues_in_spotify_is_in_everyones_queue() {
+        let mut jam = jam_with(&["One"]);
+        jam.sees(&with_queue("Own", 50_000, &["App", "One"], 0), 0);
+        assert_eq!(jam.waiting(), ["One", "App"], "each song once");
+        let app = jam.requests.iter().find(|e| e.track_name == "App").unwrap();
+        assert_eq!(app.guest_id, HOST_ID);
+        // Another device takes over and has lost the queue for a moment.
+        jam.sees(&PlayerSnapshot::default(), 1_000);
+        jam.sees(&with_queue("Own", 52_000, &["App", "One"], 2_000), 2_000);
+        assert_eq!(jam.waiting(), ["One", "App"]);
+
+        let id = app_id(&jam, "App");
+        jam.remove_song(id, By::Host).unwrap();
+        jam.sees(&with_queue("Own", 53_000, &["App", "One"], 3_000), 3_000);
+        assert_eq!(jam.waiting(), ["One"], "it does not come back");
+    }
+
+    #[test]
+    fn a_song_that_spotify_has_queued_is_not_added_again() {
+        let mut jam = jam_with(&[]);
+        jam.sees(&with_queue("Own", 50_000, &["One", "Two"], 0), 0);
+        // Spotify gets to it by itself.
+        let started = with_queue("One", 100, &["Two"], 150_000);
+        assert!(matches!(jam.sees(&started, 150_000), Step::Wait(Some(_))));
+        assert_eq!(jam.requests[0].status, PartyRequestStatus::Playing);
+        assert_eq!(jam.waiting(), ["Two"]);
+        assert!(!jam.jam.as_ref().unwrap().holds(150_000));
+    }
+
+    #[test]
+    fn a_song_that_plays_while_spotify_still_has_it_queued_is_not_added_again() {
+        let mut jam = jam_with(&[]);
+        jam.sees(&with_queue("Own", 50_000, &["One"], 0), 0);
+        jam.sees(&with_queue("One", 100, &["One"], 150_000), 150_000);
+        assert_eq!(jam.requests[0].status, PartyRequestStatus::Playing);
+        jam.sees(&with_queue("One", 1_100, &["One"], 151_000), 151_000);
+        assert_eq!(jam.waiting(), [""; 0]);
+    }
+
+    #[test]
+    fn everyones_order_counts_more_than_that_of_spotify() {
+        let mut jam = jam_with(&[]);
+        jam.sees(&with_queue("Own", 50_000, &["One", "Two", "Three"], 0), 0);
+        let two = app_id(&jam, "Two");
+        jam.move_song(two, Some(app_id(&jam, "One"))).unwrap();
+        assert_eq!(jam.waiting(), ["Two", "One", "Three"]);
+        let near_end = with_queue("Own", 192_000, &["One", "Two", "Three"], 142_000);
+        assert_eq!(jam.sees(&near_end, 142_000), hand_over(two, "Two", false));
+        jam.hand_over(two, 142_000);
+        // The others are told what they will really hear.
+        let next = jam.jam_room(&near_end).unwrap().next;
+        assert_eq!(next.map(|song| song.name).as_deref(), Some("Two"));
+
+        let wrong_one = with_queue("One", 100, &["Two", "Three"], 150_000);
+        assert_eq!(jam.sees(&wrong_one, 150_000), Step::Skip);
+        assert!(jam.jam.as_ref().unwrap().holds(150_000));
+        let right_one = with_queue("Two", 100, &["Three"], 150_500);
+        jam.sees(&right_one, 150_500);
+        assert_eq!(jam.waiting(), ["One", "Three"]);
+        assert!(!jam.jam.as_ref().unwrap().holds(150_500));
+    }
+
+    #[test]
+    fn a_song_that_was_removed_is_skipped_in_spotify() {
+        let mut jam = jam_with(&[]);
+        jam.sees(&with_queue("Own", 50_000, &["One"], 0), 0);
+        jam.remove_song(app_id(&jam, "One"), By::Host).unwrap();
+        let snap = with_queue("Own", 60_000, &["One"], 10_000);
+        jam.sees(&snap, 10_000);
+        let next = jam.jam_room(&snap).unwrap().next;
+        assert_eq!(next.map(|song| song.name).as_deref(), Some("Planned"));
+        let started = with_queue("One", 100, &[], 150_000);
+        assert_eq!(jam.sees(&started, 150_000), Step::Skip);
+        assert!(jam.jam.as_ref().unwrap().holds(150_000));
+        // From then on it is a song like any other.
+        let mut later = playing("Planned", 100, "One", 151_000);
+        jam.sees(&later, 151_000);
+        later = playing("One", 100, "Later", 351_000);
+        assert_eq!(jam.sees(&later, 351_000), Step::Wait(None));
+    }
+
+    #[test]
+    fn what_the_host_takes_out_of_the_queue_of_spotify_is_gone() {
+        let mut jam = jam_with(&[]);
+        jam.sees(&with_queue("Own", 50_000, &["One", "Two"], 0), 0);
+        jam.sees(&with_queue("Own", 52_000, &["Two"], 2_000), 2_000);
+        assert_eq!(jam.waiting(), ["Two"]);
+        // Not when another device plays now and knows nothing of the queue.
+        let mut elsewhere = with_queue("Own", 54_000, &[], 4_000);
+        elsewhere.active_device_id = Some("speaker".to_string());
+        jam.sees(&elsewhere, 4_000);
+        assert_eq!(jam.waiting(), ["Two"]);
     }
 
     #[test]

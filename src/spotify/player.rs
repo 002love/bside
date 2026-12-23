@@ -100,6 +100,18 @@ pub struct PlayerQueueItem {
     pub item_type: String,
 }
 
+/// How Spotify got to a track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TrackSource {
+    /// From a playlist, an album or a search, by itself or because somebody picked it.
+    #[default]
+    Context,
+    /// Somebody put it into the queue.
+    Queue,
+    /// Spotify's own idea of what goes with the last songs.
+    Autoplay,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerRestrictions {
     pub can_pause: bool,
@@ -147,8 +159,13 @@ pub struct PlayerSnapshot {
     pub shuffle: bool,
     pub repeat_mode: RepeatMode,
     pub track: Option<PlayerTrack>,
+    #[serde(skip)]
+    pub source: TrackSource,
     pub context: Option<PlayerContext>,
     pub queue_next: Vec<PlayerQueueItem>,
+    /// How many of `queue_next` somebody put into the queue. They come first.
+    #[serde(skip)]
+    pub queued: usize,
     pub restrictions: PlayerRestrictions,
 }
 
@@ -169,14 +186,21 @@ impl Default for PlayerSnapshot {
             shuffle: false,
             repeat_mode: RepeatMode::Off,
             track: None,
+            source: TrackSource::default(),
             context: None,
             queue_next: Vec::new(),
+            queued: 0,
             restrictions: PlayerRestrictions::default(),
         }
     }
 }
 
 impl PlayerSnapshot {
+    /// The songs somebody put into the queue, in order.
+    pub fn queued(&self) -> &[PlayerQueueItem] {
+        &self.queue_next[..self.queued.min(self.queue_next.len())]
+    }
+
     pub fn estimated_position_ms(&self, now_ms: i64) -> i64 {
         let base = self.position_ms.max(0);
         let pos = if self.is_playing
@@ -589,6 +613,17 @@ fn parse_current_track(track: &ProvidedTrack, state_duration_ms: i64) -> Option<
     })
 }
 
+fn track_source(track: &ProvidedTrack) -> TrackSource {
+    let is_flagged = |key: &str| track.metadata.get(key).is_some_and(|value| value == "true");
+    match track.provider.as_str() {
+        "queue" => TrackSource::Queue,
+        _ if is_flagged("is_queued") => TrackSource::Queue,
+        "autoplay" => TrackSource::Autoplay,
+        _ if is_flagged("autoplay.is_autoplay") => TrackSource::Autoplay,
+        _ => TrackSource::Context,
+    }
+}
+
 fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
     let uri = track.uri.trim();
     if !is_valid_playable_track_uri(uri) {
@@ -803,6 +838,18 @@ pub fn cluster_to_player_snapshot(
         .take(MAX_QUEUE_NEXT_ITEMS)
         .collect();
 
+    let queued = player_state
+        .next_tracks
+        .iter()
+        .filter(|track| parse_queue_item(track).is_some())
+        .take_while(|track| track_source(track) == TrackSource::Queue)
+        .count()
+        .min(queue_next.len());
+    let source = player_state
+        .track
+        .as_ref()
+        .map_or(TrackSource::Context, track_source);
+
     let restrictions = parse_restrictions(player_state.restrictions.as_ref());
 
     PlayerSnapshot {
@@ -820,8 +867,10 @@ pub fn cluster_to_player_snapshot(
         shuffle,
         repeat_mode,
         track,
+        source,
         context,
         queue_next,
+        queued,
         restrictions,
     }
 }
@@ -1485,6 +1534,45 @@ mod tests {
         assert_eq!(snap.devices[2].volume_percent, 50);
         assert!(!snap.devices[2].supports_volume);
         assert_eq!(snap.devices[2].volume_steps, 16);
+    }
+
+    #[test]
+    fn cluster_to_player_snapshot_tells_what_somebody_queued() {
+        let from = |provider: &str, uri: &str| ProvidedTrack {
+            provider: provider.to_string(),
+            ..sample_provided_track(uri, uri, "Somebody")
+        };
+        let mut flagged = from("context", "spotify:track:flagged");
+        flagged
+            .metadata
+            .insert("is_queued".to_string(), "true".to_string());
+        let playing = |provider: &str| Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                track: MessageField::some(from(provider, "spotify:track:now")),
+                next_tracks: vec![
+                    from("queue", "spotify:track:one"),
+                    from("queue", "spotify:delimiter"),
+                    flagged.clone(),
+                    from("context", "spotify:track:playlist"),
+                    from("queue", "spotify:track:odd"),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let snap = cluster_to_player_snapshot(&playing("context"), "self", 1);
+        let queued: Vec<&str> = snap.queued().iter().map(|t| t.uri.as_str()).collect();
+        assert_eq!(queued, ["spotify:track:one", "spotify:track:flagged"]);
+        assert_eq!(snap.source, TrackSource::Context);
+        for (provider, source) in [
+            ("queue", TrackSource::Queue),
+            ("autoplay", TrackSource::Autoplay),
+            ("", TrackSource::Context),
+        ] {
+            let snap = cluster_to_player_snapshot(&playing(provider), "self", 1);
+            assert_eq!(snap.source, source, "{provider}");
+        }
     }
 
     #[test]
