@@ -160,7 +160,7 @@ mod tests {
 
     use super::*;
     use crate::db::ListenRecord;
-    use crate::spotify::NamedUri;
+    use crate::spotify::{NamedUri, TrackContext};
     use crate::tracker::PlayTracker;
 
     const MINUTE: i64 = 60_000;
@@ -521,6 +521,55 @@ mod tests {
         let stats = db.query_stats(None, None).expect("stats");
 
         assert_eq!((stats.total_plays, stats.imported_plays), (3, 2));
+    }
+
+    #[test]
+    fn knowing_your_past_does_not_make_you_the_first_to_play_a_song() {
+        let db = temp_db();
+        for (song, at) in [("a", T0 + 10 * MINUTE), ("b", T0 + 20 * MINUTE)] {
+            let mut friend = live(song, at);
+            friend.user = FriendUser {
+                uri: "spotify:user:friend".to_string(),
+                name: "Theo".to_string(),
+                image_url: None,
+            };
+            db.insert_listen(&friend).expect("friend play");
+        }
+        db.insert_listen(&live("b", T0 + 30 * MINUTE)).expect("live play");
+        import(&db, &[("a", T0)]);
+
+        let report = db.query_overlap(None, &[]).expect("overlap");
+
+        // Theo may have played "a" long before too; bside only knows it of its own account.
+        let mut firsts: Vec<_> = report
+            .shared_tracks
+            .iter()
+            .map(|t| (t.track_name.as_str(), t.first_player_name.as_deref()))
+            .collect();
+        firsts.sort();
+        assert_eq!(firsts, vec![("Song a", None), ("Song b", Some("Theo"))]);
+        assert_eq!(report.trendsetter_leaderboard, vec![("Theo".to_string(), 1)]);
+    }
+
+    #[test]
+    fn listening_sources_leave_out_plays_without_a_known_one() {
+        let db = temp_db();
+        let mut from_album = live("c", T0 + 20 * MINUTE);
+        from_album.track.context = Some(TrackContext {
+            uri: "spotify:album:1".to_string(),
+            name: "Album".to_string(),
+            index: None,
+            context_type: "album".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        });
+        db.insert_listen(&from_album).expect("live play");
+        import(&db, &[("b", T0 + 5 * MINUTE), ("a", T0)]);
+
+        let stats = db.query_stats(None, None).expect("stats");
+
+        assert_eq!(stats.context_breakdown, vec![("album".to_string(), 1)]);
     }
 
     #[test]

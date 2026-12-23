@@ -7,6 +7,14 @@
 - **Context for every play**: Liked Songs, public and private playlists (with owner when known), albums, artists, radio and DJ.
 - **You, too**: a hidden Spotify Connect observer device reports your own playback, so you appear in the feed and in your own stats.
 
+## Your plays from before bside
+
+Right after the first sign-in, bside takes over the play history Spotify keeps for your account, so your stats and history don't start empty. This happens once per account, in the background. If Spotify refuses, nothing else is affected and bside tries again later.
+
+- **What it knows**: which song started when. How far back it goes is up to Spotify. Songs you left within 30 seconds are not counted.
+- **What it doesn't**: whether you skipped a song, and which playlist or album it came from. These plays are marked **Spotify history**, don't count as completed or skipped, and are left out of listening sources and of the comparison with the period before. Listening time counts each of them in full, or up to the start of the next song.
+- **No double counting**: only plays from before bside's own first record of you are added.
+
 ## Listen Along
 
 Follow a friend from the live feed, or enter a username, `spotify:user:` URI or profile link, and bside drives your Spotify to match them:
@@ -41,7 +49,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 - **Versions**: a single and its album version have different Spotify links but the same ISRC, so top tracks, unique tracks and taste overlap count them as one track. History and rebuilt playlists keep the version that was played.
 - **Compatibility**: artist and track similarity (`0.75 × artists + 0.25 × tracks`), with genre similarity blended in once enough of both friends' plays are tagged. Each similarity is a **weighted cosine similarity** over play counts, with each count weighted by `ln(1 + plays)`. Heavy rotation counts for more, but a single looped song can't dominate.
 - **Taste bridges**: for each pair, in each direction, up to 4 tracks by artists you already share that the other person plays and you haven't heard (at most 2 per artist), plus up to 4 of their core artists you have never played, each with a starter track.
-- **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays.
+- **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays. A song you already had in your Spotify history has no first player, because bside can't know when your friends first heard it.
 
 ## Profiles, changelog and social graph
 

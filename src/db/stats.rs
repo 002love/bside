@@ -282,6 +282,7 @@ impl Database {
             .map(|(dec, cnt)| (format!("{dec}s"), cnt))
             .collect();
 
+        // The Spotify history never says where a song was played from.
         let ctx_sql = format!(
             "
             SELECT COALESCE(NULLIF(c.context_type, ''), 'unknown') AS ct, COUNT(*) as cnt
@@ -289,6 +290,7 @@ impl Database {
             LEFT JOIN contexts c ON c.id = e.context_id
             WHERE e.played_at_ms >= ?
               AND {plays_clause}
+              AND e.imported = 0
             GROUP BY ct
             ORDER BY cnt DESC, ct ASC
             "

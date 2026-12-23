@@ -133,7 +133,9 @@ function AppShell() {
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
-  const live = useLiveFeed();
+  const live = useLiveFeed({
+    onHistoryAdded: useCallback(() => setRefreshTick((t) => t + 1), []),
+  });
   const listenAlong = useListenAlongState();
   const partyHost = usePartyHost();
 

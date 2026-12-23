@@ -22,7 +22,16 @@ function isLiveSnapshot(value: unknown): value is LiveSnapshot {
   );
 }
 
-export function useLiveFeed(): UseLiveFeedResult {
+export function useLiveFeed({
+  onHistoryAdded,
+}: {
+  /** Past plays were added to the archive, so what is on screen is out of date. */
+  onHistoryAdded?: () => void;
+} = {}): UseLiveFeedResult {
+  const onHistoryAddedRef = useRef(onHistoryAdded);
+  useEffect(() => {
+    onHistoryAddedRef.current = onHistoryAdded;
+  });
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [polling, setPolling] = useState(false);
@@ -129,6 +138,8 @@ export function useLiveFeed(): UseLiveFeedResult {
         source.addEventListener('live', (event) => {
           handleEventData((event as MessageEvent<string>).data);
         });
+
+        source.addEventListener('history_added', () => onHistoryAddedRef.current?.());
 
         source.onerror = () => {
           if (!active) return;

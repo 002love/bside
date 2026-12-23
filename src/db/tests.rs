@@ -570,7 +570,7 @@ fn computes_friend_overlap_and_trendsetters() {
 
     assert_eq!(report.shared_tracks.len(), 3);
     assert_eq!(report.shared_tracks[0].track_name, "Shared One");
-    assert_eq!(report.shared_tracks[0].first_player_name, "Alice");
+    assert_eq!(report.shared_tracks[0].first_player_name.as_deref(), Some("Alice"));
     assert_eq!(report.shared_tracks[0].friends_who_played.len(), 3);
 
     // Alice played Shared One and Shared Three first (2); Bob played Shared Two first (1)
@@ -3352,7 +3352,7 @@ fn overlap_sees_the_same_recording_behind_different_versions() {
     assert_eq!(shared.track_uri, "spotify:track:album cut");
     assert_eq!(shared.track_name, "album cut");
     assert_eq!(shared.total_plays, 3);
-    assert_eq!((shared.first_player_name.as_str(), shared.first_played_ms), ("alice", t0));
+    assert_eq!((shared.first_player_name.as_deref(), shared.first_played_ms), (Some("alice"), t0));
 
     assert_eq!(pair.friend_a, "alice");
     let suggested: Vec<_> = pair
