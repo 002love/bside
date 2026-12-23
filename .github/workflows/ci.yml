@@ -80,8 +80,13 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           debs=("${HOME}"/desktop-debs/*.deb)
-          if (( ${#debs[@]} )) && sudo apt-get install -y --no-install-recommends --no-download "${debs[@]}"; then
-            exit 0
+          if (( ${#debs[@]} )); then
+            # Without any sources, apt can only take these files and never asks the mirror.
+            if sudo apt-get install -y --no-install-recommends \
+              -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null "${debs[@]}"; then
+              exit 0
+            fi
+            echo "::warning::The cached desktop packages did not install, downloading them instead."
           fi
           sudo apt-get clean
           sudo apt-get update
