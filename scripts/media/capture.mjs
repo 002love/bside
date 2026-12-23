@@ -156,6 +156,18 @@ async function followButton(page) {
   return card.getByRole('button', { name: /^Listen along/ });
 }
 
+/** Plays what a friend is playing. The app takes its colour from the cover, so every screenshot gets its own. */
+async function playSongOf(name) {
+  const live = await api('/api/live');
+  const friend = live.friends.find((f) => f.user_name.startsWith(name));
+  if (!friend?.track_uri) throw new Error(`${name} is not playing`);
+  await api('/api/player/play', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ track_uri: friend.track_uri }),
+  });
+}
+
 /** Opens a section from the sidebar, then one of its pages. */
 async function openPage(page, section, tab) {
   await glideClick(page, page.locator('nav').getByRole('button', { name: section }).first(), 650);
@@ -221,6 +233,7 @@ async function captureScreenshots() {
   await api('/api/listen-along/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
 
   // Heatmap: 7d timeframe shows the 7×24 weekday-by-hour grid.
+  await playSongOf('Theo');
   await page.goto(`${base}/overview`);
   await settle(page);
   await page.getByRole('radio', { name: '7 days' }).click();
@@ -230,6 +243,7 @@ async function captureScreenshots() {
   await save('heatmap');
 
   // Hidden playlist rebuild: a friend's private playlist, library filtered to private contexts.
+  await playSongOf('lou');
   await page.goto(`${base}/playlists?context=${encodeURIComponent(privatePlaylist.context_uri)}`);
   await settle(page);
   await page.waitForFunction(() => !document.body.innerText.includes('Loading tracklist'), null, { timeout: 30000 });
@@ -238,6 +252,7 @@ async function captureScreenshots() {
   await save('playlists-rebuild');
 
   // Taste overlap.
+  await playSongOf('mira');
   await page.goto(`${base}/overlap`);
   await settle(page);
   await save('overlap');

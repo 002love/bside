@@ -18,7 +18,7 @@ For larger features or architectural changes, it's best to open a Discussion or 
 
 - **Rust** 1.88+ (`rustup`)
 - **Node.js** 22+ and `npm`
-- **Desktop app (optional)**: [Tauri CLI v2](https://v2.tauri.app/) (`npm install -g @tauri-apps/cli@^2`). On Linux, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, and `pkg-config`.
+- **Desktop app (optional)**: [Tauri CLI v2](https://v2.tauri.app/) (`npm install -g @tauri-apps/cli@^2`). On Linux, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, and `pkg-config`. Build it with `tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` inside `src-tauri/`; without that option the build asks for the key that signs updates.
 
 ### Running locally
 
@@ -49,6 +49,10 @@ Open <http://localhost:5173>.
 
 If you're working on the web dashboard, please read [DESIGN.md](DESIGN.md) for layout, styling, and interaction guidelines.
 
+### README pictures
+
+They are taken from `bside demo`, so they never contain real listening data. Build the web UI and the binary, then run `cd scripts/media && npm install && npm run capture` (needs Chrome or Chromium and `ffmpeg`). It also writes a full-quality `scripts/media/out/demo.mp4`. The demo's music catalog (`src/demo/catalog.json`) is rebuilt from Deezer's public API with `node scripts/media/catalog.mjs`.
+
 ## Running checks
 
 CI runs the following checks on every pull request — please make sure they pass locally before opening a PR:
@@ -68,7 +72,7 @@ cargo check --manifest-path src-tauri/Cargo.toml
 ## Branching & pull requests
 
 1. **Branch from `dev`** and **target `dev`** with your pull request.
-   - `main` is the release branch; merging `dev` into `main` triggers an automated release.
+   - `main` is the release branch; merging `dev` into `main` triggers an automated release (binaries, desktop installers and the `ghcr.io/002love/bside` image).
 2. **Use [Conventional Commits](https://www.conventionalcommits.org/)** for commit messages and PR titles, as releases calculate version bumps from them:
    - `feat:` / `feat(scope):` — new feature (minor version bump)
    - `fix:` / `fix(scope):` — bug fix (patch version bump)
@@ -83,5 +87,5 @@ cargo check --manifest-path src-tauri/Cargo.toml
 - `src/` — Rust CLI, Spotify/librespot integration, SQLite storage, axum HTTP/SSE API, and `demo` generator
 - `web/` — React + TypeScript + Vite + Tailwind CSS dashboard
 - `src-tauri/` — Tauri v2 desktop wrapper
-- `docs/` — Documentation and demo screenshots
+- `docs/` — Guides and the pictures in the README
 - `scripts/` — Install scripts and media capture helpers

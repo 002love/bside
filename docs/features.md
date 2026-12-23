@@ -1,0 +1,82 @@
+# What bside does
+
+## Friend Activity, in realtime
+
+- **Transport ladder** (`--transport auto`): Dealer WebSocket push (listening-activity and presence topics), then Mercury presence subscriptions (up to 50 friends), then spclient HTTP polling every `--interval` seconds (default 15, minimum 10). Push transports resync the whole feed every 60 s. While stuck on polling, bside retries push every 5 minutes. Errors back off exponentially, up to 10 minutes for polling and 60 s for reconnects. Pin one transport with `--transport dealer|mercury|poll`, and dump raw frames with `--debug-push`.
+- **Full metadata**: batched extended-metadata lookups (`TRACK_V4`, `EPISODE_V4`, album, artist) fill in all artists, album, duration, popularity, explicit flag, release date, label, ISRC and cover art. Podcast episodes are tracked too.
+- **Context for every play**: Liked Songs, public and private playlists (with owner when known), albums, artists, radio and DJ.
+- **You, too**: a hidden Spotify Connect observer device reports your own playback, so you appear in the feed and in your own stats.
+
+## Listen Along
+
+Follow a friend from the live feed, or enter a username, `spotify:user:` URI or profile link, and bside drives your Spotify to match them:
+
+- Starts their current track at their estimated position: time since they started it plus a latency offset (default +500 ms). It plays inside their playlist or album when that context can be shared.
+- Follows track changes in real time and pauses when they pause (optional). It re-seeks automatically when drift exceeds a threshold (default 5 s, adjustable from 1.5 to 60 s, with a 15 s cooldown).
+- If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
+- You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
+- Start it from a friend's card on the Now page, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
+
+## Hidden playlist rebuild and exports
+
+- Each logged play stores its context URI, type, owner and a private flag. Liked Songs appear as `spotify:user:<id>:collection`. A private playlist appears as a URI whose name and tracklist Spotify won't give you.
+- `bside contexts --private-only` lists them. `bside rebuild` turns one into a deduplicated tracklist with play counts and first and last seen times.
+- Formats: `table`, `urls` (one paste-ready `open.spotify.com` link per line), `m3u8`, `csv` and `json`. The Playlists view does the same with copy-links, copy-URI, M3U8 and CSV buttons, and can play the context.
+
+## Sessions, skips and repeats
+
+A per-listener state machine turns raw "now playing" presence into clean plays:
+
+- **One row per real listen.** After a restart or reconnect, in-progress plays are rehydrated from the database instead of being counted twice. Resuming the same track within 12 hours continues the same play, and listened time accumulates across pause/resume segments.
+- **Skipped**: a track of 30 s or longer that stopped before its halfway point. **Completed**: at least 80% listened. Skips stay in the history and in rebuilt playlists, but they are not plays: totals, top lists, charts and taste overlap leave them out.
+- **Repeats**: a genuine back-to-back replay counts as a second play once it has run for about half the track (at least 30 s), which rules out end-of-track heartbeats. Timer-inferred loops are off by default (`--max-inferred-repeats`).
+- **Stuck presence**: a feed stuck on "playing" is closed once, after the track length plus 5 minutes (15 minutes minimum). It never produces extra plays.
+- **Sessions**: one continuous listening stretch per person, ended by a pause or by going offline.
+- `bside repair` merges duplicate listens, removes DJ voice clips logged as tracks, and corrects skip flags left by older versions.
+
+## Stats, heatmap and taste overlap
+
+- **Stats** (`bside stats` and the You view): plays, listening time, unique tracks and artists, active days, current and longest streak, sessions and average session length, skip rate, average popularity with the most obscure and most mainstream track, top tracks and artists, most-skipped tracks, listening sources, release decades, weekday and hour charts, and a **7×24 weekday-by-hour heatmap** in local time.
+- **Genre taste map** (`bside genres` and Taste match in the You view): artist genres are fetched in the background and cached, giving a friends × genres map. Genre similarity is blended into the match score, so two friends who play different artists from the same scene still match.
+- **Versions**: a single and its album version have different Spotify links but the same ISRC, so top tracks, unique tracks and taste overlap count them as one track. History and rebuilt playlists keep the version that was played.
+- **Compatibility**: artist and track similarity (`0.75 × artists + 0.25 × tracks`), with genre similarity blended in once enough of both friends' plays are tagged. Each similarity is a **weighted cosine similarity** over play counts, with each count weighted by `ln(1 + plays)`. Heavy rotation counts for more, but a single looped song can't dominate.
+- **Taste bridges**: for each pair, in each direction, up to 4 tracks by artists you already share that the other person plays and you haven't heard (at most 2 per artist), plus up to 4 of their core artists you have never played, each with a starter track.
+- **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays.
+
+## Profiles, changelog and social graph
+
+- **Profile snapshots** every 30 minutes (`--profile-interval`), or on demand with `bside profiles --refresh`. Each snapshot records display name, avatar, follower and following counts, public playlists and recently played artists.
+- **Changelog** (`bside changes` and the Friends view) records renames, follower count changes, public playlists added and removed, new recently played artists, followers gained and lost, and follows and unfollows.
+- **Social graph**: follower and following lists for you and every tracked friend, with first-seen dates, mutuals, who in your circle follows whom, and new and removed connections over time.
+
+## Web dashboard
+
+`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/live`, `/listen-along`, `/party`, `/overview`, `/history`, `/playlists?context=…`, `/overlap`, `/friends?friend=…`).
+
+| View | What's there |
+| --- | --- |
+| **Now** | A card for every friend playing right now, with track, context (private and Liked Songs included), progress and Listen along. Below: streaks, repeats, new favorites and shared tracks, and what the others played last. Updates arrive over SSE. |
+| **Friends** | A page per friend: what they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
+| **Library: Playlists** | Every discovered playlist, album, Liked Songs and private context, as a list or cover gallery, with rebuilt tracklists and exports |
+| **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
+| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
+| **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
+
+Two more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice) and **Party queue** (from Now or the player's queue).
+
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+
+## Desktop app
+
+A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. The app is single-instance and opens external links in your browser. It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
+
+## Limits
+
+- **Spotify Premium is required.** librespot, which bside uses to talk to Spotify, does not work with other plans.
+- **Visibility.** Only friends who have enabled *Share my listening activity on Spotify* show up. This is the same data as the Friend Activity panel in Spotify's desktop app.
+- **Rebuilds only see what was played.** bside captures only tracks that were actually played while a logger was running (`watch`, `service`, `ui` or the desktop app). It never sees unplayed tracks in a private playlist or Liked Songs. Rebuilt lists are ordered by play count, not by the original playlist order. Without `--friend`, a query like `-c liked_songs` merges everyone's Liked Songs.
+- **Unofficial API.** bside relies on librespot and Spotify's internal endpoints (spclient, Dealer, Mercury, connect-state). These are undocumented and may change without notice. Use them responsibly.
+- **One logger per account.** Each `watch`, `service`, logging `ui` and desktop app opens its own Spotify session and writes to the database. Run one at a time, and use `bside ui --no-log` to browse while the service logs.
+- **Playback control needs an open Spotify client.** The player bar and Listen Along send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
+- **Polling floor.** HTTP polling is clamped to a 10-second minimum.
+- **Genres.** Spotify no longer ships genres in its protobuf metadata, so bside looks them up from Web API artist objects (batches of 50, with your session token) and caches them. Many smaller artists have no genres; their plays are left out of the genre map. Spotify deprecated audio features (energy, tempo) in November 2024, so they aren't used.
