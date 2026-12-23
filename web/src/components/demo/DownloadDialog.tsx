@@ -1,0 +1,454 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { AnimatePresence, motion } from 'motion/react';
+import { ArrowLeft, ArrowUpRight, Check, Download, Send, Server, X } from 'lucide-react';
+import { AppleIcon, LinuxIcon, WindowsIcon } from '@/components/demo/systemIcons';
+import { CopyButton } from '@/components/settings/CopyButton';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { copyText } from '@/lib/clipboard';
+import {
+  detectSystem,
+  downloadLink,
+  fetchInstallers,
+  isIntelMac,
+  type Installer,
+  type InstallerFile,
+  type InstallerFiles,
+  type System,
+} from '@/lib/download';
+import { INSTALL_URL, LATEST_RELEASE_URL, REPO_URL } from '@/lib/project';
+import { cn } from '@/lib/utils';
+
+const TITLE_CLASS =
+  'font-display pr-12 text-[26px] leading-tight font-bold tracking-[-0.035em] text-white outline-none';
+const BUTTON_CLASS =
+  'tactile-press inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-[14px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
+const QUIET_CLASS = cn(BUTTON_CLASS, 'bg-[#24242b] text-white hover:bg-[#30303a]');
+const BRIGHT_CLASS = cn(BUTTON_CLASS, 'bg-white text-[#09090b] hover:bg-white/90');
+const LINK_CLASS =
+  'rounded-[4px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
+
+type Row = {
+  system: System;
+  name: string;
+  note: string;
+  icon: ReactNode;
+  installers: { id: Installer; label: string }[];
+};
+
+const ROWS: Row[] = [
+  {
+    system: 'windows',
+    name: 'Windows',
+    note: 'Windows 10 and 11',
+    icon: <WindowsIcon />,
+    installers: [{ id: 'windows', label: 'Download' }],
+  },
+  {
+    system: 'mac',
+    name: 'Mac',
+    note: 'See which chip you have in the Apple menu, About This Mac',
+    icon: <AppleIcon />,
+    installers: [
+      { id: 'mac-arm', label: 'Apple M chip' },
+      { id: 'mac-intel', label: 'Intel' },
+    ],
+  },
+  {
+    system: 'linux',
+    name: 'Linux',
+    note: 'Ubuntu and Debian, Fedora, or any other',
+    icon: <LinuxIcon />,
+    installers: [
+      { id: 'deb', label: '.deb' },
+      { id: 'rpm', label: '.rpm' },
+      { id: 'appimage', label: 'AppImage' },
+    ],
+  },
+];
+
+function Command({ children }: { children: string }) {
+  return (
+    <span className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <code className="min-w-0 rounded-[8px] bg-[#1b1b21] px-3 py-2 font-mono text-[13px] break-all text-white">
+        {children}
+      </code>
+      <CopyButton look="link" text={children} label="Copy" />
+    </span>
+  );
+}
+
+/** The name of a button or place on the visitor's screen, easy to spot in the text. */
+function Name({ children }: { children: string }) {
+  return <strong className="font-semibold">{children}</strong>;
+}
+
+const SIGN_IN = (
+  <>
+    Open bside and press <Name>Continue with Spotify</Name>.
+  </>
+);
+const RUN_IN_FOLDER = 'Open a terminal in the folder with the file and run:';
+
+/** What to do with the file, with the warnings that Windows and macOS are going to show. */
+function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[] {
+  switch (installer) {
+    case 'windows':
+      return [
+        <>
+          Open the file you just downloaded. If your browser holds it back, open the menu next to it
+          in the list of downloads and choose <Name>Keep</Name>.
+        </>,
+        <>
+          If Windows says it protected your PC, press <Name>More info</Name>, then{' '}
+          <Name>Run anyway</Name>.
+        </>,
+        SIGN_IN,
+      ];
+    case 'mac-arm':
+    case 'mac-intel':
+      return [
+        <>
+          Open the file and drag bside into <Name>Applications</Name>.
+        </>,
+        <>
+          Open bside. Your Mac blocks it the first time, so press <Name>Done</Name>.
+        </>,
+        <>
+          Go to <Name>System Settings</Name>, <Name>Privacy & Security</Name>, scroll down and press{' '}
+          <Name>Open Anyway</Name>.
+        </>,
+        <>
+          In bside, press <Name>Continue with Spotify</Name>.
+        </>,
+      ];
+    case 'deb':
+    case 'rpm':
+      return [
+        <>
+          {RUN_IN_FOLDER}
+          <Command>{`sudo ${installer === 'deb' ? 'apt' : 'dnf'} install ./${name}`}</Command>
+        </>,
+        SIGN_IN,
+      ];
+    case 'appimage':
+      return [
+        <>
+          {RUN_IN_FOLDER}
+          <Command>{`chmod +x ${name} && ./${name}`}</Command>
+        </>,
+        <>
+          In bside, press <Name>Continue with Spotify</Name>.
+        </>,
+      ];
+  }
+}
+
+function installNote(installer: Installer): ReactNode {
+  switch (installer) {
+    case 'windows':
+      return 'Windows warns about new apps that few people have installed yet, and bside is one of them.';
+    case 'mac-arm':
+    case 'mac-intel':
+      return (
+        <>
+          Macs block apps without a paid Apple certificate, and bside doesn’t have one. If yours
+          says that bside is damaged, paste this into Terminal and open it again:
+          <Command>xattr -cr /Applications/bside.app</Command>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+/** On a phone there is nothing to install, so the page goes to the computer instead. */
+function OnPhone() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState(false);
+  const send = async () => {
+    const url = downloadLink();
+    if (navigator.share) {
+      // Rejects when the person closes the share sheet.
+      await navigator.share({ title: 'bside', url }).catch(() => undefined);
+      return;
+    }
+    setCopied(await copyText(url, ref.current ?? undefined));
+  };
+  return (
+    <div ref={ref}>
+      <Dialog.Title className={TITLE_CLASS}>bside runs on a computer</Dialog.Title>
+      <p className="mt-2 text-[15px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
+        Open this page on your Windows, Mac or Linux computer to download it. bside is free, and you
+        need Spotify Premium.
+      </p>
+      <button type="button" onClick={() => void send()} className={cn(BRIGHT_CLASS, 'mt-6')}>
+        {copied ? <Check className="h-4 w-4" /> : <Send className="h-4 w-4" />}
+        {copied ? 'Link copied' : 'Send the link to my computer'}
+      </button>
+    </div>
+  );
+}
+
+function Choice({
+  system,
+  files,
+  failed,
+  onDownload,
+}: {
+  system: System | null;
+  files: InstallerFiles;
+  failed: boolean;
+  onDownload: (installer: Installer, file: InstallerFile) => void;
+}) {
+  const [intel, setIntel] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    if (system === 'mac') void isIntelMac().then((answer) => !gone && setIntel(answer));
+    return () => {
+      gone = true;
+    };
+  }, [system]);
+
+  const suggested: Partial<Record<System, Installer>> = {
+    windows: 'windows',
+    mac: intel ? 'mac-intel' : 'mac-arm',
+  };
+  // The visitor's own system comes first.
+  const rows = [...ROWS].sort(
+    (a, b) => Number(b.system === system) - Number(a.system === system),
+  );
+
+  return (
+    <>
+      <Dialog.Title className={TITLE_CLASS}>Get bside</Dialog.Title>
+      <p className="mt-2 text-[15px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
+        Free and open source. You need Spotify Premium.
+      </p>
+
+      <ul className="mt-5 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
+        {rows.map((row) => (
+          <li
+            key={row.system}
+            className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4 text-white"
+          >
+            {row.icon}
+            <div className="min-w-0 flex-1">
+              <h3 className="text-[16px] font-semibold tracking-[-0.01em]">{row.name}</h3>
+              <p className="mt-0.5 text-[14px] leading-snug text-pretty text-[var(--ink-secondary)]">
+                {row.note}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:pl-10">
+              {row.installers.map(({ id, label }) => {
+                const file = files[id];
+                return (
+                  <a
+                    key={id}
+                    href={file?.url ?? LATEST_RELEASE_URL}
+                    {...(file ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
+                    onClick={() => file && onDownload(id, file)}
+                    aria-label={`Download for ${row.name}${label === 'Download' ? '' : `, ${label}`}`}
+                    className={
+                      row.system === system && suggested[system] === id
+                        ? BRIGHT_CLASS
+                        : QUIET_CLASS
+                    }
+                  >
+                    <Download className="h-4 w-4" />
+                    {label}
+                  </a>
+                );
+              })}
+            </div>
+          </li>
+        ))}
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4 text-white">
+          <Server className="h-6 w-6 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[16px] font-semibold tracking-[-0.01em]">Home server</h3>
+            <p className="mt-0.5 text-[14px] leading-snug text-[var(--ink-secondary)]">
+              Runs day and night, with Docker
+            </p>
+          </div>
+          <a
+            href={`${REPO_URL}/blob/main/docs/docker.md`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={QUIET_CLASS}
+          >
+            Guide
+            <ArrowUpRight className="h-4 w-4" />
+          </a>
+        </li>
+      </ul>
+
+      <p className="mt-5 text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+        {failed && 'GitHub isn’t answering, so the buttons open its download page. '}
+        <a href={INSTALL_URL} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+          Other ways to install
+        </a>
+      </p>
+    </>
+  );
+}
+
+function AfterDownload({
+  installer,
+  file,
+  onBack,
+}: {
+  installer: Installer;
+  file: InstallerFile;
+  onBack: () => void;
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
+  const note = installNote(installer);
+  return (
+    <>
+      <Dialog.Title
+        ref={headingRef}
+        tabIndex={-1}
+        className={TITLE_CLASS}
+      >
+        bside is downloading
+      </Dialog.Title>
+      <p className="mt-2 text-[15px] leading-relaxed text-[var(--ink-secondary)]">
+        Nothing happened?{' '}
+        <a href={file.url} className={LINK_CLASS}>
+          Download it again
+        </a>
+      </p>
+      <ol className="mt-6 space-y-5">
+        {installSteps(installer, file).map((step, index) => (
+          <li key={index} className="flex gap-4 text-[16px] leading-relaxed text-white">
+            <span className="w-4 shrink-0 font-semibold text-[var(--accent-ember)] tabular-nums">
+              {index + 1}
+            </span>
+            <div className="min-w-0 flex-1 text-pretty">{step}</div>
+          </li>
+        ))}
+      </ol>
+      {note && (
+        <div className="mt-6 border-t border-[var(--hairline)] pt-5 text-[14px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
+          {note}
+        </div>
+      )}
+      <button type="button" onClick={onBack} className={cn(QUIET_CLASS, 'mt-7')}>
+        <ArrowLeft className="h-4 w-4" />
+        Other systems
+      </button>
+    </>
+  );
+}
+
+function DownloadPages() {
+  const [system] = useState(() => detectSystem());
+  const [files, setFiles] = useState<InstallerFiles>({});
+  const [failed, setFailed] = useState(false);
+  const [chosen, setChosen] = useState<{ installer: Installer; file: InstallerFile } | null>(null);
+
+  useEffect(() => {
+    if (system === 'phone') return;
+    let gone = false;
+    fetchInstallers().then(
+      (found) => !gone && setFiles(found),
+      () => !gone && setFailed(true),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [system]);
+
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={chosen ? 'after' : 'choice'}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: MOTION_DURATION.swap, ease: EASE_SMOOTH_OUT }}
+      >
+        {system === 'phone' ? (
+          <OnPhone />
+        ) : chosen ? (
+          <AfterDownload {...chosen} onBack={() => setChosen(null)} />
+        ) : (
+          <Choice
+            system={system}
+            files={files}
+            failed={failed}
+            onDownload={(installer, file) => setChosen({ installer, file })}
+          />
+        )}
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+/** Where visitors of the public demo get bside: a file for their system, then how to open it. */
+export function DownloadDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const openerRef = useRef<HTMLElement | null>(null);
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
+      <AnimatePresence>
+        {open && (
+          <Dialog.Portal forceMount>
+            <Dialog.Overlay forceMount asChild>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { duration: MOTION_DURATION.overlayEnter } }}
+                exit={{ opacity: 0, transition: { duration: MOTION_DURATION.overlayExit } }}
+                className="fixed inset-0 z-[96] bg-black/72"
+              />
+            </Dialog.Overlay>
+            <div className="pointer-events-none fixed inset-0 z-[97] flex items-end justify-center sm:items-center sm:p-8">
+              <Dialog.Content
+                forceMount
+                asChild
+                aria-describedby={undefined}
+                onOpenAutoFocus={(event) => {
+                  // The dialog itself takes the focus, so that no button looks chosen already.
+                  event.preventDefault();
+                  openerRef.current =
+                    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                  (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+                }}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  if (openerRef.current?.isConnected) {
+                    openerRef.current.focus({ preventScroll: true });
+                  }
+                }}
+              >
+                <motion.div
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    transition: { duration: MOTION_DURATION.overlayEnter, ease: EASE_SMOOTH_OUT },
+                  }}
+                  exit={{
+                    opacity: 0,
+                    y: 14,
+                    transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
+                  }}
+                  className="pointer-events-auto relative max-h-[92dvh] w-full max-w-[620px] overflow-y-auto overscroll-contain rounded-t-[20px] border border-[var(--hairline-strong)] bg-[#111114] p-6 pb-8 text-white shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none sm:rounded-[20px] sm:p-8"
+                >
+                  <DownloadPages />
+                  <Dialog.Close
+                    aria-label="Close"
+                    className="tactile-press absolute top-4 right-4 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:top-6 sm:right-6"
+                  >
+                    <X className="h-5 w-5" />
+                  </Dialog.Close>
+                </motion.div>
+              </Dialog.Content>
+            </div>
+          </Dialog.Portal>
+        )}
+      </AnimatePresence>
+    </Dialog.Root>
+  );
+}

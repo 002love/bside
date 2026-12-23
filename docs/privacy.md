@@ -22,7 +22,7 @@ Everything bside records lives in one directory on your machine:
 
 ## What leaves your computer
 
-There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay, the party queue and Jams. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts. `bside demo` never contacts the shared relay, and gets its pictures from Deezer.
+There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay, the party queue and Jams. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts. `bside demo` never contacts the shared relay, and gets its pictures from Deezer. When someone opens **Get bside** in the public demo, their browser asks GitHub for the newest installers.
 
 ### Your Spotify history
 
@@ -58,11 +58,12 @@ It goes through the same relay by default, so guests can join from any network. 
 
 ### Jam
 
-A [Jam](jam.md) goes through the same relay as the party queue. bside contacts it when you start a Jam or press **Join**, not before, and stops when you leave. For the host everything under [Party queue](#party-queue) is true here too, except that a Jam cannot do without a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
+A [Jam](jam.md) goes through the same relay as the party queue. bside contacts it when you start a Jam, press **Join** or paste a link on the Jam page, not before, and stops when you leave. For the host everything under [Party queue](#party-queue) is true here too, except that a Jam cannot do without a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
 
 - **What the relay passes on**: the names of the people who listen, which are their Spotify display names; whether each of them hears the same, is paused or has a problem such as a closed Spotify; and what they do in the room, such as a skip or a new song. Everyone with the link can see the names.
 - **What never leaves your bside**: your Spotify login and tokens. Each bside controls only its own Spotify, and nobody else's can be reached through the relay. No music goes through it either.
 - **If you join**: the relay you connect to is the one in the link, so it may belong to somebody else. It sees your IP address, like any server, and tells it to the host's bside. It can tell your bside which song to play, pause or seek to, and nothing else.
+- **The address of your bside**: if you enter it on the page behind a link, it stays in your browser and is not sent to the relay.
 - **The clock**: while the Jam is on, bside asks the relay for the time now and then to compare clocks.
 
 ## Who can open your dashboard

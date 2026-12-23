@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isJamLink } from '@/lib/jamLink';
 
 export type NavKey =
   | 'live'
@@ -30,6 +31,8 @@ export interface AppRouteState {
   activeTab: NavKey;
   focusedContextUri: string | null;
   focusedFriendUri: string | null;
+  /** The Jam somebody was invited to: `/jam?link=…`. */
+  jamLink: string | null;
 }
 
 export interface UseAppRouterResult extends AppRouteState {
@@ -37,6 +40,7 @@ export interface UseAppRouterResult extends AppRouteState {
   navigatePlaylist: (contextUri: string) => void;
   navigateFriend: (friendUri: string | null) => void;
   clearPlaylistContext: () => void;
+  clearJamLink: () => void;
 }
 
 const TAB_TO_PATH: Record<NavKey, string> = {
@@ -89,11 +93,13 @@ export function parseLocation(pathname: string, search: string): AppRouteState {
 
   const rawContext = activeTab === 'playlists' ? params.get('context') : null;
   const rawFriend = activeTab === 'profiles' ? params.get('friend') : null;
+  const rawJamLink = activeTab === 'jam' ? params.get('link') : null;
 
   return {
     activeTab,
     focusedContextUri: rawContext && rawContext.trim() !== '' ? rawContext : null,
     focusedFriendUri: rawFriend && rawFriend.trim() !== '' ? rawFriend : null,
+    jamLink: rawJamLink && isJamLink(rawJamLink) ? rawJamLink.trim() : null,
   };
 }
 
@@ -105,6 +111,8 @@ export function buildUrl(route: AppRouteState): string {
     params.set('context', route.focusedContextUri);
   } else if (route.activeTab === 'profiles' && route.focusedFriendUri) {
     params.set('friend', route.focusedFriendUri);
+  } else if (route.activeTab === 'jam' && route.jamLink) {
+    params.set('link', route.jamLink);
   }
 
   const query = params.toString();
@@ -123,6 +131,7 @@ export function useAppRouter(): UseAppRouterResult {
         activeTab: 'live',
         focusedContextUri: null,
         focusedFriendUri: null,
+        jamLink: null,
       };
     }
     return parseLocation(window.location.pathname, window.location.search);
@@ -169,6 +178,7 @@ export function useAppRouter(): UseAppRouterResult {
         activeTab: tab,
         focusedContextUri: null,
         focusedFriendUri: null,
+        jamLink: null,
       });
     },
     [pushRoute],
@@ -180,6 +190,7 @@ export function useAppRouter(): UseAppRouterResult {
         activeTab: 'playlists',
         focusedContextUri: contextUri,
         focusedFriendUri: null,
+        jamLink: null,
       });
     },
     [pushRoute],
@@ -191,21 +202,17 @@ export function useAppRouter(): UseAppRouterResult {
         activeTab: 'profiles',
         focusedContextUri: null,
         focusedFriendUri: friendUri && friendUri.trim() !== '' ? friendUri : null,
+        jamLink: null,
       });
     },
     [pushRoute],
   );
 
-  const clearPlaylistContext = useCallback(() => {
+  /** Changes the address without a step to go back to. */
+  const replaceRoute = useCallback((change: (prev: AppRouteState) => AppRouteState) => {
     setRoute((prev) => {
-      if (prev.activeTab !== 'playlists' || prev.focusedContextUri === null) {
-        return prev;
-      }
-      const next: AppRouteState = {
-        activeTab: 'playlists',
-        focusedContextUri: null,
-        focusedFriendUri: null,
-      };
+      const next = change(prev);
+      if (next === prev) return prev;
       const nextUrl = buildUrl(next);
       if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
         window.history.replaceState(null, '', nextUrl);
@@ -214,13 +221,30 @@ export function useAppRouter(): UseAppRouterResult {
     });
   }, []);
 
+  const clearPlaylistContext = useCallback(
+    () =>
+      replaceRoute((prev) =>
+        prev.activeTab === 'playlists' && prev.focusedContextUri !== null
+          ? { ...prev, focusedContextUri: null }
+          : prev,
+      ),
+    [replaceRoute],
+  );
+
+  const clearJamLink = useCallback(
+    () => replaceRoute((prev) => (prev.jamLink === null ? prev : { ...prev, jamLink: null })),
+    [replaceRoute],
+  );
+
   return {
     activeTab: route.activeTab,
     focusedContextUri: route.focusedContextUri,
     focusedFriendUri: route.focusedFriendUri,
+    jamLink: route.jamLink,
     navigateTab,
     navigatePlaylist,
     navigateFriend,
     clearPlaylistContext,
+    clearJamLink,
   };
 }

@@ -4,8 +4,8 @@
 //
 //   node scripts/updater-manifest.mjs v0.19.0 dist [tauri.conf.json]
 //
-// The updater refuses the whole file when one entry is broken, so every platform has to be there,
-// and every signature is checked here the way the app will check it.
+// The updater refuses the whole file when one entry is broken, so every signature is checked here
+// the way the app will check it. Only macOS may be missing: it joins a release that is already out.
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import fs from "node:fs";
@@ -24,6 +24,9 @@ const PLATFORMS = {
   "windows-x86_64-msi": "x86_64-windows.msi",
   "windows-x86_64-nsis": "x86_64-windows-setup.exe",
 };
+
+// Built last. The app offers a Mac no version without its entry, see src/update/mod.rs.
+const MAY_FOLLOW_LATER = new Set(["darwin-aarch64-app", "darwin-x86_64-app"]);
 
 // What comes before the 32 bytes of an Ed25519 key in the DER format Node reads.
 const ED25519_DER_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -78,8 +81,7 @@ function checkSignature(signature, content, publicKey, version) {
   }
 }
 
-function readPlatform(tag, dist, suffix, publicKey) {
-  const name = `bside-${tag}-${suffix}`;
+function readPlatform(tag, dist, name, publicKey) {
   const file = path.join(dist, name);
   for (const needed of [file, `${file}.sig`]) {
     if (!fs.existsSync(needed)) {
@@ -106,8 +108,13 @@ function main([tag = "", dist = "", configPath]) {
   const platforms = {};
   const problems = [];
   for (const [platform, suffix] of Object.entries(PLATFORMS)) {
+    const name = `bside-${tag}-${suffix}`;
+    if (MAY_FOLLOW_LATER.has(platform) && !fs.existsSync(path.join(dist, name))) {
+      console.log(`${platform} is not built yet`);
+      continue;
+    }
     try {
-      platforms[platform] = readPlatform(tag, dist, suffix, publicKey);
+      platforms[platform] = readPlatform(tag, dist, name, publicKey);
     } catch (err) {
       problems.push(`${platform}: ${err.message}`);
     }

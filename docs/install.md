@@ -1,4 +1,4 @@
-# Installing and updating
+# Installing, updating and uninstalling
 
 Only want to look around? <https://bside.dentry.rocks> runs in your browser, with made-up friends. `bside demo` does the same on your own computer: see [the demo](#the-demo).
 
@@ -24,6 +24,7 @@ Installs `bside.exe` to `%LOCALAPPDATA%\bside\bin` and adds it to your user `PAT
 
 Installers are attached to every [GitHub Release](https://github.com/002love/bside/releases): `.dmg` for macOS (Apple Silicon and Intel), `.msi` and `-setup.exe` for Windows, and `.deb`, `.rpm`, `.AppImage` and `-linux-desktop.tar.gz` for Linux x86_64.
 
+- **Windows**: the files are not signed yet, so Windows warns about them. If the browser holds the download back, choose **Keep**. If a blue window says *"Windows protected your PC"*, press **More info**, then **Run anyway**. Why that is so, and how to check a file: [Code signing policy](code-signing.md).
 - **macOS**: drag `bside.app` into `/Applications`. Releases are ad-hoc signed rather than Apple-notarized, so Gatekeeper quarantines browser-downloaded `.dmg` files and reports *"bside is damaged and can't be opened"*. Clear the quarantine attribute once after copying:
   ```bash
   xattr -cr /Applications/bside.app
@@ -86,10 +87,21 @@ Pass `--seed <N>` to get a different dataset. The same seed always produces the 
 
 ## Updating
 
-bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it.
+bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it. A Mac can hear about a new version a little later than other computers, because the macOS files are built last.
 
 - **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
 - **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.19.0 do not have this command, so run the [installer](#macos-and-linux) again.
 - **Docker**: run `docker compose pull && docker compose up -d`.
 
 A dashboard that is open in another terminal keeps running the old version until you restart it. How to turn the daily check off is under [Data & privacy](privacy.md).
+
+## Uninstalling
+
+1. If you set up the background service, remove it first: `bside service uninstall`.
+2. Remove the program:
+   - **Windows app**: Settings → Apps → Installed apps → bside → **Uninstall**.
+   - **macOS app**: turn off **Launch at Login** in the menu of the bside icon in the menu bar, quit bside and move it from Applications to the Trash.
+   - **Linux app**: turn off **Launch at Login** in the menu of the tray icon and quit bside. Then run `sudo apt remove bside` or `sudo dnf remove bside`, or delete the AppImage or the unpacked archive.
+   - **CLI**: delete `~/.local/bin/bside`. On Windows delete `%LOCALAPPDATA%\bside\bin` and take it out of your user `PATH`.
+   - **Docker**: `docker compose down`.
+3. Your history and your sign-in stay on the computer, in case you come back. To delete them too, delete the [data directory](privacy.md#where-your-data-is). With Docker, `docker compose down -v` deletes them.

@@ -72,7 +72,7 @@ cargo check --manifest-path src-tauri/Cargo.toml
 ## Branching & pull requests
 
 1. **Branch from `dev`** and **target `dev`** with your pull request.
-   - `main` is the release branch; merging `dev` into `main` triggers an automated release (binaries, desktop installers and the `ghcr.io/002love/bside` image).
+   - `main` is the release branch; merging `dev` into `main` triggers an automated release (binaries, desktop installers and the `ghcr.io/002love/bside` image). It goes out for Windows and Linux first, and the macOS files join it once they are built. If their build fails, run the failed jobs again within a week.
 2. **Use [Conventional Commits](https://www.conventionalcommits.org/)** for commit messages and PR titles, as releases calculate version bumps from them:
    - `feat:` / `feat(scope):` — new feature (minor version bump)
    - `fix:` / `fix(scope):` — bug fix (patch version bump)

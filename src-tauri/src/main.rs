@@ -19,6 +19,7 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
 use url::Url;
 
+mod links;
 mod update;
 
 struct AppState {
@@ -180,6 +181,7 @@ fn main() {
             MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
@@ -211,7 +213,7 @@ fn main() {
             });
             update::spawn_installer(app.handle().clone(), updates);
 
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.clone()))
                 .title("bside")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(920.0, 620.0)
@@ -233,6 +235,7 @@ fn main() {
                     }
                 })
                 .build()?;
+            links::follow(app.handle(), url);
 
             match setup_tray(app) {
                 Ok(()) => {

@@ -103,7 +103,7 @@ It opens at <http://127.0.0.1:8787>. To collect songs all the time, also when th
 
 | Guide | What is in it |
 | --- | --- |
-| [Installing and updating](docs/install.md) | Every system, building from source, servers without a screen |
+| [Installing and updating](docs/install.md) | Every system, building from source, servers without a screen, uninstalling |
 | [Docker](docs/docker.md) | Compose files, home server, signing in, backups |
 | [What bside does](docs/features.md) | Every feature in detail, and its limits |
 | [Commands](docs/commands.md) | The whole command line, with examples |
@@ -113,6 +113,7 @@ It opens at <http://127.0.0.1:8787>. To collect songs all the time, also when th
 | [README cards and OBS](docs/cards.md) | Cards for GitHub, overlay for streams |
 | [Running your own relay](docs/relay.md) | For cards, parties and Jams without our server |
 | [Data and privacy](docs/privacy.md) | What is stored, what is sent and to whom |
+| [Code signing policy](docs/code-signing.md) | Why Windows warns, who approves releases, how to check a file |
 | [How it works](docs/how-it-works.md) | Architecture and the HTTP API |
 
 ## Contributing

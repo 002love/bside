@@ -7,6 +7,7 @@ import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { DemoStrip } from './DemoStrip';
 import { DemoWelcome } from './DemoWelcome';
+import { DownloadDialog } from './DownloadDialog';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,23 +69,46 @@ describe('usePublicDemo', () => {
   });
 });
 
-describe('DemoWelcome', () => {
-  const button = () =>
-    [...document.querySelectorAll('button')].find((el) => el.textContent === 'Try the demo');
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find((el) => el.textContent === label);
+const noop = () => {};
 
+describe('DemoWelcome', () => {
   it('opens the demo from the button and with Escape', async () => {
     const onClose = vi.fn();
-    await act(async () => root.render(<DemoWelcome open onClose={onClose} />));
-    await act(async () => button()?.click());
+    await act(async () => root.render(<DemoWelcome open onClose={onClose} onGet={noop} />));
+    await act(async () => button('Try the demo')?.click());
     await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it('links to the install guide', async () => {
-    await act(async () => root.render(<DemoWelcome open onClose={() => {}} />));
-    expect(document.querySelector<HTMLAnchorElement>('[role="dialog"] a')?.href).toBe(
-      'https://github.com/002love/bside#install',
+  it('offers bside itself', async () => {
+    const onGet = vi.fn();
+    await act(async () => root.render(<DemoWelcome open onClose={noop} onGet={onGet} />));
+    await act(async () => button('Get bside')?.click());
+    expect(onGet).toHaveBeenCalledOnce();
+  });
+
+  it('stays when Escape closes the download window on top of it', async () => {
+    const onClose = vi.fn();
+    const onCloseDownload = vi.fn();
+    reply({}, 503);
+    await act(async () =>
+      root.render(
+        <>
+          <DemoWelcome open onClose={onClose} onGet={noop} />
+          <DownloadDialog open onClose={onCloseDownload} />
+        </>,
+      ),
     );
+    await act(
+      async () =>
+        void document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(onCloseDownload).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('is shown once per browser', () => {
@@ -94,10 +118,65 @@ describe('DemoWelcome', () => {
   });
 });
 
-it('DemoStrip links to the repository and the install guide', async () => {
-  await act(async () => root.render(<DemoStrip />));
-  expect([...container.querySelectorAll('a')].map((link) => link.href)).toEqual([
-    'https://github.com/002love/bside',
-    'https://github.com/002love/bside#install',
-  ]);
+it('DemoStrip links to the repository and offers bside itself', async () => {
+  const onGet = vi.fn();
+  await act(async () => root.render(<DemoStrip onGet={onGet} />));
+  expect(container.querySelector('a')?.href).toBe('https://github.com/002love/bside');
+  await act(async () => button('Get bside')?.click());
+  expect(onGet).toHaveBeenCalledOnce();
+});
+
+describe('DownloadDialog', () => {
+  const RELEASE = 'https://github.com/002love/bside/releases/download/v1.2.3/';
+  const SETUP = 'bside-v1.2.3-x86_64-windows-setup.exe';
+  const visitWith = (userAgent: string) =>
+    vi.stubGlobal('navigator', { userAgent, maxTouchPoints: 0 });
+  const link = (label: string) =>
+    document.querySelector<HTMLAnchorElement>(`a[aria-label="${label}"]`);
+  const show = () => act(async () => root.render(<DownloadDialog open onClose={noop} />));
+
+  // A good answer is kept for the whole visit, so the failures in this file have to come first.
+  it('leads to GitHub when the files are not known', async () => {
+    visitWith('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    reply({ message: 'rate limited' }, 403);
+    await show();
+    expect(link('Download for Windows')?.href).toBe(
+      'https://github.com/002love/bside/releases/latest',
+    );
+    expect(document.body.textContent).toContain('GitHub isn’t answering');
+  });
+
+  it('starts with the system of the visitor and explains what to do with the file', async () => {
+    visitWith('Mozilla/5.0 (X11; Linux x86_64)');
+    reply([
+      {
+        tag_name: 'v1.2.3',
+        draft: false,
+        prerelease: false,
+        assets: [{ name: SETUP, browser_download_url: RELEASE + SETUP }],
+      },
+    ]);
+    await show();
+    expect([...document.querySelectorAll('h3')].map((el) => el.textContent)).toEqual([
+      'Linux',
+      'Windows',
+      'Mac',
+      'Home server',
+    ]);
+
+    const windows = link('Download for Windows');
+    expect(windows?.href).toBe(RELEASE + SETUP);
+    await act(async () => windows?.click());
+    expect(document.body.textContent).toContain('press More info, then Run anyway');
+
+    await act(async () => button('Other systems')?.click());
+    expect(link('Download for Windows')).not.toBeNull();
+  });
+
+  it('sends people on a phone to their computer', async () => {
+    visitWith('Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)');
+    await show();
+    expect(document.body.textContent).toContain('bside runs on a computer');
+    expect(link('Download for Windows')).toBeNull();
+  });
 });
