@@ -275,163 +275,68 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
 
-  build-macos:
-    name: Build macOS (CLI + Desktop, ${{ matrix.asset_suffix }})
+  # Build both macOS architectures on Apple Silicon (`macos-15`), which is faster
+  # than the shrinking Intel runner pool. If GitHub fails to allocate a runner in
+  # time (job cancelled before starting), fall back automatically to `macos-26`.
+  build-macos-arm64:
+    name: Build macOS (CLI + Desktop, aarch64-macos)
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    # Intel runner avoids GitHub Actions' macOS arm64 capacity queue timeouts
-    # while cross-compiling aarch64-apple-darwin. It is slow, so each architecture
-    # has its own runner, and a cold build needs well over 10 minutes.
-    runs-on: macos-15-intel
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            asset_suffix: aarch64-macos
-          - target: x86_64-apple-darwin
-            asset_suffix: x86_64-macos
-    steps:
-      - name: Checkout release commit
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.ref }}
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      target: aarch64-apple-darwin
+      asset_suffix: aarch64-macos
+      runner: macos-15
+    secrets: inherit
 
-      - name: Download prebuilt Web UI
-        uses: actions/download-artifact@v8
-        with:
-          name: web-dist
-          path: web/dist
+  build-macos-arm64-fallback:
+    name: Build macOS fallback (CLI + Desktop, aarch64-macos)
+    needs: [prepare, build-macos-arm64]
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.skip != 'true' &&
+      needs.build-macos-arm64.result == 'cancelled'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      target: aarch64-apple-darwin
+      asset_suffix: aarch64-macos
+      runner: macos-26
+    secrets: inherit
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+  build-macos-x64:
+    name: Build macOS (CLI + Desktop, x86_64-macos)
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      target: x86_64-apple-darwin
+      asset_suffix: x86_64-macos
+      runner: macos-15
+    secrets: inherit
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-          # Otherwise a build that runs out of time leaves the next one just as cold.
-          cache-on-failure: true
-
-      - name: Install Tauri CLI
-        uses: taiki-e/install-action@v2
-        with:
-          tool: tauri-cli
-
-      - name: Sync release version into Tauri metadata (if needed)
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          set -euo pipefail
-          VERSION="${TAG#v}" python3 - <<'PY'
-          import json, os, re
-          version = os.environ["VERSION"]
-          conf_path = "src-tauri/tauri.conf.json"
-          with open(conf_path, "r", encoding="utf-8") as f:
-              conf = json.load(f)
-          if conf.get("version") != version:
-              conf["version"] = version
-              with open(conf_path, "w", encoding="utf-8") as f:
-                  json.dump(conf, f, indent=2)
-                  f.write("\n")
-          cargo_path = "src-tauri/Cargo.toml"
-          with open(cargo_path, "r", encoding="utf-8") as f:
-              cargo = f.read()
-          updated = re.sub(r'^version = "[^"]*"', f'version = "{version}"', cargo, count=1, flags=re.M)
-          if updated != cargo:
-              with open(cargo_path, "w", encoding="utf-8") as f:
-                  f.write(updated)
-          PY
-
-      # One cargo run for both binaries. Built one after the other, each compiled the bside
-      # crate again, and SQLite too: Tauri sets MACOSX_DEPLOYMENT_TARGET for its own build only.
-      - name: Build and collect macOS CLI and desktop installer bundle
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
-          NO_STRIP: "true"
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-        run: |
-          set -euo pipefail
-          if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-            # Ad-hoc sign the .app bundle before DMG creation so Apple Silicon
-            # accepts the signature once macOS quarantine is cleared.
-            export APPLE_SIGNING_IDENTITY="-"
-            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-          fi
-
-          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
-          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-            # A fork has no key to sign updates with, and the build would stop without one.
-            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
-          fi
-          printf '%s\n' "${OVERRIDE}" > src-tauri/ci-override.json
-          trap 'rm -f src-tauri/ci-override.json' EXIT
-
-          if grep -q '^\[workspace\]' Cargo.toml; then
-            (
-              cd src-tauri
-              cargo tauri build --target "${TARGET}" --config ci-override.json -- -p bside -p bside-desktop
-            )
-          else
-            # Tags before v0.15.0 keep the desktop crate in a workspace of its own.
-            cargo build --release --target "${TARGET}"
-            (
-              cd src-tauri
-              cargo tauri build --target "${TARGET}" --config ci-override.json
-            )
-          fi
-
-          mkdir -p dist
-          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
-          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
-          (
-            cd dist
-            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
-          )
-
-          BUNDLE_DIR="target/${TARGET}/release/bundle"
-          if [[ ! -d "${BUNDLE_DIR}" ]]; then
-            BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
-          fi
-          shopt -s nullglob
-          FOUND=0
-          for f in "${BUNDLE_DIR}"/dmg/*.dmg; do
-            cp "$f" "dist/bside-${TAG}-${ASSET_SUFFIX}.dmg"
-            FOUND=1
-          done
-          if [[ "${FOUND}" -eq 0 ]]; then
-            echo "No macOS desktop installer bundle was collected from ${BUNDLE_DIR}" >&2
-            exit 1
-          fi
-          # What the app downloads to replace itself. The signature is only needed for latest.json.
-          for f in "${BUNDLE_DIR}"/macos/*.app.tar.gz; do
-            if [[ -f "$f.sig" ]]; then
-              cp "$f" "dist/bside-${TAG}-${ASSET_SUFFIX}-app.tar.gz"
-              cp "$f.sig" "dist/bside-${TAG}-${ASSET_SUFFIX}-app.tar.gz.sig"
-            fi
-          done
-          ls -la dist
-
-      - name: Upload macOS release artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: assets-${{ matrix.asset_suffix }}
-          path: dist/*
-          retention-days: 1
+  build-macos-x64-fallback:
+    name: Build macOS fallback (CLI + Desktop, x86_64-macos)
+    needs: [prepare, build-macos-x64]
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.skip != 'true' &&
+      needs.build-macos-x64.result == 'cancelled'
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      ref: ${{ needs.prepare.outputs.ref }}
+      tag: ${{ needs.prepare.outputs.tag }}
+      target: x86_64-apple-darwin
+      asset_suffix: x86_64-macos
+      runner: macos-26
+    secrets: inherit
 
   build-windows:
     name: Build Windows (CLI + Desktop, x86_64)
@@ -765,8 +670,26 @@ jobs:
 
   publish-release:
     name: Promote GitHub Release to Latest (all CLI + Desktop)
-    needs: [prepare, build-linux-cli, build-macos, build-windows, build-linux-desktop, publish-linux-release]
-    if: needs.prepare.outputs.skip != 'true'
+    needs:
+      - prepare
+      - build-linux-cli
+      - build-macos-arm64
+      - build-macos-arm64-fallback
+      - build-macos-x64
+      - build-macos-x64-fallback
+      - build-windows
+      - build-linux-desktop
+      - publish-linux-release
+    if: >-
+      always() && !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.skip != 'true' &&
+      needs.build-linux-cli.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux-desktop.result == 'success' &&
+      needs.publish-linux-release.result == 'success' &&
+      (needs.build-macos-arm64.result == 'success' || needs.build-macos-arm64-fallback.result == 'success') &&
+      (needs.build-macos-x64.result == 'success' || needs.build-macos-x64-fallback.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
