@@ -25,6 +25,16 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 - You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
 - Start it from a friend's card on the Now page, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
 
+## Jam
+
+Start a room, send the link, and everyone hears the same song at the same time in their own Spotify. Friends join with their own bside and do not have to follow you.
+
+- One queue for everyone. All who listen can pause, skip and sort it, or only you, if you prefer.
+- Whoever picks another song in Spotify is let go, and comes back with **Listen again**.
+- Without bside, for example on a phone, the link opens a page that shows what plays and takes songs. Music does not play there.
+
+[More about Jams](jam.md)
+
 ## Hidden playlist rebuild and exports
 
 - Each logged play stores its context URI, type, owner and a private flag. Liked Songs appear as `spotify:user:<id>:collection`. A private playlist appears as a URI whose name and tracklist Spotify won't give you.
@@ -70,7 +80,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
-Two more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice) and **Party queue** (from Now or the player's queue).
+Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Now or the player's queue).
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
@@ -85,6 +95,6 @@ A native window around the same dashboard. The server runs in-process on a rando
 - **Rebuilds only see what was played.** bside captures only tracks that were actually played while a logger was running (`watch`, `service`, `ui` or the desktop app). It never sees unplayed tracks in a private playlist or Liked Songs. Rebuilt lists are ordered by play count, not by the original playlist order. Without `--friend`, a query like `-c liked_songs` merges everyone's Liked Songs.
 - **Unofficial API.** bside relies on librespot and Spotify's internal endpoints (spclient, Dealer, Mercury, connect-state). These are undocumented and may change without notice. Use them responsibly.
 - **One logger per account.** Each `watch`, `service`, logging `ui` and desktop app opens its own Spotify session and writes to the database. Run one at a time, and use `bside ui --no-log` to browse while the service logs.
-- **Playback control needs an open Spotify client.** The player bar and Listen Along send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
+- **Playback control needs an open Spotify client.** The player bar, Listen Along and a Jam send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
 - **Polling floor.** HTTP polling is clamped to a 10-second minimum.
 - **Genres.** Spotify no longer ships genres in its protobuf metadata, so bside looks them up from Web API artist objects (batches of 50, with your session token) and caches them. Many smaller artists have no genres; their plays are left out of the genre map. Spotify deprecated audio features (energy, tempo) in November 2024, so they aren't used.
