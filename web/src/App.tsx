@@ -11,6 +11,7 @@ import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { ScopeControl } from '@/components/shell/ScopeControl';
 import { SectionBar } from '@/components/shell/SectionBar';
 import { Sidebar } from '@/components/shell/Sidebar';
+import { UpdateNotice } from '@/components/shell/UpdateNotice';
 import { SECTIONS, sectionOf, type SectionKey } from '@/components/shell/sections';
 import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
@@ -35,6 +36,7 @@ import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useStableOrder } from '@/hooks/useStableOrder';
+import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
@@ -529,6 +531,9 @@ function AppShell() {
                 party={party}
                 settingsOpen={settingsOpen}
                 settingsShortcut={settingsShortcut}
+                updateNotice={
+                  <UpdateNotice layout="sidebar" onOpenAbout={() => openSettings('about')} />
+                }
                 account={
                   <AccountBadge
                     profile={visibleAccountProfile}
@@ -569,6 +574,9 @@ function AppShell() {
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
             <MobileTopBar
               animated={liveFriends.length > 0}
+              updateNotice={
+                <UpdateNotice layout="bar" onOpenAbout={() => openSettings('about')} />
+              }
               onOpenNow={() => navigateTab('live')}
               onOpenSettings={() => openSettings()}
             />
@@ -843,7 +851,9 @@ export function App() {
 
   return (
     <PlaybackProvider>
-      <AppShell />
+      <UpdatesProvider>
+        <AppShell />
+      </UpdatesProvider>
     </PlaybackProvider>
   );
 }
