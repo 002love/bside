@@ -1,0 +1,95 @@
+# Installing and updating
+
+Only want to look around? <https://bside.dentry.rocks> runs in your browser, with made-up friends. `bside demo` does the same on your own computer: see [the demo](#the-demo).
+
+## macOS and Linux
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.sh | sh
+```
+
+Downloads the latest release for your platform (x86_64 or arm64), verifies its SHA-256 checksum, and installs `bside` to `~/.local/bin`. Set `BSIDE_VERSION=v0.7.0` to pin a version or `BSIDE_INSTALL_DIR` to change the destination.
+
+On Linux it needs glibc 2.35 and OpenSSL 3, so Ubuntu 22.04, Debian 12, Raspberry Pi OS 12 or newer. On anything older, or on Alpine, use [Docker](docker.md).
+
+## Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/002love/bside/main/scripts/install.ps1 | iex
+```
+
+Installs `bside.exe` to `%LOCALAPPDATA%\bside\bin` and adds it to your user `PATH`. The same environment variables apply.
+
+## Desktop app
+
+Installers are attached to every [GitHub Release](https://github.com/002love/bside/releases): `.dmg` for macOS (Apple Silicon and Intel), `.msi` and `-setup.exe` for Windows, and `.deb`, `.rpm`, `.AppImage` and `-linux-desktop.tar.gz` for Linux x86_64.
+
+- **macOS**: drag `bside.app` into `/Applications`. Releases are ad-hoc signed rather than Apple-notarized, so Gatekeeper quarantines browser-downloaded `.dmg` files and reports *"bside is damaged and can't be opened"*. Clear the quarantine attribute once after copying:
+  ```bash
+  xattr -cr /Applications/bside.app
+  ```
+- **Arch Linux**: use the standalone `bside-*-x86_64-linux-desktop.tar.gz` archive (it avoids Ubuntu-built AppImage FUSE2 and Mesa conflicts) and run `./bside-desktop`. It needs `webkit2gtk-4.1`, plus `libayatana-appindicator` for the tray icon:
+  ```bash
+  sudo pacman -S webkit2gtk-4.1 libayatana-appindicator
+  ```
+  If you use the `.AppImage` on Arch, install `fuse2` or launch it with `--appimage-extract-and-run`.
+
+## Docker image
+
+`ghcr.io/002love/bside` is published for `linux/amd64` and `linux/arm64`. See [Docker](docker.md).
+
+## Build from source
+
+Requires Rust 1.88+ and Node.js 22.
+
+```bash
+git clone https://github.com/002love/bside.git
+cd bside
+(cd web && npm ci && npm run build)   # the dashboard is embedded into the binary at compile time
+cargo build --release                  # binary at target/release/bside
+```
+
+## First start
+
+You need a Spotify Premium account.
+
+```bash
+# 1. Sign in once in your browser (credentials are cached locally)
+bside login
+
+# 2. See who is sharing activity right now
+bside friends
+
+# 3. Log continuously in the background (starts automatically when you log in)
+bside service install
+
+# 4. Open the dashboard at http://127.0.0.1:8787 (the service is already logging)
+bside ui --no-log
+```
+
+You can also run `bside ui` and click **Continue with Spotify** on the start screen. It runs the same OAuth flow.
+
+**Headless server or VPS**: `bside login --no-browser` prints the authorization URL instead of opening a browser. The OAuth callback goes to `127.0.0.1:8898` on the machine running bside, so open the URL on your own computer while an SSH tunnel is up: `ssh -L 8898:127.0.0.1:8898 you@server`. The same works for the dashboard (`-L 8787:127.0.0.1:8787`). On Linux, run `loginctl enable-linger $USER` so the systemd user service keeps running after you log out.
+
+## The demo
+
+No Spotify account needed. `bside demo` serves the full dashboard on <http://127.0.0.1:8787> with a made-up friend circle listening to real albums, a simulated live feed, a working player and Listen Along. Cover art and artist photos are downloaded on first run and cached; offline, the demo falls back to generated artwork.
+
+```bash
+bside demo
+
+# or without installing anything
+docker run --rm -p 8787:8787 ghcr.io/002love/bside demo --host 0.0.0.0 --no-open
+```
+
+Pass `--seed <N>` to get a different dataset. The same seed always produces the same data.
+
+## Updating
+
+bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it.
+
+- **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
+- **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.19.0 do not have this command, so run the [installer](#macos-and-linux) again.
+- **Docker**: run `docker compose pull && docker compose up -d`.
+
+A dashboard that is open in another terminal keeps running the old version until you restart it. How to turn the daily check off is under [Data & privacy](privacy.md).
