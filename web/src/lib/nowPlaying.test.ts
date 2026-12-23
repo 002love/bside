@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isLyricsHotkey, isNowPlayingHotkey, isTypingTarget } from './nowPlaying';
+import { buildPaletteFromHsl } from './extractColor';
+import {
+  isLyricsHotkey,
+  isNowPlayingHotkey,
+  isTypingTarget,
+  switchedOnColor,
+} from './nowPlaying';
 
 const NO_MODS = { shiftKey: false, metaKey: false, ctrlKey: false, altKey: false };
 
@@ -24,5 +30,16 @@ describe('hotkeys', () => {
     }
     expect(isTypingTarget(target({ tagName: 'DIV', isContentEditable: true }))).toBe(true);
     expect(isTypingTarget(target({ tagName: 'DIV', isContentEditable: false }))).toBe(false);
+  });
+});
+
+describe('switchedOnColor', () => {
+  it('is the accent of a colorful cover', () => {
+    const { accent, rgb } = buildPaletteFromHsl(280, 0.6, 0.5);
+    expect(switchedOnColor(rgb)).toBe(accent);
+  });
+
+  it('is white for a black-and-white cover, whose grey accent would look switched off', () => {
+    expect(switchedOnColor(buildPaletteFromHsl(0, 0, 0.5).rgb)).toBe('#ffffff');
   });
 });

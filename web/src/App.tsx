@@ -3,6 +3,8 @@ import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
+import { DemoStrip } from '@/components/demo/DemoStrip';
+import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { FiltersPopover } from '@/components/FiltersPopover';
 import { ListenerPicker } from '@/components/ListenerPicker';
@@ -34,8 +36,10 @@ import { extractGuestPartyCode, useAppRouter, type NavKey } from '@/hooks/useApp
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
+import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { useWarmPages } from '@/hooks/useWarmPages';
+import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
@@ -78,6 +82,10 @@ function AppShell() {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const autoPromptedAuthRef = useRef(false);
   const [startSettled, setStartSettled] = useState(hasConnectedBefore);
+  const publicDemo = usePublicDemo();
+  const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(hasSeenDemoWelcome);
+  const demoWelcomeOpen = publicDemo === true && !demoWelcomeSeen;
+  const startScreenOpen = onboardingOpen || demoWelcomeOpen;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -143,8 +151,8 @@ function AppShell() {
       autoPromptedAuthRef.current = true;
       setOnboardingOpen(true);
     }
-    if (liveStatus && liveStatus !== 'connecting') setStartSettled(true);
-  }, [liveStatus]);
+    if (liveStatus && liveStatus !== 'connecting' && publicDemo !== null) setStartSettled(true);
+  }, [liveStatus, publicDemo]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setStartSettled(true), START_WAIT_MS);
@@ -155,6 +163,11 @@ function AppShell() {
     setSettingsOpen(false);
     setNowPlayingOpen(false);
     setOnboardingOpen(true);
+  }, []);
+
+  const handleDemoWelcomeClosed = useCallback(() => {
+    rememberDemoWelcome();
+    setDemoWelcomeSeen(true);
   }, []);
 
   const openSettings = useCallback((tab?: SettingsTab) => {
@@ -229,11 +242,11 @@ function AppShell() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSettingsShortcut(event)) {
         event.preventDefault();
-        if (!onboardingOpen) openSettings();
+        if (!startScreenOpen) openSettings();
         return;
       }
       if (isEditableTarget(event.target)) return;
-      if (settingsOpen || onboardingOpen) return;
+      if (settingsOpen || startScreenOpen) return;
       if (isNowPlayingHotkey(event)) {
         event.preventDefault();
         setFiltersOpen(false);
@@ -249,7 +262,7 @@ function AppShell() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openSettings, settingsOpen, onboardingOpen, nowPlayingOpen, sectionKey]);
+  }, [openSettings, settingsOpen, startScreenOpen, nowPlayingOpen, sectionKey]);
 
   // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
   const liveFingerprint = useMemo(() => {
@@ -515,9 +528,10 @@ function AppShell() {
     <MotionConfig reducedMotion="user">
       <TooltipProvider delayDuration={180}>
         <div
-          inert={onboardingOpen || !startSettled}
+          inert={startScreenOpen || !startSettled}
           className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
         >
+          {publicDemo && <DemoStrip />}
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
               <Sidebar
@@ -813,6 +827,7 @@ function AppShell() {
           onConnected={handleSpotifyConnected}
           onClose={() => setOnboardingOpen(false)}
         />
+        <DemoWelcome open={demoWelcomeOpen} onClose={handleDemoWelcomeClosed} />
       </TooltipProvider>
     </MotionConfig>
   );

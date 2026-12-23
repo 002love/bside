@@ -25,7 +25,7 @@
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
-   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. The friend cards on Now are such spotlights: each one is a person you can join.
+   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
 5. **Real Dynamic Accent Colors Everywhere (`web/src/lib/extractColor.ts`)**:
    - Use `useCoverAccent(imageUrl, seed, spotifyColorInt)` on tracks, playlists, and friend profiles!
    - Spread the extracted `palette.accent` color directly to:
@@ -53,7 +53,17 @@
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - The sleeves and faces on side A are drawn in `art.tsx`. Don't load real covers before someone signs in.
+   - The public demo (`bside demo` on any address but your own computer) opens on one such screen too (`web/src/components/demo/`), once per browser, and keeps a strip on top that says it is a demo and links to GitHub. A real bside and a local demo never show either.
    - An empty page says what will be there and how it gets there (`EmptyState`), with something to do when there is something. It never shows a shell command.
 
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).
+
+## Player Bar (`web/src/components/PlayerBar.tsx`)
+- Track on the left, transport and seek line in the middle, tools on the right. The outer columns are equally wide at every size, so the play button is always in the middle of the window.
+- The bar follows its own width (container query steps `dock`, `wide`, `roomy` in `index.css`), not the window's breakpoints. Below `dock` it is a mini player and the track opens the fullscreen view, which has everything the mini player leaves out. When space runs out, drop a control that is one tap away elsewhere; never let things overlap or shrink the seek line to a stub.
+- Its icons come from `playerIcons.tsx`: solid shapes on one grid, 20px or larger. No thin outline icons in the bar.
+- Nothing sits behind an icon: no plate, outline or dot, in any state. Off is dim, hover is white, on (shuffle, repeat, Listen along) is the cover's color with heavier lines.
+- Plain dark, no color wash and no glow. Only the song's own line and what is switched on take the cover's color; the volume line is neutral.
+- The Listen along strip uses the same three columns: who, how it is going, what you can do. On phones the first two are two lines.
+- Popovers open above the bar's top edge and never cover the transport.

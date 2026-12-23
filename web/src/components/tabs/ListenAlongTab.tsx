@@ -22,12 +22,12 @@ import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import {
-  DeviceIcon,
   ListenAlongButton,
   PlayableCover,
   QueueButton,
 } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
+import { DeviceIcon } from '@/components/playerIcons';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import {
