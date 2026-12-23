@@ -151,9 +151,11 @@ try {
     Write-Host "Installed bside $tag to $destPath"
     Write-Host ""
     Write-Host "Next steps (open a new terminal if 'bside' is not yet recognized):"
-    Write-Host "  bside login"
-    Write-Host "  bside service install"
-    Write-Host "  bside watch"
+    Write-Host "  bside ui      open the dashboard and sign in (needs Spotify Premium)"
+    Write-Host "  bside demo    look around first with made-up friends, no account needed"
+    Write-Host ""
+    Write-Host "bside records while the dashboard runs. To record in the background instead:"
+    Write-Host "  https://github.com/$Repo#quickstart"
 } finally {
     if (Test-Path -Path $tempDir) {
         Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
