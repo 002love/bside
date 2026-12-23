@@ -25,7 +25,7 @@
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
-   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. The friend cards on Now are such spotlights: each one is a person you can join.
+   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
 5. **Real Dynamic Accent Colors Everywhere (`web/src/lib/extractColor.ts`)**:
    - Use `useCoverAccent(imageUrl, seed, spotifyColorInt)` on tracks, playlists, and friend profiles!
    - Spread the extracted `palette.accent` color directly to:

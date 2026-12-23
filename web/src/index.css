@@ -590,6 +590,11 @@
   animation: bsideOrbitCcw 160s linear infinite;
 }
 
+/* The friend on the label of a small record. */
+.record-label-spin {
+  animation: bsideOrbitCw 9s linear infinite;
+}
+
 /* Reduced motion: neutralize spatial motion and stop decorative loops,
    while keeping opacity/color state transitions and functional spinners readable. */
 @media (prefers-reduced-motion: reduce) {
@@ -623,6 +628,7 @@
 
   .record-spin,
   .record-upright,
+  .record-label-spin,
   .bside-wave-cw,
   .bside-wave-ccw,
   .animate-audio-bar-1,
