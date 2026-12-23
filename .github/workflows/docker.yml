@@ -7,8 +7,13 @@ name: Docker
 #   prebuilt Linux CLI binaries directly (`prebuilt: true`), skipping duplicate Node/Rust
 #   compilation and avoiding GHA layer cache bloat.
 # - push to dev (the integration branch; main only receives release merges, which
-#   release.yml already publishes): builds from source and publishes `edge` + `sha-<short>`.
+#   release.yml already publishes): publishes `edge` + `sha-<short>`.
 # - workflow_dispatch: manual (re)build of any ref, optionally as a release version.
+#
+# Without artifacts from a caller, the binary is compiled on the runner, where rust-cache
+# keeps the dependencies, and then packaged like a release. Compiling inside `docker build`
+# took twice as long, and its layer cache pushed the other caches out of the 10 GB limit.
+# docker-source.yml checks that the Dockerfile still builds from source.
 #
 # Each architecture is built/packaged natively (no QEMU) on its own runner and pushed by
 # digest; the `merge` job then combines the digests into one tagged manifest list.
@@ -82,10 +87,12 @@ jobs:
             runner: ubuntu-latest
             slug: amd64
             cli_suffix: x86_64-linux
+            target: x86_64-unknown-linux-gnu
           - platform: linux/arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
             slug: arm64
             cli_suffix: aarch64-linux
+            target: aarch64-unknown-linux-gnu
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -107,31 +114,72 @@ jobs:
           flavor: latest=false
           tags: ${{ env.META_TAGS }}
 
-      - name: Check if checkout supports prebuilt Docker target
-        id: prebuilt
+      # `artifact`: the caller workflow has built the binary. `compile`: build it here.
+      # `dockerfile`: refs older than the runtime-prebuilt target build inside Docker.
+      - name: Choose where the binary comes from
+        id: binary
         shell: bash
+        env:
+          PREBUILT: ${{ inputs.prebuilt }}
         run: |
-          if [[ "${{ inputs.prebuilt }}" == "true" ]] && grep -q 'AS runtime-prebuilt' Dockerfile; then
-            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          if ! grep -q 'AS runtime-prebuilt' Dockerfile; then
+            echo "from=dockerfile" >> "${GITHUB_OUTPUT}"
+          elif [[ "${PREBUILT}" == "true" ]]; then
+            echo "from=artifact" >> "${GITHUB_OUTPUT}"
           else
-            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "from=compile" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Download prebuilt Linux CLI artifact
-        if: steps.prebuilt.outputs.enabled == 'true'
+        if: steps.binary.outputs.from == 'artifact'
         uses: actions/download-artifact@v8
         with:
           name: cli-${{ matrix.cli_suffix }}
           path: ${{ runner.temp }}/cli
 
       - name: Extract prebuilt binary
-        if: steps.prebuilt.outputs.enabled == 'true'
+        if: steps.binary.outputs.from == 'artifact'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/prebuilt"
           tar -xzf "${RUNNER_TEMP}"/cli/bside-*.tar.gz -C "${RUNNER_TEMP}/prebuilt" bside
           chmod +x "${RUNNER_TEMP}/prebuilt/bside"
+
+      - name: Set up Node.js
+        if: steps.binary.outputs.from == 'compile'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web UI
+        if: steps.binary.outputs.from == 'compile'
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Install Rust toolchain
+        if: steps.binary.outputs.from == 'compile'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        if: steps.binary.outputs.from == 'compile'
+        uses: Swatinem/rust-cache@v2
+        with:
+          # The same as in release.yml's build-linux-cli, so dev starts from main's cache.
+          # The runner is part of it: SQLite built on one Ubuntu may not link on another.
+          shared-key: linux-cli-${{ matrix.target }}-${{ matrix.runner }}
+
+      - name: Compile binary
+        if: steps.binary.outputs.from == 'compile'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "${TARGET}"
+          install -D -m 0755 "target/${TARGET}/release/bside" "${RUNNER_TEMP}/prebuilt/bside"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -143,8 +191,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Package prebuilt binary and push by digest
-        if: steps.prebuilt.outputs.enabled == 'true'
+      - name: Package binary and push by digest
+        if: steps.binary.outputs.from != 'dockerfile'
         id: build-prebuilt
         uses: docker/build-push-action@v7
         with:
@@ -156,7 +204,7 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Build from source and push by digest
-        if: steps.prebuilt.outputs.enabled != 'true'
+        if: steps.binary.outputs.from == 'dockerfile'
         id: build-source
         uses: docker/build-push-action@v7
         with:
@@ -165,8 +213,6 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=bside-${{ matrix.slug }}
-          cache-to: type=gha,mode=max,scope=bside-${{ matrix.slug }},ignore-error=true
 
       - name: Export digest
         env:
