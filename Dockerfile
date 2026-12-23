@@ -103,6 +103,9 @@ LABEL org.opencontainers.image.title="bside" \
 ENV XDG_DATA_HOME=/data \
     HOME=/data
 
+# The dashboard and `bside update` then name the command that updates the image.
+ENV BSIDE_DISTRIBUTION=docker
+
 USER bside:bside
 WORKDIR /data
 VOLUME ["/data"]

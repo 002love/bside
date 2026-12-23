@@ -7,6 +7,7 @@ import {
   SettingsSection,
 } from '@/components/settings/primitives';
 import { settingsButtonClass } from '@/components/settings/shared';
+import { UpdateSettings } from '@/components/settings/UpdateSettings';
 import { REPO_URL } from '@/lib/project';
 import { currentSettingsShortcutLabel } from '@/lib/settingsUi';
 
@@ -44,6 +45,8 @@ export function AboutSettings() {
           </div>
         </div>
       </div>
+
+      <UpdateSettings />
 
       <SettingsSection title="Keyboard shortcuts">
         <SettingsGroup>

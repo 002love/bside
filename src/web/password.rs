@@ -449,6 +449,7 @@ mod tests {
             "/api/live/stream",
             "/api/auth/status",
             "/api/party",
+            "/api/update",
             "/api/passwords",
             "/embed/overlay",
         ] {
@@ -458,7 +459,11 @@ mod tests {
             assert_eq!(body["code"], "password_required", "{uri}");
             assert_ne!(server.get(uri, &mine).await, StatusCode::UNAUTHORIZED);
         }
-        for uri in ["/api/player/pause", "/api/auth/logout"] {
+        for uri in [
+            "/api/player/pause",
+            "/api/auth/logout",
+            "/api/update/install",
+        ] {
             let response = server.send(Method::POST, uri, &[], json!(null)).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
         }

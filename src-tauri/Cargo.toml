@@ -12,9 +12,16 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 bside = { path = ".." }
 open = "5"
+# `tauri::generate_context!` writes code that uses it once a plugin has a configuration.
+serde_json = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+# native-tls like the rest of bside, so that there is one TLS stack in the program.
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }

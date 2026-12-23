@@ -701,6 +701,8 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
         api_token: None,
+        distribution: crate::update::Distribution::Cli,
+        no_update_check: true,
         password: false,
     })
     .await
@@ -708,6 +710,34 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
     assert_ne!(handle.addr.port(), 0);
     handle.shutdown().await;
 
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_shutdown_does_not_wait_for_an_open_page() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let temp_dir = std::env::temp_dir().join(format!("bside-shutdown-{}", std::process::id()));
+    let handle = start_embedded_server(UiConfig {
+        cache_dir: temp_dir.join("cache"),
+        db_path: temp_dir.join("history.db"),
+        offline: true,
+        ..UiConfig::desktop_default()
+    })
+    .await
+    .expect("start embedded server");
+
+    let mut page = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+    page.write_all(b"GET /api/live/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0; 12];
+    page.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
+
+    tokio::time::timeout(Duration::from_secs(3), handle.shutdown())
+        .await
+        .expect("an event stream must not keep the server alive");
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
@@ -751,6 +781,8 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         debug_push: false,
         allowed_hosts: AllowedHosts::new(["bside.tail1234.ts.net"]).expect("valid host"),
         api_token: None,
+        distribution: crate::update::Distribution::Cli,
+        no_update_check: true,
         password: false,
     })
     .await
@@ -1478,6 +1510,8 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         debug_push: false,
         allowed_hosts: AllowedHosts::default(),
         api_token: None,
+        distribution: crate::update::Distribution::Cli,
+        no_update_check: true,
         password: false,
     })
     .await

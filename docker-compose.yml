@@ -20,6 +20,7 @@
 #   BSIDE_DEMO_PORT  host port for the demo (default: 8788)
 #   BSIDE_ALLOWED_HOSTS  host names to accept besides localhost, IPs and Tailscale names,
 #                    comma-separated (e.g. homeserver.local)
+#   BSIDE_NO_UPDATE_CHECK  1 to never ask GitHub whether a newer bside is out
 #   TZ               time zone for stats/heatmaps, e.g. Europe/Berlin (default: UTC)
 
 x-bside: &bside
@@ -29,6 +30,7 @@ x-bside: &bside
   environment:
     TZ: ${TZ:-UTC}
     BSIDE_ALLOWED_HOSTS: ${BSIDE_ALLOWED_HOSTS:-}
+    BSIDE_NO_UPDATE_CHECK: ${BSIDE_NO_UPDATE_CHECK:-}
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
@@ -42,12 +44,14 @@ services:
       - bside-data:/data
     restart: unless-stopped
     healthcheck:
-      # bash + /dev/tcp: no curl/wget in the image.
+      # bash + /dev/tcp: no curl/wget in the image. "/" also answers when a password is set.
       test:
         - CMD
         - bash
         - -c
-        - exec 3<>/dev/tcp/127.0.0.1/8787 && printf 'GET /api/auth/status HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 && head -c 12 <&3 | grep -q ' 200'
+        # A block, because "Host: " would make a plain line a mapping.
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8787 && printf 'GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 && head -c 12 <&3 | grep -q ' 200'
       interval: 30s
       timeout: 5s
       start_period: 15s
