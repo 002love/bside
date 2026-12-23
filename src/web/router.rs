@@ -80,6 +80,16 @@ pub(super) struct AppState {
     pub(super) lrclib_client: reqwest::Client,
 }
 
+impl AppState {
+    /// Parties use the addresses from the settings. Call this after those have changed.
+    pub(super) async fn pass_addresses_to_party(&self) {
+        let own_address = self.embeds.settings().public_base_url;
+        self.party
+            .set_addresses(self.embeds.relay_server(), own_address)
+            .await;
+    }
+}
+
 #[derive(Default)]
 pub struct RouterOptions {
     pub allowed_hosts: AllowedHosts,

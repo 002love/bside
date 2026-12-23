@@ -33,11 +33,14 @@ export interface PartySettings {
   allow_duplicates: boolean;
   require_name: boolean;
   device_id: string | null;
-  /** The host's own address for the party. With one, no relay is used. */
-  public_url: string | null;
-  /** Lets guests in through the relay. */
-  use_relay: boolean;
+  guests_via: GuestsVia;
 }
+
+/**
+ * Which way guests come in: through the relay, to the owner's address, or straight to this bside
+ * from the same network.
+ */
+export type GuestsVia = 'relay' | 'own_address' | 'local';
 
 /**
  * `off`: no party, or the host shares it another way. `reconnecting`: the link stays the same.
@@ -55,7 +58,11 @@ export interface PartyRelayStatus {
   message: string | null;
 }
 
+/** What bside runs as, which decides how phones on the same network can get to it. */
+export type RunsAs = 'program' | 'container' | 'app';
+
 export interface PartyNetworkInfo {
+  runs_as: RunsAs;
   bind_host: string;
   port: number;
   is_lan_accessible: boolean;
@@ -109,6 +116,8 @@ export interface PartyHostState {
   stats: PartyStats;
   network: PartyNetworkInfo;
   relay: PartyRelayStatus;
+  /** Where the owner says this bside can be reached, whether or not guests are sent there. */
+  own_address: string | null;
 }
 
 export interface StartPartyPayload {
@@ -118,9 +127,7 @@ export interface StartPartyPayload {
   allow_duplicates?: boolean;
   require_name?: boolean;
   device_id?: string;
-  /** An empty text removes the saved one. */
-  public_url?: string;
-  use_relay?: boolean;
+  guests_via?: GuestsVia;
 }
 
 export interface UpdatePartySettingsPayload {
@@ -130,8 +137,7 @@ export interface UpdatePartySettingsPayload {
   allow_duplicates?: boolean;
   require_name?: boolean;
   device_id?: string | null;
-  public_url?: string | null;
-  use_relay?: boolean;
+  guests_via?: GuestsVia;
 }
 
 export interface GuestSelfStatus {

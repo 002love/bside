@@ -735,6 +735,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
         password: false,
+        keep_port: false,
     })
     .await
     .expect("start embedded server");
@@ -797,6 +798,104 @@ async fn raw_status(addr: std::net::SocketAddr, method: &str, path: &str, header
 }
 
 #[tokio::test]
+async fn the_desktop_app_keeps_its_port() {
+    let db_path = make_temp_db_path("kept-port");
+    let start = async |keep_port| {
+        start_embedded_server(UiConfig {
+            cache_dir: db_path.with_extension("cache"),
+            db_path: db_path.clone(),
+            offline: true,
+            keep_port,
+            ..UiConfig::desktop_default()
+        })
+        .await
+        .expect("start embedded server")
+    };
+    let first = start(true).await;
+    let port = first.addr.port();
+
+    // Somebody else has it, for example a second copy of the app.
+    let second = start(true).await;
+    let other_port = second.addr.port();
+    assert_ne!(other_port, port);
+    first.shutdown().await;
+    second.shutdown().await;
+
+    let third = start(true).await;
+    assert_eq!(third.addr.port(), other_port, "the last port that worked");
+    third.shutdown().await;
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+async fn the_way_guests_come_in_outlives_a_restart_and_opens_nothing_else() {
+    let db_path = make_temp_db_path("guests-via");
+    let start = async || {
+        start_embedded_server(UiConfig {
+            cache_dir: db_path.with_extension("cache"),
+            db_path: db_path.clone(),
+            offline: true,
+            distribution: crate::update::Distribution::Docker,
+            ..UiConfig::desktop_default()
+        })
+        .await
+        .expect("start embedded server")
+    };
+    let http = reqwest::Client::new();
+    let send = async |server: &EmbeddedServerHandle, method: Method, path: &str, body: &str| {
+        let answer = http
+            .request(method, format!("http://{}{path}", server.addr))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .send();
+        let answer = answer.await.unwrap().error_for_status().unwrap();
+        serde_json::from_str::<Value>(&answer.text().await.unwrap()).unwrap()
+    };
+
+    let server = start().await;
+    let state = send(&server, Method::GET, "/api/party", "").await;
+    assert_eq!(state["settings"]["guests_via"], "relay");
+    assert_eq!(state["network"]["runs_as"], "container");
+    assert_eq!(state["network"]["suggested_lan_url"], Value::Null);
+
+    // The address is the one from the settings, the same as for the cards.
+    let address = r#"{"public_base_url":"https://bside.example.com/"}"#;
+    send(&server, Method::PUT, "/api/embeds/settings", address).await;
+    let via = r#"{"guests_via":"own_address"}"#;
+    let started = send(&server, Method::POST, "/api/party/start", via).await;
+    assert_eq!(started["own_address"], "https://bside.example.com");
+    assert_eq!(started["relay"]["state"], "off");
+
+    let code = started["code"].as_str().unwrap();
+    let own_name = "Host: bside.example.com\r\n";
+    for (path, status) in [
+        (format!("/party/{code}").as_str(), 200),
+        ("/", 403),
+        ("/api/party", 403),
+        ("/api/player", 403),
+        ("/api/embeds/settings", 403),
+    ] {
+        assert_eq!(raw_status(server.addr, "GET", path, own_name).await, status, "{path}");
+    }
+    server.shutdown().await;
+
+    let server = start().await;
+    let state = send(&server, Method::GET, "/api/party", "").await;
+    assert_eq!(state["active"], false);
+    assert_eq!(state["settings"]["guests_via"], "own_address");
+    server.shutdown().await;
+
+    let db = Database::open(&db_path).unwrap();
+    db.set_setting_json("party_guests_via", &"a way from a later version").unwrap();
+    drop(db);
+    let server = start().await;
+    let state = send(&server, Method::GET, "/api/party", "").await;
+    assert_eq!(state["settings"]["guests_via"], "local", "not the relay");
+    server.shutdown().await;
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
 async fn test_embedded_server_accepts_configured_allowed_hosts() {
     let db_path = make_temp_db_path("allowed-hosts");
     let handle = start_embedded_server(UiConfig {
@@ -815,6 +914,7 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
         password: false,
+        keep_port: false,
     })
     .await
     .expect("start embedded server");
@@ -1544,6 +1644,7 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
         password: false,
+        keep_port: false,
     })
     .await
     .expect("start embedded server");

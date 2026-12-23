@@ -211,8 +211,8 @@ pub struct UpdateHub {
 }
 
 impl UpdateHub {
-    /// Remembers its settings and the last result in the database, because the desktop app gets a
-    /// new port, and with it an empty browser storage, on every start.
+    /// Remembers its settings and the last result in the database, because the desktop app can get
+    /// a new port, and with it an empty browser storage, on any start.
     pub fn load(db_path: PathBuf, distribution: Distribution, check_locked: bool) -> Self {
         let stored = Database::open(&db_path)
             .and_then(|db| db.get_setting_json(SETTINGS_KEY))

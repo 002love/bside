@@ -672,7 +672,7 @@ function AppShell() {
 
               {activeTab === 'party' && (
                 <PageTransition className="w-full">
-                  <PartyTab party={partyHost} />
+                  <PartyTab party={partyHost} onOpenLinks={() => openSettings('links')} />
                 </PageTransition>
               )}
 
@@ -816,6 +816,11 @@ function AppShell() {
             selfLiveItem={selfLiveItem ?? null}
             friends={friendOptions}
             liveFriends={otherFriends}
+            party={partyHost.state}
+            onOpenParty={() => {
+              setSettingsOpen(false);
+              navigateTab('party');
+            }}
             onConnectSpotify={handleOpenConnectSpotify}
             onSignedOut={handleSignedOut}
           />

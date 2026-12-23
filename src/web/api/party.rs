@@ -1,5 +1,6 @@
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
@@ -16,13 +17,19 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use super::SSE_KEEP_ALIVE_SECS;
+use super::query::run_db;
+use crate::db::Database;
 use crate::party::{
-    GuestQueueResponse, GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyHostState,
+    GuestQueueResponse, GuestTrackMetadataHint, GuestsVia, PartyGuestRoomSnapshot, PartyHostState,
     StartPartyRequest, UpdatePartySettingsRequest, generate_guest_id,
 };
 use crate::spotify::SearchTrackItem;
 use crate::web::error::{ApiError, party_error_response};
 use crate::web::router::AppState;
+
+/// `app_settings` key of the way guests come in. The other room settings are for one evening, but
+/// whoever turned the relay down once must not be back on it after an update of bside.
+const GUESTS_VIA_KEY: &str = "party_guests_via";
 
 const GUEST_COOKIE_NAME: &str = "bside_party_guest";
 const GUEST_HEADER_NAME: &str = "x-party-guest-id";
@@ -183,6 +190,31 @@ async fn resolve_host_display_name(state: &AppState) -> Option<String> {
 
 // --- Host endpoints (strictly protected by local_request_guard) ------------------------------
 
+/// The saved way, or the default if nobody has chosen yet. A choice that cannot be read may have been
+/// one against the relay, so it does not become the relay.
+pub(in crate::web) fn load_guests_via(db_path: &std::path::Path) -> GuestsVia {
+    let saved = Database::open(db_path)
+        .and_then(|db| db.get_setting_json::<serde_json::Value>(GUESTS_VIA_KEY));
+    match saved {
+        Ok(None) => GuestsVia::default(),
+        Ok(Some(value)) => serde_json::from_value(value).unwrap_or(GuestsVia::Local),
+        Err(_) => GuestsVia::Local,
+    }
+}
+
+async fn save_guests_via(
+    state: &AppState,
+    guests_via: Option<GuestsVia>,
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    let Some(guests_via) = guests_via else {
+        return Ok(());
+    };
+    run_db(Arc::clone(&state.db_path), move |db| {
+        db.set_setting_json(GUESTS_VIA_KEY, &guests_via)
+    })
+    .await
+}
+
 pub(in crate::web) async fn api_party_state(State(state): State<AppState>) -> Json<PartyHostState> {
     Json(state.party.host_state().await)
 }
@@ -218,6 +250,7 @@ pub(in crate::web) async fn api_party_start(
     body: Option<Json<StartPartyRequest>>,
 ) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
     let req = body.map(|Json(v)| v).unwrap_or_default();
+    save_guests_via(&state, req.guests_via).await?;
     let host_name = resolve_host_display_name(&state).await;
     let party_state = state
         .party
@@ -268,6 +301,7 @@ pub(in crate::web) async fn api_party_settings(
     State(state): State<AppState>,
     Json(req): Json<UpdatePartySettingsRequest>,
 ) -> Result<Json<PartyHostState>, (StatusCode, Json<ApiError>)> {
+    save_guests_via(&state, req.guests_via).await?;
     state
         .party
         .update_settings(req)

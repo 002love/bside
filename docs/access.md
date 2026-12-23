@@ -31,4 +31,4 @@ Public embeds are the exception to the host check. Once you enable them, anyone 
 
 ## API token
 
-An API token (`--api-token`, `BSIDE_API_TOKEN` or **Settings → Embeds & Badges**) lets a native client call `/api/*` under any host name with `Authorization: Bearer <TOKEN>`. It grants full access, including playback, so treat it like a password. It is not the [password of the dashboard](#password), and setting it does not protect the dashboard.
+An API token (`--api-token`, `BSIDE_API_TOKEN` or **Settings → bside**) lets a native client call `/api/*` under any host name with `Authorization: Bearer <TOKEN>`. It grants full access, including playback, so treat it like a password. It is not the [password of the dashboard](#password), and setting it does not protect the dashboard.

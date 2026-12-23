@@ -16,6 +16,7 @@ import { UserAvatar } from '@/components/UserAvatar';
 import { AboutSettings } from '@/components/settings/AboutSettings';
 import { AccountSettings } from '@/components/settings/AccountSettings';
 import { EmbedSettings } from '@/components/settings/EmbedSettings';
+import { LinksSettings } from '@/components/settings/LinksSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
@@ -26,6 +27,7 @@ import { useCoverAccent } from '@/lib/extractColor';
 import { SETTINGS_TABS, nextTabIndex, type SettingsTab } from '@/lib/settingsUi';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
+import type { PartyHostState } from '@/types/party';
 
 type SavePhase = 'idle' | 'saving' | 'error';
 
@@ -75,6 +77,8 @@ export interface SettingsDialogProps {
   friends: FriendOption[];
   /** Friends with what they play or played last, without yourself. */
   liveFriends: readonly LiveFriendItem[];
+  party: PartyHostState | null;
+  onOpenParty: () => void;
   onConnectSpotify: () => void;
   onSignedOut: () => void;
 }
@@ -89,6 +93,8 @@ export function SettingsDialog({
   selfLiveItem,
   friends,
   liveFriends,
+  party,
+  onOpenParty,
   onConnectSpotify,
   onSignedOut,
 }: SettingsDialogProps) {
@@ -152,6 +158,7 @@ export function SettingsDialog({
     ),
     notifications: 'Notifications',
     embeds: 'Cards',
+    links: 'Links',
     about: (
       <>
         bside
@@ -183,7 +190,16 @@ export function SettingsDialog({
       page = <NotificationSettings friends={friends} liveFriends={liveFriends} />;
       break;
     case 'embeds':
-      page = <EmbedSettings profile={profile} />;
+      page = <EmbedSettings profile={profile} onOpenLinks={() => selectTab('links')} />;
+      break;
+    case 'links':
+      page = (
+        <LinksSettings
+          party={party}
+          onOpenParty={onOpenParty}
+          onOpenCards={() => selectTab('embeds')}
+        />
+      );
       break;
     case 'about':
       page = <AboutSettings />;

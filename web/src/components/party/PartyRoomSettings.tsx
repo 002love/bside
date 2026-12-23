@@ -1,19 +1,20 @@
-import { useState, type KeyboardEvent } from 'react';
-import { Check, Copy } from 'lucide-react';
+import type { KeyboardEvent } from 'react';
+import { localProblem } from '@/components/party/LocalProblem';
+import { AddressLine } from '@/components/settings/fields';
 import {
-  SettingsButton,
   SettingsGroup,
-  SettingsNotice,
+  SettingsHint,
   SettingsRow,
   SettingsSection,
   SettingsStepper,
   SettingsSwitchRow,
 } from '@/components/settings/primitives';
-import { SegmentedControl } from '@/components/ui/segmented';
+import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmented';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { partyLanCommand } from '@/lib/partyApi';
+import { WHO_CAN_OPEN, reachOf } from '@/lib/addresses';
+import { localAddress } from '@/lib/partyApi';
 import { cn } from '@/lib/utils';
-import type { PartyNetworkInfo, PartyRelayStatus } from '@/types/party';
+import type { GuestsVia, PartyNetworkInfo, PartyRelayStatus } from '@/types/party';
 
 export const MIN_SONGS_PER_GUEST = 1;
 export const MAX_SONGS_PER_GUEST = 20;
@@ -46,15 +47,13 @@ export interface PartyRoomSettingsProps {
   onRoomNameCommit?: () => void;
   roomNamePlaceholder?: string;
 
-  publicUrl: string;
-  onPublicUrlChange: (value: string) => void;
-  onPublicUrlCommit?: () => void;
-
-  useRelay: boolean;
-  onUseRelayChange: (value: boolean) => void;
+  guestsVia: GuestsVia;
+  onGuestsViaChange: (via: GuestsVia) => void;
   relay: PartyRelayStatus | null | undefined;
-
+  ownAddress: string | null;
   network: PartyNetworkInfo | null | undefined;
+  /** To where the addresses are entered. */
+  onOpenLinks: () => void;
 
   devices?: { id: string; name: string }[];
   deviceId?: string | null;
@@ -85,13 +84,12 @@ export function PartyRoomSettings({
   onRoomNameChange,
   onRoomNameCommit,
   roomNamePlaceholder = 'Party queue',
-  publicUrl,
-  onPublicUrlChange,
-  onPublicUrlCommit,
-  useRelay,
-  onUseRelayChange,
+  guestsVia,
+  onGuestsViaChange,
   relay,
+  ownAddress,
   network,
+  onOpenLinks,
   devices = [],
   deviceId = null,
   onDeviceChange,
@@ -99,9 +97,17 @@ export function PartyRoomSettings({
   layout = 'stack',
 }: PartyRoomSettingsProps) {
   const songs = rules.max_tracks_per_guest;
-  const hasOwnAddress = publicUrl.trim() !== '';
-  const relayName = relay?.server?.replace(/^https?:\/\//, '');
-  const isShared = Boolean(relayName) && useRelay && !hasOwnAddress;
+  // The demo has no relay, so its parties are local ones.
+  const hasRelay = Boolean(relay?.server);
+  const shownVia = guestsVia === 'relay' && !hasRelay ? 'local' : guestsVia;
+  const ways: SegmentedOption<GuestsVia>[] = [
+    ...(hasRelay ? [{ value: 'relay' as const, label: 'Relay' }] : []),
+    { value: 'own_address', label: 'Own address' },
+    // Nothing but this computer gets into the desktop app.
+    ...(network?.runs_as !== 'app' || shownVia === 'local'
+      ? [{ value: 'local' as const, label: 'Wi-Fi' }]
+      : []),
+  ];
 
   const roomAndRules = (
     <>
@@ -183,43 +189,25 @@ export function PartyRoomSettings({
     <>
       <SettingsSection title="Sharing">
         <SettingsGroup disabled={disabled}>
-          {relayName && (
-            <SettingsSwitchRow
-              label="Open to any network"
-              description={
-                hasOwnAddress ? (
-                  'Not needed while you use your own address.'
-                ) : (
-                  <>
-                    Guests come in through{' '}
-                    <span className="font-mono text-[12px] text-white">{relayName}</span>, so they
-                    don&rsquo;t need your Wi-Fi. It passes on the party and stores none of it.
-                  </>
-                )
-              }
-              checked={useRelay && !hasOwnAddress}
-              disabled={hasOwnAddress}
-              onCheckedChange={onUseRelayChange}
-            />
-          )}
-          {/* With a relay nobody has to restart bside, so this only matters without one. */}
-          {!isShared && <WifiRow network={network} />}
           <SettingsRow
-            htmlFor="party-public-url"
-            label="Your own address"
-            description="Optional: a domain, Tailscale Funnel or Cloudflare Tunnel that leads to this bside. Only the party page is reachable through it."
+            label="Guests come in through"
+            stack
+            control={
+              <SegmentedControl
+                aria-label="Guests come in through"
+                variant="plain"
+                value={shownVia}
+                options={ways}
+                onChange={onGuestsViaChange}
+              />
+            }
           >
-            <input
-              id="party-public-url"
-              value={publicUrl}
-              onChange={(e) => onPublicUrlChange(e.target.value)}
-              onBlur={onPublicUrlCommit}
-              onKeyDown={commitOnEnter(onPublicUrlCommit)}
-              placeholder="https://jukebox.example.com"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              className={cn(textInputClass, 'font-mono text-[12px]')}
+            <WayIn
+              via={shownVia}
+              relay={relay?.server ?? null}
+              ownAddress={ownAddress}
+              network={network}
+              onOpenLinks={onOpenLinks}
             />
           </SettingsRow>
         </SettingsGroup>
@@ -277,58 +265,52 @@ export function PartyRoomSettings({
   );
 }
 
-function WifiRow({ network }: { network: PartyNetworkInfo | null | undefined }) {
-  const [copied, setCopied] = useState(false);
-  const ready = Boolean(network?.is_lan_accessible && network.suggested_lan_url);
-
-  if (ready) {
+/** The address guests get, and who can open it. */
+function WayIn({
+  via,
+  relay,
+  ownAddress,
+  network,
+  onOpenLinks,
+}: {
+  via: GuestsVia;
+  relay: string | null;
+  ownAddress: string | null;
+  network: PartyNetworkInfo | null | undefined;
+  onOpenLinks: () => void;
+}) {
+  if (via === 'relay') {
     return (
-      <SettingsRow
-        label="Same Wi-Fi"
-        description={
-          <>
-            Phones on your network open{' '}
-            <span className="font-mono text-[12px] text-white">
-              {network!.suggested_lan_url!.replace(/^https?:\/\//, '')}
-            </span>
-          </>
-        }
-        control={
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent-sage)]">
-            <Check className="h-3.5 w-3.5" />
-            Ready
-          </span>
-        }
-      />
+      <AddressLine address={relay} onChange={onOpenLinks}>
+        <SettingsHint>
+          Works from any network. The relay passes the party on and stores none of it.
+        </SettingsHint>
+      </AddressLine>
     );
   }
-
-  const command = partyLanCommand(network?.port);
+  if (via === 'own_address') {
+    const reach = ownAddress ? reachOf(ownAddress) : null;
+    return (
+      <AddressLine address={ownAddress} onChange={onOpenLinks}>
+        {reach && (
+          <SettingsHint tone={reach === 'computer' ? 'warning' : 'help'}>
+            {WHO_CAN_OPEN[reach]}
+          </SettingsHint>
+        )}
+      </AddressLine>
+    );
+  }
+  const { address, reach } = localAddress(network, window.location.origin);
+  const problem = localProblem(network, reach);
   return (
-    <SettingsRow label="Same Wi-Fi">
-      <SettingsNotice
-        tone="warning"
-        action={
-          <SettingsButton
-            onClick={() => {
-              void navigator.clipboard
-                ?.writeText(command)
-                .then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1600);
-                })
-                .catch(() => {});
-            }}
-            aria-label="Copy command"
-            className="h-7 px-2"
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          </SettingsButton>
-        }
-      >
-        Phones can&rsquo;t reach this computer yet. Restart bside with{' '}
-        <code className="font-mono text-[12px] text-white">{command}</code>
-      </SettingsNotice>
-    </SettingsRow>
+    <AddressLine address={address}>
+      {problem ? (
+        <SettingsHint tone="warning">{problem}</SettingsHint>
+      ) : (
+        <SettingsHint>
+          {reach === 'network' ? WHO_CAN_OPEN.network : 'The address you have bside open at.'}
+        </SettingsHint>
+      )}
+    </AddressLine>
   );
 }

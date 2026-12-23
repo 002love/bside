@@ -50,14 +50,6 @@ export interface EmbedSnippetOptions {
   hideIdle?: boolean;
 }
 
-export function normalizeBaseUrl(raw: string | null | undefined, fallbackOrigin: string): string {
-  const cleaned = raw?.trim().replace(/\/+$/, '');
-  if (cleaned && /^https?:\/\/\S+$/i.test(cleaned)) {
-    return cleaned;
-  }
-  return fallbackOrigin.replace(/\/+$/, '');
-}
-
 /** What the server accepts too: the write key travels along, so only this computer may skip TLS. */
 export function isRelayUrl(raw: string): boolean {
   if (!URL.canParse(raw)) return false;

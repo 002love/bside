@@ -44,7 +44,7 @@ They are off by default, and bside does not contact a relay for them until you t
 - **When**: when the track changes, is paused or skipped to another position, at most every 15 seconds; at least every 5 minutes while music plays; totals every 15 minutes if they changed. If you turn off the now-playing or the stats card in the settings, that part is not sent.
 - **Who sees it**: anyone who has the card address. The relay keeps only the latest state, no history.
 - **Your readers**: GitHub loads the cards for them, so the relay does not see who looks at your README. A click on the now-playing card goes through the relay, which then sees the reader's IP address. It does not save it.
-- **How to delete it**: turn the switch off. bside asks the relay to delete your slot at once, and the settings tell you if the relay did not answer; bside then tries again until it does. A card can stay in caches for about 20 seconds more. A slot that hears nothing for 30 days is deleted by itself. If you turn the switch on again, you get the same address back.
+- **How to delete it**: choose **Nobody** next to **Served by**. bside asks the relay to delete your slot at once, and the settings tell you if the relay did not answer; bside then tries again until it does. A card can stay in caches for about 20 seconds more. A slot that hears nothing for 30 days is deleted by itself. If you choose the relay again, you get the same address back.
 
 ### Party queue
 
@@ -52,9 +52,9 @@ It goes through the same relay by default, so guests can join from any network. 
 
 - **What the relay passes on**: the name of the room, which contains your Spotify display name unless you choose another; what is playing and the next songs in your queue; the songs guests added and the names they gave; what guests search for and what is found. Never your credentials, your history or anything about your friends.
 - **What it keeps**: nothing. The current state is in memory until the party ends, or until you have been offline for 15 minutes. It is neither saved nor written to a log.
-- **Who sees it**: anyone who has the link. The code in it is random, and guessing codes is limited. The relay itself could read what it passes on, so use your own address or [your own relay](relay.md) if you would rather not trust ours.
+- **Who sees it**: anyone who has the link. The code in it is random, and guessing codes is limited. The relay itself could read what it passes on, so use your own address or [your own relay](relay.md) if you would rather not trust ours. Both are entered under **Settings → Links**.
 - **Your guests**: the relay sees their IP address, like any server, and tells it to your bside, so that blocking someone works. Both only keep it in memory. A cookie with a random id, valid for a day, lets the relay recognise a guest who comes back. Their browser loads covers from Spotify's CDN and fonts from Google Fonts.
-- **How to turn it off**: switch off **Open to any network** in the room settings before you start. Like all room settings, it is back to its default after a restart of bside.
+- **How to turn it off**: choose **Own address** or **Wi-Fi** under **Guests come in through** before you start. bside keeps to that, also after a restart, until you choose the relay again. The other room settings are back to their defaults after a restart.
 
 ## Who can open your dashboard
 

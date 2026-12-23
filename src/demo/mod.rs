@@ -37,6 +37,7 @@ use tokio::sync::{Notify, watch};
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::update::Distribution;
 use crate::web::{
     AllowedHosts, ApiToken, EmbedHub, LiveHub, PlayerHub, RouterOptions, build_router_with_options,
     print_allowed_hosts, print_api_token_status, shutdown_signal,
@@ -353,7 +354,12 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
         .iter()
         .map(str::to_string)
         .collect();
-    let party_network = PartyNetworkInfo::from_bind(addr.ip(), addr.port(), allowed_host_names);
+    let party_network = PartyNetworkInfo::from_bind(
+        Distribution::detect().into(),
+        addr.ip(),
+        addr.port(),
+        allowed_host_names,
+    );
     let runtime = DemoRuntime::start_with_network(
         dataset,
         db_path.clone(),

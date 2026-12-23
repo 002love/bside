@@ -5,8 +5,10 @@ Guests add songs to your Spotify queue from their phones. Open **Party queue**, 
 - Guests can join, see what plays and what comes next, search, and add songs. Nothing else of your bside can be reached through the relay, neither the dashboard nor the player.
 - You decide how many songs a guest can have waiting, how long they wait between requests and whether they have to give a name. You can pause requests, block a guest and make a new link. Blocking also covers the guest's address, unless other guests are at the party from the same one, as on a shared Wi-Fi.
 - When you end the party, the link stops working. If only your connection drops, the link and the QR code stay the same, and guests see that you are offline until you are back. After 15 minutes the relay gives up and closes the room.
-- If the relay cannot be reached, the party starts anyway with a local link, and bside keeps trying. Phones on your Wi-Fi can open the local link if you started bside with `bside ui --host 0.0.0.0`.
-- To do without the relay, turn off **Open to any network** in the room settings, or enter **Your own address** there: a domain, Tailscale Funnel or Cloudflare Tunnel that leads to your bside. Only the party page is reachable through it.
-- If you entered a relay of your own for README cards, parties use it too.
+- If the relay cannot be reached, the party starts anyway with a local link, and bside keeps trying. Phones on your Wi-Fi can open the local link if bside runs in Docker or was started with `bside ui --host 0.0.0.0`.
+- Under **Guests come in through** in the room settings you choose the way, and see the address guests get. bside remembers the choice, also after a restart:
+  - **Relay**: from any network. **Settings → Links** says which relay that is, and takes the address of [your own](relay.md). README cards use the same one.
+  - **Own address**: a domain, Tailscale Funnel or Cloudflare Tunnel that leads to your bside. Enter it under **Settings → Links**. That puts it into the link and opens nothing else: guests get the party page there, and the dashboard still answers only to [names you allowed](access.md#reverse-proxies-and-other-names). A proxy that only passes on `/embed/*` for the cards has to pass on `/party/*`, `/api/party/room/*` and `/assets/*` too.
+  - **Wi-Fi**: the address you have bside open at, or the one of this computer on your network. If phones cannot open either, bside tells you what to do. In [Docker](docker.md#links-for-guests-and-readmes), open bside by the IP address of the server. The desktop app cannot be opened from phones, so it only has the first two.
 
 What goes through the relay is under [Data & privacy](privacy.md).

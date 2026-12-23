@@ -339,8 +339,8 @@ fn check_party_guest_request(
     };
 
     if is_guest_asset {
-        let matches_public_host = party
-            .public_url_host
+        let matches_own_address = party
+            .own_address_host
             .as_deref()
             .is_some_and(|h| h == own_origin.0);
         let matches_party_referer = headers
@@ -353,10 +353,10 @@ fn check_party_guest_request(
             })
             .is_some_and(|code| code == active_code);
 
-        if !matches_public_host && !matches_party_referer {
+        if !matches_own_address && !matches_party_referer {
             return Err(request_forbidden(
                 "forbidden_host",
-                "Static asset access requires an active party room referer or configured public URL",
+                "Static asset access requires an active party room referer or the address guests are sent to",
             ));
         }
         return Ok(());
@@ -1281,7 +1281,7 @@ mod tests {
     #[tokio::test]
     async fn test_guard_party_guest_routes_isolated_on_tunnel_host() {
         use crate::listen_along::BoxFuture;
-        use crate::party::{PartyNetworkInfo, PartyPlayerAdapter, StartPartyRequest};
+        use crate::party::{GuestsVia, PartyNetworkInfo, PartyPlayerAdapter, StartPartyRequest};
         use crate::spotify::{PlayerError, PlayerSnapshot, SearchTrackItem};
 
         struct DummyPartyAdapter;
@@ -1347,11 +1347,14 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(code.as_deref(), Some("forbidden_host"));
 
-        // Start a party room with a configured public tunnel URL.
+        // Start a party whose guests come in through a tunnel.
+        party
+            .set_addresses(None, Some(format!("https://{tunnel_host}")))
+            .await;
         let started = party
             .start(
                 StartPartyRequest {
-                    public_url: Some(format!("https://{tunnel_host}")),
+                    guests_via: Some(GuestsVia::OwnAddress),
                     ..Default::default()
                 },
                 None,
