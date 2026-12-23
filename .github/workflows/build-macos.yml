@@ -124,18 +124,35 @@ jobs:
           printf '%s\n' "${OVERRIDE}" > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
 
+          # macOS sometimes still scans the mounted image when the DMG script wants to eject it
+          # ("hdiutil: couldn't eject ... Resource busy"). Everything is compiled by then, so
+          # another try only repeats the packaging. A failed compile leaves no app and stops here.
+          tauri_build() {
+            local app="target/${TARGET}/release/bundle/macos" attempt volume
+            for attempt in 1 2 3; do
+              if (cd src-tauri && cargo tauri build --target "${TARGET}" --config ci-override.json "$@"); then
+                return 0
+              fi
+              if [[ ! -d "${app}/bside.app" && ! -d "src-tauri/${app}/bside.app" ]] || [[ "${attempt}" -eq 3 ]]; then
+                return 1
+              fi
+              echo "::warning::Packaging failed on attempt ${attempt}, trying again."
+              for volume in /Volumes/bside* /Volumes/dmg.*; do
+                if [[ -d "${volume}" ]]; then
+                  hdiutil detach -force "${volume}" || true
+                fi
+              done
+              rm -f "${app}"/rw.*.dmg "src-tauri/${app}"/rw.*.dmg
+              sleep 10
+            done
+          }
+
           if grep -q '^\[workspace\]' Cargo.toml; then
-            (
-              cd src-tauri
-              cargo tauri build --target "${TARGET}" --config ci-override.json -- -p bside -p bside-desktop
-            )
+            tauri_build -- -p bside -p bside-desktop
           else
             # Tags before v0.15.0 keep the desktop crate in a workspace of its own.
             cargo build --release --target "${TARGET}"
-            (
-              cd src-tauri
-              cargo tauri build --target "${TARGET}" --config ci-override.json
-            )
+            tauri_build
           fi
 
           mkdir -p dist
