@@ -558,6 +558,11 @@ async fn a_song_queued_while_the_host_is_away_arrives_later() {
 #[tokio::test]
 async fn whoever_left_has_buttons_of_their_own() {
     let (_relay, [host, friend]) = two_people(101).await;
+    host.post("/api/jam/settings", json!({ "everyone_controls": false }))
+        .await;
+    friend
+        .sees("no controls", |jam| jam["can_control"] == false)
+        .await;
     friend.spotify.play(8);
     let left = |jam: &Value| jam["sync"] == "stepped_out";
     friend.sees("having left", left).await;
@@ -580,13 +585,62 @@ async fn whoever_left_has_buttons_of_their_own() {
     assert!(left(&jam), "{jam}");
     assert_eq!(names(&jam, "queue"), [""; 0]);
     assert_eq!(host.spotify.hears().unwrap().0, uri(1));
-
-    // After a pause of one's own, play leads back.
+    assert_eq!(jam["on_a_break"], false);
     friend.post("/api/jam/rejoin", json!({})).await;
     together(&host, &friend).await;
+}
+
+#[tokio::test]
+async fn a_break_is_not_the_end_of_the_jam() {
+    let (_relay, [host, friend]) = two_people(151).await;
+    host.spotify.plans(&[2, 3, 4]);
+    let on_a_break = |jam: &Value| jam["on_a_break"] == true;
+    // Whatever somebody does after a break, they hear it with the others.
+    for (command, body, expected) in [
+        ("toggle", json!({}), 1),
+        ("next", json!({}), 2),
+        ("play", json!({ "track_uri": uri(9) }), 9),
+    ] {
+        friend.spotify.by_hand(Command::Pause);
+        friend.sees("a break", on_a_break).await;
+        assert!(host.spotify.hears().is_some(), "{command}");
+        friend.post(&format!("/api/player/{command}"), body).await;
+        let song = |jam: &Value| jam["track"]["uri"] == uri(expected);
+        friend.sees("the song", song).await;
+        together(&host, &friend).await;
+    }
+    // The queue is everyone's, with or without a break.
     friend.spotify.by_hand(Command::Pause);
-    friend.sees("a break", left).await;
-    friend.post("/api/player/toggle", json!({})).await;
+    friend.sees("a break", on_a_break).await;
+    let song = json!({ "track_uri": uri(10) });
+    friend.post("/api/player/queue", song).await;
+    friend.spotify.queue_by_hand(11);
+    let both = |jam: &Value| names(jam, "queue") == ["Song 10", "Song 11"];
+    host.sees("both songs", both).await;
+    assert!(on_a_break(&friend.jam().await));
+}
+
+#[tokio::test]
+async fn a_song_played_in_any_spotify_app_is_for_everyone() {
+    let (_relay, [host, friend]) = two_people(161).await;
+    host.spotify.plans(&[15, 16]);
+    friend.spotify.play(8);
+    let song = |n: usize| move |jam: &Value| jam["track"]["uri"] == uri(n);
+    let jam = host.sees("the song of the friend", song(8)).await;
+    assert_eq!(jam["added_by"], "Sam");
+    together(&host, &friend).await;
+    host.spotify.play(9);
+    friend.sees("the song of the host", song(9)).await;
+    together(&host, &friend).await;
+
+    // The playlist of the host still goes on after a song that somebody picked.
+    host.spotify.plans(&[15, 16]);
+    friend.spotify.play(10);
+    host.sees("another one", song(10)).await;
+    together(&host, &friend).await;
+    let near_the_end = json!({ "position_ms": SONG_MS - 4_000 });
+    friend.post("/api/player/seek", near_the_end).await;
+    friend.sees("the playlist", song(15)).await;
     together(&host, &friend).await;
 }
 
@@ -792,16 +846,16 @@ async fn a_jam_ends_for_everyone_and_survives_everything_else() {
     host.sees("the friend", |jam| names(jam, "people") == ["Host", "Sam"])
         .await;
 
-    // Somebody listens to something else for a while.
-    friend.spotify.play(8);
+    // Somebody takes a break.
+    friend.spotify.by_hand(Command::Pause);
     friend
-        .sees("having left", |jam| jam["sync"] == "stepped_out")
+        .sees("a break", |jam| jam["sync"] == "stepped_out")
         .await;
-    host.sees("that they left", |jam| {
+    host.sees("that they are away", |jam| {
         jam["people"][1]["sync"] == "stepped_out"
     })
     .await;
-    assert_eq!(friend.spotify.hears().unwrap().0, uri(8));
+    assert!(friend.spotify.hears().is_none());
     friend.post("/api/jam/rejoin", json!({})).await;
     together(&host, &friend).await;
 

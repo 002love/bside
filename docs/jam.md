@@ -22,10 +22,11 @@ The Spotify app works too. What the host does there, everyone hears. In a friend
 
 | You do this in your Spotify app | It is |
 | --- | --- |
-| Skip to the next song, seek, or press play while the Jam is paused | for everyone, unless the host keeps the controls |
+| Play another song, skip to the next one, seek, or press play while the Jam is paused | for everyone, unless the host keeps the controls |
 | Add a song to the queue | for everyone |
-| Pause | only for you |
-| Play another song | only for you |
+| Pause | only for you, so that nobody has to stop because you take a call |
+
+If you start a playlist or an album, everyone hears the song you started with. After it, the shared queue and the host's playlist go on. Podcasts and local files stay in your own Spotify. The pause button in bside stops the music for everyone.
 
 ## The queue
 
@@ -39,7 +40,8 @@ The same link opens a page in the browser. It shows what plays and what comes ne
 
 ## When something is different for you
 
-- **You pick another song or pause in Spotify yourself**: the Jam lets you go and does not pull you back. From then on, the buttons in bside are only for your own Spotify. Press **Listen again** to return. After a pause, play does the same.
+- **You pause in your Spotify app**: the others go on. Press play to be back where they are.
+- **You play something that is not for everyone**, because the host keeps the controls or it is a podcast: the Jam lets you go and does not pull you back. From then on, the buttons in bside are only for your own Spotify. Press **Listen again** to return.
 - **The Jam cannot be reached**: pause still works, but only for you.
 - **You use crossfade in Spotify**: when your app goes on to another song early, bside keeps it quiet until the room is there.
 - **Spotify does not have the song in your country**: you hear nothing until the next one.

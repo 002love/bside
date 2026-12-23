@@ -90,6 +90,10 @@ impl SimSpotify {
         }
     }
 
+    pub fn add_song(&mut self, song: Song) {
+        self.songs.insert(song.uri.clone(), song);
+    }
+
     /// What can really be heard right now: the song and where it is.
     pub fn hears(&self, now: i64) -> Option<(&str, i64)> {
         let song = self.song.as_ref().filter(|_| self.is_playing)?;
@@ -117,7 +121,9 @@ impl SimSpotify {
             Command::Play { .. } => self.delays.play,
             _ => self.delays.other,
         };
-        let due = now + self.dice.between(delay);
+        // They all take the same way, so none overtakes another.
+        let last = self.arriving.last().map_or(0, |(due, _)| *due);
+        let due = last.max(now + self.dice.between(delay));
         self.commands.push(command.clone());
         self.arriving.push((due, command));
     }

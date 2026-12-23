@@ -72,5 +72,7 @@ export interface JamState {
   position_timestamp_ms: number;
   queue: JamSong[];
   sync: JamSync;
+  /** You stepped out with a pause, so whatever you play next brings you back. */
+  on_a_break: boolean;
   drift_ms: number | null;
 }

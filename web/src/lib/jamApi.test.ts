@@ -35,6 +35,7 @@ const jam = (more: Partial<JamState> = {}): JamState => ({
   position_timestamp_ms: 0,
   queue: [],
   sync: 'in_sync',
+  on_a_break: false,
   drift_ms: 12,
   ...more,
 });
@@ -69,6 +70,13 @@ describe('jamStatus', () => {
       kind: 'problem',
       action: 'Listen again',
     });
+    expect(jamStatus(jam({ sync: 'stepped_out', on_a_break: true }))).toEqual({
+      text: 'You paused. The others go on.',
+      kind: 'calm',
+      action: 'Listen again',
+    });
+    const quiet = jam({ sync: 'stepped_out', on_a_break: true, is_playing: false });
+    expect(jamStatus(quiet)).toEqual({ text: 'Paused', kind: 'calm' });
     expect(jamStatus(jam({ sync: 'failed' })).action).toBe('Try again');
     expect(jamStatus(jam({ sync: 'no_device' })).action).toBeUndefined();
     const old = jam({ connection: 'unavailable', message: 'It needs a newer bside.' });
@@ -89,6 +97,9 @@ it('knows what the ordinary buttons can do for you', () => {
     canChangeModes: false,
   });
   expect(jamButtons({ ...locked, sync: 'stepped_out' })).toEqual({ ...all, areForEveryone: false });
+  // A break is not the end of it: whatever you play next, you hear with the others.
+  const paused = jam({ sync: 'stepped_out', on_a_break: true });
+  expect(jamButtons(paused)).toEqual({ ...all, canChangeModes: false });
 });
 
 it('does not take an answer of something else for a Jam', () => {

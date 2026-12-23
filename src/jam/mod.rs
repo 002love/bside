@@ -179,6 +179,8 @@ pub struct JamState {
     pub position_timestamp_ms: i64,
     pub queue: Vec<JamSong>,
     pub sync: Sync,
+    /// Whether you stepped out with a pause, so that whatever you play next brings you back.
+    pub on_a_break: bool,
     pub drift_ms: Option<i64>,
 }
 
@@ -251,7 +253,8 @@ impl Room {
         }
         let is_first = self.app_queue.is_none();
         let app_queue = self.app_queue.get_or_insert_default();
-        let is_ours_alone = is_first || self.follower.is_apart(now);
+        let has_left = self.follower.is_apart(now) && !self.follower.is_on_a_break();
+        let is_ours_alone = is_first || has_left;
         for track in app_queue.news(snapshot.queued(), now) {
             app_queue.know(&track.uri, now);
             if !is_ours_alone && track.item_type == "track" {
@@ -573,6 +576,13 @@ impl JamManager {
                 "resume" if is_on_a_break || !is_apart => {
                     return Some(self.resume_as_member(&member).await);
                 }
+                // There is an answer to this below.
+                "play" if is_on_a_break && track_uri.is_none() => {}
+                // Whoever uses the controls of everyone wants to hear what they do.
+                "next" | "previous" | "seek" | "play" if is_on_a_break && member.may_control() => {
+                    member.come_back();
+                }
+                "queue" if is_on_a_break => {}
                 // Whoever left has a player of their own.
                 _ if is_apart => return None,
                 _ => {}
@@ -827,11 +837,22 @@ impl JamManager {
                 continue;
             }
             if let Some(wish) = wish {
-                let act = member.client.act(match wish {
-                    Wish::Resume => JamAct::Resume,
-                    Wish::Next => JamAct::Next,
-                    Wish::Seek(position_ms) => JamAct::Seek(position_ms),
-                });
+                let act = async {
+                    let act = match wish {
+                        Wish::Resume => JamAct::Resume,
+                        Wish::Next => JamAct::Next,
+                        Wish::Seek(position_ms) => JamAct::Seek(position_ms),
+                        Wish::Play(song) => {
+                            let hint = GuestTrackMetadataHint {
+                                name: Some(song.name),
+                                duration_ms: Some(song.duration_ms).filter(|ms| *ms > 0),
+                                ..Default::default()
+                            };
+                            return member.client.queue(&song.uri, hint, true).await;
+                        }
+                    };
+                    member.client.act(act).await
+                };
                 match tokio::time::timeout(WISH_TIMEOUT, act).await {
                     Ok(Ok(you)) => self.heard_about_us(member, you),
                     _ => {
@@ -1022,6 +1043,7 @@ impl JamManager {
                 })
                 .collect(),
             sync,
+            on_a_break: false,
             drift_ms: None,
         })
     }
@@ -1037,6 +1059,7 @@ fn member_state(member: &Membership) -> JamState {
         message: room.message.clone(),
         link: Some(member.client.link().url()),
         sync,
+        on_a_break: room.follower.is_on_a_break(),
         drift_ms,
         ..Default::default()
     };
