@@ -1,23 +1,12 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Car,
-  Cast,
   Check,
-  Gamepad2,
   Headphones,
-  Laptop,
   ListPlus,
   Loader2,
-  Monitor,
   Pause,
   Play,
-  Radio,
-  Smartphone,
-  Speaker,
-  Tablet,
-  Tv,
-  Watch,
 } from 'lucide-react';
 import { CoverArt, type CoverArtProps } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -25,45 +14,6 @@ import { PixelEq } from '@/components/PixelEq';
 import { MOTION_DURATION } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
 import { cn } from '@/lib/utils';
-
-export function DeviceIcon({
-  deviceType,
-  className = 'h-4 w-4',
-}: {
-  deviceType?: string | null;
-  className?: string;
-}) {
-  switch ((deviceType ?? '').toLowerCase()) {
-    case 'computer':
-      return <Monitor className={className} />;
-    case 'chromebook':
-      return <Laptop className={className} />;
-    case 'smartphone':
-      return <Smartphone className={className} />;
-    case 'speaker':
-    case 'avr':
-    case 'stb':
-    case 'audio_dongle':
-    case 'home_thing':
-      return <Speaker className={className} />;
-    case 'tv':
-      return <Tv className={className} />;
-    case 'tablet':
-      return <Tablet className={className} />;
-    case 'cast_audio':
-    case 'cast_video':
-      return <Cast className={className} />;
-    case 'game_console':
-      return <Gamepad2 className={className} />;
-    case 'automobile':
-    case 'car_thing':
-      return <Car className={className} />;
-    case 'smartwatch':
-      return <Watch className={className} />;
-    default:
-      return <Radio className={className} />;
-  }
-}
 
 const PLAYABLE_COVER_BOX = {
   xs: 'h-6 w-6 rounded-[5px]',

@@ -30,3 +30,13 @@ export function getContextLabel(context: PlayerContext | null): string | null {
   if (context.name) return context.name;
   return context.context_type ? formatContextLabel(context.context_type) : null;
 }
+
+/**
+ * The color of a switched-on control (shuffle, repeat): the cover's accent, given as "r, g, b".
+ * Black-and-white covers have a grey accent that looks just like "off", so there it is white.
+ */
+export function switchedOnColor(accentRgb: string): string {
+  const channels = accentRgb.split(',').map(Number);
+  const isGrey = Math.max(...channels) - Math.min(...channels) < 40;
+  return isGrey ? '#ffffff' : `rgb(${accentRgb})`;
+}
