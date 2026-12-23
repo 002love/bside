@@ -3,8 +3,14 @@
 You and your friends hear the same song at the same time, and share one queue. Everyone listens in their own Spotify, with their own bside and Spotify Premium. You do not have to follow each other.
 
 1. Press **Start a Jam** on the Now page and send your friends the link.
-2. They open **Jam** in their own bside, paste the link and press **Join**. Opening the link in a browser never joins by itself.
+2. They open the link and press **Listen in bside**. Their bside comes up and asks whether to join. Opening a link never joins by itself.
 3. Play something. The Spotify of the person who started the Jam leads, the others follow.
+
+## The way into your bside
+
+- **Desktop app**: **Listen in bside** opens it with a `bside://` link. The app has to have been started once since you installed or updated it.
+- **bside in a browser**, for example with `bside ui` or in Docker: press **I use bside in a browser** on the page behind the link and enter the address you open it at, such as `http://localhost:8787`. Your browser remembers it, so the next time the button leads there.
+- **By hand**: open **Jam** in your bside and paste the link anywhere on the page. That joins right away.
 
 ## Who can do what
 

@@ -81,7 +81,9 @@ let container: HTMLDivElement;
 let root: Root;
 let jam: UseJamResult;
 
-const render = (state: JamState) => {
+let onInvitationDone: () => void;
+
+const render = (state: JamState, invitation: string | null = null) => {
   const done = () => vi.fn(() => Promise.resolve(true));
   jam = {
     state,
@@ -99,11 +101,27 @@ const render = (state: JamState) => {
     moveSong: done(),
     removeSong: done(),
   };
-  return act(async () => root.render(<JamTab jam={jam} profile={null} />));
+  onInvitationDone = vi.fn();
+  return act(async () =>
+    root.render(
+      <JamTab
+        jam={jam}
+        profile={null}
+        invitation={invitation}
+        onInvitationDone={onInvitationDone}
+      />,
+    ),
+  );
 };
 const byLabel = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label}"]`);
 const button = (text: string) =>
   [...container.querySelectorAll('button')].find((el) => el.textContent?.trim() === text);
+const paste = (text: string, target: Element = document.body) =>
+  act(async () => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.assign(event, { clipboardData: { getData: () => text } });
+    target.dispatchEvent(event);
+  });
 const click = (el: HTMLElement | null | undefined) => act(async () => el!.click());
 
 beforeEach(() => {
@@ -134,9 +152,72 @@ describe('without a Jam', () => {
     expect(jam.join).toHaveBeenCalledWith(LINK);
   });
 
+  it('joins as soon as the link is pasted, wherever on the page', async () => {
+    await render(NO_JAM);
+    await paste('https://open.spotify.com/track/1');
+    expect(jam.join).not.toHaveBeenCalled();
+    await paste(` ${LINK}\n`);
+    expect(jam.join).toHaveBeenCalledExactlyOnceWith(LINK);
+    await paste(LINK, container.querySelector('input')!);
+    expect(jam.join).toHaveBeenCalledTimes(2);
+
+    const elsewhere = document.createElement('input');
+    container.append(elsewhere);
+    await paste(LINK, elsewhere);
+    elsewhere.remove();
+    expect(jam.join).toHaveBeenCalledTimes(2);
+  });
+
   it('says how the last one was over', async () => {
     await render({ ...NO_JAM, ended: 'removed' });
     expect(container.textContent).toContain('The host removed you from the Jam.');
+  });
+});
+
+describe('an invitation', () => {
+  it('waits for the button', async () => {
+    await render(NO_JAM, LINK);
+    expect(container.querySelector('h1')!.textContent).toBe('Join the Jam?');
+    expect(container.textContent).toContain('relay.example');
+    expect(jam.join).not.toHaveBeenCalled();
+    await click(button('Join'));
+    expect(jam.leave).not.toHaveBeenCalled();
+    expect(jam.join).toHaveBeenCalledExactlyOnceWith(LINK);
+    expect(onInvitationDone).toHaveBeenCalledOnce();
+  });
+
+  it('can be turned down', async () => {
+    await render(NO_JAM, LINK);
+    await click(button('Not now'));
+    expect(jam.join).not.toHaveBeenCalled();
+    expect(onInvitationDone).toHaveBeenCalledOnce();
+  });
+
+  it('stays there if joining does not work', async () => {
+    await render(NO_JAM, LINK);
+    vi.mocked(jam.join).mockResolvedValue(false);
+    await click(button('Join'));
+    expect(onInvitationDone).not.toHaveBeenCalled();
+  });
+
+  it('ends an own Jam only when told to, and before it joins the other one', async () => {
+    const other = 'https://relay.example/p/WXYZ6789';
+    await render(HOSTING, other);
+    expect(container.textContent).toContain('It ends for everyone in it');
+    expect(jam.leave).not.toHaveBeenCalled();
+    vi.mocked(jam.leave).mockResolvedValue(false);
+    await click(button('End mine and join'));
+    expect(jam.join).not.toHaveBeenCalled();
+    vi.mocked(jam.leave).mockResolvedValue(true);
+    await click(button('End mine and join'));
+    expect(jam.join).toHaveBeenCalledExactlyOnceWith(other);
+  });
+
+  it('to the Jam somebody is in already just shows that one', async () => {
+    await render(LISTENING, `${LINK}/`);
+    expect(container.querySelector('h1')!.textContent).toBe('Now playing');
+    expect(onInvitationDone).toHaveBeenCalledOnce();
+    expect(jam.join).not.toHaveBeenCalled();
   });
 });
 

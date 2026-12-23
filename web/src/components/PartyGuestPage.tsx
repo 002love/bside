@@ -11,13 +11,12 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AlertCircle, Check, Clock, Link2, Loader2, Plus, Search, Users, X } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
+import { ListenToo } from '@/components/jam/ListenToo';
 import { PixelEq } from '@/components/PixelEq';
 import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
-import { copyText } from '@/lib/clipboard';
 import { useCoverAccent } from '@/lib/extractColor';
 import { PartyApiError, parseSpotifyTrackInput } from '@/lib/partyApi';
 import type { PartyGuestApi, PartyWish } from '@/lib/partyGuest';
-import { INSTALL_URL } from '@/lib/project';
 import { cn, formatDuration } from '@/lib/utils';
 import type { PartyGuestRequest, PartyGuestRoom, PartyTrackChoice } from '@/types/party';
 
@@ -678,7 +677,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
             </div>
           ) : (
             <>
-              {room.jam && <ListenToo people={room.jam.people} />}
+              {room.jam && <ListenToo people={room.jam.people} accent={palette.accent} />}
 
               {mySongs.length > 0 && (
                 <section className="pt-6" aria-labelledby="party-my-songs">
@@ -756,49 +755,6 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
 }
 
 /* ------------------------------------------------------------------------------------------ */
-
-/** This page cannot play music, and nobody should wait for it to start. */
-function ListenToo({ people }: { people: { id: number; name: string }[] }) {
-  const [isCopied, setIsCopied] = useState(false);
-  const names = people.slice(0, 3).map((person) => person.name);
-  const others = people.length - names.length;
-  const who = [...names, ...(others > 0 ? [`${others} more`] : [])].join(', ');
-  const copy = async () => {
-    if (!(await copyText(window.location.href))) return;
-    setIsCopied(true);
-    window.setTimeout(() => setIsCopied(false), 1_600);
-  };
-  return (
-    <section aria-label="Listen too" className="border-b border-[var(--hairline)] py-5">
-      {who && (
-        <p className="mb-3 text-[14px] text-white">
-          {who} {people.length === 1 ? 'is' : 'are'} listening together.
-        </p>
-      )}
-      <p className="text-[14px] leading-relaxed text-[var(--ink-secondary)]">
-        Music doesn&rsquo;t play on this page. Here you can add songs. To hear them too, open Jam in
-        your own{' '}
-        <a
-          href={INSTALL_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="font-medium text-white underline decoration-white/30 underline-offset-[3px]"
-        >
-          bside
-        </a>{' '}
-        and paste this link.
-      </p>
-      <button
-        type="button"
-        onClick={() => void copy()}
-        className="tactile-press mt-2 -mb-2 inline-flex h-10 cursor-pointer items-center gap-2 text-[14px] font-medium text-white"
-      >
-        {isCopied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
-        {isCopied ? 'Copied' : 'Copy link'}
-      </button>
-    </section>
-  );
-}
 
 function FullScreenNote({
   title,

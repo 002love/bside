@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { JAM_ACCENT_BUTTON, JAM_BUTTON } from '@/components/jam/buttons';
 import type { UseJamResult } from '@/hooks/useJam';
+import { isJamLink } from '@/lib/jamLink';
+import { isEditableTarget } from '@/lib/settingsUi';
 import type { JamState } from '@/types/jam';
 
 const ENDED = {
@@ -20,11 +22,27 @@ export function JamStart({
   ownName: string | null;
 }) {
   const [link, setLink] = useState('');
+  const linkRef = useRef<HTMLInputElement>(null);
   const isBusy = jam.pending !== null;
+  const joinJam = jam.join;
+
+  // Pasting the link is enough, wherever on the page that happens.
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      if (isBusy || (isEditableTarget(event.target) && event.target !== linkRef.current)) return;
+      const pasted = event.clipboardData?.getData('text/plain').trim() ?? '';
+      if (!isJamLink(pasted)) return;
+      event.preventDefault();
+      setLink(pasted);
+      void joinJam(pasted);
+    };
+    document.addEventListener('paste', handlePaste);
+    return () => document.removeEventListener('paste', handlePaste);
+  }, [isBusy, joinJam]);
 
   const join = (event: FormEvent) => {
     event.preventDefault();
-    if (link.trim()) void jam.join(link.trim());
+    if (link.trim()) void joinJam(link.trim());
   };
 
   return (
@@ -65,6 +83,7 @@ export function JamStart({
         </label>
         <div className="mt-3 flex items-center gap-2">
           <input
+            ref={linkRef}
             id="jam-link"
             type="text"
             inputMode="url"

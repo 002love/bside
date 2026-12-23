@@ -72,24 +72,30 @@ fn can_replace_itself() -> bool {
     }
 }
 
-/// `APPIMAGE` alone proves nothing: a terminal that is an AppImage hands its own on to every
-/// program started in it, and the updater would overwrite that one.
+/// The AppImage this program runs from. `APPIMAGE` alone proves nothing: a terminal that is an
+/// AppImage hands its own on to every program started in it, and the updater would overwrite that
+/// one.
 #[cfg(target_os = "linux")]
-fn runs_from_own_appimage(exe: &std::path::Path) -> bool {
-    use rustix::fs::{access, Access};
+pub fn own_appimage(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
 
     let path_in = |name| std::env::var_os(name).map(PathBuf::from);
-    let (Some(image), Some(mounted_at)) = (path_in("APPIMAGE"), path_in("APPDIR")) else {
-        return false;
-    };
+    let (image, mounted_at) = (path_in("APPIMAGE")?, path_in("APPDIR")?);
     let is_own = mounted_at
         .canonicalize()
         .is_ok_and(|mounted_at| exe.starts_with(mounted_at));
-    is_own
-        && image
+    is_own.then_some(image)
+}
+
+#[cfg(target_os = "linux")]
+fn runs_from_own_appimage(exe: &std::path::Path) -> bool {
+    use rustix::fs::{access, Access};
+
+    own_appimage(exe).is_some_and(|image| {
+        image
             .parent()
             .is_some_and(|folder| access(folder, Access::WRITE_OK).is_ok())
+    })
 }
 
 /// What a command prints, if it exists and succeeds.

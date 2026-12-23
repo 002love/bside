@@ -11,6 +11,7 @@ const ALL_TABS: NavKey[] = [
   'live',
   'listen-along',
   'party',
+  'jam',
   'overview',
   'history',
   'playlists',
@@ -26,7 +27,7 @@ function reload(route: AppRouteState): AppRouteState {
 describe('app routes', () => {
   it('come back unchanged after a reload', () => {
     for (const activeTab of ALL_TABS) {
-      const route = { activeTab, focusedContextUri: null, focusedFriendUri: null };
+      const route = { activeTab, focusedContextUri: null, focusedFriendUri: null, jamLink: null };
       expect(reload(route)).toEqual(route);
     }
     for (const uri of ['spotify:user:some user:collection', 'a&b=c?d#e', 'ünïcødé/✓']) {
@@ -34,15 +35,24 @@ describe('app routes', () => {
         activeTab: 'playlists',
         focusedContextUri: uri,
         focusedFriendUri: null,
+        jamLink: null,
       };
       expect(reload(playlist)).toEqual(playlist);
       const friend: AppRouteState = {
         activeTab: 'profiles',
         focusedContextUri: null,
         focusedFriendUri: uri,
+        jamLink: null,
       };
       expect(reload(friend)).toEqual(friend);
     }
+    const invitation: AppRouteState = {
+      activeTab: 'jam',
+      focusedContextUri: null,
+      focusedFriendUri: null,
+      jamLink: 'https://relay.example/p/ABCD2345',
+    };
+    expect(reload(invitation)).toEqual(invitation);
   });
 
   it.each([
@@ -51,6 +61,8 @@ describe('app routes', () => {
     ['/PLAYLISTS/', '?context=abc&utm_source=x', '/playlists?context=abc'],
     ['/history', '?context=abc', '/history'],
     ['/unknown', '?friend=bob', '/live'],
+    ['/jam', '?link=https://example.com/live', '/jam'],
+    ['/live', '?link=https://relay.example/p/ABCD2345', '/live'],
   ])('opens old or sloppy links: %s%s as %s', (pathname, search, canonical) => {
     expect(buildUrl(parseLocation(pathname, search))).toBe(canonical);
   });

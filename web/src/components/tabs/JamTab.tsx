@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Link2, Loader2 } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { JAM_ACCENT_BUTTON, JAM_BUTTON, JAM_QUIET_BUTTON } from '@/components/jam/buttons';
+import { JamInvitation } from '@/components/jam/JamInvitation';
 import { JamPeople } from '@/components/jam/JamPeople';
 import { JamQueue } from '@/components/jam/JamQueue';
 import { JamStart } from '@/components/jam/JamStart';
@@ -11,6 +12,7 @@ import type { UseJamResult } from '@/hooks/useJam';
 import { copyText } from '@/lib/clipboard';
 import { useCoverAccent } from '@/lib/extractColor';
 import { jamStatus } from '@/lib/jamApi';
+import { isSameJam } from '@/lib/jamLink';
 import { cn } from '@/lib/utils';
 import type { AccountProfile } from '@/types/api';
 import type { JamState } from '@/types/jam';
@@ -18,10 +20,22 @@ import type { JamState } from '@/types/jam';
 export interface JamTabProps {
   jam: UseJamResult;
   profile: AccountProfile | null;
+  /** The Jam somebody opened a link to. */
+  invitation: string | null;
+  onInvitationDone: () => void;
 }
 
-export function JamTab({ jam, profile }: JamTabProps) {
+/** A website could lay the button of an invitation under something else that people click. */
+const isFramed = window.top !== window.self;
+
+export function JamTab({ jam, profile, invitation, onInvitationDone }: JamTabProps) {
   const { state } = jam;
+  const ownName = profile?.display_name ?? null;
+  const isThere = isSameJam(state?.link ?? null, invitation);
+  useEffect(() => {
+    if (isThere) onInvitationDone();
+  }, [isThere, onInvitationDone]);
+
   if (!state) {
     return (
       <div className="flex min-h-[360px] w-full items-center justify-center">
@@ -29,8 +43,19 @@ export function JamTab({ jam, profile }: JamTabProps) {
       </div>
     );
   }
+  if (invitation && !isThere && !isFramed) {
+    return (
+      <JamInvitation
+        jam={jam}
+        state={state}
+        link={invitation}
+        ownName={ownName}
+        onDone={onInvitationDone}
+      />
+    );
+  }
   if (state.role === 'none') {
-    return <JamStart jam={jam} state={state} ownName={profile?.display_name ?? null} />;
+    return <JamStart jam={jam} state={state} ownName={ownName} />;
   }
   return <JamRoom jam={jam} state={state} ownImageUrl={profile?.image_url ?? null} />;
 }

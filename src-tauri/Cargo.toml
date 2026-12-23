@@ -16,8 +16,10 @@ open = "5"
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
-tauri-plugin-single-instance = "2"
+# With `deep-link`, a second start hands its `bside://` link to the app that runs already.
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # native-tls like the rest of bside, so that there is one TLS stack in the program.
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
