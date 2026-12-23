@@ -47,6 +47,14 @@ pub(super) fn planned_end_ms(
     Some((announced_ms + (fade_ms - overlap_ms).max(0)).min(full_ms))
 }
 
+/// How much of its beginning a planned mix left out, if the song starts at `position_ms`. The same
+/// song starts at 0 if somebody picks it.
+pub(super) fn skipped_intro_ms(track: &ProvidedTrack, position_ms: i64) -> i64 {
+    metadata_ms(track, "audio.fade_in_start_time")
+        .filter(|intro_ms| *intro_ms <= position_ms)
+        .unwrap_or(0)
+}
+
 fn metadata_ms(track: &ProvidedTrack, key: &str) -> Option<i64> {
     let ms = track.metadata.get(key)?.trim().parse().ok()?;
     (ms > 0).then_some(ms)

@@ -17,7 +17,7 @@ use librespot_protocol::{
 use protobuf::{Message, MessageField};
 use tokio::sync::{Mutex, broadcast, watch};
 
-use super::crossfade::full_duration_ms;
+use super::crossfade::{full_duration_ms, skipped_intro_ms};
 use super::models::{
     FriendActivity, FriendTrack, FriendUser, NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, TrackContext,
     canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
@@ -738,6 +738,14 @@ pub(crate) fn cluster_to_activity(
         estimated_start
     };
 
+    let skipped_intro_ms = match prev {
+        Some(prev) if playing && prev.track.uri != track_uri => skipped_intro_ms(track, pos_ms),
+        Some(prev) if playing && prev.playing && prev.timestamp == timestamp => {
+            prev.track.skipped_intro_ms
+        }
+        _ => 0,
+    };
+
     Some(FriendActivity {
         timestamp,
         playing,
@@ -757,6 +765,7 @@ pub(crate) fn cluster_to_activity(
             artists,
             duration_ms,
             cover_url,
+            skipped_intro_ms,
             ..Default::default()
         },
     })
@@ -771,6 +780,7 @@ mod tests {
     use protobuf::MessageField;
 
     use super::cluster_to_activity;
+    use crate::spotify::models::FriendActivity;
 
     #[test]
     fn a_planned_mix_does_not_shorten_the_song_we_write_down() {
@@ -788,6 +798,30 @@ mod tests {
             cluster_to_activity(&cluster, "spotify:user:me", "Me", None, None, 1_700_000_000_000)
                 .unwrap();
         assert_eq!(activity.track.duration_ms, Some(243_000));
+    }
+
+    #[test]
+    fn a_planned_mix_may_leave_out_the_beginning_of_a_song() {
+        let at = |uri: &str, timestamp: i64, position_ms: i64, prev: Option<&FriendActivity>| {
+            let mut cluster = sample_cluster(uri, true, false, timestamp, position_ms, "");
+            let state = cluster.player_state.as_mut().unwrap();
+            state.track.as_mut().unwrap().metadata.insert(
+                "audio.fade_in_start_time".to_string(),
+                "9546".to_string(),
+            );
+            cluster_to_activity(&cluster, "spotify:user:me", "Me", None, prev, timestamp).unwrap()
+        };
+        const NOW: i64 = 1_700_000_000_000;
+        let before = at("spotify:track:before", NOW, 0, None);
+        let mixed_in = at("spotify:track:mixed", NOW + 148_500, 9_546, Some(&before));
+        assert_eq!(mixed_in.timestamp, NOW + 148_500 - 9_546, "the bar starts at 0:09");
+        assert_eq!(mixed_in.heard_from_ms(), NOW + 148_500);
+        let later = at("spotify:track:mixed", NOW + 158_500, 19_546, Some(&mixed_in));
+        assert_eq!(later.heard_from_ms(), NOW + 148_500);
+
+        // Picked by hand, the same song starts at its beginning.
+        let picked = at("spotify:track:mixed", NOW + 60_000, 0, Some(&before));
+        assert_eq!(picked.heard_from_ms(), NOW + 60_000);
     }
 
     fn sample_cluster(

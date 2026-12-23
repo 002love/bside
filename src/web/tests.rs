@@ -91,6 +91,7 @@ fn seed_sample_db(path: &Path) {
             release_date: Some("2011-10-18".to_string()),
             album_label: Some("Naïve".to_string()),
             cover_url: Some("https://example.com/cover1.jpg".to_string()),
+            skipped_intro_ms: 0,
         },
     };
 
@@ -138,6 +139,7 @@ fn seed_sample_db(path: &Path) {
             release_date: Some("2011-10-18".to_string()),
             album_label: Some("Naïve".to_string()),
             cover_url: Some("https://example.com/cover1.jpg".to_string()),
+            skipped_intro_ms: 0,
         },
     };
 
