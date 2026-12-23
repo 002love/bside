@@ -13,7 +13,7 @@ Everything bside records lives in one directory on your machine:
 | File | Contents |
 | --- | --- |
 | `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
-| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens, sessions, contexts, profiles, changelog, social graph |
+| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph |
 | `bside.log` | Output of the background service |
 | `relay.db` | Only if you run `bside relay`: the latest state of every card on it, and the key it signs party codes with |
 
@@ -23,6 +23,10 @@ Everything bside records lives in one directory on your machine:
 ## What leaves your computer
 
 There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay and the party queue. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts. `bside demo` never contacts the shared relay, and gets its pictures from Deezer.
+
+### Your Spotify history
+
+After you sign in, bside asks Spotify once for the play history of your account, the same list Spotify's own apps show as recently played. It asks for the title, artist, album and cover of those songs too, and stores all of it in `history.db`. This goes over your existing sign-in and needs no extra permission. It is only ever your own history, never a friend's, and nobody but Spotify is contacted for it.
 
 ### Update check
 

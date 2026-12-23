@@ -115,6 +115,7 @@ pub struct LiveHub {
     latest: RwLock<LiveSnapshot>,
     account_profile: Arc<RwLock<Option<AccountProfile>>>,
     tx: broadcast::Sender<LiveSnapshot>,
+    history_tx: broadcast::Sender<()>,
     refresh_notify: Arc<Notify>,
     auth_notify: Arc<Notify>,
     auth_in_progress: Arc<AtomicBool>,
@@ -155,10 +156,12 @@ impl LiveHub {
         };
 
         let (tx, _rx) = broadcast::channel(32);
+        let (history_tx, _rx) = broadcast::channel(8);
         Self {
             latest: RwLock::new(initial),
             account_profile: Arc::new(RwLock::new(None)),
             tx,
+            history_tx,
             refresh_notify: Arc::new(Notify::new()),
             auth_notify: Arc::new(Notify::new()),
             auth_in_progress: Arc::new(AtomicBool::new(false)),
@@ -200,6 +203,15 @@ impl LiveHub {
 
     pub fn subscribe(&self) -> broadcast::Receiver<LiveSnapshot> {
         self.tx.subscribe()
+    }
+
+    /// Tells open dashboards that past plays were added, so they load their numbers again.
+    pub fn notify_history_added(&self) {
+        let _ = self.history_tx.send(());
+    }
+
+    pub fn subscribe_history_added(&self) -> broadcast::Receiver<()> {
+        self.history_tx.subscribe()
     }
 
     pub async fn publish(&self, snapshot: LiveSnapshot) {

@@ -24,6 +24,7 @@ import { useVirtualWindow } from '@/hooks/useVirtualWindow';
 import { mergeFreshPage } from '@/lib/historyPages';
 import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage } from '@/lib/pageRequests';
 import { cachedResource, fetchResource, loadResource } from '@/lib/resourceCache';
+import { SPOTIFY_HISTORY_LABEL } from '@/lib/spotifyHistory';
 import {
   cn,
   downloadTextFile,
@@ -292,6 +293,13 @@ const HistoryListenRow = memo(function HistoryListenRow({
               <span className="truncate">{contextLabel}</span>
             </div>
           )
+        ) : item.imported ? (
+          <span
+            title="From before bside was here. Spotify’s history leaves out the playlist and whether a song was skipped."
+            className="cursor-default truncate text-xs text-[var(--ink-muted)]"
+          >
+            {SPOTIFY_HISTORY_LABEL}
+          </span>
         ) : (
           <span className="text-xs text-[var(--ink-muted)]/50">&mdash;</span>
         )}
@@ -443,7 +451,8 @@ export const HistoryTab = memo(function HistoryTab({
   const filteredItems = useMemo(() => {
     switch (playbackFilter) {
       case 'completed':
-        return items.filter((item) => !item.was_skipped);
+        // The Spotify history doesn't say whether a song was heard to the end.
+        return items.filter((item) => !item.was_skipped && !(item.imported && item.was_skipped == null));
       case 'skipped':
         return items.filter((item) => Boolean(item.was_skipped));
       case 'repeats':
@@ -551,7 +560,8 @@ export const HistoryTab = memo(function HistoryTab({
       const context = isSingleTrackContext(item.context_type, item.context_uri)
         ? 'Single track'
         : item.context_name ||
-          (item.context_type ? formatContextLabel(item.context_type) : '');
+          (item.context_type ? formatContextLabel(item.context_type) : '') ||
+          (item.imported ? SPOTIFY_HISTORY_LABEL : '');
       const url =
         (item.spotify_url && item.spotify_url.startsWith('https://')
           ? item.spotify_url
@@ -564,7 +574,7 @@ export const HistoryTab = memo(function HistoryTab({
         item.user_name,
         context,
         formatDuration(item.duration_ms),
-        item.was_skipped ? 'Yes' : 'No',
+        item.was_skipped ? 'Yes' : item.imported ? '' : 'No',
         item.inferred_repeat ? 'Yes' : 'No',
         url,
       ]

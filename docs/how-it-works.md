@@ -10,6 +10,8 @@ flowchart LR
     D & M & P --> F["Activity stream<br/>+ metadata enrichment"]
     F --> T["Play tracker<br/>plays · skips · repeats · sessions"]
     O --> T
+    S --> H["Play history of the account<br/>(once, after sign-in)"]
+    H --> DB
     T --> DB[("SQLite")]
     DB --> API["axum JSON API"]
     F --> SSE["SSE streams<br/>live · player · listen-along"]

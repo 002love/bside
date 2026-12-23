@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result, bail};
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 pub(super) const LISTENS_MIGRATIONS: &[(&str, &str)] = &[
     ("item_type", "TEXT NOT NULL DEFAULT 'track'"),
@@ -35,6 +35,7 @@ const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
 const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
 const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
 const REPAIR_V7_KEY: &str = "repair_v7_voice_clips_and_verdicts";
+const IMPORTED_COLUMN_KEY: &str = "listen_events_imported";
 
 const LISTENS_VIEW_SQL: &str = "
 CREATE VIEW IF NOT EXISTS listens AS
@@ -72,7 +73,8 @@ SELECT
     e.ended_at_ms,
     e.listened_ms,
     e.was_skipped,
-    e.inferred_repeat
+    e.inferred_repeat,
+    e.imported
 FROM listen_events e
 JOIN users u ON u.id = e.user_id
 JOIN tracks t ON t.id = e.track_id
@@ -98,7 +100,7 @@ fn is_schema_fully_initialized(conn: &Connection) -> bool {
         .query_row(
             "
             SELECT COUNT(*) FROM schema_meta
-            WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6)
+            WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             ",
             [
                 SCHEMA_VERSION_V2_KEY,
@@ -107,11 +109,12 @@ fn is_schema_fully_initialized(conn: &Connection) -> bool {
                 REPAIR_V5_KEY,
                 REPAIR_V6_KEY,
                 REPAIR_V7_KEY,
+                IMPORTED_COLUMN_KEY,
             ],
             |row| row.get(0),
         )
         .unwrap_or(0);
-    count == 6
+    count == 7
 }
 
 pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
@@ -177,6 +180,7 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             listened_ms INTEGER,
             was_skipped INTEGER,
             inferred_repeat INTEGER NOT NULL DEFAULT 0,
+            imported INTEGER NOT NULL DEFAULT 0,
             UNIQUE(user_id, track_id, played_at_ms)
         );
 
@@ -274,6 +278,7 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
         ",
     )?;
 
+    add_imported_column(conn)?;
     let migrated_legacy = migrate_legacy_listens_if_needed(conn)?;
     migrate_friend_public_playlists_table(conn)?;
 
@@ -318,6 +323,41 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
         let _ = conn.execute_batch("VACUUM; PRAGMA optimize;");
     }
 
+    Ok(())
+}
+
+/// Adds `listen_events.imported`, which marks plays taken over from the account's Spotify
+/// history, and puts it into the `listens` view.
+fn add_imported_column(conn: &Connection) -> Result<()> {
+    // The dashboard and the background service may both be the first to open the updated
+    // database, so whoever comes second has to wait here and find the column in place.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('listen_events') WHERE name = 'imported')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        tx.execute_batch(
+            "ALTER TABLE listen_events ADD COLUMN imported INTEGER NOT NULL DEFAULT 0",
+        )
+        .context("Failed to add the listen_events column `imported`")?;
+    }
+    // In databases from before the normalized schema `listens` is still a table.
+    let has_view: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'listens' AND type = 'view')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_view {
+        tx.execute_batch("DROP VIEW listens;")?;
+        tx.execute_batch(LISTENS_VIEW_SQL)?;
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?1, '1')",
+        [IMPORTED_COLUMN_KEY],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 

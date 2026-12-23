@@ -38,6 +38,8 @@ pub struct DailyHourlyRow {
 #[allow(dead_code)]
 pub struct StatsSummary {
     pub total_plays: i64,
+    /// How many of them come from the account's Spotify history.
+    pub imported_plays: i64,
     pub unique_tracks: i64,
     pub unique_artists: i64,
     pub first_played_ms: Option<i64>,
@@ -94,6 +96,7 @@ impl Database {
 
         struct AggregateStatsRow {
             total_plays: i64,
+            imported_plays: i64,
             unique_tracks: i64,
             unique_artists: i64,
             first_played_ms: Option<i64>,
@@ -117,7 +120,8 @@ impl Database {
                 COALESCE(SUM(CASE WHEN e.listened_ms IS NOT NULL OR t.duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN e.was_skipped = 0 THEN 1 ELSE 0 END), 0),
                 AVG(CAST(e.popularity AS REAL)),
-                COALESCE(SUM(CASE WHEN t.explicit = 1 THEN 1 ELSE 0 END), 0)
+                COALESCE(SUM(CASE WHEN t.explicit = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(e.imported), 0)
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
@@ -139,6 +143,7 @@ impl Database {
                     completed_plays: row.get(7)?,
                     avg_popularity: row.get(8)?,
                     explicit_plays: row.get(9)?,
+                    imported_plays: row.get(10)?,
                 })
             },
         )?;
@@ -153,6 +158,7 @@ impl Database {
             completed_plays,
             avg_popularity,
             explicit_plays,
+            imported_plays,
         } = agg;
 
         let skipped_plays: i64 = self.conn.query_row(
@@ -276,6 +282,7 @@ impl Database {
             .map(|(dec, cnt)| (format!("{dec}s"), cnt))
             .collect();
 
+        // The Spotify history never says where a song was played from.
         let ctx_sql = format!(
             "
             SELECT COALESCE(NULLIF(c.context_type, ''), 'unknown') AS ct, COUNT(*) as cnt
@@ -283,6 +290,7 @@ impl Database {
             LEFT JOIN contexts c ON c.id = e.context_id
             WHERE e.played_at_ms >= ?
               AND {plays_clause}
+              AND e.imported = 0
             GROUP BY ct
             ORDER BY cnt DESC, ct ASC
             "
@@ -406,6 +414,7 @@ impl Database {
 
         Ok(StatsSummary {
             total_plays,
+            imported_plays,
             unique_tracks,
             unique_artists,
             first_played_ms,

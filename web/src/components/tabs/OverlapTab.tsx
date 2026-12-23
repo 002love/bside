@@ -1441,8 +1441,7 @@ export const OverlapTab = memo(function OverlapTab({
             <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
               {visibleTracks.map((t) => {
                 const url = spotifyUriToUrl(t.track_uri);
-                const firstUri = findUserUri(avatarMap, t.first_player_name);
-                const firstAvatar = lookupAvatar(avatarMap, firstUri, t.first_player_name);
+                const first = t.first_player_name;
 
                 return (
                   <div
@@ -1469,28 +1468,32 @@ export const OverlapTab = memo(function OverlapTab({
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--ink-secondary)]">
                         <span className="truncate">{t.artist_name}</span>
-                        <span className="text-white/20" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
-                          <span>First by</span>
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePerson(t.first_player_name)}
-                            className="tactile-press inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--accent-ember)] transition-opacity hover:opacity-85"
-                          >
-                            <UserAvatar
-                              name={t.first_player_name}
-                              imageUrl={firstAvatar}
-                              size="xs"
-                              disableCrossfade
-                            />
-                            <span>{t.first_player_name}</span>
-                          </button>
-                          <span className="font-mono text-[12px] text-[var(--ink-muted)]">
-                            {formatRelativeTime(t.first_played_ms)}
-                          </span>
-                        </span>
+                        {first != null && (
+                          <>
+                            <span className="text-white/20" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                              <span>First by</span>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePerson(first)}
+                                className="tactile-press inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--accent-ember)] transition-opacity hover:opacity-85"
+                              >
+                                <UserAvatar
+                                  name={first}
+                                  imageUrl={lookupAvatar(avatarMap, findUserUri(avatarMap, first), first)}
+                                  size="xs"
+                                  disableCrossfade
+                                />
+                                <span>{first}</span>
+                              </button>
+                              <span className="font-mono text-[12px] text-[var(--ink-muted)]">
+                                {formatRelativeTime(t.first_played_ms)}
+                              </span>
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 

@@ -2,12 +2,14 @@ const DAY_MS = 86_400_000;
 
 export interface PeriodTotals {
   total_plays: number;
+  imported_plays: number;
   first_played_ms: number | null;
 }
 
 /**
  * Change in plays against the period before, in percent. `doubled` covers both periods.
- * Null when the recording doesn't reach back far enough for a fair comparison.
+ * Null when there is no fair comparison: the recording doesn't reach back far enough, or some
+ * plays are from the Spotify history, which counts skipped songs that bside leaves out.
  */
 export function playsChange(
   current: PeriodTotals,
@@ -15,6 +17,7 @@ export function playsChange(
   days: number,
   now: number,
 ): number | null {
+  if (doubled.imported_plays > 0) return null;
   const start = now - days * 2 * DAY_MS;
   const slack = Math.max(1, days * 0.1) * DAY_MS;
   if (doubled.first_played_ms == null || doubled.first_played_ms > start + slack) return null;

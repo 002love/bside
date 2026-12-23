@@ -28,6 +28,8 @@ export interface DailyHourlyRow {
 
 export interface StatsSummary {
   total_plays: number;
+  /** How many of them come from the account's Spotify history. */
+  imported_plays: number;
   unique_tracks: number;
   unique_artists: number;
   first_played_ms: number | null;
@@ -108,6 +110,8 @@ export interface ListenRecord {
   listened_ms: number | null;
   was_skipped: boolean | null;
   inferred_repeat: boolean;
+  /** Taken over from the account's Spotify history instead of being recorded by bside. */
+  imported: boolean;
   spotify_url: string;
 }
 
@@ -246,7 +250,8 @@ export interface TrendsetterTrack {
   track_name: string;
   track_uri: string;
   friends_who_played: string[];
-  first_player_name: string;
+  /** Null when the earliest play comes from a Spotify history, which only covers one person. */
+  first_player_name: string | null;
   first_played_ms: number;
   total_plays: number;
 }

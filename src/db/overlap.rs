@@ -391,7 +391,9 @@ pub struct TrendsetterTrack {
     pub track_name: String,
     pub track_uri: String,
     pub friends_who_played: Vec<String>,
-    pub first_player_name: String,
+    /// `None` when the earliest play comes from someone's Spotify history: what the others
+    /// played back then is not known, so nobody was provably first.
+    pub first_player_name: Option<String>,
     pub first_played_ms: i64,
     pub total_plays: i64,
 }
@@ -424,7 +426,7 @@ impl Database {
         let sql = format!(
             "
             SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name, e.played_at_ms, t.artist_uri,
-                   COALESCE(e.was_skipped, 0), {RECORDING_KEY}
+                   COALESCE(e.was_skipped, 0), {RECORDING_KEY}, e.imported
             FROM listen_events e
             JOIN users u ON u.id = e.user_id
             JOIN tracks t ON t.id = e.track_id
@@ -451,6 +453,7 @@ impl Database {
             versions: HashMap<String, (String, i64)>,
             users: BTreeSet<String>,
             first_user_uri: String,
+            first_imported: bool,
             first_played_ms: i64,
             total_plays: i64,
         }
@@ -468,6 +471,7 @@ impl Database {
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, bool>(7)?,
                 row.get::<_, String>(8)?,
+                row.get::<_, bool>(9)?,
             ))
         })?;
 
@@ -482,6 +486,7 @@ impl Database {
                 artist_uri,
                 skipped,
                 recording,
+                imported,
             ) = row?;
             if skipped {
                 let items = friend_skipped.entry(user_uri).or_default();
@@ -517,6 +522,7 @@ impl Database {
                 versions: HashMap::new(),
                 users: BTreeSet::new(),
                 first_user_uri: user_uri.clone(),
+                first_imported: imported,
                 first_played_ms: played_at_ms,
                 total_plays: 0,
             });
@@ -524,6 +530,7 @@ impl Database {
             if played_at_ms < track_entry.first_played_ms {
                 track_entry.first_played_ms = played_at_ms;
                 track_entry.first_user_uri = user_uri;
+                track_entry.first_imported = imported;
             }
             track_entry.total_plays += 1;
             track_entry.versions.entry(track_uri).or_insert((track_name, 0)).1 += 1;
@@ -718,13 +725,15 @@ impl Database {
                 .collect();
             friends_who_played.sort();
 
-            let first_player_name = friend_names
-                .get(&agg.first_user_uri)
-                .cloned()
-                .unwrap_or(agg.first_user_uri);
-            *trendsetter_counts
-                .entry(first_player_name.clone())
-                .or_insert(0) += 1;
+            let first_player_name = (!agg.first_imported).then(|| {
+                friend_names
+                    .get(&agg.first_user_uri)
+                    .cloned()
+                    .unwrap_or(agg.first_user_uri)
+            });
+            if let Some(name) = &first_player_name {
+                *trendsetter_counts.entry(name.clone()).or_insert(0) += 1;
+            }
 
             shared_tracks.push(TrendsetterTrack {
                 artist_name: meta.artist_name,
