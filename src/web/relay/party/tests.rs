@@ -457,6 +457,40 @@ async fn guests_join_search_and_queue_through_the_relay() {
     assert_eq!(relay.parties.count(), 0);
 }
 
+/// A guest's request and the news for the guests may both have to wait for the party. Neither may
+/// keep the other from getting on.
+#[tokio::test]
+async fn a_busy_party_does_not_get_stuck() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let link = host.start_online().await;
+    let guest = TestGuest::join(&link, "203.0.113.1", "Sam").await;
+    let mut events = guest.watch().await;
+    // Long enough for the next news to go out at once.
+    let pause = async |ms| tokio::time::sleep(Duration::from_millis(ms)).await;
+    pause(700).await;
+
+    let party = Arc::clone(&host.party);
+    let busy = tokio::spawn(async move { party.occupy(Duration::from_millis(600)).await });
+    pause(50).await;
+    let request = guest.post("search", json!({ "query": "Mid" }));
+    let news = async {
+        pause(200).await;
+        host.play("Second").await;
+        events
+            .next("party_room", |room| {
+                room["player"]["track"]["name"] == "Second"
+            })
+            .await
+    };
+    let both = async { tokio::join!(request, news) };
+    let ((status, _), _) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the party is stuck");
+    assert_eq!(status, StatusCode::OK);
+    busy.await.unwrap();
+}
+
 #[tokio::test]
 async fn blocking_goes_by_the_address_the_relay_saw() {
     let relay = TestRelay::start(10).await;

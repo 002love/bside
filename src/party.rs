@@ -952,6 +952,13 @@ impl PartyManager {
             .unwrap_or_default()
     }
 
+    /// Keeps everybody else waiting.
+    #[cfg(test)]
+    pub async fn occupy(&self, time: std::time::Duration) {
+        let _inner = self.inner.lock().await;
+        tokio::time::sleep(time).await;
+    }
+
     fn publish_locked(&self, inner: &PartyInner) -> PartyHostState {
         if let Ok(mut guard) = self.guard_cache.write() {
             *guard = inner.guard_snapshot();

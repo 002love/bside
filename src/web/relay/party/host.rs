@@ -12,12 +12,12 @@ use std::time::Duration;
 
 use axum::http::{StatusCode, header};
 use chrono::Utc;
-use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt, StreamExt};
 use reqwest::redirect::Policy;
 use reqwest::{Response, Upgraded};
 use serde::Deserialize;
 use tokio::sync::{broadcast, watch};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -313,7 +313,8 @@ impl Host {
         let mut party_changes = party.subscribe_guest_updates();
         let mut player_changes = self.state.player.subscribe();
         let mut look_again = tokio::time::interval(LOOK_AGAIN_AFTER);
-        let mut working = FuturesUnordered::new();
+        // Tasks of their own: one that waits for the party must get on while we wait for it too.
+        let mut working = JoinSet::new();
         let mut sent = Sent::default();
         let mut heard_at = Instant::now();
         let mut is_stale = true;
@@ -336,7 +337,7 @@ impl Host {
                             // Anything else is from a newer relay and does not concern us.
                             if let Ok(ToHost::Ask(ask)) = serde_json::from_str(&text) {
                                 match self.has_capacity(&ask, working.len(), heard_at) {
-                                    true => working.push(answer(Arc::clone(party), code, ask)),
+                                    true => drop(working.spawn(answer(Arc::clone(party), code.clone(), ask))),
                                     false => outgoing = Some(busy(ask.id)),
                                 }
                             }
@@ -347,7 +348,8 @@ impl Host {
                         Some(Ok(_)) => {}
                     }
                 }
-                Some(answer) = working.next() => outgoing = Some(answer),
+                // One that panicked has no answer. The relay does not wait for it forever.
+                Some(done) = working.join_next() => outgoing = done.ok(),
                 _ = party_changes.recv(), if !is_stale => is_stale = true,
                 _ = player_changes.recv(), if !is_stale => is_stale = true,
                 _ = look_again.tick() => {
@@ -458,8 +460,8 @@ fn refused(error: PartyError) -> Answer {
     })
 }
 
-async fn answer(party: Arc<PartyManager>, code: &str, ask: Ask) -> ToRelay {
-    let answer = act(&party, code, &ask).await.unwrap_or_else(refused);
+async fn answer(party: Arc<PartyManager>, code: String, ask: Ask) -> ToRelay {
+    let answer = act(&party, &code, &ask).await.unwrap_or_else(refused);
     ToRelay::Answer { id: ask.id, answer }
 }
 
