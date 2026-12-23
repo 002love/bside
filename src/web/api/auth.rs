@@ -16,8 +16,8 @@ use tokio::sync::{Mutex, oneshot};
 use url::Url;
 
 use crate::spotify::{
-    AuthCompletionInput, PendingOAuthSession, begin_oauth_session, connect_with_access_token,
-    exchange_oauth_code, open_cache, parse_auth_completion_input,
+    AuthCompletionInput, NEEDS_PREMIUM, PendingOAuthSession, begin_oauth_session,
+    connect_with_access_token, exchange_oauth_code, open_cache, parse_auth_completion_input,
 };
 use crate::web::error::{ApiError, internal_error};
 use crate::web::live::{AccountProfile, LiveSnapshot};
@@ -182,6 +182,13 @@ fn build_callback_failure_html(error: &str) -> String {
         return build_callback_html(
             "Nothing was connected",
             "bside needs you to press Agree on Spotify\u{2019}s page. Go back to bside and open Spotify again.",
+            false,
+        );
+    }
+    if error.contains(NEEDS_PREMIUM) {
+        return build_callback_html(
+            "bside needs Spotify Premium",
+            "This account doesn\u{2019}t have it. Go back to bside and sign in with a Premium account.",
             false,
         );
     }
@@ -669,5 +676,12 @@ mod tests {
         let html = build_callback_failure_html("Spotify authorization declined: access_denied");
         assert!(html.contains("press Agree"));
         assert!(!html.contains("access_denied"));
+    }
+
+    #[test]
+    fn an_account_without_premium_is_told_so() {
+        let html = build_callback_failure_html(NEEDS_PREMIUM);
+        assert!(html.contains("bside needs Spotify Premium"));
+        assert!(!html.contains("Spotify said"));
     }
 }

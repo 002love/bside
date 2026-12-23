@@ -12,6 +12,7 @@ use oauth2::{
 use url::Url;
 
 use super::DEFAULT_REDIRECT_URI;
+use super::premium::PremiumCheck;
 
 const SPOTIFY_AUTH_URL: &str = "https://accounts.spotify.com/authorize";
 const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
@@ -222,15 +223,23 @@ pub async fn exchange_oauth_code(pending: &PendingOAuthSession, code: &str) -> R
 }
 
 pub async fn connect_with_access_token(cache_dir: &Path, access_token: String) -> Result<Session> {
-    let config = SessionConfig::default();
     let cache = open_cache(cache_dir)?;
-    let credentials = Credentials::with_access_token(access_token);
-    let session = Session::new(config, Some(cache));
+    let previous = cache.credentials();
+    let premium = PremiumCheck::start();
+    let session = Session::new(SessionConfig::default(), Some(cache.clone()));
     session
-        .connect(credentials, true)
+        .connect(Credentials::with_access_token(access_token), true)
         .await
         .map_err(|e| anyhow!("Failed to connect Spotify session: {e}"))?;
 
+    if let Err(err) = premium.finish(&session).await {
+        // Connecting has already saved the account that can't be used.
+        match previous {
+            Some(credentials) => cache.save_credentials(&credentials),
+            None => clear_cached_credentials(cache_dir)?,
+        }
+        return Err(err);
+    }
     Ok(session)
 }
 
@@ -240,8 +249,6 @@ pub async fn login_oauth(
     redirect_uri: Option<&str>,
 ) -> Result<Session> {
     let config = SessionConfig::default();
-    let cache = open_cache(cache_dir)?;
-
     let redirect = redirect_uri.unwrap_or(DEFAULT_REDIRECT_URI);
     let mut builder = OAuthClientBuilder::new(
         &config.client_id,
@@ -264,14 +271,7 @@ pub async fn login_oauth(
         .await
         .map_err(|e| anyhow!("OAuth login failed: {e}"))?;
 
-    let credentials = Credentials::with_access_token(token.access_token);
-    let session = Session::new(config, Some(cache));
-    session
-        .connect(credentials, true)
-        .await
-        .map_err(|e| anyhow!("Failed to connect Spotify session: {e}"))?;
-
-    Ok(session)
+    connect_with_access_token(cache_dir, token.access_token).await
 }
 
 pub async fn connect_cached(cache_dir: &Path) -> Result<Session> {
@@ -284,16 +284,17 @@ pub async fn connect_cached(cache_dir: &Path) -> Result<Session> {
         )
     })?;
 
+    let premium = PremiumCheck::start();
     let session = Session::new(config, Some(cache));
     session
         .connect(credentials, true)
         .await
         .map_err(|e| anyhow!("Failed to connect Spotify session using cached credentials: {e}"))?;
+    premium.finish(&session).await?;
 
     Ok(session)
 }
 
-#[allow(dead_code)]
 pub fn clear_cached_credentials(cache_dir: &Path) -> Result<()> {
     let cred_path = cache_dir.join("credentials.json");
     match std::fs::remove_file(&cred_path) {

@@ -12,6 +12,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Check,
   Copy,
   Headphones,
@@ -35,6 +36,7 @@ const SPOTIFY_PILL_CLASS = cn(PILL_CLASS, 'bg-[#1ed760] text-[#051209] hover:bg-
 const WHITE_PILL_CLASS = cn(PILL_CLASS, 'bg-white text-[#09090b] hover:bg-white/90');
 const QUIET_BUTTON_CLASS =
   'tactile-press inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1f1f26] px-[18px] text-[15px] font-medium whitespace-nowrap text-white hover:bg-[#2b2b34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:pointer-events-none disabled:opacity-50';
+const QUIET_PILL_CLASS = cn(PILL_CLASS, 'bg-[#1f1f26] text-white hover:bg-[#2b2b34]');
 const TEXT_BUTTON_CLASS =
   'cursor-pointer rounded-[4px] text-left text-[15px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 
@@ -47,7 +49,7 @@ function SpotifyLogo() {
 }
 
 /** One screen of text: a headline that takes focus, then its content in a short cascade. */
-function Step({ title, children }: { title: string; children: ReactNode[] }) {
+export function Step({ title, children }: { title: string; children: ReactNode[] }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   return (
@@ -85,7 +87,7 @@ function Step({ title, children }: { title: string; children: ReactNode[] }) {
   );
 }
 
-function Lead({ children }: { children: ReactNode }) {
+export function Lead({ children }: { children: ReactNode }) {
   return (
     <p className="mt-5 max-w-[30rem] text-[17px] leading-relaxed text-pretty text-[var(--ink-secondary)] lg:text-[18px]">
       {children}
@@ -102,12 +104,27 @@ function Problem({ children }: { children: ReactNode }) {
   );
 }
 
-function PrimaryButton({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function PrimaryButton({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" className={cn(WHITE_PILL_CLASS, 'max-[859px]:w-full')} {...props}>
       {children}
       <ArrowRight className="h-5 w-5" />
     </button>
+  );
+}
+
+/** The second choice next to a PrimaryButton, for a page outside bside. */
+export function OutsideLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(QUIET_PILL_CLASS, 'max-[859px]:w-full')}
+    >
+      {children}
+      <ArrowUpRight className="h-5 w-5" />
+    </a>
   );
 }
 
@@ -156,7 +173,7 @@ export function WelcomeStep({
           )}
         </div>,
         <p key="privacy" className="mt-5 max-w-[26rem] text-[14px] leading-relaxed text-balance text-[var(--ink-secondary)]">
-          You sign in on Spotify’s own page. bside never sees your password.
+          Needs Spotify Premium. You sign in on Spotify’s own page, bside never sees your password.
         </p>,
       ]}
     </Step>
