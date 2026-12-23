@@ -482,13 +482,11 @@ function AppShell() {
     return map;
   }, [friends, live.snapshot, accountProfile]);
 
-  const playingFriends = useMemo(
-    () =>
-      (live.snapshot?.friends ?? []).filter(
-        (f) => f.playing && !f.is_self && f.user_uri !== selfUri,
-      ),
+  const otherFriends = useMemo(
+    () => (live.snapshot?.friends ?? []).filter((f) => !f.is_self && f.user_uri !== selfUri),
     [live.snapshot, selfUri],
   );
+  const playingFriends = useMemo(() => otherFriends.filter((f) => f.playing), [otherFriends]);
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
   useWarmPages({ days, selfUri, avatarMap, snapshot: live.snapshot });
@@ -813,6 +811,7 @@ function AppShell() {
             profile={visibleAccountProfile}
             selfLiveItem={selfLiveItem ?? null}
             friends={friendOptions}
+            liveFriends={otherFriends}
             onConnectSpotify={handleOpenConnectSpotify}
             onSignedOut={handleSignedOut}
           />

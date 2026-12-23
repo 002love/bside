@@ -1,5 +1,5 @@
-import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { AlertTriangle, Info, Minus, Plus } from 'lucide-react';
+import { useId, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { AlertTriangle, Minus, Plus } from 'lucide-react';
 import { settingsButtonClass, type SettingsButtonVariant } from '@/components/settings/shared';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
@@ -8,41 +8,16 @@ import { cn } from '@/lib/utils';
 /* Layout                                                                                      */
 /* ------------------------------------------------------------------------------------------ */
 
-export function SettingsSection({
-  title,
-  description,
-  aside,
-  children,
-  className,
-}: {
-  title?: ReactNode;
-  description?: ReactNode;
-  aside?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
+export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className={cn('space-y-2.5', className)}>
-      {(title || aside) && (
-        <div className="flex items-end justify-between gap-3 px-1">
-          <div className="min-w-0">
-            {title && (
-              <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-white">{title}</h3>
-            )}
-            {description && (
-              <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--ink-body)]">
-                {description}
-              </p>
-            )}
-          </div>
-          {aside && <div className="shrink-0 text-[12px] text-[var(--ink-body)]">{aside}</div>}
-        </div>
-      )}
+    <section>
+      <h3 className="mb-2.5 text-[17px] font-semibold tracking-[-0.02em] text-white">{title}</h3>
       {children}
     </section>
   );
 }
 
+/** Rows on the bare background, with a hairline between them. */
 export function SettingsGroup({
   children,
   className,
@@ -56,9 +31,7 @@ export function SettingsGroup({
     <div
       aria-disabled={disabled || undefined}
       className={cn(
-        'overflow-hidden rounded-[12px] bg-[var(--surface-group)] shadow-[inset_0_0_0_1px_var(--hairline),inset_0_1px_0_rgba(255,255,255,0.03)]',
-        '[&>*+*]:border-t [&>*+*]:border-[var(--hairline)]',
-        'transition-opacity duration-200',
+        'border-b border-[var(--hairline)] transition-opacity duration-200',
         disabled && 'pointer-events-none opacity-45 select-none',
         className,
       )}
@@ -70,16 +43,15 @@ export function SettingsGroup({
 
 export interface SettingsRowProps {
   label: ReactNode;
+  /** Only for what the label and the control cannot say themselves. */
   description?: ReactNode;
-  /** Right-hand control: a switch, button, select or stepper. */
+  /** Right-hand control: a switch, button, choice or stepper. */
   control?: ReactNode;
   /** Extra content stacked under the label row, full width. */
   children?: ReactNode;
   htmlFor?: string;
-  icon?: ReactNode;
-  /** Put a wide control (select, stepper) under the label on phone widths. */
+  /** Put a wide control (select, text field) under the label on phone widths. */
   stack?: boolean;
-  className?: string;
 }
 
 export function SettingsRow({
@@ -88,44 +60,35 @@ export function SettingsRow({
   control,
   children,
   htmlFor,
-  icon,
   stack = false,
-  className,
 }: SettingsRowProps) {
   const LabelTag = htmlFor ? 'label' : 'div';
   return (
-    <div className={cn('px-4 py-3.5', className)}>
+    <div className="border-t border-[var(--hairline)] py-2">
       <div
         className={cn(
-          'flex justify-between',
-          stack
-            ? 'flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-6'
-            : 'items-center gap-6',
+          'flex min-h-9 justify-between gap-x-6 max-sm:min-h-10',
+          stack ? 'flex-col gap-y-2 sm:flex-row sm:items-center' : 'items-center',
+          // Without a description a choice that is too wide moves under its label.
+          !stack && !description && 'flex-wrap',
         )}
       >
-        <div className="flex min-w-0 items-center gap-3">
-          {icon && (
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--surface-raised)] text-[var(--ink-body)] shadow-[inset_0_0_0_1px_var(--hairline)]">
-              {icon}
+        <LabelTag
+          {...(htmlFor ? { htmlFor } : {})}
+          className={cn('block min-w-0', htmlFor && 'cursor-pointer')}
+        >
+          <span className="block text-[15.5px] leading-snug text-white">{label}</span>
+          {description && (
+            <span className="mt-0.5 block text-[13.5px] leading-snug text-[var(--ink-secondary)]">
+              {description}
             </span>
           )}
-          <LabelTag
-            {...(htmlFor ? { htmlFor } : {})}
-            className={cn('block min-w-0', htmlFor && 'cursor-pointer')}
-          >
-            <span className="block text-[13.5px] font-medium tracking-[-0.01em] text-white">
-              {label}
-            </span>
-            {description && (
-              <span className="mt-0.5 block text-[12.5px] leading-snug text-[var(--ink-body)]">
-                {description}
-              </span>
-            )}
-          </LabelTag>
-        </div>
-        {control && <div className="flex shrink-0 items-center">{control}</div>}
+        </LabelTag>
+        {control && (
+          <div className={cn('flex max-w-full items-center', !stack && 'shrink-0')}>{control}</div>
+        )}
       </div>
-      {children && <div className="mt-3">{children}</div>}
+      {children && <div className="pt-2 pb-1.5 empty:hidden">{children}</div>}
     </div>
   );
 }
@@ -136,14 +99,12 @@ export function SettingsSwitchRow({
   checked,
   onCheckedChange,
   disabled,
-  children,
 }: {
   label: ReactNode;
   description?: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
-  children?: ReactNode;
 }) {
   const id = useId();
   return (
@@ -160,9 +121,33 @@ export function SettingsSwitchRow({
           onCheckedChange={onCheckedChange}
         />
       }
+    />
+  );
+}
+
+/** A line of help or trouble under the rows. */
+export function SettingsHint({
+  tone = 'help',
+  children,
+  className,
+}: {
+  tone?: 'help' | 'warning' | 'danger';
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <p
+      role={tone === 'danger' ? 'alert' : undefined}
+      className={cn(
+        'max-w-[62ch] text-[14px] leading-relaxed',
+        tone === 'help' && 'text-[var(--ink-secondary)]',
+        tone === 'warning' && 'text-[var(--warning)]',
+        tone === 'danger' && 'text-[#ff9ea2]',
+        className,
+      )}
     >
       {children}
-    </SettingsRow>
+    </p>
   );
 }
 
@@ -170,7 +155,7 @@ export function SettingsSwitchRow({
 /* Controls                                                                                    */
 /* ------------------------------------------------------------------------------------------ */
 
-export interface SettingsButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface SettingsButtonProps extends ComponentPropsWithRef<'button'> {
   variant?: SettingsButtonVariant;
 }
 
@@ -205,9 +190,9 @@ export function SettingsStepper({
   minWidth?: number;
 }) {
   const stepButton =
-    'tactile-press inline-flex h-full w-8 cursor-pointer items-center justify-center text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised-hover)] hover:text-white focus-visible:outline-none focus-visible:bg-[var(--surface-raised-hover)] focus-visible:text-white disabled:pointer-events-none disabled:opacity-30';
+    'tactile-press inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[var(--surface-raised)] text-white hover:bg-[#2a2a32] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:pointer-events-none disabled:opacity-30 max-sm:h-10 max-sm:w-10';
   return (
-    <div className="inline-flex h-8 items-stretch overflow-hidden rounded-[8px] bg-[var(--surface-raised)] shadow-[inset_0_0_0_1px_var(--hairline-strong)]">
+    <div className="inline-flex items-center">
       <button
         type="button"
         aria-label={decrementLabel}
@@ -215,12 +200,12 @@ export function SettingsStepper({
         onClick={onDecrement}
         className={stepButton}
       >
-        <Minus className="h-3.5 w-3.5" />
+        <Minus className="h-4 w-4" />
       </button>
       <output
         aria-live="polite"
         style={{ minWidth }}
-        className="flex items-center justify-center border-x border-[var(--hairline)] px-2 font-mono text-[12px] font-medium tabular-nums text-white"
+        className="px-2 text-center text-[15px] font-medium text-white tabular-nums"
       >
         {value}
       </output>
@@ -231,53 +216,33 @@ export function SettingsStepper({
         onClick={onIncrement}
         className={stepButton}
       >
-        <Plus className="h-3.5 w-3.5" />
+        <Plus className="h-4 w-4" />
       </button>
     </div>
   );
 }
 
 export function SettingsNotice({
-  tone = 'info',
+  tone,
   children,
   action,
 }: {
-  tone?: 'info' | 'warning' | 'danger';
+  tone: 'warning' | 'danger';
   children: ReactNode;
   action?: ReactNode;
 }) {
-  const Icon = tone === 'info' ? Info : AlertTriangle;
   return (
     <div
       role={tone === 'danger' ? 'alert' : 'status'}
       className={cn(
-        'flex items-start gap-3 rounded-[10px] px-3.5 py-3 text-[12.5px] leading-snug',
-        tone === 'info' &&
-          'bg-[rgba(122,162,247,0.09)] text-[#c9d7f7] shadow-[inset_0_0_0_1px_rgba(122,162,247,0.2)]',
-        tone === 'warning' &&
-          'bg-[var(--warning-soft)] text-[#f5d29b] shadow-[inset_0_0_0_1px_rgba(239,179,86,0.25)]',
-        tone === 'danger' &&
-          'bg-[var(--danger-soft)] text-[#ffb1b4] shadow-[inset_0_0_0_1px_rgba(240,106,112,0.28)]',
+        'flex items-start gap-3 rounded-[10px] px-3.5 py-3 text-[13px] leading-snug',
+        tone === 'warning' && 'bg-[var(--warning-soft)] text-[#f5d29b]',
+        tone === 'danger' && 'bg-[var(--danger-soft)] text-[#ffb1b4]',
       )}
     >
-      <Icon
-        className={cn(
-          'mt-px h-4 w-4 shrink-0',
-          tone === 'info' && 'text-[var(--accent-blue)]',
-          tone === 'warning' && 'text-[var(--warning)]',
-          tone === 'danger' && 'text-[var(--danger)]',
-        )}
-      />
+      <AlertTriangle className="mt-px h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">{children}</div>
       {action && <div className="shrink-0">{action}</div>}
     </div>
-  );
-}
-
-export function Kbd({ children }: { children: ReactNode }) {
-  return (
-    <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-[6px] bg-[var(--surface-raised)] px-1.5 font-mono text-[12px] font-medium text-white shadow-[inset_0_0_0_1px_var(--hairline-strong),0_1px_0_rgba(0,0,0,0.6)]">
-      {children}
-    </kbd>
   );
 }
