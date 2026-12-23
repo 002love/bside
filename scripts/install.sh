@@ -107,6 +107,18 @@ verify_checksum() {
     fi
 }
 
+restart_service() {
+    # An older BSIDE_VERSION does not know this command, and the restart itself can fail.
+    if restarted="$("${INSTALL_DIR}/${BINARY_NAME}" service restart 2>/dev/null)"; then
+        case "${restarted}" in
+            Restarted*) say "${restarted}" ;;
+        esac
+    else
+        say "If you use the background service, restart it:"
+        say "  bside service stop && bside service start"
+    fi
+}
+
 main() {
     need_cmd curl
     need_cmd tar
@@ -124,7 +136,9 @@ main() {
     sums_url="${base_url}/SHA256SUMS.txt"
 
     tmp_dir="$(mktemp -d)"
-    trap 'rm -rf "${tmp_dir}"' EXIT INT TERM
+    target="${INSTALL_DIR}/${BINARY_NAME}"
+    new_binary="${INSTALL_DIR}/.${BINARY_NAME}-install-$$"
+    trap 'rm -rf "${tmp_dir}" "${new_binary}"' EXIT INT TERM
 
     say "Installing ${BINARY_NAME} ${tag} (${arch}-${os})..."
 
@@ -145,11 +159,21 @@ main() {
     fi
 
     mkdir -p "${INSTALL_DIR}"
-    cp "${tmp_dir}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
-    chmod +x "${INSTALL_DIR}/${BINARY_NAME}"
+    updating=no
+    if [ -e "${target}" ]; then
+        updating=yes
+    fi
+
+    # Never write into an existing file: bside may be running from it, and macOS then refuses to
+    # start it again. A rename leaves the running one alone.
+    cp "${tmp_dir}/${BINARY_NAME}" "${new_binary}"
+    chmod +x "${new_binary}"
+    "${new_binary}" --version >/dev/null \
+        || err "${BINARY_NAME} ${tag} does not run on this computer, so nothing was installed"
+    mv -f "${new_binary}" "${target}"
 
     say ""
-    say "Installed ${BINARY_NAME} ${tag} to ${INSTALL_DIR}/${BINARY_NAME}"
+    say "Installed ${BINARY_NAME} ${tag} to ${target}"
 
     case ":${PATH}:" in
         *":${INSTALL_DIR}:"*)
@@ -163,6 +187,11 @@ main() {
     esac
 
     say ""
+    if [ "${updating}" = yes ]; then
+        restart_service
+        say "If a bside dashboard is open in another terminal, restart it to use this version."
+        return
+    fi
     say "Next steps:"
     say "  bside login"
     say "  bside service install"
