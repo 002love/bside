@@ -87,6 +87,8 @@ export function hasLayoutChoice(opts: EmbedSnippetOptions): boolean {
 
 /** Where this server has its embeds. */
 export const LOCAL_EMBED_ROOT = '/embed';
+/** The same cards, but only for the dashboard, and also while nobody else may see them. */
+export const PREVIEW_ROOT = '/api/embeds/preview';
 
 /**
  * `root` is what comes before the card's file name: `/embed` here, `https://my.host/embed` for a

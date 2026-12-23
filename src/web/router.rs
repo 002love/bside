@@ -46,7 +46,8 @@ use super::api::update::{
 use super::embed::{
     EmbedHub, api_embeds_generate_token, api_embeds_revoke_token, api_embeds_settings,
     api_embeds_update, embed_now_playing_link, embed_now_playing_svg, embed_overlay_html,
-    embed_player_stream, embed_stats_svg,
+    embed_player_stream, embed_stats_svg, preview_now_playing_svg, preview_overlay_html,
+    preview_player_stream, preview_stats_svg,
 };
 use super::error::api_not_found;
 use super::guard::{AllowedHosts, ApiToken, RequestGuard, local_request_guard};
@@ -276,6 +277,13 @@ pub fn build_router_with_options(
             "/embeds/api-token",
             post(api_embeds_generate_token).delete(api_embeds_revoke_token),
         )
+        .route(
+            "/embeds/preview/now-playing.svg",
+            get(preview_now_playing_svg),
+        )
+        .route("/embeds/preview/stats.svg", get(preview_stats_svg))
+        .route("/embeds/preview/overlay", get(preview_overlay_html))
+        .route("/embeds/preview/stream", get(preview_player_stream))
         .route("/update", get(api_update_status))
         .route("/update/settings", patch(api_update_settings))
         .route("/update/check", post(api_update_check))

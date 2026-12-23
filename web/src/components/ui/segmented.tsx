@@ -17,6 +17,8 @@ export interface SegmentedControlProps<T extends string | number> {
   'aria-label': string;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  /** `plain` has no track: only the chosen option stands out. For a value at the end of a row. */
+  variant?: 'track' | 'plain';
   /** Tint for the selected label, e.g. a live cover accent. */
   accentColor?: string;
   mono?: boolean;
@@ -34,11 +36,13 @@ export function SegmentedControl<T extends string | number>({
   'aria-label': ariaLabel,
   disabled = false,
   size = 'md',
+  variant = 'track',
   accentColor,
   mono = false,
   className,
 }: SegmentedControlProps<T>) {
   const layoutId = useId();
+  const isPlain = variant === 'plain';
   const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
   const selectedIndex = options.findIndex((o) => o.value === value);
 
@@ -64,7 +68,9 @@ export function SegmentedControl<T extends string | number>({
       aria-disabled={disabled || undefined}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative grid auto-cols-fr grid-flow-col gap-0.5 rounded-[10px] bg-[var(--surface-nav)] p-[3px] shadow-[inset_0_0_0_1px_var(--hairline)]',
+        isPlain
+          ? 'relative inline-flex gap-0.5'
+          : 'relative grid auto-cols-fr grid-flow-col gap-0.5 rounded-[10px] bg-[var(--surface-nav)] p-[3px] shadow-[inset_0_0_0_1px_var(--hairline)]',
         disabled && 'pointer-events-none opacity-45',
         className,
       )}
@@ -86,8 +92,10 @@ export function SegmentedControl<T extends string | number>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative isolate cursor-pointer select-none rounded-[7px] px-2 font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
-              size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]',
+              'relative isolate cursor-pointer select-none font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              isPlain
+                ? 'h-8 rounded-[8px] px-[11px] text-[14.5px] max-sm:h-10'
+                : cn('rounded-[7px] px-2', size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]'),
               mono && 'font-mono tabular-nums',
               active ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',
             )}
@@ -97,7 +105,12 @@ export function SegmentedControl<T extends string | number>({
                 layoutId={layoutId}
                 transition={SPRING_SNAPPY}
                 aria-hidden="true"
-                className="absolute inset-0 -z-10 rounded-[7px] bg-[var(--surface-raised-hover)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)]"
+                className={cn(
+                  'absolute inset-0 -z-10',
+                  isPlain
+                    ? 'rounded-[8px] bg-[#24242b]'
+                    : 'rounded-[7px] bg-[var(--surface-raised-hover)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)]',
+                )}
               />
             )}
             <span style={active && accentColor ? { color: accentColor } : undefined}>

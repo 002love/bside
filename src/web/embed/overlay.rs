@@ -25,6 +25,8 @@ pub struct OverlayRenderOptions {
     pub compact: bool,
     pub align_right: bool,
     pub hide_idle: bool,
+    /// Where the page gets the player from.
+    pub stream_path: &'static str,
 }
 
 pub fn render_overlay_html(opts: OverlayRenderOptions) -> String {
@@ -40,6 +42,7 @@ pub fn render_overlay_html(opts: OverlayRenderOptions) -> String {
         if opts.align_right { " align-right" } else { "" },
     );
     let hide_idle_js = if opts.hide_idle { "true" } else { "false" };
+    let stream_path = opts.stream_path;
 
     format!(
         r##"<!doctype html>
@@ -358,7 +361,7 @@ pub fn render_overlay_html(opts: OverlayRenderOptions) -> String {
       }}
 
       function connect() {{
-        var es = new EventSource('/embed/stream');
+        var es = new EventSource('{stream_path}');
         es.addEventListener('now_playing', function (ev) {{
           try {{
             applyState(JSON.parse(ev.data));
