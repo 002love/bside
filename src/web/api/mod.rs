@@ -7,5 +7,6 @@ pub(super) mod player;
 pub(super) mod query;
 pub(super) mod social;
 pub(super) mod stats;
+pub(super) mod update;
 
 const SSE_KEEP_ALIVE_SECS: u64 = 15;
