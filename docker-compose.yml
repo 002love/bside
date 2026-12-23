@@ -20,6 +20,7 @@
 #   BSIDE_DEMO_PORT  host port for the demo (default: 8788)
 #   BSIDE_ALLOWED_HOSTS  host names to accept besides localhost/IPs, comma-separated, for a
 #                    reverse proxy such as Tailscale Serve (e.g. my-pc.tailnet.ts.net)
+#   BSIDE_NO_UPDATE_CHECK  1 to never ask GitHub whether a newer bside is out
 #   TZ               time zone for stats/heatmaps, e.g. Europe/Berlin (default: UTC)
 
 x-bside: &bside
@@ -29,6 +30,7 @@ x-bside: &bside
   environment:
     TZ: ${TZ:-UTC}
     BSIDE_ALLOWED_HOSTS: ${BSIDE_ALLOWED_HOSTS:-}
+    BSIDE_NO_UPDATE_CHECK: ${BSIDE_NO_UPDATE_CHECK:-}
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 

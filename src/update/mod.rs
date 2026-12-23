@@ -13,6 +13,8 @@ use tokio::sync::{Notify, watch};
 
 use crate::db::Database;
 
+pub mod cli;
+
 /// `releases/latest` skips prereleases, so it only moves once every platform has its files.
 const MANIFEST_URL: &str = "https://github.com/002love/bside/releases/latest/download/latest.json";
 pub const RELEASES_URL: &str = "https://github.com/002love/bside/releases";
@@ -387,18 +389,24 @@ impl UpdateHub {
 
 /// The version in the manifest at `url`.
 pub async fn fetch_latest(url: &str) -> anyhow::Result<Version> {
+    let body = download(url, MAX_MANIFEST_BYTES).await?;
+    let manifest: Manifest = serde_json::from_slice(&body)?;
+    Version::parse(&manifest.version)
+        .ok_or_else(|| anyhow::anyhow!("'{}' is not a version", manifest.version))
+}
+
+/// Everything at `url`, unless it is larger than `max_bytes`.
+async fn download(url: &str, max_bytes: usize) -> anyhow::Result<Vec<u8>> {
     let mut response = client()?.get(url).send().await?.error_for_status()?;
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         anyhow::ensure!(
-            body.len() + chunk.len() <= MAX_MANIFEST_BYTES,
-            "The update manifest is too large"
+            body.len() + chunk.len() <= max_bytes,
+            "The answer from {url} is too large"
         );
         body.extend_from_slice(&chunk);
     }
-    let manifest: Manifest = serde_json::from_slice(&body)?;
-    Version::parse(&manifest.version)
-        .ok_or_else(|| anyhow::anyhow!("'{}' is not a version", manifest.version))
+    Ok(body)
 }
 
 pub(crate) fn client() -> reqwest::Result<reqwest::Client> {
