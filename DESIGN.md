@@ -59,7 +59,7 @@
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.
    - The sleeves and faces on side A are drawn in `art.tsx`. Don't load real covers before someone signs in.
-   - The public demo (`bside demo` on any address but your own computer) opens on one such screen too (`web/src/components/demo/`), once per browser, and keeps a strip on top that says it is a demo and links to GitHub. A real bside and a local demo never show either.
+   - The public demo (`bside demo` on any address but your own computer) opens on one such screen too (`web/src/components/demo/`), once per browser, and keeps a strip on top that says it is a demo. Both have **Get bside**, which opens the download window (`DownloadDialog.tsx`, also at `/#download`): the visitor's own system first, and after the click what to do with the file. A real bside and a local demo never show any of this.
    - An empty page says what will be there and how it gets there (`EmptyState`), with something to do when there is something. It never shows a shell command.
 
 ## Motion (`web/src/components/ui/motion.tsx`)

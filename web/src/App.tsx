@@ -5,6 +5,7 @@ import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
+import { DownloadDialog } from '@/components/demo/DownloadDialog';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
@@ -46,6 +47,7 @@ import { useStableOrder } from '@/hooks/useStableOrder';
 import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
+import { isDownloadLink } from '@/lib/download';
 import { countListeners } from '@/lib/jamApi';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
@@ -92,6 +94,7 @@ function AppShell() {
   const publicDemo = usePublicDemo();
   const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(hasSeenDemoWelcome);
   const demoWelcomeOpen = publicDemo === true && !demoWelcomeSeen;
+  const [downloadOpen, setDownloadOpen] = useState(isDownloadLink);
   const startScreenOpen = onboardingOpen || demoWelcomeOpen;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
@@ -180,6 +183,8 @@ function AppShell() {
     rememberDemoWelcome();
     setDemoWelcomeSeen(true);
   }, []);
+
+  const handleGetBside = useCallback(() => setDownloadOpen(true), []);
 
   const openSettings = useCallback((tab?: SettingsTab) => {
     setFiltersOpen(false);
@@ -543,7 +548,7 @@ function AppShell() {
           inert={startScreenOpen || !startSettled}
           className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
         >
-          {publicDemo && <DemoStrip />}
+          {publicDemo && <DemoStrip onGet={handleGetBside} />}
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
               <Sidebar
@@ -864,7 +869,15 @@ function AppShell() {
           onConnected={handleSpotifyConnected}
           onClose={() => setOnboardingOpen(false)}
         />
-        <DemoWelcome open={demoWelcomeOpen} onClose={handleDemoWelcomeClosed} />
+        <DemoWelcome
+          open={demoWelcomeOpen}
+          onClose={handleDemoWelcomeClosed}
+          onGet={handleGetBside}
+        />
+        <DownloadDialog
+          open={publicDemo === true && downloadOpen}
+          onClose={() => setDownloadOpen(false)}
+        />
       </TooltipProvider>
     </MotionConfig>
   );
