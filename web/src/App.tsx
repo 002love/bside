@@ -6,6 +6,7 @@ import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { Onboarding } from '@/components/onboarding/Onboarding';
+import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
 import { ListenerPicker } from '@/components/ListenerPicker';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
@@ -865,11 +866,13 @@ export function App() {
   }
 
   return (
-    <PlaybackProvider>
-      <UpdatesProvider>
-        <AppShell />
-      </UpdatesProvider>
-    </PlaybackProvider>
+    <PasswordGate>
+      <PlaybackProvider>
+        <UpdatesProvider>
+          <AppShell />
+        </UpdatesProvider>
+      </PlaybackProvider>
+    </PasswordGate>
   );
 }
 

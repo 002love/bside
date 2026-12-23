@@ -33,11 +33,11 @@ const SLOW_SPOTIFY_MS = 15_000;
 const PILL_CLASS =
   'tactile-press inline-flex h-14 cursor-pointer items-center justify-center gap-3 rounded-full px-7 text-[17px] font-semibold tracking-[-0.015em] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-4 focus-visible:ring-offset-[#09090b] disabled:pointer-events-none disabled:opacity-60';
 const SPOTIFY_PILL_CLASS = cn(PILL_CLASS, 'bg-[#1ed760] text-[#051209] hover:bg-[#3be477]');
-const WHITE_PILL_CLASS = cn(PILL_CLASS, 'bg-white text-[#09090b] hover:bg-white/90');
+export const WHITE_PILL_CLASS = cn(PILL_CLASS, 'bg-white text-[#09090b] hover:bg-white/90');
 const QUIET_BUTTON_CLASS =
   'tactile-press inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1f1f26] px-[18px] text-[15px] font-medium whitespace-nowrap text-white hover:bg-[#2b2b34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:pointer-events-none disabled:opacity-50';
 const QUIET_PILL_CLASS = cn(PILL_CLASS, 'bg-[#1f1f26] text-white hover:bg-[#2b2b34]');
-const TEXT_BUTTON_CLASS =
+export const TEXT_BUTTON_CLASS =
   'cursor-pointer rounded-[4px] text-left text-[15px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 
 function SpotifyLogo() {
@@ -95,7 +95,7 @@ export function Lead({ children }: { children: ReactNode }) {
   );
 }
 
-function Problem({ children }: { children: ReactNode }) {
+export function Problem({ children }: { children: ReactNode }) {
   return (
     <p role="alert" className="mt-4 flex max-w-[30rem] items-start gap-2.5 text-[15px] leading-relaxed text-[#ff9a9e]">
       <AlertCircle className="mt-1 h-4 w-4 shrink-0" />
