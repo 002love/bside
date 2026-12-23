@@ -4,6 +4,12 @@
   /* Tailwind's 12px reads too small next to the 13–14px used for names and rows. */
   --text-xs: 0.8125rem;
   --text-xs--line-height: calc(1.125 / 0.8125);
+
+  /* Steps of the player bar, measured on the bar itself (container queries): from here on it
+     shows all three parts, then the volume slider, then the name of the device. */
+  --container-dock: 45rem;
+  --container-wide: 62.5rem;
+  --container-roomy: 87.5rem;
 }
 
 /* transitions-ds tokens: primitive scale (omitting --ease-out and --ease-in-out
@@ -584,6 +590,11 @@
   animation: bsideOrbitCcw 160s linear infinite;
 }
 
+/* The friend on the label of a small record. */
+.record-label-spin {
+  animation: bsideOrbitCw 9s linear infinite;
+}
+
 /* Reduced motion: neutralize spatial motion and stop decorative loops,
    while keeping opacity/color state transitions and functional spinners readable. */
 @media (prefers-reduced-motion: reduce) {
@@ -617,6 +628,7 @@
 
   .record-spin,
   .record-upright,
+  .record-label-spin,
   .bside-wave-cw,
   .bside-wave-ccw,
   .animate-audio-bar-1,
