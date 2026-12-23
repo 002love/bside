@@ -102,7 +102,11 @@ export function jamStatus(jam: JamState): JamStatus {
   }
   switch (jam.sync) {
     case 'stepped_out':
-      return { text: 'You left the music for a while.', kind: 'problem', action: 'Listen again' };
+      return {
+        text: 'You left the music. The buttons are only yours now.',
+        kind: 'problem',
+        action: 'Listen again',
+      };
     case 'no_device':
       return { text: 'Open Spotify on any of your devices to listen.', kind: 'problem' };
     case 'unavailable':
@@ -125,6 +129,25 @@ export function jamStatus(jam: JamState): JamStatus {
   const inSync = listeners.filter((person) => person.sync === 'in_sync').length;
   if (inSync === listeners.length) return { text: 'In sync', kind: 'good' };
   return { text: `${inSync} of ${listeners.length} in sync`, kind: 'calm' };
+}
+
+export interface JamButtons {
+  /** Otherwise they are only for your own Spotify, as is the queue. */
+  areForEveryone: boolean;
+  /** Whether you can skip and seek. Pausing is always possible. */
+  canMove: boolean;
+  /** Whether you can shuffle and repeat. */
+  canChangeModes: boolean;
+}
+
+/** What the ordinary player buttons do, `jam` being the one that is on, if any. */
+export function jamButtons(jam: JamState | null): JamButtons {
+  const isFollowing = jam?.role === 'member' && jam.sync !== 'stepped_out';
+  return {
+    areForEveryone: jam?.role === 'host' || isFollowing,
+    canMove: !isFollowing || jam.can_control,
+    canChangeModes: !isFollowing,
+  };
 }
 
 /** Those who hear the music, for a short count. */

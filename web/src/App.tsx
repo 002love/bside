@@ -48,7 +48,7 @@ import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isDownloadLink } from '@/lib/download';
-import { countListeners } from '@/lib/jamApi';
+import { countListeners, jamButtons } from '@/lib/jamApi';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
@@ -866,6 +866,7 @@ function AppShell() {
             keepChrome={playerPopoverOpen}
             lyricsOpen={nowPlayingLyricsOpen}
             onToggleLyrics={() => setLyricsPreference((prev) => !prev)}
+            canMove={jamButtons(jam.isOn ? jam.state : null).canMove}
           />
         </div>
         {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}

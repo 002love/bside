@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JamPerson, JamState } from '@/types/jam';
-import { countListeners, isJamState, jamStatus } from './jamApi';
+import { countListeners, isJamState, jamButtons, jamStatus } from './jamApi';
 
 const person = (name: string, more: Partial<JamPerson> = {}): JamPerson => ({
   id: 1,
@@ -64,12 +64,31 @@ describe('jamStatus', () => {
       text: 'Maya is offline. The music goes on.',
       kind: 'problem',
     });
-    expect(jamStatus(jam({ sync: 'stepped_out' })).action).toBe('Listen again');
+    expect(jamStatus(jam({ sync: 'stepped_out' }))).toEqual({
+      text: 'You left the music. The buttons are only yours now.',
+      kind: 'problem',
+      action: 'Listen again',
+    });
     expect(jamStatus(jam({ sync: 'failed' })).action).toBe('Try again');
     expect(jamStatus(jam({ sync: 'no_device' })).action).toBeUndefined();
     const old = jam({ connection: 'unavailable', message: 'It needs a newer bside.' });
     expect(jamStatus(old).text).toBe('It needs a newer bside.');
   });
+});
+
+it('knows what the ordinary buttons can do for you', () => {
+  const all = { areForEveryone: true, canMove: true, canChangeModes: true };
+  expect(jamButtons(null)).toEqual({ ...all, areForEveryone: false });
+  expect(jamButtons(jam({ role: 'host' }))).toEqual(all);
+  // Shuffle and repeat are up to the host's Spotify.
+  expect(jamButtons(jam())).toEqual({ ...all, canChangeModes: false });
+  const locked = jam({ everyone_controls: false, can_control: false });
+  expect(jamButtons(locked)).toEqual({
+    areForEveryone: true,
+    canMove: false,
+    canChangeModes: false,
+  });
+  expect(jamButtons({ ...locked, sync: 'stepped_out' })).toEqual({ ...all, areForEveryone: false });
 });
 
 it('does not take an answer of something else for a Jam', () => {
