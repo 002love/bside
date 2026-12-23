@@ -515,8 +515,15 @@ pub(in crate::web) async fn embed_now_playing_svg(
     if !settings.enabled || !settings.show_now_playing {
         return embeds_disabled_response();
     }
+    preview_now_playing_svg(State(state), Query(params)).await
+}
 
-    let options = params.options(settings.default_theme);
+/// The same card for the settings, which show it before anyone else can see it.
+pub(in crate::web) async fn preview_now_playing_svg(
+    State(state): State<AppState>,
+    Query(params): Query<NowPlayingEmbedQuery>,
+) -> Response {
+    let options = params.options(state.embeds.settings().default_theme);
     let now_ms = Utc::now().timestamp_millis();
     let snap = state.player.snapshot().await;
     let card =
@@ -735,7 +742,15 @@ pub(in crate::web) async fn embed_stats_svg(
     if !settings.enabled || !settings.show_stats {
         return embeds_disabled_response();
     }
+    preview_stats_svg(State(state), Query(params)).await
+}
 
+/// The same card for the settings, which show it before anyone else can see it.
+pub(in crate::web) async fn preview_stats_svg(
+    State(state): State<AppState>,
+    Query(params): Query<StatsEmbedQuery>,
+) -> Response {
+    let settings = state.embeds.settings();
     let StatsChoice {
         days,
         view,
@@ -820,7 +835,26 @@ pub(in crate::web) async fn embed_overlay_html(
     if !settings.enabled || !settings.show_overlay {
         return embeds_disabled_response();
     }
+    overlay_response(&settings, &params, "/embed/stream")
+}
 
+/// The overlay for the settings, which show it before OBS can load it.
+pub(in crate::web) async fn preview_overlay_html(
+    State(state): State<AppState>,
+    Query(params): Query<OverlayEmbedQuery>,
+) -> Response {
+    overlay_response(
+        &state.embeds.settings(),
+        &params,
+        "/api/embeds/preview/stream",
+    )
+}
+
+fn overlay_response(
+    settings: &EmbedSettings,
+    params: &OverlayEmbedQuery,
+    stream_path: &'static str,
+) -> Response {
     let theme = EmbedTheme::parse(params.theme.as_deref(), settings.default_theme);
     let compact = parse_bool_param(params.compact.as_deref());
     let align_right = params
@@ -834,6 +868,7 @@ pub(in crate::web) async fn embed_overlay_html(
         compact,
         align_right,
         hide_idle,
+        stream_path,
     });
     let mut resp = (StatusCode::OK, html).into_response();
     let headers = resp.headers_mut();
@@ -883,11 +918,19 @@ fn overlay_event_to_sse(ev: &EmbedOverlayEvent) -> Event {
 }
 
 pub(in crate::web) async fn embed_player_stream(State(state): State<AppState>) -> Response {
-    let settings = state.embeds.settings();
-    if !settings.enabled || !settings.show_overlay {
+    let is_public = |settings: &EmbedSettings| settings.enabled && settings.show_overlay;
+    if !is_public(&state.embeds.settings()) {
         return embeds_disabled_response();
     }
+    overlay_stream(state, is_public).await
+}
 
+pub(in crate::web) async fn preview_player_stream(State(state): State<AppState>) -> Response {
+    overlay_stream(state, |_| true).await
+}
+
+/// The own player for an open overlay, for as long as `is_open` says so.
+async fn overlay_stream(state: AppState, is_open: fn(&EmbedSettings) -> bool) -> Response {
     let rx = state.player.subscribe();
     let initial_snap = state.player.snapshot().await;
     let initial_event = snapshot_to_overlay_event(&state, &initial_snap).await;
@@ -900,8 +943,7 @@ pub(in crate::web) async fn embed_player_stream(State(state): State<AppState>) -
     let updates_stream = BroadcastStream::new(rx).filter_map(move |item| {
         let st = stream_state.clone();
         async move {
-            let current_settings = st.embeds.settings();
-            if !current_settings.enabled || !current_settings.show_overlay {
+            if !is_open(&st.embeds.settings()) {
                 return None;
             }
             match item {
@@ -1319,6 +1361,31 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(foreign_resp.status(), StatusCode::FORBIDDEN, "foreign {path}");
+        }
+
+        // The settings show the cards before they are public, and only to someone who may see them.
+        for (path, content_type) in [
+            ("/api/embeds/preview/now-playing.svg", EMBED_SVG_CONTENT_TYPE),
+            ("/api/embeds/preview/stats.svg", EMBED_SVG_CONTENT_TYPE),
+            ("/api/embeds/preview/overlay", "text/html; charset=utf-8"),
+            ("/api/embeds/preview/stream", "text/event-stream"),
+        ] {
+            let request = |host: &str| {
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, host)
+                    .body(Body::empty())
+                    .unwrap()
+            };
+            let own = app.clone().oneshot(request("127.0.0.1:8787")).await.unwrap();
+            assert_eq!(own.status(), StatusCode::OK, "own {path}");
+            assert_eq!(own.headers()[header::CONTENT_TYPE], content_type, "{path}");
+            let foreign = app
+                .clone()
+                .oneshot(request("badges.example.com"))
+                .await
+                .unwrap();
+            assert_eq!(foreign.status(), StatusCode::FORBIDDEN, "foreign {path}");
         }
 
         // 2. Enable embeds via Settings API.

@@ -1,16 +1,8 @@
 import { useId, useState, type FormEvent } from 'react';
-import { Loader2, Lock } from 'lucide-react';
-import {
-  SettingsButton,
-  SettingsGroup,
-  SettingsNotice,
-  SettingsRow,
-  SettingsSection,
-} from '@/components/settings/primitives';
-import { TEXT_INPUT_CLASS, useSettingsSave } from '@/components/settings/shared';
+import { SettingsButton, SettingsHint, SettingsRow } from '@/components/settings/primitives';
+import { TEXT_INPUT_CLASS, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
 import { usePassword } from '@/hooks/usePassword';
 import { changePassword, lockDashboard, MIN_PASSWORD_LENGTH } from '@/lib/passwordApi';
-import { cn } from '@/lib/utils';
 
 type Form = 'closed' | 'change' | 'remove';
 
@@ -28,7 +20,7 @@ function Field({
   const id = useId();
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-[12.5px] text-[var(--ink-body)]">
+      <label htmlFor={id} className="mb-1.5 block text-[14px] text-[var(--ink-secondary)]">
         {label}
       </label>
       <input
@@ -37,13 +29,13 @@ function Field({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         autoComplete={autoComplete}
-        className={cn(TEXT_INPUT_CLASS, 'h-9 font-sans text-[13px] sm:w-full')}
+        className={TEXT_INPUT_CLASS}
       />
     </div>
   );
 }
 
-/** Set, change or remove the password of this bside. Nothing in the desktop app, which has none. */
+/** Rows to set, change or remove the password. None in the desktop app, which has no password. */
 export function PasswordSettings() {
   const { status, refresh } = usePassword();
   const { track } = useSettingsSave();
@@ -93,86 +85,87 @@ export function PasswordSettings() {
   };
 
   return (
-    <SettingsSection title="Password">
-      <SettingsGroup>
-        <SettingsRow
-          label="Password for this bside"
-          description={
-            status.enabled
-              ? 'Every browser has to enter it once. A new password signs out all the others.'
-              : 'Without one, everyone who can open this address can control your Spotify.'
-          }
-          control={
-            form === 'closed' && (
-              <div className="flex items-center gap-1.5">
-                {status.enabled && (
-                  <SettingsButton variant="ghost" onClick={() => openForm('remove')}>
-                    Remove
-                  </SettingsButton>
-                )}
-                <SettingsButton onClick={() => openForm('change')}>
-                  {status.enabled ? 'Change' : 'Set password'}
-                </SettingsButton>
-              </div>
-            )
-          }
-        >
-          {form !== 'closed' && (
-            <form onSubmit={handleSubmit} className="max-w-[360px] space-y-3">
-              <input
-                type="text"
-                name="username"
-                autoComplete="username"
-                value="bside"
-                readOnly
-                hidden
-              />
+    <>
+      <SettingsRow
+        label="Password"
+        control={
+          form === 'closed' && (
+            <span className="flex items-center gap-4">
               {status.enabled && (
-                <Field
-                  label="Current password"
-                  autoComplete="current-password"
-                  value={current}
-                  onChange={setCurrent}
-                />
+                <button type="button" onClick={() => openForm('remove')} className={TEXT_LINK_CLASS}>
+                  Remove
+                </button>
               )}
-              {form === 'change' && (
-                <Field
-                  label={`New password, at least ${MIN_PASSWORD_LENGTH} characters`}
-                  autoComplete="new-password"
-                  value={next}
-                  onChange={setNext}
-                />
-              )}
-              <div className="flex gap-1.5 pt-0.5">
-                <SettingsButton
-                  type="submit"
-                  variant={form === 'remove' ? 'danger' : 'default'}
-                  disabled={busy || (status.enabled && !current) || (form === 'change' && !next)}
-                >
-                  {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {form === 'remove' ? 'Remove password' : 'Save password'}
-                </SettingsButton>
-                <SettingsButton variant="ghost" disabled={busy} onClick={() => openForm('closed')}>
-                  Cancel
-                </SettingsButton>
-              </div>
-            </form>
-          )}
-        </SettingsRow>
-        {status.enabled && (
-          <SettingsRow
-            label="Lock this browser"
-            description="Asks for the password again here. Other browsers stay signed in."
-            control={
-              <SettingsButton disabled={busy} onClick={() => void run(lockDashboard)}>
-                <Lock className="h-3.5 w-3.5 text-[var(--ink-body)]" />
-                Lock
+              <SettingsButton onClick={() => openForm('change')}>
+                {status.enabled ? 'Change' : 'Set password'}
               </SettingsButton>
-            }
-          />
+            </span>
+          )
+        }
+      >
+        {form === 'closed' ? (
+          !status.enabled && (
+            <SettingsHint>
+              Without one, everyone who can open this address can control your Spotify.
+            </SettingsHint>
+          )
+        ) : (
+          <form onSubmit={handleSubmit} className="max-w-[380px] space-y-3.5">
+            <input type="text" name="username" autoComplete="username" value="bside" readOnly hidden />
+            {status.enabled && (
+              <Field
+                label="Current password"
+                autoComplete="current-password"
+                value={current}
+                onChange={setCurrent}
+              />
+            )}
+            {form === 'change' && (
+              <Field
+                label={`New password, at least ${MIN_PASSWORD_LENGTH} characters`}
+                autoComplete="new-password"
+                value={next}
+                onChange={setNext}
+              />
+            )}
+            {form === 'change' && status.enabled && (
+              <SettingsHint>A new password signs out every other browser.</SettingsHint>
+            )}
+            <div className="flex items-center gap-4 pt-0.5">
+              <SettingsButton
+                type="submit"
+                variant={form === 'remove' ? 'danger' : 'default'}
+                disabled={busy || (status.enabled && !current) || (form === 'change' && !next)}
+              >
+                {form === 'remove' ? 'Remove password' : 'Save password'}
+              </SettingsButton>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openForm('closed')}
+                className={TEXT_LINK_CLASS}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         )}
-      </SettingsGroup>
-      {problem && <SettingsNotice tone="danger">{problem}</SettingsNotice>}
-    </SettingsSection>
+        {problem && (
+          <SettingsHint tone="danger" className="mt-3">
+            {problem}
+          </SettingsHint>
+        )}
+      </SettingsRow>
+      {status.enabled && (
+        <SettingsRow
+          label="This browser"
+          control={
+            <SettingsButton disabled={busy} onClick={() => void run(lockDashboard)}>
+              Lock
+            </SettingsButton>
+          }
+        />
+      )}
+    </>
   );
 }
