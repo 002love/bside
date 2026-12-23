@@ -1,7 +1,6 @@
 name: Build macOS (reusable)
 
-# Called by release.yml for each macOS architecture, first on macos-15 (Apple Silicon)
-# and falling back to macos-26 if GitHub fails to allocate a runner in time.
+# Called by release.yml for each macOS architecture, and once more if the first try fails.
 
 on:
   workflow_call:
