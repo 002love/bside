@@ -6,7 +6,7 @@ import type { AvatarMap, ProfileEvent } from '@/types/api';
 function eventColor(eventType: string): string {
   switch (eventType) {
     case 'playlist_added':
-      return 'bg-[var(--accent-ember)]';
+      return 'bg-[var(--accent-orange)]';
     case 'playlist_removed':
     case 'follower_removed':
       return 'bg-[var(--danger)]';

@@ -74,7 +74,7 @@ export function MobileTabBar({
             <span className="relative">
               <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
               {key === 'now' && liveCount > 0 && (
-                <span className="absolute -top-1 left-[17px] text-[12px] leading-none font-semibold text-[var(--accent-sage)] tabular-nums">
+                <span className="absolute -top-1 left-[17px] text-[12px] leading-none font-semibold text-[var(--accent-ember)] tabular-nums">
                   {liveCount}
                   <span className="sr-only"> playing</span>
                 </span>

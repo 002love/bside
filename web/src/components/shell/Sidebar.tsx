@@ -60,10 +60,6 @@ export function Sidebar({
   const listenAlong = useListenAlongState();
   const host = listenAlong.active ? listenAlong.target : null;
   const hostAccent = useCoverAccent(host?.cover_url, host?.track_uri || host?.user_uri).accent;
-  const liveAccent = useCoverAccent(
-    liveFriends[0]?.cover_url,
-    liveFriends[0]?.track_uri || liveFriends[0]?.track_name,
-  ).accent;
 
   const showListenAlong = listenAlong.active || activeTab === 'listen-along';
   const showParty = party != null || activeTab === 'party';
@@ -110,7 +106,7 @@ export function Sidebar({
             onClick={() => onSelectSection(section.key)}
           >
             {section.key === 'now' && liveFriends.length > 0 && (
-              <span className="text-[13px] font-semibold" style={{ color: liveAccent }}>
+              <span className="text-[13px] font-semibold text-[var(--accent-ember)]">
                 <RollingNumber value={liveFriends.length} />
                 <span className="sr-only"> playing</span>
               </span>
