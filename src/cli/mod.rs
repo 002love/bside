@@ -250,7 +250,7 @@ enum Commands {
         #[arg(long)]
         debug_push: bool,
 
-        /// Also accept this host name, e.g. a Tailscale Serve name (repeatable or comma-separated). Only localhost and IP addresses are accepted by default.
+        /// Also accept this host name, e.g. of a reverse proxy (repeatable or comma-separated). localhost, IP addresses, Tailscale names and this computer's own name always work.
         #[arg(
             long = "allow-host",
             value_name = "HOST",
@@ -263,6 +263,12 @@ enum Commands {
         /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
         #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
         api_token: Option<String>,
+    },
+
+    /// Manage the password of the dashboard
+    Password {
+        #[command(subcommand)]
+        action: PasswordAction,
     },
 
     /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
@@ -291,7 +297,7 @@ enum Commands {
         #[arg(long, default_value_t = 1.0)]
         live_pace: f64,
 
-        /// Also accept this host name, e.g. a Tailscale Serve name (repeatable or comma-separated). Only localhost and IP addresses are accepted by default.
+        /// Also accept this host name, e.g. of a reverse proxy (repeatable or comma-separated). localhost, IP addresses, Tailscale names and this computer's own name always work.
         #[arg(
             long = "allow-host",
             value_name = "HOST",
@@ -337,6 +343,12 @@ enum Commands {
         #[command(subcommand)]
         action: Option<RelayAction>,
     },
+}
+
+#[derive(Subcommand)]
+enum PasswordAction {
+    /// Remove a forgotten password (works while the dashboard runs)
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -612,8 +624,19 @@ pub async fn run() -> Result<()> {
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
                 api_token,
+                password: true,
             };
             crate::web::run_server(config).await?
+        }
+
+        Commands::Password {
+            action: PasswordAction::Reset,
+        } => {
+            if crate::web::reset_password(&db_path)? {
+                println!("Password removed. Open the dashboard and set a new one in Settings.");
+            } else {
+                println!("There is no password in {}.", db_path.display());
+            }
         }
 
         Commands::Demo {

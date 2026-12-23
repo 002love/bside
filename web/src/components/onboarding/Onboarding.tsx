@@ -11,6 +11,8 @@ import {
   WaitingStep,
   WelcomeStep,
 } from '@/components/onboarding/steps';
+import { PasswordStep } from '@/components/password/PasswordStep';
+import { usePassword } from '@/hooks/usePassword';
 import { useSpotifySignIn } from '@/hooks/useSpotifySignIn';
 import { useCoverAccent } from '@/lib/extractColor';
 import { friendsFound, isSameMachine } from '@/lib/onboarding';
@@ -57,6 +59,15 @@ function OnboardingScreen({
   const { connected } = signIn;
   const remote = !isSameMachine(window.location.hostname);
   const canClose = !connected && returning;
+  const password = usePassword();
+  const [passwordSkipped, setPasswordSkipped] = useState(false);
+  // Only a new bside that is opened from another device needs to hear about it.
+  const askForPassword =
+    remote &&
+    !returning &&
+    !passwordSkipped &&
+    password.status.available &&
+    !password.status.enabled;
 
   useEffect(() => {
     if (!canClose) return;
@@ -74,7 +85,13 @@ function OnboardingScreen({
 
   const glow = lead ? palette.rgb : '146, 122, 255';
 
-  const step = connected ? (showIdeas ? 'ideas' : 'friends') : signInStep;
+  const step = connected
+    ? showIdeas
+      ? 'ideas'
+      : 'friends'
+    : askForPassword
+      ? 'password'
+      : signInStep;
   const long = step === 'paste' || step === 'ideas' || (step === 'friends' && found.kind === 'none');
 
   return (
@@ -104,6 +121,13 @@ function OnboardingScreen({
       }
     >
       <AnimatePresence mode="wait" initial={false}>
+        {step === 'password' && (
+          <PasswordStep
+            key="password"
+            onSet={password.refresh}
+            onSkip={() => setPasswordSkipped(true)}
+          />
+        )}
         {step === 'welcome' && (
           <WelcomeStep
             key="welcome"
