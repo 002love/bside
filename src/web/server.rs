@@ -45,7 +45,13 @@ pub struct UiConfig {
     /// Whether a password can protect the dashboard. Off in the desktop app, whose window is the
     /// only way in, although it shares its database with `bside ui`.
     pub password: bool,
+    /// With `port` 0: takes the same free port as last time if it can, so that addresses people
+    /// copied, like the one for OBS, still work after a restart.
+    pub keep_port: bool,
 }
+
+/// `app_settings` key of the port for [`UiConfig::keep_port`].
+const KEPT_PORT_KEY: &str = "kept_port";
 
 impl UiConfig {
     pub fn desktop_default() -> Self {
@@ -68,6 +74,7 @@ impl UiConfig {
             distribution: Distribution::DesktopArchive,
             no_update_check: false,
             password: false,
+            keep_port: true,
         }
     }
 }
@@ -108,7 +115,7 @@ pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
 
 pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedServerHandle> {
     // Ensure database file and schema are initialized up front
-    let _ = Database::open(&config.db_path)?;
+    let db = Database::open(&config.db_path)?;
 
     let ip: IpAddr = config
         .host
@@ -116,12 +123,26 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         .with_context(|| format!("Invalid bind host IP address: '{}'", config.host))?;
     let bind_addr = SocketAddr::new(ip, config.port);
 
-    let listener = tokio::net::TcpListener::bind(bind_addr)
-        .await
-        .with_context(|| format!("Failed to bind web server on {bind_addr}"))?;
+    let kept_port = (config.keep_port && config.port == 0)
+        .then(|| db.get_setting_json::<u16>(KEPT_PORT_KEY).ok().flatten())
+        .flatten();
+    let kept_listener = match kept_port {
+        Some(port) => tokio::net::TcpListener::bind((ip, port)).await.ok(),
+        None => None,
+    };
+    let listener = match kept_listener {
+        Some(listener) => listener,
+        None => tokio::net::TcpListener::bind(bind_addr)
+            .await
+            .with_context(|| format!("Failed to bind web server on {bind_addr}"))?,
+    };
     let addr = listener
         .local_addr()
         .context("Failed to read local address for embedded web server")?;
+    if config.keep_port && kept_port != Some(addr.port()) {
+        db.set_setting_json(KEPT_PORT_KEY, &addr.port())?;
+    }
+    drop(db);
 
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
     let notifications = Arc::new(load_notification_hub(&config.db_path));

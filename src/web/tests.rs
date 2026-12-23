@@ -704,6 +704,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
         password: false,
+        keep_port: false,
     })
     .await
     .expect("start embedded server");
@@ -766,6 +767,36 @@ async fn raw_status(addr: std::net::SocketAddr, method: &str, path: &str, header
 }
 
 #[tokio::test]
+async fn the_desktop_app_keeps_its_port() {
+    let db_path = make_temp_db_path("kept-port");
+    let start = async |keep_port| {
+        start_embedded_server(UiConfig {
+            cache_dir: db_path.with_extension("cache"),
+            db_path: db_path.clone(),
+            offline: true,
+            keep_port,
+            ..UiConfig::desktop_default()
+        })
+        .await
+        .expect("start embedded server")
+    };
+    let first = start(true).await;
+    let port = first.addr.port();
+
+    // Somebody else has it, for example a second copy of the app.
+    let second = start(true).await;
+    let other_port = second.addr.port();
+    assert_ne!(other_port, port);
+    first.shutdown().await;
+    second.shutdown().await;
+
+    let third = start(true).await;
+    assert_eq!(third.addr.port(), other_port, "the last port that worked");
+    third.shutdown().await;
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
 async fn test_embedded_server_accepts_configured_allowed_hosts() {
     let db_path = make_temp_db_path("allowed-hosts");
     let handle = start_embedded_server(UiConfig {
@@ -784,6 +815,7 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
         password: false,
+        keep_port: false,
     })
     .await
     .expect("start embedded server");
@@ -1513,6 +1545,7 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
         password: false,
+        keep_port: false,
     })
     .await
     .expect("start embedded server");
