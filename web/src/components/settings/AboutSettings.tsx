@@ -68,7 +68,7 @@ export function AboutSettings() {
             spinning={phase === 'installing'}
             className="absolute top-1/2 h-[max(108vh,860px)] -translate-y-1/2 max-lg:left-1/2 max-lg:h-[440px] max-lg:-translate-x-1/2 lg:left-[13%]"
             label={
-              <span className="absolute inset-0 bg-[var(--accent-ember)] font-semibold text-[#1a0d06]">
+              <span className="absolute inset-0 bg-[var(--accent-ember)] font-semibold text-[var(--ink-on-accent)]">
                 <span className="absolute inset-x-0 top-[15%] text-center text-[26px] leading-none font-bold tracking-[-0.05em] lg:text-[38px]">
                   bside
                 </span>

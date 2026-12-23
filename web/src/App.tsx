@@ -33,6 +33,7 @@ import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
 import { PartyGuestPage } from '@/components/PartyGuestPage';
+import { AppAccent } from '@/components/shell/AppAccent';
 import { PlaybackProvider, useListenAlongState } from '@/headless';
 import { extractGuestPartyCode, useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
@@ -747,6 +748,7 @@ function AppShell() {
           </div>
           </div>
 
+          <AppAccent />
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}

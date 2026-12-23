@@ -420,7 +420,11 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
                       <span
                         className={cn(
                           'text-[9px] font-medium leading-none',
-                          isBright ? 'text-[#09090b]/75' : 'text-[var(--ink-muted)]',
+                          isBright
+                            ? 'text-[var(--ink-on-accent)]/75'
+                            : level === 3
+                              ? 'text-[var(--heat-ink-3)]/75'
+                              : 'text-[var(--ink-muted)]',
                         )}
                       >
                         {formatMonthShort(cell.date)}
@@ -431,10 +435,12 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
                         'text-[12px] leading-tight tabular-nums',
                         cell.showMonth && 'mt-0.5',
                         isBright
-                          ? 'font-semibold text-[#09090b]'
-                          : level >= 2
-                            ? 'font-medium text-white'
-                            : 'font-normal text-[var(--ink-secondary)]',
+                          ? 'font-semibold text-[var(--ink-on-accent)]'
+                          : level === 3
+                            ? 'font-medium text-[var(--heat-ink-3)]'
+                            : level === 2
+                              ? 'font-medium text-white'
+                              : 'font-normal text-[var(--ink-secondary)]',
                       )}
                     >
                       {cell.date.getDate()}

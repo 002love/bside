@@ -27,7 +27,7 @@ export type SettingsButtonVariant = 'default' | 'accent' | 'danger' | 'spotify';
 const BUTTON_VARIANTS: Record<SettingsButtonVariant, string> = {
   default: 'bg-[var(--surface-raised)] text-white hover:bg-[#2a2a32]',
   accent:
-    'bg-[var(--accent-ember)] font-semibold text-[#1a0d06] hover:bg-[var(--accent-hover)]',
+    'bg-[var(--accent-ember)] font-semibold text-[var(--ink-on-accent)] hover:bg-[var(--accent-hover)]',
   danger: 'bg-[var(--surface-raised)] text-[#ff8f94] hover:bg-[var(--danger-soft)]',
   spotify: 'bg-[var(--spotify)] font-semibold text-[#04140a] hover:bg-[#22cc5e]',
 };
