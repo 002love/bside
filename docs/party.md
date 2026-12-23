@@ -11,4 +11,6 @@ Guests add songs to your Spotify queue from their phones. Open **Party queue**, 
   - **Own address**: a domain, Tailscale Funnel or Cloudflare Tunnel that leads to your bside. Enter it under **Settings → Links**. That puts it into the link and opens nothing else: guests get the party page there, and the dashboard still answers only to [names you allowed](access.md#reverse-proxies-and-other-names). A proxy that only passes on `/embed/*` for the cards has to pass on `/party/*`, `/api/party/room/*` and `/assets/*` too.
   - **Wi-Fi**: the address you have bside open at, or the one of this computer on your network. If phones cannot open either, bside tells you what to do. In [Docker](docker.md#links-for-guests-and-readmes), open bside by the IP address of the server. The desktop app cannot be opened from phones, so it only has the first two.
 
+To hear the music together instead, each in your own Spotify, start a [Jam](jam.md). A party and a Jam cannot run at the same time.
+
 What goes through the relay is under [Data & privacy](privacy.md).

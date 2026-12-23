@@ -24,7 +24,7 @@ use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongManager, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, OwnPlayerObservation,
 };
-use crate::party::PartyPlayerAdapter;
+use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::player::percent_to_spotify_volume;
 use crate::spotify::{
     LyricLine, LyricsSource, LyricsSyncType, NamedUri, PlayRequest, PlayerContext, PlayerDevice,
@@ -906,6 +906,33 @@ impl PartyPlayerAdapter for DemoPartyAdapter {
 
     fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
         Box::pin(async move { self.player.hub().snapshot().await })
+    }
+
+    fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move {
+            let player = &self.player;
+            match command {
+                PlayerCommand::Play(track_uri) => {
+                    let request = PlayRequest {
+                        track_uri: Some(track_uri),
+                        ..Default::default()
+                    };
+                    player.play(request).await.map(drop)?;
+                }
+                PlayerCommand::Pause => player.pause(None).await.map(drop)?,
+                PlayerCommand::Resume => player.resume(None).await.map(drop)?,
+                PlayerCommand::Next => player.next(None).await.map(drop)?,
+                PlayerCommand::Previous => player.previous(None).await.map(drop)?,
+                PlayerCommand::Seek(position_ms) => {
+                    player.seek(position_ms, None).await.map(drop)?;
+                }
+                PlayerCommand::StopRepeatingTrack => {
+                    player.set_repeat(RepeatMode::Off, None).await.map(drop)?;
+                }
+            }
+            self.wake.notify_one();
+            Ok(())
+        })
     }
 }
 

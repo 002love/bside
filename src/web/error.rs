@@ -69,7 +69,7 @@ pub(super) fn listen_along_error_response(err: ListenAlongError) -> (StatusCode,
 pub(super) fn party_error_response(err: PartyError) -> (StatusCode, Json<ApiError>) {
     let status = match err.code {
         PartyErrorCode::RoomNotFound => StatusCode::NOT_FOUND,
-        PartyErrorCode::GuestBlocked => StatusCode::FORBIDDEN,
+        PartyErrorCode::GuestBlocked | PartyErrorCode::NotAllowed => StatusCode::FORBIDDEN,
         PartyErrorCode::InvalidInput | PartyErrorCode::NameRequired => StatusCode::BAD_REQUEST,
         PartyErrorCode::RateLimited | PartyErrorCode::GuestQueueLimit => {
             StatusCode::TOO_MANY_REQUESTS
@@ -77,6 +77,7 @@ pub(super) fn party_error_response(err: PartyError) -> (StatusCode, Json<ApiErro
         PartyErrorCode::RoomPaused
         | PartyErrorCode::RoomNotActive
         | PartyErrorCode::DuplicateTrack
+        | PartyErrorCode::Busy
         | PartyErrorCode::NoActiveDevice => StatusCode::CONFLICT,
         PartyErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
         PartyErrorCode::Offline | PartyErrorCode::RoomFull => StatusCode::SERVICE_UNAVAILABLE,

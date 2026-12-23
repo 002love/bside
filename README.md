@@ -26,6 +26,12 @@ Spotify shows you the one song a friend is on. bside remembers all of them: who 
 
 Press the button under a friend and your Spotify jumps to the same song at the same second. When they skip or pause, so do you.
 
+## Hear it together
+
+Start a Jam, send a friend the link, and you both hear the same song at the same time, each in your own Spotify. Everyone can skip and add songs to one queue. [How a Jam works](docs/jam.md)
+
+<img src="docs/assets/screenshots/jam.png" alt="A Jam with three people in sync: the cover of the song, the people who listen, and the songs they added" />
+
 ## Rebuild private playlists
 
 Spotify won't show you what is in a friend's private playlist. bside collects the songs they play from it, and their Liked Songs too. Export the result as Spotify links, M3U8, CSV or JSON.
@@ -102,9 +108,10 @@ It opens at <http://127.0.0.1:8787>. To collect songs all the time, also when th
 | [What bside does](docs/features.md) | Every feature in detail, and its limits |
 | [Commands](docs/commands.md) | The whole command line, with examples |
 | [Access from other devices](docs/access.md) | Password, Tailscale, reverse proxies |
+| [Jam](docs/jam.md) | Listening together, who can do what, phones |
 | [Party queue](docs/party.md) | Rooms, rules for guests, the relay |
 | [README cards and OBS](docs/cards.md) | Cards for GitHub, overlay for streams |
-| [Running your own relay](docs/relay.md) | For cards and parties without our server |
+| [Running your own relay](docs/relay.md) | For cards, parties and Jams without our server |
 | [Data and privacy](docs/privacy.md) | What is stored, what is sent and to whom |
 | [How it works](docs/how-it-works.md) | Architecture and the HTTP API |
 

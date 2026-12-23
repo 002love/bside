@@ -9,11 +9,12 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, ArrowUpRight, Check, ExternalLink, Loader2, QrCode } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, AudioLines, Check, ExternalLink, Loader2, QrCode } from 'lucide-react';
 import { PopoverSurface } from '@/components/ui/popover';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
+import { JamStrip } from '@/components/jam/JamStrip';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { PixelEq } from '@/components/PixelEq';
 import {
@@ -37,10 +38,12 @@ import {
 } from '@/components/playerIcons';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongContext } from '@/headless';
+import type { UseJamResult } from '@/hooks/useJam';
 import { usePlaybackTransport } from '@/hooks/usePlaybackTransport';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useCoverAccent } from '@/lib/extractColor';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
+import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -61,6 +64,10 @@ export interface PlayerBarProps {
   /** Guests in the running party, or null when there is none. */
   partyGuests?: number | null;
   onOpenParty?: () => void;
+  jam?: UseJamResult;
+  /** The Jam's own page is on screen, which says everything the strip would. */
+  jamOpen?: boolean;
+  onOpenJam?: () => void;
   /** Opens or closes the fullscreen now-playing view. */
   onToggleNowPlaying?: () => void;
   /** Whether fullscreen lyrics are currently visible. */
@@ -107,9 +114,6 @@ function formatDeviceTypeLabel(deviceType: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-const FOCUS_RING =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]';
-
 /** Every icon button of the bar: 40px to touch in the mini player, 36px in the full bar. */
 const BAR_BUTTON_BASE = cn(
   'tactile-press-icon inline-flex h-10 cursor-pointer items-center justify-center rounded-[9px] disabled:pointer-events-none disabled:opacity-35 @dock/bar:h-9',
@@ -119,19 +123,11 @@ const BAR_BUTTON = cn(BAR_BUTTON_BASE, 'w-10 shrink-0 @dock/bar:w-9');
 /** The same with a word or number next to the icon. */
 const BAR_BUTTON_LABELED = cn(BAR_BUTTON_BASE, 'min-w-10 px-2 @dock/bar:min-w-9');
 
-/** Buttons of the strips above the bar. */
-const STRIP_BUTTON = cn(
-  'tactile-press inline-flex h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-2 text-[13px] font-medium disabled:opacity-50 @dock/bar:h-8 @dock/bar:min-w-8',
+/** What to do with the queue besides looking at it. */
+const QUEUE_ACTION = cn(
+  'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] font-medium text-white hover:bg-white/[0.06]',
   FOCUS_RING,
 );
-
-/**
- * The three columns of the full bar, shared with the Listen along strip above it. The outer two are
- * equally wide, so the play button is always in the middle of the window. `--side` is the least
- * they need at that width (the buttons on the right have to fit); the middle takes the rest.
- */
-const BAR_COLUMNS =
-  '[--side:max(14.25rem,28cqw)] @wide/bar:[--side:max(19.5rem,28cqw)] @roomy/bar:[--side:max(26.5rem,28cqw)] @dock/bar:grid-cols-[minmax(var(--side),1fr)_minmax(0,max(45rem,34cqw))_minmax(var(--side),1fr)] @dock/bar:gap-4 @dock/bar:px-4 @wide/bar:gap-5 @wide/bar:px-5';
 
 const SEEK_TIME = 'min-w-10 shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]';
 
@@ -192,6 +188,9 @@ export function PlayerBar({
   onOpenListenAlong,
   partyGuests = null,
   onOpenParty,
+  jam,
+  jamOpen = false,
+  onOpenJam,
   onToggleNowPlaying,
   lyricsOpen = false,
   onToggleLyrics,
@@ -214,6 +213,9 @@ export function PlayerBar({
     canPlayPause,
   } = usePlaybackTransport();
   const listenAlong = useListenAlongContext();
+  const jamState = jam?.isOn ? jam.state : null;
+  // Songs somebody added come first. What follows them is up to the host's Spotify.
+  const queueNext = jamState ? jamState.queue : player.queueNext;
 
   const [queueOpen, setQueueOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -753,6 +755,19 @@ export function PlayerBar({
         immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
       )}
     >
+      <AnimatePresence initial={false}>
+        {jam && jamState && !jamOpen && onOpenJam && (
+          <JamStrip
+            key="jam-strip"
+            jam={jam}
+            state={jamState}
+            accent={palette.accent}
+            immersive={immersive}
+            onOpen={onOpenJam}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Listen along: who, how it is going, and the way out, always on one line */}
       <AnimatePresence initial={false}>
         {listenAlong.active && (
@@ -1341,9 +1356,9 @@ export function PlayerBar({
       >
         <div className="flex items-baseline justify-between px-4 pt-3.5 pb-1.5">
           <span className="text-[13px] font-semibold tracking-tight text-white">Queue</span>
-          {player.queueNext.length > 0 && (
+          {queueNext.length > 0 && (
             <span className="font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-              {player.queueNext.length}
+              {queueNext.length}
             </span>
           )}
         </div>
@@ -1387,20 +1402,21 @@ export function PlayerBar({
             <div className="px-2 pb-1 text-[12px] font-medium text-[var(--ink-muted)]">
               Next up
             </div>
-            {player.queueNext.length === 0 ? (
+            {queueNext.length === 0 ? (
               <p className="px-2 py-5 text-center text-xs text-[var(--ink-muted)]">
                 Nothing queued. Add songs from a friend, your history or a playlist.
               </p>
             ) : (
               <div className="space-y-0.5">
-                {player.queueNext.map((item, idx) => (
+                {queueNext.map((item, idx) => (
                   <button
                     key={`${item.uri}-${idx}`}
                     type="button"
+                    disabled={jamState !== null}
                     onClick={() => {
                       void player.play({ track_uri: item.uri });
                     }}
-                    className="tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06]"
+                    className="tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:pointer-events-none"
                   >
                     <CoverArt
                       src={item.cover_url}
@@ -1427,15 +1443,30 @@ export function PlayerBar({
             )}
           </div>
         </div>
-        {onOpenParty && (
-          <div className="border-t border-white/[0.06] p-2">
+        {(jamState || partyGuests == null) && onOpenJam && (
+          <div className={cn('border-t border-white/[0.06] p-2', !jamState && 'pb-0')}>
+            <button
+              type="button"
+              onClick={() => {
+                setQueueOpen(false);
+                onOpenJam();
+              }}
+              className={QUEUE_ACTION}
+            >
+              <AudioLines className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" />
+              {jamState ? 'Open the Jam' : 'Listen together in a Jam'}
+            </button>
+          </div>
+        )}
+        {onOpenParty && !jamState && (
+          <div className={cn('p-2', partyGuests == null ? 'pt-0' : 'border-t border-white/[0.06]')}>
             <button
               type="button"
               onClick={() => {
                 setQueueOpen(false);
                 onOpenParty();
               }}
-              className="tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] font-medium text-white hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className={QUEUE_ACTION}
             >
               <QrCode className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" />
               <span className="flex-1">

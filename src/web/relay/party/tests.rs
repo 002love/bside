@@ -16,6 +16,7 @@ use super::wire::{
     Answer, Ask, Guest, GuestAction, MAX_HOST_MESSAGE_BYTES, State, ToHost, ToRelay, guest_tag,
 };
 use super::{host, wire};
+use crate::jam::JamManager;
 use crate::listen_along::{BoxFuture, ListenAlongManager};
 use crate::party::{
     PartyManager, PartyNetworkInfo, PartyPlayerAdapter, PartyRelayState, PartyRelayStatus,
@@ -30,6 +31,8 @@ use crate::web::relay::server::relay_router;
 use crate::web::relay::store::Store;
 use crate::web::router::{RouterOptions, build_router_with_options};
 use crate::web::tests::make_temp_db_path;
+
+mod jam;
 
 const SONG: &str = "spotify:track:1111111111111111111111";
 const OTHER_SONG: &str = "spotify:track:2222222222222222222222";
@@ -49,7 +52,13 @@ struct TestRelay {
 impl TestRelay {
     async fn start(max_rooms: usize) -> Self {
         let db_path = make_temp_db_path("party-relay");
-        Self::run("127.0.0.1:0".parse().unwrap(), db_path, max_rooms, true).await
+        Self::run("127.0.0.1:0".parse().unwrap(), db_path, max_rooms, true, 0).await
+    }
+
+    async fn start_with_clock(max_rooms: usize, error_ms: i64) -> Self {
+        let db_path = make_temp_db_path("party-relay");
+        let address = "127.0.0.1:0".parse().unwrap();
+        Self::run(address, db_path, max_rooms, true, error_ms).await
     }
 
     async fn run(
@@ -57,9 +66,11 @@ impl TestRelay {
         db_path: PathBuf,
         max_rooms: usize,
         is_settled: bool,
+        clock_error_ms: i64,
     ) -> Self {
         let store = Arc::new(Store::open(&db_path, 10).unwrap());
         let mut parties = Parties::new(store.party_key().unwrap(), max_rooms);
+        parties.clock_error_ms = clock_error_ms;
         if is_settled {
             parties.skip_startup();
         }
@@ -89,7 +100,7 @@ impl TestRelay {
 
     /// Comes back at the same address with the same database, as after an update.
     async fn restart(self) -> Self {
-        Self::run(self.address, self.db_path, self.max_rooms, false).await
+        Self::run(self.address, self.db_path, self.max_rooms, false, 0).await
     }
 }
 
@@ -455,6 +466,40 @@ async fn guests_join_search_and_queue_through_the_relay() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(gone["code"], "room_not_found");
     assert_eq!(relay.parties.count(), 0);
+}
+
+/// A guest's request and the news for the guests may both have to wait for the party. Neither may
+/// keep the other from getting on.
+#[tokio::test]
+async fn a_busy_party_does_not_get_stuck() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let link = host.start_online().await;
+    let guest = TestGuest::join(&link, "203.0.113.1", "Sam").await;
+    let mut events = guest.watch().await;
+    // Long enough for the next news to go out at once.
+    let pause = async |ms| tokio::time::sleep(Duration::from_millis(ms)).await;
+    pause(700).await;
+
+    let party = Arc::clone(&host.party);
+    let busy = tokio::spawn(async move { party.occupy(Duration::from_millis(600)).await });
+    pause(50).await;
+    let request = guest.post("search", json!({ "query": "Mid" }));
+    let news = async {
+        pause(200).await;
+        host.play("Second").await;
+        events
+            .next("party_room", |room| {
+                room["player"]["track"]["name"] == "Second"
+            })
+            .await
+    };
+    let both = async { tokio::join!(request, news) };
+    let ((status, _), _) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the party is stuck");
+    assert_eq!(status, StatusCode::OK);
+    busy.await.unwrap();
 }
 
 #[tokio::test]
@@ -823,6 +868,7 @@ fn what_guests_see_is_cut_to_size() {
     let state = |room, guests| {
         let state = State {
             sent_at_ms: 1,
+            clock_offset_ms: None,
             room,
             guests,
         };
@@ -839,6 +885,7 @@ fn what_guests_see_is_cut_to_size() {
             cooldown_remaining_secs: 300,
             blocked: false,
             request_ids: vec![u64::MAX; 80],
+            person: Some(1),
         }
         .checked(),
     });
@@ -872,6 +919,40 @@ fn only_changes_are_news() {
         ..room(10_000, 1_000_000)
     };
     assert!(!was.still_shows(&renamed));
+}
+
+/// Relays and bsides are not updated together, so parties go on speaking as they did before Jams.
+#[test]
+fn a_party_sends_nothing_that_came_with_jams() {
+    let party = json!({
+        "status": "open", "room_name": "Party", "max_tracks_per_guest": 3, "require_name": false,
+        "guest_count": 1, "requests": [],
+        "player": {
+            "is_playing": true, "is_paused": false, "is_buffering": false, "playback_speed": 1.0,
+            "position_ms": 1, "position_timestamp_ms": 2, "duration_ms": 3, "track": null,
+            "queue_next": [],
+        },
+    });
+    let you = json!({
+        "name": "Sam", "active_queued": 0, "cooldown_remaining_secs": 0, "blocked": false,
+        "request_ids": [],
+    });
+    let messages = [
+        json!({ "type": "state", "sent_at_ms": 1, "room": party }),
+        json!({ "type": "state", "sent_at_ms": 1, "guests": [{ "guest": "r_1", "you": you }] }),
+        json!({ "type": "answer", "id": 1, "answer": { "kind": "joined", "you": you } }),
+    ];
+    for message in messages {
+        let read: ToRelay = serde_json::from_value(message.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), message);
+    }
+    let action = json!({ "do": "join", "name": "Sam" });
+    let read: GuestAction = serde_json::from_value(action.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), action);
+    let action = json!({ "do": "queue", "track_uri": SONG });
+    let read: GuestAction = serde_json::from_value(action).unwrap();
+    let sent = serde_json::to_value(&read).unwrap();
+    assert!(sent.get("play_now").is_none(), "{sent}");
 }
 
 #[test]

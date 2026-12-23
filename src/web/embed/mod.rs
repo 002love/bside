@@ -231,6 +231,7 @@ pub struct EmbedHub {
     settings: RwLock<EmbedSettings>,
     enabled_flag: Arc<AtomicBool>,
     demo_mode: bool,
+    demo_relay_url: Option<String>,
     cover_cache: Mutex<HashMap<String, CachedCover>>,
     http_client: reqwest::Client,
     local_art: Option<Arc<dyn LocalArtResolver>>,
@@ -252,6 +253,7 @@ impl EmbedHub {
             settings: RwLock::new(normalized),
             enabled_flag,
             demo_mode: false,
+            demo_relay_url: None,
             cover_cache: Mutex::new(HashMap::new()),
             http_client,
             local_art: None,
@@ -282,6 +284,12 @@ impl EmbedHub {
         Arc::clone(&self.enabled_flag)
     }
 
+    /// Where the demo's own relay for Jams is.
+    pub fn with_demo_relay(mut self, url: Option<String>) -> Self {
+        self.demo_relay_url = url;
+        self
+    }
+
     pub fn is_demo_mode(&self) -> bool {
         self.demo_mode
     }
@@ -300,6 +308,11 @@ impl EmbedHub {
         self.settings()
             .relay_url
             .or_else(|| self.default_relay_url().map(str::to_string))
+    }
+
+    /// The relay for Jams. They work in the demo too, on a relay of its own.
+    pub(in crate::web) fn jam_relay_server(&self) -> Option<String> {
+        self.relay_server().or_else(|| self.demo_relay_url.clone())
     }
 
     /// The relay the owner wants their cards on, `None` while that is turned off.

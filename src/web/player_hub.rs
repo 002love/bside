@@ -9,7 +9,7 @@ use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
-use crate::party::PartyPlayerAdapter;
+use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::{
     PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
     lookup_track_by_uri, player as spotify_player, search_tracks,
@@ -18,6 +18,8 @@ use crate::spotify::{
 pub struct PlayerHub {
     latest: RwLock<PlayerSnapshot>,
     tx: broadcast::Sender<PlayerSnapshot>,
+    /// Only what Spotify said, without what we assume after a command.
+    confirmed: broadcast::Sender<PlayerSnapshot>,
     session: RwLock<Option<Session>>,
     offline: bool,
 }
@@ -25,9 +27,11 @@ pub struct PlayerHub {
 impl PlayerHub {
     pub fn new(offline: bool) -> Self {
         let (tx, _rx) = broadcast::channel(32);
+        let (confirmed, _rx) = broadcast::channel(32);
         Self {
             latest: RwLock::new(PlayerSnapshot::default()),
             tx,
+            confirmed,
             session: RwLock::new(None),
             offline,
         }
@@ -45,11 +49,17 @@ impl PlayerHub {
         self.tx.subscribe()
     }
 
+    /// The same without what we only assume, for those who measure.
+    pub fn subscribe_confirmed(&self) -> broadcast::Receiver<PlayerSnapshot> {
+        self.confirmed.subscribe()
+    }
+
     pub async fn publish(&self, snapshot: PlayerSnapshot) {
         {
             let mut guard = self.latest.write().await;
             *guard = snapshot.clone();
         }
+        let _ = self.confirmed.send(snapshot.clone());
         let _ = self.tx.send(snapshot);
     }
 
@@ -523,5 +533,31 @@ impl PartyPlayerAdapter for HubPartyAdapter {
 
     fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
         Box::pin(async move { self.player.snapshot().await })
+    }
+
+    fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move {
+            let player = &self.player;
+            match command {
+                PlayerCommand::Play(track_uri) => {
+                    let request = PlayRequest {
+                        track_uri: Some(track_uri),
+                        initially_paused: Some(false),
+                        ..Default::default()
+                    };
+                    player.play(request).await.map(drop)
+                }
+                PlayerCommand::Pause => player.pause(None).await.map(drop),
+                PlayerCommand::Resume => player.resume(None).await.map(drop),
+                PlayerCommand::Next => player.next(None).await.map(drop),
+                PlayerCommand::Previous => player.previous(None).await.map(drop),
+                PlayerCommand::Seek(position_ms) => {
+                    player.seek(position_ms, None).await.map(drop)
+                }
+                PlayerCommand::StopRepeatingTrack => {
+                    player.set_repeat(RepeatMode::Off, None).await.map(drop)
+                }
+            }
+        })
     }
 }

@@ -19,7 +19,20 @@ flowchart LR
     UI --> B["Browser"] & W["Tauri desktop shell"]
 ```
 
-bside runs as a single tokio process. A librespot session, restored from cached OAuth credentials, feeds an activity stream that picks the best available transport and enriches each event with extended metadata. A per-listener play tracker turns those events into plays, skips, repeats and sessions, and writes them to SQLite in WAL mode. `bside ui` serves an axum JSON API over the database plus three Server-Sent Event streams, and the React UI is compiled into the binary with `rust-embed`. The player bar and Listen Along send Spotify Connect commands through the same session. The desktop app links the same library and runs the server behind a Tauri window.
+bside runs as a single tokio process. A librespot session, restored from cached OAuth credentials, feeds an activity stream that picks the best available transport and enriches each event with extended metadata. A per-listener play tracker turns those events into plays, skips, repeats and sessions, and writes them to SQLite in WAL mode. `bside ui` serves an axum JSON API over the database plus three Server-Sent Event streams, and the React UI is compiled into the binary with `rust-embed`. The player bar, Listen Along and a Jam send Spotify Connect commands through the same session. The desktop app links the same library and runs the server behind a Tauri window.
+
+## Jams
+
+```mermaid
+flowchart LR
+    HS["Host's Spotify"] <--> H["Host's bside"]
+    H <-- "WebSocket" --> R["Relay<br/>room in memory"]
+    R <-- "SSE + HTTP" --> M["Friend's bside"]
+    M <--> MS["Friend's Spotify"]
+    R <-- "SSE + HTTP" --> P["Browser<br/>adds songs, no music"]
+```
+
+A [Jam](jam.md) is a room of the party queue whose guests may also be other bsides. The host's Spotify leads. The host's bside sends the relay what plays, with the time by the relay's clock, and hands songs from the shared queue to Spotify shortly before they are due. A friend's bside reads the same stream as the guest page and steers its own Spotify after it (`src/jam/follow.rs`). When someone skips or pauses, their bside asks the host's bside to do it. The answer comes back to everyone the same way.
 
 ## HTTP API
 
@@ -36,6 +49,8 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
 | `GET /listen-along`, `GET /listen-along/stream` (SSE), `POST /listen-along/{start,stop,resync}`, `PATCH /listen-along/settings` | Listen Along |
+| `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined |
+| `GET /jam/search`, `POST /jam/{queue,queue/move,queue/remove}` | The queue everyone in it shares |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
 | `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, daily check, update of the desktop app |
 

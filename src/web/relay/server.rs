@@ -36,7 +36,7 @@ use crate::web::server::shutdown_signal;
 
 use super::covers::Covers;
 use super::limits::{ClientIp, Limiter, network};
-use super::party::{Parties, party_router};
+use super::party::{Parties, keep_swept, party_router};
 use super::store::{Refused, Slot, Store, WriteSecret, is_badge_id};
 use super::wire::{MAX_BODY_BYTES, StateUpdate};
 use super::{CARDS_API_PATH, CARDS_PATH};
@@ -44,7 +44,6 @@ use super::{CARDS_API_PATH, CARDS_PATH};
 /// Long enough for a slow cover, short enough to not collect half-sent requests.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-const PARTY_CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
 /// Slots one network may register.
 const REGISTRATIONS: (usize, Duration) = (3, Duration::from_secs(60 * 60));
 
@@ -138,16 +137,7 @@ pub async fn run_relay(config: RelayConfig) -> Result<()> {
             }
         }
     });
-    let party_cleanup = tokio::spawn({
-        let parties = Arc::clone(&parties);
-        async move {
-            let mut timer = tokio::time::interval(PARTY_CLEANUP_INTERVAL);
-            loop {
-                timer.tick().await;
-                parties.sweep(Instant::now());
-            }
-        }
-    });
+    let party_cleanup = tokio::spawn(keep_swept(Arc::clone(&parties)));
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

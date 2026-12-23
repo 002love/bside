@@ -24,6 +24,7 @@ pub use router::{
 pub use server::{EmbeddedServerHandle, UiConfig, run_server, start_embedded_server};
 
 // Reused by the synthetic `bside demo` backend, which drives the real hubs and router.
+pub(crate) use api::jam::{JamCommands, player_commands_for_the_room};
 pub(crate) use error::player_error_response;
 pub(crate) use live::sort_live_friends;
 pub(crate) use player_hub::{

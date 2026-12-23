@@ -1,5 +1,5 @@
 import { memo, type MouseEvent, type ReactNode } from 'react';
-import { Headphones, QrCode, Settings } from 'lucide-react';
+import { AudioLines, Headphones, QrCode, Settings } from 'lucide-react';
 import { motion } from 'motion/react';
 import { BrandMark } from '@/components/BrandMark';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -27,6 +27,8 @@ export interface SidebarProps {
   avatarMap: AvatarMap;
   focusedFriendUri: string | null;
   party: SidebarParty | null;
+  /** People in the running Jam who hear the music, or null when there is none. */
+  jamListeners: number | null;
   settingsOpen: boolean;
   settingsShortcut: string;
   /** Line above the account while a new version is out. */
@@ -47,6 +49,7 @@ export function Sidebar({
   avatarMap,
   focusedFriendUri,
   party,
+  jamListeners,
   settingsOpen,
   settingsShortcut,
   updateNotice,
@@ -63,6 +66,7 @@ export function Sidebar({
 
   const showListenAlong = listenAlong.active || activeTab === 'listen-along';
   const showParty = party != null || activeTab === 'party';
+  const showJam = jamListeners != null || activeTab === 'jam';
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-rail)]">
@@ -114,8 +118,22 @@ export function Sidebar({
           </NavButton>
         ))}
 
-        {(showListenAlong || showParty) && (
+        {(showListenAlong || showParty || showJam) && (
           <div className="mt-3 space-y-0.5 border-t border-white/[0.07] pt-3">
+            {showJam && (
+              <NavButton
+                icon={AudioLines}
+                label="Jam"
+                active={activeTab === 'jam'}
+                onClick={() => onNavigate('jam')}
+              >
+                {jamListeners != null && (
+                  <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
+                    {jamListeners} {jamListeners === 1 ? 'person' : 'people'}
+                  </span>
+                )}
+              </NavButton>
+            )}
             {showListenAlong && (
               <NavButton
                 icon={Headphones}

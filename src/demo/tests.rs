@@ -647,6 +647,49 @@ async fn party_queue_works_end_to_end_in_demo_mode() {
 }
 
 #[tokio::test]
+async fn friends_come_to_a_jam_in_the_demo() {
+    let (dir, mut rt) = start_runtime("jam").await;
+    let (stop, shutdown) = watch::channel(false);
+    rt.open_jam_relay(shutdown.clone()).await.expect("a relay");
+    let app = rt.router_with_token(AllowedHosts::default(), None, Some(shutdown));
+
+    // Not even a pasted link makes the demo call anybody.
+    let link = "https://bside.dentry.rocks/p/ABCD2345";
+    let (status, refused) = post(&app, "/api/jam/join", json!({ "link": link })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let (status, started) = post(&app, "/api/jam/start", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let mut jam = started;
+    for _ in 0..120 {
+        let is_full = |list: &str, size| jam[list].as_array().is_some_and(|l| l.len() >= size);
+        if is_full("people", 3) && is_full("queue", 1) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        jam = get(&app, "/api/jam").await;
+    }
+    let link = jam["link"].as_str().expect("a link");
+    assert!(link.starts_with("http://127.0.0.1:"), "{link}");
+    let people = jam["people"].as_array().expect("people");
+    assert_eq!(people.len(), 3, "{jam}");
+    let song = &jam["queue"][0];
+    assert_eq!(song["added_by"], people[1]["name"], "{jam}");
+    assert!(song["cover_url"].is_string(), "{jam}");
+
+    // The buttons of the player mean the room, whose queue comes first.
+    let (status, _) = post(&app, "/api/player/next", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let playing = get(&app, "/api/player").await["track"]["uri"].clone();
+    assert_eq!(playing, song["uri"]);
+    let (_, left) = post(&app, "/api/jam/leave", json!({})).await;
+    assert_eq!(left["role"], "none");
+
+    let _ = stop.send(true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn demo_embeds_enabled_with_inlined_cover_art_and_stats() {
     let (dir, rt) = start_runtime("embeds").await;
     let app = rt.router(AllowedHosts::default());

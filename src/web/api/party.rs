@@ -163,7 +163,7 @@ fn guest_closed_sse_event() -> Event {
         .data(r#"{"closed":true}"#)
 }
 
-async fn resolve_host_display_name(state: &AppState) -> Option<String> {
+pub(super) async fn resolve_host_display_name(state: &AppState) -> Option<String> {
     if let Some(profile) = state.account_profile.read().await.as_ref() {
         let name = profile.display_name.trim();
         if !name.is_empty() {

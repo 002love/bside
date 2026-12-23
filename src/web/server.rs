@@ -223,6 +223,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
                 .allowed_hosts
                 .with_own_name(&gethostname::gethostname().to_string_lossy()),
             party: Some(party),
+            jam: None,
             password,
             api_token: Some(api_token),
             embeds: Some(embeds),

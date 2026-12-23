@@ -11,7 +11,7 @@ export interface Section {
   tabs: readonly { value: NavKey; label: string }[];
 }
 
-/** The whole navigation. Listen along and Party queue are reached from what they act on. */
+/** The whole navigation. Jam, Listen along and Party queue are reached from what they act on. */
 export const SECTIONS: readonly Section[] = [
   { key: 'now', label: 'Now', icon: Radio, tabs: [{ value: 'live', label: 'Now' }] },
   { key: 'friends', label: 'Friends', icon: Users, tabs: [{ value: 'profiles', label: 'Friends' }] },
