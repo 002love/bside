@@ -7,11 +7,13 @@ mod metadata;
 mod models;
 mod own_observer;
 mod own_session;
+mod play_history;
 pub mod player;
 mod premium;
 mod profile;
 mod realtime;
 pub mod search;
+mod server_clock;
 
 pub(super) const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
 pub(super) const LISTENING_ACTIVITY_ENDPOINT: &str = "/listening-activity/v1/feed";
@@ -52,6 +54,9 @@ pub use models::{
 };
 pub use own_observer::OwnPlaybackObserver;
 pub use own_session::{OWN_SESSION_CHECK_INTERVAL, OwnSession, OwnSessionStatus};
+pub use play_history::{
+    HistoryPage, HistoryPlay, fetch_history_tracks, fetch_play_history_page,
+};
 #[allow(unused_imports)]
 pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,

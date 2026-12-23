@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use chrono::Utc;
 use hmac::{Hmac, Mac};
 use oauth2::CsrfToken;
 use serde::Serialize;
@@ -48,6 +49,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(20);
 /// At most this often a guest gets the whole room again.
 const ROOM_GAP: Duration = Duration::from_millis(400);
 
+/// Longer than any message takes. A host that claims more has not measured anything.
+const MAX_UNDERWAY_MS: i64 = 10_000;
+
 const KEY_PREFIX: &str = "bsp_";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,8 @@ pub enum Refused {
     HostSlow,
     /// The guest has to join first.
     NotJoined,
+    /// The host removed the guest from a Jam.
+    Removed,
     TooMany(Duration),
     /// This room has no space for more guests.
     RoomFull,
@@ -74,6 +80,8 @@ impl From<Duration> for Refused {
 pub struct Parties {
     key: [u8; 32],
     max_rooms: usize,
+    #[cfg(test)]
+    pub clock_error_ms: i64,
     started: Instant,
     rooms: Mutex<HashMap<String, Arc<Room>>>,
     streams: Arc<Semaphore>,
@@ -91,6 +99,8 @@ impl Parties {
         Self {
             key,
             max_rooms,
+            #[cfg(test)]
+            clock_error_ms: 0,
             started: Instant::now(),
             rooms: Mutex::default(),
             streams: Arc::new(Semaphore::new(MAX_STREAMS)),
@@ -103,6 +113,14 @@ impl Parties {
             // The guests of a whole house try again and again until their host is back.
             early_codes: Limiter::new(300, MINUTE),
         }
+    }
+
+    /// What this relay takes for the time.
+    pub fn now_ms(&self) -> i64 {
+        let now_ms = Utc::now().timestamp_millis();
+        #[cfg(test)]
+        let now_ms = now_ms + self.clock_error_ms;
+        now_ms
     }
 
     pub fn has_rooms(&self) -> bool {
@@ -242,7 +260,11 @@ impl Parties {
     pub fn watch(&self, room: &Arc<Room>, guest: &str) -> Result<Watcher, Refused> {
         let mut inner = room.lock();
         let watching: usize = inner.guests.values().map(|guest| guest.streams).sum();
+        let is_jam = inner.is_jam;
         let known = inner.guests.get_mut(guest).ok_or(Refused::NotJoined)?;
+        if is_jam && known.you.borrow().0.blocked {
+            return Err(Refused::Removed);
+        }
         if known.streams >= MAX_STREAMS_PER_GUEST {
             return Err(Refused::TooMany(MINUTE));
         }
@@ -333,6 +355,7 @@ struct Inner {
     next_id: u64,
     away_since: Instant,
     was_used: bool,
+    is_jam: bool,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
     guests: HashMap<String, Guest>,
 }
@@ -360,6 +383,7 @@ impl Room {
                 next_id: 0,
                 away_since: now,
                 was_used: false,
+                is_jam: false,
                 waiting: HashMap::new(),
                 guests: HashMap::new(),
             }),
@@ -431,8 +455,14 @@ impl Room {
         }
         if let Some(room) = state.room {
             let mut room = room.checked();
+            inner.is_jam = room.jam.is_some();
             // The host's clock may be wrong, and guests can only compare theirs with ours.
             let behind_ms = now_ms.saturating_sub(state.sent_at_ms);
+            // That includes the time the message took, unless the host knows better.
+            let behind_ms = state
+                .clock_offset_ms
+                .filter(|offset_ms| (0..=MAX_UNDERWAY_MS).contains(&(behind_ms - offset_ms)))
+                .unwrap_or(behind_ms);
             room.player.position_timestamp_ms = room
                 .player
                 .position_timestamp_ms
@@ -569,6 +599,8 @@ impl Watcher {
                 you.cooldown_remaining_secs = you
                     .cooldown_remaining_secs
                     .saturating_sub(at.elapsed().as_secs());
+                // In a Jam, whoever is removed does not get to see it anymore.
+                self.is_over = you.blocked && self.room.lock().is_jam;
                 event("party_you", &you)
             }
             Ok(()) = async {

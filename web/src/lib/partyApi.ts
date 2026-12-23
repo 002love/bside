@@ -1,8 +1,9 @@
+import { reachOf, type Reach } from '@/lib/addresses';
 import type {
+  GuestsVia,
   PartyErrorCode,
   PartyHostState,
   PartyNetworkInfo,
-  PartyRelayStatus,
   StartPartyPayload,
   UpdatePartySettingsPayload,
 } from '@/types/party';
@@ -139,76 +140,52 @@ export function partyLanCommand(port: number | null | undefined): string {
   return port && port !== 8787 ? `bside ui --host 0.0.0.0 --port ${port}` : 'bside ui --host 0.0.0.0';
 }
 
-export function isLoopbackOrigin(origin: string): boolean {
-  try {
-    const url = new URL(origin);
-    const host = url.hostname.toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-  } catch {
-    return false;
-  }
-}
-
-export interface ShareUrlResolution {
-  url: string;
-  source: 'public_url' | 'relay' | 'origin' | 'lan' | 'localhost_only';
-  lanUrl: string | null;
+/** Where phones find this bside without help from outside. */
+export interface LocalAddress {
+  address: string;
+  /** `computer` and `tailnet`: most guests cannot open it, and bside knows no better one. */
+  reach: Reach;
 }
 
 /**
- * Picks the best shareable party URL for the QR code & copy link button:
- * 1. Explicit host-configured `public_url` (e.g. Tailscale Serve / Cloudflare Tunnel / domain).
- * 2. The link through the relay, which works from any network.
- * 3. Current browser origin when it's already a non-loopback address (LAN IP or reverse proxy).
- * 4. Server-detected LAN IP URL when bound to a LAN-accessible interface (`0.0.0.0` / LAN IP).
- * 5. Fallback to current browser origin (with `localhost_only` hint so host knows how to expose).
+ * The address of the page is known to work, but guests cannot use it if it leads to this computer
+ * or into the tailnet. Then it is the address bside found for itself on the network.
  */
-export function resolvePartyShareUrl(
-  code: string,
-  publicUrl: string | null | undefined,
-  relay: PartyRelayStatus | null | undefined,
+export function localAddress(
   network: PartyNetworkInfo | null | undefined,
-  browserOrigin: string,
-): ShareUrlResolution {
-  const path = `/party/${encodeURIComponent(code)}`;
-  const lanUrl = network?.suggested_lan_url
-    ? `${network.suggested_lan_url.replace(/\/+$/, '')}${path}`
-    : null;
-
-  if (publicUrl && publicUrl.trim()) {
-    return {
-      url: `${publicUrl.trim().replace(/\/+$/, '')}${path}`,
-      source: 'public_url',
-      lanUrl,
-    };
+  pageOrigin: string,
+): LocalAddress {
+  const page = { address: pageOrigin.replace(/\/+$/, ''), reach: reachOf(pageOrigin) };
+  if (page.reach === 'internet' || page.reach === 'network') return page;
+  if (network?.is_lan_accessible && network.suggested_lan_url) {
+    return { address: network.suggested_lan_url.replace(/\/+$/, ''), reach: 'network' };
   }
+  return page;
+}
 
-  if (relay?.url) {
-    return { url: relay.url, source: 'relay', lanUrl };
+export interface PartyLink {
+  url: string;
+  /** What the link really uses, which is `local` while the way the host wants is not there. */
+  via: GuestsVia;
+  reach: Reach;
+}
+
+/** The link for the QR code and the copy button. */
+export function partyLink(
+  party: Pick<PartyHostState, 'settings' | 'relay' | 'network' | 'own_address'> & { code: string },
+  pageOrigin: string,
+): PartyLink {
+  const wanted = party.settings.guests_via;
+  const path = `/party/${encodeURIComponent(party.code)}`;
+  if (wanted === 'own_address' && party.own_address) {
+    const address = party.own_address.replace(/\/+$/, '');
+    return { url: `${address}${path}`, via: 'own_address', reach: reachOf(address) };
   }
-
-  const cleanOrigin = browserOrigin.replace(/\/+$/, '');
-  if (cleanOrigin && !isLoopbackOrigin(cleanOrigin)) {
-    return {
-      url: `${cleanOrigin}${path}`,
-      source: 'origin',
-      lanUrl,
-    };
+  if (wanted === 'relay' && party.relay.url) {
+    return { url: party.relay.url, via: 'relay', reach: reachOf(party.relay.url) };
   }
-
-  if (network?.is_lan_accessible && lanUrl) {
-    return {
-      url: lanUrl,
-      source: 'lan',
-      lanUrl,
-    };
-  }
-
-  return {
-    url: `${cleanOrigin || 'http://127.0.0.1:8787'}${path}`,
-    source: 'localhost_only',
-    lanUrl,
-  };
+  const { address, reach } = localAddress(party.network, pageOrigin);
+  return { url: `${address}${path}`, via: 'local', reach };
 }
 
 /**

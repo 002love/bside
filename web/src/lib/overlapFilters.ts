@@ -333,7 +333,7 @@ export function filterOverlapReport(
       const matches =
         track.track_name.toLowerCase().includes(queryLower) ||
         track.artist_name.toLowerCase().includes(queryLower) ||
-        track.first_player_name.toLowerCase().includes(queryLower) ||
+        track.first_player_name?.toLowerCase().includes(queryLower) ||
         listeners.some((name) => name.toLowerCase().includes(queryLower));
       if (!matches) continue;
     }

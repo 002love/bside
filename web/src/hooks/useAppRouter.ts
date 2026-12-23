@@ -4,6 +4,7 @@ export type NavKey =
   | 'live'
   | 'listen-along'
   | 'party'
+  | 'jam'
   | 'overview'
   | 'history'
   | 'playlists'
@@ -42,6 +43,7 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   live: '/live',
   'listen-along': '/listen-along',
   party: '/party',
+  jam: '/jam',
   overview: '/overview',
   history: '/history',
   playlists: '/playlists',
@@ -53,6 +55,7 @@ const TAB_TITLES: Record<NavKey, string> = {
   live: 'Now — bside',
   'listen-along': 'Listen along — bside',
   party: 'Party queue — bside',
+  jam: 'Jam — bside',
   overview: 'Your stats — bside',
   history: 'History — bside',
   playlists: 'Playlists — bside',
@@ -65,6 +68,7 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/live': 'live',
   '/listen-along': 'listen-along',
   '/party': 'party',
+  '/jam': 'jam',
   '/overview': 'overview',
   '/history': 'history',
   '/playlists': 'playlists',

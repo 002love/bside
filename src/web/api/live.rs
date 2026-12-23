@@ -25,6 +25,7 @@ pub(in crate::web) async fn api_live_stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
     let rx = state.live.subscribe();
+    let history_rx = state.live.subscribe_history_added();
     let initial = state.live.snapshot().await;
 
     let initial_stream = stream::once(async move {
@@ -38,7 +39,13 @@ pub(in crate::web) async fn api_live_stream(
         }
     });
 
-    let stream = initial_stream.chain(updates_stream);
+    // Missing one while several pages arrive is fine: the next one loads everything anew.
+    let history_stream = BroadcastStream::new(history_rx).filter_map(|item| async move {
+        item.ok()
+            .map(|()| Ok::<Event, Infallible>(Event::default().event("history_added").data("{}")))
+    });
+
+    let stream = initial_stream.chain(stream::select(updates_stream, history_stream));
 
     Sse::new(stream).keep_alive(
         KeepAlive::new()

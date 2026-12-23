@@ -649,6 +649,7 @@ pub async fn run() -> Result<()> {
                 distribution: crate::update::Distribution::detect(),
                 no_update_check,
                 password: true,
+                keep_port: false,
             };
             crate::web::run_server(config).await?
         }

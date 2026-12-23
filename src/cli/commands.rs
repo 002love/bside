@@ -684,12 +684,14 @@ pub(super) fn run_overlap(db_path: &Path, days: Option<i64>, friend: Vec<String>
                 t.total_plays,
                 t.friends_who_played.join(", "),
             );
-            println!(
-                "      First played by {} on {} ({})",
-                t.first_player_name,
-                format_timestamp_local(t.first_played_ms),
-                spotify_uri_to_url(&t.track_uri),
-            );
+            let url = spotify_uri_to_url(&t.track_uri);
+            match &t.first_player_name {
+                Some(name) => println!(
+                    "      First played by {name} on {} ({url})",
+                    format_timestamp_local(t.first_played_ms),
+                ),
+                None => println!("      {url}"),
+            }
         }
     }
 
@@ -900,13 +902,13 @@ pub(super) fn run_export(
         ExportFormat::Csv => {
             writeln!(
                 writer,
-                "played_at_local,played_at_ms,user_name,user_uri,item_type,artist_name,all_artists,track_name,album_name,duration_ms,listened_ms,was_skipped,inferred_repeat,popularity,explicit,release_date,context_name,context_type,context_owner,context_is_private,track_uri,spotify_url"
+                "played_at_local,played_at_ms,user_name,user_uri,item_type,artist_name,all_artists,track_name,album_name,duration_ms,listened_ms,was_skipped,inferred_repeat,popularity,explicit,release_date,context_name,context_type,context_owner,context_is_private,track_uri,spotify_url,imported"
             )?;
             for r in &records {
                 let spotify_url = spotify_uri_to_url(&r.track_uri);
                 writeln!(
                     writer,
-                    "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                    "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                     escape_csv(&r.played_at_local),
                     r.played_at_ms,
                     escape_csv(&r.user_name),
@@ -929,6 +931,7 @@ pub(super) fn run_export(
                     r.context_is_private,
                     escape_csv(&r.track_uri),
                     escape_csv(&spotify_url),
+                    r.imported,
                 )?;
             }
         }

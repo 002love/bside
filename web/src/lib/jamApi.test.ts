@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import type { JamPerson, JamState } from '@/types/jam';
+import { countListeners, isJamState, jamStatus } from './jamApi';
+
+const person = (name: string, more: Partial<JamPerson> = {}): JamPerson => ({
+  id: 1,
+  name,
+  sync: 'in_sync',
+  is_host: false,
+  is_you: false,
+  ...more,
+});
+
+const jam = (more: Partial<JamState> = {}): JamState => ({
+  role: 'member',
+  can_start: true,
+  connection: 'online',
+  message: null,
+  ended: null,
+  link: 'https://relay.example/p/ABCD2345',
+  name: 'Maya’s Jam',
+  everyone_controls: true,
+  can_control: true,
+  people: [person('Maya', { id: 0, is_host: true }), person('Sam', { is_you: true })],
+  track: {
+    uri: 'spotify:track:1',
+    name: 'Song',
+    artist_name: 'Artist',
+    cover_url: null,
+    duration_ms: 200_000,
+  },
+  added_by: null,
+  is_playing: true,
+  position_ms: 0,
+  position_timestamp_ms: 0,
+  queue: [],
+  sync: 'in_sync',
+  drift_ms: 12,
+  ...more,
+});
+
+describe('jamStatus', () => {
+  it('says in one line whether everyone hears the same', () => {
+    expect(jamStatus(jam())).toEqual({ text: 'In sync', kind: 'good' });
+    expect(jamStatus(jam({ is_playing: false })).text).toBe('Paused');
+    expect(jamStatus(jam({ sync: 'catching_up' })).text).toBe('Catching up…');
+    const late = [...jam().people, person('Kim', { id: 2, sync: 'catching_up' })];
+    expect(jamStatus(jam({ people: late })).text).toBe('2 of 3 in sync');
+    // Those who only add songs in a browser hear nothing.
+    const browser = [...jam().people, person('Phone', { id: null, sync: null })];
+    expect(jamStatus(jam({ people: browser })).text).toBe('In sync');
+    expect(countListeners(browser)).toBe(2);
+  });
+
+  it('tells a host who is alone what to do', () => {
+    const alone = jam({ role: 'host', people: [person('Maya', { is_host: true, is_you: true })] });
+    expect(jamStatus(alone).text).toContain('Send a friend the link');
+    expect(jamStatus({ ...alone, track: null }).text).toBe('Play something in Spotify.');
+  });
+
+  it('puts the connection first and offers a way back where there is one', () => {
+    const away = jam({ connection: 'host_away', sync: 'stepped_out' });
+    expect(jamStatus(away)).toEqual({
+      text: 'Maya is offline. The music goes on.',
+      kind: 'problem',
+    });
+    expect(jamStatus(jam({ sync: 'stepped_out' })).action).toBe('Listen again');
+    expect(jamStatus(jam({ sync: 'failed' })).action).toBe('Try again');
+    expect(jamStatus(jam({ sync: 'no_device' })).action).toBeUndefined();
+    const old = jam({ connection: 'unavailable', message: 'It needs a newer bside.' });
+    expect(jamStatus(old).text).toBe('It needs a newer bside.');
+  });
+});
+
+it('does not take an answer of something else for a Jam', () => {
+  expect(isJamState(jam())).toBe(true);
+  expect(isJamState(null)).toBe(false);
+  expect(isJamState({ error: 'Not found' })).toBe(false);
+});

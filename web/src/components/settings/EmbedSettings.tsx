@@ -1,27 +1,32 @@
 import { useState, type ReactNode } from 'react';
 import { CoverArt } from '@/components/CoverArt';
 import { CopyButton } from '@/components/settings/CopyButton';
+import { AddressLine, Pick } from '@/components/settings/fields';
 import {
   SettingsGroup,
   SettingsHint,
-  SettingsRow,
   SettingsSwitchRow,
 } from '@/components/settings/primitives';
 import { SettingsScene } from '@/components/settings/SettingsScene';
-import { TEXT_INPUT_CLASS, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
+import { useSettingsSave } from '@/components/settings/shared';
 import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmented';
 import { usePlayerState } from '@/headless';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
-import { cardServer, serveCard, sharedAlong, type CardServer } from '@/lib/cardSharing';
+import { WHO_CAN_OPEN, reachOf } from '@/lib/addresses';
 import {
-  LOCAL_EMBED_ROOT,
+  cardRoot,
+  cardServer,
+  serveCard,
+  servedAt,
+  sharedAlong,
+  type CardServer,
+} from '@/lib/cardSharing';
+import {
   PREVIEW_ROOT,
   buildEmbedUrl,
   buildReadmeSnippet,
   hasCompactChoice,
   hasLayoutChoice,
-  isRelayUrl,
-  normalizeBaseUrl,
   type EmbedSnippetOptions,
 } from '@/lib/embedsApi';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -53,90 +58,14 @@ const THEME_OPTIONS = [
   { value: 'light', label: 'Light' },
 ] as const;
 
-const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
-
-/** A row with a few answers, of which one is on. */
-function Pick<T extends string | number>({
-  label,
-  value,
-  options,
-  onChange,
+export function EmbedSettings({
+  profile,
+  onOpenLinks,
 }: {
-  label: string;
-  value: T;
-  options: readonly SegmentedOption<T>[];
-  onChange: (value: T) => void;
+  profile: AccountProfile | null;
+  /** To where the addresses are entered. */
+  onOpenLinks: () => void;
 }) {
-  return (
-    <SettingsRow
-      label={label}
-      // Three long answers do not fit next to their question on phones.
-      stack={options.length > 2 && options.some((o) => String(o.label).length > 10)}
-      control={
-        <SegmentedControl
-          aria-label={label}
-          variant="plain"
-          value={value}
-          options={options}
-          onChange={onChange}
-        />
-      }
-    />
-  );
-}
-
-/** An address that is saved when the field is left. */
-function AddressRow({
-  label,
-  saved,
-  placeholder,
-  isValid = () => true,
-  onSave,
-}: {
-  label: string;
-  saved: string | null;
-  placeholder: string;
-  isValid?: (address: string) => boolean;
-  onSave: (address: string | null) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const typed = draft?.trim() ?? '';
-  const isInvalid = typed !== '' && !isValid(typed);
-
-  const commit = () => {
-    if (draft === null || isInvalid) return;
-    setDraft(null);
-    if ((typed || null) !== saved) onSave(typed || null);
-  };
-
-  return (
-    <SettingsRow
-      label={label}
-      stack
-      control={
-        <input
-          type="url"
-          value={draft ?? saved ?? ''}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-          }}
-          placeholder={placeholder}
-          aria-label={label}
-          aria-invalid={isInvalid || undefined}
-          className={cn(TEXT_INPUT_CLASS, 'sm:w-[240px]')}
-        />
-      }
-    >
-      {isInvalid && (
-        <SettingsHint tone="warning">The address has to start with https://</SettingsHint>
-      )}
-    </SettingsRow>
-  );
-}
-
-export function EmbedSettings({ profile }: { profile: AccountProfile | null }) {
   const { data, error, update } = useEmbedSettings(true);
 
   if (!data) {
@@ -162,6 +91,7 @@ export function EmbedSettings({ profile }: { profile: AccountProfile | null }) {
       problem={error?.message ?? null}
       update={update}
       owner={profile?.display_name || profile?.username || 'you'}
+      onOpenLinks={onOpenLinks}
     />
   );
 }
@@ -171,11 +101,13 @@ function LoadedSettings({
   problem,
   update,
   owner,
+  onOpenLinks,
 }: {
   data: EmbedSettingsResponse;
   problem: string | null;
   update: (patch: EmbedSettingsPatch) => Promise<boolean>;
   owner: string;
+  onOpenLinks: () => void;
 }) {
   const { track } = useSettingsSave();
   const player = usePlayerState();
@@ -190,7 +122,6 @@ function LoadedSettings({
   const [hideIdle, setHideIdle] = useState(false);
   // README cards follow each reader's theme, so this one is only for looking.
   const [readerTheme, setReaderTheme] = useState<EmbedTheme>('dark');
-  const [ownRelayOpen, setOwnRelayOpen] = useState(settings.relay_url !== null);
 
   const save = (patch: EmbedSettingsPatch) => track(update(patch));
   const server = cardServer(settings, kind);
@@ -208,21 +139,18 @@ function LoadedSettings({
     alignRight,
     hideIdle,
   };
-  const publicBase = normalizeBaseUrl(settings.public_base_url, window.location.origin);
-  const publicRoot =
-    server === 'nobody'
-      ? null
-      : server === 'relay'
-        ? relay.card_base_url
-        : `${publicBase}${LOCAL_EMBED_ROOT}`;
+  const ownAddress = settings.public_base_url;
+  const ownReach = ownAddress ? reachOf(ownAddress) : null;
+  const publicRoot = cardRoot(settings, kind, relay.card_base_url, window.location.origin);
 
-  const hasRelay = Boolean(settings.relay_url ?? defaultRelay);
+  const relayAddress = settings.relay_url ?? defaultRelay;
+  const hasRelay = relayAddress !== null;
   const servers: SegmentedOption<CardServer>[] = [
     { value: 'nobody', label: 'Nobody' },
     ...(hasRelay
       ? [{ value: 'relay' as const, label: settings.relay_url ? 'Your relay' : 'bside relay' }]
       : []),
-    { value: 'computer', label: 'This computer' },
+    { value: 'computer', label: 'Own address' },
   ];
 
   return (
@@ -321,7 +249,14 @@ function LoadedSettings({
               onCheckedChange={(on) =>
                 save(serveCard(settings, kind, on ? 'computer' : 'nobody'))
               }
-            />
+            >
+              {server === 'computer' && (
+                <AddressLine
+                  address={servedAt(settings, kind, window.location.origin)}
+                  onChange={onOpenLinks}
+                />
+              )}
+            </SettingsSwitchRow>
           </>
         ) : (
           <Pick
@@ -329,25 +264,14 @@ function LoadedSettings({
             value={server}
             options={servers}
             onChange={(next) => save(serveCard(settings, kind, next))}
-          />
-        )}
-        {!isOverlay && ownRelayOpen && server !== 'computer' && (
-          <AddressRow
-            label="Relay address"
-            saved={settings.relay_url}
-            placeholder={defaultRelay ?? 'https://relay.example.com'}
-            isValid={isRelayUrl}
-            onSave={(relay_url) => save({ relay_url })}
-          />
-        )}
-        {server === 'computer' && !isOverlay && (
-          <AddressRow
-            label="Address from outside"
-            saved={settings.public_base_url}
-            placeholder="https://bside.example.com"
-            isValid={(address) => /^https?:\/\/\S+$/i.test(address)}
-            onSave={(public_base_url) => save({ public_base_url })}
-          />
+          >
+            {server !== 'nobody' && (
+              <AddressLine
+                address={server === 'relay' ? relayAddress : ownAddress}
+                onChange={onOpenLinks}
+              />
+            )}
+          </Pick>
         )}
       </SettingsGroup>
 
@@ -356,6 +280,12 @@ function LoadedSettings({
           <SettingsHint>Add it to OBS as a browser source, 420 × 120.</SettingsHint>
         ) : server === 'relay' && relay.error ? (
           <SettingsHint tone="warning">{relay.error}</SettingsHint>
+        ) : server === 'computer' && ownReach && ownReach !== 'internet' ? (
+          <SettingsHint tone="warning">
+            {ownReach === 'tailnet'
+              ? 'GitHub can only open this address while Funnel is on.'
+              : `GitHub can’t open this address. ${WHO_CAN_OPEN[ownReach]}`}
+          </SettingsHint>
         ) : (
           <SettingsHint>
             {server === 'nobody' && 'Only you can see it so far. '}
@@ -368,23 +298,14 @@ function LoadedSettings({
                     : 'It waits for your Spotify account.'
               } `}
             {server === 'computer' &&
-              (LOCAL_ORIGIN.test(publicBase)
-                ? `GitHub has to reach this computer from the internet. ${
-                    hasRelay ? 'If it can’t, let the relay do it. ' : ''
-                  }`
-                : 'Only the cards are open at this address, not your bside. ')}
+              (ownReach === 'internet'
+                ? 'This opens only the cards to everyone, not your bside. '
+                : `GitHub needs an address that opens from the internet. ${
+                    hasRelay ? 'If you have none, let the relay do it. ' : ''
+                  }`)}
             {alongWith &&
               `The ${alongWith === 'stats' ? 'Stats' : 'Now playing'} card is always served the same way.`}
           </SettingsHint>
-        )}
-        {!isOverlay && !ownRelayOpen && server !== 'computer' && (
-          <button
-            type="button"
-            onClick={() => setOwnRelayOpen(true)}
-            className={cn(TEXT_LINK_CLASS, 'mt-2.5 text-[var(--accent-ember)]')}
-          >
-            {hasRelay ? 'Use another relay' : 'Use a relay'}
-          </button>
         )}
       </div>
 

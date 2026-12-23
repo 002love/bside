@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+use url::Url;
 
 use crate::db::{Database, ListenActivity, ListenRecord};
 use crate::spotify::PlayerSnapshot;
@@ -84,11 +85,13 @@ pub struct EmbedSettings {
     pub show_overlay: bool,
     pub default_theme: EmbedTheme,
     pub default_stats_days: i64,
+    /// Where this bside can be reached from outside, as its owner says. Parties can use it too.
+    /// It only goes into links and never opens the dashboard to the name in it.
     pub public_base_url: Option<String>,
     /// Sends the cards to a relay, for a bside that GitHub cannot reach. Independent of `enabled`,
     /// which opens `/embed/*` on this server.
     pub relay_enabled: bool,
-    /// Replaces [`DEFAULT_RELAY_URL`].
+    /// Replaces [`DEFAULT_RELAY_URL`], also for parties.
     pub relay_url: Option<String>,
 }
 
@@ -133,6 +136,17 @@ where
     Ok(Some(Option::<String>::deserialize(deserializer)?))
 }
 
+/// Cleans up the address the owner gave this bside.
+fn own_base_url(raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim()).ok()?;
+    let accepted = matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    accepted.then(|| url.as_str().trim_end_matches('/').to_string())
+}
+
 impl EmbedSettings {
     pub fn normalized(mut self) -> Self {
         self.default_stats_days = if self.default_stats_days <= 0 {
@@ -140,14 +154,7 @@ impl EmbedSettings {
         } else {
             nearest_stats_days(self.default_stats_days)
         };
-        self.public_base_url = self
-            .public_base_url
-            .map(|u| u.trim().trim_end_matches('/').to_string())
-            .filter(|u| {
-                !u.is_empty()
-                    && (u.starts_with("http://") || u.starts_with("https://"))
-                    && !u.chars().any(char::is_whitespace)
-            });
+        self.public_base_url = self.public_base_url.and_then(|u| own_base_url(&u));
         self.relay_url = self.relay_url.and_then(|u| relay_base_url(&u));
         self
     }
@@ -224,6 +231,7 @@ pub struct EmbedHub {
     settings: RwLock<EmbedSettings>,
     enabled_flag: Arc<AtomicBool>,
     demo_mode: bool,
+    demo_relay_url: Option<String>,
     cover_cache: Mutex<HashMap<String, CachedCover>>,
     http_client: reqwest::Client,
     local_art: Option<Arc<dyn LocalArtResolver>>,
@@ -245,6 +253,7 @@ impl EmbedHub {
             settings: RwLock::new(normalized),
             enabled_flag,
             demo_mode: false,
+            demo_relay_url: None,
             cover_cache: Mutex::new(HashMap::new()),
             http_client,
             local_art: None,
@@ -275,6 +284,12 @@ impl EmbedHub {
         Arc::clone(&self.enabled_flag)
     }
 
+    /// Where the demo's own relay for Jams is.
+    pub fn with_demo_relay(mut self, url: Option<String>) -> Self {
+        self.demo_relay_url = url;
+        self
+    }
+
     pub fn is_demo_mode(&self) -> bool {
         self.demo_mode
     }
@@ -293,6 +308,11 @@ impl EmbedHub {
         self.settings()
             .relay_url
             .or_else(|| self.default_relay_url().map(str::to_string))
+    }
+
+    /// The relay for Jams. They work in the demo too, on a relay of its own.
+    pub(in crate::web) fn jam_relay_server(&self) -> Option<String> {
+        self.relay_server().or_else(|| self.demo_relay_url.clone())
     }
 
     /// The relay the owner wants their cards on, `None` while that is turned off.
@@ -1019,6 +1039,7 @@ pub(in crate::web) async fn api_embeds_update(
     })
     .await?;
     state.embeds.set_settings(next);
+    state.pass_addresses_to_party().await;
     // Turning the relay on answers with the new card address, turning it off once the cards are
     // deleted there.
     state.embeds.relay().wake();
@@ -1210,6 +1231,33 @@ mod tests {
         assert_eq!(hub(true, None).wanted_relay(), shared);
         assert_eq!(hub(true, Some(own)).wanted_relay().as_deref(), Some(own));
         assert_eq!(hub(true, None).with_demo_mode(true).wanted_relay(), None);
+    }
+
+    #[test]
+    fn the_own_address_is_kept_as_people_typed_it_or_not_at_all() {
+        let saved = |raw: &str| {
+            let settings = EmbedSettings {
+                public_base_url: Some(raw.to_string()),
+                ..Default::default()
+            };
+            settings.normalized().public_base_url
+        };
+        for (raw, kept) in [
+            (" https://bside.example.com/ ", "https://bside.example.com"),
+            ("http://192.168.1.5:8787", "http://192.168.1.5:8787"),
+            ("https://example.com/bside/", "https://example.com/bside"),
+        ] {
+            assert_eq!(saved(raw).as_deref(), Some(kept), "{raw}");
+        }
+        for raw in [
+            "",
+            "bside.example.com",
+            "ftp://bside.example.com",
+            "https://me:secret@bside.example.com",
+            "https://bside.example.com/?a=b",
+        ] {
+            assert_eq!(saved(raw), None, "{raw}");
+        }
     }
 
     #[test]

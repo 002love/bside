@@ -26,6 +26,7 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
+import { JamTab } from '@/components/tabs/JamTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
 import { NowTab } from '@/components/tabs/NowTab';
 import { PartyTab } from '@/components/tabs/PartyTab';
@@ -36,6 +37,7 @@ import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { AppAccent } from '@/components/shell/AppAccent';
 import { PlaybackProvider, useListenAlongState } from '@/headless';
 import { extractGuestPartyCode, useAppRouter, type NavKey } from '@/hooks/useAppRouter';
+import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
@@ -44,6 +46,7 @@ import { useStableOrder } from '@/hooks/useStableOrder';
 import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
+import { countListeners } from '@/lib/jamApi';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
@@ -133,15 +136,19 @@ function AppShell() {
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
-  const live = useLiveFeed();
+  const live = useLiveFeed({
+    onHistoryAdded: useCallback(() => setRefreshTick((t) => t + 1), []),
+  });
   const listenAlong = useListenAlongState();
   const partyHost = usePartyHost();
+  const jam = useJam();
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
   // between them) and the followed host's, ready before they're needed.
   usePreloadCovers([
     ...(live.snapshot?.friends ?? []).map((friend) => friend.cover_url),
     listenAlong.target?.cover_url,
+    ...(jam.state?.queue ?? []).slice(0, 3).map((song) => song.cover_url),
   ]);
 
   // Without an account there is nothing to show, so the start screen opens on its own, once.
@@ -498,12 +505,15 @@ function AppShell() {
   );
   const namesOf = (users: string[]) =>
     users.map((uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri);
-  const party = partyHost.state?.active
+  const party =
+    partyHost.state?.active && !partyHost.state.is_jam
     ? {
         paused: partyHost.state.status === 'paused',
         guests: partyHost.state.stats.active_guests,
       }
     : null;
+
+  const jamListeners = jam.state && jam.isOn ? countListeners(jam.state.people) : null;
 
   const visibleAccountProfile =
     signedOutLocally && live.snapshot?.status !== 'live' ? null : accountProfile;
@@ -543,6 +553,7 @@ function AppShell() {
                 avatarMap={avatarMap}
                 focusedFriendUri={focusedFriendUri}
                 party={party}
+                jamListeners={jamListeners}
                 settingsOpen={settingsOpen}
                 settingsShortcut={settingsShortcut}
                 updateNotice={
@@ -647,9 +658,11 @@ function AppShell() {
                     avatarMap={avatarMap}
                     selfUri={selfUri}
                     partyGuests={party?.guests ?? null}
+                    jamListeners={jamListeners}
                     onOpenFriend={handleOpenFriend}
                     onSelectPlaylist={handleSelectPlaylist}
                     onOpenParty={() => navigateTab('party')}
+                    onOpenJam={() => navigateTab('jam')}
                     onConnectSpotify={handleOpenConnectSpotify}
                   />
                 </PageTransition>
@@ -670,7 +683,13 @@ function AppShell() {
 
               {activeTab === 'party' && (
                 <PageTransition className="w-full">
-                  <PartyTab party={partyHost} />
+                  <PartyTab party={partyHost} onOpenLinks={() => openSettings('links')} />
+                </PageTransition>
+              )}
+
+              {activeTab === 'jam' && (
+                <PageTransition className="w-full">
+                  <JamTab jam={jam} profile={visibleAccountProfile} />
                 </PageTransition>
               )}
 
@@ -767,6 +786,9 @@ function AppShell() {
             onOpenListenAlong={() => openFromPlayer('listen-along')}
             partyGuests={party?.guests ?? null}
             onOpenParty={() => openFromPlayer('party')}
+            jam={jam}
+            jamOpen={activeTab === 'jam' && !nowPlayingOpen}
+            onOpenJam={() => openFromPlayer('jam')}
           />
 
           {!nowPlayingOpen && (
@@ -814,6 +836,11 @@ function AppShell() {
             selfLiveItem={selfLiveItem ?? null}
             friends={friendOptions}
             liveFriends={otherFriends}
+            party={partyHost.state}
+            onOpenParty={() => {
+              setSettingsOpen(false);
+              navigateTab('party');
+            }}
             onConnectSpotify={handleOpenConnectSpotify}
             onSignedOut={handleSignedOut}
           />

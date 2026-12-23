@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type MouseEvent } from 'react';
-import { AlertCircle, Loader2, LogIn, QrCode, RefreshCw, Users, WifiOff } from 'lucide-react';
+import { AlertCircle, AudioLines, Loader2, LogIn, QrCode, RefreshCw, Users, WifiOff } from 'lucide-react';
 import { EmptyState } from '@/components/EmptyState';
 import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { sameUser } from '@/components/friend/people';
@@ -24,9 +24,12 @@ export interface NowTabProps {
   selfUri: string | null;
   /** Guests in the running party, or null when there is none. */
   partyGuests: number | null;
+  /** People who hear the running Jam, or null when there is none. */
+  jamListeners: number | null;
   onOpenFriend: (userUri: string) => void;
   onSelectPlaylist: (contextUri: string) => void;
   onOpenParty: () => void;
+  onOpenJam: () => void;
   onConnectSpotify: () => void;
 }
 
@@ -37,9 +40,11 @@ export function NowTab({
   avatarMap,
   selfUri,
   partyGuests,
+  jamListeners,
   onOpenFriend,
   onSelectPlaylist,
   onOpenParty,
+  onOpenJam,
   onConnectSpotify,
 }: NowTabProps) {
   const { snapshot, loading, polling, pollNow } = live;
@@ -106,16 +111,32 @@ export function NowTab({
             </p>
           )}
         </div>
-        <Button
-          variant="secondary"
-          onClick={onOpenParty}
-          className="h-10 gap-2 px-3.5 text-[13px] sm:h-9"
-        >
-          <QrCode className="h-4 w-4" />
-          {partyGuests == null
-            ? 'Start a party'
-            : `Party: ${partyGuests} ${partyGuests === 1 ? 'guest' : 'guests'}`}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {partyGuests == null && (
+            <Button
+              variant="secondary"
+              onClick={onOpenJam}
+              className="h-10 gap-2 px-3.5 text-[13px] sm:h-9"
+            >
+              <AudioLines className="h-4 w-4" />
+              {jamListeners == null
+                ? 'Start a Jam'
+                : `Jam: ${jamListeners} ${jamListeners === 1 ? 'person' : 'people'}`}
+            </Button>
+          )}
+          {jamListeners == null && (
+            <Button
+              variant="secondary"
+              onClick={onOpenParty}
+              className="h-10 gap-2 px-3.5 text-[13px] sm:h-9"
+            >
+              <QrCode className="h-4 w-4" />
+              {partyGuests == null
+                ? 'Start a party'
+                : `Party: ${partyGuests} ${partyGuests === 1 ? 'guest' : 'guests'}`}
+            </Button>
+          )}
+        </div>
       </header>
 
       {notice && !waiting && (

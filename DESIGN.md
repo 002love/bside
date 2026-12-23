@@ -5,7 +5,7 @@
 
 ### Structure
 - Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (Playlists, History), **You** (Stats, Taste match). Sidebar on desktop, bottom tabs on phones. New features go into one of them, not next to them.
-- Listen along and Party queue are actions. They start from a friend or the player and appear in the sidebar only while they run.
+- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open.
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
@@ -52,6 +52,8 @@
    - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
    - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters (`FiltersPopover`) and the people picker in You stay in lightweight popovers because they are changed while looking at the data. Both list people with `ListenerPicker`.
 
+   - Addresses that people outside open are entered in one place, Settings → Links. Where a link is made, it shows the address it has and leads there. Never fill in the address of the page as if it were one of them.
+
 9. **First Run and Empty Pages**:
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
@@ -69,5 +71,5 @@
 - Its icons come from `playerIcons.tsx`: solid shapes on one grid, 20px or larger. No thin outline icons in the bar.
 - Nothing sits behind an icon: no plate, outline or dot, in any state. Off is dim, hover is white, on (shuffle, repeat, Listen along) is the cover's color with heavier lines.
 - Plain dark, no color wash and no glow. Only the song's own line and what is switched on take the cover's color; the volume line is neutral.
-- The Listen along strip uses the same three columns: who, how it is going, what you can do. On phones the first two are two lines.
+- The strip above the bar, for Listen along or a Jam, uses the same three columns: who, how it is going, what you can do. On phones the first two are two lines.
 - Popovers open above the bar's top edge and never cover the transport.

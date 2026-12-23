@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildReadmeSnippet, normalizeBaseUrl } from './embedsApi';
+import { buildReadmeSnippet } from './embedsApi';
 
 describe('embedsApi snippet helpers', () => {
-  it('normalizes public base URLs and falls back to origin', () => {
-    expect(normalizeBaseUrl('https://bside.example.com///', 'http://127.0.0.1:8787')).toBe(
-      'https://bside.example.com',
-    );
-    expect(normalizeBaseUrl('   ', 'http://127.0.0.1:8787/')).toBe('http://127.0.0.1:8787');
-    expect(normalizeBaseUrl('not-a-url', 'http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
-  });
-
   it('generates a README snippet for both GitHub themes', () => {
     const snippet = buildReadmeSnippet('https://bside.example.com/embed/', {
       kind: 'stats',

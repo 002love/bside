@@ -3,8 +3,9 @@ import { describeChange, playsChange } from './periodChange';
 
 const DAY = 86_400_000;
 const NOW = 1_000 * DAY;
-const totals = (total_plays: number, daysAgo: number | null) => ({
+const totals = (total_plays: number, daysAgo: number | null, imported_plays = 0) => ({
   total_plays,
+  imported_plays,
   first_played_ms: daysAgo == null ? null : NOW - daysAgo * DAY,
 });
 
@@ -16,6 +17,10 @@ describe('playsChange', () => {
 
   it('stays silent when the earlier period was only partly recorded', () => {
     expect(playsChange(totals(120, 30), totals(130, 40), 30, NOW)).toBeNull();
+  });
+
+  it('stays silent when some of the plays are from the Spotify history, which knows no skips', () => {
+    expect(playsChange(totals(120, 30), totals(220, 60, 100), 30, NOW)).toBeNull();
   });
 
   it('stays silent without earlier plays', () => {

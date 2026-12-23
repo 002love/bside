@@ -15,7 +15,8 @@ use crate::listen_along::{
     ListenAlongState, ResyncListenAlongRequest, StartListenAlongRequest, StopListenAlongRequest,
     UpdateListenAlongSettingsRequest, normalize_target_user_uri,
 };
-use crate::web::error::{ApiError, listen_along_error_response};
+use crate::party::{PartyError, PartyErrorCode};
+use crate::web::error::{ApiError, listen_along_error_response, party_error_response};
 use crate::web::player_hub::live_friend_to_observation;
 use crate::web::router::AppState;
 
@@ -58,6 +59,12 @@ pub(in crate::web) async fn api_listen_along_start(
     State(state): State<AppState>,
     Json(req): Json<StartListenAlongRequest>,
 ) -> Result<Json<ListenAlongState>, (StatusCode, Json<ApiError>)> {
+    // Two things cannot decide what our Spotify plays.
+    if state.jam.is_on() {
+        let message = "You are in a Jam. Leave it before you listen along.";
+        let error = PartyError::new(PartyErrorCode::Busy, message);
+        return Err(party_error_response(error));
+    }
     let live_snap = state.live.snapshot().await;
     let offline = state.live.is_offline() || state.player.is_offline();
     let cache_dir = (*state.cache_dir).clone();

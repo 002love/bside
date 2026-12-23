@@ -229,6 +229,22 @@ send `X-Forwarded-Proto: https` (Caddy does both by default;
 nginx needs `proxy_set_header Host $host;` and
 `proxy_set_header X-Forwarded-Proto $scheme;`).
 
+## Links for guests and READMEs
+
+[Party](party.md) links and [README cards](cards.md) need an address that other people can
+open. Inside a container bside cannot find out what that is, so it does not guess:
+**Settings → Links** shows what is used and lets you change it.
+
+- With a **relay** nothing has to be reachable from outside. Parties use the shared one
+  unless you choose otherwise, cards only if you turn that on.
+- **Your own address** is a domain or tunnel that leads to the published port. It only goes
+  into links. To open the dashboard under that name too, add it to `BSIDE_ALLOWED_HOSTS`.
+- For guests on your **Wi-Fi**, set `BSIDE_BIND=0.0.0.0` and open bside by the IP address of
+  the server: the link then has that address.
+
+These settings are in the volume, so they survive an update. There are no environment
+variables for them.
+
 ## Building the image yourself
 
 ```sh

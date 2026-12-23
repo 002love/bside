@@ -15,6 +15,7 @@ import { PixelEq } from '@/components/PixelEq';
 import { QrCode } from '@/components/QrCode';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar } from '@/components/UserAvatar';
+import { localProblem } from '@/components/party/LocalProblem';
 import { PartyPresent } from '@/components/party/PartyPresent';
 import { PartyRoomSettings, type PartyRuleValues } from '@/components/party/PartyRoomSettings';
 import { PartySettingsDialog } from '@/components/party/PartySettingsDialog';
@@ -22,8 +23,9 @@ import { SettingsNotice } from '@/components/settings/primitives';
 import { AmbientArtGlow, StaggerItem } from '@/components/ui/motion';
 import { usePlayerState } from '@/headless';
 import type { UsePartyHostResult } from '@/hooks/usePartyHost';
+import { copyText } from '@/lib/clipboard';
 import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
-import { partyLanCommand, resolvePartyShareUrl } from '@/lib/partyApi';
+import { partyLink } from '@/lib/partyApi';
 import { cn, formatDuration } from '@/lib/utils';
 import type {
   PartyGuestInfo,
@@ -34,6 +36,8 @@ import type {
 
 export interface PartyTabProps {
   party: UsePartyHostResult;
+  /** To where the addresses of the relay and of this bside are entered. */
+  onOpenLinks: () => void;
 }
 
 const DEFAULT_RULES: PartyRuleValues = {
@@ -55,7 +59,7 @@ function defaultRoomName(hostName: string | null | undefined): string {
   return hostName ? `${hostName}'s party` : 'Party queue';
 }
 
-export function PartyTab({ party }: PartyTabProps) {
+export function PartyTab({ party, onOpenLinks }: PartyTabProps) {
   const player = usePlayerState();
   const state = party.state;
   const palette = useCoverAccent(player.track?.cover_url, player.track?.uri || 'party-queue');
@@ -69,10 +73,10 @@ export function PartyTab({ party }: PartyTabProps) {
   }
 
   if (!state?.active) {
-    return <PartySetup party={party} state={state} palette={palette} />;
+    return <PartySetup party={party} state={state} palette={palette} onOpenLinks={onOpenLinks} />;
   }
 
-  return <PartyRoom party={party} state={state} palette={palette} />;
+  return <PartyRoom party={party} state={state} palette={palette} onOpenLinks={onOpenLinks} />;
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -83,8 +87,8 @@ function PartySetup({
   party,
   state,
   palette,
-}: {
-  party: UsePartyHostResult;
+  onOpenLinks,
+}: PartyTabProps & {
   state: PartyHostState | null;
   palette: AccentPalette;
 }) {
@@ -93,18 +97,14 @@ function PartySetup({
     state ? pickRules(state.settings) : DEFAULT_RULES,
   );
   const [roomName, setRoomName] = useState(state?.settings.room_name ?? '');
-  const [publicUrl, setPublicUrl] = useState(state?.settings.public_url ?? '');
-  const [useRelay, setUseRelay] = useState(state?.settings.use_relay ?? true);
 
   const start = useCallback(() => {
     void party.start({
       ...rules,
       room_name: roomName.trim(),
-      public_url: publicUrl.trim(),
-      use_relay: useRelay,
       device_id: player.activeDevice?.id,
     });
-  }, [party, rules, roomName, publicUrl, useRelay, player.activeDevice?.id]);
+  }, [party, rules, roomName, player.activeDevice?.id]);
 
   const starting = party.pendingAction === 'start';
 
@@ -160,12 +160,13 @@ function PartySetup({
             roomName={roomName}
             onRoomNameChange={setRoomName}
             roomNamePlaceholder={defaultRoomName(state?.host_name)}
-            publicUrl={publicUrl}
-            onPublicUrlChange={setPublicUrl}
-            useRelay={useRelay}
-            onUseRelayChange={setUseRelay}
+            guestsVia={state?.settings.guests_via ?? 'relay'}
+            // Kept for the next parties too, so it is saved right away.
+            onGuestsViaChange={(guests_via) => void party.updateSettings({ guests_via })}
             relay={state?.relay}
+            ownAddress={state?.own_address ?? null}
             network={state?.network}
+            onOpenLinks={onOpenLinks}
           />
         </div>
       </div>
@@ -197,8 +198,8 @@ function PartyRoom({
   party,
   state,
   palette,
-}: {
-  party: UsePartyHostResult;
+  onOpenLinks,
+}: PartyTabProps & {
   state: PartyHostState;
   palette: AccentPalette;
 }) {
@@ -214,30 +215,18 @@ function PartyRoom({
   // Until the relay has answered there is no telling which link is right, and a wrong QR code would
   // be scanned at once.
   const isConnecting = state.relay.state === 'connecting';
-  const share = useMemo(
-    () =>
-      state.code && !isConnecting
-        ? resolvePartyShareUrl(
-            state.code,
-            state.settings.public_url,
-            state.relay,
-            state.network,
-            typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8787',
-          )
-        : null,
-    [state.code, state.settings.public_url, state.relay, state.network, isConnecting],
-  );
+  const share =
+    state.code && !isConnecting
+      ? partyLink({ ...state, code: state.code }, window.location.origin)
+      : null;
+  const problem = share?.via === 'local' ? localProblem(state.network, share.reach) : null;
 
-  const copyLink = useCallback(async () => {
-    if (!share) return;
-    try {
-      await navigator.clipboard.writeText(share.url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Clipboard permission denied: the link stays selectable on screen.
-    }
-  }, [share]);
+  const copyLink = async (url: string) => {
+    // If the browser does not allow it, the link is still on screen.
+    if (!(await copyText(url))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
 
   // Playing first, then the queue in the order Spotify will play it, then what already played.
   const requests = useMemo(
@@ -330,7 +319,7 @@ function PartyRoom({
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void copyLink()}
+                  onClick={() => void copyLink(share.url)}
                   className="tactile-press group inline-flex h-9 max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-[9px] bg-[#09090b]/70 pr-2.5 pl-3 text-left shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-colors hover:bg-[#09090b]/85"
                   title="Copy the guest link"
                 >
@@ -371,14 +360,24 @@ function PartyRoom({
 
             <RelayNotice relay={state.relay} />
 
-            {share?.source === 'localhost_only' && (
-              <p className="mt-3 max-w-[40rem] text-[12.5px] leading-relaxed text-white/70">
-                This link only opens on this computer. Restart with{' '}
-                <code className="font-mono text-white">{partyLanCommand(state.network.port)}</code> for
-                phones on your Wi-Fi
-                {state.relay.server && !state.settings.use_relay
-                  ? ', or open the party to any network in room settings.'
-                  : '.'}
+            {share && state.settings.guests_via === 'own_address' && !state.own_address && (
+              <p className="mt-3 max-w-[40rem] text-[13px] leading-relaxed text-white/85">
+                <span className="font-semibold text-[var(--warning)]">
+                  Your own address is not entered yet,
+                </span>{' '}
+                so this is the local link.{' '}
+                <button
+                  type="button"
+                  onClick={onOpenLinks}
+                  className="cursor-pointer font-medium text-white underline underline-offset-4"
+                >
+                  Enter it
+                </button>
+              </p>
+            )}
+            {problem && (
+              <p className="mt-3 max-w-[40rem] text-[13px] leading-relaxed text-white/85">
+                {problem}
               </p>
             )}
 
@@ -533,6 +532,7 @@ function PartyRoom({
         state={state}
         devices={devices}
         defaultRoomName={defaultRoomName(state.host_name)}
+        onOpenLinks={onOpenLinks}
       />
 
       {share && (

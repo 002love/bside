@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PartyRelayStatus } from '@/types/party';
-import { parseSpotifyTrackInput, resolvePartyShareUrl } from './partyApi';
+import type { GuestsVia, PartyHostState, PartyNetworkInfo, PartyRelayStatus } from '@/types/party';
+import { parseSpotifyTrackInput, partyLink } from './partyApi';
 
 describe('parseSpotifyTrackInput', () => {
   const id = '4cOdK2wGLETKBW3PvgPWqT';
@@ -30,81 +30,90 @@ describe('parseSpotifyTrackInput', () => {
   });
 });
 
-describe('resolvePartyShareUrl', () => {
+describe('partyLink', () => {
+  const LAN = 'http://192.168.1.42:8787';
+  const network = {
+    runs_as: 'program',
+    bind_host: '0.0.0.0',
+    port: 8787,
+    is_lan_accessible: true,
+    lan_ip: '192.168.1.42',
+    suggested_lan_url: LAN,
+    allowed_hosts: [],
+  } satisfies PartyNetworkInfo;
+  const container = {
+    ...network,
+    runs_as: 'container',
+    lan_ip: null,
+    suggested_lan_url: null,
+  } satisfies PartyNetworkInfo;
   const relay: PartyRelayStatus = {
     server: 'https://relay.example',
     state: 'online',
     url: 'https://relay.example/p/ABCDEFGH',
     message: null,
   };
-  const lanNetwork = {
-    bind_host: '0.0.0.0',
-    port: 8787,
-    is_lan_accessible: true,
-    lan_ip: '192.168.1.42',
-    suggested_lan_url: 'http://192.168.1.42:8787',
-    allowed_hosts: [],
+  const link = (
+    guests_via: GuestsVia,
+    origin: string,
+    party: Partial<Pick<PartyHostState, 'relay' | 'network' | 'own_address'>> = {},
+  ) => {
+    const { url, via, reach } = partyLink(
+      {
+        code: 'K7M9P2WX',
+        settings: { guests_via } as PartyHostState['settings'],
+        relay,
+        network,
+        own_address: null,
+        ...party,
+      },
+      origin,
+    );
+    return [url.replace('/party/K7M9P2WX', ''), via, reach];
   };
 
-  it('prefers explicit public_url over everything else', () => {
-    const res = resolvePartyShareUrl(
-      'K7M9P2WX',
-      'https://jukebox.trycloudflare.com/',
-      relay,
-      lanNetwork,
-      'http://127.0.0.1:8787',
-    );
-    expect(res.source).toBe('public_url');
-    expect(res.url).toBe('https://jukebox.trycloudflare.com/party/K7M9P2WX');
-  });
-
-  it('uses the relay link, whose code is not the local one, also while reconnecting', () => {
-    for (const state of ['online', 'reconnecting'] as const) {
-      const res = resolvePartyShareUrl(
-        'K7M9P2WX',
-        null,
-        { ...relay, state },
-        lanNetwork,
-        'https://bside.tailnet.ts.net',
-      );
-      expect(res.source).toBe('relay');
-      expect(res.url).toBe('https://relay.example/p/ABCDEFGH');
+  it('goes where the host wants, wherever the page is open', () => {
+    const own_address = 'https://jukebox.example.com/';
+    for (const origin of ['http://127.0.0.1:8787', LAN, 'https://bside.tail1.ts.net']) {
+      expect(link('relay', origin, { own_address })).toEqual([relay.url, 'relay', 'internet']);
+      expect(link('own_address', origin, { own_address })).toEqual([
+        'https://jukebox.example.com',
+        'own_address',
+        'internet',
+      ]);
     }
   });
 
-  it('uses current browser origin when already non-loopback', () => {
-    const res = resolvePartyShareUrl(
-      'K7M9P2WX',
-      null,
-      null,
-      lanNetwork,
-      'https://bside.tailnet.ts.net',
-    );
-    expect(res.source).toBe('origin');
-    expect(res.url).toBe('https://bside.tailnet.ts.net/party/K7M9P2WX');
+  it('keeps the relay link while bside reconnects, and is local while there is none', () => {
+    expect(link('relay', LAN, { relay: { ...relay, state: 'reconnecting' } })[0]).toBe(relay.url);
+    expect(link('relay', LAN, { relay: { ...relay, state: 'unavailable', url: null } })).toEqual([
+      LAN,
+      'local',
+      'network',
+    ]);
   });
 
-  it('suggests LAN URL when browser is on localhost and server is bound to 0.0.0.0', () => {
-    const res = resolvePartyShareUrl(
-      'K7M9P2WX',
-      null,
-      null,
-      lanNetwork,
-      'http://127.0.0.1:8787',
-    );
-    expect(res.source).toBe('lan');
-    expect(res.url).toBe('http://192.168.1.42:8787/party/K7M9P2WX');
+  it('does not take the relay when the own address is missing', () => {
+    expect(link('own_address', LAN)).toEqual([LAN, 'local', 'network']);
   });
 
-  it('flags localhost_only when bound to 127.0.0.1 with no public_url', () => {
-    const res = resolvePartyShareUrl(
-      'K7M9P2WX',
-      null,
-      { ...relay, state: 'unavailable', url: null },
-      { ...lanNetwork, bind_host: '127.0.0.1', is_lan_accessible: false },
-      'http://127.0.0.1:8787',
-    );
-    expect(res.source).toBe('localhost_only');
-    expect(res.url).toBe('http://127.0.0.1:8787/party/K7M9P2WX');
+  it('is the address of the page if guests on the network can open that', () => {
+    for (const origin of [LAN, 'http://homeserver.local:8787', 'https://bside.example.com']) {
+      expect(link('local', origin, { network: container })[0], origin).toBe(origin);
+    }
+  });
+
+  it('is the address on the network if the page is open here or in the tailnet', () => {
+    for (const origin of ['http://localhost:8787', 'https://bside.tail1.ts.net']) {
+      expect(link('local', origin), origin).toEqual([LAN, 'local', 'network']);
+    }
+  });
+
+  it('admits that guests cannot open it when bside knows no better address', () => {
+    const unknown = { network: container };
+    expect(link('local', 'http://127.0.0.1:8787', unknown)[2]).toBe('computer');
+    expect(link('local', 'https://bside.tail1.ts.net', unknown)[2]).toBe('tailnet');
+    const onlyHere = { network: { ...network, is_lan_accessible: false } };
+    expect(link('local', 'http://127.0.0.1:8787', onlyHere)[2]).toBe('computer');
   });
 });

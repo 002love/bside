@@ -634,6 +634,7 @@ pub(in crate::web) async fn api_auth_logout(
         .map_err(internal_error)?;
 
     state.listen_along.handle_disconnect_or_logout().await;
+    state.jam.leave().await;
     state.player.set_session(None).await;
     state.live.set_account_profile(None).await;
     let prev = state.live.snapshot().await;

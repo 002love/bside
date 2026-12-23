@@ -3,10 +3,12 @@
 //! | Route | Who | What |
 //! | --- | --- | --- |
 //! | `GET /api/v1/party/host` | the host's bside | opens a room, for as long as the WebSocket lives |
+//! | `GET /api/v1/party/clock` | everyone in a Jam | the relay's time |
 //! | `GET /p/{code}` | guests | the page |
 //! | `GET /p/assets/{file}` | guests | what the page loads |
 //! | `POST /p/{code}/join` | guests | enters the room or changes the name |
 //! | `POST /p/{code}/search`, `queue` | guests who joined | finds or adds a track |
+//! | `POST /p/{code}/act` | people in a Jam | everything else they can do |
 //! | `GET /p/{code}/stream` | guests who joined | the room as an event stream |
 //!
 //! Names and searches travel in bodies and the guest's id in a cookie, never in an address:
@@ -23,7 +25,6 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
@@ -34,6 +35,7 @@ use crate::web::guard::{extract_bearer_token, is_cross_site_fetch, is_forwarded_
 use crate::web::relay::limits::{ClientIp, Limiter};
 use crate::web::static_files::GuestPage;
 
+use super::clock::Now;
 use super::rooms::{GUEST_ID_CHARS, Parties, Refused, Room, new_guest_id};
 use super::wire::{
     Answer, FoundTrack, GuestAction, MAX_GUEST_BODY_BYTES, MAX_HOST_MESSAGE_BYTES, Request, ToHost,
@@ -43,7 +45,7 @@ use super::{GUEST_PATH, PARTY_API_PATH, until_true};
 
 /// Nobody but this page reads it, and the demo on the shared relay's host has another name for its
 /// own. The path keeps them out of each other's requests.
-const GUEST_COOKIE: &str = "bside_relay_guest";
+pub(super) const GUEST_COOKIE: &str = "bside_relay_guest";
 const GUEST_COOKIE_SECS: u32 = 24 * 60 * 60;
 
 /// Cloudflare closes connections after 100 silent seconds.
@@ -75,11 +77,13 @@ pub fn party_router(parties: Arc<Parties>, client_ip: ClientIp) -> Router {
         .route("/{code}/join", post(join))
         .route("/{code}/search", post(search))
         .route("/{code}/queue", post(queue))
+        .route("/{code}/act", post(act))
         .route("/{code}/stream", get(stream))
         .fallback(api_not_found)
         .layer(DefaultBodyLimit::max(MAX_GUEST_BODY_BYTES));
     Router::new()
         .route(&format!("{PARTY_API_PATH}/host"), get(host))
+        .route(&format!("{PARTY_API_PATH}/clock"), get(clock))
         .nest(GUEST_PATH, guests)
         .with_state(PartyState { parties, client_ip })
 }
@@ -125,6 +129,7 @@ async fn serve_host(parties: Arc<Parties>, room: Arc<Room>, mut socket: WebSocke
     let welcome = ToHost::Welcome {
         code: room.code().to_string(),
         key: parties.key_of(&room),
+        jams: true,
     };
     let mut goodbye = None;
     let mut is_open = send(&mut socket, message(&welcome)).await;
@@ -146,8 +151,7 @@ async fn serve_host(parties: Arc<Parties>, room: Arc<Room>, mut socket: WebSocke
                         // Messages from a newer bside that make no sense here are skipped.
                         match serde_json::from_str(&text) {
                             Ok(ToRelay::State(update)) => {
-                                let now_ms = Utc::now().timestamp_millis();
-                                room.update(line, update, heard_at, now_ms);
+                                room.update(line, update, heard_at, parties.now_ms());
                             }
                             Ok(ToRelay::Answer { id, answer }) => {
                                 was_asked_for = room.answer(line, id, answer);
@@ -187,6 +191,12 @@ async fn serve_host(parties: Arc<Parties>, room: Arc<Room>, mut socket: WebSocke
         };
         send(&mut socket, Message::Close(Some(frame))).await;
     }
+}
+
+/// What time it is here. Whoever asks can tell how long the answer took.
+async fn clock(State(state): State<PartyState>) -> Response {
+    let now_ms = state.parties.now_ms();
+    fresh(Now { now_ms })
 }
 
 fn message(message: &ToHost) -> Message {
@@ -304,6 +314,8 @@ async fn ask(visit: &Visit, guest: &str, action: GuestAction) -> Result<Answer, 
 struct JoinBody {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    listens: bool,
 }
 
 #[derive(Serialize)]
@@ -326,8 +338,11 @@ async fn join(
             .parties
             .admit(&visit.room, visit.visitor, Instant::now())?;
     }
-    let Answer::Joined { you } = ask(&visit, &tag, GuestAction::Join { name: body.name }).await?
-    else {
+    let action = GuestAction::Join {
+        name: body.name,
+        listens: body.listens,
+    };
+    let Answer::Joined { you } = ask(&visit, &tag, action).await? else {
         return Err(Failure::nonsense());
     };
     visit.room.remember(&tag, you.clone(), Instant::now());
@@ -384,6 +399,27 @@ async fn queue(
     let action = GuestAction::Queue(wish);
     match state.act(&code, peer, &headers, action).await? {
         Answer::Queued { entry, you } => Ok(fresh(Queued { entry, you })),
+        _ => Err(Failure::nonsense()),
+    }
+}
+
+#[derive(Serialize)]
+struct Done {
+    you: Option<You>,
+}
+
+async fn act(
+    State(state): State<PartyState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    Json(action): Json<GuestAction>,
+) -> Result<Response, Failure> {
+    if action.jam_act().is_none() {
+        return Err(Failure::invalid("This relay does not know how to do that"));
+    }
+    match state.act(&code, peer, &headers, action).await? {
+        Answer::Done { you } => Ok(fresh(Done { you })),
         _ => Err(Failure::nonsense()),
     }
 }
@@ -510,6 +546,11 @@ impl From<Refused> for Failure {
                 StatusCode::UNAUTHORIZED,
                 "not_joined",
                 "Join the party first.",
+            ),
+            Refused::Removed => (
+                StatusCode::FORBIDDEN,
+                "guest_blocked",
+                "The host removed you.",
             ),
             Refused::TooMany(_) => (
                 StatusCode::TOO_MANY_REQUESTS,

@@ -7,6 +7,14 @@
 - **Context for every play**: Liked Songs, public and private playlists (with owner when known), albums, artists, radio and DJ.
 - **You, too**: a hidden Spotify Connect observer device reports your own playback, so you appear in the feed and in your own stats.
 
+## Your plays from before bside
+
+Right after the first sign-in, bside takes over the play history Spotify keeps for your account, so your stats and history don't start empty. This happens once per account, in the background. If Spotify refuses, nothing else is affected and bside tries again later.
+
+- **What it knows**: which song started when. How far back it goes is up to Spotify. Songs you left within 30 seconds are not counted.
+- **What it doesn't**: whether you skipped a song, and which playlist or album it came from. These plays are marked **Spotify history**, don't count as completed or skipped, and are left out of listening sources and of the comparison with the period before. Listening time counts each of them in full, or up to the start of the next song.
+- **No double counting**: only plays from before bside's own first record of you are added.
+
 ## Listen Along
 
 Follow a friend from the live feed, or enter a username, `spotify:user:` URI or profile link, and bside drives your Spotify to match them:
@@ -16,6 +24,16 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 - If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
 - You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
 - Start it from a friend's card on the Now page, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
+
+## Jam
+
+Start a room, send the link, and everyone hears the same song at the same time in their own Spotify. Friends join with their own bside and do not have to follow you.
+
+- One queue for everyone. All who listen can pause, skip and sort it, or only you, if you prefer.
+- Whoever picks another song in Spotify is let go, and comes back with **Listen again**.
+- Without bside, for example on a phone, the link opens a page that shows what plays and takes songs. Music does not play there.
+
+[More about Jams](jam.md)
 
 ## Hidden playlist rebuild and exports
 
@@ -41,7 +59,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 - **Versions**: a single and its album version have different Spotify links but the same ISRC, so top tracks, unique tracks and taste overlap count them as one track. History and rebuilt playlists keep the version that was played.
 - **Compatibility**: artist and track similarity (`0.75 × artists + 0.25 × tracks`), with genre similarity blended in once enough of both friends' plays are tagged. Each similarity is a **weighted cosine similarity** over play counts, with each count weighted by `ln(1 + plays)`. Heavy rotation counts for more, but a single looped song can't dominate.
 - **Taste bridges**: for each pair, in each direction, up to 4 tracks by artists you already share that the other person plays and you haven't heard (at most 2 per artist), plus up to 4 of their core artists you have never played, each with a starter track.
-- **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays.
+- **Trendsetters**: for every track that two or more people played, bside records who played it first and ranks people by first plays. A song you already had in your Spotify history has no first player, because bside can't know when your friends first heard it.
 
 ## Profiles, changelog and social graph
 
@@ -62,7 +80,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
-Two more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice) and **Party queue** (from Now or the player's queue).
+Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Now or the player's queue).
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
@@ -77,6 +95,6 @@ A native window around the same dashboard. The server runs in-process on a rando
 - **Rebuilds only see what was played.** bside captures only tracks that were actually played while a logger was running (`watch`, `service`, `ui` or the desktop app). It never sees unplayed tracks in a private playlist or Liked Songs. Rebuilt lists are ordered by play count, not by the original playlist order. Without `--friend`, a query like `-c liked_songs` merges everyone's Liked Songs.
 - **Unofficial API.** bside relies on librespot and Spotify's internal endpoints (spclient, Dealer, Mercury, connect-state). These are undocumented and may change without notice. Use them responsibly.
 - **One logger per account.** Each `watch`, `service`, logging `ui` and desktop app opens its own Spotify session and writes to the database. Run one at a time, and use `bside ui --no-log` to browse while the service logs.
-- **Playback control needs an open Spotify client.** The player bar and Listen Along send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
+- **Playback control needs an open Spotify client.** The player bar, Listen Along and a Jam send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
 - **Polling floor.** HTTP polling is clamped to a 10-second minimum.
 - **Genres.** Spotify no longer ships genres in its protobuf metadata, so bside looks them up from Web API artist objects (batches of 50, with your session token) and caches them. Many smaller artists have no genres; their plays are left out of the genre map. Spotify deprecated audio features (energy, tempo) in November 2024, so they aren't used.

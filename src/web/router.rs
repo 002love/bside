@@ -11,6 +11,11 @@ use super::api::auth::{
     PendingAuthFlow, api_auth_cancel, api_auth_complete, api_auth_login, api_auth_logout,
     api_auth_status,
 };
+use super::api::jam::{
+    JamCommands, api_jam_join, api_jam_leave, api_jam_move_song, api_jam_queue, api_jam_rejoin,
+    api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
+    api_jam_state, api_jam_stream, player_commands_for_the_room,
+};
 use super::api::listen_along::{
     api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
     api_listen_along_state, api_listen_along_stop, api_listen_along_stream,
@@ -56,6 +61,7 @@ use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::relay;
 use super::static_files::serve_static;
+use crate::jam::JamManager;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::{LyricsCache, build_lrclib_client};
@@ -69,6 +75,7 @@ pub(super) struct AppState {
     pub(super) player: Arc<PlayerHub>,
     pub(super) listen_along: Arc<ListenAlongManager>,
     pub(super) party: Arc<PartyManager>,
+    pub(super) jam: Arc<JamManager>,
     pub(super) embeds: Arc<EmbedHub>,
     pub(super) updates: Arc<UpdateHub>,
     pub(super) api_token: ApiToken,
@@ -80,19 +87,39 @@ pub(super) struct AppState {
     pub(super) lrclib_client: reqwest::Client,
 }
 
+impl AppState {
+    /// Parties use the addresses from the settings. Call this after those have changed.
+    pub(super) async fn pass_addresses_to_party(&self) {
+        let own_address = self.embeds.settings().public_base_url;
+        self.party
+            .set_addresses(self.room_relay(), own_address)
+            .await;
+    }
+
+    /// The relay for the party or the Jam that is on.
+    pub(super) fn room_relay(&self) -> Option<String> {
+        match self.party.is_jam() {
+            true => self.embeds.jam_relay_server(),
+            false => self.embeds.relay_server(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RouterOptions {
     pub allowed_hosts: AllowedHosts,
     pub api_token: Option<ApiToken>,
     pub embeds: Option<Arc<EmbedHub>>,
     pub party: Option<Arc<PartyManager>>,
+    /// Has to be about the same party.
+    pub jam: Option<Arc<JamManager>>,
     /// Without one, bside does not look for updates.
     pub updates: Option<Arc<UpdateHub>>,
     /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
     /// could lock out everyone else, and for the desktop app.
     pub password: Option<Arc<DashboardPassword>>,
-    /// Starts the tasks that send cards to a relay and keep a party open there, until this turns
-    /// `true`.
+    /// Starts the tasks that send cards to a relay, keep a party open there and look after a Jam,
+    /// until this turns `true`.
     pub relay_until: Option<watch::Receiver<bool>>,
 }
 
@@ -160,6 +187,10 @@ pub fn build_router_with_options(
             PartyNetworkInfo::default(),
         ))
     });
+    let jam = options.jam.unwrap_or_else(|| {
+        let adapter = HubPlayerAdapter::new(Arc::clone(&player));
+        Arc::new(JamManager::new(Arc::clone(&party), Arc::new(adapter)))
+    });
     let request_guard = RequestGuard {
         allowed_hosts: options.allowed_hosts,
         api_token: api_token.clone(),
@@ -176,6 +207,7 @@ pub fn build_router_with_options(
         player,
         listen_along,
         party,
+        jam,
         embeds,
         updates: options
             .updates
@@ -190,8 +222,19 @@ pub fn build_router_with_options(
     };
     if let Some(shutdown) = options.relay_until {
         tokio::spawn(relay::client::publish(state.clone(), shutdown.clone()));
-        tokio::spawn(relay::party::host::keep_open(state.clone(), shutdown));
+        tokio::spawn(relay::party::host::keep_open(
+            state.clone(),
+            shutdown.clone(),
+        ));
+        let player = &state.player;
+        let jam = Arc::clone(&state.jam);
+        let (changes, confirmed) = (player.subscribe(), player.subscribe_confirmed());
+        tokio::spawn(jam.look_after(changes, confirmed, shutdown));
     }
+    let jam_commands = JamCommands {
+        jam: Arc::clone(&state.jam),
+        player: Arc::clone(&state.player),
+    };
 
     let api_router = Router::new()
         .route("/overview", get(api_overview))
@@ -250,6 +293,18 @@ pub fn build_router_with_options(
         )
         .route("/notifications/test", post(api_notifications_test))
         .route("/notifications/liked/sync", post(api_notifications_liked_sync))
+        .route("/jam", get(api_jam_state))
+        .route("/jam/stream", get(api_jam_stream))
+        .route("/jam/start", post(api_jam_start))
+        .route("/jam/join", post(api_jam_join))
+        .route("/jam/leave", post(api_jam_leave))
+        .route("/jam/rejoin", post(api_jam_rejoin))
+        .route("/jam/settings", post(api_jam_settings))
+        .route("/jam/people/remove", post(api_jam_remove_person))
+        .route("/jam/queue", post(api_jam_queue))
+        .route("/jam/queue/move", post(api_jam_move_song))
+        .route("/jam/queue/remove", post(api_jam_remove_song))
+        .route("/jam/search", get(api_jam_search))
         .route("/party", get(api_party_state))
         .route("/party/stream", get(api_party_stream))
         .route("/party/start", post(api_party_start))
@@ -288,7 +343,11 @@ pub fn build_router_with_options(
         .route("/update/settings", patch(api_update_settings))
         .route("/update/check", post(api_update_check))
         .route("/update/install", post(api_update_install))
-        .fallback(api_not_found);
+        .fallback(api_not_found)
+        .layer(axum::middleware::from_fn_with_state(
+            jam_commands,
+            player_commands_for_the_room,
+        ));
 
     let embed_router = Router::new()
         .route("/now-playing.svg", get(embed_now_playing_svg))

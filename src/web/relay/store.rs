@@ -39,6 +39,11 @@ pub fn default_db_path() -> PathBuf {
         .join("relay.db")
 }
 
+pub fn random_key() -> [u8; 32] {
+    let random = CsrfToken::new_random_len(32);
+    Sha256::digest(random.secret()).into()
+}
+
 pub fn is_badge_id(text: &str) -> bool {
     text.len() == BADGE_ID_LEN && text.bytes().all(|b| BADGE_ALPHABET.contains(&b))
 }
@@ -157,8 +162,7 @@ impl Store {
     /// Signs the keys of party rooms, so hosts get their rooms back after a restart. The parties
     /// themselves are never stored.
     pub fn party_key(&self) -> Result<[u8; 32]> {
-        let random = CsrfToken::new_random_len(32);
-        let fresh: [u8; 32] = Sha256::digest(random.secret()).into();
+        let fresh = random_key();
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT OR IGNORE INTO party_key (id, key) VALUES (1, ?1)",

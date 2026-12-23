@@ -24,7 +24,7 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
-import { findUsualHours, formatUsualHours } from '@/components/friend/friendStats';
+import { findUsualHours, formatPeriod, formatUsualHours } from '@/components/friend/friendStats';
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PlayableCover } from '@/components/PlaybackActions';
@@ -35,6 +35,7 @@ import { useLiveClock } from '@/hooks/useLiveFeed';
 import { isOverview, overviewUrl } from '@/lib/pageRequests';
 import { describeChange, playsChange } from '@/lib/periodChange';
 import { cachedResource, loadResource } from '@/lib/resourceCache';
+import { spotifyHistoryShare } from '@/lib/spotifyHistory';
 import {
   cn,
   formatContextLabel,
@@ -255,12 +256,14 @@ export function OverviewTab({
   const change =
     days != null && doubled ? playsChange(stats, doubled, days, now) : null;
   const usualHours = findUsualHours(stats.hourly);
+  const historyShare = spotifyHistoryShare(stats);
 
   const judgedPlays = stats.skipped_plays + stats.completed_plays;
   const completionRate = judgedPlays > 0 ? (stats.completed_plays / judgedPlays) * 100 : null;
   const maxTopTrack = topTracks[0]?.play_count ?? 1;
   const maxTopArtist = stats.top_artists[0]?.[1] ?? 1;
   const maxContext = stats.context_breakdown[0]?.[1] ?? 1;
+  const playsWithSource = stats.context_breakdown.reduce((sum, [, plays]) => sum + plays, 0);
   const maxDecade = stats.release_decades[0]?.[1] ?? 1;
 
   const deepCut =
@@ -298,7 +301,12 @@ export function OverviewTab({
       id: 'plays',
       label: 'Total plays',
       value: stats.total_plays,
-      subtext: `${stats.active_days} active ${stats.active_days === 1 ? 'day' : 'days'} · ${stats.session_count.toLocaleString()} sessions`,
+      subtext: [
+        `${stats.active_days} active ${stats.active_days === 1 ? 'day' : 'days'}`,
+        stats.session_count > 0 && `${stats.session_count.toLocaleString()} sessions`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
       tooltip:
         'Tracks played in the selected time window and listener filter. Skipped tracks are not counted.',
       icon: Activity,
@@ -333,7 +341,7 @@ export function OverviewTab({
       subtext:
         completionRate != null
           ? `${stats.current_streak_days}d streak · Best ${stats.longest_streak_days}d · ${stats.skipped_plays} skipped`
-          : `Best streak ${stats.longest_streak_days}d · ${stats.completed_plays} full plays`,
+          : `Best streak ${stats.longest_streak_days}d`,
       tooltip:
         'Share of judged plays listened to completion (excluding mid-track pauses), paired with consecutive active days.',
       icon: Flame,
@@ -346,7 +354,8 @@ export function OverviewTab({
         <span className="font-semibold text-white tabular-nums">
           {stats.total_plays.toLocaleString()} {stats.total_plays === 1 ? 'play' : 'plays'}
         </span>{' '}
-        {days != null ? `in the last ${days} days` : 'since recording started'}
+        {formatPeriod(days, stats.first_played_ms)}
+        {historyShare && `, ${historyShare}`}
         {change != null && days != null && (
           <>
             ,{' '}
@@ -746,8 +755,13 @@ export function OverviewTab({
           </div>
 
           <div className="space-y-4 border-t border-white/[0.07] pt-5">
+            {stats.context_breakdown.length === 0 && (
+              <p className="text-[13px] text-[var(--ink-secondary)]">
+                Spotify’s history leaves this out. It fills up with the songs you play from now on.
+              </p>
+            )}
             {stats.context_breakdown.map(([ctx, plays], idx) => {
-              const share = Math.round((plays / stats.total_plays) * 100);
+              const share = Math.round((plays / playsWithSource) * 100);
               const pct = Math.max(3, (plays / maxContext) * 100);
               return (
                 <div key={ctx} className="space-y-1.5">

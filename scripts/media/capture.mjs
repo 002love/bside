@@ -1,6 +1,6 @@
 // Captures the README media from `bside demo` (synthetic, fictional data only):
 //
-//   docs/assets/screenshots/{on-air,overlap,playlists-rebuild,heatmap}.png
+//   docs/assets/screenshots/{on-air,jam,overlap,playlists-rebuild,heatmap}.png
 //   docs/assets/demo.gif          (~20 s guided tour)
 //   scripts/media/out/demo.mp4    (same tour in full quality, git-ignored)
 //
@@ -161,12 +161,12 @@ async function playSongOf(name) {
   const live = await api('/api/live');
   const friend = live.friends.find((f) => f.user_name.startsWith(name));
   if (!friend?.track_uri) throw new Error(`${name} is not playing`);
-  await api('/api/player/play', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ track_uri: friend.track_uri }),
-  });
+  await playSong(friend.track_uri);
 }
+
+const post = (p, body = {}) =>
+  api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const playSong = (uri) => post('/api/player/play', { track_uri: uri });
 
 /** Opens a section from the sidebar, then one of its pages. */
 async function openPage(page, section, tab) {
@@ -256,6 +256,23 @@ async function captureScreenshots() {
   await page.goto(`${base}/overlap`);
   await settle(page);
   await save('overlap');
+
+  // A Jam: two friends come by themselves and add songs.
+  const { items } = await api('/api/jam/search?q=let+it+happen');
+  await playSong(items[0].uri);
+  await page.goto(`${base}/jam`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Start a Jam' }).click();
+  for (let i = 0; ; i += 1) {
+    const jam = await api('/api/jam');
+    if (jam.people.length > 2 && jam.queue.length > 1 && jam.people.every((p) => p.sync === 'in_sync')) break;
+    if (i > 120) throw new Error('nobody came to the Jam');
+    await sleep(250);
+  }
+  await settle(page);
+  await page.mouse.move(SHOT_VIEWPORT.width - 5, 5);
+  await save('jam');
+  await post('/api/jam/leave');
 
   await page.context().close();
 }
