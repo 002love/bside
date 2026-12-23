@@ -10,6 +10,7 @@ use super::MIN_POLL_INTERVAL_SECS;
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
 use super::live::{LiveHub, spawn_live_stream};
+use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::router::{RouterOptions, build_router_with_options};
 use crate::db::Database;
@@ -41,6 +42,9 @@ pub struct UiConfig {
     pub distribution: Distribution,
     /// Never ask GitHub for a newer version (`--no-update-check`).
     pub no_update_check: bool,
+    /// Whether a password can protect the dashboard. Off in the desktop app, whose window is the
+    /// only way in, although it shares its database with `bside ui`.
+    pub password: bool,
 }
 
 impl UiConfig {
@@ -63,6 +67,7 @@ impl UiConfig {
             api_token: None,
             distribution: Distribution::DesktopArchive,
             no_update_check: false,
+            password: false,
         }
     }
 }
@@ -175,6 +180,10 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         config.offline || config.no_update_check,
     ));
     tokio::spawn(Arc::clone(&updates).check_daily(shutdown_rx.clone()));
+    let password = config
+        .password
+        .then(|| DashboardPassword::load(&config.db_path).map(Arc::new))
+        .transpose()?;
     let app = build_router_with_options(
         config.db_path,
         config.cache_dir,
@@ -182,8 +191,11 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         player,
         listen_along,
         RouterOptions {
-            allowed_hosts: config.allowed_hosts,
+            allowed_hosts: config
+                .allowed_hosts
+                .with_own_name(&gethostname::gethostname().to_string_lossy()),
             party: Some(party),
+            password,
             api_token: Some(api_token),
             embeds: Some(embeds),
             updates: Some(Arc::clone(&updates)),

@@ -210,6 +210,7 @@ impl DemoRuntime {
                 api_token: Some(token),
                 embeds: Some(embeds),
                 updates: None,
+                password: None,
                 relay_until,
             },
         );

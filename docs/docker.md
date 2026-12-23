@@ -163,23 +163,30 @@ SIGINT, which `watch` handles to close open listening sessions cleanly.
 
 ## Network exposure
 
-The dashboard has no authentication and can control your Spotify playback. The
-compose file therefore publishes it on `127.0.0.1` only. To reach it from other
-devices on a trusted network, set `BSIDE_BIND=0.0.0.0` (and optionally
-`BSIDE_PORT`). For anything beyond that, put it behind a reverse proxy with
-authentication.
-
-The dashboard only answers requests whose `Host` is `localhost` or an IP
-address (a DNS-rebinding guard). To open it under a host name through a reverse
-proxy, such as Tailscale Serve on the Docker host (`tailscale serve --bg 8787`),
-allow that name with `BSIDE_ALLOWED_HOSTS` (comma-separated), e.g. in `.env`:
+The dashboard can control your Spotify playback and has no password until you set
+one, so the compose file publishes it on `127.0.0.1` only. To reach it from other
+devices at home, set `BSIDE_BIND=0.0.0.0` (and optionally `BSIDE_PORT`). bside then
+offers to set a password when you first open it from one of them. If you forget it:
 
 ```sh
-BSIDE_ALLOWED_HOSTS=my-pc.tailnet.ts.net
+docker compose exec bside bside password reset
+```
+
+To reach it from anywhere, run `tailscale serve --bg 8787` on the Docker host and open
+`https://<machine>.<tailnet>.ts.net`. That works with the port on `127.0.0.1` and needs
+no settings in bside.
+
+The dashboard only answers requests whose `Host` is `localhost`, an IP address or a
+Tailscale name (a DNS-rebinding guard). To open it under another name, such as the
+server's name on your network or a domain on a reverse proxy, allow that name with
+`BSIDE_ALLOWED_HOSTS` (comma-separated), e.g. in `.env`:
+
+```sh
+BSIDE_ALLOWED_HOSTS=homeserver.local,bside.example.com
 ```
 
 The proxy must keep the browser's `Host` header and, when it terminates TLS,
-send `X-Forwarded-Proto: https` (Tailscale Serve and Caddy do both by default;
+send `X-Forwarded-Proto: https` (Caddy does both by default;
 nginx needs `proxy_set_header Host $host;` and
 `proxy_set_header X-Forwarded-Proto $scheme;`).
 
