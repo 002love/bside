@@ -192,7 +192,9 @@ jobs:
             os: ubuntu-latest
             asset_suffix: x86_64-linux
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            # The linker on 24.04 makes glibc 2.39 a hard requirement, so the binary does
+            # not start on Debian 12 or Raspberry Pi OS 12. On 26.04 it stays optional.
+            os: ubuntu-26.04-arm
             asset_suffix: aarch64-linux
     runs-on: ${{ matrix.os }}
     steps:

@@ -5,7 +5,7 @@ import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { sameUser } from '@/components/friend/people';
 import { EarlierList } from '@/components/now/EarlierList';
 import { FeedList } from '@/components/now/FeedList';
-import { LiveCard } from '@/components/now/LiveCard';
+import { LIVE_GRID_CLASS, LiveCard, LiveCardSkeleton } from '@/components/now/LiveCard';
 import { lookupAvatar } from '@/components/UserAvatar';
 import { Button } from '@/components/ui/button';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
@@ -14,9 +14,6 @@ import { useStableOrder } from '@/hooks/useStableOrder';
 import { getLiveNotice, type LiveNotice } from '@/lib/liveStatus';
 import { cn } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
-
-const CARD_GRID_CLASS =
-  'grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3 sm:gap-4';
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 
@@ -132,14 +129,14 @@ export function NowTab({
 
       <div className="px-6 lg:px-8">
         {waiting ? (
-          <div aria-busy="true" aria-label="Loading live activity" className={CARD_GRID_CLASS}>
+          <div aria-busy="true" aria-label="Loading live activity" className={LIVE_GRID_CLASS}>
             {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="h-[236px] rounded-[14px] bg-white/[0.04]" />
+              <LiveCardSkeleton key={i} />
             ))}
           </div>
         ) : (
           playing.length > 0 && (
-            <ul className={CARD_GRID_CLASS}>
+            <ul className={LIVE_GRID_CLASS}>
               {playing.map((friend) => (
                 <li key={friend.user_uri} className="min-w-0">
                   <LiveCard
@@ -150,7 +147,6 @@ export function NowTab({
                     }
                     now={now}
                     onOpenFriend={onOpenFriend}
-                    onSelectPlaylist={onSelectPlaylist}
                     onContextMenu={handleContextMenu}
                   />
                 </li>
@@ -174,7 +170,7 @@ export function NowTab({
         <div
           className={cn(
             'grid gap-x-12 gap-y-9',
-            (playing.length > 0 || waiting) && 'mt-10',
+            (playing.length > 0 || waiting) && 'mt-12',
             earlier.length > 0 && 'lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]',
           )}
         >

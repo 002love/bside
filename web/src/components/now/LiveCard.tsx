@@ -1,142 +1,132 @@
 import type { MouseEvent } from 'react';
-import { ListenAlongButton, PlayableCover, QueueButton } from '@/components/PlaybackActions';
-import { playedFrom, trackProgress } from '@/components/friend/friendStats';
+import { ListenAlongButton, PlayableCover } from '@/components/PlaybackActions';
+import { trackProgress } from '@/components/friend/friendStats';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
-import { accentFadeVars, useCoverAccent } from '@/lib/extractColor';
-import { cn, formatDuration, isInspectableContext } from '@/lib/utils';
+import { useCoverAccent } from '@/lib/extractColor';
+import { cn } from '@/lib/utils';
 import type { LiveFriendItem } from '@/types/api';
+
+/** Places for `LiveCard`s: a row per friend on phones, records side by side from there on. */
+export const LIVE_GRID_CLASS =
+  'grid gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(264px,1fr))] sm:gap-x-12 sm:gap-y-11 lg:grid-cols-[repeat(auto-fill,minmax(290px,1fr))]';
+
+/** On phones the text is next to the record. With more room the name goes over it, the song under. */
+const CARD_CLASS =
+  "grid min-w-0 grid-cols-[min(45%,190px)_minmax(0,1fr)] gap-x-4 [grid-template-areas:'record_name''record_song''record_action'] sm:grid-cols-[minmax(0,1fr)_auto] sm:[grid-template-areas:'name_name''record_record''song_action']";
+const RECORD_CLASS = 'relative aspect-[1.66] self-center [grid-area:record]';
 
 export interface LiveCardProps {
   friend: LiveFriendItem;
   avatarUrl: string | null;
   now: number;
   onOpenFriend: (userUri: string) => void;
-  onSelectPlaylist: (contextUri: string) => void;
   onContextMenu: (event: MouseEvent, friend: LiveFriendItem) => void;
 }
 
-/** A friend who is playing right now. The whole card opens their page; its controls sit on top. */
-export function LiveCard({
-  friend,
-  avatarUrl,
-  now,
-  onOpenFriend,
-  onSelectPlaylist,
-  onContextMenu,
-}: LiveCardProps) {
+/**
+ * A friend who is playing right now: the sleeve is the song, and the record coming out of it has
+ * the friend on its label. The whole card opens their page; its controls sit on top.
+ */
+export function LiveCard({ friend, avatarUrl, now, onOpenFriend, onContextMenu }: LiveCardProps) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
-  const listenAlong = useListenAlongState();
-  const following = listenAlong.isFollowing(friend.user_uri);
-  const progress = trackProgress(friend.timestamp_ms, friend.duration_ms, now);
-  const contextUri = friend.context_uri;
-  const contextLabel = playedFrom({
-    type: friend.context_type,
-    uri: contextUri,
-    name: friend.context_name,
-    isPrivate: friend.context_is_private,
-  });
-  const canOpenContext = isInspectableContext(friend.context_type, contextUri);
+  const following = useListenAlongState().isFollowing(friend.user_uri);
+  const played = trackProgress(friend.timestamp_ms, friend.duration_ms, now)?.percent ?? 100;
 
   return (
     <article
       onContextMenu={(event) => onContextMenu(event, friend)}
-      style={following ? { boxShadow: `inset 0 0 0 2px ${palette.accent}` } : undefined}
-      className="group relative isolate flex h-full flex-col overflow-hidden rounded-[14px] bg-[var(--surface-group)] p-4 shadow-[inset_0_0_0_1px_var(--hairline)] transition-[box-shadow] duration-200 hover:shadow-[inset_0_0_0_1px_var(--border-active)]"
+      className={cn('group relative', CARD_CLASS)}
     >
-      <div
-        aria-hidden="true"
-        className="accent-fade absolute inset-0 -z-10"
-        style={{
-          ...accentFadeVars(`rgba(${palette.rgb}, 0.36)`, `rgba(${palette.rgb}, 0.08)`),
-          background:
-            'linear-gradient(160deg, var(--accent-fade-1) 0%, var(--accent-fade-2) 62%, transparent 100%)',
-        }}
-      />
+      <h3 className="min-w-0 [grid-area:name] sm:mb-3">
+        <button
+          type="button"
+          onClick={() => onOpenFriend(friend.user_uri)}
+          title={`Open ${friend.user_name}`}
+          className="block max-w-full cursor-pointer truncate text-left text-[17px] font-semibold tracking-[-0.02em] text-white after:absolute after:-inset-2 after:rounded-[8px] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-white/60 sm:text-[20px] sm:leading-tight sm:tracking-[-0.025em]"
+        >
+          {friend.user_name}
+        </button>
+      </h3>
 
-      <div className="flex items-center gap-2.5">
-        <UserAvatar
-          name={friend.user_name}
-          imageUrl={avatarUrl}
-          size="md"
-          isLive
-          ringColor={palette.accent}
-        />
-        <h3 className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => onOpenFriend(friend.user_uri)}
-            title={`Open ${friend.user_name}`}
-            className="block max-w-full cursor-pointer truncate text-left text-[15px] font-semibold tracking-[-0.01em] text-white after:absolute after:inset-0 after:rounded-[14px] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-white/60"
-          >
-            {friend.user_name}
-          </button>
-        </h3>
-      </div>
-
-      <div className="mt-3.5 flex min-w-0 items-center gap-4">
-        <PlayableCover
-          src={friend.cover_url}
-          trackUri={friend.track_uri}
-          trackName={friend.track_name}
-          accentColor={palette.accent}
-          size="lg"
-          className="relative z-10 h-24 w-24 shrink-0 rounded-[10px] shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
-        />
-        <div className="min-w-0 flex-1">
-          <p className="line-clamp-2 text-[18px] font-bold leading-tight tracking-[-0.02em] break-words text-white">
-            {friend.track_name}
-          </p>
-          <p className="mt-1 truncate text-[14px] text-white/80">{friend.all_artists}</p>
-          {contextLabel &&
-            (canOpenContext && contextUri ? (
-              <button
-                type="button"
-                onClick={() => onSelectPlaylist(contextUri)}
-                title={`Open ${contextLabel}`}
-                className="relative z-10 mt-0.5 block min-h-7 max-w-full cursor-pointer truncate rounded-[4px] text-left text-[13px] text-white/70 hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-              >
-                from {contextLabel}
-              </button>
-            ) : (
-              <p className="mt-0.5 min-h-7 truncate text-[13px] leading-7 text-white/70">
-                from {contextLabel}
-              </p>
-            ))}
-        </div>
-      </div>
-
-      <div className="mt-auto pt-4">
-        <div className="h-[3px] overflow-hidden rounded-full bg-white/[0.14]">
+      <div className={RECORD_CLASS}>
+        <div
+          aria-hidden="true"
+          className="absolute top-[2.5%] right-0 aspect-square h-[95%] transition-transform duration-500 ease-out group-hover:translate-x-[3%] motion-reduce:transform-none"
+        >
+          <div className="record-vinyl absolute inset-0 rounded-full" />
+          <div className="record-sheen absolute inset-0 rounded-full opacity-80" />
+          {/* How much of the song has played, around the label. */}
           <div
-            className="h-full rounded-full transition-[width,background-color] duration-1000 ease-linear"
-            style={{ width: `${progress?.percent ?? 100}%`, backgroundColor: palette.accent }}
+            className="absolute inset-[27.5%] rounded-full"
+            style={{
+              background: `conic-gradient(${palette.accent} ${played}%, rgba(255,255,255,0.16) 0)`,
+            }}
           />
+          <div className="absolute inset-[29.6%] rounded-full bg-[#0d0d11]" />
+          <div className="record-label-spin absolute inset-[31%] overflow-hidden rounded-full">
+            <UserAvatar
+              name={friend.user_name}
+              imageUrl={avatarUrl}
+              size="2xl"
+              className="h-full w-full"
+            />
+          </div>
+          <div className="absolute inset-[48.4%] rounded-full bg-[var(--bg-canvas)]" />
         </div>
-        <div className="mt-3 flex items-center gap-2">
-          <ListenAlongButton
-            userUri={friend.user_uri}
-            userName={friend.user_name}
-            accentColor={palette.accent}
-            className={cn(
-              'relative z-10 h-10 px-4 text-[13px] font-semibold backdrop-blur-none sm:h-9',
-              !following &&
-                'border-transparent bg-white text-[#09090b] hover:border-transparent hover:bg-white/90',
-            )}
-          />
-          <QueueButton
+        <div className="absolute inset-y-0 left-0 aspect-square">
+          <PlayableCover
+            src={friend.cover_url}
             trackUri={friend.track_uri}
             trackName={friend.track_name}
-            alwaysVisible
-            className="relative z-10 h-10 w-10 rounded-full bg-white/[0.1] text-white hover:bg-white/[0.18] sm:h-9 sm:w-9"
+            accentColor={palette.accent}
+            size="lg"
+            className="relative z-10 h-full w-full rounded-[4px] shadow-[8px_0_24px_rgba(0,0,0,0.55)]"
           />
-          {progress && (
-            <span className="ml-auto font-mono text-[12px] tabular-nums text-white/70">
-              {formatDuration(progress.elapsedMs)} / {formatDuration(friend.duration_ms)}
-            </span>
-          )}
+          {/* Black covers would have no edge on the black canvas. */}
+          <div className="pointer-events-none absolute inset-0 z-10 rounded-[4px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]" />
         </div>
       </div>
+
+      <div className="mt-1 min-w-0 [grid-area:song] sm:mt-3.5">
+        <p title={friend.track_name} className="truncate text-[14px] text-white/90 sm:text-[15px]">
+          {friend.track_name}
+        </p>
+        <p className="truncate text-[14px] text-[var(--ink-secondary)] sm:mt-0.5">
+          {friend.all_artists}
+        </p>
+      </div>
+
+      <div className="mt-2.5 [grid-area:action] sm:mt-3.5 sm:self-center">
+        <ListenAlongButton
+          userUri={friend.user_uri}
+          userName={friend.user_name}
+          accentColor={palette.accent}
+          className={cn(
+            'relative z-10 h-10 px-4 text-[13px] backdrop-blur-none max-sm:px-3.5',
+            // Quiet until the pointer is on it: there is one on every card.
+            !following &&
+              'border-transparent bg-[#1b1b21] hover:border-transparent hover:bg-white hover:text-[#09090b]',
+          )}
+        />
+      </div>
     </article>
+  );
+}
+
+/** The shape of a card while the first friends are loading. */
+export function LiveCardSkeleton() {
+  return (
+    <div className={CARD_CLASS}>
+      <div className="h-5 w-24 rounded-[4px] bg-white/[0.05] [grid-area:name] sm:mb-3 sm:h-6" />
+      <div className={RECORD_CLASS}>
+        <div className="absolute top-[2.5%] right-0 aspect-square h-[95%] rounded-full bg-white/[0.03]" />
+        <div className="absolute inset-y-0 left-0 aspect-square rounded-[4px] bg-[#151519]" />
+      </div>
+      <div className="mt-1 h-11 [grid-area:song] sm:mt-3.5">
+        <div className="mt-2 h-3.5 w-28 rounded-[4px] bg-white/[0.05]" />
+        <div className="mt-2 h-3.5 w-20 rounded-[4px] bg-white/[0.04]" />
+      </div>
+    </div>
   );
 }
