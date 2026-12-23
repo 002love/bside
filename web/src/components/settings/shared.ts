@@ -15,6 +15,9 @@ export function useSettingsSave(): SettingsSaveApi {
   return useContext(SettingsSaveContext);
 }
 
+export const TEXT_INPUT_CLASS =
+  'h-8 w-full rounded-[8px] bg-[var(--surface-raised)] px-2.5 font-mono text-[12px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28),0_0_0_3px_rgba(255,255,255,0.06)] focus:outline-none sm:w-[250px]';
+
 export type SettingsButtonVariant = 'default' | 'primary' | 'danger' | 'ghost' | 'spotify';
 
 const BUTTON_VARIANTS: Record<SettingsButtonVariant, string> = {

@@ -16,7 +16,7 @@ import {
   SettingsSection,
   SettingsSwitchRow,
 } from '@/components/settings/primitives';
-import { useSettingsSave } from '@/components/settings/shared';
+import { TEXT_INPUT_CLASS, useSettingsSave } from '@/components/settings/shared';
 import { SegmentedControl } from '@/components/ui/segmented';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
 import {
@@ -43,9 +43,6 @@ import {
 } from '@/types/embeds';
 
 const COPY_FEEDBACK_MS = 1800;
-
-const URL_INPUT_CLASS =
-  'h-8 w-full rounded-[8px] bg-[var(--surface-raised)] px-2.5 font-mono text-[12px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28),0_0_0_3px_rgba(255,255,255,0.06)] focus:outline-none sm:w-[250px]';
 
 function LoadingSkeleton() {
   return (
@@ -144,7 +141,7 @@ function RelayRows({
             placeholder={defaultUrl ?? 'https://relay.example.com'}
             aria-label="Relay address"
             aria-invalid={isInvalid || undefined}
-            className={URL_INPUT_CLASS}
+            className={TEXT_INPUT_CLASS}
           />
         }
       />
@@ -568,7 +565,7 @@ export function EmbedSettings() {
                   }}
                   placeholder={origin}
                   aria-label="Public base URL for embeds"
-                  className={URL_INPUT_CLASS}
+                  className={TEXT_INPUT_CLASS}
                 />
               }
             />

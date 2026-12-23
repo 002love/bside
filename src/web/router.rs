@@ -26,6 +26,9 @@ use super::api::party::{
     api_party_regenerate, api_party_resume, api_party_settings, api_party_start, api_party_state,
     api_party_stop, api_party_stream, api_party_unblock_guest,
 };
+use super::api::password::{
+    api_password_change, api_password_lock, api_password_status, api_password_unlock,
+};
 use super::api::player::{
     api_player_devices, api_player_lyrics, api_player_next, api_player_pause, api_player_play,
     api_player_previous, api_player_queue, api_player_repeat, api_player_resume, api_player_seek,
@@ -45,6 +48,7 @@ use super::embed::{
 use super::error::api_not_found;
 use super::guard::{AllowedHosts, ApiToken, RequestGuard, local_request_guard};
 use super::live::{AccountProfile, LiveHub};
+use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::relay;
 use super::static_files::serve_static;
@@ -62,6 +66,7 @@ pub(super) struct AppState {
     pub(super) party: Arc<PartyManager>,
     pub(super) embeds: Arc<EmbedHub>,
     pub(super) api_token: ApiToken,
+    pub(super) password: Option<Arc<DashboardPassword>>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
@@ -75,6 +80,9 @@ pub struct RouterOptions {
     pub api_token: Option<ApiToken>,
     pub embeds: Option<Arc<EmbedHub>>,
     pub party: Option<Arc<PartyManager>>,
+    /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
+    /// could lock out everyone else, and for the desktop app.
+    pub password: Option<Arc<DashboardPassword>>,
     /// Starts the tasks that send cards to a relay and keep a party open there, until this turns
     /// `true`.
     pub relay_until: Option<watch::Receiver<bool>>,
@@ -149,6 +157,7 @@ pub fn build_router_with_options(
         api_token: api_token.clone(),
         embeds_enabled: embeds.enabled_flag(),
         party: Some(Arc::clone(&party)),
+        password: options.password.clone(),
     };
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
@@ -161,6 +170,7 @@ pub fn build_router_with_options(
         party,
         embeds,
         api_token,
+        password: options.password,
         account_profile,
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
@@ -192,6 +202,12 @@ pub fn build_router_with_options(
         .route("/auth/complete", post(api_auth_complete))
         .route("/auth/cancel", post(api_auth_cancel))
         .route("/auth/logout", post(api_auth_logout))
+        .route(
+            "/password",
+            get(api_password_status).put(api_password_change),
+        )
+        .route("/password/unlock", post(api_password_unlock))
+        .route("/password/lock", post(api_password_lock))
         .route("/player", get(api_player_state))
         .route("/player/stream", get(api_player_stream))
         .route("/player/devices", get(api_player_devices))

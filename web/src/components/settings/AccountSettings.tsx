@@ -3,6 +3,7 @@ import { CheckCircle2, ExternalLink, Loader2, LogIn, LogOut, RefreshCw } from 'l
 import { BrandMark } from '@/components/BrandMark';
 import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar } from '@/components/UserAvatar';
+import { PasswordSettings } from '@/components/settings/PasswordSettings';
 import {
   SettingsButton,
   SettingsGroup,
@@ -47,24 +48,27 @@ export function AccountSettings({
 
   if (!profile) {
     return (
-      <SettingsGroup>
-        <div className="flex flex-col items-center px-6 py-10 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-[16px] bg-[rgba(29,185,84,0.12)] shadow-[inset_0_0_0_1px_rgba(29,185,84,0.3)]">
-            <BrandMark size={30} />
+      <div className="space-y-8">
+        <SettingsGroup>
+          <div className="flex flex-col items-center px-6 py-10 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-[16px] bg-[rgba(29,185,84,0.12)] shadow-[inset_0_0_0_1px_rgba(29,185,84,0.3)]">
+              <BrandMark size={30} />
+            </div>
+            <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-white">
+              Connect your Spotify account
+            </h3>
+            <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-[var(--ink-body)]">
+              bside needs Spotify access to stream your friends&apos; live activity and keep your
+              listening history in sync.
+            </p>
+            <SettingsButton variant="spotify" className="mt-5 h-9 px-4" onClick={onConnectSpotify}>
+              <LogIn className="h-4 w-4" />
+              Connect Spotify
+            </SettingsButton>
           </div>
-          <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-white">
-            Connect your Spotify account
-          </h3>
-          <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-[var(--ink-body)]">
-            bside needs Spotify access to stream your friends&apos; live activity and keep your
-            listening history in sync.
-          </p>
-          <SettingsButton variant="spotify" className="mt-5 h-9 px-4" onClick={onConnectSpotify}>
-            <LogIn className="h-4 w-4" />
-            Connect Spotify
-          </SettingsButton>
-        </div>
-      </SettingsGroup>
+        </SettingsGroup>
+        <PasswordSettings />
+      </div>
     );
   }
 
@@ -164,6 +168,8 @@ export function AccountSettings({
           />
         </SettingsGroup>
       </SettingsSection>
+
+      <PasswordSettings />
 
       <SettingsSection title="Sign out">
         <SettingsGroup>

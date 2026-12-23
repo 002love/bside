@@ -4,14 +4,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use oauth2::CsrfToken;
 use serde::Serialize;
 
 use super::embed::API_TOKEN_SETTINGS_KEY;
 use super::error::ApiError;
+use super::password::{DashboardPassword, needs_password};
 use crate::db::Database;
 use crate::party::{PartyGuardSnapshot, PartyManager, normalize_room_code};
 
@@ -171,7 +174,11 @@ fn request_unauthorized(code: &str, message: &str) -> Response {
     resp
 }
 
-// --- Request guard: CSRF, DNS rebinding, public embeds, party guests, and Bearer API auth ----
+// --- Request guard: CSRF, DNS rebinding, public embeds, party guests, Bearer API auth, password ---
+
+/// Tailscale puts this on requests that Funnel let in from the internet, and removes it from
+/// everything else it forwards (since 1.74).
+const TAILSCALE_FUNNEL_HEADER: &str = "tailscale-funnel-request";
 
 #[derive(Clone, Default)]
 pub struct RequestGuard {
@@ -179,6 +186,21 @@ pub struct RequestGuard {
     pub api_token: ApiToken,
     pub embeds_enabled: Arc<AtomicBool>,
     pub party: Option<Arc<PartyManager>>,
+    pub password: Option<Arc<DashboardPassword>>,
+}
+
+impl RequestGuard {
+    /// Funnel puts bside on the internet, usually for party guests. The dashboard is only there
+    /// for people who asked for that name with `--allow-host` and set a password. `Host` cannot
+    /// decide it: Funnel picks the target by the TLS name and passes on any `Host` a visitor sends.
+    fn open_to_funnel(&self, headers: &HeaderMap) -> bool {
+        self.password.as_ref().is_some_and(|password| password.is_set())
+            && headers
+                .get(header::HOST)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|host| parse_any_valid_authority(host, 0))
+                .is_some_and(|(name, _)| self.allowed_hosts.iter().any(|allowed| allowed == name))
+    }
 }
 
 /// Middleware applied to every route (API, SSE, embeds, and static assets) that rejects requests
@@ -229,8 +251,15 @@ pub(super) async fn local_request_guard(
     }
 
     // 3. Default local Host + Origin/Sec-Fetch-Site CSRF & DNS rebinding protection.
-    let Err(rejection) = check_local_request(method, headers, &guard.allowed_hosts) else {
-        return next.run(request).await;
+    let rejection = match check_local_request(method, headers, &guard.allowed_hosts) {
+        Err(rejection) => rejection,
+        Ok(()) if headers.contains_key(TAILSCALE_FUNNEL_HEADER) && !guard.open_to_funnel(headers) => {
+            request_forbidden(
+                "forbidden_funnel",
+                "This address is open to the internet. It only leads to the dashboard once a password is set and the name is allowed with --allow-host",
+            )
+        }
+        Ok(()) => return run_dashboard(guard.password.as_deref(), request, next).await,
     };
 
     // 4. Code-gated guest routes of an active party room, reachable through a public tunnel.
@@ -241,6 +270,36 @@ pub(super) async fn local_request_guard(
     }
 
     rejection.into_response()
+}
+
+/// Serves a request that may use the dashboard as far as its address goes, if it also has the
+/// password. Event streams end when the password changes: the browser then asks again, and stays
+/// out if it no longer may.
+async fn run_dashboard(
+    password: Option<&DashboardPassword>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let Some(password) = password.filter(|_| needs_password(request.uri().path())) else {
+        return next.run(request).await;
+    };
+    let mut changes = password.subscribe();
+    if !password.lets_in(request.headers()) {
+        return request_unauthorized("password_required", "Enter the password of this bside first");
+    }
+    let response = next.run(request).await;
+    let is_event_stream = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"));
+    if !is_event_stream {
+        return response;
+    }
+    response.map(|body| {
+        Body::from_stream(body.into_data_stream().take_until(async move {
+            let _ = changes.changed().await;
+        }))
+    })
 }
 
 /// Allows public/tunneled access strictly to an active Party Queue's code-gated guest routes
@@ -385,9 +444,8 @@ fn parse_any_valid_authority(authority: &str, default_port: u16) -> Option<(Stri
 /// Decides whether a request may reach the app.
 ///
 /// 1. Host (every method and path): the `Host` header must name `localhost`, an IP literal or a
-///    host name the user allowed with `--allow-host`. DNS rebinding needs an attacker-controlled
-///    domain name, and an IP literal can't be rebound, so LAN access via `--host 0.0.0.0` keeps
-///    working; an allowed name (say, a Tailscale Serve address) is one the user vouched for.
+///    name in [`AllowedHosts`]. DNS rebinding needs an attacker-controlled domain name, and an IP
+///    literal can't be rebound, so LAN access via `--host 0.0.0.0` keeps working.
 ///    Browsers always send `Host`, so a missing one is rejected too.
 /// 2. Origin (every method except GET/HEAD/OPTIONS): a present `Origin` must equal the request's
 ///    own origin, `{scheme}://{Host}`, compared by host and port (`null` never matches). The
@@ -407,7 +465,7 @@ fn check_local_request(
     else {
         return Err(request_forbidden(
             "forbidden_host",
-            "Host header must be localhost, an IP address or a host name allowed with --allow-host",
+            "Host header must be localhost, an IP address, a Tailscale name or a host name allowed with --allow-host",
         ));
     };
 
@@ -463,7 +521,7 @@ fn request_forbidden(code: &str, message: &str) -> (StatusCode, Json<ApiError>) 
 
 /// Parses an `Origin` header (`scheme://host[:port]`) into a normalized host and port, using the
 /// scheme's default port when none is given. Returns `None` for `null`, schemes other than
-/// http/https, and hosts that aren't `localhost`, an IP literal or an allowed host name.
+/// http/https, and hosts that aren't `localhost`, an IP literal or an accepted host name.
 fn parse_local_origin(origin: &str, allowed_hosts: &AllowedHosts) -> Option<(String, u16)> {
     let (scheme, authority) = origin.split_once("://")?;
     let default_port = if scheme.eq_ignore_ascii_case("http") {
@@ -477,8 +535,8 @@ fn parse_local_origin(origin: &str, allowed_hosts: &AllowedHosts) -> Option<(Str
 }
 
 /// Parses `host[:port]` into a normalized host and port. Returns `None` unless the host is
-/// `localhost` (any case), an IP literal (IPv6 in brackets) or one of `allowed_hosts` (any case,
-/// optional trailing dot); anything else, including paths, userinfo or a malformed port, is
+/// `localhost` (any case), an IP literal (IPv6 in brackets) or accepted by `allowed_hosts` (any
+/// case, optional trailing dot); anything else, including paths, userinfo or a malformed port, is
 /// rejected.
 fn parse_local_authority(
     authority: &str,
@@ -511,10 +569,18 @@ fn parse_local_authority(
 }
 
 /// Host names the request guard accepts in `Host` and `Origin` besides `localhost` and IP
-/// literals (`--allow-host` / `BSIDE_ALLOWED_HOSTS`), for reaching the dashboard through a
-/// reverse proxy that keeps the browser's `Host`, such as Tailscale Serve. Empty by default.
+/// literals. Three kinds:
+///
+/// - names the user allowed (`--allow-host` / `BSIDE_ALLOWED_HOSTS`), for a reverse proxy that
+///   keeps the browser's `Host`. Only these are listed by [`iter`](Self::iter);
+/// - names in a tailnet (`*.ts.net`). Tailscale hands them out and decides where they lead, so
+///   nobody can point one at this machine from outside;
+/// - this machine's own name, which is also its short name in a tailnet.
 #[derive(Clone, Debug, Default)]
-pub struct AllowedHosts(Arc<[String]>);
+pub struct AllowedHosts {
+    allowed: Arc<[String]>,
+    own: Arc<[String]>,
+}
 
 impl AllowedHosts {
     /// Validates and normalizes each name with [`normalize_allowed_host`], skipping empty ones.
@@ -530,21 +596,44 @@ impl AllowedHosts {
                 names.push(name);
             }
         }
-        Ok(Self(names.into()))
+        Ok(Self {
+            allowed: names.into(),
+            own: Arc::default(),
+        })
+    }
+
+    /// Also accepts the machine's own host name, bare and as announced on the local network.
+    pub fn with_own_name(mut self, host_name: &str) -> Self {
+        self.own = match normalize_allowed_host(host_name) {
+            Ok(full) if !full.is_empty() => {
+                let bare = full.split('.').next().unwrap_or(&full).to_string();
+                [format!("{bare}.local"), bare, full].into()
+            }
+            _ => Arc::default(),
+        };
+        self
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.allowed.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(String::as_str)
+        self.allowed.iter().map(String::as_str)
     }
 
     /// `name` must already be lowercase without a trailing dot.
     fn contains(&self, name: &str) -> bool {
-        self.0.iter().any(|allowed| allowed == name)
+        self.allowed.iter().chain(self.own.iter()).any(|known| known == name)
+            || is_tailnet_name(name)
     }
+}
+
+/// `machine.tailnet.ts.net`, lowercase and without a trailing dot.
+fn is_tailnet_name(name: &str) -> bool {
+    name.strip_suffix(".ts.net")
+        .is_some_and(|machine| machine.contains('.'))
+        && normalize_allowed_host(name).is_ok()
 }
 
 /// Validates one `--allow-host` value and returns it the way the guard compares host names:
@@ -607,6 +696,7 @@ mod tests {
             api_token: ApiToken::default(),
             embeds_enabled: Arc::new(AtomicBool::new(false)),
             party: None,
+            password: None,
         })
     }
 
@@ -976,8 +1066,6 @@ mod tests {
     async fn test_guard_rejects_host_names_outside_allowlist() {
         let app = guarded_test_router_allowing(&[TS_HOST]);
         for host in [
-            "other.tail1234.ts.net",
-            "evil.bside.tail1234.ts.net",
             "bside.tail1234.ts.net.evil.example",
             "bside.tail1234.ts.net..",
             "user@bside.tail1234.ts.net",
@@ -989,11 +1077,139 @@ mod tests {
             assert_eq!(code.as_deref(), Some("forbidden_host"));
         }
 
-        // Without --allow-host the same name is rejected.
+        // Without --allow-host a name of your own domain is rejected.
         let app = guarded_test_router();
-        let (status, code) = guarded_send(&app, Method::GET, "/", &[("host", TS_HOST)]).await;
+        let (status, code) =
+            guarded_send(&app, Method::GET, "/", &[("host", "bside.example.com")]).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(code.as_deref(), Some("forbidden_host"));
+    }
+
+    // --- Tailscale and the machine's own name ---
+
+    #[tokio::test]
+    async fn test_guard_accepts_tailnet_names_without_allow_host() {
+        let app = guarded_test_router();
+        // Serve on https, Serve on another port, and straight to the port by MagicDNS name.
+        for (host, origin, forwarded_proto) in [
+            (TS_HOST, "https://bside.tail1234.ts.net", Some("https")),
+            (
+                "bside.tail1234.ts.net:8443",
+                "https://bside.tail1234.ts.net:8443",
+                Some("https"),
+            ),
+            (
+                "Bside.tail1234.ts.net:8787",
+                "http://bside.tail1234.ts.net:8787",
+                None,
+            ),
+        ] {
+            let mut headers = vec![("host", host), ("origin", origin)];
+            if let Some(proto) = forwarded_proto {
+                headers.push(("x-forwarded-proto", proto));
+            }
+            for method in [Method::GET, Method::POST] {
+                let (status, _) = guarded_send(&app, method, "/api/action", &headers).await;
+                assert_eq!(status, StatusCode::OK, "host={host}");
+            }
+        }
+
+        // Another machine in the tailnet is still another origin.
+        let (status, code) = guarded_send(
+            &app,
+            Method::POST,
+            "/api/action",
+            &[
+                ("host", TS_HOST),
+                ("origin", "https://other.tail1234.ts.net"),
+                ("x-forwarded-proto", "https"),
+            ],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(code.as_deref(), Some("forbidden_origin"));
+
+        for host in [
+            "ts.net",
+            "bside.ts.net",
+            "bside.tail1234.ts.net..",
+            "user@bside.tail1234.ts.net",
+            "bside..ts.net",
+            "bside.tail1234.nots.net",
+        ] {
+            let (status, _) = guarded_send(&app, Method::GET, "/", &[("host", host)]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "host={host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_guard_accepts_the_machines_own_name() {
+        for reported in ["My-PC", "my-pc.local", "my-pc.fritz.box"] {
+            let app = guarded_test_router_with(RequestGuard {
+                allowed_hosts: AllowedHosts::default().with_own_name(reported),
+                ..Default::default()
+            });
+            for (host, expected) in [
+                ("my-pc:8787", StatusCode::OK),
+                ("my-pc.local:8787", StatusCode::OK),
+                ("other-pc:8787", StatusCode::FORBIDDEN),
+                ("my-pc.evil.example:8787", StatusCode::FORBIDDEN),
+            ] {
+                let (status, _) = guarded_send(&app, Method::GET, "/", &[("host", host)]).await;
+                assert_eq!(status, expected, "reported={reported} host={host}");
+            }
+        }
+        // Not a name that belongs in party links or in the startup banner.
+        assert!(AllowedHosts::default().with_own_name("my-pc").is_empty());
+        // Whatever the system reports, a name that isn't one accepts nothing.
+        assert!(!AllowedHosts::default().with_own_name("").contains(""));
+        assert!(!AllowedHosts::default().with_own_name("my pc").contains("my"));
+    }
+
+    /// Funnel chooses the target by the TLS name, so a visitor can send any `Host`.
+    #[tokio::test]
+    async fn test_guard_keeps_funnel_visitors_out_of_the_dashboard() {
+        const FUNNEL: (&str, &str) = (TAILSCALE_FUNNEL_HEADER, "?1");
+        let db_path = make_temp_db_path("funnel");
+        let password = Arc::new(DashboardPassword::load(&db_path).expect("load"));
+        let guard = |allowed: &[&str]| RequestGuard {
+            allowed_hosts: AllowedHosts::new(allowed).expect("valid").with_own_name("my-pc"),
+            password: Some(Arc::clone(&password)),
+            ..Default::default()
+        };
+
+        for allowed in [&[][..], &[TS_HOST][..]] {
+            let app = guarded_test_router_with(guard(allowed));
+            for host in [TS_HOST, "127.0.0.1:8787", "localhost", "my-pc", "100.101.102.103"] {
+                for uri in ["/", "/api/action"] {
+                    let (status, code) =
+                        guarded_send(&app, Method::GET, uri, &[("host", host), FUNNEL]).await;
+                    assert_eq!(status, StatusCode::FORBIDDEN, "host={host} {uri}");
+                    assert_eq!(code.as_deref(), Some("forbidden_funnel"));
+                }
+            }
+        }
+
+        password
+            .change(String::new(), Some("long enough".to_string()), &HeaderMap::new())
+            .await
+            .expect("set password");
+
+        // A password alone does not open it.
+        let app = guarded_test_router_with(guard(&[]));
+        let (status, _) = guarded_send(&app, Method::GET, "/", &[("host", TS_HOST), FUNNEL]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // With the name allowed too, visitors get as far as the lock screen.
+        let app = guarded_test_router_with(guard(&[TS_HOST]));
+        let (status, _) = guarded_send(&app, Method::GET, "/", &[("host", TS_HOST), FUNNEL]).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, code) =
+            guarded_send(&app, Method::GET, "/api/action", &[("host", TS_HOST), FUNNEL]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(code.as_deref(), Some("password_required"));
+
+        let _ = std::fs::remove_file(&db_path);
     }
 
     #[tokio::test]
@@ -1169,6 +1385,23 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
 
+        // Tailscale Funnel lets guests in too, and nobody further, whatever `Host` they send.
+        for host in ["bside.tail1234.ts.net", "127.0.0.1:8787"] {
+            let headers = [("host", host), (TAILSCALE_FUNNEL_HEADER, "?1")];
+            for uri in [
+                format!("/party/{room_code}"),
+                format!("/api/party/room/{room_code}"),
+            ] {
+                let (status, _) = guarded_send(&app, Method::GET, &uri, &headers).await;
+                assert_eq!(status, StatusCode::OK, "GET {uri} host={host}");
+            }
+            for uri in ["/", "/api/overview", "/api/party"] {
+                let (status, code) = guarded_send(&app, Method::GET, uri, &headers).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri} host={host}");
+                assert_eq!(code.as_deref(), Some("forbidden_funnel"));
+            }
+        }
+
         // Unconfigured tunnel host STILL works for exact room code + assets with matching Referer.
         let adhoc_host = "other-tunnel.ngrok-free.app";
         let (status, _) = guarded_send(
@@ -1267,6 +1500,7 @@ mod tests {
             api_token: ApiToken::from_cli(Some("bside_secret_token_123".to_string())),
             embeds_enabled: Arc::new(AtomicBool::new(false)),
             party: None,
+            password: None,
         });
 
         for method in [Method::GET, Method::POST, Method::PATCH] {
@@ -1319,6 +1553,7 @@ mod tests {
             api_token: ApiToken::from_cli(Some("bside_secret_token_123".to_string())),
             embeds_enabled: Arc::new(AtomicBool::new(false)),
             party: None,
+            password: None,
         });
 
         // Wrong or malformed Authorization headers are rejected with 401 even on localhost.
@@ -1388,6 +1623,7 @@ mod tests {
             api_token: ApiToken::default(),
             embeds_enabled: Arc::clone(&embeds_enabled),
             party: None,
+            password: None,
         });
 
         // Disabled by default: foreign Host on /embed/* is blocked.
