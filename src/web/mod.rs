@@ -3,6 +3,7 @@ pub mod embed;
 mod error;
 mod guard;
 mod live;
+mod password;
 mod player_hub;
 pub mod relay;
 mod router;
@@ -14,6 +15,7 @@ mod tests;
 pub use embed::{EMBED_SETTINGS_KEY, EmbedHub, EmbedSettings, LocalArtFuture, LocalArtResolver};
 pub use guard::{AllowedHosts, ApiToken, ApiTokenSource, RequestGuard, normalize_allowed_host};
 pub use live::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot};
+pub use password::{DashboardPassword, reset_password};
 pub use player_hub::PlayerHub;
 pub use router::{
     RouterOptions, build_router, build_router_with_cache, build_router_with_hubs,
