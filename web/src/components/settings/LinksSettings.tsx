@@ -1,0 +1,181 @@
+import { useState } from 'react';
+import { LinkMap, type LinkRoute } from '@/components/settings/LinkMap';
+import { AddressRow, Pick } from '@/components/settings/fields';
+import { SettingsGroup, SettingsHint } from '@/components/settings/primitives';
+import { SettingsScene } from '@/components/settings/SettingsScene';
+import { TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
+import { useEmbedSettings } from '@/hooks/useEmbedSettings';
+import { WHO_CAN_OPEN, bareAddress, isOwnAddress, reachOf } from '@/lib/addresses';
+import { readmeServer } from '@/lib/cardSharing';
+import { isRelayUrl } from '@/lib/embedsApi';
+import { localAddress } from '@/lib/partyApi';
+import type { EmbedSettingsPatch, EmbedSettingsResponse } from '@/types/embeds';
+import type { PartyHostState } from '@/types/party';
+
+const TITLE = 'Links';
+
+export interface LinksSettingsProps {
+  party: PartyHostState | null;
+  onOpenParty: () => void;
+  onOpenCards: () => void;
+}
+
+/** The addresses people outside open. Which of them a party or a card uses is chosen there. */
+export function LinksSettings(props: LinksSettingsProps) {
+  const { data, error, update } = useEmbedSettings(true);
+  if (!data) {
+    return (
+      <SettingsScene
+        title={TITLE}
+        lead={
+          error && (
+            <SettingsHint tone="danger">
+              Couldn&apos;t load these settings. {error.message}
+            </SettingsHint>
+          )
+        }
+        stage={null}
+      >
+        {null}
+      </SettingsScene>
+    );
+  }
+  return <LoadedLinks {...props} data={data} problem={error?.message ?? null} update={update} />;
+}
+
+function LoadedLinks({
+  party,
+  onOpenParty,
+  onOpenCards,
+  data,
+  problem,
+  update,
+}: LinksSettingsProps & {
+  data: EmbedSettingsResponse;
+  problem: string | null;
+  update: (patch: EmbedSettingsPatch) => Promise<boolean>;
+}) {
+  const { track } = useSettingsSave();
+  const { settings, default_relay_url: defaultRelay } = data;
+  const save = (patch: EmbedSettingsPatch) => track(update(patch));
+
+  const [anotherOpen, setAnotherOpen] = useState(settings.relay_url !== null);
+  const isAnother = anotherOpen || settings.relay_url !== null || !defaultRelay;
+  const relay = settings.relay_url ?? defaultRelay;
+
+  const page = window.location.origin;
+  const pageReach = reachOf(page);
+  const ownAddress = settings.public_base_url;
+  const ownReach = ownAddress ? reachOf(ownAddress) : null;
+
+  return (
+    <SettingsScene
+      title={TITLE}
+      stage={
+        <LinkMap
+          lanes={[
+            {
+              title: 'Party guests',
+              from: 'Phones',
+              route: partyRoute(party, relay, ownAddress),
+              action: 'Choose in Party queue',
+              onAction: onOpenParty,
+            },
+            {
+              title: 'README cards',
+              from: 'GitHub',
+              route: cardsRoute(data, relay),
+              action: 'Choose in Cards',
+              onAction: onOpenCards,
+            },
+          ]}
+        />
+      }
+    >
+      <SettingsGroup>
+        {defaultRelay && (
+          <Pick
+            label="Relay"
+            value={isAnother ? 'another' : 'default'}
+            options={[
+              { value: 'default', label: 'bside relay' },
+              { value: 'another', label: 'Another' },
+            ]}
+            onChange={(next) => {
+              setAnotherOpen(next === 'another');
+              if (next === 'default' && settings.relay_url !== null) save({ relay_url: null });
+            }}
+          >
+            {!isAnother && (
+              <SettingsHint>{bareAddress(defaultRelay)}, run by the author of bside.</SettingsHint>
+            )}
+          </Pick>
+        )}
+        {isAnother && (
+          <AddressRow
+            label="Relay address"
+            saved={settings.relay_url}
+            placeholder="https://relay.example.com"
+            isValid={isRelayUrl}
+            problem="The address has to start with https://"
+            onSave={(relay_url) => save({ relay_url })}
+          />
+        )}
+        <AddressRow
+          label="Your own address"
+          saved={ownAddress}
+          placeholder="https://bside.example.com"
+          isValid={isOwnAddress}
+          problem="The address has to start with https:// or http://"
+          onSave={(public_base_url) => save({ public_base_url })}
+        >
+          {ownReach && ownReach !== 'internet' && (
+            <SettingsHint tone="warning">{WHO_CAN_OPEN[ownReach]}</SettingsHint>
+          )}
+          {!ownAddress && pageReach === 'internet' && (
+            <button
+              type="button"
+              onClick={() => save({ public_base_url: page })}
+              className={TEXT_LINK_CLASS}
+            >
+              Use {bareAddress(page)}, where you are now
+            </button>
+          )}
+        </AddressRow>
+      </SettingsGroup>
+      <SettingsHint className="mt-4">
+        Your own address is a domain or a tunnel that leads to{' '}
+        {pageReach === 'computer' ? bareAddress(page) : 'this bside'}. It only goes into links and
+        does not open your dashboard to anyone.
+      </SettingsHint>
+      {problem && (
+        <SettingsHint tone="danger" className="mt-4">
+          {problem}
+        </SettingsHint>
+      )}
+    </SettingsScene>
+  );
+}
+
+function partyRoute(
+  party: PartyHostState | null,
+  relay: string | null,
+  ownAddress: string | null,
+): LinkRoute | null {
+  if (!party) return null;
+  const via = party.settings.guests_via;
+  if (via === 'relay' && relay) return { via: 'relay', address: relay };
+  if (via === 'own_address') return { via: 'direct', address: ownAddress };
+  return { via: 'direct', address: localAddress(party.network, window.location.origin).address };
+}
+
+function cardsRoute(data: EmbedSettingsResponse, relay: string | null): LinkRoute | null {
+  switch (readmeServer(data.settings)) {
+    case 'relay':
+      return { via: 'relay', address: relay };
+    case 'computer':
+      return { via: 'direct', address: data.settings.public_base_url };
+    case 'nobody':
+      return null;
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EmbedSettings } from '@/types/embeds';
-import { cardServer, serveCard, sharedAlong, type CardServer } from './cardSharing';
+import { cardRoot, cardServer, readmeServer, serveCard, sharedAlong, type CardServer } from './cardSharing';
 
 /** A fresh bside: every card is allowed, but nothing is open. */
 const FRESH: EmbedSettings = {
@@ -57,5 +57,43 @@ describe('serveCard', () => {
       'nobody',
       'computer',
     ]);
+  });
+});
+
+describe('readmeServer', () => {
+  it('is who serves any of the README cards, whatever OBS does', () => {
+    expect(readmeServer(FRESH)).toBe('nobody');
+    expect(readmeServer(after(FRESH, 'overlay', 'computer'))).toBe('nobody');
+    expect(readmeServer(after(FRESH, 'stats', 'relay'))).toBe('relay');
+    expect(readmeServer(after(FRESH, 'now-playing', 'computer'))).toBe('computer');
+  });
+});
+
+describe('cardRoot', () => {
+  const PAGE = 'http://192.168.1.5:8787';
+  const RELAY = 'https://relay.example.com/cards/k3j9x2m4p7qa';
+  const root = (settings: EmbedSettings, kind: Parameters<typeof cardRoot>[1]) =>
+    cardRoot(settings, kind, RELAY, PAGE);
+
+  it('never takes the address of the page for what GitHub loads', () => {
+    const own = after(FRESH, 'stats', 'computer');
+    expect(root(own, 'stats')).toBeNull();
+    expect(root({ ...own, public_base_url: 'https://bside.example.com' }, 'stats')).toBe(
+      'https://bside.example.com/embed',
+    );
+  });
+
+  it('gives OBS the address of the page unless the owner entered another', () => {
+    const own = after(FRESH, 'overlay', 'computer');
+    expect(root(own, 'overlay')).toBe('http://192.168.1.5:8787/embed');
+    expect(root({ ...own, public_base_url: 'https://bside.example.com' }, 'overlay')).toBe(
+      'https://bside.example.com/embed',
+    );
+  });
+
+  it('is on the relay for README cards that go there, and nowhere for hidden ones', () => {
+    const relayed = after(FRESH, 'stats', 'relay');
+    expect(root(relayed, 'stats')).toBe(RELAY);
+    expect(root(relayed, 'now-playing')).toBeNull();
   });
 });

@@ -24,6 +24,7 @@ use crate::spotify::{
     PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem,
     parse_spotify_track_uri, spotify_track_web_url,
 };
+use crate::update::Distribution;
 
 pub const DEFAULT_MAX_TRACKS_PER_GUEST: u32 = 3;
 pub const MIN_MAX_TRACKS_PER_GUEST: u32 = 1;
@@ -94,10 +95,20 @@ pub struct PartySettings {
     pub allow_duplicates: bool,
     pub require_name: bool,
     pub device_id: Option<String>,
-    /// The host's own address for the party. With one, no relay is used.
-    pub public_url: Option<String>,
-    /// Lets guests in through the relay.
-    pub use_relay: bool,
+    pub guests_via: GuestsVia,
+}
+
+/// Which way guests come in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestsVia {
+    /// Through the relay, from any network.
+    #[default]
+    Relay,
+    /// To the address the owner gave this bside, see [`PartyHostState::own_address`].
+    OwnAddress,
+    /// Straight to this bside, from the same network.
+    Local,
 }
 
 impl Default for PartySettings {
@@ -109,13 +120,15 @@ impl Default for PartySettings {
             allow_duplicates: false,
             require_name: false,
             device_id: None,
-            public_url: None,
-            use_relay: true,
+            guests_via: GuestsVia::default(),
         }
     }
 }
 
+/// Unknown fields are refused: a page from before `guests_via` says in another way that it wants no
+/// relay, and must not get one.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StartPartyRequest {
     #[serde(default)]
     pub room_name: Option<String>,
@@ -130,13 +143,13 @@ pub struct StartPartyRequest {
     #[serde(default)]
     pub device_id: Option<String>,
     #[serde(default)]
-    pub public_url: Option<String>,
-    #[serde(default)]
-    pub use_relay: Option<bool>,
+    pub guests_via: Option<GuestsVia>,
 }
 
-/// In the doubly optional fields `null` clears the setting and a missing field keeps it.
+/// In the doubly optional fields `null` clears the setting and a missing field keeps it. Unknown
+/// fields are refused as in [`StartPartyRequest`].
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdatePartySettingsRequest {
     #[serde(default, deserialize_with = "present")]
     pub room_name: Option<Option<String>>,
@@ -150,10 +163,8 @@ pub struct UpdatePartySettingsRequest {
     pub require_name: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     pub device_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present")]
-    pub public_url: Option<Option<String>>,
     #[serde(default)]
-    pub use_relay: Option<bool>,
+    pub guests_via: Option<GuestsVia>,
 }
 
 fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
@@ -190,8 +201,32 @@ pub struct PartyRelayStatus {
     pub message: Option<String>,
 }
 
+/// What bside runs as. It decides how phones on the same network can get to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunsAs {
+    /// The `bside` program, which listens where `--host` says.
+    #[default]
+    Program,
+    /// In a container, where its own address and port mean nothing to anyone outside.
+    Container,
+    /// The desktop app, which only this computer can open.
+    App,
+}
+
+impl From<Distribution> for RunsAs {
+    fn from(distribution: Distribution) -> Self {
+        match distribution {
+            Distribution::Cli => Self::Program,
+            Distribution::Docker => Self::Container,
+            Distribution::DesktopBundle | Distribution::DesktopArchive => Self::App,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartyNetworkInfo {
+    pub runs_as: RunsAs,
     pub bind_host: String,
     pub port: u16,
     pub is_lan_accessible: bool,
@@ -203,6 +238,7 @@ pub struct PartyNetworkInfo {
 impl Default for PartyNetworkInfo {
     fn default() -> Self {
         Self {
+            runs_as: RunsAs::default(),
             bind_host: "127.0.0.1".to_string(),
             port: 8787,
             is_lan_accessible: false,
@@ -214,8 +250,15 @@ impl Default for PartyNetworkInfo {
 }
 
 impl PartyNetworkInfo {
-    pub fn from_bind(bind_ip: IpAddr, port: u16, allowed_hosts: Vec<String>) -> Self {
+    pub fn from_bind(
+        runs_as: RunsAs,
+        bind_ip: IpAddr,
+        port: u16,
+        allowed_hosts: Vec<String>,
+    ) -> Self {
         let lan_ip = match bind_ip {
+            // It would be the address of the container, which phones cannot reach.
+            _ if runs_as == RunsAs::Container => None,
             IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4.to_string()),
             _ => detect_lan_ipv4().map(|ip| ip.to_string()),
         };
@@ -225,6 +268,7 @@ impl PartyNetworkInfo {
         };
         let suggested_lan_url = lan_ip.as_ref().map(|ip| format!("http://{ip}:{port}"));
         Self {
+            runs_as,
             bind_host: bind_ip.to_string(),
             port,
             is_lan_accessible,
@@ -295,6 +339,8 @@ pub struct PartyHostState {
     pub stats: PartyStats,
     pub network: PartyNetworkInfo,
     pub relay: PartyRelayStatus,
+    /// Where the owner says this bside can be reached, whether or not guests are sent there.
+    pub own_address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,7 +452,8 @@ pub struct GuestTrackMetadataHint {
 #[derive(Debug, Clone, Default)]
 pub struct PartyGuardSnapshot {
     pub active_code: Option<String>,
-    pub public_url_host: Option<String>,
+    /// Host name of the owner's address while guests are sent there.
+    pub own_address_host: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -519,6 +566,7 @@ struct PartyInner {
     next_entry_id: u64,
     network: PartyNetworkInfo,
     relay: PartyRelayStatus,
+    own_address: Option<String>,
 }
 
 impl PartyInner {
@@ -536,6 +584,7 @@ impl PartyInner {
             next_entry_id: 1,
             network,
             relay: PartyRelayStatus::default(),
+            own_address: None,
         }
     }
 
@@ -552,8 +601,7 @@ impl PartyInner {
 
     fn wants_relay(&self) -> bool {
         self.is_active()
-            && self.settings.use_relay
-            && self.settings.public_url.is_none()
+            && self.settings.guests_via == GuestsVia::Relay
             && self.relay.server.is_some()
     }
 
@@ -777,6 +825,7 @@ impl PartyInner {
             },
             network: self.network.clone(),
             relay: self.relay.clone(),
+            own_address: self.own_address.clone(),
         }
     }
 
@@ -849,14 +898,14 @@ impl PartyInner {
         if !self.is_active() {
             return PartyGuardSnapshot::default();
         }
-        let public_url_host = self
-            .settings
-            .public_url
+        let own_address_host = self
+            .own_address
             .as_deref()
-            .and_then(extract_public_url_host);
+            .filter(|_| self.settings.guests_via == GuestsVia::OwnAddress)
+            .and_then(host_name_of);
         PartyGuardSnapshot {
             active_code: self.code.clone(),
-            public_url_host,
+            own_address_host,
         }
     }
 }
@@ -880,6 +929,11 @@ impl PartyManager {
             host_tx,
             guest_notify_tx,
         }
+    }
+
+    pub fn with_guests_via(mut self, guests_via: GuestsVia) -> Self {
+        self.inner.get_mut().settings.guests_via = guests_via;
+        self
     }
 
     pub fn subscribe_host(&self) -> broadcast::Receiver<PartyHostState> {
@@ -947,7 +1001,7 @@ impl PartyManager {
             inner.host_name = Some(name);
         }
 
-        apply_start_settings(&mut inner.settings, req)?;
+        apply_start_settings(&mut inner.settings, req);
 
         if !inner.is_active() {
             inner.code = Some(generate_room_code());
@@ -1032,7 +1086,7 @@ impl PartyManager {
     ) -> Result<PartyHostState, PartyError> {
         let now_ms = Utc::now().timestamp_millis();
         let mut inner = self.inner.lock().await;
-        apply_update_settings(&mut inner.settings, req)?;
+        apply_update_settings(&mut inner.settings, req);
         inner.updated_at_ms = now_ms;
         inner.refresh_relay();
         Ok(self.publish_locked(&inner))
@@ -1130,15 +1184,19 @@ impl PartyManager {
 
     // --- The relay's side of the party ---
 
-    /// Sets the relay parties go through, `None` if there is none.
-    pub async fn set_relay_server(&self, server: Option<String>) {
+    /// Sets the addresses parties can use: that of the relay and the owner's own.
+    pub async fn set_addresses(&self, relay_server: Option<String>, own_address: Option<String>) {
         let mut inner = self.inner.lock().await;
-        if inner.relay.server != server {
-            inner.relay.server = server;
+        if inner.relay.server == relay_server && inner.own_address == own_address {
+            return;
+        }
+        if inner.relay.server != relay_server {
+            inner.relay.server = relay_server;
             inner.reset_relay();
             inner.refresh_relay();
-            self.publish_locked(&inner);
         }
+        inner.own_address = own_address;
+        self.publish_locked(&inner);
     }
 
     /// Code of the party that should have a room on the relay right now.
@@ -1561,39 +1619,13 @@ fn sanitize_room_name(raw: Option<String>) -> Option<String> {
     }
 }
 
-pub fn normalize_public_url(raw: Option<String>) -> Result<Option<String>, PartyError> {
-    let Some(raw) = raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    let parsed = Url::parse(&raw).map_err(|_| {
-        PartyError::new(
-            PartyErrorCode::InvalidInput,
-            "Public URL must be a valid http:// or https:// URL (e.g. https://party.example.com)",
-        )
-    })?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        return Err(PartyError::new(
-            PartyErrorCode::InvalidInput,
-            "Public URL must use http:// or https:// with a valid host name",
-        ));
-    }
-    let mut clean = parsed.clone();
-    clean.set_query(None);
-    clean.set_fragment(None);
-    let formatted = clean.as_str().trim_end_matches('/').to_string();
-    Ok(Some(formatted))
-}
-
-pub fn extract_public_url_host(url: &str) -> Option<String> {
+fn host_name_of(url: &str) -> Option<String> {
     let parsed = Url::parse(url).ok()?;
     let host = parsed.host_str()?;
     Some(host.trim_end_matches('.').to_ascii_lowercase())
 }
 
-fn apply_start_settings(
-    settings: &mut PartySettings,
-    req: StartPartyRequest,
-) -> Result<(), PartyError> {
+fn apply_start_settings(settings: &mut PartySettings, req: StartPartyRequest) {
     if let Some(room_name) = req.room_name {
         settings.room_name = sanitize_room_name(Some(room_name));
     }
@@ -1612,19 +1644,12 @@ fn apply_start_settings(
     if let Some(device_id) = req.device_id {
         settings.device_id = non_empty_trimmed(Some(device_id));
     }
-    if let Some(public_url) = req.public_url {
-        settings.public_url = normalize_public_url(Some(public_url))?;
+    if let Some(guests_via) = req.guests_via {
+        settings.guests_via = guests_via;
     }
-    if let Some(use_relay) = req.use_relay {
-        settings.use_relay = use_relay;
-    }
-    Ok(())
 }
 
-fn apply_update_settings(
-    settings: &mut PartySettings,
-    req: UpdatePartySettingsRequest,
-) -> Result<(), PartyError> {
+fn apply_update_settings(settings: &mut PartySettings, req: UpdatePartySettingsRequest) {
     if let Some(room_name) = req.room_name {
         settings.room_name = sanitize_room_name(room_name);
     }
@@ -1643,13 +1668,9 @@ fn apply_update_settings(
     if let Some(device_id) = req.device_id {
         settings.device_id = non_empty_trimmed(device_id);
     }
-    if let Some(public_url) = req.public_url {
-        settings.public_url = normalize_public_url(public_url)?;
+    if let Some(guests_via) = req.guests_via {
+        settings.guests_via = guests_via;
     }
-    if let Some(use_relay) = req.use_relay {
-        settings.use_relay = use_relay;
-    }
-    Ok(())
 }
 
 pub fn normalize_room_code(raw: &str) -> String {
@@ -1853,7 +1874,7 @@ mod tests {
                     room_name: Some("Friday Vinyl".to_string()),
                     max_tracks_per_guest: Some(2),
                     cooldown_secs: Some(0),
-                    public_url: Some("https://jukebox.example.com/".to_string()),
+                    guests_via: Some(GuestsVia::OwnAddress),
                     ..Default::default()
                 },
                 Some("Alex".to_string()),
@@ -1864,14 +1885,6 @@ mod tests {
         assert_eq!(started.status, PartyStatus::Open);
         let code1 = started.code.clone().expect("room code");
         assert_eq!(code1.len(), ROOM_CODE_LEN);
-        assert_eq!(
-            started.settings.public_url.as_deref(),
-            Some("https://jukebox.example.com")
-        );
-        assert_eq!(
-            mgr.guard_snapshot().public_url_host.as_deref(),
-            Some("jukebox.example.com")
-        );
 
         // Pause blocks queuing but keeps room visible
         let paused = mgr.pause().await.expect("pause");
@@ -2083,20 +2096,69 @@ mod tests {
     #[test]
     fn only_null_clears_a_setting() {
         let parse = |json| serde_json::from_str::<UpdatePartySettingsRequest>(json).unwrap();
-        assert_eq!(parse("{}").public_url, None);
-        assert_eq!(parse(r#"{"public_url":null}"#).public_url, Some(None));
-        let set = parse(r#"{"public_url":"https://a.example"}"#).public_url;
-        assert_eq!(set, Some(Some("https://a.example".to_string())));
+        assert_eq!(parse("{}").room_name, None);
+        assert_eq!(parse(r#"{"room_name":null}"#).room_name, Some(None));
+        let set = parse(r#"{"room_name":"Friday"}"#).room_name;
+        assert_eq!(set, Some(Some("Friday".to_string())));
     }
 
     #[test]
-    fn normalizes_public_urls_and_rejects_invalid() {
+    fn a_page_from_before_guests_via_gets_no_relay_it_did_not_want() {
+        for json in [r#"{"use_relay":false}"#, r#"{"public_url":"https://a.example"}"#] {
+            assert!(serde_json::from_str::<StartPartyRequest>(json).is_err(), "{json}");
+            assert!(
+                serde_json::from_str::<UpdatePartySettingsRequest>(json).is_err(),
+                "{json}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn guests_are_sent_to_the_own_address_only_when_the_host_wants_that() {
+        let mgr = PartyManager::new(Arc::new(MockAdapter::new()), PartyNetworkInfo::default());
+        let own = || Some("https://Jukebox.example.com:8443/".to_string());
+        mgr.set_addresses(Some("https://relay.example".to_string()), own())
+            .await;
+        let state = mgr.start(StartPartyRequest::default(), None).await.unwrap();
+        assert_eq!(state.own_address, own());
+        assert!(mgr.code_for_relay().await.is_some(), "the relay is the default");
+        assert_eq!(mgr.guard_snapshot().own_address_host, None);
+
+        let via = async |guests_via| {
+            let request = UpdatePartySettingsRequest {
+                guests_via: Some(guests_via),
+                ..Default::default()
+            };
+            mgr.update_settings(request).await.unwrap()
+        };
+        via(GuestsVia::OwnAddress).await;
+        assert_eq!(mgr.code_for_relay().await, None);
         assert_eq!(
-            normalize_public_url(Some("https://jukebox.ts.net/".to_string())).unwrap(),
-            Some("https://jukebox.ts.net".to_string())
+            mgr.guard_snapshot().own_address_host.as_deref(),
+            Some("jukebox.example.com")
         );
-        assert_eq!(normalize_public_url(Some("   ".to_string())).unwrap(), None);
-        assert!(normalize_public_url(Some("ftp://bad.example".to_string())).is_err());
-        assert!(normalize_public_url(Some("not-a-url".to_string())).is_err());
+
+        // Without an address the relay does not step in: the host has turned it down.
+        mgr.set_addresses(Some("https://relay.example".to_string()), None)
+            .await;
+        assert_eq!(mgr.code_for_relay().await, None);
+        assert_eq!(mgr.guard_snapshot().own_address_host, None);
+
+        via(GuestsVia::Local).await;
+        assert_eq!(mgr.code_for_relay().await, None);
+    }
+
+    #[test]
+    fn a_container_does_not_offer_its_own_address() {
+        let everywhere = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+        let inside = PartyNetworkInfo::from_bind(RunsAs::Container, everywhere, 8787, Vec::new());
+        assert_eq!((inside.lan_ip, inside.suggested_lan_url), (None, None));
+
+        let fixed = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5));
+        let outside = PartyNetworkInfo::from_bind(RunsAs::Program, fixed, 8787, Vec::new());
+        assert_eq!(
+            outside.suggested_lan_url.as_deref(),
+            Some("http://192.168.1.5:8787")
+        );
     }
 }

@@ -598,16 +598,16 @@ async fn the_owner_can_do_without_the_relay() {
         .await;
     };
 
-    let state = settings(json!({ "public_url": "https://party.example.com" })).await;
+    let state = settings(json!({ "guests_via": "own_address" })).await;
     assert_eq!(
         (state.relay.state, state.relay.url),
         (PartyRelayState::Off, None)
     );
     rooms(0).await;
-    settings(json!({ "public_url": null })).await;
+    settings(json!({ "guests_via": "relay" })).await;
     host.relay_status(PartyRelayState::Online).await;
     rooms(1).await;
-    settings(json!({ "use_relay": false })).await;
+    settings(json!({ "guests_via": "local" })).await;
     rooms(0).await;
     assert_eq!(
         host.party.host_state().await.relay.state,

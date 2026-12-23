@@ -21,6 +21,7 @@ export interface PartySettingsDialogProps {
   state: PartyHostState;
   devices: { id: string; name: string }[];
   defaultRoomName: string;
+  onOpenLinks: () => void;
 }
 
 /** Room settings for a running party. Every change applies at once, like the app's settings. */
@@ -31,6 +32,7 @@ export function PartySettingsDialog({
   state,
   devices,
   defaultRoomName,
+  onOpenLinks,
 }: PartySettingsDialogProps) {
   const saving = party.pendingAction === 'settings';
 
@@ -100,6 +102,10 @@ export function PartySettingsDialog({
                     state={state}
                     devices={devices}
                     defaultRoomName={defaultRoomName}
+                    onOpenLinks={() => {
+                      onOpenChange(false);
+                      onOpenLinks();
+                    }}
                   />
                 </motion.div>
               </Dialog.Content>
@@ -112,29 +118,23 @@ export function PartySettingsDialog({
 }
 
 /**
- * Mounted while the dialog is open, so the name and link fields start from the saved values each
- * time it opens and are saved on blur or Enter.
+ * Mounted while the dialog is open, so the name starts from the saved one each time it opens. It is
+ * saved on blur or Enter.
  */
 function RoomSettingsBody({
   party,
   state,
   devices,
   defaultRoomName,
+  onOpenLinks,
 }: Omit<PartySettingsDialogProps, 'open' | 'onOpenChange'>) {
   const { settings } = state;
   const [roomName, setRoomName] = useState(settings.room_name ?? '');
-  const [publicUrl, setPublicUrl] = useState(settings.public_url ?? '');
 
   const commitRoomName = () => {
     const next = roomName.trim();
     if (next !== (settings.room_name ?? '')) {
       void party.updateSettings({ room_name: next || null });
-    }
-  };
-  const commitPublicUrl = () => {
-    const next = publicUrl.trim();
-    if (next !== (settings.public_url ?? '')) {
-      void party.updateSettings({ public_url: next || null });
     }
   };
 
@@ -147,13 +147,12 @@ function RoomSettingsBody({
         onRoomNameChange={setRoomName}
         onRoomNameCommit={commitRoomName}
         roomNamePlaceholder={defaultRoomName}
-        publicUrl={publicUrl}
-        onPublicUrlChange={setPublicUrl}
-        onPublicUrlCommit={commitPublicUrl}
-        useRelay={settings.use_relay}
-        onUseRelayChange={(use_relay) => void party.updateSettings({ use_relay })}
+        guestsVia={settings.guests_via}
+        onGuestsViaChange={(guests_via) => void party.updateSettings({ guests_via })}
         relay={state.relay}
+        ownAddress={state.own_address}
         network={state.network}
+        onOpenLinks={onOpenLinks}
         devices={devices}
         deviceId={settings.device_id}
         onDeviceChange={(id) => void party.updateSettings({ device_id: id })}

@@ -4,7 +4,7 @@
 bside relay --client-ip-header CF-Connecting-IP   # behind Cloudflare
 ```
 
-The relay listens on `127.0.0.1:8790` and speaks plain HTTP, so put a proxy with HTTPS in front of it. It needs no Spotify account and serves nothing but the cards and the pages for party guests. In `relay.db` it keeps one row per bside that shares cards, and the key it signs room codes with. Parties are only in memory. If you keep `relay.db`, their links survive a restart of the relay.
+The relay listens on `127.0.0.1:8790` and speaks plain HTTP, so put a proxy with HTTPS in front of it. To use it, enter its address under **Settings → Links**: cards and parties that go through a relay then use yours. It needs no Spotify account and serves nothing but the cards and the pages for party guests. In `relay.db` it keeps one row per bside that shares cards, and the key it signs room codes with. Parties are only in memory. If you keep `relay.db`, their links survive a restart of the relay.
 
 - The cards are under `/cards/`, the pages for guests under `/p/`, and bside talks to the relay under `/api/v1/`. If the host name also serves something else, pass on all three paths.
 - The host of a party holds a WebSocket open at `/api/v1/party/host`, and guests read an event stream under `/p/`. The proxy must allow WebSockets and must not buffer or cache these answers. Caddy and Cloudflare do that by themselves; nginx needs the `Upgrade` and `Connection` headers and `proxy_read_timeout` above 30 seconds.

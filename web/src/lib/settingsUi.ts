@@ -1,10 +1,17 @@
-export type SettingsTab = 'account' | 'listen-along' | 'notifications' | 'embeds' | 'about';
+export type SettingsTab =
+  | 'account'
+  | 'listen-along'
+  | 'notifications'
+  | 'embeds'
+  | 'links'
+  | 'about';
 
 export const SETTINGS_TABS: readonly SettingsTab[] = [
   'account',
   'listen-along',
   'notifications',
   'embeds',
+  'links',
   'about',
 ];
 

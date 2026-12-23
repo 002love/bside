@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use tokio::sync::watch;
 
 use super::MIN_POLL_INTERVAL_SECS;
+use super::api::party::load_guests_via;
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
 use super::live::{LiveHub, spawn_live_stream};
@@ -159,11 +160,17 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         .iter()
         .map(str::to_string)
         .collect();
-    let party_network = PartyNetworkInfo::from_bind(addr.ip(), addr.port(), allowed_host_names);
-    let party = Arc::new(PartyManager::new(
-        Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
-        party_network,
-    ));
+    let party_network = PartyNetworkInfo::from_bind(
+        config.distribution.into(),
+        addr.ip(),
+        addr.port(),
+        allowed_host_names,
+    );
+    let party_adapter = Arc::new(HubPartyAdapter::new(Arc::clone(&player)));
+    let party = Arc::new(
+        PartyManager::new(party_adapter, party_network)
+            .with_guests_via(load_guests_via(&config.db_path)),
+    );
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     // Genres are only worth fetching for a process that writes listens; with `--no-log`

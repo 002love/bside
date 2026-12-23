@@ -1,3 +1,4 @@
+import { LOCAL_EMBED_ROOT } from '@/lib/embedsApi';
 import type { EmbedKind, EmbedSettings, EmbedSettingsPatch } from '@/types/embeds';
 
 /** Who hands a card to people outside. */
@@ -16,6 +17,43 @@ export function cardServer(settings: EmbedSettings, kind: EmbedKind): CardServer
   if (!settings[SHOW_KEY[kind]]) return 'nobody';
   if (kind !== 'overlay' && settings.relay_enabled) return 'relay';
   return settings.enabled ? 'computer' : 'nobody';
+}
+
+/** Who serves the README cards: they share one. */
+export function readmeServer(settings: EmbedSettings): CardServer {
+  const servers = README_KINDS.map((kind) => cardServer(settings, kind));
+  return servers.find((server) => server !== 'nobody') ?? 'nobody';
+}
+
+/**
+ * Where this bside hands out the card. The address of the page is fine for OBS, which runs where
+ * people open bside. For GitHub it would only be a guess, and in most homes a wrong one.
+ */
+export function servedAt(
+  settings: EmbedSettings,
+  kind: EmbedKind,
+  pageOrigin: string,
+): string | null {
+  return settings.public_base_url ?? (kind === 'overlay' ? pageOrigin : null);
+}
+
+/** What comes before the file name in the address of a card, `null` while nobody else can load it. */
+export function cardRoot(
+  settings: EmbedSettings,
+  kind: EmbedKind,
+  relayRoot: string | null,
+  pageOrigin: string,
+): string | null {
+  switch (cardServer(settings, kind)) {
+    case 'nobody':
+      return null;
+    case 'relay':
+      return relayRoot;
+    case 'computer': {
+      const address = servedAt(settings, kind, pageOrigin);
+      return address && `${address}${LOCAL_EMBED_ROOT}`;
+    }
+  }
 }
 
 /** The other README card, if someone serves it too: it moves along with this one. */

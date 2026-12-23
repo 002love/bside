@@ -89,8 +89,7 @@ pub async fn keep_open(state: AppState, shutdown: watch::Receiver<bool>) {
     let mut room: Option<OwnRoom> = None;
     let mut failures = 0;
     while !wishes.is_over {
-        let server = host.state.embeds.relay_server();
-        host.state.party.set_relay_server(server).await;
+        host.state.pass_addresses_to_party().await;
         let Some(wanted) = wishes.current().await else {
             room = None;
             wishes.next_change().await;
