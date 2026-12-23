@@ -1,0 +1,57 @@
+# Data and privacy
+
+## Where your data is
+
+Everything bside records lives in one directory on your machine:
+
+| OS | Default data directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/bside/` |
+| Linux | `~/.local/share/bside/` (respects `$XDG_DATA_HOME`) |
+| Windows | `%LOCALAPPDATA%\bside\` |
+
+| File | Contents |
+| --- | --- |
+| `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
+| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens, sessions, contexts, profiles, changelog, social graph |
+| `bside.log` | Output of the background service |
+| `relay.db` | Only if you run `bside relay`: the latest state of every card on it, and the key it signs party codes with |
+
+- Override the locations with `--cache-dir <DIR>` and `--db <PATH>`. `bside service install` writes them into the service definition. The desktop app always uses the defaults, so it shares data with the CLI.
+- To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
+
+## What leaves your computer
+
+There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay and the party queue. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts. `bside demo` never contacts the shared relay, and gets its pictures from Deezer.
+
+### Update check
+
+bside asks GitHub once a day for the number of the newest version. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → About**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.
+
+### Lyrics
+
+Lyrics come from Spotify. If you open them in the player and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. LRCLIB also sees your IP address and which version of bside you have.
+
+### Cards through a relay
+
+They are off by default, and bside does not contact a relay for them until you turn them on. The server is the shared relay at `bside.dentry.rocks`, run by the author of bside, or the one whose address you enter. While they are on:
+
+- **What is sent**: the track you are playing or played last (title, artists, its Spotify link unless it is a local file, cover address and colours, length, position, whether it is paused), and for the last 7, 30 and 90 days your totals per day or week for plays, minutes and different tracks, with the names and cover colours of the artists your cards show. Never your Spotify name or credentials, single plays from your history, or anything about your friends. Like any server, the relay also sees your IP address; it uses it to limit new registrations and does not save it.
+- **When**: when the track changes, is paused or skipped to another position, at most every 15 seconds; at least every 5 minutes while music plays; totals every 15 minutes if they changed. If you turn off the now-playing or the stats card in the settings, that part is not sent.
+- **Who sees it**: anyone who has the card address. The relay keeps only the latest state, no history.
+- **Your readers**: GitHub loads the cards for them, so the relay does not see who looks at your README. A click on the now-playing card goes through the relay, which then sees the reader's IP address. It does not save it.
+- **How to delete it**: turn the switch off. bside asks the relay to delete your slot at once, and the settings tell you if the relay did not answer; bside then tries again until it does. A card can stay in caches for about 20 seconds more. A slot that hears nothing for 30 days is deleted by itself. If you turn the switch on again, you get the same address back.
+
+### Party queue
+
+It goes through the same relay by default, so guests can join from any network. bside contacts the relay for it when you start the party, not before, and closes the connection when the party ends. While it runs:
+
+- **What the relay passes on**: the name of the room, which contains your Spotify display name unless you choose another; what is playing and the next songs in your queue; the songs guests added and the names they gave; what guests search for and what is found. Never your credentials, your history or anything about your friends.
+- **What it keeps**: nothing. The current state is in memory until the party ends, or until you have been offline for 15 minutes. It is neither saved nor written to a log.
+- **Who sees it**: anyone who has the link. The code in it is random, and guessing codes is limited. The relay itself could read what it passes on, so use your own address or [your own relay](relay.md) if you would rather not trust ours.
+- **Your guests**: the relay sees their IP address, like any server, and tells it to your bside, so that blocking someone works. Both only keep it in memory. A cookie with a random id, valid for a day, lets the relay recognise a guest who comes back. Their browser loads covers from Spotify's CDN and fonts from Google Fonts.
+- **How to turn it off**: switch off **Open to any network** in the room settings before you start. Like all room settings, it is back to its default after a restart of bside.
+
+## Who can open your dashboard
+
+That depends on how you start it and whether it has a password: [Password and access from other devices](access.md).
