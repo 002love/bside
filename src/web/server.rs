@@ -19,6 +19,9 @@ use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::TransportPreference;
 use crate::update::{Distribution, UpdateHub};
 
+/// How long requests may still take once the server is told to stop.
+const OPEN_REQUESTS_GRACE: Duration = Duration::from_secs(1);
+
 pub struct UiConfig {
     pub cache_dir: PathBuf,
     pub db_path: PathBuf,
@@ -187,8 +190,13 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             relay_until: Some(shutdown_rx.clone()),
         },
     );
-    let mut server_shutdown_rx = shutdown_rx;
+    let mut server_shutdown_rx = shutdown_rx.clone();
+    let mut grace_shutdown_rx = shutdown_rx;
     let task = tokio::spawn(async move {
+        let shutdown_grace = async move {
+            let _ = grace_shutdown_rx.wait_for(|stopping| *stopping).await;
+            tokio::time::sleep(OPEN_REQUESTS_GRACE).await;
+        };
         let shutdown_fut = async move {
             if *server_shutdown_rx.borrow() {
                 return;
@@ -196,14 +204,19 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             let _ = server_shutdown_rx.changed().await;
         };
 
-        if let Err(err) = axum::serve(
+        let serve = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(shutdown_fut)
-        .await
-        {
-            eprintln!("[error] Embedded web server exited with error: {err:#}");
+        .with_graceful_shutdown(shutdown_fut);
+        tokio::select! {
+            result = serve => {
+                if let Err(err) = result {
+                    eprintln!("[error] Embedded web server exited with error: {err:#}");
+                }
+            }
+            // An open page keeps its event streams open for as long as it is there.
+            _ = shutdown_grace => {}
         }
 
         if let Some(handle) = stream_handle {
