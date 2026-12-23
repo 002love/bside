@@ -213,29 +213,6 @@ volumes:
 
 The first time you open it from another device, bside offers to set a [password](#password). Without one, everyone on your network can open the dashboard and control your Spotify. Don't forward the port to the internet: to reach bside from outside, use [Tailscale](#tailscale).
 
-### On a home server
-
-Save this as `compose.yaml` on the server, run `docker compose up -d` and open `http://<server-ip>:8787` from any device at home. You don't need the rest of the repository.
-
-```yaml
-services:
-  bside:
-    image: ghcr.io/002love/bside:latest
-    ports:
-      - "8787:8787"
-    environment:
-      TZ: Europe/Berlin                       # your time zone, for stats and the heatmap
-      # BSIDE_ALLOWED_HOSTS: homeserver.local # to open bside by name instead of by IP
-    volumes:
-      - bside-data:/data
-    restart: unless-stopped
-
-volumes:
-  bside-data:
-```
-
-This lets everyone on your network open the dashboard and control your Spotify, so use it only on a network you trust, and don't forward the port to the internet.
-
 ### Signing in to Spotify from a container
 
 Inside a container, the usual OAuth callback listener on `127.0.0.1:8898` is the container's own loopback, unreachable through `-p`. Finish the login by pasting the redirect URL instead:
