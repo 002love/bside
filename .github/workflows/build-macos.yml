@@ -190,5 +190,5 @@ jobs:
         with:
           name: assets-${{ inputs.asset_suffix }}
           path: dist/*
-          retention-days: 1
+          retention-days: 7
           overwrite: true

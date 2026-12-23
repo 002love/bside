@@ -87,7 +87,7 @@ Pass `--seed <N>` to get a different dataset. The same seed always produces the 
 
 ## Updating
 
-bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it.
+bside looks for a new version once a day and tells you in the dashboard. It installs nothing until you ask for it. A Mac can hear about a new version a little later than other computers, because the macOS files are built last.
 
 - **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
 - **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.19.0 do not have this command, so run the [installer](#macos-and-linux) again.

@@ -55,6 +55,16 @@ detect_arch() {
     esac
 }
 
+# macOS is built last and joins a release that is already out. Prints the newest release that has
+# this archive for a Mac, or nothing.
+newest_with_macos() {
+    releases="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: bside-installer" "https://api.github.com/repos/${REPO}/releases?per_page=10")" \
+        || return 0
+    printf '%s\n' "${releases}" | tr ',' '\n' \
+        | sed -n "s|.*/releases/download/\(v[0-9.]*\)/${BINARY_NAME}-v[0-9.]*-${arch}-macos\.tar\.gz\".*|\1|p" \
+        | head -n 1
+}
+
 resolve_version() {
     if [ -n "${BSIDE_VERSION:-}" ]; then
         case "${BSIDE_VERSION}" in
@@ -75,6 +85,19 @@ resolve_version() {
     tag="$(printf '%s\n' "${response}" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
     if [ -z "${tag}" ]; then
         err "could not determine latest release tag from GitHub API response"
+    fi
+
+    if [ "${os}" = macos ]; then
+        case "${response}" in
+            *"/${BINARY_NAME}-${tag}-${arch}-macos.tar.gz\""*) ;;
+            *)
+                older="$(newest_with_macos)"
+                if [ -n "${older}" ]; then
+                    say "${BINARY_NAME} ${tag} is not built for your Mac yet, so you get ${older}." >&2
+                    tag="${older}"
+                fi
+                ;;
+        esac
     fi
 
     printf '%s' "${tag}"

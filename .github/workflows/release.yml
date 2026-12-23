@@ -177,7 +177,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-          retention-days: 1
+          retention-days: 7
 
   build-linux-cli:
     name: Build Linux CLI (${{ matrix.asset_suffix }})
@@ -245,7 +245,7 @@ jobs:
         with:
           name: cli-${{ matrix.asset_suffix }}
           path: dist/*
-          retention-days: 1
+          retention-days: 7
 
   publish-linux-release:
     name: Publish Linux CLI (fast server deploy)
@@ -477,7 +477,7 @@ jobs:
         with:
           name: assets-windows
           path: dist/*
-          retention-days: 1
+          retention-days: 7
 
   build-linux-desktop:
     name: Build Desktop (x86_64-linux)
@@ -668,30 +668,13 @@ jobs:
         with:
           name: assets-linux-desktop
           path: dist/*
-          retention-days: 1
+          retention-days: 7
 
+  # Windows and Linux do not wait for macOS: GitHub can take long to hand out a Mac, or fail to.
   publish-release:
-    name: Promote GitHub Release to Latest (all CLI + Desktop)
-    needs:
-      - prepare
-      - build-linux-cli
-      - build-macos-arm64
-      - build-macos-arm64-retry
-      - build-macos-x64
-      - build-macos-x64-retry
-      - build-windows
-      - build-linux-desktop
-      - publish-linux-release
-    if: >-
-      always() && !cancelled() &&
-      needs.prepare.result == 'success' &&
-      needs.prepare.outputs.skip != 'true' &&
-      needs.build-linux-cli.result == 'success' &&
-      needs.build-windows.result == 'success' &&
-      needs.build-linux-desktop.result == 'success' &&
-      needs.publish-linux-release.result == 'success' &&
-      (needs.build-macos-arm64.result == 'success' || needs.build-macos-arm64-retry.result == 'success') &&
-      (needs.build-macos-x64.result == 'success' || needs.build-macos-x64-retry.result == 'success')
+    name: Promote GitHub Release to Latest (Windows + Linux)
+    needs: [prepare, build-linux-cli, build-windows, build-linux-desktop, publish-linux-release]
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -701,6 +684,124 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.ref }}
+
+      # An older tag that is built again has an older script, which wants macOS to be there.
+      - name: Checkout the current release scripts
+        uses: actions/checkout@v7
+        with:
+          path: current
+          sparse-checkout: scripts
+
+      - name: Download Linux CLI artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: cli-*
+          path: dist
+          merge-multiple: true
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: assets-windows
+          path: dist
+          merge-multiple: true
+
+      - name: Download Linux desktop artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: assets-linux-desktop
+          path: dist
+          merge-multiple: true
+
+      - name: Write the update manifest
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CAN_SIGN: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/updater-manifest.mjs ]]; then
+            echo "::notice::${TAG} is older than the updater, so it gets no latest.json."
+          elif [[ "${CAN_SIGN}" != "true" ]]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set, so ${TAG} gets no latest.json."
+          else
+            node current/scripts/updater-manifest.mjs "${TAG}" dist src-tauri/tauri.conf.json
+          fi
+
+      - name: Generate combined SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          files=(*.tar.gz *.zip *.dmg *.msi *-setup.exe *.AppImage *.deb *.rpm)
+          LC_ALL=C sha256sum "${files[@]}" | LC_ALL=C sort -k 2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      # The action edits the release before it uploads anything. In one step the release would be
+      # Latest for a while without its files, and everyone who looks for an update would miss it.
+      - name: Upload all files to the prerelease
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: bside ${{ needs.prepare.outputs.tag }}
+          prerelease: true
+          make_latest: "false"
+          files: |
+            dist/*-windows.zip
+            dist/*-windows.zip.sha256
+            dist/*.msi
+            dist/*-setup.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*-desktop.tar.gz
+            dist/SHA256SUMS.txt
+            dist/latest.json
+
+      - name: Promote the release to Latest
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: bside ${{ needs.prepare.outputs.tag }}
+          prerelease: false
+          make_latest: "true"
+
+  # Adds macOS to the release once it is built. When only one architecture made it, that one is
+  # added, and running the failed jobs again adds the other. This changes nothing but the files,
+  # so it is safe even when a newer version is out by then.
+  publish-macos:
+    name: Add macOS to the GitHub Release
+    needs:
+      - prepare
+      - publish-release
+      - build-macos-arm64
+      - build-macos-arm64-retry
+      - build-macos-x64
+      - build-macos-x64-retry
+    if: >-
+      !cancelled() &&
+      needs.publish-release.result == 'success' &&
+      (needs.build-macos-arm64.result == 'success' ||
+      needs.build-macos-arm64-retry.result == 'success' ||
+      needs.build-macos-x64.result == 'success' ||
+      needs.build-macos-x64-retry.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      # An older tag that is built again has an older script, which wants macOS to be there.
+      - name: Checkout the current release scripts
+        uses: actions/checkout@v7
+        with:
+          path: current
+          sparse-checkout: scripts
 
       - name: Download Linux CLI artifacts
         uses: actions/download-artifact@v8
@@ -728,7 +829,7 @@ jobs:
           elif [[ "${CAN_SIGN}" != "true" ]]; then
             echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set, so ${TAG} gets no latest.json."
           else
-            node scripts/updater-manifest.mjs "${TAG}" dist
+            node current/scripts/updater-manifest.mjs "${TAG}" dist src-tauri/tauri.conf.json
           fi
 
       - name: Generate combined SHA256SUMS.txt
@@ -741,38 +842,23 @@ jobs:
           LC_ALL=C sha256sum "${files[@]}" | LC_ALL=C sort -k 2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-      # The action edits the release before it uploads anything. In one step the release would be
-      # Latest for a while without its files, and everyone who looks for an update would miss it.
-      - name: Upload all files to the prerelease
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          name: bside ${{ needs.prepare.outputs.tag }}
-          prerelease: true
-          make_latest: "false"
-          files: |
-            dist/*-macos.tar.gz
-            dist/*-macos.tar.gz.sha256
-            dist/*-windows.zip
-            dist/*-windows.zip.sha256
-            dist/*.dmg
-            dist/*.msi
-            dist/*-setup.exe
-            dist/*.AppImage
-            dist/*.deb
-            dist/*.rpm
-            dist/*-desktop.tar.gz
-            dist/*-macos-app.tar.gz
-            dist/SHA256SUMS.txt
-            dist/latest.json
-
-      - name: Promote the release to Latest
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          name: bside ${{ needs.prepare.outputs.tag }}
-          prerelease: false
-          make_latest: "true"
+      # The app looks at latest.json, so it comes last: whatever it names is there by then.
+      - name: Upload the macOS files, then the lists
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          files=(*-macos.tar.gz *-macos.tar.gz.sha256 *-macos-app.tar.gz *.dmg)
+          gh release upload "${TAG}" --clobber "${files[@]}"
+          gh release upload "${TAG}" --clobber SHA256SUMS.txt
+          if [[ -f latest.json ]]; then
+            gh release upload "${TAG}" --clobber latest.json
+          fi
 
   docker:
     name: Publish Docker image (GHCR)
