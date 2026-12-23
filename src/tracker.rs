@@ -1566,4 +1566,26 @@ mod tests {
 
         let _ = std::fs::remove_file(&db_path);
     }
+    #[test]
+    fn a_song_faded_out_by_the_longest_crossfade_is_not_skipped() {
+        let db_path = make_temp_db_path("crossfade-is-no-skip");
+        let db = Database::open(&db_path).expect("open db");
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+
+        // Songs under 30 seconds are never judged, so that is where the margin is thinnest.
+        for (user, length_ms) in [("alice", 180_000), ("bob", 45_000), ("carol", 30_000)] {
+            let play = |track: &str, ts: i64| {
+                make_activity(user, user, track, track, ts, true, Some(length_ms))
+            };
+            let next_at = T0 + length_ms - 12_000;
+            tracker.handle_friend_updated(&db, play("fading", T0), T0);
+            tracker.handle_friend_updated(&db, play("next", next_at), next_at);
+
+            let history = db.query_history(Some(user), None, None).unwrap();
+            let fading = history.iter().find(|r| r.track_uri == "spotify:track:fading").unwrap();
+            assert_eq!(fading.was_skipped, Some(false), "{length_ms} ms");
+        }
+
+        let _ = std::fs::remove_file(&db_path);
+    }
 }

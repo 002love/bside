@@ -17,6 +17,7 @@ use librespot_protocol::{
 use protobuf::{Message, MessageField};
 use tokio::sync::{Mutex, broadcast, watch};
 
+use super::crossfade::full_duration_ms;
 use super::models::{
     FriendActivity, FriendTrack, FriendUser, NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, TrackContext,
     canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
@@ -582,13 +583,8 @@ pub(crate) fn cluster_to_activity(
         .into_iter()
         .find_map(|key| meta.get(key).and_then(|v| normalize_spotify_image_url(v)));
 
-    let duration_ms = if player_state.duration > 0 {
-        Some(player_state.duration)
-    } else {
-        meta.get("duration")
-            .and_then(|s| s.trim().parse::<i64>().ok())
-            .filter(|&d| d > 0)
-    };
+    let duration_ms =
+        Some(full_duration_ms(track, player_state.duration.max(0))).filter(|&d| d > 0);
 
     let item_type = if track_uri.starts_with("spotify:episode:") {
         "episode".to_string()
@@ -775,6 +771,24 @@ mod tests {
     use protobuf::MessageField;
 
     use super::cluster_to_activity;
+
+    #[test]
+    fn a_planned_mix_does_not_shorten_the_song_we_write_down() {
+        let mut cluster = sample_cluster(
+            "spotify:track:1eyzqe2QqGZUmfcPZtrIyt",
+            true,
+            false,
+            1_700_000_000_000,
+            0,
+            "spotify:playlist:37i9dQZF1DX4WYpdgoIcn6",
+        );
+        // With a mix planned, Spotify gives the place where the next song comes in.
+        cluster.player_state.as_mut().unwrap().duration = 231_000;
+        let activity =
+            cluster_to_activity(&cluster, "spotify:user:me", "Me", None, None, 1_700_000_000_000)
+                .unwrap();
+        assert_eq!(activity.track.duration_ms, Some(243_000));
+    }
 
     fn sample_cluster(
         uri: &str,

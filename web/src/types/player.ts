@@ -82,6 +82,8 @@ export interface PlayerSnapshot {
   position_ms: number;
   position_timestamp_ms: number;
   duration_ms: number;
+  /** Where Spotify goes on to the next song, if that is expected before the end. */
+  plays_until_ms?: number | null;
   shuffle: boolean;
   repeat_mode: RepeatMode;
   track: PlayerTrack | null;

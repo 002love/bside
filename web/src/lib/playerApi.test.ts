@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PlayerSnapshot } from '@/types/player';
-import { computeInterpolatedPositionMs, requestPlaybackJson } from './playerApi';
+import { computeInterpolatedPositionMs, expectedEndMs, requestPlaybackJson } from './playerApi';
 
 describe('requestPlaybackJson', () => {
   const respond = (body: string, status: number) =>
@@ -68,5 +68,23 @@ describe('computeInterpolatedPositionMs', () => {
     expect(computeInterpolatedPositionMs(playing, T0 - 100_000)).toBe(10_000);
     const noAnchor = { ...playing, position_timestamp_ms: 0, updated_at_ms: 0 };
     expect(computeInterpolatedPositionMs(noAnchor, T0)).toBe(10_000);
+  });
+});
+
+describe('expectedEndMs', () => {
+  const song = { duration_ms: 200_000, track: { duration_ms: 201_000 } } as PlayerSnapshot;
+
+  it('is the full length without a crossfade', () => {
+    expect(expectedEndMs(song, 10_000)).toBe(200_000);
+    expect(expectedEndMs({ ...song, plays_until_ms: null }, 10_000)).toBe(200_000);
+    expect(expectedEndMs({ ...song, duration_ms: 0 }, 10_000)).toBe(201_000);
+    expect(expectedEndMs(null, 0)).toBe(0);
+  });
+
+  it('is where the next song comes in, until this one plays on past it', () => {
+    const fading = { ...song, plays_until_ms: 195_000 };
+    expect(expectedEndMs(fading, 10_000)).toBe(195_000);
+    expect(expectedEndMs(fading, 196_900)).toBe(195_000);
+    expect(expectedEndMs(fading, 197_100)).toBe(200_000);
   });
 });

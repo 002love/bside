@@ -1046,6 +1046,7 @@ impl ListenAlongPlayerAdapter for MockWebListenAlongPlayer {
                 is_paused: false,
                 track_uri: Some("spotify:track:alice1".to_string()),
                 estimated_position_ms: 15_000,
+                goes_on_from_ms: None,
             }
         })
     }
@@ -1116,6 +1117,7 @@ async fn test_player_endpoints_and_sse_contract() {
             position_ms: 12_000,
             position_timestamp_ms: 1_700_000_000_000,
             duration_ms: 200_000,
+            plays_until_ms: None,
             shuffle: true,
             repeat_mode: RepeatMode::Context,
             track: None,

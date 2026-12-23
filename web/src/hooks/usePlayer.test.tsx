@@ -134,4 +134,41 @@ describe('PlayerProvider context split', () => {
     // State consumer (PlayableCover, QueueButton, PlaylistsTab, etc.) must NOT re-render on clock ticks!
     expect(stateRenders).toBe(stateRendersAfterHydration);
   });
+
+  it('ends the song where the next one comes in, not at its full length', async () => {
+    const fading = { ...PLAYING_SNAPSHOT, position_ms: 190_000, plays_until_ms: 195_000 };
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(fading),
+    } as Response);
+    let clock = { positionMs: 0, durationMs: 0, progress: 0 };
+    function ProgressConsumer() {
+      clock = usePlayerProgress();
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ tickMs: 250, fallbackPollMs: 60_000 }}>
+          <ProgressConsumer />
+        </PlayerProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(clock.durationMs).toBe(195_000);
+
+    // News of the next song takes a moment: the bar waits at its end instead of running past it.
+    await act(async () => {
+      vi.advanceTimersByTime(6_000);
+    });
+    expect(clock).toEqual({ positionMs: 195_000, durationMs: 195_000, progress: 1 });
+
+    // This song plays on after all.
+    await act(async () => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(clock).toEqual({ positionMs: 198_000, durationMs: 200_000, progress: 0.99 });
+  });
 });

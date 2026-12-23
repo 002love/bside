@@ -8,6 +8,7 @@ use chrono::Utc;
 use librespot_core::session::Session;
 use tokio::sync::{broadcast, watch};
 
+use super::crossfade_watch::spawn_crossfade_watch;
 use super::liked_sync::spawn_liked_sync;
 use super::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot, sort_live_friends};
 use crate::background::AbortOnDrop;
@@ -457,6 +458,11 @@ pub(in crate::web) fn spawn_live_stream(
             let mut _history_import =
                 spawn_own_history_import(log_to_db, own.session(), &db_path, &live);
 
+            let watch_crossfade = |session: &Session| {
+                spawn_crossfade_watch(session.clone(), Arc::clone(&player_hub))
+            };
+            let mut _crossfade_watch = own.session().map(watch_crossfade);
+
             let mut current_account: Option<String> = own
                 .session()
                 .map(|s| s.username())
@@ -594,6 +600,7 @@ pub(in crate::web) fn spawn_live_stream(
                                     spawn_own_liked_sync(log_to_db, own.session(), &db_path, &live);
                                 _history_import =
                                     spawn_own_history_import(log_to_db, own.session(), &db_path, &live);
+                                _crossfade_watch = own.session().map(watch_crossfade);
                                 (own_updates_rx, own_player_rx) =
                                     attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
                             }
@@ -603,6 +610,7 @@ pub(in crate::web) fn spawn_live_stream(
                                 player_hub.set_session(None).await;
                                 _liked_sync = None;
                                 _history_import = None;
+                                _crossfade_watch = None;
                             }
                             OwnSessionStatus::Unavailable => {}
                         }
