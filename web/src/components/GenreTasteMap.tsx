@@ -330,7 +330,11 @@ export const GenreTasteMap = memo(function GenreTasteMap({
                         }
                         className={cn(
                           'flex h-8 cursor-default items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums ring-1 ring-inset ring-white/[0.05] transition-transform hover:scale-[1.04]',
-                          level >= 4 ? 'text-[#1c0f08]' : 'text-white/90',
+                          level >= 4
+                            ? 'text-[var(--ink-on-accent)]'
+                            : level === 3
+                              ? 'text-[var(--heat-ink-3)]'
+                              : 'text-white/90',
                         )}
                         style={{ backgroundColor: HEAT_SWATCHES[level] }}
                       >

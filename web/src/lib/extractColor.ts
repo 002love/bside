@@ -92,11 +92,27 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/** How bright a color looks (WCAG relative luminance, 0-1). */
+export function luminance([r, g, b]: [number, number, number]): number {
+  const [lr, lg, lb] = [r, g, b].map((channel) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+}
+
+/** The least an accent needs to be read as small text (4.5:1) on every dark surface of the app. */
+const MIN_ACCENT_LUMINANCE = 0.232;
+
 export function buildPaletteFromHsl(h: number, s: number, l: number): AccentPalette {
   const isNeutral = s < 0.08;
   // Vivid, high-contrast accent for bars, progress fills, and active text
   const accentS = isNeutral ? 0.08 : clamp(Math.max(s * 1.15, 0.62), 0.56, 0.9);
-  const accentL = isNeutral ? 0.78 : clamp(l, 0.58, 0.68);
+  let accentL = isNeutral ? 0.78 : clamp(l, 0.58, 0.68);
+  // Red, blue and violet look darker than other hues of the same lightness
+  while (accentL < 0.85 && luminance(hslToRgb(h, accentS, accentL)) < MIN_ACCENT_LUMINANCE) {
+    accentL += 0.01;
+  }
   const [ar, ag, ab] = hslToRgb(h, accentS, accentL);
 
   // Rich, atmospheric wash for Spotify-style full-bleed hero gradients

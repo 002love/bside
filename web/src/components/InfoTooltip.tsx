@@ -27,7 +27,7 @@ export function InfoTooltip({
           <button
             type="button"
             className={cn(
-              'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)] cursor-help',
+              'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-ember)] cursor-help',
               className,
             )}
             aria-label="More information"

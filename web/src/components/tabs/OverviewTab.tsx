@@ -530,7 +530,7 @@ export function OverviewTab({
                     Plays by weekday
                   </span>
                   <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
-                    <span className="h-2 w-2 rounded-full bg-[var(--chart-2)]" />
+                    <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
                     Monday to Sunday
                   </span>
                 </div>
@@ -563,7 +563,7 @@ export function OverviewTab({
                       />
                       <Bar
                         dataKey="plays"
-                        fill="var(--chart-2)"
+                        fill="var(--chart-1)"
                         radius={[5, 5, 0, 0]}
                         maxBarSize={38}
                       />
