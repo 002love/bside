@@ -15,6 +15,7 @@
 
 pub mod art;
 pub mod dataset;
+mod friends;
 pub mod live;
 pub mod player;
 pub mod rng;
@@ -35,12 +36,15 @@ use chrono::Utc;
 use tokio::sync::{Notify, watch};
 
 use crate::db::Database;
+use crate::jam::JamManager;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::update::Distribution;
+use crate::web::relay::party::run_own_relay;
 use crate::web::{
-    AllowedHosts, ApiToken, EmbedHub, LiveHub, PlayerHub, RouterOptions, build_router_with_options,
-    print_allowed_hosts, print_api_token_status, shutdown_signal,
+    AllowedHosts, ApiToken, EmbedHub, LiveHub, JamCommands, PlayerHub, RouterOptions,
+    build_router_with_options, player_commands_for_the_room, print_allowed_hosts,
+    print_api_token_status, shutdown_signal,
 };
 
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
@@ -99,9 +103,12 @@ pub struct DemoRuntime {
     pub player: Arc<DemoPlayer>,
     pub listen_along: Arc<ListenAlongManager>,
     pub party: Arc<PartyManager>,
+    pub jam: Arc<JamManager>,
     pub sim: Arc<LiveSim>,
     art: Arc<ArtState>,
     wake: Arc<Notify>,
+    /// Where Jams go, unless the settings name a relay.
+    jam_relay: Option<String>,
 }
 
 impl DemoRuntime {
@@ -142,6 +149,14 @@ impl DemoRuntime {
             Arc::new(DemoPartyAdapter::new(Arc::clone(&player), Arc::clone(&wake))),
             party_network,
         ));
+        let covers = Arc::clone(&catalog);
+        let jam = JamManager::new(
+            Arc::clone(&party),
+            Arc::new(DemoListenAlongAdapter::new(Arc::clone(&player))),
+        )
+        .with_covers(Arc::new(move |uri| {
+            Some(covers.track_cover_url(covers.track_by_uri(uri)?))
+        }));
         let sim = LiveSim::new(
             Arc::clone(&catalog),
             Arc::clone(&live),
@@ -167,22 +182,37 @@ impl DemoRuntime {
             player,
             listen_along,
             party,
+            jam: Arc::new(jam),
             sim,
             art: Arc::new(ArtState {
                 registry: dataset.art,
                 images: dataset.images,
             }),
             wake,
+            jam_relay: None,
         }
     }
 
-    /// The real dashboard router plus `/demo-art/*` and the demo-only Spotify stand-ins.
+    /// Starts a relay for Jams in this process, and friends who come to them.
+    pub async fn open_jam_relay(&mut self, shutdown: watch::Receiver<bool>) -> Result<()> {
+        let relay_url = run_own_relay(shutdown.clone()).await?;
+        tokio::spawn(friends::come_along(
+            Arc::clone(&self.jam),
+            Arc::clone(&self.catalog),
+            relay_url.clone(),
+            shutdown,
+        ));
+        self.jam_relay = Some(relay_url);
+        Ok(())
+    }
+
     /// Downloads every cover and artist photo in the background.
     pub fn prefetch_art(&self) -> tokio::task::JoinHandle<()> {
         let urls = self.art.registry.remote_urls();
         tokio::spawn(Arc::clone(&self.art.images).prefetch(urls))
     }
 
+    /// The real dashboard router plus `/demo-art/*` and the demo-only Spotify stand-ins.
     pub fn router(&self, allowed_hosts: AllowedHosts) -> Router {
         self.router_with_token(allowed_hosts, None, None)
     }
@@ -196,6 +226,7 @@ impl DemoRuntime {
         let embeds = Arc::new(
             EmbedHub::load_from_db(&self.db_path)
                 .with_demo_mode(true)
+                .with_demo_relay(self.jam_relay.clone())
                 .with_local_art(Arc::clone(&self.art) as Arc<dyn crate::web::LocalArtResolver>),
         );
         let token = ApiToken::load_with_db(api_token, &self.db_path);
@@ -208,6 +239,7 @@ impl DemoRuntime {
             RouterOptions {
                 allowed_hosts,
                 party: Some(Arc::clone(&self.party)),
+                jam: Some(Arc::clone(&self.jam)),
                 api_token: Some(token),
                 embeds: Some(embeds),
                 updates: None,
@@ -224,11 +256,19 @@ impl DemoRuntime {
             listen_along: Arc::clone(&self.listen_along),
             wake: Arc::clone(&self.wake),
         };
+        let jam_commands = JamCommands {
+            jam: Arc::clone(&self.jam),
+            player: Arc::clone(&self.player_hub),
+        };
         art_routes
             .merge(api)
             .layer(axum::middleware::from_fn_with_state(
                 intercept,
                 intercept_spotify_calls,
+            ))
+            .layer(axum::middleware::from_fn_with_state(
+                jam_commands,
+                player_commands_for_the_room,
             ))
     }
 }
@@ -360,7 +400,7 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
         addr.port(),
         allowed_host_names,
     );
-    let runtime = DemoRuntime::start_with_network(
+    let mut runtime = DemoRuntime::start_with_network(
         dataset,
         db_path.clone(),
         cache_dir,
@@ -369,6 +409,7 @@ pub async fn run_demo(config: DemoConfig) -> Result<()> {
     )
     .await;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    runtime.open_jam_relay(shutdown_rx.clone()).await?;
     let sim_handle = runtime.sim.spawn(shutdown_rx.clone());
     let prefetch = runtime.prefetch_art();
     let api_token_banner = ApiToken::load_with_db(config.api_token.clone(), &db_path);

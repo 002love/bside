@@ -25,11 +25,13 @@ use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
+use crate::party::jam::By;
 use crate::party::{PartyError, PartyErrorCode, PartyManager, PartyRelayState, is_room_code};
 use crate::web::relay::limits::Limiter;
 use crate::web::relay::read_capped;
 use crate::web::router::AppState;
 
+use super::clock::RelayClock;
 use super::server::UNKNOWN_KEY;
 use super::wire::{
     Answer, Ask, FoundTrack, Guest, GuestAction, MAX_FOUND, MAX_GUESTS_PER_STATE,
@@ -131,6 +133,7 @@ pub async fn keep_open(state: AppState, shutdown: watch::Receiver<bool>) {
 struct Place {
     relay_url: String,
     party_code: String,
+    is_jam: bool,
 }
 
 struct OwnRoom {
@@ -154,8 +157,9 @@ struct Wishes {
 impl Wishes {
     async fn current(&self) -> Option<Place> {
         Some(Place {
-            relay_url: self.state.embeds.relay_server()?,
+            relay_url: self.state.room_relay()?,
             party_code: self.state.party.code_for_relay().await?,
+            is_jam: self.state.party.is_jam(),
         })
     }
 
@@ -250,6 +254,7 @@ impl Host {
     }
 
     async fn open(&self, room: &OwnRoom) -> Result<(Socket, String, String), Problem> {
+        let is_jam = room.place.is_jam;
         // reqwest makes the connection, so a system proxy works here like everywhere else.
         let nonce = generate_key();
         let mut request = self
@@ -288,7 +293,14 @@ impl Host {
                 Some(Ok(Message::Text(text))) => {
                     return match serde_json::from_str(&text) {
                         // The code goes into the QR code, so it must be nothing but a code.
-                        Ok(ToHost::Welcome { code, key })
+                        Ok(ToHost::Welcome { jams: false, .. }) if is_jam => {
+                            let _ = send(&mut socket, &ToRelay::End).await;
+                            Err(Problem::after(
+                                "This relay does not know Jams yet. It needs a newer bside.",
+                                RETRY_UNSUPPORTED_AFTER,
+                            ))
+                        }
+                        Ok(ToHost::Welcome { code, key, .. })
                             if is_room_code(&code) && key.len() <= MAX_KEY_CHARS =>
                         {
                             Ok((socket, code, key))
@@ -312,6 +324,10 @@ impl Host {
         let code = &room.place.party_code;
         let mut party_changes = party.subscribe_guest_updates();
         let mut player_changes = self.state.player.subscribe();
+        // Others play along only in a Jam. A party does not need the exact time.
+        let relay_url = room.place.relay_url.as_str();
+        let clock = (room.place.is_jam).then(|| RelayClock::keep(self.http.clone(), relay_url));
+        let mut offsets = clock.as_ref().map(RelayClock::offsets);
         let mut look_again = tokio::time::interval(LOOK_AGAIN_AFTER);
         // Tasks of their own: one that waits for the party must get on while we wait for it too.
         let mut working = JoinSet::new();
@@ -352,6 +368,16 @@ impl Host {
                 Some(done) = working.join_next() => outgoing = done.ok(),
                 _ = party_changes.recv(), if !is_stale => is_stale = true,
                 _ = player_changes.recv(), if !is_stale => is_stale = true,
+                Ok(()) = async {
+                    match &mut offsets {
+                        Some(offsets) => offsets.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    // What the relay has was converted with the old one.
+                    sent.room = None;
+                    is_stale = true;
+                }
                 _ = look_again.tick() => {
                     if heard_at.elapsed() > SILENCE_LIMIT {
                         return Some(Problem::lost());
@@ -359,12 +385,14 @@ impl Host {
                     is_stale = true;
                 }
                 () = tokio::time::sleep_until(send_at), if is_stale => {
-                    for state in news(party, code, &mut sent).await {
+                    let (states, is_complete) = news(party, code, &mut sent).await;
+                    for mut state in states {
+                        state.clock_offset_ms = clock.as_ref().and_then(RelayClock::offset_ms);
                         if !send(socket, &ToRelay::State(state)).await {
                             return Some(Problem::lost());
                         }
                     }
-                    is_stale = false;
+                    is_stale = !is_complete;
                     send_at = Instant::now() + STATE_GAP;
                 }
             }
@@ -393,10 +421,10 @@ async fn send(socket: &mut Socket, content: &ToRelay) -> bool {
     matches!(sent, Ok(Ok(())))
 }
 
-/// What guests do not see yet.
-async fn news(party: &PartyManager, code: &str, sent: &mut Sent) -> Vec<State> {
+/// What guests do not see yet, and whether that is all.
+async fn news(party: &PartyManager, code: &str, sent: &mut Sent) -> (Vec<State>, bool) {
     let Some(view) = party.room_view(code).await else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
     let now = Instant::now();
     let mut guests = Vec::new();
@@ -418,7 +446,7 @@ async fn news(party: &PartyManager, code: &str, sent: &mut Sent) -> Vec<State> {
     }
     let room = Room::from(view.room);
     let is_known = sent.room.as_ref().is_some_and(|was| was.still_shows(&room));
-    let room = (!is_known).then_some(room);
+    let room = (!is_known && !view.is_changing).then_some(room);
     if room.is_some() {
         sent.room.clone_from(&room);
     }
@@ -429,6 +457,7 @@ async fn news(party: &PartyManager, code: &str, sent: &mut Sent) -> Vec<State> {
         let rest = guests.split_off(guests.len().min(MAX_GUESTS_PER_STATE));
         states.push(State {
             sent_at_ms,
+            clock_offset_ms: None,
             room: None,
             guests: std::mem::replace(&mut guests, rest),
         });
@@ -437,11 +466,12 @@ async fn news(party: &PartyManager, code: &str, sent: &mut Sent) -> Vec<State> {
     if room.is_some() {
         states.push(State {
             sent_at_ms,
+            clock_offset_ms: None,
             room,
             guests: Vec::new(),
         });
     }
-    states
+    (states, !view.is_changing)
 }
 
 fn busy(id: u64) -> ToRelay {
@@ -480,10 +510,14 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
             .ok_or_else(|| PartyError::new(PartyErrorCode::RoomNotFound, "This party is over"))
     };
     match ask.action.clone().checked().map_err(invalid)? {
-        GuestAction::Join { name } => {
+        GuestAction::Join { name, listens } => {
             party
                 .guest_room_snapshot(code, guest, name.as_deref(), address)
                 .await?;
+            // At a party nobody hears the music without being there.
+            if listens && party.is_jam() {
+                party.jam_listen(code, guest).await?;
+            }
             Ok(Answer::Joined { you: you().await? })
         }
         GuestAction::Search { query } => {
@@ -492,6 +526,17 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
                 .await?;
             Ok(Answer::Found {
                 items: found.into_iter().map(FoundTrack::from).collect(),
+            })
+        }
+        GuestAction::Queue(wish) if party.is_jam() => {
+            let by = By::Guest(guest);
+            let (hint, now) = (wish.hint(), wish.play_now);
+            let (entry, _) = party
+                .jam_queue_track(code, by, &wish.track_uri, hint, now)
+                .await?;
+            Ok(Answer::Queued {
+                entry: entry.into(),
+                you: you().await?,
             })
         }
         GuestAction::Queue(wish) => {
@@ -510,7 +555,14 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
                 you: you().await?,
             })
         }
-        GuestAction::Unknown => Err(invalid("This bside is too old for that")),
+        action => {
+            let act = action.jam_act();
+            let act = act.ok_or_else(|| invalid("This bside is too old for that"))?;
+            party.jam_act(code, By::Guest(guest), act).await?;
+            Ok(Answer::Done {
+                you: you().await.ok(),
+            })
+        }
     }
 }
 

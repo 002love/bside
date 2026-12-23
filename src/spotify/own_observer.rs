@@ -22,12 +22,23 @@ use super::models::{
     canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
 use super::player::{PlayerSnapshot, cluster_to_player_snapshot};
+use super::server_clock::ServerClock;
 
 const PUSHER_CONNECTIONS_URI: &str = "hm://pusher/v1/connections/";
 const CONNECT_CLUSTER_URI: &str = "hm://connect-state/v1/cluster";
 const TIMESTAMP_STABILIZE_WINDOW_MS: i64 = 20_000;
 const PLAYER_BROADCAST_CAPACITY: usize = 32;
 const DELETE_STATE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What it takes to read the times in a [`Cluster`].
+#[derive(Default)]
+struct Times {
+    clock: ServerClock,
+    /// When we asked for the cluster, if it is an answer.
+    asked_ms: Option<i64>,
+    /// How many seconds our clock is behind Spotify's, from signing in.
+    behind_secs: i64,
+}
 
 #[derive(Debug, Clone)]
 struct OwnProfile {
@@ -251,8 +262,10 @@ fn build_put_state_request(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_cluster_update(
     cluster: &Cluster,
+    times: &mut Times,
     self_device_id: &str,
     latest: &Arc<RwLock<Option<FriendActivity>>>,
     latest_player: &Arc<RwLock<PlayerSnapshot>>,
@@ -262,7 +275,16 @@ fn apply_cluster_update(
 ) {
     let now_ms = Utc::now().timestamp_millis();
 
-    let player_snap = cluster_to_player_snapshot(cluster, self_device_id, now_ms);
+    let mut player_snap = cluster_to_player_snapshot(cluster, self_device_id, now_ms);
+    let asked_ms = times.asked_ms.take();
+    times
+        .clock
+        .learn(cluster.server_timestamp_ms, asked_ms, now_ms);
+    // Whoever shows or shares the position compares this with our clock.
+    player_snap.position_timestamp_ms = times.clock.to_local(
+        player_snap.position_timestamp_ms,
+        times.behind_secs.saturating_mul(-1_000),
+    );
     if let Ok(mut guard) = latest_player.write() {
         *guard = player_snap.clone();
     }
@@ -331,6 +353,7 @@ async fn run_observer_loop(
     }
 
     let mut has_connected = false;
+    let mut times = Times::default();
 
     loop {
         if *shutdown_rx.borrow() {
@@ -356,11 +379,14 @@ async fn run_observer_loop(
 
                         let now_ms = Utc::now().timestamp_millis().max(0) as u64;
                         let req = build_put_state_request(session.device_id(), reason, now_ms);
+                        times.asked_ms = Some(now_ms as i64);
                         match session.spclient().put_connect_state_request(&req).await {
                             Ok(bytes) => match Cluster::parse_from_bytes(&bytes) {
                                 Ok(cluster) => {
+                                    times.behind_secs = session.time_delta();
                                     apply_cluster_update(
                                         &cluster,
+                                        &mut times,
                                         session.device_id(),
                                         &latest,
                                         &latest_player,
@@ -388,8 +414,11 @@ async fn run_observer_loop(
                 match maybe_cluster {
                     Some(Ok(update)) => {
                         if let Some(cluster) = update.cluster.as_ref() {
+                            times.asked_ms = None;
+                            times.behind_secs = session.time_delta();
                             apply_cluster_update(
                                 cluster,
+                                &mut times,
                                 session.device_id(),
                                 &latest,
                                 &latest_player,

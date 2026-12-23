@@ -12,6 +12,8 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::jam::follow::Sync;
+use crate::party::jam::{JamAct, JamPerson, JamRoom};
 use crate::party::{
     GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyGuestView, PartyRequestStatus,
     PartyStatus, PublicPartyRequestItem,
@@ -35,6 +37,8 @@ const MAX_NAME_CHARS: usize = 64;
 const MAX_URI_CHARS: usize = 200;
 const MAX_QUEUE: usize = 20;
 const MAX_REQUESTS: usize = 30;
+/// People in a Jam that others get to see.
+const MAX_PEOPLE: usize = 50;
 
 const GUEST_TAG_PREFIX: &str = "r_";
 const GUEST_TAG_CHARS: usize = 24;
@@ -61,6 +65,9 @@ pub enum ToHost {
     Welcome {
         code: String,
         key: String,
+        /// Whether this relay knows Jams. Older ones say nothing.
+        #[serde(default)]
+        jams: bool,
     },
     Ask(Ask),
     #[serde(other)]
@@ -84,13 +91,53 @@ pub enum GuestAction {
     Join {
         #[serde(default)]
         name: Option<String>,
+        /// Whether they hear the music too, with a bside of their own.
+        #[serde(default, skip_serializing_if = "is_false")]
+        listens: bool,
     },
     Search {
         query: String,
     },
     Queue(Wish),
+    /// Pause, play, skip or seek for everyone in a Jam.
+    Control {
+        what: Control,
+        #[serde(default)]
+        position_ms: i64,
+    },
+    /// Puts a song of a Jam's queue before another one, or at the end.
+    Move {
+        id: u64,
+        #[serde(default)]
+        before: Option<u64>,
+    },
+    /// Takes a song out of a Jam's queue.
+    Remove {
+        id: u64,
+    },
+    /// Somebody who hears the music tells now and then that they still do.
+    Listening {
+        sync: Sync,
+    },
+    Leave,
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    Pause,
+    Resume,
+    Next,
+    Previous,
+    Seek,
+    #[serde(other)]
+    Unknown,
+}
+
+fn is_false(flag: &bool) -> bool {
+    !flag
 }
 
 /// A track a guest wants to hear. The host looks it up; the rest is for when that fails.
@@ -107,6 +154,9 @@ pub struct Wish {
     pub cover_url: Option<String>,
     #[serde(default)]
     pub duration_ms: Option<i64>,
+    /// In a Jam: right away instead of after the others.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub play_now: bool,
 }
 
 impl GuestAction {
@@ -114,7 +164,13 @@ impl GuestAction {
     pub fn checked(self) -> Result<Self, &'static str> {
         let name = |name: Option<String>| name.map(|n| cut(&n, MAX_NAME_CHARS));
         Ok(match self {
-            Self::Join { name: given } => Self::Join { name: name(given) },
+            Self::Join {
+                name: given,
+                listens,
+            } => Self::Join {
+                name: name(given),
+                listens,
+            },
             Self::Search { query } if query.chars().count() > MAX_TEXT_CHARS => {
                 return Err("Search query is too long");
             }
@@ -127,9 +183,62 @@ impl GuestAction {
                 artist_name: wish.artist_name.map(|n| cut(&n, MAX_TEXT_CHARS)),
                 cover_url: cover(wish.cover_url),
                 duration_ms: wish.duration_ms.map(track_ms),
+                play_now: wish.play_now,
             }),
+            Self::Control { what, position_ms } => Self::Control {
+                what,
+                position_ms: track_ms(position_ms),
+            },
+            Self::Move { .. } | Self::Remove { .. } | Self::Listening { .. } | Self::Leave => self,
             Self::Unknown => return Err("This bside is too old for that"),
         })
+    }
+
+    /// What this does to a Jam, if it is about one.
+    pub fn jam_act(&self) -> Option<JamAct> {
+        Some(match self {
+            Self::Control { what, position_ms } => match what {
+                Control::Pause => JamAct::Pause,
+                Control::Resume => JamAct::Resume,
+                Control::Next => JamAct::Next,
+                Control::Previous => JamAct::Previous,
+                Control::Seek => JamAct::Seek(*position_ms),
+                Control::Unknown => return None,
+            },
+            Self::Move { id, before } => JamAct::Move {
+                id: *id,
+                before: *before,
+            },
+            Self::Remove { id } => JamAct::Remove(*id),
+            Self::Listening { sync } => JamAct::Listening(*sync),
+            Self::Leave => JamAct::Leave,
+            Self::Join { .. } | Self::Search { .. } | Self::Queue(_) | Self::Unknown => {
+                return None;
+            }
+        })
+    }
+}
+
+impl From<JamAct> for GuestAction {
+    fn from(act: JamAct) -> Self {
+        let control = |what| Self::Control {
+            what,
+            position_ms: 0,
+        };
+        match act {
+            JamAct::Pause => control(Control::Pause),
+            JamAct::Resume => control(Control::Resume),
+            JamAct::Next => control(Control::Next),
+            JamAct::Previous => control(Control::Previous),
+            JamAct::Seek(position_ms) => Self::Control {
+                what: Control::Seek,
+                position_ms,
+            },
+            JamAct::Move { id, before } => Self::Move { id, before },
+            JamAct::Remove(id) => Self::Remove { id },
+            JamAct::Listening(sync) => Self::Listening { sync },
+            JamAct::Leave => Self::Leave,
+        }
     }
 }
 
@@ -166,6 +275,10 @@ pub enum ToRelay {
 pub struct State {
     /// The host's clock, which the times in here are from.
     pub sent_at_ms: i64,
+    /// How far the relay's clock is ahead of it, if the host has measured that. Otherwise the
+    /// relay can only guess, and is wrong by the time this message was under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<Room>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,6 +297,12 @@ pub enum Answer {
     Joined { you: You },
     Found { items: Vec<FoundTrack> },
     Queued { entry: Request, you: You },
+    /// Only for what did not exist before Jams.
+    Done {
+        /// Missing for those who just left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        you: Option<You>,
+    },
     Refused(Refusal),
 }
 
@@ -205,7 +324,31 @@ pub struct Room {
     pub require_name: bool,
     pub guest_count: u32,
     pub player: Player,
+    /// Newest first. In a Jam it is the queue instead: what plays now, then what comes next.
     pub requests: Vec<Request>,
+    /// Whether this is a Jam, and what only Jams have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jam: Option<Jam>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Jam {
+    /// Whether everyone who listens may pause, skip and change the queue, or only the host.
+    pub everyone_controls: bool,
+    /// Who hears the music, the host first.
+    pub people: Vec<Person>,
+    /// The song after this one, as soon as that is certain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<QueuedTrack>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    /// Only good for telling people apart in this room.
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub sync: Sync,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -257,6 +400,8 @@ pub struct Request {
     pub guest_name: String,
     pub queued_at_ms: i64,
     pub status: PartyRequestStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
 }
 
 /// What only one guest sees.
@@ -268,6 +413,9 @@ pub struct You {
     pub blocked: bool,
     /// Which requests in the room are theirs.
     pub request_ids: Vec<u64>,
+    /// Who they are among the people of a Jam. `None` for guests who do not hear the music.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<u32>,
 }
 
 fn cover(url: Option<String>) -> Option<String> {
@@ -318,8 +466,55 @@ impl From<PartyGuestRoomSnapshot> for Room {
                     .collect(),
             },
             requests: room.requests.into_iter().map(Request::from).collect(),
+            jam: room.jam.map(Jam::from),
         }
         .checked()
+    }
+}
+
+impl From<JamRoom> for Jam {
+    fn from(jam: JamRoom) -> Self {
+        let person = |person: JamPerson| Person {
+            id: person.id,
+            name: person.name,
+            sync: person.sync,
+        };
+        Self {
+            everyone_controls: jam.everyone_controls,
+            people: jam.people.into_iter().map(person).collect(),
+            next: jam.next.map(|track| QueuedTrack {
+                uri: track.uri,
+                name: track.name,
+                artist_name: track.artist_name,
+                cover_url: track.cover_url,
+            }),
+        }
+    }
+}
+
+impl Jam {
+    fn checked(self) -> Self {
+        let person = |person: Person| Person {
+            name: cut(&person.name, MAX_NAME_CHARS),
+            ..person
+        };
+        let people = self.people.into_iter().take(MAX_PEOPLE);
+        Self {
+            people: people.map(person).collect(),
+            next: self.next.map(QueuedTrack::checked),
+            ..self
+        }
+    }
+}
+
+impl QueuedTrack {
+    fn checked(self) -> Self {
+        Self {
+            uri: cut(&self.uri, MAX_URI_CHARS),
+            name: text(&self.name),
+            artist_name: text(&self.artist_name),
+            cover_url: cover(self.cover_url),
+        }
     }
 }
 
@@ -347,12 +542,7 @@ impl Room {
                     .queue_next
                     .into_iter()
                     .take(MAX_QUEUE)
-                    .map(|track| QueuedTrack {
-                        uri: cut(&track.uri, MAX_URI_CHARS),
-                        name: text(&track.name),
-                        artist_name: text(&track.artist_name),
-                        cover_url: cover(track.cover_url),
-                    })
+                    .map(QueuedTrack::checked)
                     .collect(),
                 ..player
             },
@@ -362,6 +552,7 @@ impl Room {
                 .take(MAX_REQUESTS)
                 .map(Request::checked)
                 .collect(),
+            jam: self.jam.map(Jam::checked),
             ..self
         }
     }
@@ -370,6 +561,8 @@ impl Room {
     pub fn still_shows(&self, now: &Self) -> bool {
         /// A seek or a repeat moves the track by more than this, jitter by less.
         const TOLERANCE_MS: i64 = 2_000;
+        /// In a Jam others play along, and hear a smaller difference.
+        const JAM_TOLERANCE_MS: i64 = 80;
         let (was, is) = (&self.player, &now.player);
         let moves = is.is_playing && !is.is_paused && !is.is_buffering;
         let passed_ms = match moves {
@@ -377,7 +570,11 @@ impl Room {
             false => 0,
         };
         let expected_ms = was.position_ms + (passed_ms as f64 * was.playback_speed) as i64;
-        if (expected_ms - is.position_ms).abs() > TOLERANCE_MS {
+        let tolerance_ms = match now.jam {
+            Some(_) => JAM_TOLERANCE_MS,
+            None => TOLERANCE_MS,
+        };
+        if (expected_ms - is.position_ms).abs() > tolerance_ms {
             return false;
         }
         let mut same_moment = self.clone();
@@ -398,6 +595,7 @@ impl From<PublicPartyRequestItem> for Request {
             guest_name: item.guest_name,
             queued_at_ms: item.queued_at_ms,
             status: item.status,
+            duration_ms: item.duration_ms,
         }
         .checked()
     }
@@ -411,6 +609,7 @@ impl Request {
             artist_name: text(&self.artist_name),
             cover_url: cover(self.cover_url),
             guest_name: cut(&self.guest_name, MAX_NAME_CHARS),
+            duration_ms: self.duration_ms.map(track_ms),
             ..self
         }
     }
@@ -424,6 +623,7 @@ impl From<PartyGuestView> for You {
             cooldown_remaining_secs: view.status.cooldown_remaining_secs,
             blocked: view.status.blocked,
             request_ids: view.request_ids,
+            person: view.status.person,
         }
         .checked()
     }
@@ -480,6 +680,9 @@ impl Answer {
             Self::Queued { entry, you } => Self::Queued {
                 entry: entry.checked(),
                 you: you.checked(),
+            },
+            Self::Done { you } => Self::Done {
+                you: you.map(You::checked),
             },
             Self::Refused(refusal) => Self::Refused(Refusal {
                 message: cut(&refusal.message, 200),

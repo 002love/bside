@@ -16,7 +16,7 @@
 pub(in crate::web) mod client;
 mod covers;
 mod limits;
-pub(in crate::web) mod party;
+pub(crate) mod party;
 mod server;
 mod store;
 #[cfg(test)]
@@ -36,7 +36,7 @@ const CARDS_PATH: &str = "/cards";
 const CARDS_API_PATH: &str = "/api/v1/cards";
 
 /// Reads a response body, giving up as soon as it is longer than `max` bytes.
-async fn read_capped(mut response: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+pub(crate) async fn read_capped(mut response: reqwest::Response, max: usize) -> Option<Vec<u8>> {
     if response.content_length().is_some_and(|n| n > max as u64) {
         return None;
     }

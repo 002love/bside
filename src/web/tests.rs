@@ -2,6 +2,7 @@ use super::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
@@ -33,8 +34,11 @@ pub(super) fn make_temp_db_path(label: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .expect("system time")
         .as_nanos();
+    // Tests that start together can see the same time.
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "bside-web-test-{label}-{}-{nanos}.db",
+        "bside-web-test-{label}-{}-{nanos}-{count}.db",
         std::process::id()
     ))
 }
