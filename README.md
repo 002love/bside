@@ -92,6 +92,8 @@ curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.
 
 Downloads the latest release for your platform (x86_64 or arm64), verifies its SHA-256 checksum, and installs `bside` to `~/.local/bin`. Set `BSIDE_VERSION=v0.7.0` to pin a version or `BSIDE_INSTALL_DIR` to change the destination.
 
+On Linux it needs glibc 2.35 and OpenSSL 3, so Ubuntu 22.04, Debian 12, Raspberry Pi OS 12 or newer. On anything older, or on Alpine, use [Docker](#docker).
+
 ### Windows (PowerShell)
 
 ```powershell
@@ -153,6 +155,8 @@ You can also run `bside ui` and click **Continue with Spotify** on the start scr
 
 ## Docker
 
+From a checkout of this repository, on the computer you browse with (for a home server, see [below](#on-a-home-server)):
+
 ```bash
 docker compose up -d
 ```
@@ -185,6 +189,29 @@ All tags are multi-arch (`linux/amd64`, `linux/arm64`).
 
 > [!WARNING]
 > The dashboard has no authentication and can control your Spotify playback. The container must bind `0.0.0.0`, so publish the port on localhost only (`127.0.0.1:8787:8787`), or put it behind a reverse proxy that handles authentication.
+
+### On a home server
+
+Save this as `compose.yaml` on the server, run `docker compose up -d` and open `http://<server-ip>:8787` from any device at home. You don't need the rest of the repository.
+
+```yaml
+services:
+  bside:
+    image: ghcr.io/002love/bside:latest
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Europe/Berlin                       # your time zone, for stats and the heatmap
+      # BSIDE_ALLOWED_HOSTS: homeserver.local # to open bside by name instead of by IP
+    volumes:
+      - bside-data:/data
+    restart: unless-stopped
+
+volumes:
+  bside-data:
+```
+
+This lets everyone on your network open the dashboard and control your Spotify, so use it only on a network you trust, and don't forward the port to the internet.
 
 ### Signing in to Spotify from a container
 
