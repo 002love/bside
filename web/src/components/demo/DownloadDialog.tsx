@@ -144,7 +144,7 @@ function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[
 function installNote(installer: Installer): ReactNode {
   switch (installer) {
     case 'windows':
-      return 'Windows warns about apps without a paid certificate, and bside doesn’t have one.';
+      return 'Windows warns about new apps that few people have installed yet, and bside is one of them.';
     case 'mac-arm':
     case 'mac-intel':
       return (
