@@ -9,6 +9,7 @@
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
+- A new version of bside is one quiet line of text above the account in the sidebar (`UpdateNotice`), or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
 
 ### Hard Rules (Anti-Slop & Anti-Washed-Out)
 1. **True Deep Dark, NEVER muddy gray**:
