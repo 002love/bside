@@ -3,11 +3,13 @@
 //! The only server asked is GitHub, for the `latest.json` attached to the newest release. The
 //! desktop app's updater reads the same file. Nothing is sent but the request itself.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::Utc;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 
@@ -15,7 +17,8 @@ use crate::db::Database;
 
 pub mod cli;
 
-/// `releases/latest` skips prereleases, so it only moves once every platform has its files.
+/// `releases/latest` skips prereleases, so it only moves once Windows and Linux have their files.
+/// macOS joins later, see [`Manifest::is_for`].
 const MANIFEST_URL: &str = "https://github.com/002love/bside/releases/latest/download/latest.json";
 pub const RELEASES_URL: &str = "https://github.com/002love/bside/releases";
 
@@ -191,6 +194,17 @@ impl Default for Stored {
 #[derive(Deserialize)]
 struct Manifest {
     version: String,
+    /// One entry per computer and kind of installer.
+    #[serde(default)]
+    platforms: HashMap<String, IgnoredAny>,
+}
+
+impl Manifest {
+    /// Whether the release already has files for this kind of computer. Only a Mac can be early:
+    /// its files are built last and added to a release that is already out.
+    fn is_for(&self, os: &str, arch: &str) -> bool {
+        os != "macos" || self.platforms.contains_key(&format!("darwin-{arch}-app"))
+    }
 }
 
 struct Inner {
@@ -387,12 +401,18 @@ impl UpdateHub {
     }
 }
 
-/// The version in the manifest at `url`.
+/// The version in the manifest at `url`, or the running one while that has no files for this
+/// computer yet.
 pub async fn fetch_latest(url: &str) -> anyhow::Result<Version> {
     let body = download(url, MAX_MANIFEST_BYTES).await?;
     let manifest: Manifest = serde_json::from_slice(&body)?;
-    Version::parse(&manifest.version)
-        .ok_or_else(|| anyhow::anyhow!("'{}' is not a version", manifest.version))
+    let version = Version::parse(&manifest.version)
+        .ok_or_else(|| anyhow::anyhow!("'{}' is not a version", manifest.version))?;
+    if manifest.is_for(std::env::consts::OS, std::env::consts::ARCH) {
+        Ok(version)
+    } else {
+        Ok(Version::current())
+    }
 }
 
 /// Everything at `url`, unless it is larger than `max_bytes`.

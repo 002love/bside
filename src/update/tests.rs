@@ -12,6 +12,13 @@ fn hub(distribution: Distribution, latest: Option<&str>) -> UpdateHub {
     )
 }
 
+const FOR_EVERYONE: &str = r#"{"version":"999.1.0","platforms":{
+    "darwin-aarch64-app":{"url":"a","signature":"b"},
+    "darwin-x86_64-app":{"url":"a","signature":"b"},
+    "windows-x86_64-nsis":{"url":"a","signature":"b"}}}"#;
+const WITHOUT_MACOS: &str =
+    r#"{"version":"999.1.0","platforms":{"windows-x86_64-nsis":{"url":"a","signature":"b"}}}"#;
+
 /// Answers every request on a local port with `status` and `body`.
 async fn serve(status: u16, body: &'static str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -70,7 +77,7 @@ async fn settings_and_the_last_result_survive_a_restart() {
     std::fs::create_dir_all(&dir).unwrap();
     let db_path = dir.join("history.db");
     let mut first = UpdateHub::load(db_path.clone(), Distribution::Cli, false);
-    first.manifest_url = serve(200, r#"{"version":"999.1.0","platforms":{}}"#).await;
+    first.manifest_url = serve(200, FOR_EVERYONE).await;
     first.check_now().await.unwrap();
     first
         .apply(UpdateSettingsPatch {
@@ -85,6 +92,35 @@ async fn settings_and_the_last_result_survive_a_restart() {
     assert_eq!(second.latest.as_deref(), Some("999.1.0"));
     assert!(second.available && !second.check_enabled);
     assert!(second.checked_at_ms.is_some());
+}
+
+#[test]
+fn only_a_mac_waits_for_its_files() {
+    let everyone: Manifest = serde_json::from_str(FOR_EVERYONE).unwrap();
+    let without_macos: Manifest = serde_json::from_str(WITHOUT_MACOS).unwrap();
+    for arch in ["aarch64", "x86_64"] {
+        assert!(everyone.is_for("macos", arch));
+        assert!(!without_macos.is_for("macos", arch));
+        assert!(without_macos.is_for("linux", arch));
+        assert!(without_macos.is_for("windows", arch));
+    }
+
+    let one_mac = r#"{"version":"999.1.0","platforms":{"darwin-aarch64-app":{}}}"#;
+    let one_mac: Manifest = serde_json::from_str(one_mac).unwrap();
+    assert!(one_mac.is_for("macos", "aarch64"));
+    assert!(!one_mac.is_for("macos", "x86_64"));
+}
+
+#[tokio::test]
+async fn a_version_without_files_for_this_computer_is_not_offered() {
+    let mut hub = hub(Distribution::Cli, None);
+    hub.manifest_url = serve(200, WITHOUT_MACOS).await;
+    hub.check_now().await.unwrap();
+    assert_eq!(hub.status().available, !cfg!(target_os = "macos"));
+
+    hub.manifest_url = serve(200, FOR_EVERYONE).await;
+    hub.check_now().await.unwrap();
+    assert!(hub.status().available);
 }
 
 #[tokio::test]
