@@ -6,6 +6,7 @@
 ### Structure
 - Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (Playlists, History), **You** (Stats, Taste match). Sidebar on desktop, bottom tabs on phones. New features go into one of them, not next to them.
 - Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open.
+- A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button. Any website can open such a link, so it never does anything by itself.
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.

@@ -647,11 +647,12 @@ jobs:
             '[Desktop Entry]' \
             'Name=bside' \
             'Comment=Local-first Spotify listening & friend-circle analytics' \
-            'Exec=bside-desktop' \
+            'Exec=bside-desktop %u' \
             'Icon=bside' \
             'Terminal=false' \
             'Type=Application' \
             'Categories=AudioVideo;Audio;Music;' \
+            'MimeType=x-scheme-handler/bside;' \
             > "${PKG_DIR}/bside.desktop"
           tar -czf "dist/bside-${TAG}-x86_64-linux-desktop.tar.gz" -C "${STAGE_DIR}" "bside-${TAG}-x86_64-linux-desktop"
           rm -rf "${STAGE_DIR}"

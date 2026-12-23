@@ -77,10 +77,12 @@ function AppShell() {
     activeTab,
     focusedContextUri,
     focusedFriendUri,
+    jamLink,
     navigateTab,
     navigatePlaylist,
     navigateFriend,
     clearPlaylistContext,
+    clearJamLink,
   } = useAppRouter();
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeKey>(DEFAULT_TIMEFRAME);
@@ -689,7 +691,12 @@ function AppShell() {
 
               {activeTab === 'jam' && (
                 <PageTransition className="w-full">
-                  <JamTab jam={jam} profile={visibleAccountProfile} />
+                  <JamTab
+                    jam={jam}
+                    profile={visibleAccountProfile}
+                    invitation={jamLink}
+                    onInvitationDone={clearJamLink}
+                  />
                 </PageTransition>
               )}
 
