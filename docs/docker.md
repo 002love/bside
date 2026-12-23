@@ -134,6 +134,21 @@ Backup:
 docker compose run --rm -T --entrypoint sh bside -c 'tar -C /data -cf - bside' > bside-backup.tar
 ```
 
+## Updating
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Your data stays in the volume. If you pinned a version with `BSIDE_TAG`, change it
+first. Without compose, run `docker pull ghcr.io/002love/bside:latest`, remove the
+container and start it again with the same command. `bside update` does not work in a
+container, because the program is part of the image.
+
+Once a day the dashboard asks GitHub whether there is a newer release, and tells you if
+there is. Turn that off under **Settings → About**, or set `BSIDE_NO_UPDATE_CHECK=1`, for
+example in `.env` or with `-e BSIDE_NO_UPDATE_CHECK=1`.
+
 ## Other commands
 
 ```sh
