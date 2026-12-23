@@ -1,0 +1,34 @@
+name: Docker (from source)
+
+# docker.yml packages a binary compiled outside Docker. This checks the other way to build
+# the image, which `docker build .` and docker-compose.yml use. Nothing waits for it.
+
+on:
+  push:
+    branches: [dev]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - "src-tauri/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-source-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: docker build .
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t bside:source .
+      - name: Run image
+        run: docker run --rm bside:source --version
