@@ -19,6 +19,8 @@ export type PartyErrorCode =
   | 'no_active_device'
   | 'offline'
   | 'command_failed'
+  | 'not_allowed'
+  | 'busy'
   | 'network_error'
   // From a relay, about the way to the host.
   | 'host_away'
@@ -105,6 +107,8 @@ export interface PartyStats {
 
 export interface PartyHostState {
   active: boolean;
+  /** The room belongs to a Jam, which has its own page. */
+  is_jam: boolean;
   status: PartyStatus;
   code: string | null;
   started_at_ms: number | null;
@@ -212,6 +216,8 @@ export interface PartyGuestRoom {
     GuestSelfStatus,
     'name' | 'active_queued' | 'cooldown_remaining_secs' | 'blocked'
   >;
+  /** Only while friends listen along with a bside of their own. */
+  jam?: { people: { id: number; name: string }[] } | null;
 }
 
 export type PartyGuestRequest = Omit<

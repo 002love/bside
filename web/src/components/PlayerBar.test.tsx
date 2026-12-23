@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import type { UseJamResult } from '@/hooks/useJam';
 import type { UsePlayerResult } from '@/hooks/usePlayer';
 import { PlayerBar } from './PlayerBar';
 
@@ -176,5 +177,42 @@ describe('PlayerBar', () => {
     expect(strip?.textContent).toContain('frogboy');
     expect(strip?.textContent?.endsWith(line)).toBe(true);
     expect(byLabel('Stop listening along')).not.toBeNull();
+  });
+
+  it('says above the buttons that they are for a whole Jam, unless its page is open', () => {
+    const state = {
+      role: 'member',
+      connection: 'online',
+      name: 'Maya’s Jam',
+      people: [],
+      queue: [],
+      track: null,
+      sync: 'stepped_out',
+    };
+    const jam = { state, isOn: true, rejoin: vi.fn() } as unknown as UseJamResult;
+    const show = (jamOpen: boolean) =>
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <PlayerBar
+              avatarMap={{}}
+              onToggleNowPlaying={() => {}}
+              onToggleLyrics={() => {}}
+              jam={jam}
+              jamOpen={jamOpen}
+              onOpenJam={() => {}}
+            />
+          </TooltipProvider>,
+        ),
+      );
+    show(true);
+    expect(container.textContent).not.toContain('Maya’s Jam');
+    show(false);
+    expect(container.querySelector('[title="Open the Jam"]')!.textContent).toContain('Maya’s Jam');
+    const back = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Listen again'),
+    );
+    act(() => back!.click());
+    expect(jam.rejoin).toHaveBeenCalledOnce();
   });
 });
