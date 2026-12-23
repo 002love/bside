@@ -712,6 +712,34 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
+#[tokio::test]
+async fn test_shutdown_does_not_wait_for_an_open_page() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let temp_dir = std::env::temp_dir().join(format!("bside-shutdown-{}", std::process::id()));
+    let handle = start_embedded_server(UiConfig {
+        cache_dir: temp_dir.join("cache"),
+        db_path: temp_dir.join("history.db"),
+        offline: true,
+        ..UiConfig::desktop_default()
+    })
+    .await
+    .expect("start embedded server");
+
+    let mut page = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+    page.write_all(b"GET /api/live/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0; 12];
+    page.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
+
+    tokio::time::timeout(Duration::from_secs(3), handle.shutdown())
+        .await
+        .expect("an event stream must not keep the server alive");
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
 /// Sends a raw HTTP/1.0 request with the given `Host` to a running server and returns the status.
 async fn raw_status(addr: std::net::SocketAddr, method: &str, path: &str, headers: &str) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
