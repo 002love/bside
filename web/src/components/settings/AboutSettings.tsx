@@ -1,89 +1,287 @@
-import { ExternalLink } from 'lucide-react';
-import { BrandMark } from '@/components/BrandMark';
+import { useEffect, useState, type ReactNode } from 'react';
+import { CopyButton } from '@/components/settings/CopyButton';
 import {
-  Kbd,
+  SettingsButton,
   SettingsGroup,
+  SettingsHint,
   SettingsRow,
-  SettingsSection,
+  SettingsSwitchRow,
 } from '@/components/settings/primitives';
-import { settingsButtonClass } from '@/components/settings/shared';
+import { SettingsScene } from '@/components/settings/SettingsScene';
+import {
+  TEXT_LINK_CLASS,
+  settingsButtonClass,
+  useSettingsSave,
+} from '@/components/settings/shared';
+import { StageRecord } from '@/components/settings/StageRecord';
+import { useEmbedSettings } from '@/hooks/useEmbedSettings';
+import { useUpdates } from '@/hooks/useUpdates';
 import { REPO_URL } from '@/lib/project';
 import { currentSettingsShortcutLabel } from '@/lib/settingsUi';
+import { installPercent } from '@/lib/updatesApi';
+import { formatRelativeTime } from '@/lib/utils';
+import type { UpdateStatus } from '@/types/updates';
 
-const LINKS = [
-  {
-    label: 'Release notes',
-    description: "What's new in each version.",
-    href: `${REPO_URL}/releases`,
-  },
-  {
-    label: 'Report a problem',
-    description: 'Open an issue on GitHub.',
-    href: `${REPO_URL}/issues`,
-  },
-  {
-    label: 'Source code',
-    description: 'github.com/002love/bside',
-    href: REPO_URL,
-  },
-] as const;
+const BIG_BUTTON_CLASS = 'h-12 px-6 text-[16px] max-sm:h-12';
 
+function ExternalTextLink({ href, children }: { href: string; children: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`${children} (opens in a new tab)`}
+      className={TEXT_LINK_CLASS}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** This bside: its version, the way to a newer one, and what does not belong to any other page. */
 export function AboutSettings() {
-  const settingsKeys = currentSettingsShortcutLabel().split(' ');
+  const { status, refresh, update } = useUpdates();
+  const { track } = useSettingsSave();
+  const version = status?.current ?? __APP_VERSION__;
+
+  // The app itself asks only rarely, and the server may have looked since.
+  useEffect(() => void refresh(), [refresh]);
+
+  const phase = status?.install.phase;
+  const progress =
+    status?.install.phase === 'downloading' ? (status.install.progress ?? 0) : null;
+  let title = `bside ${version}`;
+  if (phase === 'installing') title = 'Restarting';
+  else if (phase === 'downloading') title = `Getting ${status?.latest}`;
+  else if (status?.available) title = `${status.latest} is out`;
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center gap-4 px-1">
-        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[16px] bg-[var(--surface-group)] shadow-[inset_0_0_0_1px_var(--hairline-strong),0_8px_24px_-8px_rgba(232,139,90,0.35)]">
-          <BrandMark size={32} animated />
+    <SettingsScene
+      title={<span role="status">{title}</span>}
+      stageFirst
+      lead={status && !status.check_locked && <NewVersion status={status} />}
+      stage={
+        <div className="overflow-clip max-lg:relative max-lg:h-[230px] lg:absolute lg:inset-0">
+          <StageRecord
+            progress={progress}
+            color="var(--accent-ember)"
+            spinning={phase === 'installing'}
+            className="absolute top-1/2 h-[max(108vh,860px)] -translate-y-1/2 max-lg:left-1/2 max-lg:h-[440px] max-lg:-translate-x-1/2 lg:left-[13%]"
+            label={
+              <span className="absolute inset-0 bg-[var(--accent-ember)] font-semibold text-[#1a0d06]">
+                <span className="absolute inset-x-0 top-[15%] text-center text-[26px] leading-none font-bold tracking-[-0.05em] lg:text-[38px]">
+                  bside
+                </span>
+                <span className="absolute top-1/2 left-[13%] -translate-y-1/2 text-[12px] lg:text-[17px]">
+                  Side B
+                </span>
+                <span className="absolute top-1/2 right-[13%] -translate-y-1/2 text-[12px] lg:text-[17px]">
+                  33⅓
+                </span>
+                <span className="absolute inset-x-0 bottom-[15%] text-center text-[20px] leading-none font-bold tracking-[-0.03em] lg:text-[30px]">
+                  {status?.available ? status.latest : version}
+                </span>
+              </span>
+            }
+          />
         </div>
-        <div className="min-w-0">
-          <div className="font-display text-[20px] font-bold text-white">bside</div>
-          <div className="mt-0.5 text-[13px] text-[var(--ink-body)]">
-            Version <span className="font-mono text-[12.5px] text-white">{__APP_VERSION__}</span>
-          </div>
-        </div>
-      </div>
-
-      <SettingsSection title="Keyboard shortcuts">
-        <SettingsGroup>
+      }
+    >
+      <SettingsGroup>
+        {status && !status.check_locked && (
+          <SettingsSwitchRow
+            label="Look for new versions once a day"
+            checked={status.check_enabled}
+            onCheckedChange={(check_enabled) => track(update({ check_enabled }))}
+          />
+        )}
+        <AccessTokenRow />
+        {/* Phones have no keys to press. */}
+        <div className="pointer-coarse:hidden">
           <SettingsRow
-            label="Open settings"
+            label="Shortcuts"
             control={
-              <span className="flex items-center gap-1">
-                {settingsKeys.map((k) => (
-                  <Kbd key={k}>{k}</Kbd>
+              <span className="flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-[var(--ink-secondary)]">
+                {[
+                  [currentSettingsShortcutLabel(), 'settings'],
+                  ['F', 'filters'],
+                  ['Esc', 'close'],
+                ].map(([keys, does]) => (
+                  <span key={does}>
+                    <kbd className="font-sans text-white">{keys}</kbd> {does}
+                  </span>
                 ))}
               </span>
             }
           />
-          <SettingsRow label="Show or hide filters" control={<Kbd>F</Kbd>} />
-          <SettingsRow label="Close a dialog or panel" control={<Kbd>Esc</Kbd>} />
-        </SettingsGroup>
-      </SettingsSection>
+        </div>
+      </SettingsGroup>
+      <div className="mt-5 flex flex-wrap gap-x-7 gap-y-4">
+        <ExternalTextLink href={`${REPO_URL}/issues`}>Report a problem</ExternalTextLink>
+        <ExternalTextLink href={REPO_URL}>Source code</ExternalTextLink>
+      </div>
+    </SettingsScene>
+  );
+}
 
-      <SettingsSection title="Links">
-        <SettingsGroup>
-          {LINKS.map((link) => (
-            <SettingsRow
-              key={link.href}
-              label={link.label}
-              description={link.description}
-              control={
-                <a
-                  href={link.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`${link.label} (opens in a new tab)`}
-                  className={settingsButtonClass('ghost', 'w-8 px-0')}
-                >
-                  <ExternalLink className="h-4 w-4" />
-                </a>
-              }
-            />
-          ))}
-        </SettingsGroup>
-      </SettingsSection>
-    </div>
+/** What there is to do about a newer version, or that there is none. */
+function NewVersion({ status }: { status: UpdateStatus }) {
+  const { install } = useUpdates();
+  const { method, command, latest, current, available, notes_url } = status;
+  const { phase } = status.install;
+  const notes = notes_url && <ExternalTextLink href={notes_url}>Everything new</ExternalTextLink>;
+
+  let content: ReactNode;
+  if (phase === 'downloading') {
+    content = (
+      <SettingsHint className="text-[16px]">
+        {installPercent(status.install) ?? 'Downloading'}. bside restarts when it is done.
+      </SettingsHint>
+    );
+  } else if (phase === 'installing') {
+    content = <SettingsHint className="text-[16px]">bside is back in a moment.</SettingsHint>;
+  } else if (!available) {
+    content = <UpToDate status={status} notes={latest === current && notes} />;
+  } else if (method === 'command' && command) {
+    content = (
+      <>
+        <SettingsHint className="text-[16px]">
+          You have {current}. Run this on the computer bside runs on:
+        </SettingsHint>
+        <code className="mt-3 block font-mono text-[14px] break-words text-white select-all">
+          {command}
+        </code>
+        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-4">
+          <CopyButton text={command} label="Copy" />
+          {notes}
+        </div>
+      </>
+    );
+  } else {
+    content = (
+      <>
+        {phase === 'failed' && (
+          <SettingsHint tone="danger" className="mb-4 break-words">
+            That did not work. {status.install.phase === 'failed' && status.install.error}
+          </SettingsHint>
+        )}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+          {method === 'app' ? (
+            <SettingsButton
+              variant="accent"
+              className={BIG_BUTTON_CLASS}
+              onClick={() => void install()}
+            >
+              {phase === 'failed' ? 'Try again' : `Update from ${current}`}
+            </SettingsButton>
+          ) : (
+            notes_url && (
+              <a
+                href={notes_url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Download (opens in a new tab)"
+                className={settingsButtonClass('accent', BIG_BUTTON_CLASS)}
+              >
+                Download
+              </a>
+            )
+          )}
+          {method === 'app' && notes}
+        </div>
+      </>
+    );
+  }
+  return <div className="mb-9">{content}</div>;
+}
+
+function UpToDate({ status, notes }: { status: UpdateStatus; notes: ReactNode }) {
+  const { check } = useUpdates();
+  const [isLooking, setIsLooking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const handleLook = async () => {
+    setIsLooking(true);
+    setProblem(await check());
+    setIsLooking(false);
+  };
+
+  return (
+    <>
+      <p role="status" className="text-[16px] leading-relaxed text-[var(--ink-secondary)]">
+        {isLooking
+          ? 'Looking for a newer one'
+          : status.checked_at_ms
+            ? `The newest there is. Looked ${formatRelativeTime(status.checked_at_ms).toLowerCase()}.`
+            : 'Not looked for a newer one yet.'}
+      </p>
+      {problem && !isLooking && (
+        <SettingsHint tone="danger" className="mt-1.5">
+          {problem}
+        </SettingsHint>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-4">
+        <SettingsButton disabled={isLooking} onClick={() => void handleLook()}>
+          Look now
+        </SettingsButton>
+        {notes}
+      </div>
+    </>
+  );
+}
+
+/** The key other programs use to control this bside. */
+function AccessTokenRow() {
+  const { data, error, pendingTokenAction, revealedToken, generateToken, revokeToken } =
+    useEmbedSettings(true);
+  const { track } = useSettingsSave();
+  const busy = pendingTokenAction !== null;
+
+  let control: ReactNode = null;
+  if (data?.api_token_source === 'env_or_cli') {
+    control = (
+      <span className="text-[14px] text-[var(--ink-secondary)]">Set when bside was started</span>
+    );
+  } else if (data) {
+    control = (
+      <span className="flex items-center gap-4">
+        {data.api_token_configured && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => track(revokeToken())}
+            className={TEXT_LINK_CLASS}
+          >
+            Remove
+          </button>
+        )}
+        <SettingsButton disabled={busy} onClick={() => track(generateToken())}>
+          {data.api_token_configured ? 'New token' : 'Make a token'}
+        </SettingsButton>
+      </span>
+    );
+  }
+
+  return (
+    <SettingsRow label="Access for other apps" control={control}>
+      {revealedToken ? (
+        <>
+          <SettingsHint>Copy it now, it is not shown again. It opens everything, like a password.</SettingsHint>
+          <code className="mt-2 block font-mono text-[13px] break-all text-white select-all">
+            {revealedToken}
+          </code>
+          <div className="mt-3 flex flex-wrap items-center gap-4">
+            <CopyButton text={revealedToken} label="Copy token" />
+          </div>
+        </>
+      ) : (
+        data?.api_token_source === 'settings' && (
+          <SettingsHint>
+            In use: <span className="font-mono text-[13px]">{data.api_token_preview}</span>
+          </SettingsHint>
+        )
+      )}
+      {error && <SettingsHint tone="danger">{error.message}</SettingsHint>}
+    </SettingsRow>
   );
 }

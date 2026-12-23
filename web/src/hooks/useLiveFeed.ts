@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { reportIfLocked } from '@/lib/passwordApi';
 import type { LiveSnapshot } from '@/types/api';
 
 const FALLBACK_POLL_MS = 15_000;
@@ -31,7 +32,10 @@ export function useLiveFeed(): UseLiveFeedResult {
   const fetchSnapshot = useCallback(async () => {
     try {
       const res = await fetch('/api/live');
-      if (!res.ok) return;
+      if (!res.ok) {
+        void reportIfLocked(res);
+        return;
+      }
       const data: unknown = await res.json();
       if (isLiveSnapshot(data)) {
         setSnapshot(data);
@@ -131,6 +135,8 @@ export function useLiveFeed(): UseLiveFeedResult {
           if (source && source.readyState === EventSource.CLOSED) {
             source.close();
             source = null;
+            // Refused, not just interrupted: find out why now and not at the next poll.
+            void fetchSnapshot();
           }
           startFallback();
         };

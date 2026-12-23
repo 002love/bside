@@ -192,7 +192,9 @@ jobs:
             os: ubuntu-latest
             asset_suffix: x86_64-linux
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            # The linker on 24.04 makes glibc 2.39 a hard requirement, so the binary does
+            # not start on Debian 12 or Raspberry Pi OS 12. On 26.04 it stays optional.
+            os: ubuntu-26.04-arm
             asset_suffix: aarch64-linux
     runs-on: ${{ matrix.os }}
     steps:
@@ -215,7 +217,8 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          # Shared with docker.yml, which compiles the same binary on dev.
+          shared-key: linux-cli-${{ matrix.target }}-${{ matrix.os }}
 
       - name: Build release binary
         shell: bash
@@ -318,23 +321,6 @@ jobs:
         with:
           tool: tauri-cli
 
-      - name: Build and package macOS CLI binary
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cargo build --release --target "${TARGET}"
-          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
-          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
-          (
-            cd dist
-            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
-          )
-
       - name: Sync release version into Tauri metadata (if needed)
         shell: bash
         env:
@@ -361,7 +347,9 @@ jobs:
                   f.write(updated)
           PY
 
-      - name: Build and collect macOS desktop installer bundle
+      # One cargo run for both binaries. Built one after the other, each compiled the bside
+      # crate again, and SQLite too: Tauri sets MACOSX_DEPLOYMENT_TARGET for its own build only.
+      - name: Build and collect macOS CLI and desktop installer bundle
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -374,6 +362,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
           if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
@@ -383,13 +373,36 @@ jobs:
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           fi
 
-          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
+          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            # A fork has no key to sign updates with, and the build would stop without one.
+            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          printf '%s\n' "${OVERRIDE}" > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
 
+          if grep -q '^\[workspace\]' Cargo.toml; then
+            (
+              cd src-tauri
+              cargo tauri build --target "${TARGET}" --config ci-override.json -- -p bside -p bside-desktop
+            )
+          else
+            # Tags before v0.15.0 keep the desktop crate in a workspace of its own.
+            cargo build --release --target "${TARGET}"
+            (
+              cd src-tauri
+              cargo tauri build --target "${TARGET}" --config ci-override.json
+            )
+          fi
+
+          mkdir -p dist
+          ARCHIVE="bside-${TAG}-${ASSET_SUFFIX}.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" bside
           (
-            cd src-tauri
-            cargo tauri build --target "${TARGET}" --config ci-override.json
+            cd dist
+            shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
           )
+
           BUNDLE_DIR="target/${TARGET}/release/bundle"
           if [[ ! -d "${BUNDLE_DIR}" ]]; then
             BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
@@ -404,6 +417,13 @@ jobs:
             echo "No macOS desktop installer bundle was collected from ${BUNDLE_DIR}" >&2
             exit 1
           fi
+          # What the app downloads to replace itself. The signature is only needed for latest.json.
+          for f in "${BUNDLE_DIR}"/macos/*.app.tar.gz; do
+            if [[ -f "$f.sig" ]]; then
+              cp "$f" "dist/bside-${TAG}-${ASSET_SUFFIX}-app.tar.gz"
+              cp "$f.sig" "dist/bside-${TAG}-${ASSET_SUFFIX}-app.tar.gz.sig"
+            fi
+          done
           ls -la dist
 
       - name: Upload macOS release artifacts
@@ -452,25 +472,6 @@ jobs:
           path: ~/AppData/Local/tauri
           key: windows-tauri-bundler-v2
 
-      - name: Build Windows CLI binary
-        shell: bash
-        run: cargo build --release --target x86_64-pc-windows-msvc
-
-      - name: Package Windows CLI archive and checksum
-        shell: pwsh
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $archive = "bside-$env:TAG-x86_64-windows.zip"
-          $archivePath = Join-Path "dist" $archive
-          $binaryPath = "target\x86_64-pc-windows-msvc\release\bside.exe"
-          Compress-Archive -Path $binaryPath -DestinationPath $archivePath -Force
-          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $line = "$hash  $archive`n"
-          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "dist") "$archive.sha256"), $line, [System.Text.UTF8Encoding]::new($false))
-
       - name: Sync release version into Tauri metadata (if needed)
         shell: pwsh
         env:
@@ -491,31 +492,57 @@ jobs:
             Set-Content -Path $cargoPath -Value $updated -NoNewline -Encoding UTF8
           }
 
-      - name: Build and collect Windows desktop installer bundles
+      # One cargo run for both binaries, see build-macos.
+      - name: Build Windows CLI and collect desktop installer bundles
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
-          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > src-tauri/ci-override.json
+          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            # A fork has no key to sign updates with, and the build would stop without one.
+            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          printf '%s\n' "${OVERRIDE}" > src-tauri/ci-override.json
           trap 'rm -f src-tauri/ci-override.json' EXIT
-          (
-            cd src-tauri
-            cargo tauri build --target x86_64-pc-windows-msvc --config ci-override.json
-          )
+          if grep -q '^\[workspace\]' Cargo.toml; then
+            (
+              cd src-tauri
+              cargo tauri build --target x86_64-pc-windows-msvc --config ci-override.json -- -p bside -p bside-desktop
+            )
+          else
+            # Tags before v0.15.0 keep the desktop crate in a workspace of its own.
+            cargo build --release --target x86_64-pc-windows-msvc
+            (
+              cd src-tauri
+              cargo tauri build --target x86_64-pc-windows-msvc --config ci-override.json
+            )
+          fi
 
           BUNDLE_DIR="target/x86_64-pc-windows-msvc/release/bundle"
           if [[ ! -d "${BUNDLE_DIR}" ]]; then
             BUNDLE_DIR="src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
           fi
+          mkdir -p dist
+          # A signature stays next to its file. It is only needed for latest.json.
+          collect() {
+            cp "$1" "dist/$2"
+            if [[ -f "$1.sig" ]]; then
+              cp "$1.sig" "dist/$2.sig"
+            fi
+          }
+
           shopt -s nullglob
           FOUND=0
           for f in "${BUNDLE_DIR}"/msi/*.msi; do
-            cp "$f" "dist/bside-${TAG}-x86_64-windows.msi"
+            collect "$f" "bside-${TAG}-x86_64-windows.msi"
             FOUND=1
           done
           for f in "${BUNDLE_DIR}"/nsis/*-setup.exe; do
-            cp "$f" "dist/bside-${TAG}-x86_64-windows-setup.exe"
+            collect "$f" "bside-${TAG}-x86_64-windows-setup.exe"
             FOUND=1
           done
           ls -la dist
@@ -523,6 +550,21 @@ jobs:
             echo "No Windows desktop installer bundles were collected from ${BUNDLE_DIR}" >&2
             exit 1
           fi
+
+      - name: Package Windows CLI archive and checksum
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $archive = "bside-$env:TAG-x86_64-windows.zip"
+          $archivePath = Join-Path "dist" $archive
+          $binaryPath = "target\x86_64-pc-windows-msvc\release\bside.exe"
+          Compress-Archive -Path $binaryPath -DestinationPath $archivePath -Force
+          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash  $archive`n"
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path "dist") "$archive.sha256"), $line, [System.Text.UTF8Encoding]::new($false))
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v7
@@ -549,17 +591,44 @@ jobs:
           name: web-dist
           path: web/dist
 
+      - name: Name the Linux package cache
+        id: debs
+        shell: bash
+        run: echo "key=desktop-debs-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache Linux desktop packages
+        uses: actions/cache@v5
+        with:
+          path: ~/desktop-debs
+          key: ${{ steps.debs.outputs.key }}
+
+      # Same step as in ci.yml. The Ubuntu mirror sometimes takes 5 minutes for these
+      # 50 MB, so they are kept for a week or until the runner image changes.
       - name: Install Linux desktop dependencies
         shell: bash
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=("${HOME}"/desktop-debs/*.deb)
+          if (( ${#debs[@]} )); then
+            # Without any sources, apt can only take these files and never asks the mirror.
+            if sudo apt-get install -y --no-install-recommends \
+              -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null "${debs[@]}"; then
+              exit 0
+            fi
+            echo "::warning::The cached desktop packages did not install, downloading them instead."
+          fi
+          sudo apt-get clean
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             libssl-dev \
             pkg-config
+          mkdir -p "${HOME}/desktop-debs"
+          cp /var/cache/apt/archives/*.deb "${HOME}/desktop-debs/"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -613,9 +682,16 @@ jobs:
         working-directory: src-tauri
         env:
           NO_STRIP: "true"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           set -euo pipefail
-          printf '{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}\n' > ci-override.json
+          OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"}}'
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            # A fork has no key to sign updates with, and the build would stop without one.
+            OVERRIDE='{"build":{"beforeBuildCommand":"echo Using prebuilt web/dist"},"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          printf '%s\n' "${OVERRIDE}" > ci-override.json
           trap 'rm -f ci-override.json' EXIT
           cargo tauri build --target x86_64-unknown-linux-gnu --config ci-override.json
 
@@ -633,15 +709,23 @@ jobs:
             BIN_PATH="src-tauri/target/x86_64-unknown-linux-gnu/release/bside-desktop"
           fi
 
+          # A signature stays next to its file. It is only needed for latest.json.
+          collect() {
+            cp "$1" "dist/$2"
+            if [[ -f "$1.sig" ]]; then
+              cp "$1.sig" "dist/$2.sig"
+            fi
+          }
+
           shopt -s nullglob
           for f in "${BUNDLE_DIR}"/appimage/*.AppImage; do
-            cp "$f" "dist/bside-${TAG}-x86_64-linux.AppImage"
+            collect "$f" "bside-${TAG}-x86_64-linux.AppImage"
           done
           for f in "${BUNDLE_DIR}"/deb/*.deb; do
-            cp "$f" "dist/bside-${TAG}-x86_64-linux.deb"
+            collect "$f" "bside-${TAG}-x86_64-linux.deb"
           done
           for f in "${BUNDLE_DIR}"/rpm/*.rpm; do
-            cp "$f" "dist/bside-${TAG}-x86_64-linux.rpm"
+            collect "$f" "bside-${TAG}-x86_64-linux.rpm"
           done
 
           # Package a standalone native Linux desktop tarball for Arch and other
@@ -688,6 +772,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
       - name: Download Linux CLI artifacts
         uses: actions/download-artifact@v8
         with:
@@ -702,6 +791,21 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Write the update manifest
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CAN_SIGN: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/updater-manifest.mjs ]]; then
+            echo "::notice::${TAG} is older than the updater, so it gets no latest.json."
+          elif [[ "${CAN_SIGN}" != "true" ]]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set, so ${TAG} gets no latest.json."
+          else
+            node scripts/updater-manifest.mjs "${TAG}" dist
+          fi
+
       - name: Generate combined SHA256SUMS.txt
         shell: bash
         run: |
@@ -712,13 +816,15 @@ jobs:
           LC_ALL=C sha256sum "${files[@]}" | LC_ALL=C sort -k 2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-      - name: Publish full release as Latest
+      # The action edits the release before it uploads anything. In one step the release would be
+      # Latest for a while without its files, and everyone who looks for an update would miss it.
+      - name: Upload all files to the prerelease
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: bside ${{ needs.prepare.outputs.tag }}
-          prerelease: false
-          make_latest: "true"
+          prerelease: true
+          make_latest: "false"
           files: |
             dist/*-macos.tar.gz
             dist/*-macos.tar.gz.sha256
@@ -731,7 +837,17 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*-desktop.tar.gz
+            dist/*-macos-app.tar.gz
             dist/SHA256SUMS.txt
+            dist/latest.json
+
+      - name: Promote the release to Latest
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: bside ${{ needs.prepare.outputs.tag }}
+          prerelease: false
+          make_latest: "true"
 
   docker:
     name: Publish Docker image (GHCR)

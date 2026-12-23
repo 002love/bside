@@ -216,6 +216,13 @@ enum Commands {
         action: ServiceAction,
     },
 
+    /// Replace this program with the newest release
+    Update {
+        /// Only say whether there is a newer version
+        #[arg(long)]
+        check: bool,
+    },
+
     /// Launch the embedded local web dashboard
     Ui {
         /// Bind host address (default: 127.0.0.1)
@@ -250,7 +257,7 @@ enum Commands {
         #[arg(long)]
         debug_push: bool,
 
-        /// Also accept this host name, e.g. a Tailscale Serve name (repeatable or comma-separated). Only localhost and IP addresses are accepted by default.
+        /// Also accept this host name, e.g. of a reverse proxy (repeatable or comma-separated). localhost, IP addresses, Tailscale names and this computer's own name always work.
         #[arg(
             long = "allow-host",
             value_name = "HOST",
@@ -263,6 +270,20 @@ enum Commands {
         /// Optional Bearer API token for remote native clients (also configurable via BSIDE_API_TOKEN)
         #[arg(long = "api-token", value_name = "TOKEN", env = "BSIDE_API_TOKEN")]
         api_token: Option<String>,
+
+        /// Never ask GitHub whether a newer bside is out
+        #[arg(
+            long,
+            env = "BSIDE_NO_UPDATE_CHECK",
+            value_parser = clap::builder::FalseyValueParser::new()
+        )]
+        no_update_check: bool,
+    },
+
+    /// Manage the password of the dashboard
+    Password {
+        #[command(subcommand)]
+        action: PasswordAction,
     },
 
     /// Try the dashboard without a Spotify account: real UI and API over a made-up friend circle listening to real albums, with a simulated live feed
@@ -291,7 +312,7 @@ enum Commands {
         #[arg(long, default_value_t = 1.0)]
         live_pace: f64,
 
-        /// Also accept this host name, e.g. a Tailscale Serve name (repeatable or comma-separated). Only localhost and IP addresses are accepted by default.
+        /// Also accept this host name, e.g. of a reverse proxy (repeatable or comma-separated). localhost, IP addresses, Tailscale names and this computer's own name always work.
         #[arg(
             long = "allow-host",
             value_name = "HOST",
@@ -337,6 +358,12 @@ enum Commands {
         #[command(subcommand)]
         action: Option<RelayAction>,
     },
+}
+
+#[derive(Subcommand)]
+enum PasswordAction {
+    /// Remove a forgotten password (works while the dashboard runs)
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -389,6 +416,9 @@ enum ServiceAction {
 
     /// Stop the running background watch service
     Stop,
+
+    /// Restart the background watch service if it is running
+    Restart,
 
     /// Show the current status of the background watch service
     Status,
@@ -582,9 +612,12 @@ pub async fn run() -> Result<()> {
             ServiceAction::Uninstall => service::uninstall()?,
             ServiceAction::Start => service::start()?,
             ServiceAction::Stop => service::stop()?,
+            ServiceAction::Restart => service::restart()?,
             ServiceAction::Status => service::status()?,
             ServiceAction::Logs { lines } => service::logs(&service::default_log_path(), lines)?,
         },
+
+        Commands::Update { check } => crate::update::cli::run(check).await?,
 
         Commands::Ui {
             host,
@@ -597,6 +630,7 @@ pub async fn run() -> Result<()> {
             debug_push,
             allow_host,
             api_token,
+            no_update_check,
         } => {
             let config = crate::web::UiConfig {
                 cache_dir,
@@ -612,8 +646,21 @@ pub async fn run() -> Result<()> {
                 allowed_hosts: crate::web::AllowedHosts::new(allow_host)
                     .map_err(anyhow::Error::msg)?,
                 api_token,
+                distribution: crate::update::Distribution::detect(),
+                no_update_check,
+                password: true,
             };
             crate::web::run_server(config).await?
+        }
+
+        Commands::Password {
+            action: PasswordAction::Reset,
+        } => {
+            if crate::web::reset_password(&db_path)? {
+                println!("Password removed. Open the dashboard and set a new one in Settings.");
+            } else {
+                println!("There is no password in {}.", db_path.display());
+            }
         }
 
         Commands::Demo {
@@ -708,5 +755,24 @@ mod tests {
         ])
         .expect("valid --allow-host values");
         assert_eq!(hosts, ["bside.tail1234.ts.net", "my-pc", "nas.lan"]);
+    }
+
+    #[test]
+    fn test_update_and_service_restart_parse() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parse(&["bside", "update"]),
+            Ok(Commands::Update { check: false })
+        ));
+        assert!(matches!(
+            parse(&["bside", "update", "--check"]),
+            Ok(Commands::Update { check: true })
+        ));
+        assert!(matches!(
+            parse(&["bside", "service", "restart"]),
+            Ok(Commands::Service {
+                action: ServiceAction::Restart
+            })
+        ));
     }
 }

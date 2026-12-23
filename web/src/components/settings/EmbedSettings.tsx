@@ -1,34 +1,32 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { CoverArt } from '@/components/CoverArt';
+import { CopyButton } from '@/components/settings/CopyButton';
 import {
-  Check,
-  Copy,
-  ExternalLink,
-  KeyRound,
-  Loader2,
-  RefreshCw,
-  Trash2,
-} from 'lucide-react';
-import {
-  SettingsButton,
   SettingsGroup,
-  SettingsNotice,
+  SettingsHint,
   SettingsRow,
-  SettingsSection,
   SettingsSwitchRow,
 } from '@/components/settings/primitives';
-import { useSettingsSave } from '@/components/settings/shared';
-import { SegmentedControl } from '@/components/ui/segmented';
+import { SettingsScene } from '@/components/settings/SettingsScene';
+import { TEXT_INPUT_CLASS, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
+import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmented';
+import { usePlayerState } from '@/headless';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
+import { cardServer, serveCard, sharedAlong, type CardServer } from '@/lib/cardSharing';
 import {
   LOCAL_EMBED_ROOT,
+  PREVIEW_ROOT,
   buildEmbedUrl,
   buildReadmeSnippet,
   hasCompactChoice,
   hasLayoutChoice,
   isRelayUrl,
   normalizeBaseUrl,
+  type EmbedSnippetOptions,
 } from '@/lib/embedsApi';
+import { useCoverAccent } from '@/lib/extractColor';
 import { cn, formatRelativeTime } from '@/lib/utils';
+import type { AccountProfile } from '@/types/api';
 import {
   EMBED_STYLE_OPTIONS,
   STATS_DAY_OPTIONS,
@@ -42,656 +40,531 @@ import {
   type EmbedTheme,
 } from '@/types/embeds';
 
-const COPY_FEEDBACK_MS = 1800;
+const TITLE = 'Cards';
 
-const URL_INPUT_CLASS =
-  'h-8 w-full rounded-[8px] bg-[var(--surface-raised)] px-2.5 font-mono text-[12px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28),0_0_0_3px_rgba(255,255,255,0.06)] focus:outline-none sm:w-[250px]';
+const KINDS = [
+  { kind: 'now-playing', label: 'Now playing' },
+  { kind: 'stats', label: 'Stats' },
+  { kind: 'overlay', label: 'OBS overlay' },
+] as const satisfies readonly { kind: EmbedKind; label: string }[];
 
-function LoadingSkeleton() {
+const THEME_OPTIONS = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+] as const;
+
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+
+/** A row with a few answers, of which one is on. */
+function Pick<T extends string | number>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly SegmentedOption<T>[];
+  onChange: (value: T) => void;
+}) {
   return (
-    <div className="space-y-8" aria-busy="true" aria-label="Loading embed settings">
-      {[1, 3].map((rows, i) => (
-        <div key={i} className="space-y-2.5">
-          <div className="mx-1 h-3 w-28 rounded-full bg-[var(--surface-raised)]" />
-          <SettingsGroup>
-            {Array.from({ length: rows }).map((_, r) => (
-              <div key={r} className="flex items-center justify-between gap-6 px-4 py-4">
-                <div className="space-y-2">
-                  <div className="h-3 w-44 rounded-full bg-[var(--surface-raised)]" />
-                  <div className="h-2.5 w-64 max-w-[40vw] rounded-full bg-[var(--surface-raised)]/70" />
-                </div>
-                <div className="h-[22px] w-[38px] rounded-full bg-[var(--surface-raised)]" />
-              </div>
-            ))}
-          </SettingsGroup>
-        </div>
-      ))}
-    </div>
+    <SettingsRow
+      label={label}
+      // Three long answers do not fit next to their question on phones.
+      stack={options.length > 2 && options.some((o) => String(o.label).length > 10)}
+      control={
+        <SegmentedControl
+          aria-label={label}
+          variant="plain"
+          value={value}
+          options={options}
+          onChange={onChange}
+        />
+      }
+    />
   );
 }
 
-function CardOption({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-2.5">
-      <span className="text-[12.5px] text-[var(--ink-body)]">{label}</span>
-      {children}
-    </div>
-  );
-}
-
-/** The switch that sends the cards to a relay, the relay's address and how it is going. */
-function RelayRows({
-  data,
+/** An address that is saved when the field is left. */
+function AddressRow({
+  label,
+  saved,
+  placeholder,
+  isValid = () => true,
   onSave,
 }: {
-  data: EmbedSettingsResponse;
-  onSave: (patch: EmbedSettingsPatch) => void;
+  label: string;
+  saved: string | null;
+  placeholder: string;
+  isValid?: (address: string) => boolean;
+  onSave: (address: string | null) => void;
 }) {
-  const { settings, relay, default_relay_url: defaultUrl } = data;
   const [draft, setDraft] = useState<string | null>(null);
-  const url = draft ?? settings.relay_url ?? '';
-  const isInvalid = draft === null ? false : draft.trim() !== '' && !isRelayUrl(draft.trim());
-  const hasRelay = Boolean(settings.relay_url ?? defaultUrl);
+  const typed = draft?.trim() ?? '';
+  const isInvalid = typed !== '' && !isValid(typed);
 
   const commit = () => {
     if (draft === null || isInvalid) return;
     setDraft(null);
-    const next = draft.trim() || null;
-    if (next !== settings.relay_url) onSave({ relay_url: next });
+    if ((typed || null) !== saved) onSave(typed || null);
   };
 
-  let status: string | null;
-  if (isInvalid) status = 'Enter an address that starts with https://';
-  else if (relay.error) status = relay.error;
-  else if (!hasRelay) status = 'Enter the address of a relay to turn this on.';
-  else if (!settings.relay_enabled)
-    status = settings.relay_url ? null : 'Leave this empty to use the shared bside relay.';
-  else if (!relay.card_base_url) status = 'Connecting…';
-  else if (!relay.last_update_ms) status = 'Waiting for your Spotify account.';
-  else status = `Your cards are online. Last update: ${formatRelativeTime(relay.last_update_ms)}`;
-
   return (
-    <>
-      <SettingsSwitchRow
-        label="Share cards through a relay"
-        description="For a computer GitHub can't reach. bside sends your current track and listening totals to a public server, which draws your README cards. Friends are never included, and turning this off deletes your cards there."
-        checked={settings.relay_enabled}
-        disabled={!hasRelay && !settings.relay_enabled}
-        onCheckedChange={(checked) => onSave({ relay_enabled: checked })}
-      />
-      <SettingsRow
-        label="Relay address"
-        description={
-          status && (
-            <span
-              role="status"
-              className={cn((isInvalid || relay.error) && 'text-[var(--warning)]')}
-            >
-              {status}
-            </span>
-          )
-        }
-        stack
-        control={
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-            }}
-            placeholder={defaultUrl ?? 'https://relay.example.com'}
-            aria-label="Relay address"
-            aria-invalid={isInvalid || undefined}
-            className={URL_INPUT_CLASS}
-          />
-        }
-      />
-    </>
+    <SettingsRow
+      label={label}
+      stack
+      control={
+        <input
+          type="url"
+          value={draft ?? saved ?? ''}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          placeholder={placeholder}
+          aria-label={label}
+          aria-invalid={isInvalid || undefined}
+          className={cn(TEXT_INPUT_CLASS, 'sm:w-[240px]')}
+        />
+      }
+    >
+      {isInvalid && (
+        <SettingsHint tone="warning">The address has to start with https://</SettingsHint>
+      )}
+    </SettingsRow>
   );
 }
 
-export function EmbedSettings() {
-  const {
-    data,
-    error,
-    pendingTokenAction,
-    revealedToken,
-    update,
-    generateToken,
-    revokeToken,
-  } = useEmbedSettings(true);
+export function EmbedSettings({ profile }: { profile: AccountProfile | null }) {
+  const { data, error, update } = useEmbedSettings(true);
+
+  if (!data) {
+    return (
+      <SettingsScene
+        title={TITLE}
+        lead={
+          error && (
+            <SettingsHint tone="danger">
+              Couldn&apos;t load these settings. {error.message}
+            </SettingsHint>
+          )
+        }
+        stage={null}
+      >
+        {null}
+      </SettingsScene>
+    );
+  }
+  return (
+    <LoadedSettings
+      data={data}
+      problem={error?.message ?? null}
+      update={update}
+      owner={profile?.display_name || profile?.username || 'you'}
+    />
+  );
+}
+
+function LoadedSettings({
+  data,
+  problem,
+  update,
+  owner,
+}: {
+  data: EmbedSettingsResponse;
+  problem: string | null;
+  update: (patch: EmbedSettingsPatch) => Promise<boolean>;
+  owner: string;
+}) {
   const { track } = useSettingsSave();
+  const player = usePlayerState();
+  const { settings, relay, default_relay_url: defaultRelay } = data;
 
   const [kind, setKind] = useState<EmbedKind>('now-playing');
   const [style, setStyle] = useState<EmbedStyle>('native');
   const [compact, setCompact] = useState(false);
-  const [cardTheme, setCardTheme] = useState<EmbedTheme>('dark');
   const [metric, setMetric] = useState<EmbedStatsMetric>('plays');
   const [layout, setLayout] = useState<EmbedStatsLayout>('calendar');
   const [alignRight, setAlignRight] = useState(false);
   const [hideIdle, setHideIdle] = useState(false);
-  const [previewNonce, setPreviewNonce] = useState(0);
-  const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'snippet' | 'url' | 'token' | null>(null);
+  // README cards follow each reader's theme, so this one is only for looking.
+  const [readerTheme, setReaderTheme] = useState<EmbedTheme>('dark');
+  const [ownRelayOpen, setOwnRelayOpen] = useState(settings.relay_url !== null);
 
-  useEffect(() => {
-    if (!copiedKey) return;
-    const timer = window.setTimeout(() => setCopiedKey(null), COPY_FEEDBACK_MS);
-    return () => window.clearTimeout(timer);
-  }, [copiedKey]);
+  const save = (patch: EmbedSettingsPatch) => track(update(patch));
+  const server = cardServer(settings, kind);
+  const alongWith = sharedAlong(settings, kind);
+  const isOverlay = kind === 'overlay';
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8787';
-  // An OBS overlay has one theme. README cards follow each reader, so theirs is only a preview.
-  const previewTheme: EmbedTheme =
-    kind === 'overlay' ? (data?.settings.default_theme ?? 'dark') : cardTheme;
-  const days = data?.settings.default_stats_days ?? 30;
-  const displayedBaseUrl = baseUrlDraft ?? data?.settings.public_base_url ?? '';
-
-  const snippetOpts = useMemo(
-    () => ({
-      kind,
-      style,
-      theme: previewTheme,
-      compact,
-      days,
-      metric,
-      layout,
-      alignRight,
-      hideIdle,
-    }),
-    [kind, style, previewTheme, compact, days, metric, layout, alignRight, hideIdle],
-  );
-
-  const effectiveBaseUrl = useMemo(
-    () => normalizeBaseUrl(displayedBaseUrl || data?.settings.public_base_url, origin),
-    [displayedBaseUrl, data?.settings.public_base_url, origin],
-  );
-
-  // README cards come from the relay when it is on. The overlay is always served from here.
-  const usesRelay = kind !== 'overlay' && (data?.settings.relay_enabled ?? false);
-  const relayRoot = data?.relay.card_base_url ?? null;
-  const publicRoot = usesRelay ? relayRoot : `${effectiveBaseUrl}${LOCAL_EMBED_ROOT}`;
-  const previewRoot = usesRelay ? relayRoot : LOCAL_EMBED_ROOT;
-
-  const cardUrl = (root: string | null) =>
-    root === null ? null : buildEmbedUrl(root, snippetOpts);
-  const previewCardUrl = cardUrl(previewRoot);
-  // A relay card is loaded again whenever the relay got something new.
-  const previewVersion = usesRelay ? `${previewNonce}-${data?.relay.last_update_ms}` : previewNonce;
-  const previewUrl =
-    previewCardUrl && `${previewCardUrl}${previewCardUrl.includes('?') ? '&' : '?'}_r=${previewVersion}`;
-  const publicUrl = cardUrl(publicRoot);
-  const readmeSnippet = publicRoot === null ? null : buildReadmeSnippet(publicRoot, snippetOpts);
-
-  const copyText = async (text: string, key: 'snippet' | 'url' | 'token') => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-    } catch {
-      // Clipboard API unavailable in insecure context; ignore silently.
-    }
+  const options: EmbedSnippetOptions = {
+    kind,
+    style,
+    theme: isOverlay ? settings.default_theme : readerTheme,
+    compact,
+    days: settings.default_stats_days,
+    metric,
+    layout,
+    alignRight,
+    hideIdle,
   };
+  const publicBase = normalizeBaseUrl(settings.public_base_url, window.location.origin);
+  const publicRoot =
+    server === 'nobody'
+      ? null
+      : server === 'relay'
+        ? relay.card_base_url
+        : `${publicBase}${LOCAL_EMBED_ROOT}`;
 
-  if (!data) {
-    return error ? (
-      <SettingsNotice tone="danger">
-        Couldn&apos;t load embed settings. {error.message}
-      </SettingsNotice>
-    ) : (
-      <LoadingSkeleton />
+  const hasRelay = Boolean(settings.relay_url ?? defaultRelay);
+  const servers: SegmentedOption<CardServer>[] = [
+    { value: 'nobody', label: 'Nobody' },
+    ...(hasRelay
+      ? [{ value: 'relay' as const, label: settings.relay_url ? 'Your relay' : 'bside relay' }]
+      : []),
+    { value: 'computer', label: 'This computer' },
+  ];
+
+  return (
+    <SettingsScene
+      title={TITLE}
+      lead={
+        <KindPicker kind={kind} days={options.days} trackUri={player.track?.uri} onPick={setKind} />
+      }
+      stage={
+        <CardStage
+          options={options}
+          owner={owner}
+          version={`${player.track?.uri}-${player.isPlaying}`}
+          onThemeChange={setReaderTheme}
+        />
+      }
+    >
+      <SettingsGroup>
+        {!isOverlay && (
+          <Pick
+            label="Look"
+            value={style}
+            options={EMBED_STYLE_OPTIONS.map((o) => ({ value: o.style, label: o.label }))}
+            onChange={setStyle}
+          />
+        )}
+        {isOverlay && (
+          <Pick
+            label="Theme"
+            value={settings.default_theme}
+            options={THEME_OPTIONS}
+            onChange={(default_theme) => save({ default_theme })}
+          />
+        )}
+        {hasCompactChoice(options) && (
+          <Pick
+            label="Size"
+            value={compact ? 'compact' : 'standard'}
+            options={[
+              { value: 'standard', label: 'Standard' },
+              { value: 'compact', label: 'Compact' },
+            ]}
+            onChange={(size) => setCompact(size === 'compact')}
+          />
+        )}
+        {kind === 'stats' && (
+          <>
+            <Pick
+              label="Count"
+              value={metric}
+              options={STATS_METRIC_OPTIONS.map((o) => ({ value: o.metric, label: o.label }))}
+              onChange={setMetric}
+            />
+            <Pick
+              label="Last"
+              value={settings.default_stats_days}
+              options={STATS_DAY_OPTIONS.map((o) => ({ value: o.days, label: o.label }))}
+              onChange={(default_stats_days) => save({ default_stats_days })}
+            />
+          </>
+        )}
+        {hasLayoutChoice(options) && (
+          <Pick
+            label="Days as"
+            value={layout}
+            options={[
+              { value: 'calendar', label: 'Calendar' },
+              { value: 'bars', label: 'Bars' },
+            ]}
+            onChange={setLayout}
+          />
+        )}
+        {isOverlay ? (
+          <>
+            <Pick
+              label="Side"
+              value={alignRight ? 'right' : 'left'}
+              options={[
+                { value: 'left', label: 'Left' },
+                { value: 'right', label: 'Right' },
+              ]}
+              onChange={(side) => setAlignRight(side === 'right')}
+            />
+            <Pick
+              label="Nothing playing"
+              value={hideIdle ? 'hide' : 'show'}
+              options={[
+                { value: 'show', label: 'Stay' },
+                { value: 'hide', label: 'Hide' },
+              ]}
+              onChange={(idle) => setHideIdle(idle === 'hide')}
+            />
+            <SettingsSwitchRow
+              label="Let OBS load it"
+              checked={server === 'computer'}
+              onCheckedChange={(on) =>
+                save(serveCard(settings, kind, on ? 'computer' : 'nobody'))
+              }
+            />
+          </>
+        ) : (
+          <Pick
+            label="Served by"
+            value={server}
+            options={servers}
+            onChange={(next) => save(serveCard(settings, kind, next))}
+          />
+        )}
+        {!isOverlay && ownRelayOpen && server !== 'computer' && (
+          <AddressRow
+            label="Relay address"
+            saved={settings.relay_url}
+            placeholder={defaultRelay ?? 'https://relay.example.com'}
+            isValid={isRelayUrl}
+            onSave={(relay_url) => save({ relay_url })}
+          />
+        )}
+        {server === 'computer' && !isOverlay && (
+          <AddressRow
+            label="Address from outside"
+            saved={settings.public_base_url}
+            placeholder="https://bside.example.com"
+            isValid={(address) => /^https?:\/\/\S+$/i.test(address)}
+            onSave={(public_base_url) => save({ public_base_url })}
+          />
+        )}
+      </SettingsGroup>
+
+      <div className="mt-4">
+        {isOverlay ? (
+          <SettingsHint>Add it to OBS as a browser source, 420 × 120.</SettingsHint>
+        ) : server === 'relay' && relay.error ? (
+          <SettingsHint tone="warning">{relay.error}</SettingsHint>
+        ) : (
+          <SettingsHint>
+            {server === 'nobody' && 'Only you can see it so far. '}
+            {server === 'relay' &&
+              `The relay gets your current song and your totals, never your friends. ${
+                !relay.card_base_url
+                  ? 'Connecting to it now.'
+                  : relay.last_update_ms
+                    ? `Last sent ${formatRelativeTime(relay.last_update_ms).toLowerCase()}.`
+                    : 'It waits for your Spotify account.'
+              } `}
+            {server === 'computer' &&
+              (LOCAL_ORIGIN.test(publicBase)
+                ? `GitHub has to reach this computer from the internet. ${
+                    hasRelay ? 'If it can’t, let the relay do it. ' : ''
+                  }`
+                : 'Only the cards are open at this address, not your bside. ')}
+            {alongWith &&
+              `The ${alongWith === 'stats' ? 'Stats' : 'Now playing'} card is always served the same way.`}
+          </SettingsHint>
+        )}
+        {!isOverlay && !ownRelayOpen && server !== 'computer' && (
+          <button
+            type="button"
+            onClick={() => setOwnRelayOpen(true)}
+            className={cn(TEXT_LINK_CLASS, 'mt-2.5 text-[var(--accent-ember)]')}
+          >
+            {hasRelay ? 'Use another relay' : 'Use a relay'}
+          </button>
+        )}
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-4">
+        <CopyButton
+          key={kind}
+          label={isOverlay ? 'Copy address for OBS' : 'Copy for README'}
+          text={publicRoot === null ? null : buildReadmeSnippet(publicRoot, options)}
+        />
+        {!isOverlay && (
+          <CopyButton
+            key={`${kind}-image`}
+            look="link"
+            label="Copy image address"
+            text={publicRoot === null ? null : buildEmbedUrl(publicRoot, options)}
+          />
+        )}
+      </div>
+      {problem && (
+        <SettingsHint tone="danger" className="mt-4">
+          {problem}
+        </SettingsHint>
+      )}
+    </SettingsScene>
+  );
+}
+
+function KindPicker({
+  kind,
+  days,
+  trackUri,
+  onPick,
+}: {
+  kind: EmbedKind;
+  days: number;
+  trackUri: string | undefined;
+  onPick: (kind: EmbedKind) => void;
+}) {
+  const thumbnail = (of: EmbedKind) =>
+    `${buildEmbedUrl(PREVIEW_ROOT, { kind: of, theme: 'dark', compact: false, days })}&_r=${trackUri}`;
+  return (
+    <SegmentedPictures
+      value={kind}
+      onChange={onPick}
+      pictures={{
+        'now-playing': <CardPicture src={thumbnail('now-playing')} />,
+        stats: <CardPicture src={thumbnail('stats')} />,
+        overlay: <OverlayPicture />,
+      }}
+    />
+  );
+}
+
+function CardPicture({ src }: { src: string }) {
+  return <img src={src} alt="" className="h-full w-full object-contain" />;
+}
+
+/** Drawn here, because each real overlay keeps a connection of its own open. */
+function OverlayPicture() {
+  const { track } = usePlayerState();
+  const palette = useCoverAccent(track?.cover_url, track?.uri);
+  return (
+    <span className="flex w-full items-center gap-1.5 rounded-[4px] bg-black/60 p-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)]">
+      <CoverArt src={track?.cover_url ?? null} alt="" className="h-6 w-6 shrink-0 rounded-[2px]" />
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="h-[3px] w-3/5 rounded-full bg-white/85" />
+        <span className="h-[3px] w-2/5 rounded-full bg-white/40" />
+        <span className="h-[2px] w-full rounded-full" style={{ backgroundColor: palette.accent }} />
+      </span>
+    </span>
+  );
+}
+
+function SegmentedPictures({
+  value,
+  pictures,
+  onChange,
+}: {
+  value: EmbedKind;
+  pictures: Record<EmbedKind, ReactNode>;
+  onChange: (kind: EmbedKind) => void;
+}) {
+  return (
+    <div role="group" aria-label="Which card" className="mb-4 grid grid-cols-3 gap-2.5">
+      {KINDS.map(({ kind, label }) => {
+        const active = kind === value;
+        return (
+          <button
+            key={kind}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(kind)}
+            className={cn(
+              'tactile-press flex min-w-0 cursor-pointer flex-col gap-2 rounded-[10px] bg-[#0d1117] p-2.5 text-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]',
+              active
+                ? 'text-white shadow-[inset_0_0_0_2px_#fff]'
+                : 'text-[var(--ink-secondary)] hover:text-white',
+            )}
+          >
+            <span className="flex h-[52px] w-full items-center">{pictures[kind]}</span>
+            <span className="truncate">{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The card where people will see it: in a README, or in the corner of a stream. */
+function CardStage({
+  options,
+  owner,
+  version,
+  onThemeChange,
+}: {
+  options: EmbedSnippetOptions;
+  owner: string;
+  version: string;
+  onThemeChange: (theme: EmbedTheme) => void;
+}) {
+  const url = buildEmbedUrl(PREVIEW_ROOT, options);
+  const isLight = options.theme === 'light';
+
+  if (options.kind === 'overlay') {
+    return (
+      <div className="w-full self-center px-5 py-7 sm:px-8 lg:px-10 lg:py-0">
+        <div
+          className={cn(
+            'mx-auto flex aspect-video w-full max-w-[900px] items-end rounded-[12px] bg-[#15151a] p-[3%]',
+            options.alignRight && 'justify-end',
+          )}
+        >
+          <iframe
+            title="OBS overlay"
+            src={url}
+            className={cn(
+              'w-full max-w-[432px] border-0 bg-transparent [color-scheme:normal]',
+              options.compact ? 'h-[92px]' : 'h-[116px]',
+            )}
+          />
+        </div>
+      </div>
     );
   }
 
-  const { settings } = data;
-  const save = (patch: EmbedSettingsPatch) => track(update(patch));
-
-  const isOn = settings.enabled || settings.relay_enabled;
-  const kindEnabled =
-    (usesRelay || settings.enabled) &&
-    ((kind === 'now-playing' && settings.show_now_playing) ||
-      (kind === 'stats' && settings.show_stats) ||
-      (kind === 'overlay' && settings.show_overlay));
-
-  const commitBaseUrl = () => {
-    const trimmed = displayedBaseUrl.trim();
-    setBaseUrlDraft(null);
-    const nextValue = trimmed.length > 0 ? trimmed : null;
-    if (nextValue === (settings.public_base_url ?? null)) return;
-    save({ public_base_url: nextValue });
-  };
-
-  const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(
-    effectiveBaseUrl,
-  );
-
   return (
-    <div className="space-y-8">
-      <SettingsGroup>
-        <SettingsSwitchRow
-          label="Enable public embeds"
-          description="Serve live SVG badges and an OBS overlay under /embed/* for your own account. Friend activity and playback controls stay private."
-          checked={settings.enabled}
-          onCheckedChange={(checked) => {
-            save({ enabled: checked });
-            if (checked) setPreviewNonce((n) => n + 1);
-          }}
-        />
-        <RelayRows data={data} onSave={save} />
-      </SettingsGroup>
-
-      <SettingsSection
-        title="Live preview & README snippet"
-        description="Pick a card, then paste the snippet into your README. Covers are part of the image, so nothing else has to load."
-        aside={
-          kindEnabled &&
-          previewCardUrl && (
-            <div className="flex items-center gap-1.5">
-              <SettingsButton
-                variant="ghost"
-                className="h-7 px-2 text-[12px]"
-                onClick={() => setPreviewNonce((n) => n + 1)}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Refresh
-              </SettingsButton>
-              <a
-                href={previewCardUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="tactile-press inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--ink-body)] transition-colors hover:bg-[var(--surface-raised)] hover:text-white"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open
-              </a>
-            </div>
-          )
-        }
-      >
-        <SettingsGroup disabled={!isOn}>
-          <div className="space-y-3.5 px-4 py-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <SegmentedControl
-                aria-label="Embed card type"
-                size="sm"
-                className="w-full sm:w-[300px]"
-                value={kind}
-                options={[
-                  { value: 'now-playing', label: 'Now playing' },
-                  { value: 'stats', label: 'Stats' },
-                  { value: 'overlay', label: 'OBS overlay' },
-                ]}
-                onChange={setKind}
-              />
-
-              <div className="flex items-center gap-2">
-                <SegmentedControl
-                  aria-label={kind === 'overlay' ? 'Overlay theme' : 'Preview theme'}
-                  size="sm"
-                  className="w-[120px]"
-                  value={previewTheme}
-                  options={[
-                    { value: 'dark', label: 'Dark' },
-                    { value: 'light', label: 'Light' },
-                  ]}
-                  onChange={(theme) => {
-                    if (kind === 'overlay') save({ default_theme: theme });
-                    else setCardTheme(theme);
-                  }}
-                />
-
-                {hasCompactChoice(snippetOpts) && (
-                  <SegmentedControl
-                    aria-label="Card size"
-                    size="sm"
-                    className="w-[144px]"
-                    value={compact ? 'compact' : 'standard'}
-                    options={[
-                      { value: 'standard', label: 'Standard' },
-                      { value: 'compact', label: 'Compact' },
-                    ]}
-                    onChange={(v) => setCompact(v === 'compact')}
-                  />
-                )}
-              </div>
-            </div>
-
-            {kind !== 'overlay' && (
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 rounded-[10px] bg-[var(--surface-nav)]/70 px-3 py-2 shadow-[inset_0_0_0_1px_var(--hairline)]">
-                <CardOption label="Style">
-                  <SegmentedControl
-                    aria-label="Card style"
-                    size="sm"
-                    value={style}
-                    options={EMBED_STYLE_OPTIONS.map((o) => ({ value: o.style, label: o.label }))}
-                    onChange={setStyle}
-                  />
-                </CardOption>
-                {kind === 'stats' && (
-                  <>
-                    <CardOption label="Period">
-                      <SegmentedControl
-                        aria-label="Stats period"
-                        size="sm"
-                        mono
-                        className="w-[136px]"
-                        value={days}
-                        options={STATS_DAY_OPTIONS.map((o) => ({ value: o.days, label: o.label }))}
-                        onChange={(d) => {
-                          save({ default_stats_days: d });
-                        }}
-                      />
-                    </CardOption>
-                    <CardOption label="Count">
-                      <SegmentedControl
-                        aria-label="What the card counts"
-                        size="sm"
-                        className="w-[196px]"
-                        value={metric}
-                        options={STATS_METRIC_OPTIONS.map((o) => ({
-                          value: o.metric,
-                          label: o.label,
-                        }))}
-                        onChange={setMetric}
-                      />
-                    </CardOption>
-                  </>
-                )}
-                {hasLayoutChoice(snippetOpts) && (
-                  <CardOption label="Days as">
-                    <SegmentedControl
-                      aria-label="How days are drawn"
-                      size="sm"
-                      className="w-[148px]"
-                      value={layout}
-                      options={[
-                        { value: 'calendar', label: 'Calendar' },
-                        { value: 'bars', label: 'Bars' },
-                      ]}
-                      onChange={setLayout}
-                    />
-                  </CardOption>
-                )}
-              </div>
-            )}
-
-            {kind === 'overlay' && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-[var(--surface-nav)]/70 px-3 py-2 shadow-[inset_0_0_0_1px_var(--hairline)]">
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[12.5px] text-[var(--ink-body)]">Alignment</span>
-                  <SegmentedControl
-                    aria-label="Overlay alignment"
-                    size="sm"
-                    className="w-[120px]"
-                    value={alignRight ? 'right' : 'left'}
-                    options={[
-                      { value: 'left', label: 'Left' },
-                      { value: 'right', label: 'Right' },
-                    ]}
-                    onChange={(v) => setAlignRight(v === 'right')}
-                  />
-                </div>
-                <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--ink-body)] select-none">
-                  <input
-                    type="checkbox"
-                    checked={hideIdle}
-                    onChange={(e) => setHideIdle(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[var(--accent-ember)]"
-                  />
-                  Hide when idle
-                </label>
-              </div>
-            )}
-
-            {/* Preview surface */}
-            <div
-              className={cn(
-                'flex items-center justify-center overflow-x-auto rounded-[11px] p-5 shadow-[inset_0_0_0_1px_var(--hairline)]',
-                kind === 'stats' ? 'min-h-[194px]' : 'min-h-[144px]',
-                kind === 'overlay'
-                  ? previewTheme === 'light'
-                    ? 'bg-[#f1f1f4]'
-                    : 'bg-[#050507]'
-                  : previewTheme === 'light'
-                    ? 'bg-white'
-                    : 'bg-[#0d1117]',
-              )}
-            >
-              {!kindEnabled ? (
-                <p className="text-center text-[12.5px] text-[var(--ink-muted)]">
-                  {!isOn
-                    ? 'Turn on public embeds or a relay above to preview your live badge.'
-                    : kind === 'overlay' && !settings.enabled
-                      ? 'The overlay comes from this computer. Turn on public embeds to use it.'
-                      : 'This badge endpoint is turned off below.'}
-                </p>
-              ) : !previewUrl ? (
-                <p className="text-center text-[12.5px] text-[var(--ink-muted)]">
-                  The relay has no place for your cards yet.
-                </p>
-              ) : kind === 'overlay' ? (
-                <iframe
-                  key={previewUrl}
-                  title="OBS overlay preview"
-                  src={previewUrl}
-                  className={cn(
-                    'w-full max-w-[432px] border-0 bg-transparent',
-                    compact ? 'h-[92px]' : 'h-[116px]',
-                  )}
-                />
-              ) : (
-                <img
-                  key={previewUrl}
-                  src={previewUrl}
-                  alt={kind === 'now-playing' ? 'Now playing SVG preview' : 'Listening stats SVG preview'}
-                  className="block max-w-full"
-                />
-              )}
-            </div>
-
-            {/* Snippet & copy */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[var(--ink-body)]">
-                  {kind === 'overlay' ? 'OBS Browser Source URL' : 'GitHub README snippet'}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {kind !== 'overlay' && (
-                    <SettingsButton
-                      variant="ghost"
-                      className="h-7 px-2.5 text-[12px]"
-                      disabled={publicUrl === null}
-                      onClick={() => publicUrl !== null && void copyText(publicUrl, 'url')}
-                    >
-                      {copiedKey === 'url' ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-[var(--accent-sage)]" />
-                          Copied URL
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          Copy URL
-                        </>
-                      )}
-                    </SettingsButton>
-                  )}
-                  <SettingsButton
-                    variant="primary"
-                    className="h-7 px-2.5 text-[12px]"
-                    disabled={readmeSnippet === null}
-                    onClick={() => readmeSnippet !== null && void copyText(readmeSnippet, 'snippet')}
-                  >
-                    {copiedKey === 'snippet' ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        {kind === 'overlay' ? 'Copy URL' : 'Copy snippet'}
-                      </>
-                    )}
-                  </SettingsButton>
-                </div>
-              </div>
-
-              <pre className="overflow-x-auto rounded-[9px] bg-[var(--surface-nav)] px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-[#d7d7e0] shadow-[inset_0_0_0_1px_var(--hairline)] select-all">
-                {readmeSnippet ?? 'Your snippet appears here once the relay answers.'}
-              </pre>
-              {kind !== 'overlay' && (
-                <p className="text-[12px] text-[var(--ink-muted)]">
-                  Readers see the version that matches their own GitHub theme. A click opens{' '}
-                  {kind === 'now-playing' ? 'the track on Spotify' : 'bside on GitHub'}.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {(settings.enabled || !settings.relay_enabled) && (
-            <SettingsRow
-              label="Public URL"
-              description="Optional HTTPS origin of your reverse proxy (e.g. https://bside.example.com) used in copied snippets."
-              stack
-              control={
-                <input
-                  type="url"
-                  value={displayedBaseUrl}
-                  onChange={(e) => {
-                    setBaseUrlDraft(e.target.value);
-                  }}
-                  onBlur={commitBaseUrl}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                  }}
-                  placeholder={origin}
-                  aria-label="Public base URL for embeds"
-                  className={URL_INPUT_CLASS}
-                />
-              }
-            />
+    <div className="w-full self-center px-5 py-7 sm:px-8 lg:px-10 lg:py-0">
+      <div className="mx-auto max-w-[760px]">
+        <div
+          className={cn(
+            'overflow-hidden rounded-[10px] transition-colors duration-200',
+            isLight
+              ? 'bg-white text-[#59636e] shadow-[inset_0_0_0_1px_#d1d9e0]'
+              : 'bg-[#0d1117] text-[#9198a1] shadow-[inset_0_0_0_1px_#30363d]',
           )}
-        </SettingsGroup>
-
-        {settings.enabled && !usesRelay && isLocalOrigin && (
-          <SettingsNotice tone="info">
-            GitHub READMEs fetch badges over the public internet. Expose{' '}
-            <code className="font-mono text-white">/embed/*</code> behind a reverse proxy or
-            Cloudflare/Tailscale tunnel, then set your public HTTPS URL above. Without a public
-            address, share the cards through a relay instead.
-          </SettingsNotice>
-        )}
-      </SettingsSection>
-
-      <SettingsSection title="Endpoints">
-        <SettingsGroup disabled={!isOn}>
-          <SettingsSwitchRow
-            label="Now playing badge"
-            description="Serves /embed/now-playing.svg with your current or most recently played track."
-            checked={settings.show_now_playing}
-            onCheckedChange={(checked) => save({ show_now_playing: checked })}
+        >
+          <p className="truncate px-5 pt-4 text-[13px] sm:px-8 sm:pt-6">
+            {owner} / <span className={isLight ? 'text-[#1f2328]' : 'text-[#f0f6fc]'}>README.md</span>
+          </p>
+          <div className="flex items-center justify-center px-5 py-9 sm:px-8 sm:py-14">
+            <img
+              src={`${url}&_r=${encodeURIComponent(version)}`}
+              alt={options.kind === 'stats' ? 'Your stats card' : 'Your now playing card'}
+              className="block w-full max-w-[600px]"
+            />
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-1">
+          <span className="text-[14px] text-[var(--ink-secondary)]">
+            Follows each reader’s theme
+          </span>
+          <SegmentedControl
+            aria-label="Show it in the theme"
+            variant="plain"
+            value={options.theme}
+            options={THEME_OPTIONS}
+            onChange={onThemeChange}
           />
-          <SettingsSwitchRow
-            label="Listening stats badge"
-            description="Serves /embed/stats.svg with your top artists and how much you listened each day."
-            checked={settings.show_stats}
-            onCheckedChange={(checked) => save({ show_stats: checked })}
-          />
-          <SettingsSwitchRow
-            label="OBS stream overlay"
-            description="Serves /embed/overlay and the scoped /embed/stream live feed (420 × 120 recommended)."
-            checked={settings.show_overlay}
-            onCheckedChange={(checked) => save({ show_overlay: checked })}
-          />
-        </SettingsGroup>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Remote API token"
-        description="Optional Bearer token so native clients (desktop players, scripts) can call /api/* remotely without weakening browser CSRF protection."
-      >
-        <SettingsGroup>
-          <SettingsRow
-            icon={<KeyRound className="h-4 w-4" />}
-            label="Bearer authentication"
-            description={
-              data.api_token_source === 'env_or_cli'
-                ? 'Managed by --api-token or BSIDE_API_TOKEN.'
-                : data.api_token_configured
-                  ? `Active token: ${data.api_token_preview ?? '••••••••'}`
-                  : 'Not configured. Local browser access works as usual.'
-            }
-            control={
-              data.api_token_source === 'env_or_cli' ? (
-                <span className="rounded-[7px] bg-[var(--surface-raised)] px-2.5 py-1 font-mono text-[11.5px] text-[var(--ink-body)] shadow-[inset_0_0_0_1px_var(--hairline)]">
-                  CLI / env
-                </span>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <SettingsButton
-                    disabled={pendingTokenAction !== null}
-                    onClick={() => track(generateToken())}
-                  >
-                    {pendingTokenAction === 'generate' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : null}
-                    {data.api_token_configured ? 'Rotate' : 'Generate'}
-                  </SettingsButton>
-                  {data.api_token_configured && (
-                    <SettingsButton
-                      variant="danger"
-                      disabled={pendingTokenAction !== null}
-                      onClick={() => track(revokeToken())}
-                      aria-label="Revoke API token"
-                    >
-                      {pendingTokenAction === 'revoke' ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-3.5 w-3.5" />
-                      )}
-                      Revoke
-                    </SettingsButton>
-                  )}
-                </div>
-              )
-            }
-          >
-            {revealedToken && (
-              <div className="space-y-2 rounded-[10px] bg-[var(--surface-nav)] p-3 shadow-[inset_0_0_0_1px_var(--hairline-strong)]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-medium text-white">
-                    Copy this token now — it won&apos;t be shown again.
-                  </span>
-                  <SettingsButton
-                    variant="primary"
-                    className="h-7 px-2.5 text-[12px]"
-                    onClick={() => void copyText(revealedToken, 'token')}
-                  >
-                    {copiedKey === 'token' ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy token
-                      </>
-                    )}
-                  </SettingsButton>
-                </div>
-                <pre className="overflow-x-auto font-mono text-[11.5px] text-[var(--accent-sage)] select-all">
-                  Authorization: Bearer {revealedToken}
-                </pre>
-              </div>
-            )}
-          </SettingsRow>
-        </SettingsGroup>
-      </SettingsSection>
-
-      {error && <SettingsNotice tone="danger">{error.message}</SettingsNotice>}
+        </div>
+      </div>
     </div>
   );
 }

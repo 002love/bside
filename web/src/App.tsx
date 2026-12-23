@@ -6,6 +6,7 @@ import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { Onboarding } from '@/components/onboarding/Onboarding';
+import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
 import { ListenerPicker } from '@/components/ListenerPicker';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
@@ -13,6 +14,7 @@ import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { ScopeControl } from '@/components/shell/ScopeControl';
 import { SectionBar } from '@/components/shell/SectionBar';
 import { Sidebar } from '@/components/shell/Sidebar';
+import { UpdateNotice } from '@/components/shell/UpdateNotice';
 import { SECTIONS, sectionOf, type SectionKey } from '@/components/shell/sections';
 import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
@@ -38,6 +40,7 @@ import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { useStableOrder } from '@/hooks/useStableOrder';
+import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isNowPlayingHotkey } from '@/lib/nowPlaying';
@@ -479,13 +482,11 @@ function AppShell() {
     return map;
   }, [friends, live.snapshot, accountProfile]);
 
-  const playingFriends = useMemo(
-    () =>
-      (live.snapshot?.friends ?? []).filter(
-        (f) => f.playing && !f.is_self && f.user_uri !== selfUri,
-      ),
+  const otherFriends = useMemo(
+    () => (live.snapshot?.friends ?? []).filter((f) => !f.is_self && f.user_uri !== selfUri),
     [live.snapshot, selfUri],
   );
+  const playingFriends = useMemo(() => otherFriends.filter((f) => f.playing), [otherFriends]);
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
   useWarmPages({ days, selfUri, avatarMap, snapshot: live.snapshot });
@@ -543,6 +544,9 @@ function AppShell() {
                 party={party}
                 settingsOpen={settingsOpen}
                 settingsShortcut={settingsShortcut}
+                updateNotice={
+                  <UpdateNotice layout="sidebar" onOpenAbout={() => openSettings('about')} />
+                }
                 account={
                   <AccountBadge
                     profile={visibleAccountProfile}
@@ -583,6 +587,9 @@ function AppShell() {
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
             <MobileTopBar
               animated={liveFriends.length > 0}
+              updateNotice={
+                <UpdateNotice layout="bar" onOpenAbout={() => openSettings('about')} />
+              }
               onOpenNow={() => navigateTab('live')}
               onOpenSettings={() => openSettings()}
             />
@@ -804,6 +811,7 @@ function AppShell() {
             profile={visibleAccountProfile}
             selfLiveItem={selfLiveItem ?? null}
             friends={friendOptions}
+            liveFriends={otherFriends}
             onConnectSpotify={handleOpenConnectSpotify}
             onSignedOut={handleSignedOut}
           />
@@ -857,9 +865,13 @@ export function App() {
   }
 
   return (
-    <PlaybackProvider>
-      <AppShell />
-    </PlaybackProvider>
+    <PasswordGate>
+      <PlaybackProvider>
+        <UpdatesProvider>
+          <AppShell />
+        </UpdatesProvider>
+      </PlaybackProvider>
+    </PasswordGate>
   );
 }
 

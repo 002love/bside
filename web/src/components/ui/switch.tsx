@@ -12,7 +12,10 @@ export function Switch({ className, size = 'sm', ...props }: SwitchProps) {
     <RadixSwitch.Root
       className={cn(
         'peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full bg-[#2a2a31] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] transition-[background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:bg-[#33333b] hover:duration-[var(--motion-hover-in)] data-[state=checked]:bg-[var(--accent-ember)] data-[state=checked]:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] data-[state=checked]:hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ember)]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-overlay)] disabled:cursor-not-allowed disabled:opacity-40',
-        size === 'md' ? 'h-[22px] w-[38px]' : 'h-[18px] w-8',
+        size === 'md'
+          ? // Easier to hit than it looks.
+            "h-[22px] w-[38px] after:absolute after:-inset-x-2 after:-inset-y-[9px] after:content-['']"
+          : 'h-[18px] w-8',
         className,
       )}
       {...props}

@@ -9,6 +9,7 @@
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
+- A new version of bside is one quiet line of text above the account in the sidebar (`UpdateNotice`), or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
 
 ### Hard Rules (Anti-Slop & Anti-Washed-Out)
 1. **True Deep Dark, NEVER muddy gray**:
@@ -52,6 +53,7 @@
 9. **First Run and Empty Pages**:
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
+   - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.
    - The sleeves and faces on side A are drawn in `art.tsx`. Don't load real covers before someone signs in.
    - The public demo (`bside demo` on any address but your own computer) opens on one such screen too (`web/src/components/demo/`), once per browser, and keeps a strip on top that says it is a demo and links to GitHub. A real bside and a local demo never show either.
    - An empty page says what will be there and how it gets there (`EmptyState`), with something to do when there is something. It never shows a shell command.

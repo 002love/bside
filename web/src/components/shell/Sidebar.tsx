@@ -29,6 +29,8 @@ export interface SidebarProps {
   party: SidebarParty | null;
   settingsOpen: boolean;
   settingsShortcut: string;
+  /** Line above the account while a new version is out. */
+  updateNotice: ReactNode;
   /** Account button at the bottom. */
   account: ReactNode;
   onSelectSection: (section: SectionKey) => void;
@@ -47,6 +49,7 @@ export function Sidebar({
   party,
   settingsOpen,
   settingsShortcut,
+  updateNotice,
   account,
   onSelectSection,
   onNavigate,
@@ -183,6 +186,7 @@ export function Sidebar({
         <div className="flex-1" />
       )}
 
+      {updateNotice}
       <div className="shrink-0 border-t border-white/[0.07] p-2.5">{account}</div>
     </div>
   );

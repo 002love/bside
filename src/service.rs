@@ -295,6 +295,21 @@ pub fn stop() -> Result<()> {
     platform::stop()
 }
 
+/// Restarts the background `bside watch` service, for example after the program was replaced.
+pub fn restart() -> Result<()> {
+    if restart_if_running()? {
+        println!("Restarted the background service.");
+    } else {
+        println!("The background service is not running, so it was not restarted.");
+    }
+    Ok(())
+}
+
+/// Returns whether there was a running service to restart. A stopped or missing one stays that way.
+pub fn restart_if_running() -> Result<bool> {
+    platform::restart_if_running()
+}
+
 /// Reports the live status of the background `bside watch` service.
 pub fn status() -> Result<()> {
     platform::status()
@@ -491,6 +506,30 @@ mod platform {
         Ok(())
     }
 
+    pub fn restart_if_running() -> Result<bool> {
+        let target = service_target()?;
+        // A loaded service counts as running: launchd keeps starting it, even after a crash.
+        let loaded = Command::new("launchctl")
+            .args(["print", &target])
+            .output()
+            .context("Failed to run `launchctl print`")?;
+        if !loaded.status.success() {
+            return Ok(false);
+        }
+
+        let out = Command::new("launchctl")
+            .args(["kickstart", "-k", &target])
+            .output()
+            .context("Failed to run `launchctl kickstart`")?;
+        if !out.status.success() {
+            bail!(
+                "`launchctl kickstart` failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(true)
+    }
+
     pub fn status() -> Result<()> {
         let plist_path = launchd_plist_path()?;
         let installed = plist_path.exists();
@@ -627,6 +666,20 @@ mod platform {
         Ok(())
     }
 
+    pub fn restart_if_running() -> Result<bool> {
+        // Without systemd, or without a user session, there is no service either.
+        let Ok(out) = run_systemctl(&["is-active", SYSTEMD_SERVICE_NAME]) else {
+            return Ok(false);
+        };
+        // "activating" is a service that crashed and waits for its next start.
+        let state = String::from_utf8_lossy(&out.stdout);
+        if !matches!(state.trim(), "active" | "activating" | "reloading") {
+            return Ok(false);
+        }
+        require_systemctl(&["restart", SYSTEMD_SERVICE_NAME])?;
+        Ok(true)
+    }
+
     pub fn status() -> Result<()> {
         let unit_path = systemd_unit_path()?;
         let installed = unit_path.exists();
@@ -653,6 +706,7 @@ mod platform {
 #[cfg(target_os = "windows")]
 mod platform {
     use std::process::Command;
+    use std::time::Duration;
 
     use anyhow::{Context, Result, bail};
 
@@ -752,6 +806,49 @@ mod platform {
         Ok(())
     }
 
+    /// `schtasks` translates the state into the language of Windows, so this asks PowerShell for
+    /// its number. 4 is "Running".
+    fn is_running() -> Result<bool> {
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!(
+                "[int](Get-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -ErrorAction Stop).State"
+            ))
+            .output()
+            .context("Failed to ask PowerShell for the state of the scheduled task")?;
+        Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "4")
+    }
+
+    pub fn restart_if_running() -> Result<bool> {
+        if !is_running()? {
+            return Ok(false);
+        }
+        let task = |action: &str| -> Result<()> {
+            let out = run_schtasks(&[
+                action.to_string(),
+                "/TN".to_string(),
+                WINDOWS_TASK_NAME.to_string(),
+            ])?;
+            if !out.status.success() {
+                bail!(
+                    "`schtasks {action}` failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Ok(())
+        };
+        task("/End")?;
+        // Windows ignores the start of a task that has not ended yet.
+        for _ in 0..20 {
+            if !is_running()? {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        task("/Run")?;
+        Ok(true)
+    }
+
     pub fn status() -> Result<()> {
         println!("Service: {WINDOWS_TASK_NAME} (Windows Task Scheduler)");
         println!("Logs:    {}", default_log_path().display());
@@ -797,6 +894,10 @@ mod platform {
 
     pub fn stop() -> Result<()> {
         bail!("Background service management is not supported on this operating system.")
+    }
+
+    pub fn restart_if_running() -> Result<bool> {
+        Ok(false)
     }
 
     pub fn status() -> Result<()> {

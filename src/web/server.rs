@@ -10,6 +10,7 @@ use super::MIN_POLL_INTERVAL_SECS;
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
 use super::live::{LiveHub, spawn_live_stream};
+use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::router::{RouterOptions, build_router_with_options};
 use crate::db::Database;
@@ -17,6 +18,10 @@ use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::TransportPreference;
+use crate::update::{Distribution, UpdateHub};
+
+/// How long requests may still take once the server is told to stop.
+const OPEN_REQUESTS_GRACE: Duration = Duration::from_secs(1);
 
 pub struct UiConfig {
     pub cache_dir: PathBuf,
@@ -33,6 +38,13 @@ pub struct UiConfig {
     pub allowed_hosts: AllowedHosts,
     /// Optional Bearer API token (`--api-token` / `BSIDE_API_TOKEN`) for remote native clients.
     pub api_token: Option<String>,
+    /// Which copy of bside this is, for updates.
+    pub distribution: Distribution,
+    /// Never ask GitHub for a newer version (`--no-update-check`).
+    pub no_update_check: bool,
+    /// Whether a password can protect the dashboard. Off in the desktop app, whose window is the
+    /// only way in, although it shares its database with `bside ui`.
+    pub password: bool,
 }
 
 impl UiConfig {
@@ -53,6 +65,9 @@ impl UiConfig {
             debug_push: false,
             allowed_hosts: AllowedHosts::default(),
             api_token: None,
+            distribution: Distribution::DesktopArchive,
+            no_update_check: false,
+            password: false,
         }
     }
 }
@@ -60,6 +75,7 @@ impl UiConfig {
 pub struct EmbeddedServerHandle {
     pub addr: std::net::SocketAddr,
     pub notifications: Arc<NotificationHub>,
+    pub updates: Arc<UpdateHub>,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -158,6 +174,16 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
 
     let embeds = Arc::new(EmbedHub::load_from_db(&config.db_path));
     let api_token = ApiToken::load_with_db(config.api_token, &config.db_path);
+    let updates = Arc::new(UpdateHub::load(
+        config.db_path.clone(),
+        config.distribution,
+        config.offline || config.no_update_check,
+    ));
+    tokio::spawn(Arc::clone(&updates).check_daily(shutdown_rx.clone()));
+    let password = config
+        .password
+        .then(|| DashboardPassword::load(&config.db_path).map(Arc::new))
+        .transpose()?;
     let app = build_router_with_options(
         config.db_path,
         config.cache_dir,
@@ -165,15 +191,24 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         player,
         listen_along,
         RouterOptions {
-            allowed_hosts: config.allowed_hosts,
+            allowed_hosts: config
+                .allowed_hosts
+                .with_own_name(&gethostname::gethostname().to_string_lossy()),
             party: Some(party),
+            password,
             api_token: Some(api_token),
             embeds: Some(embeds),
+            updates: Some(Arc::clone(&updates)),
             relay_until: Some(shutdown_rx.clone()),
         },
     );
-    let mut server_shutdown_rx = shutdown_rx;
+    let mut server_shutdown_rx = shutdown_rx.clone();
+    let mut grace_shutdown_rx = shutdown_rx;
     let task = tokio::spawn(async move {
+        let shutdown_grace = async move {
+            let _ = grace_shutdown_rx.wait_for(|stopping| *stopping).await;
+            tokio::time::sleep(OPEN_REQUESTS_GRACE).await;
+        };
         let shutdown_fut = async move {
             if *server_shutdown_rx.borrow() {
                 return;
@@ -181,14 +216,19 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             let _ = server_shutdown_rx.changed().await;
         };
 
-        if let Err(err) = axum::serve(
+        let serve = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(shutdown_fut)
-        .await
-        {
-            eprintln!("[error] Embedded web server exited with error: {err:#}");
+        .with_graceful_shutdown(shutdown_fut);
+        tokio::select! {
+            result = serve => {
+                if let Err(err) = result {
+                    eprintln!("[error] Embedded web server exited with error: {err:#}");
+                }
+            }
+            // An open page keeps its event streams open for as long as it is there.
+            _ = shutdown_grace => {}
         }
 
         if let Some(handle) = stream_handle {
@@ -199,6 +239,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
     Ok(EmbeddedServerHandle {
         addr,
         notifications,
+        updates,
         shutdown_tx,
         task,
     })

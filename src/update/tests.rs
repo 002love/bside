@@ -1,0 +1,138 @@
+use super::*;
+
+fn hub(distribution: Distribution, latest: Option<&str>) -> UpdateHub {
+    UpdateHub::new(
+        None,
+        distribution,
+        false,
+        Stored {
+            latest: latest.map(str::to_string),
+            ..Stored::default()
+        },
+    )
+}
+
+/// Answers every request on a local port with `status` and `body`.
+async fn serve(status: u16, body: &'static str) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+    let status = axum::http::StatusCode::from_u16(status).unwrap();
+    let app = axum::Router::new().fallback(move || async move { (status, body) });
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+#[test]
+fn versions_compare_by_number_not_by_letter() {
+    let v = |raw| Version::parse(raw).unwrap();
+    assert!(v("0.10.0") > v("0.9.9"));
+    assert!(v("1.0.0") > v("0.99.99"));
+    assert_eq!(v("v0.18.0"), v(" 0.18.0\n"));
+    for bad in ["", "v", "1", "1.2", "1.2.3.4", "1.2.3-rc1", "1.2.x", "1..3", "+1.2.3"] {
+        assert_eq!(Version::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn only_a_newer_version_is_an_update() {
+    let current = Version::current().to_string();
+    assert!(!hub(Distribution::Cli, None).status().available);
+    assert!(!hub(Distribution::Cli, Some(&current)).status().available);
+    assert!(!hub(Distribution::Cli, Some("0.0.1")).status().available);
+
+    let status = hub(Distribution::Cli, Some("999.0.0")).status();
+    assert!(status.available && !status.dismissed);
+    assert_eq!(status.command, Some("bside update"));
+    assert_eq!(
+        status.notes_url.as_deref(),
+        Some("https://github.com/002love/bside/releases/tag/v999.0.0")
+    );
+}
+
+#[tokio::test]
+async fn a_dismissed_notice_comes_back_with_the_next_version() {
+    let hub = hub(Distribution::Cli, Some("999.0.0"));
+    hub.apply(UpdateSettingsPatch {
+        dismissed_version: Some("999.0.0".into()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(hub.status().dismissed);
+
+    hub.inner().stored.latest = Some("999.0.1".into());
+    assert!(!hub.status().dismissed);
+}
+
+#[tokio::test]
+async fn settings_and_the_last_result_survive_a_restart() {
+    let dir = std::env::temp_dir().join(format!("bside-update-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("history.db");
+    let mut first = UpdateHub::load(db_path.clone(), Distribution::Cli, false);
+    first.manifest_url = serve(200, r#"{"version":"999.1.0","platforms":{}}"#).await;
+    first.check_now().await.unwrap();
+    first
+        .apply(UpdateSettingsPatch {
+            check_enabled: Some(false),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let second = UpdateHub::load(db_path, Distribution::Cli, false).status();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(second.latest.as_deref(), Some("999.1.0"));
+    assert!(second.available && !second.check_enabled);
+    assert!(second.checked_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn a_failed_check_keeps_the_last_result_and_waits() {
+    let mut hub = hub(Distribution::Cli, Some("999.0.0"));
+    let now = Utc::now().timestamp_millis();
+    assert!(hub.check_is_due(now));
+    for (status, body) in [(404, "Not Found"), (200, "<html>"), (200, r#"{"version":"soon"}"#)] {
+        hub.manifest_url = serve(status, body).await;
+        assert!(hub.check_now().await.is_err());
+    }
+    assert_eq!(hub.status().latest.as_deref(), Some("999.0.0"));
+    assert!(!hub.check_is_due(now));
+    assert!(hub.check_is_due(now + 2 * RETRY_AFTER_FAILURE_MS));
+}
+
+#[test]
+fn checks_are_due_once_a_day_and_only_when_wanted() {
+    let hub = hub(Distribution::Cli, None);
+    hub.inner().stored.checked_at_ms = Some(1_000);
+    assert!(!hub.check_is_due(1_000 + CHECK_EVERY_MS - 1));
+    assert!(hub.check_is_due(1_000 + CHECK_EVERY_MS));
+    assert!(hub.check_is_due(0), "the clock was set back");
+    hub.inner().stored.check_enabled = false;
+    assert!(!hub.check_is_due(1_000 + CHECK_EVERY_MS));
+}
+
+#[tokio::test]
+async fn a_locked_hub_never_asks() {
+    let hub = UpdateHub::disabled();
+    assert!(hub.check_now().await.is_err());
+    assert!(hub.status().check_locked && !hub.status().available);
+}
+
+#[test]
+fn only_an_installed_desktop_app_replaces_itself() {
+    let cli = hub(Distribution::Cli, Some("999.0.0"));
+    assert_eq!(cli.request_install(), Err(InstallRefused::NotSupported));
+    let archive = hub(Distribution::DesktopArchive, Some("999.0.0"));
+    assert_eq!(archive.request_install(), Err(InstallRefused::NotSupported));
+    let current = hub(Distribution::DesktopBundle, None);
+    assert_eq!(current.request_install(), Err(InstallRefused::NothingNew));
+
+    let app = hub(Distribution::DesktopBundle, Some("999.0.0"));
+    assert_eq!(app.request_install(), Ok(()));
+    assert_eq!(app.request_install(), Err(InstallRefused::AlreadyRunning));
+    app.set_install_state(InstallState::Failed {
+        error: "no space left".into(),
+    });
+    assert_eq!(app.request_install(), Ok(()), "can be tried again");
+}
