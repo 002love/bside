@@ -168,6 +168,7 @@ function CoverCard({
         contextUri={uri}
         size="fluid"
         hoverZoom
+        disableCrossfade
         className="shadow-[var(--shadow-art)]"
       />
       <span className="mt-2.5 flex min-w-0 items-center gap-1.5">

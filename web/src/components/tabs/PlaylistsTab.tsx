@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Check,
@@ -177,6 +177,21 @@ const collator = new Intl.Collator();
 const NO_LISTENERS: LiveFriendItem[] = [];
 const NO_TRACKS: RebuiltTrack[] = [];
 const NO_CONTEXTS: ContextSummary[] = [];
+
+function sameLiveMembership(
+  prev: Map<string, string[]>,
+  next: Map<string, LiveFriendItem[]>,
+): boolean {
+  if (prev.size !== next.size) return false;
+  for (const [uri, listeners] of next) {
+    const prevUsers = prev.get(uri);
+    if (!prevUsers || prevUsers.length !== listeners.length) return false;
+    for (let i = 0; i < listeners.length; i += 1) {
+      if (prevUsers[i] !== listeners[i].user_uri) return false;
+    }
+  }
+  return true;
+}
 
 function useLibraryResource<T>(url: string | null, validate: Validator<T[]>, refreshTick: number) {
   const initial = useMemo(() => ({
@@ -704,9 +719,9 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       <div className="flex items-center justify-end gap-2">
         <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
           <div
-            className="h-full rounded-full transition-[width,background-color] duration-300"
+            className="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-300"
             style={{
-              width: `${playBarPct}%`,
+              transform: `scaleX(${playBarPct / 100})`,
               backgroundColor: selectedPalette.accent,
             }}
           />
@@ -746,7 +761,9 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   const [sortBy, setSortBy] = useState<SortOption>('plays');
   const [viewMode, setViewMode] = useState<ViewMode>('library');
   const [playlistQuery, setPlaylistQuery] = useState('');
+  const deferredPlaylistQuery = useDeferredValue(playlistQuery);
   const [trackQuery, setTrackQuery] = useState('');
+  const deferredTrackQuery = useDeferredValue(trackQuery);
   // Phones show the list or one playlist. The route says which, except for contexts without a URI.
   const [openWithoutUri, setOpenWithoutUri] = useState(false);
   const detailOpen = Boolean(focusedContextUri) || openWithoutUri;
@@ -802,13 +819,23 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   }, [liveSnapshot, selectedUsers]);
 
   // Track details change independently of the live membership used for ordering.
-  const membership = useMemo(() => JSON.stringify(
-    Array.from(listenersByContext, ([uri, listeners]) => [uri, listeners.map((f) => f.user_uri)]),
-  ), [listenersByContext]);
-  const liveByContext = useMemo(() => new Map<string, string[]>(JSON.parse(membership)), [membership]);
+  const [liveByContext, setLiveByContext] = useState<Map<string, string[]>>(() => {
+    const map = new Map<string, string[]>();
+    for (const [uri, listeners] of listenersByContext) {
+      map.set(uri, listeners.map((f) => f.user_uri));
+    }
+    return map;
+  });
+  if (!sameLiveMembership(liveByContext, listenersByContext)) {
+    const next = new Map<string, string[]>();
+    for (const [uri, listeners] of listenersByContext) {
+      next.set(uri, listeners.map((f) => f.user_uri));
+    }
+    setLiveByContext(next);
+  }
 
   const sortedAndFilteredContexts = useMemo(() => {
-    const q = playlistQuery.trim().toLowerCase();
+    const q = deferredPlaylistQuery.trim().toLowerCase();
     const filtered = entries.filter(({ ctx: c, search }) => {
       if (typeFilter === 'playlist' && !isPlaylistLikeContext(c)) return false;
       if (typeFilter === 'album' && !isAlbumContext(c)) return false;
@@ -842,7 +869,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
           return (b.last_seen_ms ?? 0) - (a.last_seen_ms ?? 0);
       }
     });
-  }, [entries, typeFilter, playlistQuery, sortBy, liveByContext]);
+  }, [entries, typeFilter, deferredPlaylistQuery, sortBy, liveByContext]);
 
   // The rail only renders the rows on screen, so a selected one is scrolled to by its position.
   const railEntries = useRef(sortedAndFilteredContexts);
@@ -916,7 +943,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
 
   // Filter tracks by inline search
   const filteredTracks = useMemo(() => {
-    const q = trackQuery.trim().toLowerCase();
+    const q = deferredTrackQuery.trim().toLowerCase();
     if (!q) return tracks;
     return tracks.filter(
       (t) =>
@@ -924,7 +951,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
         t.all_artists.toLowerCase().includes(q) ||
         (t.album_name ?? '').toLowerCase().includes(q),
     );
-  }, [tracks, trackQuery]);
+  }, [tracks, deferredTrackQuery]);
 
   const { maxTrackPlays, totalDurationMs } = useMemo(() => {
     let maxTrackPlays = 1;
@@ -1270,7 +1297,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
           <span>
             {sortedAndFilteredContexts.length}{' '}
             {sortedAndFilteredContexts.length === 1 ? 'collection' : 'collections'}
-            {playlistQuery.trim() ? ` matching "${playlistQuery.trim()}"` : ''}
+            {deferredPlaylistQuery.trim() ? ` matching "${deferredPlaylistQuery.trim()}"` : ''}
           </span>
           {liveCollectionCount > 0 && (
             <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
@@ -1815,8 +1842,8 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                 </div>
               ) : filteredTracks.length === 0 ? (
                 <div className="py-24 text-center text-xs text-[var(--ink-muted)]">
-                  {trackQuery.trim()
-                    ? `No tracks matched "${trackQuery.trim()}".`
+                  {deferredTrackQuery.trim()
+                    ? `No tracks matched "${deferredTrackQuery.trim()}".`
                     : 'No tracks captured for this collection yet.'}
                 </div>
               ) : (

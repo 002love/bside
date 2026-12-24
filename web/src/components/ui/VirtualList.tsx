@@ -16,25 +16,52 @@ export function VirtualList<T>({
 }: VirtualListProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const count = items.length;
-  const layout = useMemo(() => {
-    if (typeof rowHeight === 'number') return { count, rowHeight };
+  const fixedRowHeight = typeof rowHeight === 'number' ? rowHeight : null;
+  const fixedLayout = useMemo(
+    () => (fixedRowHeight !== null ? { count, rowHeight: fixedRowHeight } : null),
+    [count, fixedRowHeight],
+  );
+  const variableLayout = useMemo(() => {
+    if (typeof rowHeight === 'number') return null;
     const offsets = [0];
     for (let i = 0; i < count; i++) offsets.push(offsets[i] + rowHeight(items[i], i));
     return offsets;
   }, [count, items, rowHeight]);
+  const layout = fixedLayout ?? variableLayout!;
   const { start, end } = useVirtualWindow(listRef, layout, overscanPx);
   const offset = (index: number) => Array.isArray(layout) ? layout[index] : index * layout.rowHeight;
+  const totalHeight = offset(count);
 
   return (
     <div
       ref={listRef}
-      style={{ paddingTop: offset(start), paddingBottom: offset(count) - offset(end) }}
+      style={{
+        position: 'relative',
+        height: totalHeight,
+        overflowAnchor: 'none',
+      }}
     >
-      {items.slice(start, end).map((item, i) => (
-        <div key={getKey(item)} style={{ height: offset(start + i + 1) - offset(start + i) }}>
-          {renderRow(item, start + i)}
-        </div>
-      ))}
+      {items.slice(start, end).map((item, i) => {
+        const index = start + i;
+        const y = offset(index);
+        const height = offset(index + 1) - y;
+        return (
+          <div
+            key={getKey(item)}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height,
+              transform: `translateY(${y}px)`,
+              contain: 'layout style',
+            }}
+          >
+            {renderRow(item, index)}
+          </div>
+        );
+      })}
     </div>
   );
 }

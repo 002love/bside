@@ -18,6 +18,7 @@ export interface LoadResourceOptions {
 
 interface CacheEntry {
   data: unknown;
+  rawText?: string;
   storedAt: number;
   seq: number;
 }
@@ -44,11 +45,11 @@ function abortError(): Error {
   return err;
 }
 
-function store(url: string, data: unknown, seq: number): void {
+function store(url: string, data: unknown, seq: number, rawText?: string): void {
   const existing = cache.get(url);
   if (existing && existing.seq > seq) return;
   cache.delete(url);
-  cache.set(url, { data, storedAt: Date.now(), seq });
+  cache.set(url, { data, rawText, storedAt: Date.now(), seq });
   if (cache.size > RESOURCE_CACHE_LIMIT) {
     cache.delete(cache.keys().next().value as string);
   }
@@ -95,6 +96,33 @@ export async function fetchResource<T>(
   return data;
 }
 
+async function fetchForCache<T>(
+  url: string,
+  isValid: Validator<T>,
+  signal: AbortSignal,
+  startedIn: number,
+): Promise<{ data: T; rawText?: string }> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  if (typeof res.text === 'function') {
+    const rawText = await res.text();
+    if (startedIn === generation) {
+      const existing = cache.get(url);
+      if (existing !== undefined && existing.rawText === rawText && isValid(existing.data)) {
+        return { data: existing.data, rawText };
+      }
+    }
+    const data: unknown = JSON.parse(rawText);
+    if (!isValid(data)) throw new Error('Unexpected response');
+    return { data, rawText };
+  }
+
+  const data: unknown = await res.json();
+  if (!isValid(data)) throw new Error('Unexpected response');
+  return { data };
+}
+
 function startOrJoinRequest<T>(url: string, isValid: Validator<T>): InflightEntry {
   const existing = inflight.get(url);
   if (existing) {
@@ -115,14 +143,14 @@ function startOrJoinRequest<T>(url: string, isValid: Validator<T>): InflightEntr
     promise: Promise.resolve(),
   };
 
-  entry.promise = fetchResource(url, isValid, controller.signal)
-    .then((data) => {
+  entry.promise = fetchForCache(url, isValid, controller.signal, startedIn)
+    .then(({ data, rawText }) => {
       if (
         startedIn === generation &&
         inflight.get(url) === entry &&
         !controller.signal.aborted
       ) {
-        store(url, data, seq);
+        store(url, data, seq, rawText);
       }
       return data;
     })

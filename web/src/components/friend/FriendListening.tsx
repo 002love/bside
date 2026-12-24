@@ -391,6 +391,7 @@ function TopTrackRow({
         trackName={track.track_name}
         accentColor={accentColor}
         size="sm"
+        disableCrossfade
         className={COVER_CLASS}
       />
       <TrackText name={track.track_name} url={track.spotify_url || null}>
@@ -437,6 +438,7 @@ function RecentPlayRow({
         contextType={listen.context_type}
         contextUri={contextUri}
         size="xs"
+        disableCrossfade
       />
       {locked && <Lock aria-label="Private" className="h-3 w-3 shrink-0 text-[var(--warning)]" />}
       <span className="truncate">{label}</span>
@@ -453,6 +455,7 @@ function RecentPlayRow({
         trackName={listen.track_name}
         accentColor={accentColor}
         size="sm"
+        disableCrossfade
         className={COVER_CLASS}
       />
       <TrackText name={listen.track_name} url={listen.spotify_url || null}>

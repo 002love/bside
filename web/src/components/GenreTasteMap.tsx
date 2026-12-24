@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Map as MapIcon, Sparkles } from 'lucide-react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -282,6 +282,45 @@ const GenreGrid = memo(function GenreGrid({
   );
 });
 
+const GenreHoverReadout = memo(function GenreHoverReadout({
+  bindSetter,
+}: {
+  bindSetter: (setter: ((cell: HoveredCell | null) => void) | null) => void;
+}) {
+  const [hovered, setHovered] = useState<HoveredCell | null>(null);
+
+  useEffect(() => {
+    bindSetter(setHovered);
+    return () => bindSetter(null);
+  }, [bindSetter]);
+
+  return (
+    <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+      {hovered ? (
+        <span className="text-white">
+          <span className="font-medium">{hovered.friend}</span>
+          <span className="text-[var(--ink-muted)]"> · </span>
+          <span>{hovered.genre}</span>
+          <span className="text-[var(--ink-muted)]"> · </span>
+          <span className="text-[var(--accent-ember)] tabular-nums">
+            {hovered.share > 0
+              ? `${formatShare(hovered.share)} of genre-tagged plays`
+              : 'Not in tagged plays'}
+          </span>
+          {hovered.artists.length > 0 && (
+            <span className="text-[var(--ink-muted)]">
+              {' '}
+              ({hovered.artists.join(', ')})
+            </span>
+          )}
+        </span>
+      ) : (
+        'Genre mix per friend, from Spotify artist genres'
+      )}
+    </p>
+  );
+});
+
 /**
  * Friends × genres matrix built from Spotify artist genres. Rows are the circle's most
  * common genres, columns are friends, and each cell is that genre's share of the friend's
@@ -309,7 +348,16 @@ export const GenreTasteMap = memo(function GenreTasteMap({
     () => friends.slice(start, start + LISTENERS_PER_PAGE),
     [friends, start],
   );
-  const [hovered, setHovered] = useState<HoveredCell | null>(null);
+  const setHoveredRef = useRef<((cell: HoveredCell | null) => void) | null>(null);
+  const bindHoverSetter = useCallback(
+    (setter: ((cell: HoveredCell | null) => void) | null) => {
+      setHoveredRef.current = setter;
+    },
+    [],
+  );
+  const handleHover = useCallback((cell: HoveredCell | null) => {
+    setHoveredRef.current?.(cell);
+  }, []);
   const [showAllSignatures, setShowAllSignatures] = useState(false);
   const pending = genreMap.coverage.artists_pending;
 
@@ -318,7 +366,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
     [showAllSignatures, visibleFriends],
   );
   function changePage(next: number) {
-    setHovered(null);
+    setHoveredRef.current?.(null);
     setPage(next);
   }
 
@@ -333,29 +381,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
             content="Each artist's log-scaled plays are split evenly across its Spotify genres. Cells show a genre's share of the friend's genre-tagged plays. Genres are fetched in the background while bside is logging."
           />
         </div>
-        <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-          {hovered ? (
-            <span className="text-white">
-              <span className="font-medium">{hovered.friend}</span>
-              <span className="text-[var(--ink-muted)]"> · </span>
-              <span>{hovered.genre}</span>
-              <span className="text-[var(--ink-muted)]"> · </span>
-              <span className="text-[var(--accent-ember)] tabular-nums">
-                {hovered.share > 0
-                  ? `${formatShare(hovered.share)} of genre-tagged plays`
-                  : 'Not in tagged plays'}
-              </span>
-              {hovered.artists.length > 0 && (
-                <span className="text-[var(--ink-muted)]">
-                  {' '}
-                  ({hovered.artists.join(', ')})
-                </span>
-              )}
-            </span>
-          ) : (
-            'Genre mix per friend, from Spotify artist genres'
-          )}
-        </p>
+        <GenreHoverReadout bindSetter={bindHoverSetter} />
       </div>
       <CoverageNote genreMap={genreMap} />
     </div>
@@ -418,7 +444,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
           findUserUri={findUserUri}
           onSelectPerson={onSelectPerson}
           onOpenFriend={onOpenFriend}
-          onHover={setHovered}
+          onHover={handleHover}
         />
       </div>
 

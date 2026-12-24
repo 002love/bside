@@ -625,7 +625,10 @@ function OverviewContent({
       </section>
 
       {/* Top Tracks & Top Artists — 2-col Full-Width Borderless Ranked Lists */}
-      <section className="grid grid-cols-1 gap-10 border-b border-white/[0.07] px-6 py-8 lg:grid-cols-2 lg:px-8">
+      <section
+        className="grid grid-cols-1 gap-10 border-b border-white/[0.07] px-6 py-8 lg:grid-cols-2 lg:px-8"
+        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 680px' }}
+      >
         {/* Top Tracks */}
         <div className="flex flex-col">
           <div className="pb-4">
@@ -758,7 +761,10 @@ function OverviewContent({
       </section>
 
       {/* Listening Sources & Release Decades */}
-      <section className="grid grid-cols-1 gap-10 border-b border-white/[0.07] px-6 py-8 lg:grid-cols-2 lg:px-8">
+      <section
+        className="grid grid-cols-1 gap-10 border-b border-white/[0.07] px-6 py-8 lg:grid-cols-2 lg:px-8"
+        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 340px' }}
+      >
         <div>
           <div className="pb-4">
             <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
@@ -865,7 +871,10 @@ function OverviewContent({
 
       {/* Listeners & Recent Listens */}
       {(friendsSummary.length > 0 || recentListens.length > 0) && (
-        <section className="grid grid-cols-1 gap-10 px-6 py-8 lg:grid-cols-2 lg:px-8">
+        <section
+          className="grid grid-cols-1 gap-10 px-6 py-8 lg:grid-cols-2 lg:px-8"
+          style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 560px' }}
+        >
           {friendsSummary.length > 0 && (
             <div className="flex flex-col">
               <div className="pb-4">
