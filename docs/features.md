@@ -44,6 +44,8 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - Where nobody sings, three dots fill up until somebody does again. In the few songs that say when each syllable is sung, the line fills up along with the voice.
 - There are two looks. **Lines** shows the whole text moving along with the song. **Record** shows one line at a time on a large record with your picture on its label, or that of the friend you listen along with. Scroll there to see the whole text; it goes back to the song by itself.
 - The background is a slowly moving gradient of the cover's colors, one flat color of the cover, or black.
+- **Moves with the song** lets the light, cover and record follow the beat. Before a drop the light dims, then opens up again. **Full** is the default. **Calm** softens the effect and removes shake and waves. **Off** keeps the usual background and record animation. Turning on reduced motion on your device also stops the song effects.
+- The effects use Spotify's analysis of each track. They follow the same timing adjustment as the lyrics and work in fullscreen even with lyrics hidden. Some songs have no analysis, and a loud chorus can register as a drop.
 - **Settings → Lyrics** has all of this, and the size (also **+** and **−**), the alignment, whether the other lines show, and whether the text comes earlier or later. Bluetooth speakers often need it a little later. The **Aa** button next to the lyrics has what you change most. Every device keeps its own settings.
 - The screen stays on while they are open and music plays, if the browser allows it.
 

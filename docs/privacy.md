@@ -42,6 +42,8 @@ If you connect the desktop app to [the bside on your server](docker.md#one-histo
 
 ### Lyrics
 
+When **Moves with the song** is on and your device allows motion, opening the fullscreen player or lyrics requests timing, loudness and track descriptions from Spotify for the current song and the next one in the queue. The live preview in Settings can also request these details. The effects use that data without recording any sound. You can turn them off in **Settings → Lyrics**.
+
 Lyrics come from Spotify. If you open them, or their page in the settings while music plays, and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. While lyrics are open it does the same for the next song in the queue, so that they are there when it starts. LRCLIB also sees your IP address and which version of bside you have.
 
 ### Cards through a relay
