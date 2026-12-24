@@ -722,6 +722,66 @@
   height: 72cqh;
 }
 
+/* Keep the current line visible while adjusting it. The popover is portalled to the body.
+   On phones it shares the space above the transport with the words. */
+@media (width < 40rem) {
+  body:has(> .lyrics-options-full) {
+    --options-height: clamp(8rem, 55dvh - 11rem, 19rem);
+  }
+
+  body:has(> .lyrics-options-page) {
+    --options-height: min(40dvh, 16rem);
+  }
+
+  .lyrics-options-full > div,
+  .lyrics-options-page > div {
+    max-height: var(--options-height);
+    overflow-y: auto;
+  }
+
+  body:has(> .lyrics-options-full) .lyrics-fullscreen > main {
+    margin-bottom: var(--options-height);
+  }
+
+  body:has(> .lyrics-options-full) .lyrics-fullscreen > section {
+    top: 3.5rem;
+    bottom: calc(12rem + var(--options-height));
+  }
+
+  body:has(> .lyrics-options-page) .lyrics-page {
+    padding-bottom: calc(2rem + var(--options-height));
+  }
+
+  body:has(> .lyrics-options-page) .lyrics-page > .lyrics-record {
+    bottom: calc(2rem + var(--options-height));
+  }
+
+}
+
+/* A phone held sideways has room next to the 372px options panel. */
+@media (40rem <= width < 66rem) {
+  body:has(> .lyrics-options-full.lyrics-options-left) .lyrics-fullscreen > :is(main, section) {
+    margin-left: calc(4vw + 372px);
+  }
+
+  body:has(> .lyrics-options-full:not(.lyrics-options-left)) .lyrics-fullscreen > :is(main, section) {
+    margin-right: calc(2rem + 372px);
+  }
+
+  body:has(> .lyrics-options-full) .lyrics-fullscreen > section {
+    top: 3.5rem;
+    bottom: 6rem;
+  }
+}
+
+/* The words fit the space beside the menu. The vinyl can extend behind it. */
+@media (width < 66rem) {
+  body:has(> .lyrics-options-full) .lyrics-fullscreen .lyrics-record,
+  body:has(> .lyrics-options-page) .lyrics-page > .lyrics-record {
+    overflow: visible;
+  }
+}
+
 /* The words of a new line come one after the other. */
 .lyrics-record-word {
   animation: bsideWordIn 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -762,6 +822,24 @@
 
 .glow-drift-back {
   animation: bsideGlowDriftBack 29s ease-in-out infinite alternate;
+}
+
+/* A wave of light, on its way outwards from the cover. Small, and stretched by its transform. */
+.mood-ring {
+  position: absolute;
+  width: 640px;
+  height: 640px;
+  opacity: 0;
+  background: radial-gradient(
+    circle closest-side,
+    transparent 58%,
+    rgb(255 255 255 / 0.1) 82%,
+    rgb(255 255 255 / 0.34) 95%,
+    rgb(255 255 255 / 0.2) 97.5%,
+    transparent 100%
+  );
+  transform: translate(-50%, -50%) scale(0);
+  will-change: transform, opacity;
 }
 
 /* While the music is paused. */

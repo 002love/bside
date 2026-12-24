@@ -2,14 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { CoverArt } from '@/components/CoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { usePlayerContext } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
+import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useCoverAccent } from '@/lib/extractColor';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { AccountProfile } from '@/types/api';
-import type { TrackLyrics } from '@/types/player';
+import type { TrackLyrics, TrackMood } from '@/types/player';
 
 /** The screen that is shown smaller. */
 const SCREEN = { width: 1280, height: 800 };
@@ -29,6 +31,16 @@ const EXAMPLE: TrackLyrics = {
   sync_type: 'synced',
   cached: true,
   lines: LINES.map((text, index) => ({ start_time_ms: index * LINE_MS, text })),
+};
+const BEAT_MS = LINE_MS / 5;
+/** One drop, with the line that comes after the one in the middle. */
+const EXAMPLE_MOOD: TrackMood = {
+  track_uri: 'example',
+  kind: 'dance',
+  beats_ms: Array.from({ length: EXAMPLE_MS / BEAT_MS }, (_, index) => index * BEAT_MS),
+  energy_step_ms: LINE_MS,
+  energy: [80, 70, 45, 30, 100, 100, 95],
+  drops: [{ at_ms: 4 * LINE_MS, quiet_from_ms: 2 * LINE_MS, power: 80 }],
 };
 const noop = () => {};
 
@@ -98,55 +110,66 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
         className="relative w-full max-w-[860px] overflow-hidden rounded-[14px] bg-[var(--bg-canvas)] shadow-[0_0_0_1px_var(--hairline-strong)]"
         style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}` }}
       >
-        <div
-          className="absolute top-0 left-0 flex origin-top-left items-center"
-          style={{ ...SCREEN, transform: `scale(${scale})` }}
-        >
-          <CoverBackdrop
-            ref={backdropRef}
-            coverUrl={track?.cover_url}
-            palette={palette}
-            isMoving
-          />
-          {look === 'record' && (
-            <RecordLyrics
-              {...view}
-              song={{
-                name: track?.name ?? 'Your song',
-                artists: track?.all_artists ?? '',
-                coverUrl: track?.cover_url ?? null,
-              }}
-              face={face}
-              progress={isLive ? player.progress : exampleMs / EXAMPLE_MS}
-              color={palette.accent}
-              isTextOnly={layout === 'text'}
+        <MoodStage example={isLive ? undefined : { mood: EXAMPLE_MOOD, positionMs: exampleMs }}>
+          <div
+            className="absolute top-0 left-0 flex origin-top-left items-center"
+            style={{ ...SCREEN, transform: `scale(${scale})` }}
+          >
+            <CoverBackdrop
+              ref={backdropRef}
+              coverUrl={track?.cover_url}
+              palette={palette}
+              isMoving
             />
-          )}
-          {look === 'lines' && layout === 'cover' && (
-            <div className="relative ml-20 w-[368px] shrink-0">
-              <CoverArt
-                src={track?.cover_url}
-                alt=""
-                size="fluid"
-                className="rounded-[4px] shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
+            {look === 'record' && (
+              <RecordLyrics
+                {...view}
+                song={{
+                  name: track?.name ?? 'Your song',
+                  artists: track?.all_artists ?? '',
+                  coverUrl: track?.cover_url ?? null,
+                }}
+                face={face}
+                progress={isLive ? player.progress : exampleMs / EXAMPLE_MS}
+                color={palette.accent}
+                isTextOnly={layout === 'text'}
               />
-              {track && (
-                <>
-                  <p className="relative mt-6 line-clamp-2 text-3xl leading-tight font-bold tracking-tight text-white">
-                    {track.name}
-                  </p>
-                  <p className="mt-1.5 truncate text-lg text-white/70">{track.all_artists}</p>
-                </>
-              )}
-            </div>
-          )}
-          {look === 'lines' && (
-            <div className="relative h-full min-w-0 flex-1 px-14">
-              <LyricsView {...view} room={layout === 'cover' ? 'beside' : 'screen'} />
-            </div>
-          )}
-        </div>
+            )}
+            {look === 'lines' && layout === 'cover' && (
+              <div className="relative ml-20 w-[368px] shrink-0">
+                <PreviewCover src={track?.cover_url} />
+                {track && (
+                  <>
+                    <p className="relative mt-6 line-clamp-2 text-3xl leading-tight font-bold tracking-tight text-white">
+                      {track.name}
+                    </p>
+                    <p className="mt-1.5 truncate text-lg text-white/70">{track.all_artists}</p>
+                  </>
+                )}
+              </div>
+            )}
+            {look === 'lines' && (
+              <div className="relative h-full min-w-0 flex-1 px-14">
+                <LyricsView {...view} room={layout === 'cover' ? 'beside' : 'screen'} />
+              </div>
+            )}
+          </div>
+        </MoodStage>
       </div>
+    </div>
+  );
+}
+
+/** On its own, because only what is inside the stage can be moved by the song. */
+function PreviewCover({ src }: { src?: string | null }) {
+  return (
+    <div ref={useMoodPart('cover')}>
+      <CoverArt
+        src={src}
+        alt=""
+        size="fluid"
+        className="rounded-[4px] shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
+      />
     </div>
   );
 }

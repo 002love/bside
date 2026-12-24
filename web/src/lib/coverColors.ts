@@ -111,6 +111,8 @@ export function glowPixels(
   data: Uint8ClampedArray,
   sourceSize: number,
   size: number,
+  /** The same light when it shines. */
+  isBright = false,
 ): Uint8ClampedArray<ArrayBuffer> {
   // Red next to grey should glow red, not greyish: a pixel counts the more, the more color it has.
   const source = Array.from({ length: sourceSize * sourceSize }, (_, i) => {
@@ -141,13 +143,15 @@ export function glowPixels(
   });
 
   const mean = [0, 1, 2].map((c) => blurred.reduce((sum, lab) => sum + lab[c], 0) / blurred.length);
-  const darken = Math.min(0.78, 0.33 / Math.max(mean[0], 0.01));
+  const [low, middle, high] = isBright ? [0.22, 0.47, 0.6] : [0.14, 0.33, 0.43];
+  const darken = Math.min(isBright ? 1.15 : 0.78, middle / Math.max(mean[0], 0.01));
   const out = new Uint8ClampedArray(size * size * 4);
   blurred.forEach((lab, i) => {
     const [L, a, b] = lab.map((part, c) => mean[c] + (part - mean[c]) * GLOW_CONTRAST);
     const chroma = Math.hypot(a, b);
-    const keep = chroma > 0.14 ? 0.14 / chroma : 1;
-    out.set([...oklabToRgb(clamp(L * darken, 0.14, 0.43), a * keep, b * keep), 255], i * 4);
+    const most = isBright ? 0.19 : 0.14;
+    const keep = chroma > most ? most / chroma : 1;
+    out.set([...oklabToRgb(clamp(L * darken, low, high), a * keep, b * keep), 255], i * 4);
   });
   return out;
 }

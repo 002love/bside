@@ -181,3 +181,26 @@ export interface TrackLyrics {
   is_rtl?: boolean;
   cached: boolean;
 }
+
+/** What kind of song it is, for how the page moves with it. */
+export type MoodKind = 'dance' | 'hard' | 'rap' | 'soft' | 'warm';
+
+export interface SongDrop {
+  at_ms: number;
+  /** Since when the song has been building up to it. */
+  quiet_from_ms: number;
+  /** From 0 to 100. */
+  power: number;
+}
+
+/** What happens in a song. Everything is empty if Spotify does not know. */
+export interface TrackMood {
+  track_uri: string;
+  kind: MoodKind;
+  /** Empty if there is no steady beat. */
+  beats_ms: number[];
+  energy_step_ms: number;
+  /** From 0 to 100, compared with the loud parts of the same song. */
+  energy: number[];
+  drops: SongDrop[];
+}

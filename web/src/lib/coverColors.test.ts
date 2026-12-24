@@ -74,8 +74,24 @@ describe('glowPixels', () => {
   });
 
   it('does not invent color for a grey cover', () => {
-    const glow = glowPixels(picture(24, (x) => [x * 10, x * 10, x * 10]), 24, 16);
-    expect(chroma([glow[0], glow[1], glow[2]])).toBeLessThan(0.012);
+    const cover = picture(24, (x) => [x * 10, x * 10, x * 10]);
+    for (const bright of [false, true]) {
+      const glow = glowPixels(cover, 24, 16, bright);
+      expect(chroma([glow[0], glow[1], glow[2]])).toBeLessThan(0.012);
+    }
+  });
+
+  it('brightens the same colors on a drop and keeps white text readable', () => {
+    const normal = glowPixels(half, 24, 16);
+    const bright = glowPixels(half, 24, 16, true);
+    for (const i of [0, 60]) {
+      const [before] = rgbToOklab(normal[i], normal[i + 1], normal[i + 2]);
+      const [after] = rgbToOklab(bright[i], bright[i + 1], bright[i + 2]);
+      expect(after).toBeGreaterThan(before);
+      expect(after).toBeLessThan(0.61);
+    }
+    expect(bright[0]).toBeGreaterThan(bright[2]);
+    expect(bright[60]).toBeLessThan(bright[62]);
   });
 });
 

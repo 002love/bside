@@ -4,11 +4,13 @@ import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsRoom } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics, type RecordFace, type RecordSong } from '@/components/lyrics/RecordLyrics';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerProgress, usePlayerState } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
+import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -83,18 +85,19 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   return (
     <AnimatePresence>
       {open && (
-        <NowPlayingView
-          key="now-playing"
-          onClose={onClose}
-          avatarMap={avatarMap}
-          profile={profile}
-          onChromeVisibleChange={onChromeVisibleChange}
-          topActionsRef={topActionsRef}
-          keepChrome={keepChrome}
-          lyricsOpen={lyricsOpen}
-          onToggleLyrics={onToggleLyrics}
-          canMove={canMove}
-        />
+        <MoodStage key="now-playing">
+          <NowPlayingView
+            onClose={onClose}
+            avatarMap={avatarMap}
+            profile={profile}
+            onChromeVisibleChange={onChromeVisibleChange}
+            topActionsRef={topActionsRef}
+            keepChrome={keepChrome}
+            lyricsOpen={lyricsOpen}
+            onToggleLyrics={onToggleLyrics}
+            canMove={canMove}
+          />
+        </MoodStage>
       )}
     </AnimatePresence>
   );
@@ -405,6 +408,7 @@ function NowPlayingView({
     : null;
 
   const face = useRecordFace(profile, avatarMap);
+  const coverPart = useMoodPart('cover');
   const view = {
     lyrics,
     loading: lyricsLoading,
@@ -471,7 +475,7 @@ function NowPlayingView({
       exit={{ opacity: 0, transition: { duration: 0.16, ease: 'easeOut' } }}
       transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
       className={cn(
-        'edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
+        'lyrics-fullscreen edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
         !chromeVisible && 'cursor-none',
       )}
     >
@@ -590,23 +594,29 @@ function NowPlayingView({
                     }
                   >
                     {/* The same cover in both places, so it moves there instead of coming back */}
-                    <motion.div
-                      layoutId={COVER_LAYOUT_ID}
-                      layoutDependency={arrangement}
-                      transition={COVER_MOVE}
-                      style={{ borderRadius: 4 }}
-                      className={cn(
-                        'overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]',
-                        isSplit ? 'w-11 shrink-0 md:w-full' : 'w-[min(84vw,50vh)] shrink short:shrink-0',
-                      )}
+                    <div
+                      ref={coverPart}
+                      className={
+                        isSplit
+                          ? 'w-11 shrink-0 md:w-full'
+                          : 'w-[min(84vw,50vh)] shrink short:shrink-0'
+                      }
                     >
-                      <CoverArt
-                        src={track.cover_url}
-                        alt={track.name}
-                        size="fluid"
-                        className="rounded-none"
-                      />
-                    </motion.div>
+                      <motion.div
+                        layoutId={COVER_LAYOUT_ID}
+                        layoutDependency={arrangement}
+                        transition={COVER_MOVE}
+                        style={{ borderRadius: 4 }}
+                        className="overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
+                      >
+                        <CoverArt
+                          src={track.cover_url}
+                          alt={track.name}
+                          size="fluid"
+                          className="rounded-none"
+                        />
+                      </motion.div>
+                    </div>
 
                     <motion.div
                       key={track.uri}

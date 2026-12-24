@@ -404,44 +404,46 @@ export function useCoverAccent(
 
 /** Pixels on each side. It is stretched over the screen, and there is nothing sharp in it. */
 const GLOW_SIZE = 64;
-const GLOW_CACHE_LIMIT = 24;
+const GLOW_CACHE_LIMIT = 32;
 const glowCache = new Map<string, Promise<string | null>>();
 
-function glowOf(img: CanvasImageSource): string | null {
+function glowOf(img: CanvasImageSource, isBright: boolean): string | null {
   const data = readPixels(img);
   const canvas = document.createElement('canvas');
   canvas.width = GLOW_SIZE;
   canvas.height = GLOW_SIZE;
   const ctx = canvas.getContext('2d');
   if (!data || !ctx) return null;
-  const pixels = glowPixels(data, SAMPLE_SIZE, GLOW_SIZE);
+  const pixels = glowPixels(data, SAMPLE_SIZE, GLOW_SIZE, isBright);
   ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
   return canvas.toDataURL();
 }
 
-function loadGlow(url: string): Promise<string | null> {
-  let glow = glowCache.get(url);
-  glow ??= readCover(url, glowOf).catch(() => null);
-  glowCache.delete(url);
-  glowCache.set(url, glow);
+function loadGlow(url: string, isBright: boolean): Promise<string | null> {
+  const key = `${isBright ? 'bright' : 'dark'} ${url}`;
+  let glow = glowCache.get(key);
+  glow ??= readCover(url, (img) => glowOf(img, isBright)).catch(() => null);
+  glowCache.delete(key);
+  glowCache.set(key, glow);
   if (glowCache.size > GLOW_CACHE_LIMIT) glowCache.delete(glowCache.keys().next().value!);
   return glow;
 }
 
 /**
  * The light of a cover as a small picture to stretch over the screen, or null if it has none. While
- * the one of a new cover is being made, the previous one stays.
+ * the one of a new cover is being made, the previous one stays. The bright one is for the moment the
+ * song drops.
  */
-export function useCoverGlow(coverUrl?: string | null): string | null {
+export function useCoverGlow(coverUrl?: string | null, isBright = false): string | null {
   const [glow, setGlow] = useState<string | null>(null);
   useEffect(() => {
     let isCurrent = true;
-    void (coverUrl ? loadGlow(coverUrl) : Promise.resolve(null)).then((next) => {
+    void (coverUrl ? loadGlow(coverUrl, isBright) : Promise.resolve(null)).then((next) => {
       if (isCurrent) setGlow(next);
     });
     return () => {
       isCurrent = false;
     };
-  }, [coverUrl]);
+  }, [coverUrl, isBright]);
   return glow;
 }

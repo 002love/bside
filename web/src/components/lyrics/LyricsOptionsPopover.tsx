@@ -33,7 +33,7 @@ export function LyricsOptionsPopover({
         className={cn(
           'pointer-events-none h-0 w-0',
           isFullscreen ? 'fixed right-4 bottom-44 sm:right-8 sm:bottom-32' : 'absolute right-3 bottom-3 sm:right-5',
-          hasCover && 'md:right-auto md:left-[4%]',
+          hasCover && 'sm:right-auto sm:left-[4%]',
         )}
       />
       <PopoverSurface
@@ -47,12 +47,16 @@ export function LyricsOptionsPopover({
         sideOffset={0}
         role="dialog"
         aria-label="How lyrics look"
-        className="overflow-y-auto px-4 py-1.5"
+        className={cn(
+          'overflow-y-auto px-4 py-1.5',
+          isFullscreen ? 'lyrics-options-full' : 'lyrics-options-page',
+          hasCover && 'lyrics-options-left',
+        )}
       >
         <LyricsOptions
           isShort
           hasLayout={isFullscreen}
-          className="border-b-0 [&>*:first-child]:border-t-0"
+          className="border-b-0 max-md:[&>*]:py-1 max-md:[&>div>div]:gap-x-2 [&>*:first-child]:border-t-0"
         />
       </PopoverSurface>
     </>
