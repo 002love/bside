@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface SegmentedOption<T extends string | number> {
@@ -24,8 +24,8 @@ export interface SegmentedControlProps<T extends string | number> {
 }
 
 /**
- * Single-choice segmented control (radiogroup semantics) with crisp CSS active state transitions
- * (no FLIP layout measurement). Arrow keys move the selection, as in a native radio group.
+ * Single-choice segmented control (radiogroup semantics) with a pure-CSS GPU-composited sliding
+ * pill (zero JS layout measurement). Arrow keys move the selection, as in a native radio group.
  */
 export function SegmentedControl<T extends string | number>({
   value,
@@ -72,6 +72,28 @@ export function SegmentedControl<T extends string | number>({
         className,
       )}
     >
+      {!isPlain && selectedIndex >= 0 && options.length > 0 && (
+        <div
+          aria-hidden="true"
+          data-segmented-thumb-track=""
+          className="pointer-events-none absolute inset-[3px] z-0"
+          style={
+            {
+              '--active-idx': selectedIndex,
+              '--count': options.length,
+            } as CSSProperties
+          }
+        >
+          <div
+            data-segmented-thumb=""
+            className="h-full rounded-[7px] bg-[var(--surface-raised-hover)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)] transition-transform duration-150 ease-out motion-reduce:transition-none"
+            style={{
+              width: 'calc((100% - (var(--count) - 1) * 2px) / var(--count))',
+              transform: 'translateX(calc(var(--active-idx) * (100% + 2px)))',
+            }}
+          />
+        </div>
+      )}
       {options.map((option, index) => {
         const active = option.value === value;
         const focusable = active || (selectedIndex < 0 && index === 0);
@@ -89,15 +111,18 @@ export function SegmentedControl<T extends string | number>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative cursor-pointer select-none font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              'relative z-10 cursor-pointer select-none font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
               isPlain
-                ? 'h-8 rounded-[8px] px-[11px] text-[14.5px] max-sm:h-10'
-                : cn('rounded-[7px] px-2', size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]'),
+                ? 'h-8 rounded-[8px] px-[11px] text-[14.5px] transition-[color,background-color] duration-150 ease-out max-sm:h-10'
+                : cn(
+                    'rounded-[7px] px-2 transition-colors duration-150 ease-out',
+                    size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]',
+                  ),
               mono && 'font-mono tabular-nums',
               active
                 ? isPlain
                   ? 'bg-[#24242b] text-white'
-                  : 'bg-[var(--surface-raised-hover)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)]'
+                  : 'text-white'
                 : 'text-[var(--ink-body)] hover:text-white',
             )}
           >

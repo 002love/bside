@@ -147,7 +147,7 @@ export function PopoverSurface({
     window.addEventListener('resize', handleReposition);
     window.addEventListener('scroll', handleReposition, { capture: true, passive: true });
     window.visualViewport?.addEventListener('resize', handleReposition);
-    window.visualViewport?.addEventListener('scroll', handleReposition);
+    window.visualViewport?.addEventListener('scroll', handleReposition, { passive: true });
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);

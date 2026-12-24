@@ -105,7 +105,7 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
 
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('scroll', handleScroll, { capture: true, passive: true });
     window.addEventListener('resize', handleBlur);
     window.addEventListener('blur', handleBlur);
 
@@ -145,7 +145,7 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
             transformOrigin: 'top left',
           }}
           onContextMenu={(e) => e.preventDefault()}
-          className="z-[100] min-w-[200px] max-w-[272px] rounded-[11px] bg-[#121216]/95 p-1.5 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85)] ring-1 ring-white/[0.09] backdrop-blur-2xl"
+          className="z-[100] min-w-[200px] max-w-[272px] rounded-[11px] bg-[#121216]/95 p-1.5 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85)] ring-1 ring-white/[0.09]"
         >
           {items.map((entry) => {
             if (entry.type === 'divider') {

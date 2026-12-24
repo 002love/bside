@@ -171,4 +171,97 @@ describe('PlayerProvider context split', () => {
     });
     expect(clock).toEqual({ positionMs: 198_000, durationMs: 200_000, progress: 0.99 });
   });
+
+  it('deduplicates volatile SSE position heartbeats for usePlayerState while updating usePlayerProgress', async () => {
+    class MockEventSource {
+      static CLOSED = 2;
+      static instances: MockEventSource[] = [];
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      private listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>();
+      constructor(public url: string) {
+        MockEventSource.instances.push(this);
+      }
+      addEventListener(type: string, cb: (event: MessageEvent<string>) => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(cb);
+      }
+      emit(type: string, data: unknown) {
+        const event = { data: JSON.stringify(data) } as MessageEvent<string>;
+        this.listeners.get(type)?.forEach((cb) => cb(event));
+      }
+      close() {
+        this.readyState = MockEventSource.CLOSED;
+      }
+    }
+
+    vi.stubGlobal('EventSource', MockEventSource);
+
+    let stateRenders = 0;
+    let latestPosition = 0;
+    let latestTrackUri: string | null = null;
+
+    function StateConsumer() {
+      const state = usePlayerState();
+      stateRenders += 1;
+      latestTrackUri = state.track?.uri ?? null;
+      return null;
+    }
+
+    function ProgressConsumer() {
+      const progress = usePlayerProgress();
+      latestPosition = progress.positionMs;
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ tickMs: 250, fallbackPollMs: 60_000 }}>
+          <StateConsumer />
+          <ProgressConsumer />
+        </PlayerProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const source = MockEventSource.instances[0];
+    expect(source).toBeDefined();
+
+    const rendersAfterHydration = stateRenders;
+
+    // Emit SSE update where ONLY volatile position/timestamp fields changed (e.g. remote seek/heartbeat)
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        position_ms: 45_000,
+        position_timestamp_ms: 1_700_000_000_000,
+        updated_at_ms: 1_700_000_005_000,
+      });
+    });
+
+    expect(stateRenders).toBe(rendersAfterHydration);
+    expect(latestPosition).toBe(45_000);
+
+    // Emit SSE update where structural playback state changes (new track)
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        position_ms: 0,
+        position_timestamp_ms: 1_700_000_000_000,
+        updated_at_ms: 1_700_000_010_000,
+        track: {
+          ...PLAYING_SNAPSHOT.track!,
+          uri: 'spotify:track:456',
+          name: 'Next Track',
+        },
+      });
+    });
+
+    expect(stateRenders).toBeGreaterThan(rendersAfterHydration);
+    expect(latestTrackUri).toBe('spotify:track:456');
+    expect(latestPosition).toBe(0);
+  });
 });

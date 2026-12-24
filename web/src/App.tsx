@@ -48,7 +48,7 @@ import { OverlapTab } from '@/components/tabs/OverlapTab';
 import { ProfilesTab } from '@/components/tabs/ProfilesTab';
 import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { AppAccent } from '@/components/shell/AppAccent';
-import { PlaybackProvider, useListenAlongState } from '@/headless';
+import { PlaybackProvider } from '@/headless';
 import { extractGuestPartyCode, useAppRouter, type NavKey } from '@/hooks/useAppRouter';
 import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
@@ -215,17 +215,15 @@ function AppShell() {
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
   });
-  const listenAlong = useListenAlongState();
   const partyHost = usePartyHost();
   const jam = useJam();
   /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
   const [jamInvite, setJamInvite] = useState<JamInvite | null>(null);
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
-  // between them) and the followed host's, ready before they're needed.
+  // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
   usePreloadCovers([
     ...(live.snapshot?.friends ?? []).map((friend) => friend.cover_url),
-    listenAlong.target?.cover_url,
     ...(jam.state?.queue ?? []).slice(0, 3).map((song) => song.cover_url),
   ]);
 
@@ -898,7 +896,7 @@ function AppShell() {
 
               {visitedTabs.has('history') && (
                 <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
-                  <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                  <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                     <HistoryTab
                       selectedUsers={selectedUsers}
                       days={days}
@@ -913,7 +911,7 @@ function AppShell() {
 
               {visitedTabs.has('overview') && (
                 <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
-                  <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                  <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                     <OverviewTab
                       selectedUsers={statsUsers}
                       days={days}
@@ -928,7 +926,7 @@ function AppShell() {
 
               {visitedTabs.has('overlap') && (
                 <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
-                  <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                  <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                     <OverlapTab
                       selectedUsers={statsUsers}
                       days={days}
@@ -941,7 +939,7 @@ function AppShell() {
               )}
 
               {activeTab === 'live' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                   <PageTransition className="w-full">
                     <NowTab
                       live={live}
@@ -961,7 +959,7 @@ function AppShell() {
               )}
 
               {activeTab === 'listen-along' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                   <PageTransition className="w-full">
                     <ListenAlongTab
                       live={live}
@@ -976,7 +974,8 @@ function AppShell() {
               )}
 
               {activeTab === 'party' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
+                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:style] [overflow-anchor:none]">
                   <PageTransition className="w-full">
                     <PartyTab party={partyHost} onOpenLinks={handleOpenLinksSettings} />
                   </PageTransition>
@@ -984,7 +983,7 @@ function AppShell() {
               )}
 
               {activeTab === 'jam' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                   <PageTransition className="w-full">
                     <JamTab
                       jam={jam}
@@ -996,7 +995,7 @@ function AppShell() {
               )}
 
               {activeTab === 'profiles' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto">
+                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
                   <PageTransition className="w-full">
                     <ProfilesTab
                       days={days}

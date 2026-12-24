@@ -27,15 +27,22 @@ function Probe({ cover }: { cover: string | null }) {
 let root: Root;
 const play = (cover: string | null) => act(async () => root.render(<Probe cover={cover} />));
 const extracted = (cover: string, palette: AccentPalette | null) =>
-  act(async () => pending.get(cover)?.(palette));
+  act(async () => {
+    pending.get(cover)?.(palette);
+    await Promise.resolve();
+    vi.runAllTimers();
+  });
 
 describe('useAppAccent', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     root = createRoot(document.createElement('div'));
   });
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     document.documentElement.removeAttribute('style');
     window.localStorage.clear();
     pending.clear();
@@ -92,5 +99,44 @@ describe('useAppAccent', () => {
     window.localStorage.setItem('bside:accent', 'url(https://example.com)');
     restoreAppAccent();
     expect(shown()).toBe('');
+  });
+
+  it('defers :root accent writes via requestIdleCallback and cancels stale pending writes', async () => {
+    const callbacks = new Map<number, IdleRequestCallback>();
+    let nextId = 1;
+    const cancelSpy = vi.fn((id: number) => {
+      callbacks.delete(id);
+    });
+    vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelIdleCallback', cancelSpy);
+
+    await play('a.jpg');
+    await act(async () => {
+      pending.get('a.jpg')?.(GREEN);
+      await Promise.resolve();
+    });
+    // Not written synchronously — deferred until browser idle
+    expect(shown()).toBe('');
+
+    // Switching covers cancels the queued idle write
+    await play('b.jpg');
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pending.get('b.jpg')?.(BLUE);
+      await Promise.resolve();
+    });
+    expect(shown()).toBe('');
+
+    await act(async () => {
+      for (const cb of callbacks.values()) {
+        cb({ didTimeout: false, timeRemaining: () => 50 });
+      }
+    });
+    expect(shown()).toBe(BLUE.accent);
   });
 });

@@ -29,6 +29,7 @@ export interface PlayableCoverProps extends Omit<CoverArtProps, 'alt'> {
   contextUri?: string | null;
   trackName: string;
   accentColor?: string;
+  disableCrossfade?: boolean;
 }
 
 export const PlayableCover = memo(function PlayableCover({
@@ -37,6 +38,7 @@ export const PlayableCover = memo(function PlayableCover({
   trackName,
   accentColor,
   size = 'sm',
+  disableCrossfade = false,
   className,
   ...coverProps
 }: PlayableCoverProps) {
@@ -68,7 +70,15 @@ export const PlayableCover = memo(function PlayableCover({
   );
 
   if (!canInteract) {
-    return <CoverArt {...coverProps} alt={trackName} size={size} className={className} />;
+    return (
+      <CoverArt
+        {...coverProps}
+        alt={trackName}
+        size={size}
+        disableCrossfade={disableCrossfade}
+        className={className}
+      />
+    );
   }
 
   const iconSize =
@@ -92,6 +102,7 @@ export const PlayableCover = memo(function PlayableCover({
         {...coverProps}
         alt={trackName}
         size={size}
+        disableCrossfade={disableCrossfade}
         className="h-full w-full rounded-none ring-0"
       />
 
@@ -132,7 +143,7 @@ export interface QueueButtonProps {
   alwaysVisible?: boolean;
 }
 
-export function QueueButton({
+export const QueueButton = memo(function QueueButton({
   trackUri,
   trackName,
   className,
@@ -201,9 +212,9 @@ export function QueueButton({
         <AnimatePresence initial={false}>
           <motion.span
             key={status}
-            initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
-            animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+            initial={{ opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.6 }}
             transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
             className="absolute inset-0 flex items-center justify-center"
           >
@@ -219,7 +230,7 @@ export function QueueButton({
       </button>
     </InfoTooltip>
   );
-}
+});
 
 export interface ListenAlongButtonProps {
   userUri: string;
@@ -232,7 +243,7 @@ export interface ListenAlongButtonProps {
   className?: string;
 }
 
-export function ListenAlongButton({
+export const ListenAlongButton = memo(function ListenAlongButton({
   userUri,
   userName,
   accentColor,
@@ -392,4 +403,4 @@ export function ListenAlongButton({
       </button>
     </InfoTooltip>
   );
-}
+});
