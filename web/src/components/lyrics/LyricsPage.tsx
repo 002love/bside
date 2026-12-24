@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
+import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { CloseIcon, TextSizeIcon } from '@/components/playerIcons';
 import { usePlayerContext } from '@/headless';
@@ -17,7 +18,15 @@ import { cn } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
 
 /** The lyrics in the window, over whatever page is open and above the player bar. */
-export function LyricsPage({
+export function LyricsPage(props: ComponentProps<typeof LyricsPageView>) {
+  return (
+    <MoodStage>
+      <LyricsPageView {...props} />
+    </MoodStage>
+  );
+}
+
+function LyricsPageView({
   onClose,
   profile,
   avatarMap,
@@ -89,7 +98,7 @@ export function LyricsPage({
       aria-label="Lyrics"
       inert={isCovered}
       className={cn(
-        'absolute inset-0 z-20 overflow-hidden bg-[var(--bg-canvas)] text-white select-none',
+        'lyrics-page absolute inset-0 z-20 overflow-hidden bg-[var(--bg-canvas)] text-white select-none',
         isFadingIn && 'animate-[bsideFadeIn_180ms_ease-out]',
       )}
     >

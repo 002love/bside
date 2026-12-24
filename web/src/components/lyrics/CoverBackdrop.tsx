@@ -1,5 +1,7 @@
 import { useImperativeHandle, useRef, type Ref } from 'react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
+import { MoodRings } from '@/components/lyrics/MoodRings';
+import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useCoverGlow, type AccentPalette } from '@/lib/extractColor';
 import { prefersReducedMotion } from '@/lib/glide';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
@@ -15,7 +17,8 @@ const LIFT_OPACITY = 0.28;
 
 /**
  * Behind the fullscreen player and the lyrics: the light of the cover, slowly moving while the song
- * plays, or its one color, or nothing. The listener chooses in the settings.
+ * plays, or its one color, or nothing. The listener chooses in the settings. Inside a `MoodStage`
+ * the song moves it.
  */
 export function CoverBackdrop({
   ref,
@@ -29,13 +32,20 @@ export function CoverBackdrop({
   isMoving?: boolean;
 }) {
   const { background } = useLyricsPrefs();
-  const glow = useCoverGlow(background === 'gradient' ? coverUrl : null);
+  const stage = useMoodStage();
+  const isGradient = background === 'gradient';
+  const glow = useCoverGlow(isGradient ? coverUrl : null);
+  const flare = useCoverGlow(isGradient && stage?.isMoving ? coverUrl : null, true);
   const liftRef = useRef<HTMLDivElement>(null);
+  const lightPart = useMoodPart('light');
+  const driftPart = useMoodPart('drift');
+  const flarePart = useMoodPart('flare');
+  const shadePart = useMoodPart('shade');
 
   useImperativeHandle(ref, () => ({
     breathe: () => {
       const lift = liftRef.current;
-      if (!lift?.animate || prefersReducedMotion()) return;
+      if (!lift?.animate || prefersReducedMotion() || stage?.isMoving) return;
       lift.animate(
         [
           { opacity: Number(getComputedStyle(lift).opacity) },
@@ -54,19 +64,27 @@ export function CoverBackdrop({
       className="pointer-events-none absolute inset-0 overflow-hidden transition-[background-color] duration-700"
       style={{ backgroundColor: palette.field }}
     >
-      {background === 'gradient' && (
-        <div className={cn('absolute inset-0', !isMoving && 'glow-still')}>
-          <div className="glow-drift absolute inset-[-16%]">
+      {isGradient && (
+        <div ref={lightPart} className={cn('absolute inset-0', !isMoving && 'glow-still')}>
+          <div ref={driftPart} className="glow-drift absolute inset-[-16%]">
             <CrossfadeImage src={glow} alt="" fallback={null} />
+            <div ref={flarePart} className="absolute inset-0 opacity-0">
+              <CrossfadeImage src={flare} alt="" fallback={null} />
+            </div>
           </div>
           <div ref={liftRef} className="absolute inset-0" style={{ opacity: LIFT_OPACITY }}>
-            <div className="glow-drift-back absolute inset-[-35%]">
+            <div ref={driftPart} className="glow-drift-back absolute inset-[-35%]">
               <CrossfadeImage src={glow} alt="" fallback={null} />
             </div>
           </div>
-          <div className="glow-grain absolute inset-0" />
         </div>
       )}
+      {background === 'color' && (
+        <div ref={flarePart} className="absolute inset-0 bg-white/20 opacity-0" />
+      )}
+      <div ref={shadePart} className="absolute inset-0 bg-[#050507] opacity-0" />
+      {isGradient && <MoodRings part="rings" />}
+      {isGradient && <div className="glow-grain absolute inset-0" />}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import type {
   SeekCommandPayload,
   ShuffleCommandPayload,
   TrackLyrics,
+  TrackMood,
   TransferCommandPayload,
   VolumeCommandPayload,
 } from '@/types/player';
@@ -329,4 +330,9 @@ export function getTrackLyrics(
     method: 'GET',
     signal,
   });
+}
+
+export function getTrackMood(trackUri: string): Promise<TrackMood> {
+  const query = new URLSearchParams({ track_uri: trackUri });
+  return requestPlaybackJson<TrackMood>(`/api/player/mood?${query.toString()}`, { method: 'GET' });
 }

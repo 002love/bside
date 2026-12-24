@@ -37,7 +37,7 @@ use super::api::password::{
     api_password_change, api_password_lock, api_password_status, api_password_unlock,
 };
 use super::api::player::{
-    api_player_devices, api_player_lyrics, api_player_next, api_player_pause, api_player_play,
+    api_player_devices, api_player_lyrics, api_player_mood, api_player_next, api_player_pause, api_player_play,
     api_player_previous, api_player_queue, api_player_repeat, api_player_resume, api_player_seek,
     api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
     api_player_transfer, api_player_volume,
@@ -326,6 +326,7 @@ pub fn build_router_with_options(
         .route("/player/stream", get(api_player_stream))
         .route("/player/devices", get(api_player_devices))
         .route("/player/lyrics", get(api_player_lyrics))
+        .route("/player/mood", get(api_player_mood))
         .route("/player/play", post(api_player_play))
         .route("/player/pause", post(api_player_pause))
         .route("/player/resume", post(api_player_resume))

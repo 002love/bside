@@ -27,9 +27,10 @@ use crate::listen_along::{
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::player::percent_to_spotify_volume;
 use crate::spotify::{
-    LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, NamedUri, PlayRequest, PlayerContext,
-    PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions, PlayerSnapshot, PlayerTrack,
-    RepeatMode, SearchTrackItem, TrackLyrics, parse_spotify_track_uri,
+    ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
+    PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions,
+    PlayerSnapshot, PlayerTrack, RepeatMode, SearchTrackItem, SongDrop, TrackLyrics, TrackMood,
+    parse_spotify_track_uri,
 };
 use crate::web::{
     LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
@@ -1233,6 +1234,59 @@ pub(super) fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyric
     }
 }
 
+/// Makes up what happens in a demo song: a beat that suits its kind, and a drop about every minute
+/// after a quiet stretch.
+pub(super) fn build_demo_mood(track_uri: &str, duration_ms: i64, kind: MoodKind) -> TrackMood {
+    const FIRST_DROP_BARS: u32 = 8;
+    const QUIET_BARS: u32 = 4;
+    const LOUD_BARS: u32 = 12;
+    const ROUND_BARS: u32 = 28;
+
+    let total = duration_ms.clamp(60_000, 3_600_000) as u32;
+    let slowest = match kind {
+        MoodKind::Dance => 122,
+        MoodKind::Hard => 112,
+        MoodKind::Warm => 98,
+        MoodKind::Rap => 84,
+        MoodKind::Soft => 68,
+    };
+    let bpm = slowest + (fnv1a(track_uri) % 9) as u32;
+    let beat_at = |beat: u32| beat * 60_000 / bpm;
+    let bar_at = |bar: u32| beat_at(bar * 4);
+
+    let mut mood = TrackMood::unknown(track_uri);
+    mood.kind = kind;
+    mood.beats_ms = (0..).map(beat_at).take_while(|&ms| ms < total).collect();
+    mood.drops = (0..)
+        .map(|round| FIRST_DROP_BARS + round * ROUND_BARS)
+        .take_while(|&bar| bar_at(bar) + 20_000 < total)
+        .map(|bar| SongDrop {
+            at_ms: bar_at(bar),
+            quiet_from_ms: bar_at(bar - QUIET_BARS),
+            power: if kind == MoodKind::Soft { 60 } else { 90 },
+        })
+        .collect();
+    mood.energy = (0..=total / ENERGY_STEP_MS)
+        .map(|step| {
+            let bar = step * ENERGY_STEP_MS / bar_at(1);
+            // Counted from the drop, or from where the first one would have been a round earlier.
+            match (bar + ROUND_BARS - FIRST_DROP_BARS) % ROUND_BARS {
+                part if part < LOUD_BARS => 98,
+                part if part >= ROUND_BARS - QUIET_BARS => 30,
+                _ => 66,
+            }
+        })
+        .collect();
+    mood
+}
+
+fn requested_track_uri(address: &axum::http::Uri) -> Option<String> {
+    url::form_urlencoded::parse(address.query()?.as_bytes())
+        .find(|(key, _)| key == "track_uri")
+        .map(|(_, uri)| uri.trim().to_string())
+        .filter(|uri| !uri.is_empty())
+}
+
 /// Answers the handful of endpoints that would otherwise talk to Spotify. Everything else
 /// falls through to the real API router untouched.
 pub async fn intercept_spotify_calls(
@@ -1240,13 +1294,21 @@ pub async fn intercept_spotify_calls(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    if req.method() == Method::GET && req.uri().path() == "/api/player/mood" {
+        let uri = requested_track_uri(req.uri()).unwrap_or_default();
+        let cat = &state.player.cat;
+        let mood = match cat.tracks.iter().find(|t| t.uri == uri) {
+            Some(track) => {
+                let genres = &cat.artists[track.artist].genres;
+                let kind = MoodKind::from_words(genres.iter().map(|genre| (genre.as_str(), 1.0)));
+                build_demo_mood(&uri, track.duration_ms, kind)
+            }
+            None => TrackMood::unknown(uri),
+        };
+        return Json(mood).into_response();
+    }
     if req.method() == Method::GET && req.uri().path() == "/api/player/lyrics" {
-        let requested_uri = req.uri().query().and_then(|q| {
-            url::form_urlencoded::parse(q.as_bytes())
-                .find(|(k, _)| k == "track_uri")
-                .map(|(_, v)| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        });
+        let requested_uri = requested_track_uri(req.uri());
         let snap = state.player.hub.snapshot().await;
         let uri = requested_uri
             .or_else(|| snap.track.as_ref().map(|t| t.uri.clone()))

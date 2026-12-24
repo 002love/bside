@@ -6,6 +6,7 @@ mod genres;
 pub mod lyrics;
 mod metadata;
 mod models;
+mod mood;
 mod own_observer;
 mod own_session;
 mod play_history;
@@ -55,6 +56,7 @@ pub use models::{
     SocialRelationSnapshot, TrackContext, UserProfileSnapshot, canonical_spotify_dj_uri, classify_context_type,
     is_spotify_dj_context,
 };
+pub use mood::{ENERGY_STEP_MS, MoodKind, SongDrop, TrackMood, fetch_track_mood};
 pub use own_observer::OwnPlaybackObserver;
 pub use own_session::{OWN_SESSION_CHECK_INTERVAL, OwnSession, OwnSessionStatus};
 pub use play_history::{

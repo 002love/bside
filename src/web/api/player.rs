@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use futures_util::stream::{self, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
@@ -12,8 +13,8 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use super::SSE_KEEP_ALIVE_SECS;
 use crate::spotify::{
-    LyricsQuery, PlayRequest, PlayerDevice, PlayerSnapshot, RepeatMode, TrackLyrics,
-    fetch_track_lyrics,
+    LyricsQuery, PlayRequest, PlayerDevice, PlayerSnapshot, RepeatMode, TrackLyrics, TrackMood,
+    fetch_track_lyrics, fetch_track_mood, track_id_from_uri,
 };
 use crate::web::error::{ApiError, player_error_response};
 use crate::web::router::AppState;
@@ -220,6 +221,46 @@ pub(in crate::web) async fn api_player_lyrics(
             Json(ApiError {
                 error: format!("Failed to fetch lyrics: {err}"),
                 code: Some("lyrics_fetch_failed".to_string()),
+                retry_after_secs: None,
+            }),
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct MoodQueryParams {
+    track_uri: String,
+}
+
+/// A song does not change, so the browser keeps the answer.
+const MOOD_CACHE_CONTROL: &str = "private, max-age=86400";
+
+/// What happens in a song, for the background of the player. See `spotify::mood`.
+pub(in crate::web) async fn api_player_mood(
+    State(state): State<AppState>,
+    Query(params): Query<MoodQueryParams>,
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
+    let track_uri = params.track_uri.trim();
+    if state.player.is_offline() || track_id_from_uri(track_uri).is_none() {
+        return Ok(Json(TrackMood::unknown(track_uri)).into_response());
+    }
+    let mood = match state.player.active_session().await {
+        Some(session) => fetch_track_mood(&session, track_uri)
+            .await
+            .map_err(|err| err.to_string()),
+        None => Err("Spotify is not connected".to_string()),
+    };
+    match mood {
+        Ok(mood) => Ok((
+            [(header::CACHE_CONTROL, MOOD_CACHE_CONTROL)],
+            Json(mood),
+        )
+            .into_response()),
+        Err(err) => Err((
+            StatusCode::BAD_GATEWAY,
+            Json(ApiError {
+                error: format!("Failed to fetch the mood of the song: {err}"),
+                code: Some("mood_fetch_failed".to_string()),
                 retry_after_secs: None,
             }),
         )),

@@ -36,6 +36,19 @@ describe('parseLyricsPrefs', () => {
     expect(parseLyricsPrefs('{"look":"cassette","background":"plaid"}')).toEqual(DEFAULT_LYRICS_PREFS);
   });
 
+  it('remembers the motion setting without changing older layout choices', () => {
+    expect(parseLyricsPrefs('{"look":"record","background":"black"}').mood).toBe('full');
+    expect(parseLyricsPrefs('{"mood":"unknown"}').mood).toBe('full');
+    for (const mood of ['calm', 'off'] as const) {
+      updateLyricsPrefs({ look: 'record', background: 'black', mood });
+      expect(parseLyricsPrefs(window.localStorage.getItem('bside:lyrics'))).toMatchObject({
+        look: 'record',
+        background: 'black',
+        mood,
+      });
+    }
+  });
+
   it('keeps the timing within what can be set', () => {
     expect(parseLyricsPrefs('{"offsetMs":99999}').offsetMs).toBe(5_000);
     expect(parseLyricsPrefs('{"offsetMs":-99999}').offsetMs).toBe(-5_000);

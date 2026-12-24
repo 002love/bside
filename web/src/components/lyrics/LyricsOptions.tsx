@@ -12,6 +12,7 @@ import {
   type LyricsLayout,
   type LyricsLook,
   type LyricsOtherLines,
+  type SongMood,
 } from '@/lib/lyricsPrefs';
 
 const LOOKS = [
@@ -24,6 +25,12 @@ const BACKGROUNDS = [
   { value: 'color', label: 'Color' },
   { value: 'black', label: 'Black' },
 ] as const satisfies readonly { value: LyricsBackground; label: string }[];
+
+const MOODS = [
+  { value: 'full', label: 'Full' },
+  { value: 'calm', label: 'Calm' },
+  { value: 'off', label: 'Off' },
+] as const satisfies readonly { value: SongMood; label: string }[];
 
 const LAYOUTS = [
   { value: 'cover', label: 'Cover and text' },
@@ -66,6 +73,12 @@ export function LyricsOptions({
         value={prefs.background}
         options={BACKGROUNDS}
         onChange={(background) => updateLyricsPrefs({ background })}
+      />
+      <Pick<SongMood>
+        label="Moves with the song"
+        value={prefs.mood}
+        options={MOODS}
+        onChange={(mood) => updateLyricsPrefs({ mood })}
       />
       {hasLayout && (
         <Pick<LyricsLayout>
