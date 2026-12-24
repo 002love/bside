@@ -2,6 +2,7 @@
 
 use super::{
     analysis::{SILENCE_DB, Song, percentile, ramp},
+    groove::Groove,
     hits::{Drums, Hit},
 };
 
@@ -206,7 +207,7 @@ impl Beats {
 
 /// A section suggests a change. The sound on either side says whether it is one, and
 /// the first clear attack can be on either side of the section boundary.
-pub fn find_entries(song: &Song, drums: &Drums) -> Vec<Entry> {
+pub fn find_entries(song: &Song, drums: &Drums, groove: Option<&Groove>) -> Vec<Entry> {
     let Some(beats) = Beats::new(song) else {
         return Vec::new();
     };
@@ -285,7 +286,10 @@ pub fn find_entries(song: &Song, drums: &Drums) -> Vec<Entry> {
         };
         // Keep slow openings on the section. Only the flashes need a drum anchor.
         if entry.power() >= DROP_POWER {
-            let hit = drum_entry(song, drums, at);
+            let mut hit = drum_entry(song, drums, at);
+            if let Some(groove) = groove {
+                hit = loudest_step(song, groove, hit);
+            }
             if allowed(hit) {
                 entry.at = hit;
             }
@@ -296,6 +300,23 @@ pub fn find_entries(song: &Song, drums: &Drums) -> Vec<Entry> {
     }
     entries.sort_by(|a, b| a.at.total_cmp(&b.at));
     entries
+}
+
+/// The kicks the drops start with. The bars before them have none, which speaks against each of
+/// them, and still they are the ones nobody misses.
+pub fn first_hits(entries: &[Entry], drums: &Drums) -> Vec<Hit> {
+    const TOGETHER: f32 = 0.04;
+    entries
+        .iter()
+        .filter(|entry| entry.power() >= DROP_POWER)
+        .filter_map(|entry| {
+            let first = drums
+                .kicks
+                .partition_point(|&(at, _)| at < entry.at - TOGETHER);
+            let hit = drums.kicks.get(first).copied()?;
+            (hit.0 <= entry.at + TOGETHER).then_some(hit)
+        })
+        .collect()
 }
 
 /// A shout can start the section before the drums, or the second hit of a fill can
@@ -349,6 +370,49 @@ fn drum_entry(song: &Song, drums: &Drums, at: f32) -> f32 {
         }
     }
     best
+}
+
+/// The beat with the largest step up in loudness is where one hears it, even if Spotify starts
+/// the section a beat or two away from it. Without a clearly larger one it stays, but on the
+/// drum right next to it.
+fn loudest_step(song: &Song, groove: &Groove, at: f32) -> f32 {
+    const REACH: f32 = 1.5;
+    const CLEARLY_DB: f32 = 2.5;
+    const LEAST_DB: f32 = 3.0;
+    const SAME_SECS: f32 = 0.08;
+    const NEXT_TO_IT: f32 = 0.12;
+    // Louder for one beat may be a fill or a shout. It has to be louder for the whole bar.
+    let step = |at: f32| {
+        [1.0, 4.0]
+            .map(|beats| {
+                let secs = beats * groove.gap;
+                song.level(at, at + secs) - song.level(at - secs, at - 0.02)
+            })
+            .into_iter()
+            .fold(f32::INFINITY, f32::min)
+    };
+    let beats: Vec<(f32, bool)> = groove
+        .hit_beats()
+        .filter(|(beat, _)| (beat - at).abs() <= REACH)
+        .collect();
+    let best = beats
+        .iter()
+        .filter(|(_, is_sure)| *is_sure)
+        .map(|&(beat, _)| (step(beat), beat))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|&(db, beat)| {
+            db >= LEAST_DB.max(step(at) + CLEARLY_DB) && (beat - at).abs() > SAME_SECS
+        });
+    if let Some((_, beat)) = best {
+        return beat;
+    }
+    let off = |beat: f32| (beat - at).abs();
+    beats
+        .into_iter()
+        .map(|(beat, _)| beat)
+        .filter(|&beat| off(beat) <= NEXT_TO_IT)
+        .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+        .unwrap_or(at)
 }
 
 /// How much more the kick does after a moment than before it, in hard kicks a second.
@@ -437,6 +501,23 @@ mod tests {
         assert_eq!(drum_entry(&song, &drums, 8.8), 10.02);
         assert_eq!(drum_entry(&song, &drums, 10.4), 10.02);
         assert_eq!(drum_entry(&song, &drums, 8.0), 8.0);
+    }
+
+    #[test]
+    fn a_drop_starts_with_its_kick() {
+        let entry = |at, jump| Entry {
+            at,
+            quiet_from: at,
+            jump,
+            stop: 0.0,
+            kicks: 0.0,
+        };
+        let drums = Drums {
+            kicks: vec![(10.0, 0.7), (20.02, 0.9), (30.2, 0.8)],
+            snares: Vec::new(),
+        };
+        let entries = [entry(10.0, 1.0), entry(20.0, 6.0), entry(30.0, 6.0)];
+        assert_eq!(first_hits(&entries, &drums), [(20.02, 0.9)]);
     }
 
     #[test]

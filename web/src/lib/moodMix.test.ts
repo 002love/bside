@@ -74,6 +74,32 @@ describe('mixVoices', () => {
     expect(punches.length).toBe(roll.length);
   });
 
+  it('keeps the side of every place in the bar, even after a hit was missed', () => {
+    const beats_ms = Array.from({ length: 65 }, (_, i) => i * 500);
+    const missing = [4_500, 6_500, 15_500];
+    const snares = every(500, 32_000, 1_000, 90).filter(([at]) => !missing.includes(at));
+    const sides = (list: [number, number][], beats: number[] = beats_ms) =>
+      new Map(mixVoices(song({ beats_ms: beats, snares: list })).snares.map((hit) => [hit.at, hit.side]));
+    const whole = sides(every(500, 32_000, 1_000, 90));
+    expect(whole.get(500)).not.toBe(whole.get(1_500));
+    for (const [at, side] of sides(snares)) {
+      expect(side, `${at}`).toBe(whole.get(at));
+      expect(side, `${at}`).toBe(whole.get(at % 4_000));
+    }
+    // Once in a bar is still one side and then the other.
+    const slow = [...sides(every(1_000, 32_000, 2_000, 90)).values()];
+    slow.slice(1).forEach((side, index) => expect(side).not.toBe(slow[index]));
+    // Spotify may count a beat or two too few.
+    expect(sides(snares, [0, 500]).size).toBe(snares.length);
+  });
+
+  it('only flashes for clear hits where no beat is known', () => {
+    const snares: [number, number][] = [[1_000, 90], [2_000, 40], [3_000, 90]];
+    const beats_ms = Array.from({ length: 9 }, (_, i) => i * 500);
+    expect(mixVoices(song({ beats_ms, snares })).snares).toHaveLength(3);
+    expect(mixVoices(song({ snares })).snares.map((hit) => hit.at)).toEqual([1_000, 3_000]);
+  });
+
   it('gives a melody the light where it is alone, and less of it behind drums', () => {
     const notes: TrackMood['notes'] = [...every(2_000, 8_000, 400, 80), ...every(22_000, 28_000, 400, 80)].map(
       ([at, power], index) => [at, index % 12, power],

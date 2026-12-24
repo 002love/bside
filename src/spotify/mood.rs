@@ -8,6 +8,7 @@
 //! be missing, and then there is simply less to show.
 
 mod analysis;
+mod groove;
 mod hits;
 mod melody;
 mod parts;
@@ -19,7 +20,7 @@ use librespot_core::{SpotifyUri, error::ErrorKind, session::Session};
 use librespot_protocol::extension_kind::ExtensionKind;
 use serde::Serialize;
 
-use self::analysis::Song;
+use self::{analysis::Song, groove::Groove};
 use super::lyrics::{get_like_web_player, track_id_from_uri};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
@@ -98,17 +99,33 @@ fn to_percent(share: f32) -> u8 {
     (share.clamp(0.0, 1.0) * 100.0).round() as u8
 }
 
-/// Reads Spotify's audio analysis.
-fn parse_analysis(track_uri: &str, body: &[u8]) -> Result<TrackMood> {
+/// Reads Spotify's audio analysis. The words for a song say `kind`, its drums have the last word.
+fn parse_analysis(track_uri: &str, body: &[u8], kind: MoodKind) -> Result<TrackMood> {
     let analysis =
         serde_json::from_slice(body).context("Could not read Spotify's audio analysis")?;
-    let mut mood = TrackMood::unknown(track_uri);
+    let mut mood = TrackMood {
+        kind,
+        ..TrackMood::unknown(track_uri)
+    };
     let Some(song) = Song::new(analysis) else {
         return Ok(mood);
     };
     let beats = hits::find_beats(&song);
     let drums = hits::find_drums(&song);
-    mood.drops = parts::find_entries(&song, &drums)
+    let groove = groove::find_groove(&song, &beats);
+    let entries = parts::find_entries(&song, &drums, groove.as_ref());
+    // In a soft song nothing is hit, so a sad one with a band is not soft.
+    if kind == MoodKind::Soft && groove.as_ref().is_some_and(Groove::has_drums) {
+        mood.kind = MoodKind::Warm;
+    }
+    let (kicks, snares) = match groove {
+        Some(groove) => {
+            let first_hits = parts::first_hits(&entries, &drums);
+            (hits::with(groove.kicks(), &first_hits), groove.snares())
+        }
+        None => (drums.kicks, drums.snares),
+    };
+    mood.drops = entries
         .into_iter()
         .map(|entry| SongDrop {
             at_ms: to_ms(entry.at),
@@ -121,8 +138,8 @@ fn parse_analysis(track_uri: &str, body: &[u8]) -> Result<TrackMood> {
             .map(|(at, power)| (to_ms(at), to_percent(power)))
             .collect()
     };
-    mood.kicks = hits(drums.kicks);
-    mood.snares = hits(drums.snares);
+    mood.kicks = hits(kicks);
+    mood.snares = hits(snares);
     mood.notes = melody::find_notes(&song)
         .into_iter()
         .map(|note| (to_ms(note.at), note.name, to_percent(note.power)))
@@ -309,11 +326,8 @@ pub async fn fetch_track_mood(session: &Session, track_uri: &str) -> Result<Trac
         Err(err) if err.kind == ErrorKind::NotFound => return Ok(TrackMood::unknown(track_uri)),
         other => other?,
     };
-    let mut mood = parse_analysis(track_uri, &bytes)?;
-    if let Ok(Ok(kind)) = kind {
-        mood.kind = kind;
-    }
-    Ok(mood)
+    let kind = kind.ok().and_then(Result::ok).unwrap_or(MoodKind::Warm);
+    parse_analysis(track_uri, &bytes, kind)
 }
 
 #[cfg(test)]
@@ -372,6 +386,12 @@ mod tests {
                     .map(|note| if third.contains(&note) { 1.0 } else { noise })
                     .collect();
                 let bright = if part.is_wall { 90.0 } else { part.db };
+                // How a kick and a snare differ from a chord.
+                let (deep, sharp) = match (part.has_drums, beat % 2) {
+                    (true, 0) => (-60.0, -30.0),
+                    (true, _) => (20.0, 20.0),
+                    _ => (0.0, 0.0),
+                };
                 segments.push(json!({
                     "start": (at - 0.016).max(0.0),
                     "duration": 0.5,
@@ -380,7 +400,7 @@ mod tests {
                     "loudness_max": part.db,
                     "loudness_max_time": 0.03,
                     "pitches": pitches,
-                    "timbre": [part.db + 60.0, bright, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    "timbre": [part.db + 60.0, bright, deep, 0, sharp, 0, 0, 0, 0, 0, 0, 0],
                 }));
             }
             bar += part.bars;
@@ -405,7 +425,7 @@ mod tests {
     }
 
     fn read(song: &Value) -> TrackMood {
-        parse_analysis(URI, song.to_string().as_bytes()).expect("an analysis")
+        parse_analysis(URI, song.to_string().as_bytes(), MoodKind::Warm).expect("an analysis")
     }
 
     /// How many of some moments have something within a hundredth of a second.
@@ -419,11 +439,16 @@ mod tests {
         let mood = read(&song(&[part(16, -6.0), quiet(4, -14.0), part(16, -6.0)]));
         let loud = |at: &u32| !(32_000..40_000).contains(at);
         let times = |from: usize| (from as u32..72_000).step_by(1_000).filter(loud);
-        assert_eq!(found(&mood.kicks, times(0)), 1.0);
-        assert_eq!(found(&mood.snares, times(500)), 1.0);
+        // Next to the break and at the end, the bars around have no drums and speak against some.
+        let inside = |at: &u32| !(24_000..48_000).contains(at) && *at < 70_000;
+        assert_eq!(found(&mood.kicks, times(0).filter(inside)), 1.0);
+        assert_eq!(found(&mood.snares, times(500).filter(inside)), 1.0);
+        assert!(found(&mood.kicks, times(0)) > 0.85 && found(&mood.snares, times(500)) > 0.85);
+        // But not against the first one after the break.
+        assert_eq!(found(&mood.kicks, std::iter::once(40_000)), 1.0);
         // The hi-hat is neither of them, and in the break there are only chords.
         for hits in [&mood.kicks, &mood.snares] {
-            assert_eq!(found(hits, (250..72_000).step_by(500)), 0.0);
+            assert!(found(hits, (250..72_000).step_by(500)) < 0.01);
         }
         assert_eq!(found(&mood.kicks, (33_000..39_000).step_by(500)), 0.0);
         // A snare is the harder one of the two.
@@ -440,6 +465,18 @@ mod tests {
                 .chain(&mood.snares)
                 .all(|hit| hit.1 <= 100)
         );
+    }
+
+    #[test]
+    fn a_soft_song_with_drums_is_warm() {
+        let kind_of = |parts: &[Part], kind| {
+            let song = song(parts).to_string();
+            parse_analysis(URI, song.as_bytes(), kind).unwrap().kind
+        };
+        let band = [quiet(8, -14.0), part(16, -8.0)];
+        assert_eq!(kind_of(&band, MoodKind::Soft), MoodKind::Warm);
+        assert_eq!(kind_of(&band, MoodKind::Rap), MoodKind::Rap);
+        assert_eq!(kind_of(&[quiet(24, -14.0)], MoodKind::Soft), MoodKind::Soft);
     }
 
     #[test]
@@ -460,6 +497,11 @@ mod tests {
         let mut late = song(&parts);
         late["sections"][2]["start"] = json!(46.2);
         assert_eq!(read(&late).drops[0].at_ms, drop.at_ms);
+        // Neither is it when Spotify starts the section some beats away from it.
+        for section in [45.0, 47.0] {
+            late["sections"][2]["start"] = json!(section);
+            assert_eq!(read(&late).drops[0].at_ms, drop.at_ms, "{section}");
+        }
     }
 
     #[test]
@@ -633,7 +675,7 @@ mod tests {
         let mood = read(&deaf);
         assert!(mood.notes.is_empty() && mood.chords.is_empty() && !mood.kicks.is_empty());
         assert_eq!(read(&json!({})), TrackMood::unknown(URI));
-        assert!(parse_analysis(URI, b"nope").is_err());
+        assert!(parse_analysis(URI, b"nope", MoodKind::Warm).is_err());
     }
 
     #[test]
@@ -730,7 +772,8 @@ mod tests {
         files.sort();
         for file in files {
             let started = std::time::Instant::now();
-            let mood = parse_analysis(URI, &std::fs::read(&file).unwrap()).unwrap();
+            let bytes = std::fs::read(&file).unwrap();
+            let mood = parse_analysis(URI, &bytes, MoodKind::Soft).unwrap();
             let name = file.file_stem().unwrap().display().to_string();
             let json = serde_json::to_vec(&mood).unwrap();
             println!(

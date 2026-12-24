@@ -306,7 +306,7 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
     }
     if (!isCalm && mood.kind === 'warm') {
       const i = lastBefore(mood.kicks.length, (index) => mood.kicks[index][0], drop.at_ms + 40);
-      if (i >= 0 && mood.kicks[i][0] >= drop.at_ms - 40 && mood.kicks[i][1] >= 60) {
+      if (i >= 0 && mood.kicks[i][0] >= drop.at_ms - 40 && mood.kicks[i][1] >= 50) {
         return { attackMs: style.snare.attackMs, fadeMs: style.drop.fadeMs };
       }
     }
