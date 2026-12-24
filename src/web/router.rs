@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use axum::Router;
+use axum::extract::FromRef;
 use axum::routing::{get, patch, post};
 use tokio::sync::{Mutex, RwLock, watch};
 use tower_http::compression::CompressionLayer;
@@ -22,8 +23,8 @@ use super::api::listen_along::{
 };
 use super::api::live::{api_live, api_live_refresh, api_live_stream};
 use super::api::notifications::{
-    api_notifications_liked_sync, api_notifications_settings, api_notifications_test,
-    api_notifications_update,
+    api_notifications_liked_sync, api_notifications_settings, api_notifications_stream,
+    api_notifications_test, api_notifications_update,
 };
 use super::api::party::{
     api_party_block_guest, api_party_dismiss_request, api_party_guest_join, api_party_guest_queue,
@@ -40,6 +41,7 @@ use super::api::player::{
     api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
     api_player_transfer, api_player_volume,
 };
+use super::api::server::{api_server_connect, api_server_disconnect, api_server_status};
 use super::api::social::{api_social, api_social_network};
 use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overview,
@@ -60,6 +62,7 @@ use super::live::{AccountProfile, LiveHub};
 use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::relay;
+use super::remote::ServerChoice;
 use super::static_files::serve_static;
 use crate::jam::JamManager;
 use crate::listen_along::ListenAlongManager;
@@ -78,6 +81,7 @@ pub(super) struct AppState {
     pub(super) jam: Arc<JamManager>,
     pub(super) embeds: Arc<EmbedHub>,
     pub(super) updates: Arc<UpdateHub>,
+    pub(super) server_choice: Option<Arc<ServerChoice>>,
     pub(super) api_token: ApiToken,
     pub(super) password: Option<Arc<DashboardPassword>>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
@@ -85,6 +89,38 @@ pub(super) struct AppState {
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
     pub(super) lyrics_cache: Arc<LyricsCache>,
     pub(super) lrclib_client: reqwest::Client,
+}
+
+impl FromRef<AppState> for Arc<UpdateHub> {
+    fn from_ref(state: &AppState) -> Self {
+        Arc::clone(&state.updates)
+    }
+}
+
+impl FromRef<AppState> for Option<Arc<ServerChoice>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.server_choice.clone()
+    }
+}
+
+/// What the desktop app answers itself, whichever bside it shows.
+pub(super) fn app_routes<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Arc<UpdateHub>: FromRef<S>,
+    Option<Arc<ServerChoice>>: FromRef<S>,
+{
+    Router::new()
+        .route(
+            "/server",
+            get(api_server_status)
+                .put(api_server_connect)
+                .delete(api_server_disconnect),
+        )
+        .route("/update", get(api_update_status))
+        .route("/update/settings", patch(api_update_settings))
+        .route("/update/check", post(api_update_check))
+        .route("/update/install", post(api_update_install))
 }
 
 impl AppState {
@@ -115,6 +151,8 @@ pub struct RouterOptions {
     pub jam: Option<Arc<JamManager>>,
     /// Without one, bside does not look for updates.
     pub updates: Option<Arc<UpdateHub>>,
+    /// Lets the desktop app show the bside of a server instead. `None` for every other bside.
+    pub server_choice: Option<Arc<ServerChoice>>,
     /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
     /// could lock out everyone else, and for the desktop app.
     pub password: Option<Arc<DashboardPassword>>,
@@ -212,6 +250,7 @@ pub fn build_router_with_options(
         updates: options
             .updates
             .unwrap_or_else(|| Arc::new(UpdateHub::disabled())),
+        server_choice: options.server_choice,
         api_token,
         password: options.password,
         account_profile,
@@ -291,6 +330,7 @@ pub fn build_router_with_options(
             "/notifications/settings",
             get(api_notifications_settings).put(api_notifications_update),
         )
+        .route("/notifications/stream", get(api_notifications_stream))
         .route("/notifications/test", post(api_notifications_test))
         .route("/notifications/liked/sync", post(api_notifications_liked_sync))
         .route("/jam", get(api_jam_state))
@@ -339,10 +379,7 @@ pub fn build_router_with_options(
         .route("/embeds/preview/stats.svg", get(preview_stats_svg))
         .route("/embeds/preview/overlay", get(preview_overlay_html))
         .route("/embeds/preview/stream", get(preview_player_stream))
-        .route("/update", get(api_update_status))
-        .route("/update/settings", patch(api_update_settings))
-        .route("/update/check", post(api_update_check))
-        .route("/update/install", post(api_update_install))
+        .merge(app_routes())
         .fallback(api_not_found)
         .layer(axum::middleware::from_fn_with_state(
             jam_commands,

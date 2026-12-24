@@ -1,10 +1,11 @@
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 
-use crate::update::{InstallRefused, UpdateSettingsPatch, UpdateStatus};
+use crate::update::{InstallRefused, UpdateHub, UpdateSettingsPatch, UpdateStatus};
 use crate::web::error::{ApiError, internal_error};
-use crate::web::router::AppState;
 
 type ApiResult = Result<Json<UpdateStatus>, (StatusCode, Json<ApiError>)>;
 
@@ -19,27 +20,27 @@ fn refused(status: StatusCode, code: &str, message: &str) -> (StatusCode, Json<A
     )
 }
 
-pub(in crate::web) async fn api_update_status(State(state): State<AppState>) -> Json<UpdateStatus> {
-    Json(state.updates.status())
+pub(in crate::web) async fn api_update_status(State(updates): State<Arc<UpdateHub>>) -> Json<UpdateStatus> {
+    Json(updates.status())
 }
 
 pub(in crate::web) async fn api_update_settings(
-    State(state): State<AppState>,
+    State(updates): State<Arc<UpdateHub>>,
     Json(patch): Json<UpdateSettingsPatch>,
 ) -> ApiResult {
-    state.updates.apply(patch).await.map_err(internal_error)?;
-    Ok(Json(state.updates.status()))
+    updates.apply(patch).await.map_err(internal_error)?;
+    Ok(Json(updates.status()))
 }
 
-pub(in crate::web) async fn api_update_check(State(state): State<AppState>) -> ApiResult {
-    if state.updates.status().check_locked {
+pub(in crate::web) async fn api_update_check(State(updates): State<Arc<UpdateHub>>) -> ApiResult {
+    if updates.status().check_locked {
         return Err(refused(
             StatusCode::CONFLICT,
             "check_locked",
             "This bside does not look for updates",
         ));
     }
-    if let Err(err) = state.updates.check_now().await {
+    if let Err(err) = updates.check_now().await {
         eprintln!("[warn] Could not look for updates: {err:#}");
         return Err(refused(
             StatusCode::BAD_GATEWAY,
@@ -47,12 +48,12 @@ pub(in crate::web) async fn api_update_check(State(state): State<AppState>) -> A
             "Could not reach GitHub",
         ));
     }
-    Ok(Json(state.updates.status()))
+    Ok(Json(updates.status()))
 }
 
-pub(in crate::web) async fn api_update_install(State(state): State<AppState>) -> ApiResult {
-    match state.updates.request_install() {
-        Ok(()) | Err(InstallRefused::AlreadyRunning) => Ok(Json(state.updates.status())),
+pub(in crate::web) async fn api_update_install(State(updates): State<Arc<UpdateHub>>) -> ApiResult {
+    match updates.request_install() {
+        Ok(()) | Err(InstallRefused::AlreadyRunning) => Ok(Json(updates.status())),
         Err(InstallRefused::NothingNew) => Err(refused(
             StatusCode::CONFLICT,
             "nothing_new",

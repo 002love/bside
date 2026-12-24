@@ -5,7 +5,7 @@ use std::sync::{
     Arc, Mutex,
 };
 
-use bside::web::{start_embedded_server, EmbeddedServerHandle, UiConfig};
+use bside::web::{start_desktop_server, EmbeddedServerHandle, ServerChoice, UiConfig};
 use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -94,7 +94,20 @@ const TRAY_TEMPLATE: &[u8] = include_bytes!("../icons/tray.png");
 /// Windows and Linux show the pixels as they are, on a panel that can be dark or light.
 const TRAY_COLOR: &[u8] = include_bytes!("../icons/tray-color.png");
 
-fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+/// Starts the app again once the person has chosen another bside to show: the one on a server, or
+/// the one of this computer.
+fn restart_when_chosen(app: AppHandle, choice: Arc<ServerChoice>) {
+    tauri::async_runtime::spawn(async move {
+        choice.changed().await;
+        stop_server(&app).await;
+        app.state::<AppState>()
+            .quitting
+            .store(true, Ordering::SeqCst);
+        app.request_restart();
+    });
+}
+
+fn setup_tray(app: &tauri::App, choice: Option<Arc<ServerChoice>>) -> tauri::Result<()> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let open_item = MenuItem::with_id(app, "open", "Open bside", true, None::<&str>)?;
     let autostart_item = CheckMenuItem::with_id(
@@ -109,6 +122,14 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "Quit bside", true, None::<&str>)?;
 
     let menu = Menu::with_items(app, &[&open_item, &autostart_item, &separator, &quit_item])?;
+    // The settings have this too, but they come from the server.
+    if choice.as_ref().is_some_and(|choice| choice.address().is_some()) {
+        let title = "Use bside on This Computer";
+        menu.insert(
+            &MenuItem::with_id(app, "disconnect", title, true, None::<&str>)?,
+            2,
+        )?;
+    }
     let autostart_item_for_menu = autostart_item.clone();
 
     let tray = TrayIconBuilder::with_id("bside-tray");
@@ -133,6 +154,14 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 };
                 let updated = autolaunch.is_enabled().unwrap_or(!currently_enabled);
                 let _ = autostart_item_for_menu.set_checked(updated);
+            }
+            "disconnect" => {
+                let Some(choice) = choice.clone() else { return };
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = choice.disconnect().await {
+                        eprintln!("[error] Could not disconnect from the server: {err:#}");
+                    }
+                });
             }
             "quit" => {
                 let state = app.state::<AppState>();
@@ -206,11 +235,12 @@ fn main() {
                 distribution: update::distribution(),
                 ..UiConfig::desktop_default()
             };
-            let server = tauri::async_runtime::block_on(start_embedded_server(config))
+            let server = tauri::async_runtime::block_on(start_desktop_server(config))
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             let url = Url::parse(&format!("http://127.0.0.1:{}", server.addr.port()))?;
             spawn_notification_forwarder(app.handle().clone(), server.notifications.subscribe());
             let updates = Arc::clone(&server.updates);
+            let choice = server.server_choice.clone();
 
             app.manage(AppState {
                 server: Arc::new(Mutex::new(Some(server))),
@@ -218,6 +248,9 @@ fn main() {
                 has_tray: AtomicBool::new(false),
             });
             update::spawn_installer(app.handle().clone(), updates);
+            if let Some(choice) = choice.clone() {
+                restart_when_chosen(app.handle().clone(), choice);
+            }
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.clone()))
                 .title("bside")
@@ -245,7 +278,7 @@ fn main() {
             webkit::avoid_fullscreen_crash(app.handle());
             links::follow(app.handle(), url);
 
-            match setup_tray(app) {
+            match setup_tray(app, choice) {
                 Ok(()) => {
                     app.state::<AppState>()
                         .has_tray

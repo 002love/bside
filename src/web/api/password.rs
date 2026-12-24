@@ -19,6 +19,8 @@ pub(in crate::web) struct PasswordStatus {
     enabled: bool,
     /// Whether this browser may use the dashboard.
     unlocked: bool,
+    /// Tells the desktop app that it can show this bside. Older ones lack what it needs.
+    serves_app: bool,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +111,7 @@ pub(in crate::web) async fn api_password_status(
             available: false,
             enabled: false,
             unlocked: true,
+            serves_app: true,
         }));
     };
     password.reload().await.map_err(internal_error)?;
@@ -116,6 +119,7 @@ pub(in crate::web) async fn api_password_status(
         available: true,
         enabled: password.is_set(),
         unlocked: password.lets_in(&headers),
+        serves_app: true,
     }))
 }
 

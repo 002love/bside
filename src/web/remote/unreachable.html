@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>bside</title>
+    <style>
+      html { background: #09090b; color: #fff; }
+      body {
+        margin: 0; min-height: 100vh; box-sizing: border-box; padding: 96px clamp(24px, 5.5vw, 104px);
+        display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+        font: 17px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased; cursor: default;
+      }
+      header {
+        position: absolute; top: 36px; display: flex; align-items: center; gap: 10px;
+        font-size: 20px; font-weight: 700; letter-spacing: -0.04em;
+      }
+      header svg { width: 30px; height: 30px; }
+      h1 {
+        margin: 0; max-width: 12em; font-size: clamp(34px, 5.4vw, 72px); line-height: 1.04;
+        font-weight: 700; letter-spacing: -0.045em; text-wrap: balance;
+      }
+      p { margin: 20px 0 0; max-width: 30rem; color: #b3b3bd; overflow-wrap: anywhere; }
+      button {
+        margin-top: 36px; height: 48px; padding: 0 24px; border: 0; border-radius: 24px;
+        background: #1f1f26; color: #fff; font: inherit; font-size: 16px; font-weight: 600; line-height: 1; cursor: pointer;
+      }
+      button:hover { background: #2b2b34; }
+      button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+      button:disabled { opacity: 0.6; pointer-events: none; }
+      small { margin-top: 14px; max-width: 26rem; font-size: 14px; color: #b3b3bd; }
+    </style>
+  </head>
+  <body>
+    <header>{{logo}}bside</header>
+    <h1>Can’t open your bside</h1>
+    <p>{{problem}}</p>
+    <p role="status">bside keeps trying and opens as soon as it can.</p>
+    <button type="button">Use bside on this computer</button>
+    <small>That is a bside of its own, with what was recorded on this computer. Your server is not changed.</small>
+    <script>
+      const status = document.querySelector('[role="status"]');
+      const button = document.querySelector('button');
+      const look = async () => {
+        const answer = await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' });
+        if (answer.ok) location.reload();
+      };
+      setInterval(() => look().catch(() => {}), 4000);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        const answer = await fetch('/api/server', { method: 'DELETE' }).catch(() => null);
+        button.disabled = Boolean(answer?.ok);
+        status.textContent = answer?.ok ? 'bside starts again.' : 'That did not work. Try again.';
+      });
+    </script>
+  </body>
+</html>

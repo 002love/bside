@@ -36,6 +36,8 @@ export const WHITE_PILL_CLASS = cn(PILL_CLASS, 'bg-white text-[#09090b] hover:bg
 const QUIET_BUTTON_CLASS =
   'tactile-press inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1f1f26] px-[18px] text-[15px] font-medium whitespace-nowrap text-white hover:bg-[#2b2b34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:pointer-events-none disabled:opacity-50';
 const QUIET_PILL_CLASS = cn(PILL_CLASS, 'bg-[#1f1f26] text-white hover:bg-[#2b2b34]');
+export const START_INPUT_CLASS =
+  'h-14 min-w-0 flex-1 rounded-full bg-[#1b1b21] px-6 text-[16px] text-white shadow-[inset_0_0_0_1px_var(--border-strong)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_2px_#ffffff] disabled:opacity-70';
 export const TEXT_BUTTON_CLASS =
   'cursor-pointer rounded-[4px] text-left text-[15px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 
@@ -123,10 +125,13 @@ export function WelcomeStep({
   signIn,
   returning,
   onOpened,
+  onServer,
 }: {
   signIn: SpotifySignIn;
   returning: boolean;
   onOpened: () => void;
+  /** Set where bside can also be the one on a server. */
+  onServer?: () => void;
 }) {
   return (
     <Step title={returning ? 'Back to your friends' : 'See what your friends are playing'}>
@@ -166,6 +171,14 @@ export function WelcomeStep({
         <p key="privacy" className="mt-5 max-w-[26rem] text-[14px] leading-relaxed text-balance text-[var(--ink-secondary)]">
           Needs Spotify Premium. You sign in on Spotify’s own page, bside never sees your password.
         </p>,
+        onServer && (
+          <p key="server" className="mt-8 text-[15px] text-[var(--ink-secondary)]">
+            Is bside on your server already?{' '}
+            <button type="button" onClick={onServer} className={TEXT_BUTTON_CLASS}>
+              Connect to it
+            </button>
+          </p>
+        ),
       ]}
     </Step>
   );
@@ -318,7 +331,7 @@ export function PasteStep({
               autoCapitalize="off"
               spellCheck={false}
               disabled={submitting}
-              className="h-14 min-w-0 flex-1 rounded-full bg-[#1b1b21] px-6 text-[16px] text-white shadow-[inset_0_0_0_1px_var(--border-strong)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_2px_#ffffff] disabled:opacity-70"
+              className={START_INPUT_CLASS}
             />
             <button
               type="submit"

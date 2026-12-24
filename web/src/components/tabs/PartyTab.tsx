@@ -26,6 +26,7 @@ import type { UsePartyHostResult } from '@/hooks/usePartyHost';
 import { copyText } from '@/lib/clipboard';
 import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
 import { partyLink } from '@/lib/partyApi';
+import { bsideOrigin } from '@/lib/server';
 import { cn, formatDuration } from '@/lib/utils';
 import type {
   PartyGuestInfo,
@@ -217,7 +218,7 @@ function PartyRoom({
   const isConnecting = state.relay.state === 'connecting';
   const share =
     state.code && !isConnecting
-      ? partyLink({ ...state, code: state.code }, window.location.origin)
+      ? partyLink({ ...state, code: state.code }, bsideOrigin())
       : null;
   const problem = share?.via === 'local' ? localProblem(state.network, share.reach) : null;
 

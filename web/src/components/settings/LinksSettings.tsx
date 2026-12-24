@@ -9,6 +9,7 @@ import { WHO_CAN_OPEN, bareAddress, isOwnAddress, reachOf } from '@/lib/addresse
 import { readmeServer } from '@/lib/cardSharing';
 import { isRelayUrl } from '@/lib/embedsApi';
 import { localAddress } from '@/lib/partyApi';
+import { bsideOrigin } from '@/lib/server';
 import type { EmbedSettingsPatch, EmbedSettingsResponse } from '@/types/embeds';
 import type { PartyHostState } from '@/types/party';
 
@@ -63,7 +64,7 @@ function LoadedLinks({
   const isAnother = anotherOpen || settings.relay_url !== null || !defaultRelay;
   const relay = settings.relay_url ?? defaultRelay;
 
-  const page = window.location.origin;
+  const page = bsideOrigin();
   const pageReach = reachOf(page);
   const ownAddress = settings.public_base_url;
   const ownReach = ownAddress ? reachOf(ownAddress) : null;
@@ -166,7 +167,7 @@ function partyRoute(
   const via = party.settings.guests_via;
   if (via === 'relay' && relay) return { via: 'relay', address: relay };
   if (via === 'own_address') return { via: 'direct', address: ownAddress };
-  return { via: 'direct', address: localAddress(party.network, window.location.origin).address };
+  return { via: 'direct', address: localAddress(party.network, bsideOrigin()).address };
 }
 
 function cardsRoute(data: EmbedSettingsResponse, relay: string | null): LinkRoute | null {

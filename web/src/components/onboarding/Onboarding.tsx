@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
 import { RecordStage } from '@/components/onboarding/RecordStage';
+import { ServerStep } from '@/components/onboarding/ServerStep';
 import { StartScreen } from '@/components/onboarding/StartScreen';
 import {
   FriendsStep,
@@ -13,12 +14,14 @@ import {
 } from '@/components/onboarding/steps';
 import { PasswordStep } from '@/components/password/PasswordStep';
 import { usePassword } from '@/hooks/usePassword';
+import { useServerChoice } from '@/hooks/useServerChoice';
 import { useSpotifySignIn } from '@/hooks/useSpotifySignIn';
 import { useCoverAccent } from '@/lib/extractColor';
 import { friendsFound, isSameMachine } from '@/lib/onboarding';
+import { bsideHostname } from '@/lib/server';
 import type { LiveSnapshot } from '@/types/api';
 
-type SignInStep = 'welcome' | 'waiting' | 'paste';
+type SignInStep = 'welcome' | 'waiting' | 'paste' | 'server';
 
 export interface OnboardingProps {
   open: boolean;
@@ -57,9 +60,11 @@ function OnboardingScreen({
     }, [hasArchive, onConnected]),
   );
   const { connected } = signIn;
-  const remote = !isSameMachine(window.location.hostname);
+  const remote = !isSameMachine(bsideHostname());
   const canClose = !connected && returning;
   const password = usePassword();
+  const server = useServerChoice();
+  const canUseServer = !returning && server.choice?.available === true && !server.choice.address;
   const [passwordSkipped, setPasswordSkipped] = useState(false);
   // Only a new bside that is opened from another device needs to hear about it.
   const askForPassword =
@@ -134,7 +139,11 @@ function OnboardingScreen({
             signIn={signIn}
             returning={returning}
             onOpened={() => setSignInStep(remote ? 'paste' : 'waiting')}
+            onServer={canUseServer ? () => setSignInStep('server') : undefined}
           />
+        )}
+        {step === 'server' && (
+          <ServerStep key="server" server={server} onBack={() => setSignInStep('welcome')} />
         )}
         {step === 'waiting' && (
           <WaitingStep key="waiting" signIn={signIn} onStuck={() => setSignInStep('paste')} />
