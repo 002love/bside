@@ -74,30 +74,30 @@ describe('mixVoices', () => {
     expect(punches.length).toBe(roll.length);
   });
 
-  it('keeps two spaced hits around a slightly stronger one, but lets a big accent win', () => {
-    const times = (power: number) =>
-      mixVoices(song({ snares: [[1_000, power], [1_200, 100], [1_400, power]] })).snares.map((hit) => hit.at);
-    expect(times(85)).toEqual([1_000, 1_400]);
-    expect(times(55)).toEqual([1_200]);
+  it('keeps the side of every place in the bar, even after a hit was missed', () => {
+    const beats_ms = Array.from({ length: 65 }, (_, i) => i * 500);
+    const missing = [4_500, 6_500, 15_500];
+    const snares = every(500, 32_000, 1_000, 90).filter(([at]) => !missing.includes(at));
+    const sides = (list: [number, number][], beats: number[] = beats_ms) =>
+      new Map(mixVoices(song({ beats_ms: beats, snares: list })).snares.map((hit) => [hit.at, hit.side]));
+    const whole = sides(every(500, 32_000, 1_000, 90));
+    expect(whole.get(500)).not.toBe(whole.get(1_500));
+    for (const [at, side] of sides(snares)) {
+      expect(side, `${at}`).toBe(whole.get(at));
+      expect(side, `${at}`).toBe(whole.get(at % 4_000));
+    }
+    // Once in a bar is still one side and then the other.
+    const slow = [...sides(every(1_000, 32_000, 2_000, 90)).values()];
+    slow.slice(1).forEach((side, index) => expect(side).not.toBe(slow[index]));
+    // Spotify may count a beat or two too few.
+    expect(sides(snares, [0, 500]).size).toBe(snares.length);
   });
 
-  it('uses the local beat length when a repeating accent crosses a tempo change', () => {
-    const track = song({
-      beats_ms: [0, 400, 800, 1_200, 1_600, 2_100, 2_600, 3_100, 3_600, 4_200],
-      snares: [[200, 100], [1_850, 48], [3_900, 100]],
-    });
-    expect(mixVoices(track).snares.map((hit) => hit.at)).toEqual([200, 1_850, 3_900]);
-  });
-
-  it('keeps a repeating offbeat at its own time and skips a weak isolated accent', () => {
-    const track = song({
-      beats_ms: Array.from({ length: 25 }, (_, i) => i * 500),
-      snares: [[2_250, 80], [4_265, 48], [5_000, 100], [6_250, 80], [7_100, 48]],
-    });
-    const times = (mood: TrackMood) => mixVoices(mood).snares.map((hit) => hit.at);
-    expect(times(track)).toEqual([2_250, 4_265, 5_000, 6_250]);
-    expect(times({ ...track, beats_ms: [] })).toContain(7_100);
-    expect(times({ ...track, snares: track.snares.filter(([at]) => at !== 4_265) })).not.toContain(4_265);
+  it('only flashes for clear hits where no beat is known', () => {
+    const snares: [number, number][] = [[1_000, 90], [2_000, 40], [3_000, 90]];
+    const beats_ms = Array.from({ length: 9 }, (_, i) => i * 500);
+    expect(mixVoices(song({ beats_ms, snares })).snares).toHaveLength(3);
+    expect(mixVoices(song({ snares })).snares.map((hit) => hit.at)).toEqual([1_000, 3_000]);
   });
 
   it('gives a melody the light where it is alone, and less of it behind drums', () => {
