@@ -266,7 +266,7 @@ export function SettingsDialog({
                       aria-label="Settings"
                       onKeyDown={handleTabKeyDown}
                       style={{ '--fade': '28px' } as CSSProperties}
-                      className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] max-lg:[mask-image:linear-gradient(90deg,transparent,#000_8px,#000_calc(100%-var(--fade)),transparent)] max-lg:px-2 max-lg:pr-7 [&::-webkit-scrollbar]:hidden"
+                      className="isolate flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] max-lg:[mask-image:linear-gradient(90deg,transparent,#000_8px,#000_calc(100%-var(--fade)),transparent)] max-lg:px-2 max-lg:pr-7 [&::-webkit-scrollbar]:hidden"
                     >
                       {SETTINGS_TABS.map((key) => {
                         const active = key === tab;
@@ -284,10 +284,10 @@ export function SettingsDialog({
                             tabIndex={active ? 0 : -1}
                             onClick={() => selectTab(key)}
                             className={cn(
-                              'relative isolate flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-full px-3.5 text-[15px] font-medium whitespace-nowrap transition-colors duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:ring-inset',
+                              'relative flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-full px-3.5 text-[15px] font-medium whitespace-nowrap transition-colors duration-150 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:ring-inset',
                               active
-                                ? 'text-white'
-                                : 'text-[var(--ink-secondary)] hover:text-white',
+                                ? 'z-0 text-white'
+                                : 'z-10 text-[var(--ink-secondary)] hover:text-white',
                             )}
                           >
                             {active && (

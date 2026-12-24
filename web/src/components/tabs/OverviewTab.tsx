@@ -421,7 +421,7 @@ export function OverviewTab({
           <div
             role="tablist"
             aria-label="Listening rhythm view"
-            className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.03] p-1"
+            className="isolate inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.03] p-1"
           >
             {(
               [
@@ -440,8 +440,8 @@ export function OverviewTab({
                   className={cn(
                     'tactile-press relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
                     active
-                      ? 'text-white'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                      ? 'z-0 text-white'
+                      : 'z-10 text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
                   )}
                 >
                   {active && (

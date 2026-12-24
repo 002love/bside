@@ -28,6 +28,9 @@ export interface SegmentedControlProps<T extends string | number> {
 /**
  * Single-choice segmented control (radiogroup semantics) with a thumb that slides between
  * options. Arrow keys move the selection, as in a native radio group.
+ *
+ * The thumb is drawn inside the chosen option, so that option is stacked below the others: otherwise
+ * the thumb covers the labels it passes on its way to the right.
  */
 export function SegmentedControl<T extends string | number>({
   value,
@@ -69,8 +72,8 @@ export function SegmentedControl<T extends string | number>({
       onKeyDown={handleKeyDown}
       className={cn(
         isPlain
-          ? 'relative inline-flex gap-0.5'
-          : 'relative grid auto-cols-fr grid-flow-col gap-0.5 rounded-[10px] bg-[var(--surface-nav)] p-[3px] shadow-[inset_0_0_0_1px_var(--hairline)]',
+          ? 'relative isolate inline-flex gap-0.5'
+          : 'relative isolate grid auto-cols-fr grid-flow-col gap-0.5 rounded-[10px] bg-[var(--surface-nav)] p-[3px] shadow-[inset_0_0_0_1px_var(--hairline)]',
         disabled && 'pointer-events-none opacity-45',
         className,
       )}
@@ -92,12 +95,12 @@ export function SegmentedControl<T extends string | number>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative isolate cursor-pointer select-none font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              'relative cursor-pointer select-none font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
               isPlain
                 ? 'h-8 rounded-[8px] px-[11px] text-[14.5px] max-sm:h-10'
                 : cn('rounded-[7px] px-2', size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]'),
               mono && 'font-mono tabular-nums',
-              active ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',
+              active ? 'z-0 text-white' : 'z-10 text-[var(--ink-body)] hover:text-white',
             )}
           >
             {active && (
