@@ -28,7 +28,7 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 
 ## Jam
 
-Start a room, send the link, and everyone hears the same song at the same time in their own Spotify. Friends join with their own bside, which the link opens for them, and do not have to follow you.
+Start a room, send the link, and everyone hears the same song at the same time in their own Spotify. Friends join with their own bside, which the link opens for them, and do not have to follow you. Before they join, they see who is there and what plays, with the pictures from Spotify.
 
 - One queue for everyone. All who listen can pause, skip and sort it, or only you, if you prefer.
 - Whoever picks another song in Spotify is let go, and comes back with **Listen again**.
