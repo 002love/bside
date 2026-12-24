@@ -319,6 +319,7 @@ describe('MoodStage', () => {
   });
 
   it('performs zero per-frame layout reads and caches animations during rAF', async () => {
+    getTrackMood.mockResolvedValue({ ...moodOf(player.track.uri), notes: [[1_600, 0, 100]] });
     const getAnimationsSpy = vi.fn(() => [
       {
         playbackRate: 1,
@@ -333,7 +334,10 @@ describe('MoodStage', () => {
         <div data-stage-root style={{ position: 'relative' }}>
           <div ref={coverRef} data-cover />
           <div ref={driftRef} data-drift />
-          <MoodRings part="rings" />
+          <MoodLamps color="rgb(200 40 40)" />
+          <div style={{ position: 'relative' }}>
+            <MoodRings />
+          </div>
         </div>
       );
     }
@@ -370,8 +374,8 @@ describe('MoodStage', () => {
       );
 
       const stageRoot = document.querySelector<HTMLElement>('[data-stage-root]')!;
-      const ringsWrap = stageRoot.querySelector<HTMLElement>('.mood-ring')!.parentElement!;
-      Object.defineProperty(ringsWrap, 'offsetParent', {
+      const grooves = stageRoot.querySelector<HTMLElement>('.mood-ring')!.parentElement!;
+      Object.defineProperty(grooves, 'offsetParent', {
         configurable: true,
         get: () => stageRoot,
       });
@@ -394,8 +398,10 @@ describe('MoodStage', () => {
       expect(offsetHeightSpy).not.toHaveBeenCalled();
       expect(getAnimationsSpy).not.toHaveBeenCalled();
 
-      // Ring origin anchored to cover center (100 + 300/2 = 250, 200 + 300/2 = 350).
-      expect(ringsWrap.style.transform).toBe('translate3d(250px, 350px, 0px)');
+      // The light of a note is behind the cover (100 + 300 / 2 = 250), a little above its middle for C.
+      const note = document.querySelectorAll<HTMLElement>('.mood-lamp')[7];
+      expect(note.style.visibility).toBe('visible');
+      expect(note.style.transform).toContain('translate3d(250px, 242px, 0');
 
       // Active ring becomes visible and scales against RING_BASE_PX (256); unused rings stay hidden.
       const rings = [...document.querySelectorAll<HTMLElement>('.mood-ring')];

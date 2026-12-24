@@ -1,13 +1,15 @@
-import { CHORD_COUNT, type MoodFrame } from '@/lib/mood';
+import { CHORD_COUNT, type MoodFrame, type NoteLight, type NotesFrom } from '@/lib/mood';
 
 /** The size of `.mood-lamp`, before its transform. */
 const LAMP_PX = 256;
 /** Below this a lamp is off, and costs nothing. */
 const MIN_LIGHT = 0.004;
 
-interface Room {
+export interface Room {
   width: number;
   height: number;
+  /** The middle and the size of the cover, if there is a large one. */
+  cover: { x: number; y: number; size: number } | null;
 }
 
 /** Where a lamp is and how large, in shares of the room. */
@@ -19,11 +21,12 @@ interface Lamp {
   light: number;
 }
 
+const OFF: Lamp = { x: 0, y: 0, width: 0, height: 0, light: 0 };
+
 /** How bright each kind of lamp gets at most. The words in front of them stay easy to read. */
 const FLOOR_LIGHT = 0.95;
 const SIDE_LIGHT = 0.9;
 const CHORD_LIGHT = 0.8;
-const NOTE_LIGHT = 1;
 
 /** One corner for each harmony, those that are most often next to each other far apart. */
 const CHORD_PLACES = [
@@ -34,18 +37,35 @@ const CHORD_PLACES = [
 ] as const;
 
 /**
- * The twelve notes go around the edge of the room like the hours of a clock. So a tune that goes up
- * by a step moves on by a step, and a riff draws the same figure every time it comes back.
+ * A note is not a thing on the screen, it is light from somewhere: its lamp is always hidden, below
+ * the room or behind the cover, and as wide as that. Which note it is only moves the light, by a step
+ * for a step, so a riff draws the same figure every time it comes back.
  */
-function placeOf(name: number): readonly [number, number] {
+function noteLamp({ name, light, age }: NoteLight, from: NotesFrom, room: Room): Lamp {
+  if (from === 'below' || !room.cover) {
+    return {
+      x: 0.06 + (0.88 * (name + 0.5)) / 12,
+      y: 1.05,
+      width: 0.6 + 0.12 * age,
+      height: 0.6 + 0.45 * light,
+      light: light * 0.95,
+    };
+  }
+  const { x, y, size } = room.cover;
   const angle = (name / 12) * 2 * Math.PI - Math.PI / 2;
-  return [0.5 + 0.49 * Math.cos(angle), 0.5 + 0.48 * Math.sin(angle)];
+  const wide = size * (2.25 + 0.4 * age + 0.35 * light);
+  return {
+    x: (x + 0.36 * size * Math.cos(angle)) / room.width,
+    y: (y + 0.36 * size * Math.sin(angle)) / room.height,
+    width: wide / room.width,
+    height: wide / room.height,
+    light,
+  };
 }
 
 /** The lamps for a frame, in the order of `MoodLamps`. */
 export function lampsOf(frame: MoodFrame, room: Room): Lamp[] {
   const long = Math.max(room.width, room.height);
-  const short = Math.min(room.width, room.height);
   const side = (light: number, x: number): Lamp => ({
     x: x < 0.5 ? x + 0.09 * frame.close : x - 0.09 * frame.close,
     y: 0.5,
@@ -73,18 +93,7 @@ export function lampsOf(frame: MoodFrame, room: Room): Lamp[] {
         light: (frame.chords[index] ?? 0) * CHORD_LIGHT,
       };
     }),
-    ...frame.notes.map((note): Lamp => {
-      if (!note) return { x: 0, y: 0, width: 0, height: 0, light: 0 };
-      const [x, y] = placeOf(note.name);
-      const size = short * (0.4 + 0.2 * note.age + 0.12 * note.light);
-      return {
-        x,
-        y,
-        width: size / room.width,
-        height: size / room.height,
-        light: note.light * NOTE_LIGHT,
-      };
-    }),
+    ...frame.notes.map((note) => (note ? noteLamp(note, frame.notesFrom, room) : OFF)),
   ];
 }
 

@@ -10,9 +10,7 @@ export type MoodPart =
   | 'shade'
   /** Holds the lamps around the room, see `MoodLamps`. */
   | 'lamps'
-  /** Holds the waves of light that run outwards from the cover... */
-  | 'rings'
-  /** ...and those over the grooves of the record, which take their place. */
+  /** Holds the waves of light that run outwards over the grooves of the record. */
   | 'grooves'
   | 'cover'
   | 'disc'

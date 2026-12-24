@@ -4,10 +4,11 @@ import { CHORD_COUNT, NOTE_COUNT, STILL, type MoodFrame } from '@/lib/mood';
 import { drawLamps, lampsOf } from '@/lib/moodLamps';
 
 const COUNT = 3 + CHORD_COUNT + NOTE_COUNT;
-const ROOM = { width: 1_600, height: 900 };
+const ROOM = { width: 1_600, height: 900, cover: { x: 400, y: 400, size: 300 } };
 const lampElements = () => Array.from({ length: COUNT }, () => document.createElement('div'));
-const withNote = (name: number): MoodFrame => ({
+const withNote = (name: number, notesFrom: MoodFrame['notesFrom'] = 'cover'): MoodFrame => ({
   ...STILL,
+  notesFrom,
   notes: STILL.notes.map((_, index) => (index === 2 ? { name, light: 0.8, age: 0.1 } : null)),
 });
 
@@ -18,17 +19,36 @@ describe('the lamps of the room', () => {
     expect(lamps.every((lamp) => lamp.light === 0)).toBe(true);
   });
 
-  it('shows the same note at the same place, and the next one next to it, all at the edges', () => {
+  const noteOf = (frame: MoodFrame, room: Parameters<typeof lampsOf>[1] = ROOM) =>
+    lampsOf(frame, room)[3 + CHORD_COUNT + 2];
+
+  it('keeps the light of a note behind the cover, at another side for each', () => {
     const places = Array.from({ length: 12 }, (_, name) => {
-      const lamp = lampsOf(withNote(name), ROOM)[3 + CHORD_COUNT + 2];
-      return [lamp.x, lamp.y] as const;
+      const { x, y, width } = noteOf(withNote(name));
+      expect(width * ROOM.width).toBeGreaterThan(2 * ROOM.cover.size);
+      return [x * ROOM.width - ROOM.cover.x, y * ROOM.height - ROOM.cover.y] as const;
     });
     const apart = (a: number, b: number) =>
       Math.hypot(places[a][0] - places[b][0], places[a][1] - places[b][1]);
     places.forEach(([x, y], name) => {
-      expect(Math.max(Math.abs(x - 0.5), Math.abs(y - 0.5))).toBeGreaterThan(0.33);
+      // Its brightest point is never seen.
+      expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThan(ROOM.cover.size / 2);
       expect(apart(name, (name + 1) % 12)).toBeLessThan(apart(name, (name + 6) % 12));
     });
+  });
+
+  it('shines up from below in a calm song, or when there is no large cover', () => {
+    const lamps = [
+      ...Array.from({ length: 12 }, (_, name) => noteOf(withNote(name, 'below'))),
+      noteOf(withNote(11), { ...ROOM, cover: null }),
+    ];
+    for (const lamp of lamps) {
+      expect(lamp.y).toBeGreaterThan(1);
+      expect(lamp.width).toBeGreaterThan(0.5);
+    }
+    const from = lamps.slice(0, 12).map((lamp) => lamp.x);
+    expect(from).toEqual([...from].sort((a, b) => a - b));
+    expect(lamps[12]).toEqual(lamps[11]);
   });
 
   it('comes in from the sides when it gets tight', () => {
@@ -53,7 +73,7 @@ describe('the lamps of the room', () => {
 
   it('draws nothing in a room that is not there yet', () => {
     const lamps = lampElements();
-    drawLamps(lamps, { ...STILL, floor: 1 }, { width: 0, height: 0 }, 1);
+    drawLamps(lamps, { ...STILL, floor: 1 }, { width: 0, height: 0, cover: null }, 1);
     expect(lamps[0].style.transform).toBe('');
   });
 });

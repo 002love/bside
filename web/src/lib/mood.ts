@@ -21,7 +21,7 @@ export interface MoodFrame {
   /** How fast the light drifts, and the record turns. 1 is their usual speed. */
   speed: number;
   spin: number;
-  /** Grooves that run outwards from the cover. */
+  /** Waves of light that run outwards over the grooves of the record. */
   rings: readonly { size: number; opacity: number }[];
   /** The lamps around the room, from 0 to 1: from below, and from both sides. */
   floor: number;
@@ -31,9 +31,13 @@ export interface MoodFrame {
   close: number;
   /** One lamp for each of the song's own harmonies. */
   chords: readonly number[];
-  /** Small lights for single notes. A note keeps its place in the list as long as it is there. */
+  /** The light of single notes. A note keeps its place in the list as long as it is there. */
   notes: readonly (NoteLight | null)[];
+  notesFrom: NotesFrom;
 }
+
+/** Notes shine up from below, or from behind the cover where the bass has the floor. */
+export type NotesFrom = 'below' | 'cover';
 
 export interface NoteLight {
   /** From 0 for C to 11 for B. */
@@ -57,7 +61,7 @@ interface MoodStyle {
   snare: Envelope & { light: number };
   /** What the cover and the record feel. */
   punch: Envelope & { kick: number };
-  note: Envelope & { light: number };
+  note: Envelope & { light: number; from: NotesFrom };
   chord: { light: number; moveMs: number };
   /** The sides while the song is a wall of sound. */
   wall: number;
@@ -81,7 +85,7 @@ const STYLES: Record<MoodKind, MoodStyle> = {
     kick: { attackMs: 35, fadeMs: 210, light: 0.75, hum: 0.3, zoom: 0.022 },
     snare: { attackMs: 25, fadeMs: 170, light: 0.45 },
     punch: { attackMs: 30, fadeMs: 150, kick: 0.45 },
-    note: { attackMs: 30, fadeMs: 480, light: 0.75 },
+    note: { attackMs: 40, fadeMs: 480, light: 0.8, from: 'cover' },
     chord: { light: 0.5, moveMs: 700 },
     wall: 0.35,
     drop: { attackMs: 40, fadeMs: 700, flare: 1, zoom: 0.2, kick: 1.2 },
@@ -98,7 +102,7 @@ const STYLES: Record<MoodKind, MoodStyle> = {
     kick: { attackMs: 25, fadeMs: 140, light: 0.5, hum: 0.35, zoom: 0.02 },
     snare: { attackMs: 18, fadeMs: 150, light: 0.8 },
     punch: { attackMs: 22, fadeMs: 110, kick: 0.6 },
-    note: { attackMs: 25, fadeMs: 420, light: 0.85 },
+    note: { attackMs: 35, fadeMs: 420, light: 0.9, from: 'cover' },
     chord: { light: 0.4, moveMs: 450 },
     wall: 0.75,
     drop: { attackMs: 30, fadeMs: 450, flare: 1, zoom: 0.26, kick: 1.6 },
@@ -115,7 +119,7 @@ const STYLES: Record<MoodKind, MoodStyle> = {
     kick: { attackMs: 45, fadeMs: 420, light: 0.9, hum: 0.2, zoom: 0.024 },
     snare: { attackMs: 22, fadeMs: 170, light: 0.45 },
     punch: { attackMs: 35, fadeMs: 180, kick: 0.6 },
-    note: { attackMs: 35, fadeMs: 520, light: 0.7 },
+    note: { attackMs: 45, fadeMs: 520, light: 0.75, from: 'cover' },
     chord: { light: 0.45, moveMs: 700 },
     wall: 0.3,
     drop: { attackMs: 40, fadeMs: 600, flare: 0.8, zoom: 0.16, kick: 1.3 },
@@ -131,7 +135,7 @@ const STYLES: Record<MoodKind, MoodStyle> = {
     kick: { attackMs: 50, fadeMs: 280, light: 0.45, hum: 0.2, zoom: 0.012 },
     snare: { attackMs: 35, fadeMs: 230, light: 0.35 },
     punch: { attackMs: 45, fadeMs: 200, kick: 0.25 },
-    note: { attackMs: 40, fadeMs: 700, light: 0.8 },
+    note: { attackMs: 50, fadeMs: 700, light: 0.85, from: 'cover' },
     chord: { light: 0.55, moveMs: 900 },
     wall: 0.45,
     drop: { attackMs: 120, fadeMs: 1_500, flare: 0.65, zoom: 0.12, kick: 0.5 },
@@ -148,7 +152,7 @@ const STYLES: Record<MoodKind, MoodStyle> = {
     kick: { attackMs: 1, fadeMs: 1, light: 0, hum: 0, zoom: 0 },
     snare: { attackMs: 1, fadeMs: 1, light: 0 },
     punch: { attackMs: 1, fadeMs: 1, kick: 0 },
-    note: { attackMs: 130, fadeMs: 1_300, light: 0.6 },
+    note: { attackMs: 120, fadeMs: 1_300, light: 0.7, from: 'below' },
     chord: { light: 0.45, moveMs: 1_600 },
     wall: 0.15,
     drop: { attackMs: 1_100, fadeMs: 3_800, flare: 0.6, zoom: 0.14, kick: 0 },
@@ -197,6 +201,7 @@ export const STILL: MoodFrame = {
   close: 0,
   chords: NO_CHORDS,
   notes: NO_NOTES,
+  notesFrom: 'below',
 };
 
 const smoothstep = (from: number, to: number, value: number) => {
@@ -445,6 +450,7 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
       close: Math.max(wall, gather),
       chords: chordsAt(ms, lamps * Math.min(1, chordLight)),
       notes: notesAt(ms, lamps * style.note.light),
+      notesFrom: style.note.from,
     };
   };
 }

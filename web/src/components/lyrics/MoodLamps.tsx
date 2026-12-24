@@ -3,15 +3,15 @@ import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useCoverLamps } from '@/lib/extractColor';
 import { CHORD_COUNT, NOTE_COUNT } from '@/lib/mood';
 
-/** In this order, `MoodStage` counts on it: from below, the two sides, the chords, the notes. */
+/** In this order, `lampsOf` counts on it: from below, the two sides, the chords, the notes. */
 const EXTRA_COUNT = CHORD_COUNT + NOTE_COUNT;
 
 const paint = (color: string) => ({ '--lamp': color }) as CSSProperties;
 
 /**
  * The lamps around the room that the song turns on and off: one below for the bass, one at each side
- * for the snare and for guitars, one for each harmony, and a few small ones for single notes. They
- * only shine in colors of the cover.
+ * for the snare and for guitars, one for each harmony, and a few for single notes, from below or from
+ * behind the cover. They only shine in colors of the cover.
  */
 export function MoodLamps({
   coverUrl,

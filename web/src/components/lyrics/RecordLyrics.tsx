@@ -369,7 +369,7 @@ function Disc({
           className="record-sheen lyrics-record-sheen absolute inset-0 rounded-full"
           style={{ transform: `rotate(${((turn * 7) % 36) - 18}deg)` }}
         />
-        <MoodRings part="grooves" />
+        <MoodRings />
         <div className="lyrics-record-face absolute top-1/2 left-1/2">
           <svg viewBox="0 0 100 100" className="absolute -inset-[7%] -rotate-90">
             <circle cx="50" cy="50" r="49.4" fill="#0d0d11" />
