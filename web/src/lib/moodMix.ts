@@ -92,6 +92,30 @@ function news(rate: (from: number, to: number) => number, at: number): number {
   return 1 + 0.4 * (1 - clamp01(past / Math.max(0.2, now)));
 }
 
+/**
+ * One side and then the other, as the drums go around in their bars. The place in the bar decides
+ * it, so what is hit at the same place two bars later comes from the same side again, even if a
+ * hit was missed in between.
+ */
+function sidesOf(flashes: readonly number[], beats: readonly number[]): SideBeat['side'][] {
+  const sideOf = (step: number) => (step % 2 === 0 ? 'left' : 'right');
+  if (beats.length < 2) return flashes.map((_, index) => sideOf(index));
+  const places = flashes.map((at) => {
+    const index = Math.min(beats.length - 2, Math.max(0, lastBefore(beats.length, (i) => beats[i], at)));
+    const place = index + (at - beats[index]) / (beats[index + 1] - beats[index]);
+    return Math.round(place * 4) / 4;
+  });
+  const AROUND = 8;
+  return places.map((place, index) => {
+    // How many beats there usually are between two of them here.
+    const around = places.slice(Math.max(0, index - AROUND), index + AROUND + 1);
+    const gaps = around.slice(1).map((next, i) => next - around[i]);
+    const gap = gaps.sort((a, b) => a - b)[gaps.length >> 1] ?? 2;
+    const step = [0.5, 1, 2, 4].find((beats) => gap < beats * 1.5) ?? 4;
+    return sideOf(Math.abs(Math.floor(place / step)));
+  });
+}
+
 export function mixVoices(mood: TrackMood): Voices {
   const { kicks, snares, notes } = mood;
   const kickRate = rateOf(kicks);
@@ -129,9 +153,11 @@ export function mixVoices(mood: TrackMood): Voices {
   const cracks = standingOut(snares).filter(
     ({ hit, power }) => power >= 0.6 || !busyRap(hit[0]) || isNear(kicks, hit[0], 50, 0.3),
   );
+  // Without a beat there are no bars that could speak for a hit, so it has to be a clear one.
+  const least = mood.beats_ms.length > 0 ? 0.4 : 0.6;
   for (const { hit, power } of cracks) {
     const next = { at: hit[0], power };
-    if (power < 0.4) continue;
+    if (power < least) continue;
     const last = flashes[flashes.length - 1];
     if (!last || next.at - last.at >= FLASH_GAP_MS) flashes.push(next);
     else if (next.power > last.power) {
@@ -139,12 +165,16 @@ export function mixVoices(mood: TrackMood): Voices {
       if (!earlier || next.at - earlier.at >= FLASH_GAP_MS) flashes[flashes.length - 1] = next;
     }
   }
+  const sides = sidesOf(
+    flashes.map((flash) => flash.at),
+    mood.beats_ms,
+  );
   const sideBeats = flashes.map(({ at, power }, index): SideBeat => {
     const crowd = ramp(0.8, 2.2, snareRate(at - 2_000, at + 2_000));
     return {
       at,
       light: ramp(0.25, 0.95, power) * mix(1, 0.65, crowd) * news(snareRate, at),
-      side: index % 2 === 0 ? 'left' : 'right',
+      side: sides[index],
     };
   });
 

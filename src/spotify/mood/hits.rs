@@ -8,11 +8,13 @@
 use super::analysis::{Song, nearest, percentile, ramp};
 
 /// Segments start a little early.
-const SEGMENT_LEAD_SECS: f32 = 0.016;
+pub const SEGMENT_LEAD_SECS: f32 = 0.016;
 /// What starts within this time is one hit.
 const TOGETHER_SECS: f32 = 0.025;
 /// This far from the beat, or from the same place in another bar, still counts as on it.
 const ON_TIME_SECS: f32 = 0.03;
+/// Closer than this, two hits are one.
+const APART_SECS: f32 = 0.12;
 const ROWS: f32 = 8.0;
 
 /// So much more has to happen on the beats and between them than on the quarters around, or the
@@ -86,36 +88,49 @@ pub fn find_drums(song: &Song) -> Drums {
     }
 }
 
-/// The best ones first, and nothing else right next to them.
 fn pick(starts: &[Start], score: fn(&Start) -> f32, limit: f32) -> Vec<Hit> {
-    const APART_SECS: f32 = 0.12;
-    let mut order: Vec<(f32, usize)> = starts
-        .iter()
-        .enumerate()
-        .map(|(index, start)| (score(start), index))
-        .filter(|(score, _)| *score >= limit)
-        .collect();
-    order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    let mut taken = vec![false; starts.len()];
-    for (_, index) in order {
-        let at = starts[index].at;
-        let from = starts.partition_point(|start| start.at <= at - APART_SECS);
-        let to = starts.partition_point(|start| start.at < at + APART_SECS);
-        if !taken[from..to].contains(&true) {
-            taken[index] = true;
-        }
-    }
-    let hits: Vec<Hit> = starts
-        .iter()
-        .zip(taken)
-        .filter(|(_, is_taken)| *is_taken)
-        .map(|(start, _)| (start.at, start.power()))
+    let scored: Vec<(f32, f32)> = starts.iter().map(|s| (s.at, score(s))).collect();
+    let hits: Vec<Hit> = best_apart(&scored, limit)
+        .into_iter()
+        .map(|index| (starts[index].at, starts[index].power()))
         .collect();
     let powers: Vec<f32> = hits.iter().map(|hit| hit.1).collect();
     let strongest = percentile(&powers, 95.0).max(0.01);
     hits.into_iter()
         .map(|(at, power)| (at, (power / strongest).clamp(0.05, 1.0)))
         .collect()
+}
+
+/// Of some moments and their scores the best ones first, and nothing else right next to them.
+pub fn best_apart(scored: &[(f32, f32)], limit: f32) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..scored.len())
+        .filter(|&index| scored[index].1 >= limit)
+        .collect();
+    order.sort_by(|&a, &b| scored[b].1.total_cmp(&scored[a].1).then(a.cmp(&b)));
+    let mut taken = vec![false; scored.len()];
+    for index in order {
+        let at = scored[index].0;
+        let from = scored.partition_point(|other| other.0 <= at - APART_SECS);
+        let to = scored.partition_point(|other| other.0 < at + APART_SECS);
+        if !taken[from..to].contains(&true) {
+            taken[index] = true;
+        }
+    }
+    (0..scored.len()).filter(|&index| taken[index]).collect()
+}
+
+/// Adds some hits to others. What is already there keeps its time, and gets the harder power.
+pub fn with(mut hits: Vec<Hit>, more: &[Hit]) -> Vec<Hit> {
+    for &(at, power) in more {
+        match hits.iter_mut().find(|hit| (hit.0 - at).abs() < APART_SECS) {
+            Some(hit) => hit.1 = hit.1.max(power),
+            None => {
+                let index = hits.partition_point(|hit| hit.0 < at);
+                hits.insert(index, (at, power));
+            }
+        }
+    }
+    hits
 }
 
 fn find_starts(song: &Song) -> Vec<Start> {
