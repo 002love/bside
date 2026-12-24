@@ -112,6 +112,8 @@ pub enum NotificationKind {
     PlaylistRemoved,
     LikedTrack,
     Test,
+    /// The app starts with the computer from now on.
+    Autostart,
     /// Something only the newer bside on the server knows about.
     #[serde(other)]
     Other,

@@ -12,6 +12,7 @@ use super::api::auth::{
     PendingAuthFlow, api_auth_cancel, api_auth_complete, api_auth_login, api_auth_logout,
     api_auth_status,
 };
+use super::api::autostart::{api_autostart_change, api_autostart_status};
 use super::api::jam::{
     JamCommands, api_jam_join, api_jam_leave, api_jam_move_song, api_jam_queue, api_jam_rejoin,
     api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
@@ -50,6 +51,7 @@ use super::api::stats::{
 use super::api::update::{
     api_update_check, api_update_install, api_update_settings, api_update_status,
 };
+use super::autostart::Autostart;
 use super::embed::{
     EmbedHub, api_embeds_generate_token, api_embeds_revoke_token, api_embeds_settings,
     api_embeds_update, embed_now_playing_link, embed_now_playing_svg, embed_overlay_html,
@@ -82,6 +84,7 @@ pub(super) struct AppState {
     pub(super) embeds: Arc<EmbedHub>,
     pub(super) updates: Arc<UpdateHub>,
     pub(super) server_choice: Option<Arc<ServerChoice>>,
+    pub(super) autostart: Option<Arc<Autostart>>,
     pub(super) api_token: ApiToken,
     pub(super) password: Option<Arc<DashboardPassword>>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
@@ -103,12 +106,19 @@ impl FromRef<AppState> for Option<Arc<ServerChoice>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<Autostart>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.autostart.clone()
+    }
+}
+
 /// What the desktop app answers itself, whichever bside it shows.
 pub(super) fn app_routes<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     Arc<UpdateHub>: FromRef<S>,
     Option<Arc<ServerChoice>>: FromRef<S>,
+    Option<Arc<Autostart>>: FromRef<S>,
 {
     Router::new()
         .route(
@@ -116,6 +126,10 @@ where
             get(api_server_status)
                 .put(api_server_connect)
                 .delete(api_server_disconnect),
+        )
+        .route(
+            "/autostart",
+            get(api_autostart_status).put(api_autostart_change),
         )
         .route("/update", get(api_update_status))
         .route("/update/settings", patch(api_update_settings))
@@ -153,6 +167,8 @@ pub struct RouterOptions {
     pub updates: Option<Arc<UpdateHub>>,
     /// Lets the desktop app show the bside of a server instead. `None` for every other bside.
     pub server_choice: Option<Arc<ServerChoice>>,
+    /// Lets the desktop app start with the computer. `None` for every other bside.
+    pub autostart: Option<Arc<Autostart>>,
     /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
     /// could lock out everyone else, and for the desktop app.
     pub password: Option<Arc<DashboardPassword>>,
@@ -251,6 +267,7 @@ pub fn build_router_with_options(
             .updates
             .unwrap_or_else(|| Arc::new(UpdateHub::disabled())),
         server_choice: options.server_choice,
+        autostart: options.autostart,
         api_token,
         password: options.password,
         account_profile,

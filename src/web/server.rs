@@ -11,7 +11,9 @@ use tokio::task::JoinHandle;
 use url::Url;
 
 use super::MIN_POLL_INTERVAL_SECS;
+use super::api::auth::has_cached_credentials;
 use super::api::party::load_guests_via;
+use super::autostart::{Autostart, turn_on_when_connected};
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
 use super::live::{LiveHub, spawn_live_stream};
@@ -48,6 +50,8 @@ pub struct UiConfig {
     pub distribution: Distribution,
     /// Never ask GitHub for a newer version (`--no-update-check`).
     pub no_update_check: bool,
+    /// Lets the desktop app start with the computer. `None` for every other bside.
+    pub autostart: Option<Arc<Autostart>>,
     /// Whether a password can protect the dashboard. Off in the desktop app, whose window is the
     /// only way in, although it shares its database with `bside ui`.
     pub password: bool,
@@ -79,6 +83,7 @@ impl UiConfig {
             api_token: None,
             distribution: Distribution::DesktopArchive,
             no_update_check: false,
+            autostart: None,
             password: false,
             keep_port: true,
         }
@@ -130,6 +135,11 @@ pub async fn start_embedded_server(config: UiConfig) -> Result<EmbeddedServerHan
 /// of its own.
 pub async fn start_desktop_server(config: UiConfig) -> Result<EmbeddedServerHandle> {
     let listener = open_port(&config).await?;
+    if let Some(autostart) = config.autostart.clone()
+        && let Err(err) = tokio::task::spawn_blocking(move || autostart.refresh()).await?
+    {
+        eprintln!("[warn] What starts bside with the computer may be out of date: {err:#}");
+    }
     let own_port = listener.local_addr()?.port();
     let choice = Arc::new(ServerChoice::load(config.db_path.clone(), own_port)?);
     match choice.server() {
@@ -239,7 +249,7 @@ fn show_bside_of(
         Arc::clone(&notifications),
         shutdown_rx.clone(),
     ));
-    let app = build_proxy_router(proxy, Arc::clone(&updates));
+    let app = build_proxy_router(proxy, Arc::clone(&updates), config.autostart.clone());
     let task = serve(listener, app, shutdown_rx, Some(notices));
     Ok(EmbeddedServerHandle {
         addr,
@@ -295,6 +305,22 @@ fn start_own_bside(
         ));
     }
 
+    if let Some(autostart) = &config.autostart {
+        let turning_on = turn_on_when_connected(
+            Arc::clone(autostart),
+            Arc::clone(&live),
+            has_cached_credentials(&config.cache_dir),
+            crate::service::is_installed,
+        );
+        let mut stopping = shutdown_rx.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = turning_on => {}
+                _ = stopping.wait_for(|stopping| *stopping) => {}
+            }
+        });
+    }
+
     let stream_handle = if !config.offline {
         Some(spawn_live_stream(
             Arc::clone(&live),
@@ -336,6 +362,7 @@ fn start_own_bside(
             embeds: Some(embeds),
             updates: Some(Arc::clone(&updates)),
             server_choice: server_choice.clone(),
+            autostart: config.autostart,
             relay_until: Some(shutdown_rx.clone()),
         },
     );

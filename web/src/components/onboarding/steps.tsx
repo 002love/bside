@@ -23,6 +23,7 @@ import {
 import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { PixelEq } from '@/components/PixelEq';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
+import { useAutostart } from '@/hooks/useAutostart';
 import type { SpotifySignIn } from '@/hooks/useSpotifySignIn';
 import { friendsSentence, greetingName, isFinishedPaste, type FriendsFound } from '@/lib/onboarding';
 import { cn } from '@/lib/utils';
@@ -428,18 +429,27 @@ const IDEAS = [
     title: 'Start a party',
     text: 'Guests scan a code with their phone and add songs to your queue.',
   },
-  {
-    icon: Sparkles,
-    title: 'Keep bside running',
-    text: 'It remembers songs while it’s open. Your stats, history and taste match fill in over the next few days.',
-  },
 ] as const;
 
+const KEEP_RUNNING = {
+  icon: Sparkles,
+  title: 'Keep bside running',
+  text: 'It remembers songs while it’s open. Your stats, history and taste match fill in over the next few days.',
+};
+
+const RUNS_BY_ITSELF = {
+  icon: Sparkles,
+  title: 'bside runs by itself',
+  text: 'It starts with your computer and remembers songs in the background. You can turn that off in Settings. Your stats, history and taste match fill in over the next few days.',
+};
+
 export function StartStep({ onDone }: { onDone: () => void }) {
+  const { status } = useAutostart();
+  const ideas = [...IDEAS, status?.enabled ? RUNS_BY_ITSELF : KEEP_RUNNING];
   return (
     <Step title="Good to know">
       {[
-        ...IDEAS.map(({ icon: Icon, title, text }, index) => (
+        ...ideas.map(({ icon: Icon, title, text }, index) => (
           <div key={title} className={cn('flex max-w-[30rem] gap-4', index === 0 ? 'mt-9' : 'mt-7')}>
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1f1f26] text-white">
               <Icon className="h-5 w-5" />

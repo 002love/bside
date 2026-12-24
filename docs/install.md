@@ -104,8 +104,8 @@ A dashboard that is open in another terminal keeps running the old version until
 1. If you set up the background service, remove it first: `bside service uninstall`.
 2. Remove the program:
    - **Windows app**: Settings → Apps → Installed apps → bside → **Uninstall**.
-   - **macOS app**: turn off **Launch at Login** in the menu of the bside icon in the menu bar, quit bside and move it from Applications to the Trash.
-   - **Linux app**: turn off **Launch at Login** in the menu of the tray icon and quit bside. Then run `sudo apt remove bside`, `sudo dnf remove bside` or `sudo pacman -R bside-bin`, or delete the AppImage or the unpacked archive.
+   - **macOS app**: turn off **Launch at Login** in the menu of the bside icon in the menu bar, press **Quit bside** there and move it from Applications to the Trash.
+   - **Linux app**: turn off **Launch at Login** in the menu of the tray icon and press **Quit bside** there. Without a tray icon, turn off **Settings → bside → Start bside with your computer** and end `bside-desktop`. Then run `sudo apt remove bside`, `sudo dnf remove bside` or `sudo pacman -R bside-bin`, or delete the AppImage or the unpacked archive.
    - **CLI**: delete `~/.local/bin/bside`. On Windows delete `%LOCALAPPDATA%\bside\bin` and take it out of your user `PATH`.
    - **Docker**: `docker compose down`.
 3. Your history and your sign-in stay on the computer, in case you come back. To delete them too, delete the [data directory](privacy.md#where-your-data-is). With Docker, `docker compose down -v` deletes them.
