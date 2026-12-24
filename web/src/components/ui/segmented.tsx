@@ -1,6 +1,4 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
-import { motion } from 'motion/react';
-import { SPRING_SNAPPY } from '@/components/ui/motion';
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface SegmentedOption<T extends string | number> {
@@ -26,11 +24,8 @@ export interface SegmentedControlProps<T extends string | number> {
 }
 
 /**
- * Single-choice segmented control (radiogroup semantics) with a thumb that slides between
- * options. Arrow keys move the selection, as in a native radio group.
- *
- * The thumb is drawn inside the chosen option, so that option is stacked below the others: otherwise
- * the thumb covers the labels it passes on its way to the right.
+ * Single-choice segmented control (radiogroup semantics) with crisp CSS active state transitions
+ * (no FLIP layout measurement). Arrow keys move the selection, as in a native radio group.
  */
 export function SegmentedControl<T extends string | number>({
   value,
@@ -44,7 +39,6 @@ export function SegmentedControl<T extends string | number>({
   mono = false,
   className,
 }: SegmentedControlProps<T>) {
-  const layoutId = useId();
   const isPlain = variant === 'plain';
   const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
   const selectedIndex = options.findIndex((o) => o.value === value);
@@ -95,27 +89,18 @@ export function SegmentedControl<T extends string | number>({
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative cursor-pointer select-none font-medium whitespace-nowrap transition-[color,background-color] duration-[var(--motion-hover-out)] ease-[var(--motion-ease)] hover:duration-[var(--motion-hover-in)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              'relative cursor-pointer select-none font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
               isPlain
                 ? 'h-8 rounded-[8px] px-[11px] text-[14.5px] max-sm:h-10'
                 : cn('rounded-[7px] px-2', size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]'),
               mono && 'font-mono tabular-nums',
-              active ? 'z-0 text-white' : 'z-10 text-[var(--ink-body)] hover:text-white',
+              active
+                ? isPlain
+                  ? 'bg-[#24242b] text-white'
+                  : 'bg-[var(--surface-raised-hover)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)]'
+                : 'text-[var(--ink-body)] hover:text-white',
             )}
           >
-            {active && (
-              <motion.span
-                layoutId={layoutId}
-                transition={SPRING_SNAPPY}
-                aria-hidden="true"
-                className={cn(
-                  'absolute inset-0 -z-10',
-                  isPlain
-                    ? 'rounded-[8px] bg-[#24242b]'
-                    : 'rounded-[7px] bg-[var(--surface-raised-hover)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_1px_2px_rgba(0,0,0,0.5)]',
-                )}
-              />
-            )}
             <span style={active && accentColor ? { color: accentColor } : undefined}>
               {option.label}
             </span>

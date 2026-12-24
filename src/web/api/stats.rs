@@ -1,19 +1,20 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
+use axum::response::IntoResponse;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::query::{
-    clean_opt_str, parse_bool, parse_offset_usize, parse_opt_i64, parse_opt_usize,
-    parse_users_filter, run_db,
+    JsonResponse, cached_json, clean_opt_str, parse_bool, parse_offset_usize, parse_opt_i64,
+    parse_opt_usize, parse_users_filter, run_db_read,
 };
 use crate::db::{
-    ContextSummary, Database, FeedItem, FriendSummary, ListenRecord, OverlapReport, ProfileEvent,
-    RebuiltTrack, StatsSummary, StoredProfile, spotify_uri_to_url,
+    Database, FeedItem, FriendSummary, ListenRecord, OverlapOptions, PreviousPeriodSummary,
+    ProfileEvent, RebuiltTrack, StatsSummary, StoredProfile, spotify_uri_to_url,
 };
 use crate::web::error::ApiError;
 use crate::web::live::AccountProfile;
@@ -53,12 +54,15 @@ pub(in crate::web) struct ApiStoredProfile {
 #[derive(Debug, Serialize)]
 pub(in crate::web) struct OverviewResponse {
     stats: StatsSummary,
+    previous_period: Option<PreviousPeriodSummary>,
     friends_summary: Vec<ApiFriendSummary>,
     recent_listens: Vec<ApiListenRecord>,
 }
 
 #[derive(Debug, Deserialize)]
 pub(in crate::web) struct OverviewQuery {
+    #[serde(default, deserialize_with = "optional_bool")]
+    include_friends: Option<bool>,
     users: Option<String>,
     friend: Option<String>,
     days: Option<String>,
@@ -97,10 +101,21 @@ pub(in crate::web) struct RebuildQuery {
 
 #[derive(Debug, Deserialize)]
 pub(in crate::web) struct OverlapQuery {
+    #[serde(default, deserialize_with = "optional_bool")]
+    compact: Option<bool>,
+    shared_limit: Option<String>,
     days: Option<String>,
     users: Option<String>,
     friends: Option<String>,
     friend: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct BridgeQuery {
+    a: String,
+    b: String,
+    days: Option<String>,
+    users: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +132,17 @@ pub(in crate::web) struct ChangesQuery {
     limit: Option<String>,
 }
 
+fn optional_bool<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Ok(match value.trim().to_ascii_lowercase().as_str() {
+        "0" | "false" | "no" | "off" => Some(false),
+        "1" | "true" | "yes" | "on" => Some(true),
+        _ => None,
+    })
+}
+
 fn enrich_listen_records(
     db: &Database,
     records: Vec<ListenRecord>,
@@ -125,18 +151,41 @@ fn enrich_listen_records(
         return Ok(Vec::new());
     }
 
-    let profiles = db.query_profiles(None)?;
-    let mut user_images: HashMap<String, String> = HashMap::new();
-    let mut playlist_images: HashMap<String, String> = HashMap::new();
-
-    for p in profiles {
-        if let Some(img) = p.image_url.filter(|s| !s.is_empty()) {
-            user_images.insert(p.user_uri.to_lowercase(), img);
-        }
-        for pl in p.public_playlists {
-            if let Some(img) = pl.image_url.filter(|s| !s.is_empty()) {
-                playlist_images.entry(pl.uri.to_lowercase()).or_insert(img);
-            }
+    let users: HashSet<_> = records.iter().map(|r| r.user_uri.as_str()).collect();
+    let contexts: HashSet<_> = records
+        .iter()
+        .filter(|r| r.context_image_url.as_deref().is_none_or(str::is_empty))
+        .filter_map(|r| r.context_uri.as_deref())
+        .collect();
+    let mut user_images = HashMap::new();
+    let mut playlist_images = HashMap::new();
+    let placeholders = |n| vec!["?"; n].join(",");
+    let mut stmt = db.conn.prepare(&format!(
+        "SELECT user_uri, image_url FROM friend_profiles
+         WHERE user_uri COLLATE NOCASE IN ({}) AND image_url != ''
+         ORDER BY user_name COLLATE NOCASE",
+        placeholders(users.len())
+    ))?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(users))?;
+    while let Some(row) = rows.next()? {
+        user_images.insert(
+            row.get::<_, String>(0)?.to_lowercase(),
+            row.get::<_, String>(1)?,
+        );
+    }
+    if !contexts.is_empty() {
+        let mut stmt = db.conn.prepare(&format!(
+            "SELECT pl.playlist_uri, pl.image_url FROM friend_public_playlists pl
+             JOIN friend_profiles p ON p.user_uri = pl.user_uri
+             WHERE pl.playlist_uri COLLATE NOCASE IN ({}) AND pl.image_url != ''
+             ORDER BY p.user_name COLLATE NOCASE, pl.last_seen_ms DESC, pl.name COLLATE NOCASE",
+            placeholders(contexts.len())
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(contexts))?;
+        while let Some(row) = rows.next()? {
+            playlist_images
+                .entry(row.get::<_, String>(0)?.to_lowercase())
+                .or_insert(row.get::<_, String>(1)?);
         }
     }
 
@@ -213,37 +262,53 @@ fn build_friends_summary(
 
 pub(in crate::web) async fn api_overview(
     State(state): State<AppState>,
+    uri: Uri,
     Query(query): Query<OverviewQuery>,
-) -> Result<Json<OverviewResponse>, (StatusCode, Json<ApiError>)> {
+) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
-    let account_profile = state.account_profile.read().await.clone();
+    let include_friends = query.include_friends.unwrap_or(true);
+    let account_profile = if include_friends {
+        state.account_profile.read().await.clone()
+    } else {
+        None
+    };
 
-    let data = run_db(state.db_path, move |db| {
-        let stats = db.query_stats_for_users(&users, days)?;
-        let friends_summary = build_friends_summary(db, account_profile.as_ref())?;
-        let page = db.query_history_paginated(&users, days, None, 10, 0)?;
-        let recent_listens = enrich_listen_records(db, page.items)?;
-        Ok(OverviewResponse {
-            stats,
-            friends_summary,
-            recent_listens,
-        })
-    })
-    .await?;
-
-    Ok(Json(data))
+    cached_json(
+        state.readers,
+        uri,
+        account_profile.clone().as_ref(),
+        move |db| {
+            let stats = db.query_stats_for_users(&users, days)?;
+            let previous_period = days
+                .map(|d| db.previous_period_summary(&users, d))
+                .transpose()?;
+            let friends_summary = if include_friends {
+                build_friends_summary(db, account_profile.as_ref())?
+            } else {
+                Vec::new()
+            };
+            let recent_listens = enrich_listen_records(db, db.query_recent_listens(&users, days)?)?;
+            Ok(OverviewResponse {
+                stats,
+                previous_period,
+                friends_summary,
+                recent_listens,
+            })
+        },
+    )
+    .await
 }
 
-pub(in crate::web) async fn api_friends(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<ApiFriendSummary>>, (StatusCode, Json<ApiError>)> {
+pub(in crate::web) async fn api_friends(State(state): State<AppState>, uri: Uri) -> JsonResponse {
     let account_profile = state.account_profile.read().await.clone();
-    let friends = run_db(state.db_path, move |db| {
-        build_friends_summary(db, account_profile.as_ref())
-    })
-    .await?;
-    Ok(Json(friends))
+    cached_json(
+        state.readers,
+        uri,
+        account_profile.clone().as_ref(),
+        move |db| build_friends_summary(db, account_profile.as_ref()),
+    )
+    .await
 }
 
 pub(in crate::web) async fn api_feed(
@@ -258,7 +323,7 @@ pub(in crate::web) async fn api_feed(
         .as_ref()
         .map(|p| p.user_uri.clone());
 
-    let items = run_db(state.db_path, move |db| {
+    let items = run_db_read(state.readers, move |db| {
         db.query_feed(Utc::now().timestamp_millis(), self_uri.as_deref(), limit)
     })
     .await?;
@@ -276,7 +341,7 @@ pub(in crate::web) async fn api_history(
     let offset = parse_offset_usize(query.offset);
     let q = clean_opt_str(query.q);
 
-    let response = run_db(state.db_path, move |db| {
+    let response = run_db_read(state.readers, move |db| {
         let page = db.query_history_paginated(&users, days, q.as_deref(), limit, offset)?;
         let items = enrich_listen_records(db, page.items)?;
         Ok(ApiHistoryResponse {
@@ -294,42 +359,41 @@ pub(in crate::web) async fn api_history(
 
 pub(in crate::web) async fn api_contexts(
     State(state): State<AppState>,
+    uri: Uri,
     Query(query): Query<ContextsQuery>,
-) -> Result<Json<Vec<ContextSummary>>, (StatusCode, Json<ApiError>)> {
+) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
     let private_only = parse_bool(query.private_only);
 
-    let rows = run_db(state.db_path, move |db| {
+    cached_json(state.readers, uri, None, move |db| {
         db.query_contexts_for_users(&users, days, private_only)
     })
-    .await?;
-
-    Ok(Json(rows))
+    .await
 }
 
 pub(in crate::web) async fn api_rebuild(
     State(state): State<AppState>,
+    uri: Uri,
     Query(query): Query<RebuildQuery>,
-) -> Result<Json<Vec<RebuiltTrack>>, (StatusCode, Json<ApiError>)> {
+) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
     let Some(context) = clean_opt_str(query.context) else {
-        return Ok(Json(Vec::new()));
+        return Ok(Json(Vec::<RebuiltTrack>::new()).into_response());
     };
 
-    let rows = run_db(state.db_path, move |db| {
+    cached_json(state.readers, uri, None, move |db| {
         db.rebuild_playlist_for_users(&users, days, &context)
     })
-    .await?;
-
-    Ok(Json(rows))
+    .await
 }
 
 pub(in crate::web) async fn api_overlap(
     State(state): State<AppState>,
+    uri: Uri,
     Query(query): Query<OverlapQuery>,
-) -> Result<Json<OverlapReport>, (StatusCode, Json<ApiError>)> {
+) -> JsonResponse {
     let days = parse_opt_i64(query.days);
     let mut friends = parse_users_filter(query.friend, query.users);
     for extra in parse_users_filter(query.friends, None) {
@@ -338,8 +402,37 @@ pub(in crate::web) async fn api_overlap(
         }
     }
 
-    let report = run_db(state.db_path, move |db| db.query_overlap(days, &friends)).await?;
-    Ok(Json(report))
+    let compact = query.compact.unwrap_or(false);
+    // An explicit zero requests the complete lists, even in compact mode.
+    let shared_limit = query
+        .shared_limit
+        .and_then(|s| s.parse().ok())
+        .or(compact.then_some(400))
+        .filter(|&limit| limit > 0);
+    cached_json(state.readers, uri, None, move |db| {
+        db.query_overlap_with_options(
+            days,
+            &friends,
+            OverlapOptions {
+                include_bridges: !compact,
+                shared_limit,
+            },
+        )
+    })
+    .await
+}
+
+pub(in crate::web) async fn api_overlap_bridge(
+    State(state): State<AppState>,
+    uri: Uri,
+    Query(query): Query<BridgeQuery>,
+) -> JsonResponse {
+    let users = parse_users_filter(None, query.users);
+    let days = parse_opt_i64(query.days);
+    cached_json(state.readers, uri, None, move |db| {
+        db.query_pair_bridge(&query.a, &query.b, days, &users)
+    })
+    .await
 }
 
 pub(in crate::web) async fn api_profiles(
@@ -354,7 +447,7 @@ pub(in crate::web) async fn api_profiles(
         .as_ref()
         .map(|p| p.user_uri.clone());
 
-    let profiles = run_db(state.db_path, move |db| {
+    let profiles = run_db_read(state.readers, move |db| {
         let rows = db.query_profiles_for_users(&users)?;
         Ok(rows
             .into_iter()
@@ -378,7 +471,7 @@ pub(in crate::web) async fn api_changes(
     let days = parse_opt_i64(query.days);
     let limit = parse_opt_usize(query.limit).unwrap_or(100).min(1000);
 
-    let events = run_db(state.db_path, move |db| {
+    let events = run_db_read(state.readers, move |db| {
         db.query_profile_events_for_users(&users, days, limit)
     })
     .await?;

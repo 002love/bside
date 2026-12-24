@@ -2063,3 +2063,233 @@ async fn large_answers_are_compressed_and_event_streams_are_not() {
 
     let _ = std::fs::remove_file(&db_path);
 }
+
+#[tokio::test]
+async fn cached_response_bypasses_a_busy_reader_pool() {
+    use super::api::query::{ReadPool, cached_json};
+
+    let path = make_temp_db_path("busy_reader_cache");
+    let pool = Arc::new(ReadPool::new(&path));
+    let uri = "/api/overview".parse::<axum::http::Uri>().unwrap();
+    cached_json(pool.clone(), uri.clone(), None, |_| Ok(42))
+        .await
+        .unwrap();
+
+    let readers = pool.hold_all_readers();
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        cached_json(pool.clone(), uri, None, |_| -> anyhow::Result<i32> {
+            panic!("cache hit ran the database query")
+        }),
+    )
+    .await
+    .expect("cache hit waited for a reader")
+    .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 100)
+        .await
+        .unwrap();
+    assert_eq!(body, "42");
+    drop(readers);
+    drop(pool);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn overview_compares_two_windows_and_invalidates_after_external_commits() {
+    let path = make_temp_db_path("overview_cache");
+    seed_sample_db(&path);
+    let writer = Database::open(&path).unwrap();
+    let app = build_router(path.clone(), Arc::new(LiveHub::new(15, true)));
+    let uri = "/api/overview?days=7&users=spotify:user:alice&include_friends=0";
+    let (status, initial) = get_json(&app, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial["stats"]["total_plays"], 1);
+    assert_eq!(initial["friends_summary"], serde_json::json!([]));
+    assert_eq!(initial["previous_period"]["total_plays"], 1);
+    assert_eq!(get_json(&app, uri).await.1, initial);
+    let old = Utc::now().timestamp_millis() - 10 * 86_400_000;
+    writer
+        .conn
+        .execute(
+            "INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id, imported)
+         SELECT ?1, ?1, user_id, track_id, 1 FROM listen_events ORDER BY id LIMIT 1",
+            [old],
+        )
+        .unwrap();
+    let (_, after_insert) = get_json(&app, uri).await;
+    assert_eq!(after_insert["stats"]["total_plays"], 1);
+    assert_eq!(
+        after_insert["previous_period"],
+        serde_json::json!({
+            "total_plays": 2, "imported_plays": 1, "first_played_ms": old
+        })
+    );
+    writer
+        .conn
+        .execute(
+            "UPDATE listen_events SET was_skipped = 1 WHERE imported = 1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(get_json(&app, uri).await.1, initial);
+    let (_, all) = get_json(&app, "/api/overview?include_friends=false").await;
+    assert!(all["previous_period"].is_null());
+    assert_eq!(all["friends_summary"], serde_json::json!([]));
+    assert_eq!(
+        get_json(&app, "/api/overview").await.1["friends_summary"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    drop((app, writer));
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn compact_overlap_and_pair_bridge_match_the_full_report() {
+    let path = make_temp_db_path("compact_overlap");
+    seed_sample_db(&path);
+    let db = Database::open(&path).unwrap();
+    db.conn
+        .execute_batch(
+            "INSERT INTO tracks (track_uri, track_name, artist_name, artist_uri)
+            VALUES ('spotify:track:extra', 'Extra', 'M83', 'spotify:artist:m83');
+         INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id)
+            SELECT played_at_ms - 300000, logged_at_ms, user_id, last_insert_rowid()
+            FROM listen_events WHERE id = 2;
+         INSERT INTO artist_genres (artist_uri, genres_json, fetched_at_ms)
+            VALUES ('spotify:artist:m83', '[\"dream pop\"]', 1);",
+        )
+        .unwrap();
+    let app = build_router(path.clone(), Arc::new(LiveHub::new(15, true)));
+    let (_, full) = get_json(&app, "/api/overlap?days=30").await;
+    let pair = &full["friend_pairs"][0];
+    assert_eq!(full["bridges_included"], true);
+    assert_eq!(pair["friend_a_uri"], "spotify:user:alice");
+    assert_eq!(pair["friend_b_uri"], "spotify:user:bob");
+    assert_eq!(
+        pair["bridge_for_a"]["shared_artist_tracks"][0]["track_name"],
+        "Extra"
+    );
+    assert_eq!(pair["genre_overlap"][0]["genre"], "dream pop");
+    let (status, compact) = get_json(&app, "/api/overlap?days=30&compact=1&shared_limit=0").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(compact["bridges_included"], false);
+    assert_eq!(compact["total_shared_artists"], 1);
+    assert_eq!(compact["total_shared_tracks"], 1);
+    assert_eq!(compact["shared_artists"], full["shared_artists"]);
+    assert_eq!(compact["shared_tracks"], full["shared_tracks"]);
+    let compact_pair = &compact["friend_pairs"][0];
+    assert_eq!(compact_pair["genre_overlap"], serde_json::json!([]));
+    assert_eq!(
+        compact_pair["top_shared_genres"],
+        serde_json::json!(["dream pop"])
+    );
+    for key in ["friend_a_uri", "friend_b_uri"] {
+        assert_eq!(compact_pair[key], pair[key]);
+    }
+    assert_eq!(
+        compact["trendsetter_leaderboard"],
+        full["trendsetter_leaderboard"]
+    );
+    for key in ["bridge_for_a", "bridge_for_b"] {
+        assert!(compact_pair.get(key).is_none());
+    }
+    let (status, bridge) = get_json(
+        &app,
+        "/api/overlap/bridge?a=Alice&b=Bob&days=30&users=spotify:user:alice,spotify:user:bob",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for key in ["bridge_for_a", "bridge_for_b", "genre_overlap"] {
+        assert_eq!(bridge[key], pair[key]);
+    }
+    let (_, reverse) = get_json(&app, "/api/overlap/bridge?a=spotify:user:bob&b=Alice").await;
+    assert_eq!(reverse["bridge_for_b"], pair["bridge_for_a"]);
+    let (status, _) = get_json(
+        &app,
+        "/api/overlap/bridge?a=Alice&b=Bob&users=spotify:user:alice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    drop((app, db));
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn compact_overlap_can_fetch_past_the_default_shared_limit() {
+    let path = make_temp_db_path("compact_shared_limit");
+    seed_sample_db(&path);
+    let db = Database::open(&path).unwrap();
+    db.conn
+        .execute_batch(
+            "WITH RECURSIVE numbers(n) AS (
+                 VALUES(1) UNION ALL SELECT n + 1 FROM numbers WHERE n < 400
+             )
+             INSERT INTO tracks (track_uri, track_name, artist_name)
+                 SELECT 'spotify:track:more' || n, 'Track ' || n, 'Artist ' || n FROM numbers;
+             INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id)
+                 SELECT 1, 1, u.id, t.id FROM users u CROSS JOIN tracks t
+                 WHERE t.track_uri LIKE 'spotify:track:more%';",
+        )
+        .unwrap();
+    let app = build_router(path.clone(), Arc::new(LiveHub::new(15, true)));
+    for (suffix, expected) in [("", 400), ("&shared_limit=1", 1), ("&shared_limit=0", 401)] {
+        let uri = format!("/api/overlap?compact=1{suffix}");
+        let (status, report) = get_json(&app, &uri).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(report["total_shared_artists"], 401);
+        assert_eq!(report["total_shared_tracks"], 401);
+        assert_eq!(report["shared_artists"].as_array().unwrap().len(), expected);
+        assert_eq!(report["shared_tracks"].as_array().unwrap().len(), expected);
+        assert_eq!(report["bridges_included"], false);
+        assert!(report["friend_pairs"][0].get("bridge_for_a").is_none());
+    }
+    drop((app, db));
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn pair_bridge_prioritizes_uris_over_duplicate_and_colliding_names() {
+    let path = make_temp_db_path("pair_identity");
+    seed_sample_db(&path);
+    let db = Database::open(&path).unwrap();
+    db.conn
+        .execute_batch(
+            "UPDATE users SET user_name = 'Zoe';
+             INSERT INTO tracks (track_uri, track_name, artist_name)
+                 VALUES ('spotify:track:extra', 'Extra', 'M83');
+             INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id)
+                 SELECT 1, 1, id, last_insert_rowid() FROM users WHERE user_uri = 'spotify:user:bob';
+             INSERT INTO users (user_uri, user_name) VALUES ('spotify:user:other', 'spotify:user:bob');
+             INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id)
+                 SELECT 1, 1, last_insert_rowid(), id FROM tracks WHERE track_uri = 'spotify:track:111';",
+        )
+        .unwrap();
+    let app = build_router(path.clone(), Arc::new(LiveHub::new(15, true)));
+    let (_, compact) = get_json(&app, "/api/overlap?compact=1").await;
+    let pair = compact["friend_pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pair| pair["friend_a"] == "Zoe" && pair["friend_b"] == "Zoe")
+        .unwrap();
+    assert_eq!(pair["friend_a_uri"], "spotify:user:alice");
+    assert_eq!(pair["friend_b_uri"], "spotify:user:bob");
+
+    for (query, direction) in [
+        ("a=spotify:user:alice&b=SPOTIFY:USER:BOB", "bridge_for_a"),
+        ("a=spotify:user:bob&b=spotify:user:alice", "bridge_for_b"),
+        ("a=Zoe&b=spotify:user:alice", "bridge_for_b"),
+    ] {
+        let (status, bridge) = get_json(&app, &format!("/api/overlap/bridge?{query}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            bridge[direction]["shared_artist_tracks"][0]["track_name"], "Extra",
+            "{query}"
+        );
+    }
+    drop((app, db));
+    let _ = std::fs::remove_file(path);
+}

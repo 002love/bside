@@ -41,21 +41,9 @@ export interface PageTransitionProps {
   className?: string;
 }
 
-/** Fades a page in. The old page leaves without an exit, so the new one never waits for it. */
+/** Lightweight page stage wrapper (avoids full-page transforms/layer promotion on tab switches). */
 export function PageTransition({ children, className }: PageTransitionProps) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 4 }}
-      animate={{
-        opacity: 1,
-        y: 0,
-        transition: { duration: 0.22, ease: EASE_SMOOTH_OUT },
-      }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 }
 
 export interface StaggerItemProps {
@@ -102,7 +90,6 @@ export function AmbientArtGlow({
   const topAlpha = intensity === 'vivid' ? 0.56 : intensity === 'medium' ? 0.42 : 0.26;
   const midAlpha = intensity === 'vivid' ? 0.22 : intensity === 'medium' ? 0.15 : 0.08;
 
-  // Built from `accent-fade` variables so the wash glides to a new track's colors.
   const gradientStyle = palette
     ? {
         ...accentFadeVars(
@@ -112,7 +99,7 @@ export function AmbientArtGlow({
           palette.washMid,
         ),
         background:
-          'radial-gradient(ellipse 90% 100% at 15% 0%, var(--accent-fade-1) 0%, var(--accent-fade-2) 48%, rgba(9, 9, 11, 0) 85%), linear-gradient(180deg, var(--accent-fade-3) 0%, var(--accent-fade-4) 42%, #09090b 100%)',
+          `radial-gradient(ellipse 90% 100% at 15% 0%, rgba(${palette.rgb}, ${topAlpha}) 0%, rgba(${palette.rgb}, ${midAlpha}) 48%, rgba(9, 9, 11, 0) 85%), linear-gradient(180deg, ${palette.wash} 0%, ${palette.washMid} 42%, #09090b 100%)`,
       }
     : undefined;
 
@@ -120,7 +107,7 @@ export function AmbientArtGlow({
     <div
       aria-hidden="true"
       className={cn(
-        'pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500',
+        'pointer-events-none absolute inset-0 overflow-hidden',
         className,
       )}
     >
@@ -128,22 +115,7 @@ export function AmbientArtGlow({
         <div className="accent-fade absolute inset-0" style={gradientStyle} />
       ) : (
         imageUrl && (
-          <>
-            <img
-              src={imageUrl}
-              alt=""
-              loading="lazy"
-              className={cn(
-                'h-full w-full scale-125 object-cover blur-3xl saturate-150 transition-opacity duration-500',
-                intensity === 'vivid'
-                  ? 'opacity-45'
-                  : intensity === 'medium'
-                    ? 'opacity-35'
-                    : 'opacity-22',
-              )}
-            />
-            <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-[#09090b]/60 to-[#09090b]" />
-          </>
+          <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] via-[#09090b]/70 to-[#09090b]" />
         )
       )}
     </div>

@@ -1,14 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
-use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Utc};
+use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
 use rusqlite::{OptionalExtension, params_from_iter, types::Value as SqlValue};
 use serde::Serialize;
 
-use super::{
-    Database, RECORDING_KEY, build_users_filter_sql, millis_to_local, single_user_vec,
-    spotify_uri_to_url,
-};
+use super::{Database, RECORDING_KEY, build_users_filter_sql, single_user_vec, spotify_uri_to_url};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TopTrackStat {
@@ -70,7 +67,42 @@ pub struct StatsSummary {
     pub avg_session_ms: Option<i64>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct PreviousPeriodSummary {
+    pub total_plays: i64,
+    pub imported_plays: i64,
+    pub first_played_ms: Option<i64>,
+}
+
 impl Database {
+    /// The comparison window includes both periods, just like the former 2×days overview.
+    pub fn previous_period_summary(
+        &self,
+        users: &[String],
+        days: i64,
+    ) -> Result<PreviousPeriodSummary> {
+        let since_ms = Utc::now()
+            .timestamp_millis()
+            .saturating_sub(days.saturating_mul(2 * 86_400_000));
+        let mut params = vec![SqlValue::Integer(since_ms)];
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut params)?;
+        Ok(self.conn.query_row(
+            &format!(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE imported = 1), MIN(played_at_ms)
+                 FROM listen_events e
+                 WHERE e.played_at_ms >= ? AND {user_clause} AND COALESCE(e.was_skipped, 0) = 0"
+            ),
+            params_from_iter(&params),
+            |row| {
+                Ok(PreviousPeriodSummary {
+                    total_plays: row.get(0)?,
+                    imported_plays: row.get(1)?,
+                    first_played_ms: row.get(2)?,
+                })
+            },
+        )?)
+    }
+
     pub fn query_stats(
         &self,
         friend_filter: Option<&str>,
@@ -95,6 +127,7 @@ impl Database {
         let plays_clause = format!("{user_clause} AND COALESCE(e.was_skipped, 0) = 0");
 
         struct AggregateStatsRow {
+            skipped_plays: i64,
             total_plays: i64,
             imported_plays: i64,
             unique_tracks: i64,
@@ -108,24 +141,26 @@ impl Database {
             explicit_plays: i64,
         }
 
+        let play = "FILTER (WHERE COALESCE(e.was_skipped, 0) = 0)";
         let agg_sql = format!(
             "
             SELECT
-                COUNT(*),
-                COUNT(DISTINCT {RECORDING_KEY}),
-                COUNT(DISTINCT t.artist_name),
-                MIN(e.played_at_ms),
-                MAX(e.played_at_ms),
-                COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)), 0),
-                COALESCE(SUM(CASE WHEN e.listened_ms IS NOT NULL OR t.duration_ms IS NOT NULL THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN e.was_skipped = 0 THEN 1 ELSE 0 END), 0),
-                AVG(CAST(e.popularity AS REAL)),
-                COALESCE(SUM(CASE WHEN t.explicit = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(e.imported), 0)
+                COUNT(*) {play},
+                COUNT(DISTINCT {RECORDING_KEY}) {play},
+                COUNT(DISTINCT t.artist_name) {play},
+                MIN(e.played_at_ms) {play},
+                MAX(e.played_at_ms) {play},
+                COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)) {play}, 0),
+                COUNT(COALESCE(e.listened_ms, t.duration_ms)) {play},
+                COUNT(*) FILTER (WHERE e.was_skipped = 0),
+                AVG(CAST(e.popularity AS REAL)) {play},
+                COUNT(*) FILTER (WHERE t.explicit = 1 AND COALESCE(e.was_skipped, 0) = 0),
+                COALESCE(SUM(e.imported) {play}, 0),
+                COUNT(*) FILTER (WHERE e.was_skipped = 1)
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?
-              AND {plays_clause}
+              AND {user_clause}
             "
         );
         let agg = self.conn.query_row(
@@ -144,6 +179,7 @@ impl Database {
                     avg_popularity: row.get(8)?,
                     explicit_plays: row.get(9)?,
                     imported_plays: row.get(10)?,
+                    skipped_plays: row.get(11)?,
                 })
             },
         )?;
@@ -159,21 +195,8 @@ impl Database {
             avg_popularity,
             explicit_plays,
             imported_plays,
+            skipped_plays,
         } = agg;
-
-        let skipped_plays: i64 = self.conn.query_row(
-            &format!(
-                "
-                SELECT COUNT(*)
-                FROM listen_events e
-                WHERE e.played_at_ms >= ?
-                  AND {user_clause}
-                  AND e.was_skipped = 1
-                "
-            ),
-            params_from_iter(base_params.iter()),
-            |row| row.get(0),
-        )?;
 
         let top_tracks_detailed = self.query_top_recordings(&plays_clause, &base_params)?;
         let top_tracks: Vec<(String, String, i64)> = top_tracks_detailed
@@ -248,39 +271,25 @@ impl Database {
             )
             .optional()?;
 
-        let mut decade_counts: HashMap<i32, i64> = HashMap::new();
-        {
-            let dec_sql = format!(
-                "
-                SELECT t.release_date
-                FROM listen_events e
-                JOIN tracks t ON t.id = e.track_id
-                WHERE e.played_at_ms >= ?
-                  AND {plays_clause}
-                  AND t.release_date IS NOT NULL
-                  AND t.release_date != ''
-                "
-            );
-            let mut dec_stmt = self.conn.prepare(&dec_sql)?;
-            let rows = dec_stmt.query_map(params_from_iter(base_params.iter()), |row| {
-                row.get::<_, String>(0)
-            })?;
-            for r in rows {
-                let date_str = r?;
-                if let Some(year) = date_str.get(0..4).and_then(|y| y.parse::<i32>().ok())
-                    && (1900..=2100).contains(&year)
-                {
-                    let decade = (year / 10) * 10;
-                    *decade_counts.entry(decade).or_insert(0) += 1;
-                }
-            }
-        }
-        let mut release_decades: Vec<(i32, i64)> = decade_counts.into_iter().collect();
-        release_decades.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
-        let release_decades: Vec<(String, i64)> = release_decades
-            .into_iter()
-            .map(|(dec, cnt)| (format!("{dec}s"), cnt))
-            .collect();
+        let dec_sql = format!(
+            "
+            SELECT CAST(substr(t.release_date, 1, 4) AS INTEGER) / 10 * 10 AS decade, COUNT(*) AS cnt
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
+              AND {plays_clause}
+              AND CAST(substr(t.release_date, 1, 4) AS INTEGER) BETWEEN 1900 AND 2100
+            GROUP BY decade
+            ORDER BY cnt DESC, decade DESC
+            "
+        );
+        let release_decades = self
+            .conn
+            .prepare(&dec_sql)?
+            .query_map(params_from_iter(&base_params), |row| {
+                Ok((format!("{}s", row.get::<_, i64>(0)?), row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
         // The Spotify history never says where a song was played from.
         let ctx_sql = format!(
@@ -328,43 +337,39 @@ impl Database {
             .map(|(idx, (d, _))| (*d, idx))
             .collect();
         {
+            // One local-time conversion per play. Grouping by the local wall hour
+            // also folds the repeated hour at the end of daylight saving time.
             let ts_sql = format!(
                 "
-                SELECT e.played_at_ms, COALESCE(e.listened_ms, t.duration_ms, 0)
+                SELECT strftime('%Y-%m-%d %H', e.played_at_ms / 1000, 'unixepoch', 'localtime') AS bucket,
+                       COUNT(*), SUM(COALESCE(e.listened_ms, t.duration_ms, 0))
                 FROM listen_events e
                 JOIN tracks t ON t.id = e.track_id
                 WHERE e.played_at_ms >= ?
                   AND {plays_clause}
+                GROUP BY bucket
                 "
             );
-            let mut ts_stmt = self.conn.prepare(&ts_sql)?;
-            let ts_rows = ts_stmt.query_map(params_from_iter(base_params.iter()), |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-            })?;
-            for ts in ts_rows {
-                let (ms, row_listened_ms) = ts?;
-                if let Some(dt) = millis_to_local(ms) {
-                    let hour = dt.hour() as usize;
-                    let wd = dt.weekday().num_days_from_monday() as usize;
-                    let local_date = dt.date_naive();
-                    if hour < 24 {
-                        hourly[hour] += 1;
-                    }
-                    if wd < 7 {
-                        weekday[wd] += 1;
-                    }
-                    if wd < 7 && hour < 24 {
-                        heatmap_grid[wd][hour] += 1;
-                    }
-                    active_date_set.insert(local_date);
-                    let entry = daily_map.entry(local_date).or_insert((0, 0));
-                    entry.0 += 1;
-                    entry.1 += row_listened_ms;
-                    if let Some(&idx) = recent_index.get(&local_date)
-                        && hour < 24
-                    {
-                        recent_hourly_rows[idx].1.hours[hour] += 1;
-                    }
+            let mut stmt = self.conn.prepare(&ts_sql)?;
+            let mut rows = stmt.query(params_from_iter(&base_params))?;
+            while let Some(row) = rows.next()? {
+                let Some(bucket) = row.get::<_, Option<String>>(0)? else {
+                    continue;
+                };
+                let (date, hour) = bucket.split_once(' ').expect("SQLite date and hour");
+                let local_date = NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
+                let hour = hour.parse::<usize>()?;
+                let wd = local_date.weekday().num_days_from_monday() as usize;
+                let plays: i64 = row.get(1)?;
+                hourly[hour] += plays;
+                weekday[wd] += plays;
+                heatmap_grid[wd][hour] += plays;
+                active_date_set.insert(local_date);
+                let entry = daily_map.entry(local_date).or_default();
+                entry.0 += plays;
+                entry.1 += row.get::<_, i64>(2)?;
+                if let Some(&idx) = recent_index.get(&local_date) {
+                    recent_hourly_rows[idx].1.hours[hour] += plays;
                 }
             }
         }

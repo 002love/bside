@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
-import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { LyricsView } from '@/components/LyricsView';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerProgress, usePlayerState } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
-import { accentFadeVars, useCoverAccent } from '@/lib/extractColor';
+import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
 import { getContextLabel, isLyricsHotkey, isTypingTarget } from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
+import type { TrackLyrics } from '@/types/player';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
 const CHROME_IDLE_MS = 3_000;
@@ -42,7 +42,7 @@ export interface NowPlayingFullscreenProps {
  * tooltips (z-50); the regular player bar is raised above it to provide all the controls.
  * When lyrics are toggled on, the cover shifts beside a synced/unsynced lyrics pane.
  */
-export function NowPlayingFullscreen({
+export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   open,
   onClose,
   avatarMap,
@@ -70,7 +70,69 @@ export function NowPlayingFullscreen({
       )}
     </AnimatePresence>
   );
-}
+});
+
+const FullscreenLyricsPane = memo(function FullscreenLyricsPane({
+  lyrics,
+  loading,
+  error,
+  onRetry,
+  isActivelyPlaying,
+  isBuffering,
+  canSeek,
+  onSeek,
+  palette,
+}: {
+  lyrics: TrackLyrics | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  isActivelyPlaying: boolean;
+  isBuffering: boolean;
+  canSeek: boolean;
+  onSeek: (ms: number) => void;
+  palette: AccentPalette;
+}) {
+  const { positionMs } = usePlayerProgress();
+  return (
+    <LyricsView
+      lyrics={lyrics}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      positionMs={positionMs}
+      isActivelyPlaying={isActivelyPlaying}
+      isBuffering={isBuffering}
+      canSeek={canSeek}
+      onSeek={onSeek}
+      palette={palette}
+    />
+  );
+});
+
+const FullscreenProgressLine = memo(function FullscreenProgressLine({
+  chromeVisible,
+  accentColor,
+}: {
+  chromeVisible: boolean;
+  accentColor: string;
+}) {
+  const { progress } = usePlayerProgress();
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'absolute inset-x-0 bottom-0 z-10 h-[3px] overflow-hidden bg-white/[0.08] transition-opacity duration-500',
+        chromeVisible ? 'opacity-0' : 'opacity-100',
+      )}
+    >
+      <div
+        className="h-full w-full origin-left transition-[background-color] duration-700"
+        style={{ transform: `scaleX(${progress})`, backgroundColor: accentColor }}
+      />
+    </div>
+  );
+});
 
 /**
  * Asks the browser for real fullscreen while the view is mounted (best effort: the overlay
@@ -159,8 +221,8 @@ function NowPlayingView({
   onToggleLyrics,
   canMove = true,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
 
   const track = player.track;
   const activeDevice = player.activeDevice;
@@ -184,7 +246,7 @@ function NowPlayingView({
     (ms: number) => {
       void player.seek(ms);
     },
-    [player],
+    [player.seek],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -263,27 +325,12 @@ function NowPlayingView({
         !chromeVisible && 'cursor-none',
       )}
     >
-      {/* Background: crossfaded blurred cover + smooth palette wash melting into the canvas */}
+      {/* Background: soft multi-stop radial palette wash melting into the canvas (no 90px software blur) */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute inset-0 opacity-45">
-          <CrossfadeImage
-            src={track?.cover_url}
-            alt=""
-            fallback={null}
-            imgClassName="scale-125 blur-[90px] saturate-150"
-          />
-        </div>
         <div
           className="accent-fade absolute inset-0"
           style={{
-            ...accentFadeVars(
-              `rgba(${palette.rgb}, 0.42)`,
-              `rgba(${palette.rgb}, 0.14)`,
-              palette.wash,
-              palette.washMid,
-            ),
-            background:
-              'radial-gradient(ellipse 80% 70% at 50% 30%, var(--accent-fade-1) 0%, var(--accent-fade-2) 50%, transparent 80%), linear-gradient(180deg, var(--accent-fade-3) 0%, var(--accent-fade-4) 45%, #09090b 100%)',
+            background: `radial-gradient(ellipse 95% 75% at 50% 22%, rgba(${palette.rgb}, 0.46) 0%, rgba(${palette.rgb}, 0.2) 42%, rgba(${palette.rgb}, 0.06) 68%, transparent 86%), radial-gradient(ellipse 65% 55% at 20% 72%, rgba(${palette.rgb}, 0.16) 0%, transparent 72%), linear-gradient(180deg, ${palette.wash} 0%, ${palette.washMid} 48%, #09090b 100%)`,
           }}
         />
         <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/60" />
@@ -374,7 +421,7 @@ function NowPlayingView({
                     {listenAlong.active && listenAlong.target && (
                       <div
                         className={cn(
-                          'mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/30 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
+                          'mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/45 py-1 pr-3 pl-1 text-[13px] text-white/80',
                           hostChipClass,
                         )}
                       >
@@ -405,12 +452,11 @@ function NowPlayingView({
                   aria-label="Song lyrics"
                   className="flex h-full min-h-0 w-full max-w-[740px] flex-1 flex-col"
                 >
-                  <LyricsView
+                  <FullscreenLyricsPane
                     lyrics={lyrics}
                     loading={lyricsLoading}
                     error={lyricsError}
                     onRetry={retryLyrics}
-                    positionMs={player.positionMs}
                     isActivelyPlaying={isActivelyPlaying}
                     isBuffering={player.isBuffering}
                     canSeek={canSeek}
@@ -454,7 +500,7 @@ function NowPlayingView({
                   {listenAlong.active && listenAlong.target && (
                     <div
                       className={cn(
-                        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
+                        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/45 py-1 pr-3 pl-1 text-[13px] text-white/80',
                         hostChipClass,
                       )}
                     >
@@ -498,18 +544,7 @@ function NowPlayingView({
 
       {/* Thin progress line that stays when the controls fade out */}
       {track && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            'absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/[0.08] transition-opacity duration-500',
-            chromeVisible ? 'opacity-0' : 'opacity-100',
-          )}
-        >
-          <div
-            className="h-full transition-[background-color] duration-700"
-            style={{ width: `${player.progress * 100}%`, backgroundColor: palette.accent }}
-          />
-        </div>
+        <FullscreenProgressLine chromeVisible={chromeVisible} accentColor={palette.accent} />
       )}
     </motion.div>
   );

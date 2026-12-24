@@ -73,6 +73,20 @@ export function PopoverSurface({
     const minLeft = viewportLeft + collisionPadding;
     const maxLeft = Math.max(minLeft, viewportLeft + viewportWidth - width - collisionPadding);
 
+    const commitCoords = (next: PopoverCoords) => {
+      setCoords((prev) =>
+        prev &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.width === next.width &&
+        prev.maxHeight === next.maxHeight &&
+        prev.placedSide === next.placedSide
+          ? prev
+          : next,
+      );
+    };
+
     if (side === 'right') {
       const preferredLeft = rect.right + sideOffset;
       const left = Math.max(minLeft, Math.min(preferredLeft, maxLeft));
@@ -81,7 +95,7 @@ export function PopoverSurface({
         viewportTop + collisionPadding,
         Math.min(rect.top, viewportTop + viewportHeight - collisionPadding - 120),
       );
-      setCoords({ left, top, width, maxHeight, placedSide: 'right' });
+      commitCoords({ left, top, width, maxHeight, placedSide: 'right' });
       return;
     }
 
@@ -96,7 +110,7 @@ export function PopoverSurface({
       side === 'top' || (side === 'auto' && spaceBelow < 180 && spaceAbove > spaceBelow);
 
     if (placeAbove) {
-      setCoords({
+      commitCoords({
         left,
         bottom: window.innerHeight - rect.top + sideOffset,
         width,
@@ -104,7 +118,7 @@ export function PopoverSurface({
         placedSide: 'top',
       });
     } else {
-      setCoords({
+      commitCoords({
         left,
         top: belowTop,
         width,
@@ -119,13 +133,21 @@ export function PopoverSurface({
 
     updatePosition();
 
-    const handleReposition = () => updatePosition();
+    let rafId: number | null = null;
+    const handleReposition = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updatePosition();
+      });
+    };
     window.addEventListener('resize', handleReposition);
     window.addEventListener('scroll', handleReposition, { capture: true, passive: true });
     window.visualViewport?.addEventListener('resize', handleReposition);
     window.visualViewport?.addEventListener('scroll', handleReposition);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleReposition);
       window.removeEventListener('scroll', handleReposition, true);
       window.visualViewport?.removeEventListener('resize', handleReposition);

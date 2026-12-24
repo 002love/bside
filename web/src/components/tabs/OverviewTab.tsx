@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ChartNoAxesColumn,
@@ -21,20 +20,17 @@ import {
   YAxis,
 } from 'recharts';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
-import { EASE_OUT_EXPO, SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
 import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { EmptyState } from '@/components/EmptyState';
 import { findUsualHours, formatPeriod, formatUsualHours } from '@/components/friend/friendStats';
-import { useScopedResource } from '@/components/friend/useScopedResource';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { useLiveClock } from '@/hooks/useLiveFeed';
-import { isOverview, overviewUrl } from '@/lib/pageRequests';
+import { buildApiUrl, isOverview, overviewUrl } from '@/lib/pageRequests';
 import { describeChange, playsChange } from '@/lib/periodChange';
-import { cachedResource, loadResource } from '@/lib/resourceCache';
+import { cachedResource, DEFAULT_STALE_TIME_MS, isResourceFresh, loadResource } from '@/lib/resourceCache';
 import { spotifyHistoryShare } from '@/lib/spotifyHistory';
 import {
   cn,
@@ -47,7 +43,8 @@ import {
 import {
   buildUsersParam,
   type AvatarMap,
-  type OverviewResponse,
+  type PreviousPeriodSummary,
+  type StatsSummary,
   type TopTrackStat,
 } from '@/types/api';
 
@@ -91,70 +88,255 @@ function ChartTooltip({
   );
 }
 
-export function OverviewTab({
-  selectedUsers,
-  days,
-  refreshTick,
-  avatarMap,
-  onSelectPlaylist,
-  onOpenFriend,
-}: OverviewTabProps) {
-  const [data, setData] = useState<OverviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
-  const hasDataRef = useRef(false);
-  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+const chartMargin = { top: 6, right: 8, left: -24, bottom: 0 };
+const chartTick = { fill: 'var(--chart-axis)', fontSize: 11 };
+const chartAxis = { stroke: 'var(--chart-grid)' };
+const activeDot = { r: 4, fill: 'var(--chart-1)', stroke: '#09090b', strokeWidth: 2 };
+const lineCursor = { stroke: 'rgba(255,255,255,0.16)', strokeWidth: 1 };
+const barCursor = { fill: 'rgba(255,255,255,0.04)' };
+const barRadius: [number, number, number, number] = [5, 5, 0, 0];
+const chartTooltip = <ChartTooltip />;
+const hourLabel = (value: string | number) => `${value}:00`;
 
-  const usersParam = buildUsersParam(selectedUsers);
-
-  useEffect(() => {
-    let active = true;
-    const url = overviewUrl(usersParam, days);
-    const cached = cachedResource(url, isOverview);
-    if (cached) {
-      hasDataRef.current = true;
-      setData(cached);
-    }
-    setLoading(!hasDataRef.current);
-
-    loadResource(url, isOverview)
-      .then((json) => {
-        if (!active) return;
-        hasDataRef.current = true;
-        setData(json);
-      })
-      .catch(() => {
-        if (active && !hasDataRef.current) {
-          setData(null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [usersParam, days, refreshTick]);
-
-  const stats = data?.stats;
-
+const RhythmCharts = memo(function RhythmCharts({ stats }: { stats: StatsSummary }) {
   const hourlyData = useMemo(() => {
-    if (!stats) return [];
     return stats.hourly.map((plays, hour) => ({
-      hour: `${String(hour).padStart(2, '0')}:00`,
       shortHour: `${String(hour).padStart(2, '0')}`,
       plays,
     }));
   }, [stats]);
 
   const weekdayData = useMemo(() => {
-    if (!stats) return [];
     return stats.weekday.map((plays, idx) => ({
       day: WEEKDAYS[idx] ?? `Day ${idx + 1}`,
       plays,
     }));
   }, [stats]);
+
+  return (
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-0">
+      {/* Hourly Area Chart */}
+      <div className="lg:pr-8">
+        <div className="mb-3 flex items-center justify-between">
+          <span className="text-[13px] font-medium text-white">
+            Plays by hour
+          </span>
+          <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
+            <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
+            24-hour distribution
+          </span>
+        </div>
+        <div className="h-56 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart
+              data={hourlyData}
+              margin={chartMargin}
+            >
+              <defs>
+                <linearGradient id="bsideHourlyFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.36} />
+                  <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0.01} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                stroke="var(--chart-grid)"
+                strokeDasharray="2 4"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="shortHour"
+                tick={chartTick}
+                axisLine={chartAxis}
+                tickLine={false}
+                interval={2}
+              />
+              <YAxis
+                tick={chartTick}
+                axisLine={false}
+                tickLine={false}
+                allowDecimals={false}
+              />
+              <RechartsTooltip
+                isAnimationActive={false}
+                cursor={lineCursor}
+                content={chartTooltip}
+                labelFormatter={hourLabel}
+              />
+              <Area
+                isAnimationActive={false}
+                type="monotone"
+                dataKey="plays"
+                stroke="var(--chart-1)"
+                strokeWidth={2}
+                fill="url(#bsideHourlyFill)"
+                activeDot={activeDot}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* Weekday Bar Chart */}
+      <div className="lg:border-l lg:border-white/[0.07] lg:pl-8">
+        <div className="mb-3 flex items-center justify-between">
+          <span className="text-[13px] font-medium text-white">
+            Plays by weekday
+          </span>
+          <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
+            <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
+            Monday to Sunday
+          </span>
+        </div>
+        <div className="h-56 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={weekdayData}
+              margin={chartMargin}
+            >
+              <CartesianGrid
+                stroke="var(--chart-grid)"
+                strokeDasharray="2 4"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="day"
+                tick={chartTick}
+                axisLine={chartAxis}
+                tickLine={false}
+              />
+              <YAxis
+                tick={chartTick}
+                axisLine={false}
+                tickLine={false}
+                allowDecimals={false}
+              />
+              <RechartsTooltip
+                isAnimationActive={false}
+                cursor={barCursor}
+                content={chartTooltip}
+              />
+              <Bar
+                isAnimationActive={false}
+                dataKey="plays"
+                fill="var(--chart-1)"
+                radius={barRadius}
+                maxBarSize={38}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+// Only the comparison depends on the clock. Do not refresh every row at mount or
+// on each minute boundary.
+function PeriodChange({
+  stats, doubled, days,
+}: {
+  stats: StatsSummary;
+  doubled: PreviousPeriodSummary;
+  days: number;
+}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const change = playsChange(stats, doubled, days, now);
+  if (change == null) return null;
+  return (
+    <>
+      {', '}
+      <span className="font-semibold text-white">{describeChange(change, days)}</span>
+    </>
+  );
+}
+
+export const OverviewTab = memo(function OverviewTab(props: OverviewTabProps) {
+  const { selectedUsers, days } = props;
+  const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
+  const users = buildUsersParam(selectedUsers);
+  const include_friends = selectedUsers.length === 1 ? 0 : null;
+  const url = buildApiUrl('/api/overview', { users, days, include_friends });
+  const previousUrl = days == null
+    ? null
+    : buildApiUrl('/api/overview', { users, days: days * 2, include_friends });
+
+  return (
+    <OverviewContent
+      key={url}
+      {...props}
+      url={url}
+      fullUrl={overviewUrl(users, days)}
+      previousUrl={previousUrl}
+      rhythmMode={rhythmMode}
+      setRhythmMode={setRhythmMode}
+    />
+  );
+});
+
+function OverviewContent({
+  selectedUsers,
+  days,
+  refreshTick,
+  avatarMap,
+  onSelectPlaylist,
+  onOpenFriend,
+  url,
+  fullUrl,
+  previousUrl,
+  rhythmMode,
+  setRhythmMode,
+}: OverviewTabProps & {
+  url: string;
+  fullUrl: string;
+  previousUrl: string | null;
+  rhythmMode: RhythmMode;
+  setRhythmMode: (mode: RhythmMode) => void;
+}) {
+  // Friend pages can prefetch a full overview for the same listener. Its stats
+  // are interchangeable, but all single-listener network requests stay compact.
+  const [data, setData] = useState(() =>
+    cachedResource(url, isOverview) ?? cachedResource(fullUrl, isOverview),
+  );
+  const [prevData, setPrevData] = useState(() =>
+    previousUrl && data?.previous_period === undefined ? cachedResource(previousUrl, isOverview) : null,
+  );
+  const [loading, setLoading] = useState(!data);
+  const lastRefresh = useRef(refreshTick);
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const staleTimeMs = refreshTick > lastRefresh.current ? 0 : DEFAULT_STALE_TIME_MS;
+    lastRefresh.current = refreshTick;
+
+    async function load() {
+      const prefetched = url !== fullUrl && staleTimeMs > 0 &&
+        !isResourceFresh(url) && isResourceFresh(fullUrl)
+        ? cachedResource(fullUrl, isOverview)
+        : null;
+      const current = prefetched ?? await loadResource(url, isOverview, signal, { staleTimeMs });
+      if (signal.aborted) return;
+      setData(current);
+      setLoading(false);
+      // Older servers omit previous_period. An explicit null means no comparison.
+      if (previousUrl && current.previous_period === undefined) {
+        const previous = await loadResource(previousUrl, isOverview, signal, { staleTimeMs });
+        if (!signal.aborted) setPrevData(previous);
+      }
+    }
+
+    void load().catch(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [url, fullUrl, previousUrl, refreshTick]);
+
+  const stats = data?.stats;
 
   const trackCoverLookup = useMemo(() => {
     const map = new Map<
@@ -199,16 +381,6 @@ export function OverviewTab({
     : person.isSelf
       ? 'You listen'
       : `${person.name} listens`;
-  const now = useLiveClock(days != null, 60_000);
-
-  // The same request over twice the period; what is left after subtracting is the one before.
-  const comparison = useScopedResource({
-    owner: `${usersParam ?? ''}|${days ?? 'all'}`,
-    url: overviewUrl(usersParam, days == null ? null : days * 2),
-    refreshTick: Math.floor(refreshTick / 10),
-    enabled: days != null,
-    isValid: isOverview,
-  });
 
   if (loading && !stats) {
     return (
@@ -252,9 +424,7 @@ export function OverviewTab({
     );
   }
 
-  const doubled = comparison.data?.stats;
-  const change =
-    days != null && doubled ? playsChange(stats, doubled, days, now) : null;
+  const doubled = data.previous_period === undefined ? prevData?.stats : data.previous_period;
   const usualHours = findUsualHours(stats.hourly);
   const historyShare = spotifyHistoryShare(stats);
 
@@ -356,11 +526,8 @@ export function OverviewTab({
         </span>{' '}
         {formatPeriod(days, stats.first_played_ms)}
         {historyShare && `, ${historyShare}`}
-        {change != null && days != null && (
-          <>
-            ,{' '}
-            <span className="font-semibold text-white">{describeChange(change, days)}</span>
-          </>
+        {days != null && doubled && (
+          <PeriodChange stats={stats} doubled={doubled} days={days} />
         )}
         .
         {usualHours && ` ${whoListens} mostly ${formatUsualHours(usualHours)}.`}
@@ -372,9 +539,8 @@ export function OverviewTab({
           {kpiItems.map((item, index) => {
             const Icon = item.icon;
             return (
-              <StaggerItem
+              <div
                 key={item.id}
-                index={index}
                 className={cn(
                   'flex flex-col justify-between py-6',
                   index % 2 === 0 ? 'pr-5' : 'pl-5',
@@ -398,7 +564,7 @@ export function OverviewTab({
                 <p className="mt-2.5 text-[13px] text-[var(--ink-secondary)] tabular-nums">
                   {item.subtext}
                 </p>
-              </StaggerItem>
+              </div>
             );
           })}
         </div>
@@ -440,159 +606,22 @@ export function OverviewTab({
                   className={cn(
                     'tactile-press relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
                     active
-                      ? 'z-0 text-white'
-                      : 'z-10 text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                      ? 'bg-white/[0.11] text-white ring-1 ring-inset ring-white/[0.1]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="overview-chart-tab"
-                      transition={SPRING_SNAPPY}
-                      className="absolute inset-0 rounded-full bg-white/[0.11] ring-1 ring-inset ring-white/[0.1]"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
+                  {tab.label}
                 </button>
               );
             })}
           </div>
         </div>
 
-        <AnimatePresence mode="wait" initial={false}>
-          {rhythmMode === 'charts' ? (
-            <motion.div
-              key="charts"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-              className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-0"
-            >
-              {/* Hourly Area Chart */}
-              <div className="lg:pr-8">
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-[13px] font-medium text-white">
-                    Plays by hour
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
-                    <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
-                    24-hour distribution
-                  </span>
-                </div>
-                <div className="h-56 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart
-                      data={hourlyData}
-                      margin={{ top: 6, right: 8, left: -24, bottom: 0 }}
-                    >
-                      <defs>
-                        <linearGradient id="bsideHourlyFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.36} />
-                          <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0.01} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid
-                        stroke="var(--chart-grid)"
-                        strokeDasharray="2 4"
-                        vertical={false}
-                      />
-                      <XAxis
-                        dataKey="shortHour"
-                        tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
-                        axisLine={{ stroke: 'var(--chart-grid)' }}
-                        tickLine={false}
-                        interval={2}
-                      />
-                      <YAxis
-                        tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
-                        axisLine={false}
-                        tickLine={false}
-                        allowDecimals={false}
-                      />
-                      <RechartsTooltip
-                        cursor={{ stroke: 'rgba(255,255,255,0.16)', strokeWidth: 1 }}
-                        content={<ChartTooltip />}
-                        labelFormatter={(val) => `${val}:00`}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="plays"
-                        stroke="var(--chart-1)"
-                        strokeWidth={2}
-                        fill="url(#bsideHourlyFill)"
-                        activeDot={{
-                          r: 4,
-                          fill: 'var(--chart-1)',
-                          stroke: '#09090b',
-                          strokeWidth: 2,
-                        }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Weekday Bar Chart */}
-              <div className="lg:border-l lg:border-white/[0.07] lg:pl-8">
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-[13px] font-medium text-white">
-                    Plays by weekday
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
-                    <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
-                    Monday to Sunday
-                  </span>
-                </div>
-                <div className="h-56 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={weekdayData}
-                      margin={{ top: 6, right: 8, left: -24, bottom: 0 }}
-                    >
-                      <CartesianGrid
-                        stroke="var(--chart-grid)"
-                        strokeDasharray="2 4"
-                        vertical={false}
-                      />
-                      <XAxis
-                        dataKey="day"
-                        tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
-                        axisLine={{ stroke: 'var(--chart-grid)' }}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
-                        axisLine={false}
-                        tickLine={false}
-                        allowDecimals={false}
-                      />
-                      <RechartsTooltip
-                        cursor={{ fill: 'rgba(255,255,255,0.04)' }}
-                        content={<ChartTooltip />}
-                      />
-                      <Bar
-                        dataKey="plays"
-                        fill="var(--chart-1)"
-                        radius={[5, 5, 0, 0]}
-                        maxBarSize={38}
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div
-              key={`heatmap-${days ?? 'all'}`}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-            >
-              <ActivityHeatmap stats={stats} days={days} />
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {rhythmMode === 'charts' ? (
+          <RhythmCharts stats={stats} />
+        ) : (
+          <ActivityHeatmap stats={stats} days={days} />
+        )}
       </section>
 
       {/* Top Tracks & Top Artists — 2-col Full-Width Borderless Ranked Lists */}
@@ -618,69 +647,63 @@ export function OverviewTab({
                   track.track_uri || `${track.artist_name}-${track.track_name}-${idx}`;
 
                 return (
-                  <StaggerItem key={rowKey} index={idx}>
-                    <div
-                      onContextMenu={(e) =>
-                        openTrackMenu(e, {
-                          trackUri: track.track_uri || undefined,
-                          trackName: track.track_name,
-                          spotifyUrl: track.spotify_url || undefined,
-                        })
-                      }
-                      className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <PlayableCover
-                            src={track.cover_url}
-                            trackUri={track.track_uri || undefined}
-                            trackName={track.track_name}
-                            size="sm"
-                            hoverZoom
-                          />
-                          <div className="min-w-0">
-                            {track.spotify_url ? (
-                              <a
-                                href={track.spotify_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="block truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                              >
-                                {track.track_name}
-                              </a>
-                            ) : (
-                              <div className="truncate text-[13px] font-medium text-white">
-                                {track.track_name}
-                              </div>
-                            )}
-                            <div className="truncate text-xs text-[var(--ink-secondary)]">
-                              {track.artist_name}
+                  <div
+                    key={rowKey}
+                    onContextMenu={(e) =>
+                      openTrackMenu(e, {
+                        trackUri: track.track_uri || undefined,
+                        trackName: track.track_name,
+                        spotifyUrl: track.spotify_url || undefined,
+                      })
+                    }
+                    className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <PlayableCover
+                          disableCrossfade
+                          src={track.cover_url}
+                          trackUri={track.track_uri || undefined}
+                          trackName={track.track_name}
+                          size="sm"
+                          hoverZoom
+                        />
+                        <div className="min-w-0">
+                          {track.spotify_url ? (
+                            <a
+                              href={track.spotify_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
+                            >
+                              {track.track_name}
+                            </a>
+                          ) : (
+                            <div className="truncate text-[13px] font-medium text-white">
+                              {track.track_name}
                             </div>
+                          )}
+                          <div className="truncate text-xs text-[var(--ink-secondary)]">
+                            {track.artist_name}
                           </div>
                         </div>
-
-                        <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                          <RollingNumber value={track.play_count} />
-                        </span>
                       </div>
 
-                      <div className="mt-2 ml-8 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${pct}%` }}
-                          transition={{
-                            duration: 0.45,
-                            delay: Math.min(idx * 0.03, 0.2),
-                            ease: EASE_OUT_EXPO,
-                          }}
-                          className="h-full rounded-full bg-[var(--accent-ember)]/85"
-                        />
-                      </div>
+                      <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
+                        {track.play_count.toLocaleString()}
+                      </span>
                     </div>
-                  </StaggerItem>
+
+                    <div className="mt-2 ml-8 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className="h-full rounded-full bg-[var(--accent-ember)]/85"
+                      />
+                    </div>
+                  </div>
                 );
               })
             )}
@@ -705,36 +728,28 @@ export function OverviewTab({
               stats.top_artists.map(([artist, plays], idx) => {
                 const pct = Math.max(4, (plays / maxTopArtist) * 100);
                 return (
-                  <StaggerItem key={artist} index={idx}>
-                    <div className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <span className="truncate text-[13px] font-medium text-white">
-                            {artist}
-                          </span>
-                        </div>
-                        <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                          <RollingNumber value={plays} />
+                  <div key={artist} className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="truncate text-[13px] font-medium text-white">
+                          {artist}
                         </span>
                       </div>
-
-                      <div className="mt-2 ml-8 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${pct}%` }}
-                          transition={{
-                            duration: 0.45,
-                            delay: Math.min(idx * 0.03, 0.2),
-                            ease: EASE_OUT_EXPO,
-                          }}
-                          className="h-full rounded-full bg-[var(--accent-ember)]/75"
-                        />
-                      </div>
+                      <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
+                        {plays.toLocaleString()}
+                      </span>
                     </div>
-                  </StaggerItem>
+
+                    <div className="mt-2 ml-8 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className="h-full rounded-full bg-[var(--accent-ember)]/75"
+                      />
+                    </div>
+                  </div>
                 );
               })
             )}
@@ -760,7 +775,7 @@ export function OverviewTab({
                 Spotify’s history leaves this out. It fills up with the songs you play from now on.
               </p>
             )}
-            {stats.context_breakdown.map(([ctx, plays], idx) => {
+            {stats.context_breakdown.map(([ctx, plays]) => {
               const share = Math.round((plays / playsWithSource) * 100);
               const pct = Math.max(3, (plays / maxContext) * 100);
               return (
@@ -774,14 +789,8 @@ export function OverviewTab({
                     </span>
                   </div>
                   <div className="h-[4px] overflow-hidden rounded-full bg-white/[0.06]">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${pct}%` }}
-                      transition={{
-                        duration: 0.45,
-                        delay: Math.min(idx * 0.04, 0.2),
-                        ease: EASE_OUT_EXPO,
-                      }}
+                    <div
+                      style={{ width: `${pct}%` }}
                       className="h-full rounded-full bg-[var(--accent-blue)]/85"
                     />
                   </div>
@@ -830,7 +839,7 @@ export function OverviewTab({
                 No release metadata available yet.
               </p>
             ) : (
-              stats.release_decades.map(([decade, plays], idx) => {
+              stats.release_decades.map(([decade, plays]) => {
                 const pct = Math.max(3, (plays / maxDecade) * 100);
                 return (
                   <div key={decade} className="space-y-1.5">
@@ -841,14 +850,8 @@ export function OverviewTab({
                       </span>
                     </div>
                     <div className="h-[4px] overflow-hidden rounded-full bg-white/[0.06]">
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${pct}%` }}
-                        transition={{
-                          duration: 0.45,
-                          delay: Math.min(idx * 0.04, 0.2),
-                          ease: EASE_OUT_EXPO,
-                        }}
+                      <div
+                        style={{ width: `${pct}%` }}
                         className="h-full rounded-full bg-[var(--accent-ember)]/85"
                       />
                     </div>
@@ -875,51 +878,51 @@ export function OverviewTab({
               </div>
 
               <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-                {friendsSummary.slice(0, 8).map((friend, idx) => {
+                {friendsSummary.slice(0, 8).map((friend) => {
                   const avatarUrl =
                     friend.image_url ??
                     lookupAvatar(avatarMap, friend.user_uri, friend.user_name);
 
                   return (
-                    <StaggerItem key={friend.user_uri} index={idx}>
-                      <button
-                        type="button"
-                        onClick={() => onOpenFriend?.(friend.user_uri)}
-                        className="tactile-press -mx-2.5 flex w-[calc(100%+20px)] cursor-pointer items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.055]"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <UserAvatar
-                            name={friend.user_name}
-                            imageUrl={avatarUrl}
-                            size="sm"
-                            isLive={friend.is_live}
-                            isSelf={friend.is_self}
-                          />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[13px] font-medium text-white">
-                                {friend.user_name}
-                              </span>
-                              {friend.is_self && (
-                                <span className="text-[12px] text-[var(--ink-muted)]">· You</span>
-                              )}
-                            </div>
-                            <div className="truncate text-xs text-[var(--ink-secondary)]">
-                              {friend.latest_track_name} · {friend.latest_artist_name}
-                            </div>
+                    <button
+                      key={friend.user_uri}
+                      type="button"
+                      onClick={() => onOpenFriend?.(friend.user_uri)}
+                      className="tactile-press -mx-2.5 flex w-[calc(100%+20px)] cursor-pointer items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.055]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <UserAvatar
+                          disableCrossfade
+                          name={friend.user_name}
+                          imageUrl={avatarUrl}
+                          size="sm"
+                          isLive={friend.is_live}
+                          isSelf={friend.is_self}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[13px] font-medium text-white">
+                              {friend.user_name}
+                            </span>
+                            {friend.is_self && (
+                              <span className="text-[12px] text-[var(--ink-muted)]">· You</span>
+                            )}
+                          </div>
+                          <div className="truncate text-xs text-[var(--ink-secondary)]">
+                            {friend.latest_track_name} · {friend.latest_artist_name}
                           </div>
                         </div>
+                      </div>
 
-                        <div className="shrink-0 text-right">
-                          <div className="text-xs font-medium text-white tabular-nums">
-                            {friend.total_plays.toLocaleString()}
-                          </div>
-                          <div className="font-mono text-[12px] text-[var(--ink-muted)]">
-                            {formatRelativeTime(friend.last_active_ms)}
-                          </div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-xs font-medium text-white tabular-nums">
+                          {friend.total_plays.toLocaleString()}
                         </div>
-                      </button>
-                    </StaggerItem>
+                        <div className="font-mono text-[12px] text-[var(--ink-muted)]">
+                          {formatRelativeTime(friend.last_active_ms)}
+                        </div>
+                      </div>
+                    </button>
                   );
                 })}
               </div>
@@ -938,7 +941,7 @@ export function OverviewTab({
               </div>
 
               <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-                {recentListens.slice(0, 8).map((listen, idx) => {
+                {recentListens.slice(0, 8).map((listen) => {
                   const avatarUrl =
                     listen.user_image_url ??
                     lookupAvatar(avatarMap, listen.user_uri, listen.user_name);
@@ -947,88 +950,90 @@ export function OverviewTab({
                   const canOpenPlaylist = Boolean(listen.context_uri && onSelectPlaylist);
 
                   return (
-                    <StaggerItem key={listen.id} index={idx}>
-                      <div
-                        onContextMenu={(e) =>
-                          openTrackMenu(e, {
-                            trackUri: listen.track_uri,
-                            trackName: listen.track_name,
-                            spotifyUrl: listen.spotify_url,
-                            userUri: listen.user_uri,
-                            userName: listen.user_name,
-                            contextUri: listen.context_uri,
-                            contextType: listen.context_type,
-                            contextLabel,
-                            onOpenFriend,
-                            onSelectPlaylist,
-                          })
-                        }
-                        className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <PlayableCover
-                            src={listen.cover_url}
-                            trackUri={listen.track_uri}
-                            trackName={listen.track_name}
-                            size="sm"
-                            hoverZoom
-                          />
-                          <div className="min-w-0">
-                            <a
-                              href={listen.spotify_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex max-w-full items-center gap-1 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
+                    <div
+                      key={listen.id}
+                      onContextMenu={(e) =>
+                        openTrackMenu(e, {
+                          trackUri: listen.track_uri,
+                          trackName: listen.track_name,
+                          spotifyUrl: listen.spotify_url,
+                          userUri: listen.user_uri,
+                          userName: listen.user_name,
+                          contextUri: listen.context_uri,
+                          contextType: listen.context_type,
+                          contextLabel,
+                          onOpenFriend,
+                          onSelectPlaylist,
+                        })
+                      }
+                      className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <PlayableCover
+                          disableCrossfade
+                          src={listen.cover_url}
+                          trackUri={listen.track_uri}
+                          trackName={listen.track_name}
+                          size="sm"
+                          hoverZoom
+                        />
+                        <div className="min-w-0">
+                          <a
+                            href={listen.spotify_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex max-w-full items-center gap-1 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
+                          >
+                            <span className="truncate">{listen.track_name}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
+                          </a>
+                          <div className="truncate text-xs text-[var(--ink-secondary)]">
+                            {listen.all_artists || listen.artist_name}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--ink-muted)]">
+                            <button
+                              type="button"
+                              onClick={() => onOpenFriend?.(listen.user_uri)}
+                              className="tactile-press inline-flex items-center gap-1.5 text-[var(--ink-secondary)] transition-colors hover:text-white cursor-pointer"
                             >
-                              <span className="truncate">{listen.track_name}</span>
-                              <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
-                            </a>
-                            <div className="truncate text-xs text-[var(--ink-secondary)]">
-                              {listen.all_artists || listen.artist_name}
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--ink-muted)]">
-                              <button
-                                type="button"
-                                onClick={() => onOpenFriend?.(listen.user_uri)}
-                                className="tactile-press inline-flex items-center gap-1.5 text-[var(--ink-secondary)] transition-colors hover:text-white cursor-pointer"
-                              >
-                                <UserAvatar
-                                  name={listen.user_name}
-                                  imageUrl={avatarUrl}
-                                  size="xs"
-                                />
-                                <span className="max-w-[110px] truncate">{listen.user_name}</span>
-                              </button>
-                              {canOpenPlaylist && listen.context_uri && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => onSelectPlaylist?.(listen.context_uri!)}
-                                    className="tactile-press inline-flex max-w-[150px] items-center gap-1.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
-                                    title="Open playlist in Playlists tab"
-                                  >
-                                    <PlaylistCover
-                                      name={contextLabel}
-                                      imageUrl={listen.context_image_url}
-                                      contextType={listen.context_type}
-                                      contextUri={listen.context_uri}
-                                      isPrivate={listen.context_is_private}
-                                      size="xs"
-                                    />
-                                    <span className="truncate">{contextLabel}</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                              <UserAvatar
+                                disableCrossfade
+                                name={listen.user_name}
+                                imageUrl={avatarUrl}
+                                size="xs"
+                              />
+                              <span className="max-w-[110px] truncate">{listen.user_name}</span>
+                            </button>
+                            {canOpenPlaylist && listen.context_uri && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectPlaylist?.(listen.context_uri!)}
+                                  className="tactile-press inline-flex max-w-[150px] items-center gap-1.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
+                                  title="Open playlist in Playlists tab"
+                                >
+                                  <PlaylistCover
+                                    disableCrossfade
+                                    name={contextLabel}
+                                    imageUrl={listen.context_image_url}
+                                    contextType={listen.context_type}
+                                    contextUri={listen.context_uri}
+                                    isPrivate={listen.context_is_private}
+                                    size="xs"
+                                  />
+                                  <span className="truncate">{contextLabel}</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
-
-                        <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-                          {formatRelativeTime(listen.played_at_ms)}
-                        </span>
                       </div>
-                    </StaggerItem>
+
+                      <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+                        {formatRelativeTime(listen.played_at_ms)}
+                      </span>
+                    </div>
                   );
                 })}
               </div>

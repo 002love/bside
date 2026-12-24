@@ -19,7 +19,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeZone};
-use rusqlite::{Connection, types::Value as SqlValue};
+use rusqlite::{Connection, OpenFlags, types::Value as SqlValue};
 
 #[allow(unused_imports)]
 pub use activity::{ActivityTotals, ArtistActivity, ListenActivity};
@@ -34,12 +34,8 @@ pub use genres::{
 pub use listens::{FriendSummary, LatestUserListen, ListenRecord, PaginatedHistory, RepairReport};
 #[allow(unused_imports)]
 pub use overlap::{
-    BridgeArtistRecommendation, BridgeTrackRecommendation, FriendPairOverlap, OverlapReport,
-    SharedItem, TasteBridge, TrendsetterTrack,
-};
-#[allow(unused_imports)]
-pub use taste_map::{
-    FriendGenreProfile, GenreCoverage, GenreMap, GenreShare, PairGenreShare,
+    BridgeArtistRecommendation, BridgeTrackRecommendation, FriendPairOverlap, OverlapOptions,
+    OverlapReport, PairBridge, PairNotFound, SharedItem, TasteBridge, TrendsetterTrack,
 };
 #[allow(unused_imports)]
 pub use profiles::{ProfileDiff, ProfileEvent, StoredProfile};
@@ -49,13 +45,32 @@ pub use social::{
     UserSocialReport,
 };
 #[allow(unused_imports)]
-pub use stats::{DailyHourlyRow, DailyPlayCount, StatsSummary, TopTrackStat};
+pub use stats::{
+    DailyHourlyRow, DailyPlayCount, PreviousPeriodSummary, StatsSummary, TopTrackStat,
+};
+#[allow(unused_imports)]
+pub use taste_map::{FriendGenreProfile, GenreCoverage, GenreMap, GenreShare, PairGenreShare};
 
 pub struct Database {
     pub(super) conn: Connection,
 }
 
 impl Database {
+    /// The router initializes the schema before opening any pooled readers.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .with_context(|| format!("Failed to open SQLite reader at {}", path.display()))?;
+        schema::configure_connection(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Versions are comparable only on the same connection, across read transactions.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -146,7 +161,7 @@ pub(super) fn build_users_filter_sql(
     let mut parts = Vec::with_capacity(clean_users.len());
     for u in clean_users {
         if u.starts_with("spotify:") {
-            parts.push(format!("LOWER({uri_col}) = ?"));
+            parts.push(format!("{uri_col} = ? COLLATE NOCASE"));
             bind_values.push(SqlValue::Text(u));
             continue;
         }

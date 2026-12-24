@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PARTY_HOST_STREAM_URL,
   PartyApiError,
@@ -48,6 +48,14 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
   const seqRef = useRef(0);
   /** Counts the states the stream has sent, which come in the order they happened. */
   const streamedRef = useRef(0);
+  const stateJsonRef = useRef<string | null>(null);
+
+  const commitState = useCallback((next: PartyHostState) => {
+    const serialized = JSON.stringify(next);
+    if (serialized === stateJsonRef.current) return;
+    stateJsonRef.current = serialized;
+    setState(next);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -57,15 +65,18 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
   }, []);
 
   /** Shows an answer, unless the stream has sent something newer while it was on its way. */
-  const showAnswer = useCallback((next: PartyHostState, streamedBefore: number) => {
-    if (
-      mountedRef.current &&
-      streamedRef.current === streamedBefore &&
-      isPartyHostState(next)
-    ) {
-      setState(next);
-    }
-  }, []);
+  const showAnswer = useCallback(
+    (next: PartyHostState, streamedBefore: number) => {
+      if (
+        mountedRef.current &&
+        streamedRef.current === streamedBefore &&
+        isPartyHostState(next)
+      ) {
+        commitState(next);
+      }
+    },
+    [commitState],
+  );
 
   const fetchState = useCallback(async () => {
     const streamedBefore = streamedRef.current;
@@ -114,7 +125,7 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
         const parsed: unknown = JSON.parse(raw);
         if (isPartyHostState(parsed)) {
           streamedRef.current += 1;
-          setState(parsed);
+          commitState(parsed);
           setLoading(false);
         }
       } catch {
@@ -148,7 +159,7 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
       clearPoll();
       source?.close();
     };
-  }, [enabled, fetchState]);
+  }, [enabled, fetchState, commitState]);
 
   const runAction = useCallback(
     async (
@@ -184,40 +195,70 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
     [showAnswer],
   );
 
-  return {
-    state,
-    loading,
-    pendingAction,
-    error,
-    clearError: useCallback(() => setError(null), []),
-    refresh: fetchState,
-    start: useCallback(
-      (payload?: StartPartyPayload) => runAction('start', () => apiStartParty(payload)),
-      [runAction],
-    ),
-    stop: useCallback(() => runAction('stop', () => apiStopParty()), [runAction]),
-    pause: useCallback(() => runAction('pause', () => apiPauseParty()), [runAction]),
-    resume: useCallback(() => runAction('resume', () => apiResumeParty()), [runAction]),
-    regenerateCode: useCallback(
-      () => runAction('regenerate', () => apiRegenerateCode()),
-      [runAction],
-    ),
-    updateSettings: useCallback(
-      (payload: UpdatePartySettingsPayload) =>
-        runAction('settings', () => apiUpdateSettings(payload)),
-      [runAction],
-    ),
-    blockGuest: useCallback(
-      (guestId: string) => runAction(`block:${guestId}`, () => apiBlockGuest(guestId)),
-      [runAction],
-    ),
-    unblockGuest: useCallback(
-      (guestId: string) => runAction(`unblock:${guestId}`, () => apiUnblockGuest(guestId)),
-      [runAction],
-    ),
-    dismissRequest: useCallback(
-      (id: number) => runAction(`dismiss:${id}`, () => apiDismissRequest(id)),
-      [runAction],
-    ),
-  };
+  const clearError = useCallback(() => setError(null), []);
+  const start = useCallback(
+    (payload?: StartPartyPayload) => runAction('start', () => apiStartParty(payload)),
+    [runAction],
+  );
+  const stop = useCallback(() => runAction('stop', () => apiStopParty()), [runAction]);
+  const pause = useCallback(() => runAction('pause', () => apiPauseParty()), [runAction]);
+  const resume = useCallback(() => runAction('resume', () => apiResumeParty()), [runAction]);
+  const regenerateCode = useCallback(
+    () => runAction('regenerate', () => apiRegenerateCode()),
+    [runAction],
+  );
+  const updateSettings = useCallback(
+    (payload: UpdatePartySettingsPayload) =>
+      runAction('settings', () => apiUpdateSettings(payload)),
+    [runAction],
+  );
+  const blockGuest = useCallback(
+    (guestId: string) => runAction(`block:${guestId}`, () => apiBlockGuest(guestId)),
+    [runAction],
+  );
+  const unblockGuest = useCallback(
+    (guestId: string) => runAction(`unblock:${guestId}`, () => apiUnblockGuest(guestId)),
+    [runAction],
+  );
+  const dismissRequest = useCallback(
+    (id: number) => runAction(`dismiss:${id}`, () => apiDismissRequest(id)),
+    [runAction],
+  );
+
+  return useMemo(
+    () => ({
+      state,
+      loading,
+      pendingAction,
+      error,
+      clearError,
+      refresh: fetchState,
+      start,
+      stop,
+      pause,
+      resume,
+      regenerateCode,
+      updateSettings,
+      blockGuest,
+      unblockGuest,
+      dismissRequest,
+    }),
+    [
+      state,
+      loading,
+      pendingAction,
+      error,
+      clearError,
+      fetchState,
+      start,
+      stop,
+      pause,
+      resume,
+      regenerateCode,
+      updateSettings,
+      blockGuest,
+      unblockGuest,
+      dismissRequest,
+    ],
+  );
 }

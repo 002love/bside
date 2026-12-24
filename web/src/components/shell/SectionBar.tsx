@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import type { Section } from '@/components/shell/sections';
 import { SegmentedControl } from '@/components/ui/segmented';
 import type { NavKey } from '@/hooks/useAppRouter';
@@ -15,7 +15,13 @@ export interface SectionBarProps {
 }
 
 /** Title of a section with several pages, its page switch, and the controls they share. */
-export function SectionBar({ section, activeTab, onTabChange, hiddenOnPhones, children }: SectionBarProps) {
+export const SectionBar = memo(function SectionBar({
+  section,
+  activeTab,
+  onTabChange,
+  hiddenOnPhones,
+  children,
+}: SectionBarProps) {
   return (
     <header
       className={cn(
@@ -38,4 +44,4 @@ export function SectionBar({ section, activeTab, onTabChange, hiddenOnPhones, ch
       {children}
     </header>
   );
-}
+});
