@@ -2,9 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { RecordStage } from '@/components/onboarding/RecordStage';
 import { StartScreen } from '@/components/onboarding/StartScreen';
-import { Lead, Problem, Step, WHITE_PILL_CLASS } from '@/components/onboarding/steps';
+import { Lead, Problem, Step, TEXT_BUTTON_CLASS, WHITE_PILL_CLASS } from '@/components/onboarding/steps';
 import { PasswordInput } from '@/components/password/PasswordInput';
+import { useServerChoice } from '@/hooks/useServerChoice';
+import { bareAddress } from '@/lib/addresses';
 import { unlockDashboard } from '@/lib/passwordApi';
+import { connectedServer } from '@/lib/server';
 import { cn } from '@/lib/utils';
 
 /** The only thing people see until they enter the password. */
@@ -12,6 +15,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => Promise<void> }) 
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const server = connectedServer();
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -35,7 +39,11 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => Promise<void> }) 
     >
       <Step title="Enter your password">
         {[
-          <Lead key="lead">This bside is protected. You only do this once in this browser.</Lead>,
+          <Lead key="lead">
+            {server
+              ? `The bside at ${bareAddress(server)} is protected. You only do this once in this app.`
+              : 'This bside is protected. You only do this once in this browser.'}
+          </Lead>,
           <form
             key="form"
             onSubmit={(event) => void handleSubmit(event)}
@@ -78,8 +86,27 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => Promise<void> }) 
             </code>{' '}
             on the computer that runs bside, then reload this page.
           </p>,
+          server && <LeaveServerButton key="leave" />,
         ]}
       </Step>
     </StartScreen>
+  );
+}
+
+/** The settings are behind the password, so the way back to this computer has to be here too. */
+function LeaveServerButton() {
+  const { phase, problem, disconnect } = useServerChoice();
+  return (
+    <div className="mt-8">
+      <button
+        type="button"
+        disabled={phase !== 'idle'}
+        onClick={() => void disconnect()}
+        className={TEXT_BUTTON_CLASS}
+      >
+        {phase === 'restarting' ? 'The app starts again' : 'Use bside on this computer'}
+      </button>
+      {problem && <Problem>{problem}</Problem>}
+    </div>
   );
 }

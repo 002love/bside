@@ -9,6 +9,7 @@ The dashboard asks for a password once you set one: on the start screen when you
 - Changing the password needs the old one and signs out every other browser.
 - Forgot it? `bside password reset` removes it, also while the dashboard runs. In Docker: `docker compose exec bside bside password reset`.
 - Party guests, [README cards](cards.md) that you turned on and clients with an API token don't need it. The desktop app and the demo have no password.
+- A desktop app that is [connected to a server](docker.md#one-history-for-the-server-and-the-app) asks for the password of that server once. It keeps the session, not the password, in its own `history.db`. As before, whoever uses your computer can use the app.
 - On plain `http` the password crosses the network unencrypted. At home that is usually fine; from anywhere else use Tailscale or a proxy with HTTPS.
 
 ## Tailscale

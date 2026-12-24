@@ -7,6 +7,7 @@ pub(super) mod party;
 pub(super) mod password;
 pub(super) mod player;
 pub(super) mod query;
+pub(super) mod server;
 pub(super) mod social;
 pub(super) mod stats;
 pub(super) mod update;

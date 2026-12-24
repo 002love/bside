@@ -54,6 +54,24 @@ The first time you open it from another device, bside offers to set a
 dashboard and control your Spotify. Don't forward the port to the internet: to reach
 bside from outside, use [Tailscale](access.md#tailscale).
 
+### One history for the server and the app
+
+The [desktop app](install.md#desktop-app) can show the bside of your server, so that both have
+the same friends and the same history. Press **Connect to it** when you start the app for the
+first time, or **Settings → Account → Connect** later, and enter the address you open bside at in
+a browser. The app starts again and asks for the password, if there is one.
+
+- The server does the work: it records also while your computer is off. The app itself records
+  nothing and does not sign in to Spotify as long as it is connected.
+- Notifications, `bside://` links and updates of the app work as before. Update the server
+  yourself, and before the app if it says that the server is too old.
+- What the app recorded earlier stays on your computer. It is not merged with the server, and is
+  back when you press **Disconnect**.
+- The address can be a [Tailscale](access.md#tailscale) name, or a domain on a reverse proxy that
+  [bside accepts](#network-exposure). A sign-in page of the proxy in front of bside does not work.
+- On a Mac, allow bside to find devices on your local network when macOS asks. You can change it
+  under **System Settings → Privacy & Security → Local Network**.
+
 ### Without Compose
 
 ```sh

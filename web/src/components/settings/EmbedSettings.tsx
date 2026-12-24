@@ -30,6 +30,7 @@ import {
   type EmbedSnippetOptions,
 } from '@/lib/embedsApi';
 import { useCoverAccent } from '@/lib/extractColor';
+import { bsideOrigin } from '@/lib/server';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import type { AccountProfile } from '@/types/api';
 import {
@@ -141,7 +142,7 @@ function LoadedSettings({
   };
   const ownAddress = settings.public_base_url;
   const ownReach = ownAddress ? reachOf(ownAddress) : null;
-  const publicRoot = cardRoot(settings, kind, relay.card_base_url, window.location.origin);
+  const publicRoot = cardRoot(settings, kind, relay.card_base_url, bsideOrigin());
 
   const relayAddress = settings.relay_url ?? defaultRelay;
   const hasRelay = relayAddress !== null;
@@ -252,7 +253,7 @@ function LoadedSettings({
             >
               {server === 'computer' && (
                 <AddressLine
-                  address={servedAt(settings, kind, window.location.origin)}
+                  address={servedAt(settings, kind, bsideOrigin())}
                   onChange={onOpenLinks}
                 />
               )}

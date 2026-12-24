@@ -21,6 +21,10 @@ flowchart LR
 
 bside runs as a single tokio process. A librespot session, restored from cached OAuth credentials, feeds an activity stream that picks the best available transport and enriches each event with extended metadata. A per-listener play tracker turns those events into plays, skips, repeats and sessions, and writes them to SQLite in WAL mode. `bside ui` serves an axum JSON API over the database plus three Server-Sent Event streams, and the React UI is compiled into the binary with `rust-embed`. The player bar, Listen Along and a Jam send Spotify Connect commands through the same session. The desktop app links the same library and runs the server behind a Tauri window.
 
+## The desktop app and a server
+
+The app can show the bside of a server instead of its own ([how to](docker.md#one-history-for-the-server-and-the-app)). It then starts no Spotify session and leaves its database alone. The window still talks to a server on `127.0.0.1`, which passes everything on to the other bside (`src/web/remote/`). That small server holds the session cookie, writes the address of the other bside into the page, reads its notifications from `GET /api/notifications/stream`, answers `/api/server` and `/api/update` itself, and explains when the other bside is away. The dashboard comes from the server too, so it always fits the API behind it. Switching starts the app again.
+
 ## Jams
 
 ```mermaid
@@ -52,5 +56,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined |
 | `GET /jam/search`, `POST /jam/{queue,queue/move,queue/remove}` | The queue everyone in it shares |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
+| `GET /notifications/stream` (SSE) | Notifications for a desktop app that shows this bside |
+| `GET /server`, `PUT /server`, `DELETE /server` | Which bside the desktop app shows. Only the app can change it. |
 | `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, automatic check, update of the desktop app |
 
