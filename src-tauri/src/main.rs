@@ -23,6 +23,7 @@ use url::Url;
 #[cfg(target_os = "linux")]
 mod arch;
 mod autostart;
+mod frames;
 mod links;
 mod update;
 mod webkit;
@@ -118,7 +119,10 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
     }
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
-    webkit::avoid_fullscreen_crash(app);
+    {
+        webkit::avoid_fullscreen_crash(app);
+        frames::follow_the_screen(&window);
+    }
     Ok(window)
 }
 
