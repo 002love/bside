@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
-use axum::response::Redirect;
+use axum::response::{Html, Redirect};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -266,18 +266,25 @@ async fn notifications_of_the_server_reach_the_app() {
 
 #[tokio::test]
 async fn the_page_knows_the_address_of_the_server() {
-    let server = Bside::server("remote-page").await;
+    // The page as it is written, because the web UI is not always built where the tests run.
+    const DASHBOARD: &str = include_str!("../../../web/index.html");
+    let server = website(
+        Router::new()
+            .route("/api/password", get(async || Json(json!({"unlocked": true, "serves_app": true}))))
+            .fallback(async || Html(DASHBOARD)),
+    )
+    .await;
     let mut app = Bside::app("remote-page-app").await;
-    app.connect_to(&server).await;
-    if server.page("/").await.0 != StatusCode::OK {
-        eprintln!("The web UI is not built, so there is no page to look at.");
-        return;
-    }
-    let meta = format!("<meta name=\"bside-server\" content=\"{}\" />", server.address());
+    let wish = json!({ "address": server.to_string() });
+    let (status, _) = app.json(Method::PUT, "/api/server", wish).await;
+    assert_eq!(status, StatusCode::OK);
+    app.restart_app().await;
+
     let (status, page) = app.page("/jam?link=x").await;
     assert_eq!(status, StatusCode::OK);
+    let meta = format!("<meta name=\"bside-server\" content=\"http://{server}\" />");
     assert!(page.contains(&meta), "{page}");
-    assert!(!server.page("/").await.1.contains("bside-server"));
+    assert_eq!(page.replacen(&meta, "", 1), DASHBOARD, "nothing else is changed");
 }
 
 #[tokio::test]
