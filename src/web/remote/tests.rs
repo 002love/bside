@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode, header};
@@ -13,6 +14,7 @@ use tokio::time::timeout;
 use super::{ServerChoice, find_server};
 use crate::db::Database;
 use crate::update::Distribution;
+use crate::web::autostart::{Autostart, fake::FakeItems};
 use crate::web::server::{start_desktop_server, start_embedded_server};
 use crate::web::tests::make_temp_db_path;
 use crate::web::{EmbeddedServerHandle, UiConfig};
@@ -25,6 +27,7 @@ const SOON: Duration = Duration::from_secs(5);
 struct Bside {
     db_path: PathBuf,
     port: u16,
+    autostart: Option<Arc<Autostart>>,
     handle: Option<EmbeddedServerHandle>,
 }
 
@@ -63,7 +66,10 @@ impl Bside {
     }
 
     async fn start_app(&mut self) {
-        let config = Self::config(&self.db_path, 0);
+        let config = UiConfig {
+            autostart: self.autostart.clone(),
+            ..Self::config(&self.db_path, 0)
+        };
         self.started(start_desktop_server(config).await.expect("start the app"));
     }
 
@@ -79,6 +85,7 @@ impl Bside {
         Self {
             db_path: make_temp_db_path(label),
             port: 0,
+            autostart: None,
             handle: None,
         }
     }
@@ -454,4 +461,50 @@ fn a_stored_address_that_makes_no_sense_does_not_lock_anyone_out() {
     let choice = ServerChoice::load(db_path.clone(), 1).unwrap();
     assert_eq!((choice.address(), choice.server()), (None, None));
     let _ = std::fs::remove_file(db_path);
+}
+
+#[tokio::test]
+async fn the_app_starts_with_the_computer_whichever_bside_it_shows() {
+    let server = Bside::server("autostart-server").await;
+    let mut app = Bside::stopped("autostart-app");
+    let items = FakeItems::default();
+    // From a version that opened its window.
+    items.get().entry = Some("bside".to_string());
+    items.get().command = "bside --background".to_string();
+    let autostart = Autostart::new(app.db_path.clone(), Box::new(items.clone()));
+    app.autostart = Some(autostart.into());
+    app.start_app().await;
+    assert_eq!(items.get().entry.as_deref(), Some("bside --background"));
+
+    let switched = |enabled: bool| (StatusCode::OK, json!({"available": true, "enabled": enabled}));
+    let switch = |enabled: bool| json!({ "enabled": enabled });
+    assert_eq!(app.get("/api/autostart").await, switched(true));
+    let answer = app.json(Method::PUT, "/api/autostart", switch(false)).await;
+    assert_eq!(answer, switched(false));
+    assert_eq!(items.get().entry, None);
+
+    let address = json!({ "address": server.address() });
+    let (status, _) = app.json(Method::PUT, "/api/server", address).await;
+    assert_eq!(status, StatusCode::OK);
+    app.restart_app().await;
+    // It is still about this computer, and the server hears nothing of it.
+    let answer = app.json(Method::PUT, "/api/autostart", switch(true)).await;
+    assert_eq!(answer, switched(true));
+    assert!(items.get().entry.is_some());
+
+    items.get().broken = true;
+    let (status, _) = app.json(Method::PUT, "/api/autostart", switch(false)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(app.get("/api/autostart").await, switched(true));
+}
+
+#[tokio::test]
+async fn only_the_app_can_start_with_the_computer() {
+    let server = Bside::server("autostart-none").await;
+    let (status, answer) = server.get("/api/autostart").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer, json!({"available": false, "enabled": false}));
+    let change = json!({ "enabled": true });
+    let (status, _) = server.json(Method::PUT, "/api/autostart", change).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

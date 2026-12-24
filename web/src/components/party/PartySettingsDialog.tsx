@@ -24,7 +24,7 @@ export interface PartySettingsDialogProps {
   onOpenLinks: () => void;
 }
 
-/** Room settings for a running party. Every change applies at once, like the app's settings. */
+/** Room settings, also for the next party. Every change applies at once, like the app's settings. */
 export function PartySettingsDialog({
   open,
   onOpenChange,
@@ -70,8 +70,8 @@ export function PartySettingsDialog({
                     transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
                   }}
                   className={cn(
-                    'pointer-events-auto flex max-h-[calc(100dvh-24px)] w-full flex-col overflow-hidden bg-[var(--surface-overlay)] text-white shadow-[var(--shadow-modal)] ring-1 ring-white/[0.09] outline-none',
-                    'rounded-t-[20px] sm:max-h-[min(760px,calc(100dvh-48px))] sm:w-[560px] sm:rounded-[18px]',
+                    'edge-b pointer-events-auto flex max-h-[calc(100dvh-24px)] w-full flex-col overflow-hidden bg-[var(--surface-overlay)] text-white shadow-[var(--shadow-modal)] ring-1 ring-white/[0.09] outline-none',
+                    'rounded-t-[20px] sm:max-h-[min(760px,calc(100dvh-48px))] sm:w-[560px] sm:rounded-[18px] sm:pb-0',
                   )}
                 >
                   <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-5 py-4">
@@ -158,28 +158,30 @@ function RoomSettingsBody({
         onDeviceChange={(id) => void party.updateSettings({ device_id: id })}
       />
 
-      <SettingsSection title="Link">
-        <SettingsGroup>
-          <SettingsRow
-            label="Make a new link"
-            description="The current QR code and link stop working. Guests scan the new one to get back in."
-            control={
-              <SettingsButton
-                onClick={() => void party.regenerateCode()}
-                disabled={party.pendingAction !== null}
-              >
-                <RefreshCw
-                  className={cn(
-                    'h-3.5 w-3.5',
-                    party.pendingAction === 'regenerate' && 'animate-spin',
-                  )}
-                />
-                New link
-              </SettingsButton>
-            }
-          />
-        </SettingsGroup>
-      </SettingsSection>
+      {state.active && (
+        <SettingsSection title="Link">
+          <SettingsGroup>
+            <SettingsRow
+              label="Make a new link"
+              description="The current QR code and link stop working. Guests scan the new one to get back in."
+              control={
+                <SettingsButton
+                  onClick={() => void party.regenerateCode()}
+                  disabled={party.pendingAction !== null}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      party.pendingAction === 'regenerate' && 'animate-spin',
+                    )}
+                  />
+                  New link
+                </SettingsButton>
+              }
+            />
+          </SettingsGroup>
+        </SettingsSection>
+      )}
     </div>
   );
 }

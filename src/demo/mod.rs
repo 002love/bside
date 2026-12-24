@@ -149,14 +149,18 @@ impl DemoRuntime {
             Arc::new(DemoPartyAdapter::new(Arc::clone(&player), Arc::clone(&wake))),
             party_network,
         ));
-        let covers = Arc::clone(&catalog);
+        let (covers, faces) = (Arc::clone(&catalog), Arc::clone(&catalog));
         let jam = JamManager::new(
             Arc::clone(&party),
             Arc::new(DemoListenAlongAdapter::new(Arc::clone(&player))),
         )
-        .with_covers(Arc::new(move |uri| {
-            Some(covers.track_cover_url(covers.track_by_uri(uri)?))
-        }));
+        .with_pictures(
+            Arc::new(move |uri| Some(covers.track_cover_url(covers.track_by_uri(uri)?))),
+            Arc::new(move |name| {
+                let mut people = faces.people.iter();
+                Some(faces.avatar_url(people.position(|person| person.name == name)?))
+            }),
+        );
         let sim = LiveSim::new(
             Arc::clone(&catalog),
             Arc::clone(&live),
@@ -244,6 +248,7 @@ impl DemoRuntime {
                 embeds: Some(embeds),
                 updates: None,
                 server_choice: None,
+                autostart: None,
                 password: None,
                 relay_until,
             },

@@ -33,9 +33,9 @@ const COVER_LAYOUT_ID = 'now-playing-cover';
 const COVER_MOVE = { duration: 0.45, ease: EASE_OUT_EXPO };
 
 const STAGE_CLASS: Record<Arrangement, string> = {
-  cover: 'items-center justify-center px-4 pt-4 pb-44 sm:px-8 sm:pb-32',
+  cover: 'items-center justify-center px-4 pt-4 pb-44 sm:px-8 sm:pb-32 short:pt-0 short:pb-24',
   split:
-    'flex-col gap-3 px-4 pt-2 pb-40 sm:px-8 sm:pb-28 md:flex-row md:items-center md:justify-center md:gap-[4vw] md:pr-[4vw] md:pl-[6vw] md:pt-4',
+    'flex-col gap-3 px-4 pt-2 pb-40 sm:px-8 sm:pb-28 md:flex-row md:items-center md:justify-center md:gap-[4vw] md:pr-[4vw] md:pl-[6vw] md:pt-4 short:pt-0 short:pb-24 md:short:pl-8',
   text: '',
 };
 
@@ -348,7 +348,7 @@ function NowPlayingView({
       exit={{ opacity: 0, transition: { duration: 0.16, ease: 'easeOut' } }}
       transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
       className={cn(
-        'fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
+        'edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
         !chromeVisible && 'cursor-none',
       )}
     >
@@ -365,7 +365,7 @@ function NowPlayingView({
             key="record"
             aria-label="Song lyrics"
             exit={{ opacity: 0, transition: { duration: 0.16 } }}
-            className="absolute inset-0"
+            className="absolute inset-0 [--lyrics-clear:env(safe-area-inset-left)]"
           >
             <RecordLyrics
               {...view}
@@ -463,8 +463,8 @@ function NowPlayingView({
                     transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                     className={
                       isSplit
-                        ? 'flex shrink-0 gap-3 px-2 pt-1 text-left max-md:items-center md:w-[min(32vw,54vh)] md:flex-col md:gap-[2.6vh] md:p-0'
-                        : 'flex w-full flex-col items-center gap-6 text-center sm:gap-8'
+                        ? 'flex shrink-0 gap-3 px-2 pt-1 text-left max-md:items-center md:w-[min(32vw,54vh)] md:flex-col md:gap-[2.6vh] md:p-0 md:short:w-[34vh] md:short:gap-2'
+                        : 'flex w-full flex-col items-center gap-6 text-center sm:gap-8 short:flex-row short:justify-center short:text-left'
                     }
                   >
                     {/* The same cover in both places, so it moves there instead of coming back */}
@@ -475,7 +475,7 @@ function NowPlayingView({
                       style={{ borderRadius: 4 }}
                       className={cn(
                         'overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]',
-                        isSplit ? 'w-11 shrink-0 md:w-full' : 'w-[min(84vw,50vh)] shrink',
+                        isSplit ? 'w-11 shrink-0 md:w-full' : 'w-[min(84vw,50vh)] shrink short:shrink-0',
                       )}
                     >
                       <CoverArt
@@ -498,7 +498,7 @@ function NowPlayingView({
                         'relative z-[1]',
                         isSplit
                           ? 'min-w-0 flex-1 md:w-full md:flex-none'
-                          : 'flex w-full max-w-[min(92vw,68vh+30vw)] flex-col items-center',
+                          : 'flex w-full max-w-[min(92vw,68vh+30vw)] flex-col items-center short:w-auto short:min-w-0 short:items-start',
                       )}
                     >
                       <h2
@@ -541,7 +541,7 @@ function NowPlayingView({
                       // text for a moment, which would let it jump.
                       isSplit
                         ? 'h-full w-full flex-1'
-                        : 'absolute inset-0 px-4 pt-2 pb-40 sm:px-8 sm:pb-24 lg:px-16',
+                        : 'absolute inset-0 px-4 pt-2 pb-40 sm:px-8 sm:pb-24 lg:px-16 short:pt-0',
                     )}
                   >
                     <LyricsView {...view} room={isSplit ? 'beside' : 'screen'} />

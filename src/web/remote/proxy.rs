@@ -15,6 +15,7 @@ use url::Url;
 
 use super::ServerChoice;
 use crate::update::UpdateHub;
+use crate::web::autostart::Autostart;
 use crate::web::error::ApiError;
 use crate::web::guard::{RequestGuard, local_request_guard};
 use crate::web::password::{COOKIE_HTTP, COOKIE_HTTPS};
@@ -347,6 +348,7 @@ async fn forward(
 struct AppState {
     proxy: Proxy,
     updates: Arc<UpdateHub>,
+    autostart: Option<Arc<Autostart>>,
 }
 
 impl FromRef<AppState> for Proxy {
@@ -367,9 +369,19 @@ impl FromRef<AppState> for Option<Arc<ServerChoice>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<Autostart>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.autostart.clone()
+    }
+}
+
 /// The dashboard of the server for the window on this computer. It carries the session, so it
 /// keeps other websites out the same way as a dashboard of its own.
-pub fn build_proxy_router(proxy: Proxy, updates: Arc<UpdateHub>) -> Router {
+pub fn build_proxy_router(
+    proxy: Proxy,
+    updates: Arc<UpdateHub>,
+    autostart: Option<Arc<Autostart>>,
+) -> Router {
     Router::new()
         .nest("/api", app_routes().fallback(forward))
         .fallback(forward)
@@ -377,5 +389,9 @@ pub fn build_proxy_router(proxy: Proxy, updates: Arc<UpdateHub>) -> Router {
             RequestGuard::default(),
             local_request_guard,
         ))
-        .with_state(AppState { proxy, updates })
+        .with_state(AppState {
+            proxy,
+            updates,
+            autostart,
+        })
 }

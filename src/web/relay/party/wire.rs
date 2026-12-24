@@ -94,6 +94,9 @@ pub enum GuestAction {
         /// Whether they hear the music too, with a bside of their own.
         #[serde(default, skip_serializing_if = "is_false")]
         listens: bool,
+        /// Their picture on Spotify. Only those who listen have one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_url: Option<String>,
     },
     Search {
         query: String,
@@ -167,9 +170,11 @@ impl GuestAction {
             Self::Join {
                 name: given,
                 listens,
+                image_url,
             } => Self::Join {
                 name: name(given),
                 listens,
+                image_url: spotify_image(image_url),
             },
             Self::Search { query } if query.chars().count() > MAX_TEXT_CHARS => {
                 return Err("Search query is too long");
@@ -181,7 +186,7 @@ impl GuestAction {
                 guest_name: name(wish.guest_name),
                 name: wish.name.map(|n| cut(&n, MAX_TEXT_CHARS)),
                 artist_name: wish.artist_name.map(|n| cut(&n, MAX_TEXT_CHARS)),
-                cover_url: cover(wish.cover_url),
+                cover_url: spotify_image(wish.cover_url),
                 duration_ms: wish.duration_ms.map(track_ms),
                 play_now: wish.play_now,
             }),
@@ -347,8 +352,68 @@ pub struct Person {
     /// Only good for telling people apart in this room.
     pub id: u32,
     pub name: String,
+    /// Missing without a picture on Spotify, or if any bside or relay in between is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
     #[serde(default)]
     pub sync: Sync,
+}
+
+/// What the relay shows of a room to somebody who has the link and has not joined yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    /// The relay's clock, which `position_timestamp_ms` is from.
+    pub now_ms: i64,
+    pub name: String,
+    /// Of a party there is only the name.
+    pub is_jam: bool,
+    #[serde(default)]
+    pub people: Vec<Person>,
+    #[serde(default)]
+    pub track: Option<Track>,
+    #[serde(default)]
+    pub is_playing: bool,
+    #[serde(default)]
+    pub position_ms: i64,
+    #[serde(default)]
+    pub position_timestamp_ms: i64,
+}
+
+impl Look {
+    pub fn of(room: &Room, now_ms: i64) -> Self {
+        let player = &room.player;
+        let look = Self {
+            now_ms,
+            name: room.room_name.clone(),
+            is_jam: false,
+            people: Vec::new(),
+            track: None,
+            is_playing: false,
+            position_ms: 0,
+            position_timestamp_ms: 0,
+        };
+        let Some(jam) = &room.jam else { return look };
+        Self {
+            is_jam: true,
+            people: jam.people.clone(),
+            track: player.track.clone(),
+            is_playing: player.is_playing && !player.is_paused,
+            position_ms: player.position_ms,
+            position_timestamp_ms: player.position_timestamp_ms,
+            ..look
+        }
+    }
+
+    pub fn checked(self) -> Self {
+        let people = self.people.into_iter().take(MAX_PEOPLE);
+        Self {
+            name: cut(&self.name, MAX_NAME_CHARS),
+            people: people.map(Person::checked).collect(),
+            track: self.track.map(Track::checked),
+            position_ms: track_ms(self.position_ms),
+            ..self
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -418,7 +483,9 @@ pub struct You {
     pub person: Option<u32>,
 }
 
-fn cover(url: Option<String>) -> Option<String> {
+/// A cover or somebody's picture, if it is from Spotify. Browsers load it, so a foreign address
+/// would tell its owner who looks.
+pub fn spotify_image(url: Option<String>) -> Option<String> {
     url.filter(|url| spotify_cover_url(url).is_some())
 }
 
@@ -477,6 +544,7 @@ impl From<JamRoom> for Jam {
         let person = |person: JamPerson| Person {
             id: person.id,
             name: person.name,
+            image_url: person.image_url,
             sync: person.sync,
         };
         Self {
@@ -494,15 +562,33 @@ impl From<JamRoom> for Jam {
 
 impl Jam {
     fn checked(self) -> Self {
-        let person = |person: Person| Person {
-            name: cut(&person.name, MAX_NAME_CHARS),
-            ..person
-        };
         let people = self.people.into_iter().take(MAX_PEOPLE);
         Self {
-            people: people.map(person).collect(),
+            people: people.map(Person::checked).collect(),
             next: self.next.map(QueuedTrack::checked),
             ..self
+        }
+    }
+}
+
+impl Person {
+    fn checked(self) -> Self {
+        Self {
+            name: cut(&self.name, MAX_NAME_CHARS),
+            image_url: spotify_image(self.image_url),
+            ..self
+        }
+    }
+}
+
+impl Track {
+    fn checked(self) -> Self {
+        Self {
+            uri: cut(&self.uri, MAX_URI_CHARS),
+            name: text(&self.name),
+            all_artists: text(&self.all_artists),
+            cover_url: spotify_image(self.cover_url),
+            duration_ms: track_ms(self.duration_ms),
         }
     }
 }
@@ -513,7 +599,7 @@ impl QueuedTrack {
             uri: cut(&self.uri, MAX_URI_CHARS),
             name: text(&self.name),
             artist_name: text(&self.artist_name),
-            cover_url: cover(self.cover_url),
+            cover_url: spotify_image(self.cover_url),
         }
     }
 }
@@ -531,13 +617,7 @@ impl Room {
                 },
                 position_ms: track_ms(player.position_ms),
                 duration_ms: track_ms(player.duration_ms),
-                track: player.track.map(|track| Track {
-                    uri: cut(&track.uri, MAX_URI_CHARS),
-                    name: text(&track.name),
-                    all_artists: text(&track.all_artists),
-                    cover_url: cover(track.cover_url),
-                    duration_ms: track_ms(track.duration_ms),
-                }),
+                track: player.track.map(Track::checked),
                 queue_next: player
                     .queue_next
                     .into_iter()
@@ -607,7 +687,7 @@ impl Request {
             track_uri: cut(&self.track_uri, MAX_URI_CHARS),
             track_name: text(&self.track_name),
             artist_name: text(&self.artist_name),
-            cover_url: cover(self.cover_url),
+            cover_url: spotify_image(self.cover_url),
             guest_name: cut(&self.guest_name, MAX_NAME_CHARS),
             duration_ms: self.duration_ms.map(track_ms),
             ..self
@@ -672,7 +752,7 @@ impl Answer {
                         uri: cut(&item.uri, MAX_URI_CHARS),
                         name: text(&item.name),
                         all_artists: text(&item.all_artists),
-                        cover_url: cover(item.cover_url),
+                        cover_url: spotify_image(item.cover_url),
                         duration_ms: item.duration_ms.map(track_ms),
                     })
                     .collect(),

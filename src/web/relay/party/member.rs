@@ -1,11 +1,13 @@
 //! A guest of a Jam who comes with a bside of their own instead of a browser.
 //!
 //! It uses the same addresses as the guest page, so it can do no more than anybody with the link.
-//! The relay learns the name, what is added to the queue and how well the music is followed.
+//! The relay learns the name and the address of the picture on Spotify, what is added to the queue
+//! and how well the music is followed.
 
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
+use chrono::Utc;
 use reqwest::redirect::Policy;
 use reqwest::{RequestBuilder, Response};
 use serde::Deserialize;
@@ -18,8 +20,9 @@ use super::clock::RelayClock;
 use super::rooms::new_guest_id;
 use super::server::GUEST_COOKIE;
 use super::wire::{self, GuestAction, MAX_HOST_MESSAGE_BYTES, Request, Wish, You};
-use crate::jam::{JamAnswer, JamTrack, RoomNow, RoomSong};
-use crate::party::jam::{JamAct, JamPerson};
+use crate::jam::clock::{Sample, offset_ms};
+use crate::jam::{JamAnswer, JamFace, JamLook, JamTrack, LookStatus, RoomNow, RoomSong};
+use crate::party::jam::{HOST_PERSON, JamAct, JamPerson};
 use crate::party::{
     GuestTrackMetadataHint, PartyError, PartyErrorCode, PartyRequestStatus, is_room_code,
     normalize_room_code,
@@ -29,6 +32,8 @@ use crate::web::relay::read_capped;
 
 /// A little more than the relay waits for the host.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
+/// Somebody waits for it to decide whether they join.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(4);
 /// The relay sends something at least every 20 seconds.
 const SILENCE_LIMIT: Duration = Duration::from_secs(45);
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
@@ -147,9 +152,45 @@ impl RoomClient {
             .ok_or_else(|| nonsense("This address does not answer like a bside relay."))
     }
 
+    /// Looks into the room without entering it.
+    pub async fn look(&self) -> JamLook {
+        match tokio::time::timeout(LOOK_TIMEOUT, self.ask_to_look()).await {
+            Ok(Ok(look)) => look,
+            Ok(Err(err)) if err.code == PartyErrorCode::RoomNotFound => JamLook {
+                status: LookStatus::Over,
+                ..Default::default()
+            },
+            // Relays from before this answer like that too.
+            Ok(Err(_)) | Err(_) => JamLook::default(),
+        }
+    }
+
+    async fn ask_to_look(&self) -> Result<JamLook, PartyError> {
+        let asked_ms = Utc::now().timestamp_millis();
+        let request = self.http.get(format!("{}/look", self.link.url()));
+        let response = request.send().await.map_err(|_| unreachable_relay())?;
+        let answered_ms = Utc::now().timestamp_millis();
+        if response.status() != StatusCode::OK {
+            return Err(refusal(response).await);
+        }
+        let body = read_capped(response, MAX_ANSWER_BYTES).await;
+        let look = body.and_then(|body| serde_json::from_slice::<wire::Look>(&body).ok());
+        let look = look
+            .ok_or_else(|| nonsense("This address does not answer like a bside relay."))?
+            .checked();
+        let clock = Sample {
+            asked_ms,
+            theirs_ms: look.now_ms,
+            answered_ms,
+        };
+        Ok(look_from(look, offset_ms(&[clock]).unwrap_or(0)))
+    }
+
     /// Enters the room, also again after the relay forgot about us.
-    pub async fn join(&self, name: &str) -> Result<JamAnswer, PartyError> {
-        let body = json!({ "name": name, "listens": true });
+    pub async fn join(&self, name: &str, image_url: Option<&str>) -> Result<JamAnswer, PartyError> {
+        // The relay would not pass on any other address, so it does not need to hear of it.
+        let image_url = wire::spotify_image(image_url.map(str::to_string));
+        let body = json!({ "name": name, "listens": true, "image_url": image_url });
         let answer: WithYou = self.post("join", body.to_string()).await?;
         let you = answer
             .you
@@ -243,6 +284,31 @@ fn parse_event(event: &[u8]) -> Option<RoomEvent> {
     }
 }
 
+/// `offset_ms` is what to add to our time to get the relay's.
+fn look_from(look: wire::Look, offset_ms: i64) -> JamLook {
+    let face = |person: wire::Person| JamFace {
+        is_host: person.id == HOST_PERSON,
+        name: person.name,
+        image_url: person.image_url,
+    };
+    if !look.is_jam {
+        return JamLook {
+            status: LookStatus::Party,
+            name: look.name,
+            ..Default::default()
+        };
+    }
+    JamLook {
+        status: LookStatus::Open,
+        name: look.name,
+        people: look.people.into_iter().map(face).collect(),
+        track: look.track.map(JamTrack::from),
+        is_playing: look.is_playing,
+        position_ms: look.position_ms,
+        position_timestamp_ms: look.position_timestamp_ms.saturating_sub(offset_ms),
+    }
+}
+
 fn unreachable_relay() -> PartyError {
     PartyError::new(PartyErrorCode::Offline, "The relay cannot be reached.")
 }
@@ -307,6 +373,18 @@ impl From<wire::QueuedTrack> for JamTrack {
     }
 }
 
+impl From<wire::Track> for JamTrack {
+    fn from(track: wire::Track) -> Self {
+        Self {
+            uri: track.uri,
+            name: track.name,
+            artist_name: track.all_artists,
+            cover_url: track.cover_url,
+            duration_ms: Some(track.duration_ms).filter(|ms| *ms > 0),
+        }
+    }
+}
+
 impl From<Request> for RoomSong {
     fn from(song: Request) -> Self {
         Self {
@@ -335,6 +413,7 @@ impl From<wire::Room> for RoomNow {
         let person = |person: wire::Person| JamPerson {
             id: person.id,
             name: person.name,
+            image_url: person.image_url,
             sync: person.sync,
         };
         Self {
@@ -346,13 +425,7 @@ impl From<wire::Room> for RoomNow {
             is_normal_speed: (player.playback_speed - 1.0).abs() < 0.01,
             position_ms: player.position_ms,
             at_ms: player.position_timestamp_ms,
-            track: player.track.map(|track| JamTrack {
-                uri: track.uri,
-                name: track.name,
-                artist_name: track.all_artists,
-                cover_url: track.cover_url,
-                duration_ms: Some(track.duration_ms).filter(|ms| *ms > 0),
-            }),
+            track: player.track.map(JamTrack::from),
             next: next.map(JamTrack::from),
             songs: room.requests.into_iter().map(RoomSong::from).collect(),
         }

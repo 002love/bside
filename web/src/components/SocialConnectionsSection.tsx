@@ -368,7 +368,7 @@ export function SocialConnectionsSection({
           <div
             role="tablist"
             aria-label="Social connections"
-            className="inline-flex max-w-full items-center overflow-x-auto rounded-[8px] border border-white/[0.08] bg-white/[0.03] p-0.5"
+            className="isolate inline-flex max-w-full items-center overflow-x-auto rounded-[8px] border border-white/[0.08] bg-white/[0.03] p-0.5"
           >
             {subTabs.map((tab) => {
               const active = subTab === tab.key;
@@ -382,8 +382,8 @@ export function SocialConnectionsSection({
                   className={cn(
                     'tactile-press relative inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium sm:h-8 transition-colors cursor-pointer select-none',
                     active
-                      ? 'text-white'
-                      : 'text-[var(--ink-secondary)] hover:text-white',
+                      ? 'z-0 text-white'
+                      : 'z-10 text-[var(--ink-secondary)] hover:text-white',
                   )}
                 >
                   {active && (

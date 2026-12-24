@@ -134,6 +134,7 @@ describe('Onboarding', () => {
     // Recording started meanwhile; that must not turn a first run into a plain sign-in.
     await click('Continue');
     expect(text()).toContain('Good to know');
+    expect(text()).toContain('Keep bside running');
     await click('Open bside');
     expect(onClose).toHaveBeenCalledTimes(1);
   });

@@ -12,6 +12,21 @@
   --container-roomy: 87.5rem;
 }
 
+/* The page reaches to the edges of a phone. These keep content clear of the camera (held sideways)
+   and of the line at the bottom; the background goes on behind them. There is none for the top:
+   the status bar has its own space above the page (see index.html). */
+@utility edge-x {
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+
+@utility edge-b {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* A phone held sideways: there is width, but no height to put things under each other. */
+@custom-variant short (@media (max-height: 30rem));
+
 /* transitions-ds tokens: primitive scale (omitting --ease-out and --ease-in-out
    so Tailwind v4's ease-out / ease-in-out utilities keep their curves),
    followed by the semantic --motion-* layer. */
@@ -196,6 +211,22 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* An iPhone zooms into text fields smaller than this and never zooms back out. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* Opened from the home screen, the page stays put when a finger pulls at its bars. */
+@media (display-mode: standalone) {
+  html {
+    overscroll-behavior: none;
   }
 }
 
@@ -620,19 +651,21 @@
   --face: calc(var(--u) * 19);
   --face-scale: 1;
   --sleeve: calc(var(--u) * 29);
-  --sleeve-x: calc(var(--u) * 4.6);
+  /* Fullscreen on a phone held sideways, the camera is at this side. */
+  --clear: var(--lyrics-clear, 0px);
+  --sleeve-x: calc(var(--u) * 4.6 + var(--clear));
   --sleeve-y: calc(50cqh - var(--u) * 17);
   --name-w: var(--sleeve);
-  --words-x: calc(var(--u) * 41.2);
-  --words-w: calc(100cqw - var(--u) * 59.7);
+  --words-x: calc(var(--u) * 41.2 + var(--clear));
+  --words-w: calc(100cqw - var(--u) * 59.7 - var(--clear));
   --words-y: calc(50cqh - var(--u) * 1.5);
   --hero: calc(var(--u) * 5.4);
 }
 
 .lyrics-record-room[data-text-only] {
   --disc-x: calc(100cqw - var(--u) * 3);
-  --words-x: calc(var(--u) * 4.6);
-  --words-w: calc(100cqw - var(--u) * 21);
+  --words-x: calc(var(--u) * 4.6 + var(--clear));
+  --words-w: calc(100cqw - var(--u) * 21 - var(--clear));
   --hero: calc(var(--u) * 8.4);
 }
 

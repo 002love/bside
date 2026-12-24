@@ -805,6 +805,15 @@ async fn guessing_codes_is_limited_but_guests_stay_in() {
         find(room.code(), None, now),
         Some(Refused::TooMany(_))
     ));
+    // Nothing came from the host yet, and looks have a limit of their own.
+    let looks = (0..121).map(|_| parties.look(&room, house, now).err().unwrap());
+    let looks: Vec<_> = looks.collect();
+    assert!(
+        looks[..120]
+            .iter()
+            .all(|refused| *refused == Refused::HostAway)
+    );
+    assert!(matches!(looks[120], Refused::TooMany(_)));
     assert_eq!(find(room.code(), Some(&guest), now), None);
     assert_eq!(find(room.code(), None, now + Duration::from_secs(61)), None);
 
@@ -829,6 +838,38 @@ async fn guessing_codes_is_limited_but_guests_stay_in() {
     ));
     drop(tabs);
     assert!(parties.watch(&room, &guest).is_ok());
+}
+
+/// Nobody can join while the host's bside is offline, so there is nothing to look at either.
+#[tokio::test]
+async fn a_look_needs_the_host() {
+    let parties = Parties::new([1; 32], 10);
+    let now = Instant::now();
+    let house = "203.0.113.9".parse().unwrap();
+    let room = parties.open(None, house, now).unwrap();
+    let line = room.connect(tokio::sync::mpsc::channel(1).0);
+    assert_eq!(parties.look(&room, house, now), Err(Refused::HostAway));
+    let state = json!({
+        "sent_at_ms": 1,
+        "room": {
+            "status": "open", "room_name": "Jam", "max_tracks_per_guest": 3,
+            "require_name": false, "guest_count": 1, "requests": [],
+            "jam": { "everyone_controls": true, "people": [{ "id": 0, "name": "Maya" }] },
+            "player": {
+                "is_playing": true, "is_paused": true, "is_buffering": false,
+                "playback_speed": 1.0, "position_ms": 1, "position_timestamp_ms": 2,
+                "duration_ms": 3, "track": null, "queue_next": [],
+            },
+        },
+    });
+    room.update(line, serde_json::from_value(state).unwrap(), now, 1);
+    let look = parties.look(&room, house, now).unwrap();
+    assert_eq!(
+        (look.people[0].name.as_str(), look.is_playing),
+        ("Maya", false)
+    );
+    room.disconnect(line, now);
+    assert_eq!(parties.look(&room, house, now), Err(Refused::HostAway));
 }
 
 #[test]
@@ -949,10 +990,58 @@ fn a_party_sends_nothing_that_came_with_jams() {
     let action = json!({ "do": "join", "name": "Sam" });
     let read: GuestAction = serde_json::from_value(action.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), action);
+    // Whoever has no picture on Spotify is told of as before there were any.
+    let person = json!({ "id": 1, "name": "Sam", "sync": "in_sync" });
+    let read: wire::Person = serde_json::from_value(person.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), person);
     let action = json!({ "do": "queue", "track_uri": SONG });
     let read: GuestAction = serde_json::from_value(action).unwrap();
     let sent = serde_json::to_value(&read).unwrap();
     assert!(sent.get("play_now").is_none(), "{sent}");
+}
+
+#[test]
+fn pictures_only_come_from_spotify() {
+    let long = format!("https://i.scdn.co/image/{}", "a".repeat(300));
+    let addresses = [
+        COVER,
+        "https://evil.example/pixel.png",
+        "http://i.scdn.co/image/a",
+        "/demo-art/avatar/1",
+        long.as_str(),
+    ];
+    let people = addresses.map(|url| json!({ "id": 1, "name": "Sam", "image_url": url }));
+    let jam = json!({ "everyone_controls": true, "people": people });
+    let room = json!({
+        "status": "open", "room_name": "Jam", "max_tracks_per_guest": 3, "require_name": false,
+        "guest_count": 1, "requests": [], "jam": jam,
+        "player": {
+            "is_playing": true, "is_paused": false, "is_buffering": false, "playback_speed": 1.0,
+            "position_ms": 1, "position_timestamp_ms": 2, "duration_ms": 3, "track": null,
+            "queue_next": [],
+        },
+    });
+    let room: wire::Room = serde_json::from_value(room).unwrap();
+    let look = wire::Look::of(&room, 5).checked();
+    let wanted = [Some(COVER), None, None, None, None];
+    let shown = |people: &[wire::Person]| {
+        let urls = people.iter().map(|person| person.image_url.clone());
+        urls.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown(&room.checked().jam.unwrap().people),
+        wanted.map(|url| url.map(String::from))
+    );
+    assert_eq!(shown(&look.people), wanted.map(|url| url.map(String::from)));
+
+    for (url, wanted) in addresses.into_iter().zip(wanted) {
+        let action = json!({ "do": "join", "listens": true, "image_url": url });
+        let action: GuestAction = serde_json::from_value(action).unwrap();
+        let GuestAction::Join { image_url, .. } = action.checked().unwrap() else {
+            panic!("not a join");
+        };
+        assert_eq!(image_url.as_deref(), wanted);
+    }
 }
 
 #[test]

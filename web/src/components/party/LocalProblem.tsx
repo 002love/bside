@@ -4,7 +4,12 @@ import { partyLanCommand } from '@/lib/partyApi';
 import type { PartyNetworkInfo } from '@/types/party';
 
 function Command({ children }: { children: ReactNode }) {
-  return <code className="font-mono text-[0.92em] text-white select-all">{children}</code>;
+  // Moves to a line of its own before it breaks in the middle.
+  return (
+    <code className="inline-block max-w-full font-mono text-[0.92em] break-words text-white select-all">
+      {children}
+    </code>
+  );
 }
 
 /** Why most guests cannot open the local address, and what helps. `null` when they can. */

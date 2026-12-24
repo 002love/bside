@@ -740,6 +740,7 @@ async fn test_auth_endpoints_and_embedded_server_lifecycle() {
         api_token: None,
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
+        autostart: None,
         password: false,
         keep_port: false,
     })
@@ -919,6 +920,7 @@ async fn test_embedded_server_accepts_configured_allowed_hosts() {
         api_token: None,
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
+        autostart: None,
         password: false,
         keep_port: false,
     })
@@ -1652,6 +1654,7 @@ async fn embedded_server_exposes_persisted_notification_hub() {
         api_token: None,
         distribution: crate::update::Distribution::Cli,
         no_update_check: true,
+        autostart: None,
         password: false,
         keep_port: false,
     })

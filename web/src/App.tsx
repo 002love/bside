@@ -6,6 +6,7 @@ import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { DownloadDialog } from '@/components/demo/DownloadDialog';
+import { JamDoor, type JamInvite } from '@/components/jam/JamDoor';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
@@ -193,6 +194,8 @@ function AppShell() {
   const listenAlong = useListenAlongState();
   const partyHost = usePartyHost();
   const jam = useJam();
+  /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
+  const [jamInvite, setJamInvite] = useState<JamInvite | null>(null);
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
   // between them) and the followed host's, ready before they're needed.
@@ -596,6 +599,28 @@ function AppShell() {
     setNowPlayingOpen(false);
     navigateTab(tab);
   };
+  // One press and the room is there. Everything that can be set about it waits inside.
+  const openJam = () => {
+    if (jam.state?.role === 'none' && jam.state.can_start) void jam.start();
+    openFromPlayer('jam');
+  };
+  const openParty = () => {
+    if (partyHost.state && !partyHost.state.active) void partyHost.start();
+    openFromPlayer('party');
+  };
+
+  const closeJamDoor = (tab?: NavKey) => {
+    setJamInvite(null);
+    clearJamLink(tab);
+  };
+  const enterJam = () => {
+    setNowPlayingOpen(false);
+    if (jamLink) closeJamDoor('jam');
+    else {
+      setJamInvite(null);
+      navigateTab('jam');
+    }
+  };
 
   // Pages share one scroll container, and each opens at its top.
   const mainRef = useRef<HTMLElement | null>(null);
@@ -614,7 +639,7 @@ function AppShell() {
           className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
         >
           {publicDemo && <DemoStrip onGet={handleGetBside} />}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="edge-x flex min-h-0 flex-1 overflow-hidden">
             <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
               <Sidebar
                 activeTab={activeTab}
@@ -732,8 +757,8 @@ function AppShell() {
                     jamListeners={jamListeners}
                     onOpenFriend={handleOpenFriend}
                     onSelectPlaylist={handleSelectPlaylist}
-                    onOpenParty={() => navigateTab('party')}
-                    onOpenJam={() => navigateTab('jam')}
+                    onOpenParty={openParty}
+                    onOpenJam={openJam}
                     onConnectSpotify={handleOpenConnectSpotify}
                   />
                 </PageTransition>
@@ -763,8 +788,7 @@ function AppShell() {
                   <JamTab
                     jam={jam}
                     profile={visibleAccountProfile}
-                    invitation={jamLink}
-                    onInvitationDone={clearJamLink}
+                    onOpenLink={(link) => setJamInvite({ link })}
                   />
                 </PageTransition>
               )}
@@ -868,10 +892,10 @@ function AppShell() {
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => openFromPlayer('listen-along')}
             partyGuests={party?.guests ?? null}
-            onOpenParty={() => openFromPlayer('party')}
+            onOpenParty={openParty}
             jam={jam}
             jamOpen={activeTab === 'jam' && !nowPlayingOpen}
-            onOpenJam={() => openFromPlayer('jam')}
+            onOpenJam={openJam}
           />
 
           {!nowPlayingOpen && (
@@ -948,6 +972,15 @@ function AppShell() {
           hasArchive={friends.length > 0}
           onConnected={handleSpotifyConnected}
           onClose={() => setOnboardingOpen(false)}
+        />
+        <JamDoor
+          jam={jam}
+          profile={visibleAccountProfile}
+          invite={jamInvite ?? (jamLink ? { link: jamLink } : null)}
+          isBlocked={startScreenOpen || !startSettled || settingsOpen}
+          onInvite={setJamInvite}
+          onEnter={enterJam}
+          onClose={() => closeJamDoor()}
         />
         <DemoWelcome
           open={demoWelcomeOpen}

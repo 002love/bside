@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "bside"
-version = "0.24.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -512,9 +512,12 @@ dependencies = [
 
 [[package]]
 name = "bside-desktop"
-version = "0.24.0"
+version = "0.26.0"
 dependencies = [
+ "anyhow",
  "bside",
+ "objc2",
+ "objc2-app-kit",
  "open",
  "rustix 1.1.6",
  "serde_json",

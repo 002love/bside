@@ -5,8 +5,9 @@
 
 ### Structure
 - Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (Playlists, History), **You** (Stats, Taste match). Sidebar on desktop, bottom tabs on phones. New features go into one of them, not next to them.
-- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open.
-- A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button. Any website can open such a link, so it never does anything by itself.
+- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
+- A room shows people and music. Everything that can be set about it, and its end, waits behind three dots (`room/RoomMenu.tsx`). Its start page has no settings either.
+- A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button over the page. Any website can open such a link, so it never does anything by itself, asks no server that this bside does not use anyway, and ignores a click in its first moments.
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
@@ -27,7 +28,7 @@
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
-   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
+   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). The rooms are records too: in a Jam everyone sits on the rim, with a ring in the color of the cover when they hear the same (`jam/JamRecord.tsx`), and at a party the sleeve is the QR code (`party/PartyStage.tsx`). They have no gradient. The paper of a QR code takes the color of the cover and stays light enough to scan (`lib/tintedPaper.ts`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
 5. **Real Dynamic Accent Colors Everywhere (`web/src/lib/extractColor.ts`)**:
    - Use `useCoverAccent(imageUrl, seed, spotifyColorInt)` on tracks, playlists, and friend profiles!
    - Spread the extracted `palette.accent` color directly to:
@@ -47,18 +48,25 @@
    - Nothing a person needs to read is smaller than 12px; names and rows are 13–14px (`text-xs` is 13px here). Only avatar initials, the explicit badge and heatmap axes may go lower.
    - `--ink-muted` is for details that can be missed. Anything needed to understand a row uses `--ink-secondary`.
    - Touch targets on phones are at least 40px tall.
+   - Text fields are 16px on an iPhone, which otherwise zooms in and stays there. `index.css` sees to that.
 
-8. **Floating Surfaces Are Solid, Never Stacked Glass**:
+8. **On the Home Screen of a Phone**:
+   - bside can be put there and then opens without a browser around it (`web/public/manifest.webmanifest`). Settings → bside says how, only on phones, and nothing else in the app asks for it.
+   - The page reaches to the edges. Backgrounds go all the way, content stays clear of the camera and of the line at the bottom: `edge-x` and `edge-b` on every bar and every full screen view. The top needs nothing, the status bar is above the page.
+   - `short:` is a phone held sideways. What stands under each other goes next to each other there.
+
+9. **Floating Surfaces Are Solid, Never Stacked Glass**:
    - Modals and popovers use the solid surface tokens in `index.css` (`--surface-overlay` → `--surface-group` → `--surface-raised`), each step a little lighter, separated by `--hairline` borders.
    - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
    - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters (`FiltersPopover`) and the people picker in You stay in lightweight popovers because they are changed while looking at the data. Both list people with `ListenerPicker`.
 
    - Addresses that people outside open are entered in one place, Settings → Links. Where a link is made, it shows the address it has and leads there. Never fill in the address of the page as if it were one of them.
 
-9. **First Run and Empty Pages**:
+10. **First Run and Empty Pages**:
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.
+   - The desktop app turns on starting with the computer by itself, once, after the first sign-in. The last step of the first run says so in one line, Settings → About has the switch. It then starts without a window; only a person opens one.
    - The desktop app can show the bside of a server. The first screen offers that in one line of text under the button, Settings → Account has it later. While it is connected, every screen that can keep people out (the lock screen, `unreachable.html`) also has the way back to **bside on this computer**. Use `bsideOrigin()` from `lib/server.ts` for the address of bside, never `window.location`.
    - The sleeves and faces on side A are drawn in `art.tsx`. Don't load real covers before someone signs in.
    - The public demo (`bside demo` on any address but your own computer) opens on one such screen too (`web/src/components/demo/`), once per browser, and keeps a strip on top that says it is a demo. Both have **Get bside**, which opens the download window (`DownloadDialog.tsx`, also at `/#download`): the visitor's own system first, and after the click what to do with the file. A real bside and a local demo never show any of this.
@@ -66,6 +74,7 @@
 
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).
+- A sliding `layoutId` pill always passes under the labels: the row is `isolate`, the chosen option `z-0`, the others `z-10`. Without that it covers the labels on its way to the right or down.
 
 ## Player Bar (`web/src/components/PlayerBar.tsx`)
 - Track on the left, transport and seek line in the middle, tools on the right. The outer columns are equally wide at every size, so the play button is always in the middle of the window.

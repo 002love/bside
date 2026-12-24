@@ -643,6 +643,7 @@ jobs:
           cp "${BIN_PATH}" "${PKG_DIR}/bside-desktop"
           chmod +x "${PKG_DIR}/bside-desktop"
           cp "src-tauri/icons/icon.png" "${PKG_DIR}/bside.png"
+          cp LICENSE "${PKG_DIR}/LICENSE"
           printf '%s\n' \
             '[Desktop Entry]' \
             'Name=bside' \
@@ -653,6 +654,7 @@ jobs:
             'Type=Application' \
             'Categories=AudioVideo;Audio;Music;' \
             'MimeType=x-scheme-handler/bside;' \
+            'StartupWMClass=bside-desktop' \
             > "${PKG_DIR}/bside.desktop"
           tar -czf "dist/bside-${TAG}-x86_64-linux-desktop.tar.gz" -C "${STAGE_DIR}" "bside-${TAG}-x86_64-linux-desktop"
           rm -rf "${STAGE_DIR}"
@@ -661,6 +663,28 @@ jobs:
           if [ -z "$(ls -A dist)" ]; then
             echo "No Linux desktop installer bundles were collected from ${BUNDLE_DIR}" >&2
             exit 1
+          fi
+
+      # An older tag that is built again has no recipe of its own.
+      - name: Checkout the current packaging files
+        uses: actions/checkout@v7
+        with:
+          path: current
+          sparse-checkout: |
+            packaging
+            scripts
+
+      - name: Build the Arch Linux package
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          set -euo pipefail
+          current/scripts/arch-package.sh "${TAG}" dist
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            cargo tauri signer sign --app-version "${TAG#v}" dist/bside-x86_64-linux.pkg.tar.zst
           fi
 
       - name: Upload Linux desktop release artifacts
@@ -734,7 +758,7 @@ jobs:
           set -euo pipefail
           cd dist
           shopt -s nullglob
-          files=(*.tar.gz *.zip *.dmg *.msi *-setup.exe *.AppImage *.deb *.rpm)
+          files=(*.tar.gz *.zip *.dmg *.msi *-setup.exe *.AppImage *.deb *.rpm *.pkg.tar.zst)
           LC_ALL=C sha256sum "${files[@]}" | LC_ALL=C sort -k 2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
@@ -755,6 +779,7 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/*.rpm
+            dist/*.pkg.tar.zst
             dist/*-desktop.tar.gz
             dist/SHA256SUMS.txt
             dist/latest.json
@@ -838,7 +863,7 @@ jobs:
           set -euo pipefail
           cd dist
           shopt -s nullglob
-          files=(*.tar.gz *.zip *.dmg *.msi *-setup.exe *.AppImage *.deb *.rpm)
+          files=(*.tar.gz *.zip *.dmg *.msi *-setup.exe *.AppImage *.deb *.rpm *.pkg.tar.zst)
           LC_ALL=C sha256sum "${files[@]}" | LC_ALL=C sort -k 2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 

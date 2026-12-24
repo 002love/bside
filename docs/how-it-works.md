@@ -23,7 +23,7 @@ bside runs as a single tokio process. A librespot session, restored from cached 
 
 ## The desktop app and a server
 
-The app can show the bside of a server instead of its own ([how to](docker.md#one-history-for-the-server-and-the-app)). It then starts no Spotify session and leaves its database alone. The window still talks to a server on `127.0.0.1`, which passes everything on to the other bside (`src/web/remote/`). That small server holds the session cookie, writes the address of the other bside into the page, reads its notifications from `GET /api/notifications/stream`, answers `/api/server` and `/api/update` itself, and explains when the other bside is away. The dashboard comes from the server too, so it always fits the API behind it. Switching starts the app again.
+The app can show the bside of a server instead of its own ([how to](docker.md#one-history-for-the-server-and-the-app)). It then starts no Spotify session and leaves its database alone. The window still talks to a server on `127.0.0.1`, which passes everything on to the other bside (`src/web/remote/`). That small server holds the session cookie, writes the address of the other bside into the page, reads its notifications from `GET /api/notifications/stream`, answers `/api/server`, `/api/autostart` and `/api/update` itself, and explains when the other bside is away. The dashboard comes from the server too, so it always fits the API behind it. Switching starts the app again.
 
 ## Jams
 
@@ -53,10 +53,11 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
 | `GET /listen-along`, `GET /listen-along/stream` (SSE), `POST /listen-along/{start,stop,resync}`, `PATCH /listen-along/settings` | Listen Along |
-| `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined |
+| `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,look,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined. `look` shows who is in one before you join |
 | `GET /jam/search`, `POST /jam/{queue,queue/move,queue/remove}` | The queue everyone in it shares |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
 | `GET /notifications/stream` (SSE) | Notifications for a desktop app that shows this bside |
 | `GET /server`, `PUT /server`, `DELETE /server` | Which bside the desktop app shows. Only the app can change it. |
+| `GET /autostart`, `PUT /autostart` | Whether the desktop app starts with the computer. Only the app can change it. |
 | `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, automatic check, update of the desktop app |
 

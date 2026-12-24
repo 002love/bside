@@ -11,6 +11,7 @@ use crate::jam::sim::{Delays, SimSpotify};
 use crate::listen_along::{ListenAlongError, ListenAlongPlayCommand, ListenAlongPlayerAdapter};
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::{PlayerDevice, TrackSource};
+use crate::web::live::AccountProfile;
 use crate::web::player_hub::player_error_to_listen_along_error;
 
 /// Farther apart than this, two people in one room would hear an echo.
@@ -274,6 +275,7 @@ impl ListenAlongPlayerAdapter for Remote {
 
 struct Bside {
     spotify: Arc<Spotify>,
+    live: Arc<LiveHub>,
     router: Router,
     party: Arc<PartyManager>,
     _shutdown: watch::Sender<bool>,
@@ -292,10 +294,11 @@ impl Bside {
         ));
         let jam = JamManager::new(Arc::clone(&party), remote);
         let (shutdown, until) = watch::channel(false);
+        let live = Arc::new(LiveHub::new(15, true));
         let router = build_router_with_options(
             db_path.clone(),
             db_path.with_extension("cache"),
-            Arc::new(LiveHub::new(15, true)),
+            Arc::clone(&live),
             Arc::clone(&hub),
             Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
                 hub,
@@ -313,11 +316,26 @@ impl Bside {
         );
         Self {
             spotify,
+            live,
             router,
             party,
             _shutdown: shutdown,
             _db: TempFile(db_path),
         }
+    }
+
+    async fn has_picture(&self, url: &str) {
+        let profile = AccountProfile {
+            user_uri: "spotify:user:me".to_string(),
+            username: "me".to_string(),
+            display_name: "Me".to_string(),
+            image_url: Some(url.to_string()),
+        };
+        self.live.set_account_profile(Some(profile)).await;
+    }
+
+    async fn look(&self, link: &str) -> Value {
+        self.post("/api/jam/look", json!({ "link": link })).await
     }
 
     async fn call(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
@@ -984,16 +1002,192 @@ async fn other_websites_cannot_make_bside_join() {
     let host = Bside::start(&relay.url, 61);
     let friend = Bside::start(&relay.url, 62);
     let link = host.start_jam().await;
-    let body = json!({ "link": link }).to_string();
-    let request = Request::post("/api/jam/join")
-        .header(header::HOST, "127.0.0.1:18990")
-        .header(header::ORIGIN, "https://evil.example")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .unwrap();
-    let response = friend.router.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    for path in ["/api/jam/join", "/api/jam/look"] {
+        let body = json!({ "link": link }).to_string();
+        let request = Request::post(path)
+            .header(header::HOST, "127.0.0.1:18990")
+            .header(header::ORIGIN, "https://evil.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let response = friend.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
     assert_eq!(friend.jam().await["role"], "none");
+}
+
+fn faces(jam: &Value) -> Vec<Option<&str>> {
+    let people = jam["people"].as_array().unwrap().iter();
+    people.map(|person| person["image_url"].as_str()).collect()
+}
+
+const MAYA: &str = "https://i.scdn.co/image/ab6775700000ee85aaaaaaaaaaaaaaaaaaaaaaaa";
+const SAM: &str = "https://i.scdn.co/image/ab6775700000ee85bbbbbbbbbbbbbbbbbbbbbbbb";
+/// Whoever owns this would learn who looks at the Jam.
+const FOREIGN: &str = "https://evil.example/pixel.png";
+
+#[tokio::test]
+async fn people_have_their_pictures_from_spotify() {
+    let relay = TestRelay::start(10).await;
+    let [host, friend, other] = [0, 1, 2].map(|n| Bside::start(&relay.url, 71 + n));
+    host.has_picture(MAYA).await;
+    friend.has_picture(SAM).await;
+    other.has_picture(FOREIGN).await;
+    host.spotify.play(1);
+    let link = host.start_jam().await;
+    assert_eq!(faces(&host.jam().await), [Some(MAYA)]);
+    friend.join(&link, "Sam").await;
+    host.sees("Sam", |jam| faces(jam) == [Some(MAYA), Some(SAM)])
+        .await;
+    other.join(&link, "Kim").await;
+    let everyone = [Some(MAYA), Some(SAM), None];
+    host.sees("everyone", |jam| faces(jam) == everyone).await;
+    friend.sees("everyone", |jam| faces(jam) == everyone).await;
+
+    // The relay restarts and knows nobody anymore.
+    relay.stop().await;
+    friend
+        .sees("no relay", |jam| jam["connection"] == "reconnecting")
+        .await;
+    let _relay = relay.restart().await;
+    friend
+        .sees("everyone again", |jam| {
+            jam["connection"] == "online" && faces(jam)[..2] == everyone[..2]
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_picture_can_change_and_never_comes_from_elsewhere() {
+    let relay = TestRelay::start(10).await;
+    let host = Bside::start(&relay.url, 75);
+    let link = host.start_jam().await;
+    let guest = TestGuest::new(&link, "203.0.113.9");
+    let join = async |body: Value| {
+        let (status, answer) = guest.post("join", body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    };
+    let shows = async |what: &str, wanted: Option<&str>| {
+        host.sees(what, |jam| faces(jam) == [None, wanted]).await;
+    };
+    // As a bside from before there were pictures joins.
+    join(json!({ "name": "Sam", "listens": true })).await;
+    shows("no picture", None).await;
+    join(json!({ "name": "Sam", "listens": true, "image_url": SAM })).await;
+    shows("a picture", Some(SAM)).await;
+    join(json!({ "name": "Sam", "listens": true, "image_url": MAYA })).await;
+    shows("another picture", Some(MAYA)).await;
+    join(json!({ "name": "Sam", "listens": true, "image_url": FOREIGN })).await;
+    shows("no foreign picture", None).await;
+
+    // Somebody in a browser hears nothing and is not among the faces.
+    let phone = TestGuest::new(&link, "203.0.113.10");
+    let (status, _) = phone
+        .post("join", json!({ "name": "Phone", "image_url": SAM }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let jam = host
+        .sees("the phone", |jam| {
+            names(jam, "people") == ["Host", "Sam", "Phone"]
+        })
+        .await;
+    assert_eq!(faces(&jam), [None, None, None]);
+}
+
+#[tokio::test]
+async fn a_look_shows_the_jam_and_joins_nobody() {
+    let relay = TestRelay::start_with_clock(10, 437_000).await;
+    let [host, friend, stranger] = [0, 1, 2].map(|n| Bside::start(&relay.url, 81 + n));
+    host.has_picture(MAYA).await;
+    host.spotify.play(1);
+    let link = host.start_jam().await;
+    friend.join(&link, "Sam").await;
+    let look = eventually("both of them", async || {
+        let look = stranger.look(&link).await;
+        (look["people"].as_array().unwrap().len() == 2 && look["is_playing"] == true)
+            .then_some(look)
+    })
+    .await;
+    assert_eq!(look["status"], "open");
+    assert_eq!(look["name"], host.jam().await["name"]);
+    let people = json!([
+        { "name": "Me", "image_url": MAYA, "is_host": true },
+        { "name": "Sam", "image_url": null, "is_host": false },
+    ]);
+    assert_eq!(look["people"], people);
+    assert_eq!(look["track"]["uri"], uri(1));
+    assert_eq!(look["track"]["artist_name"], "Someone");
+    assert_eq!(look["track"]["cover_url"], COVER);
+    // By our own clock, although the relay's is wrong by minutes.
+    let number = |field: &str| look[field].as_i64().unwrap();
+    let (_, hears_ms) = host.spotify.hears().unwrap();
+    let shown_ms = number("position_ms") + now_ms() - number("position_timestamp_ms");
+    assert!((shown_ms - hears_ms).abs() < 1_500, "{shown_ms} {hears_ms}");
+
+    assert_eq!(stranger.jam().await["role"], "none");
+    assert_eq!(names(&host.jam().await, "people"), ["Me", "Sam"]);
+    host.post("/api/jam/leave", json!({})).await;
+    let over = eventually("the end", async || {
+        Some(stranger.look(&link).await).filter(|look| look["status"] == "over")
+    });
+    assert_eq!(over.await, nothing("over"));
+}
+
+/// What a look answers that shows nothing.
+fn nothing(status: &str) -> Value {
+    json!({
+        "status": status, "name": "", "people": [], "track": null, "is_playing": false,
+        "position_ms": 0, "position_timestamp_ms": 0,
+    })
+}
+
+#[tokio::test]
+async fn a_look_tells_a_party_from_a_jam() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let friend = Bside::start(&relay.url, 85);
+    let link = host.start_online().await;
+    let look = eventually("the party", async || {
+        Some(friend.look(&link).await).filter(|look| look["status"] == "party")
+    })
+    .await;
+    let name = "Host's Party Queue";
+    let mut wanted = nothing("party");
+    wanted["name"] = name.into();
+    assert_eq!(look, wanted);
+}
+
+#[tokio::test]
+async fn a_look_calls_no_server_but_the_own_relay() {
+    let relay = TestRelay::start(10).await;
+    let friend = Bside::start(&relay.url, 91);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let elsewhere = format!("http://{}/p/ABCD2345", listener.local_addr().unwrap());
+    assert_eq!(friend.look(&elsewhere).await, nothing("unknown"));
+    let called = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+    assert!(called.is_err(), "somebody called");
+
+    let refused = friend.refuses("/api/jam/look", json!({ "link": "https://example.com/" }));
+    assert_eq!(refused.await, "invalid_input");
+    let wrong = format!("{}/p/WRNGCDE2", relay.url);
+    assert_eq!(friend.look(&wrong).await, nothing("over"));
+}
+
+#[tokio::test]
+async fn a_look_at_an_older_or_missing_relay_knows_nothing() {
+    // It knows all the other addresses, and says to this one what it says to any wrong one.
+    let app = axum::Router::new()
+        .route("/p/{code}/join", axum::routing::post(async || "{}"))
+        .fallback(crate::web::error::api_not_found);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let friend = Bside::start(&url, 95);
+    let link = format!("{url}/p/ABCD2345");
+    assert_eq!(friend.look(&link).await, nothing("unknown"));
+    server.abort();
+    let _ = server.await;
+    assert_eq!(friend.look(&link).await, nothing("unknown"));
 }
 
 #[tokio::test]

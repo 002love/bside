@@ -57,11 +57,12 @@ const ROWS: Row[] = [
   {
     system: 'linux',
     name: 'Linux',
-    note: 'Ubuntu and Debian, Fedora, or any other',
+    note: 'Ubuntu and Debian, Fedora, Arch, or any other',
     icon: <LinuxIcon />,
     installers: [
       { id: 'deb', label: '.deb' },
       { id: 'rpm', label: '.rpm' },
+      { id: 'arch', label: 'Arch' },
       { id: 'appimage', label: 'AppImage' },
     ],
   },
@@ -89,6 +90,11 @@ const SIGN_IN = (
   </>
 );
 const RUN_IN_FOLDER = 'Open a terminal in the folder with the file and run:';
+const INSTALL_COMMANDS = {
+  deb: 'apt install',
+  rpm: 'dnf install',
+  arch: 'pacman -U',
+};
 
 /** What to do with the file, with the warnings that Windows and macOS are going to show. */
 function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[] {
@@ -124,10 +130,11 @@ function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[
       ];
     case 'deb':
     case 'rpm':
+    case 'arch':
       return [
         <>
           {RUN_IN_FOLDER}
-          <Command>{`sudo ${installer === 'deb' ? 'apt' : 'dnf'} install ./${name}`}</Command>
+          <Command>{`sudo ${INSTALL_COMMANDS[installer]} ./${name}`}</Command>
         </>,
         SIGN_IN,
       ];
@@ -239,7 +246,13 @@ function Choice({
                 {row.note}
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:pl-10">
+            <div
+              className={cn(
+                'flex flex-wrap gap-2',
+                // Next to more than two buttons the text would be a narrow column.
+                row.installers.length > 2 ? 'w-full pl-10' : 'max-sm:w-full max-sm:pl-10',
+              )}
+            >
               {row.installers.map(({ id, label }) => {
                 const file = files[id];
                 return (
@@ -434,7 +447,7 @@ export function DownloadDialog({ open, onClose }: { open: boolean; onClose: () =
                     y: 14,
                     transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
                   }}
-                  className="pointer-events-auto relative max-h-[92dvh] w-full max-w-[620px] overflow-y-auto overscroll-contain rounded-t-[20px] border border-[var(--hairline-strong)] bg-[#111114] p-6 pb-8 text-white shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none sm:rounded-[20px] sm:p-8"
+                  className="pointer-events-auto relative max-h-[92dvh] w-full max-w-[620px] overflow-y-auto overscroll-contain rounded-t-[20px] border border-[var(--hairline-strong)] bg-[#111114] p-6 pb-[max(2rem,calc(env(safe-area-inset-bottom)+0.5rem))] text-white shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none sm:rounded-[20px] sm:p-8"
                 >
                   <DownloadPages />
                   <Dialog.Close

@@ -8,6 +8,8 @@ export interface QrCodeProps {
   size?: number;
   className?: string;
   label?: string;
+  /** Behind the dark modules. Has to stay light, or cameras do not find them. */
+  paper?: string;
 }
 
 /** Light modules kept around the code so phone cameras can find its edges. */
@@ -22,6 +24,7 @@ export const QrCode = memo(function QrCode({
   size = 180,
   className,
   label = 'QR code for the party link',
+  paper = '#ffffff',
 }: QrCodeProps) {
   const drawing = useMemo(() => {
     if (!value) return null;
@@ -60,7 +63,7 @@ export const QrCode = memo(function QrCode({
       shapeRendering="crispEdges"
       className={cn('block shrink-0', className)}
     >
-      <rect width={extent} height={extent} rx={radius} fill="#ffffff" shapeRendering="auto" />
+      <rect width={extent} height={extent} rx={radius} fill={paper} shapeRendering="auto" />
       {drawing && <path d={drawing.d} fill="#09090b" />}
     </svg>
   );

@@ -34,7 +34,7 @@ To show where a song really ends, bside asks Spotify for the Crossfade setting o
 
 ### Update check
 
-bside asks GitHub for the number of the newest version when it starts and then every 6 hours. If GitHub cannot be reached, it tries again after about an hour. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → About**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.
+bside asks GitHub for the number of the newest version when it starts and then every 6 hours. If GitHub cannot be reached, it tries again after about an hour. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → bside**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.
 
 ### Desktop app connected to your server
 
@@ -66,9 +66,9 @@ It goes through the same relay by default, so guests can join from any network. 
 
 ### Jam
 
-A [Jam](jam.md) goes through the same relay as the party queue. bside contacts it when you start a Jam, press **Join** or paste a link on the Jam page, not before, and stops when you leave. For the host everything under [Party queue](#party-queue) is true here too, except that a Jam cannot do without a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
+A [Jam](jam.md) goes through the same relay as the party queue. bside contacts it when you start or join a Jam, and stops when you leave. When you open somebody's link and the Jam goes through the relay your bside uses itself, it also asks that relay who is in there, so you can see it before you join. It never calls another server before you press **Join**. For the host everything under [Party queue](#party-queue) is true here too, except that a Jam cannot do without a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
 
-- **What the relay passes on**: the names of the people who listen, which are their Spotify display names; whether each of them hears the same, is paused or has a problem such as a closed Spotify; and what they do in the room, such as a skip or a new song. Everyone with the link can see the names.
+- **What the relay passes on**: the names of the people who listen, which are their Spotify display names, and the addresses of their Spotify profile pictures; whether each of them hears the same, is paused or has a problem such as a closed Spotify; and what they do in the room, such as a skip or a new song. Everyone with the link can see who is in the Jam and what plays, also without joining. Their browser loads the pictures from Spotify's CDN.
 - **What never leaves your bside**: your Spotify login and tokens. Each bside controls only its own Spotify, and nobody else's can be reached through the relay. No music goes through it either.
 - **If you join**: the relay you connect to is the one in the link, so it may belong to somebody else. It sees your IP address, like any server, and tells it to the host's bside. It can tell your bside which song to play, pause or seek to, and nothing else.
 - **The address of your bside**: if you enter it on the page behind a link, it stays in your browser and is not sent to the relay.

@@ -662,6 +662,9 @@ async fn friends_come_to_a_jam_in_the_demo() {
     let link = "https://bside.dentry.rocks/p/ABCD2345";
     let (status, refused) = post(&app, "/api/jam/join", json!({ "link": link })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (status, look) = post(&app, "/api/jam/look", json!({ "link": link })).await;
+    assert_eq!(status, StatusCode::OK, "{look}");
+    assert_eq!(look["status"], "unknown");
 
     let (status, started) = post(&app, "/api/jam/start", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{started}");
@@ -678,6 +681,16 @@ async fn friends_come_to_a_jam_in_the_demo() {
     assert!(link.starts_with("http://127.0.0.1:"), "{link}");
     let people = jam["people"].as_array().expect("people");
     assert_eq!(people.len(), 3, "{jam}");
+    let has_face = |person: &Value| {
+        let url = person["image_url"].as_str();
+        url.is_some_and(|url| url.starts_with("/demo-art/avatar/"))
+    };
+    assert!(people.iter().all(has_face), "{jam}");
+    let (_, look) = post(&app, "/api/jam/look", json!({ "link": link })).await;
+    assert_eq!(look["status"], "open", "{look}");
+    assert!(look["track"]["cover_url"].is_string(), "{look}");
+    let seen = look["people"].as_array().expect("people");
+    assert!(seen.len() == 3 && seen.iter().all(has_face), "{look}");
     let song = &jam["queue"][0];
     assert_eq!(song["added_by"], people[1]["name"], "{jam}");
     assert!(song["cover_url"].is_string(), "{jam}");

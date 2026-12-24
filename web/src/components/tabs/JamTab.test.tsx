@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { UseJamResult } from '@/hooks/useJam';
 import type { JamPerson, JamSong, JamState } from '@/types/jam';
 import { JamTab } from './JamTab';
@@ -81,10 +81,9 @@ const LISTENING: JamState = {
 let container: HTMLDivElement;
 let root: Root;
 let jam: UseJamResult;
+let onOpenLink: Mock<(link: string | null) => void>;
 
-let onInvitationDone: () => void;
-
-const render = (state: JamState, invitation: string | null = null) => {
+const render = (state: JamState, more: Partial<UseJamResult> = {}) => {
   const done = () => vi.fn(() => Promise.resolve(true));
   jam = {
     state,
@@ -101,27 +100,21 @@ const render = (state: JamState, invitation: string | null = null) => {
     addSong: done(),
     moveSong: done(),
     removeSong: done(),
+    ...more,
   };
-  onInvitationDone = vi.fn();
+  onOpenLink = vi.fn();
   return act(async () =>
-    root.render(
-      <JamTab
-        jam={jam}
-        profile={null}
-        invitation={invitation}
-        onInvitationDone={onInvitationDone}
-      />,
-    ),
+    root.render(<JamTab jam={jam} profile={null} onOpenLink={onOpenLink} />),
   );
 };
-const byLabel = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
 const button = (text: string) =>
-  [...container.querySelectorAll('button')].find((el) => el.textContent?.trim() === text);
-const paste = (text: string, target: Element = document.body) =>
+  [...document.querySelectorAll('button')].find((el) => el.textContent?.trim() === text);
+const openMenu = () => click(byLabel('More about this Jam'));
+const type = (input: HTMLInputElement, text: string) =>
   act(async () => {
-    const event = new Event('paste', { bubbles: true, cancelable: true });
-    Object.assign(event, { clipboardData: { getData: () => text } });
-    target.dispatchEvent(event);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 const click = (el: HTMLElement | null | undefined) => act(async () => el!.click());
 
@@ -137,88 +130,33 @@ afterEach(async () => {
 });
 
 describe('without a Jam', () => {
-  it('starts one, or joins one only when asked to', async () => {
+  it('starts one, or asks about the one behind a link', async () => {
     await render(NO_JAM);
     await click(button('Start a Jam'));
     expect(jam.start).toHaveBeenCalledOnce();
-    expect(button('Join')!.disabled).toBe(true);
 
     const input = container.querySelector('input')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, LINK);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await type(input, 'https://open.spotify.com/track/1');
+    expect(onOpenLink).not.toHaveBeenCalled();
+    await act(async () => input.form!.requestSubmit());
+    expect(container.textContent).toContain('This is not a link to a Jam.');
+    await type(input, ` ${LINK}`);
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(LINK);
     expect(jam.join).not.toHaveBeenCalled();
-    await click(button('Join'));
-    expect(jam.join).toHaveBeenCalledWith(LINK);
   });
 
-  it('joins as soon as the link is pasted, wherever on the page', async () => {
-    await render(NO_JAM);
-    await paste('https://open.spotify.com/track/1');
-    expect(jam.join).not.toHaveBeenCalled();
-    await paste(` ${LINK}\n`);
-    expect(jam.join).toHaveBeenCalledExactlyOnceWith(LINK);
-    await paste(LINK, container.querySelector('input')!);
-    expect(jam.join).toHaveBeenCalledTimes(2);
-
-    const elsewhere = document.createElement('input');
-    container.append(elsewhere);
-    await paste(LINK, elsewhere);
-    elsewhere.remove();
-    expect(jam.join).toHaveBeenCalledTimes(2);
+  it('shows the room as soon as somebody starts one', async () => {
+    await render(NO_JAM, { pending: 'start' });
+    expect(button('Start a Jam')).toBeUndefined();
+    expect(container.textContent).toContain('Making a link…');
+    expect(button('Invite')!.disabled).toBe(true);
   });
 
-  it('says how the last one was over', async () => {
-    await render({ ...NO_JAM, ended: 'removed' });
+  it('says how the last one was over, and what is missing', async () => {
+    await render({ ...NO_JAM, ended: 'removed', can_start: false });
     expect(container.textContent).toContain('The host removed you from the Jam.');
-  });
-});
-
-describe('an invitation', () => {
-  it('waits for the button', async () => {
-    await render(NO_JAM, LINK);
-    expect(container.querySelector('h1')!.textContent).toBe('Join the Jam?');
-    expect(container.textContent).toContain('relay.example');
-    expect(jam.join).not.toHaveBeenCalled();
-    await click(button('Join'));
-    expect(jam.leave).not.toHaveBeenCalled();
-    expect(jam.join).toHaveBeenCalledExactlyOnceWith(LINK);
-    expect(onInvitationDone).toHaveBeenCalledOnce();
-  });
-
-  it('can be turned down', async () => {
-    await render(NO_JAM, LINK);
-    await click(button('Not now'));
-    expect(jam.join).not.toHaveBeenCalled();
-    expect(onInvitationDone).toHaveBeenCalledOnce();
-  });
-
-  it('stays there if joining does not work', async () => {
-    await render(NO_JAM, LINK);
-    vi.mocked(jam.join).mockResolvedValue(false);
-    await click(button('Join'));
-    expect(onInvitationDone).not.toHaveBeenCalled();
-  });
-
-  it('ends an own Jam only when told to, and before it joins the other one', async () => {
-    const other = 'https://relay.example/p/WXYZ6789';
-    await render(HOSTING, other);
-    expect(container.textContent).toContain('It ends for everyone in it');
-    expect(jam.leave).not.toHaveBeenCalled();
-    vi.mocked(jam.leave).mockResolvedValue(false);
-    await click(button('End mine and join'));
-    expect(jam.join).not.toHaveBeenCalled();
-    vi.mocked(jam.leave).mockResolvedValue(true);
-    await click(button('End mine and join'));
-    expect(jam.join).toHaveBeenCalledExactlyOnceWith(other);
-  });
-
-  it('to the Jam somebody is in already just shows that one', async () => {
-    await render(LISTENING, `${LINK}/`);
-    expect(container.querySelector('h1')!.textContent).toBe('Now playing');
-    expect(onInvitationDone).toHaveBeenCalledOnce();
-    expect(jam.join).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('A Jam needs a relay.');
+    expect(button('Start a Jam')!.disabled).toBe(true);
   });
 });
 
@@ -228,13 +166,82 @@ describe('in a Jam', () => {
     expect(container.querySelector('h1')!.textContent).toBe('Now playing');
     expect(container.textContent).toContain('In sync');
     expect(byLabel('In this Jam')!.textContent).toContain('Sam');
-    await click(byLabel('Remove Sam from the Jam'));
-    expect(jam.removePerson).toHaveBeenCalledWith('r_sam');
-    expect(byLabel('Remove Maya from the Jam')).toBeNull();
-    await click(container.querySelector<HTMLElement>('[role="switch"]'));
+    await openMenu();
+    await click(document.querySelector<HTMLElement>('[role="menuitemcheckbox"]'));
     expect(jam.setEveryoneControls).toHaveBeenCalledWith(false);
     await click(button('End Jam'));
     expect(jam.leave).toHaveBeenCalledOnce();
+  });
+
+  it('lets the host remove people from the list of everyone', async () => {
+    await render(HOSTING);
+    expect(byLabel('Remove Sam from the Jam')).toBeNull();
+    await click([...byLabel('In this Jam')!.querySelectorAll('button')].at(-1));
+    expect(byLabel('Remove Maya from the Jam')).toBeNull();
+    await click(byLabel('Remove Sam from the Jam'));
+    expect(jam.removePerson).toHaveBeenCalledWith('r_sam');
+  });
+
+  it('shows as many people as fit and a number for the others', async () => {
+    const guests = Array.from({ length: 49 }, (_, n) => ({
+      ...sam,
+      id: n + 1,
+      name: `Guest ${n + 1}`,
+      guest_id: `r_${n + 1}`,
+    }));
+    await render({ ...HOSTING, people: [maya, ...guests] });
+    const rim = byLabel('In this Jam')!;
+    expect(rim.querySelectorAll('li')).toHaveLength(7);
+    expect(rim.textContent).toContain('+44');
+    await openMenu();
+    await click(button('Who is here (50)'));
+    expect(byLabel('Remove Guest 49 from the Jam')).not.toBeNull();
+  });
+
+  it('has a free place that copies the link while nobody else is there', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    await render({ ...HOSTING, people: [maya], queue: [] });
+    const place = byLabel('In this Jam')!.querySelectorAll('button');
+    await click(place[place.length - 1]);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(LINK);
+    expect(container.textContent).toContain('Link copied');
+    await click(button('Join a friend’s Jam instead'));
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it('shows the picture of whoever added a song', async () => {
+    const people = [maya, { ...sam, image_url: 'https://i.scdn.co/image/sam' }];
+    await render({ ...HOSTING, people, queue: [song(1), song(2, { added_by: 'Gone' })] });
+    const rows = document.querySelectorAll('section li');
+    expect(rows[0].querySelector('img[src$="/sam"]')).not.toBeNull();
+    expect(rows[1].querySelector('img')).toBeNull();
+    expect(rows[1].textContent).toContain('Gone');
+  });
+
+  it('adds what the search finds, also with the keyboard', async () => {
+    vi.useFakeTimers();
+    const found = [1, 2].map((id) => ({
+      uri: `spotify:track:f${id}`,
+      name: `Found ${id}`,
+      all_artists: 'Artist',
+    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response(JSON.stringify({ items: found })))),
+    );
+    await render(HOSTING);
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const press = (key: string) =>
+      act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    await type(input, 'found');
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    vi.useRealTimers();
+    expect(byLabel('Add Found 2 by Artist')).not.toBeNull();
+    await press('ArrowDown');
+    await press('Enter');
+    expect(jam.addSong).toHaveBeenCalledExactlyOnceWith(found[1]);
+    expect(input.value).toBe('');
   });
 
   it('lets everyone sort the queue, also with the keyboard', async () => {
@@ -253,8 +260,10 @@ describe('in a Jam', () => {
     expect(jam.moveSong).toHaveBeenCalledTimes(2);
     await click(byLabel('Remove Song 2'));
     expect(jam.removeSong).toHaveBeenCalledWith(2);
-    expect(byLabel('Remove Maya from the Jam')).toBeNull();
-    expect(container.querySelector('[role="switch"]')).toBeNull();
+    await openMenu();
+    expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
+    await click(button('Leave'));
+    expect(jam.leave).toHaveBeenCalledOnce();
   });
 
   it('leaves only the own songs to those who may not control', async () => {

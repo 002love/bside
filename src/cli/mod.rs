@@ -648,6 +648,7 @@ pub async fn run() -> Result<()> {
                 api_token,
                 distribution: crate::update::Distribution::detect(),
                 no_update_check,
+                autostart: None,
                 password: true,
                 keep_port: false,
             };

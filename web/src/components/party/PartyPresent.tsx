@@ -8,6 +8,7 @@ import { PixelEq } from '@/components/PixelEq';
 import { QrCode } from '@/components/QrCode';
 import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import type { AccentPalette } from '@/lib/extractColor';
+import { tintedPaper } from '@/lib/tintedPaper';
 
 export interface PartyPresentProps {
   open: boolean;
@@ -79,7 +80,7 @@ function PresentSurface({
         opacity: 0,
         transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
       }}
-      className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-white"
+      className="edge-x edge-b fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-white"
     >
       <AmbientArtGlow palette={palette} intensity="vivid" />
 
@@ -112,7 +113,13 @@ function PresentSurface({
           className="shrink-0 rounded-[28px] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)]"
           style={{ width: 'min(58vh, 80vw, 560px)' }}
         >
-          <QrCode value={url} size={560} className="h-auto w-full" label={`QR code to join ${roomName}`} />
+          <QrCode
+            value={url}
+            size={560}
+            paper={tintedPaper('var(--accent-ember)')}
+            className="h-auto w-full"
+            label={`QR code to join ${roomName}`}
+          />
         </motion.div>
 
         <div className="min-w-0 max-w-[36rem]">

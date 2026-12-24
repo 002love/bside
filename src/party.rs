@@ -603,6 +603,8 @@ impl std::error::Error for PartyError {}
 struct GuestRecord {
     id: String,
     name: String,
+    /// Only for those who listen in a Jam.
+    image_url: Option<String>,
     ip: Option<String>,
     joined_at_ms: i64,
     last_seen_ms: i64,
@@ -618,6 +620,8 @@ struct PartyInner {
     started_at_ms: Option<i64>,
     updated_at_ms: i64,
     host_name: Option<String>,
+    /// The host's picture on Spotify, for the people of a Jam.
+    host_image_url: Option<String>,
     settings: PartySettings,
     guests: HashMap<String, GuestRecord>,
     blocked_ips: HashSet<String>,
@@ -638,6 +642,7 @@ impl PartyInner {
             started_at_ms: None,
             updated_at_ms: 0,
             host_name: None,
+            host_image_url: None,
             settings: PartySettings::default(),
             guests: HashMap::new(),
             blocked_ips: HashSet::new(),
@@ -799,6 +804,7 @@ impl PartyInner {
                 name: sanitized_name
                     .clone()
                     .unwrap_or_else(|| format!("Guest {next_num}")),
+                image_url: None,
                 ip: non_loopback_ip.clone(),
                 joined_at_ms: now_ms,
                 last_seen_ms: now_ms,
