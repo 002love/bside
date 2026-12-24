@@ -17,6 +17,8 @@ export interface PopoverSurfaceProps {
   open: boolean;
   onClose: () => void;
   anchorRef: RefObject<HTMLElement | null>;
+  /** Where to open, if that is not at the button in `anchorRef`. */
+  placeRef?: RefObject<HTMLElement | null>;
   preferredWidth?: number;
   side?: 'auto' | 'top' | 'bottom' | 'right';
   sideOffset?: number;
@@ -42,6 +44,7 @@ export function PopoverSurface({
   open,
   onClose,
   anchorRef,
+  placeRef,
   preferredWidth = 288,
   side = 'auto',
   sideOffset = 8,
@@ -57,7 +60,7 @@ export function PopoverSurface({
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
 
   const updatePosition = useCallback(() => {
-    const anchor = anchorRef.current;
+    const anchor = (placeRef ?? anchorRef).current;
     if (!anchor) return;
 
     const rect = anchor.getBoundingClientRect();
@@ -112,7 +115,7 @@ export function PopoverSurface({
         placedSide: 'bottom',
       });
     }
-  }, [anchorRef, preferredWidth, side, sideOffset, collisionPadding, align]);
+  }, [anchorRef, placeRef, preferredWidth, side, sideOffset, collisionPadding, align]);
 
   useLayoutEffect(() => {
     if (!open) return;

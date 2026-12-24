@@ -126,6 +126,15 @@ export function LyricsIcon(props: PlayerIconProps) {
   );
 }
 
+/** How the lyrics look: a large and a small letter. */
+export function TextSizeIcon(props: PlayerIconProps) {
+  return (
+    <Glyph {...props}>
+      <Line d="M2.6 18.6 7.9 5.2l5.3 13.4M4.5 13.9h6.8M14.9 18.6l3.3-8.2 3.3 8.2M16.1 15.8h4.2" />
+    </Glyph>
+  );
+}
+
 export function HeadphonesIcon(props: PlayerIconProps) {
   return (
     <Glyph {...props}>

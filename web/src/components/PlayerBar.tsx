@@ -15,6 +15,7 @@ import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
+import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { PixelEq } from '@/components/PixelEq';
 import {
@@ -32,6 +33,7 @@ import {
   RepeatIcon,
   RepeatOneIcon,
   ShuffleIcon,
+  TextSizeIcon,
   SlidersIcon,
   SyncIcon,
   VolumeIcon,
@@ -71,9 +73,9 @@ export interface PlayerBarProps {
   onOpenJam?: () => void;
   /** Opens or closes the fullscreen now-playing view. */
   onToggleNowPlaying?: () => void;
-  /** Whether fullscreen lyrics are currently visible. */
+  /** Whether lyrics are on the screen: in the window or, if that is open, in the fullscreen view. */
   lyricsOpen?: boolean;
-  /** Opens fullscreen lyrics (from the dock) or toggles lyrics (inside fullscreen). */
+  /** Shows and hides them there. */
   onToggleLyrics?: () => void;
   /** The fullscreen view is open: the bar floats over it, translucent. */
   immersive?: boolean;
@@ -223,6 +225,7 @@ export function PlayerBar({
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
+  const [textOpen, setTextOpen] = useState(false);
   // The strip has its own settings button; on phones the one in the bar is not there at all.
   const [laPopoverAnchor, setLaPopoverAnchor] = useState<'bar' | 'strip'>('bar');
   const [laPopoverTab, setLaPopoverTab] = useState<'hosts' | 'settings'>('hosts');
@@ -234,6 +237,7 @@ export function PlayerBar({
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
   const laStripBtnRef = useRef<HTMLButtonElement>(null);
   const volumeBtnRef = useRef<HTMLButtonElement>(null);
+  const textBtnRef = useRef<HTMLButtonElement>(null);
 
   const refreshPlayerRef = useRef(player.refresh);
   refreshPlayerRef.current = player.refresh;
@@ -527,7 +531,7 @@ export function PlayerBar({
     </div>
   );
 
-  const anyPopoverOpen = queueOpen || devicesOpen || laPopoverOpen || volumeOpen;
+  const anyPopoverOpen = queueOpen || devicesOpen || laPopoverOpen || volumeOpen || textOpen;
   useEffect(() => {
     onPopoverOpenChange?.(anyPopoverOpen);
   }, [anyPopoverOpen, onPopoverOpenChange]);
@@ -541,7 +545,6 @@ export function PlayerBar({
   // Lyrics, Listen Along, queue and devices. In the fullscreen view they move to its top-right
   // corner (rendered there through a portal, so their state and popovers stay here). That corner
   // is outside the bar, so what shows there can't depend on the bar's own width.
-  const lyricsActive = immersive && lyricsOpen;
   const onColor = immersive;
   // No plates behind the icons, in any state: hovering, or an open popover, turns the icon white.
   const barButton = (active = false, shape = BAR_BUTTON) =>
@@ -558,6 +561,7 @@ export function PlayerBar({
     setDevicesOpen(false);
     setLaPopoverOpen(false);
     setVolumeOpen(false);
+    setTextOpen(false);
   };
 
   const volumeButton = (visibility: string) => (
@@ -579,30 +583,45 @@ export function PlayerBar({
 
   const sideActions = (
     <>
+      {/* In the window these are on the lyrics themselves */}
+      {actionsInTopSlot && lyricsOpen && track && (
+        <InfoTooltip content="Text" side="bottom" className="shrink-0">
+          <button
+            ref={textBtnRef}
+            type="button"
+            onClick={() => {
+              const next = !textOpen;
+              closePopovers();
+              setTextOpen(next);
+            }}
+            aria-label="How lyrics look"
+            aria-expanded={textOpen}
+            className={barButton(textOpen)}
+          >
+            <TextSizeIcon />
+          </button>
+        </InfoTooltip>
+      )}
+
       {onToggleLyrics && (
         <InfoTooltip
-          content={
-            !track
-              ? 'Lyrics'
-              : immersive
-                ? lyricsOpen
-                  ? 'Hide lyrics (L)'
-                  : 'Show lyrics (L)'
-                : 'Lyrics'
-          }
+          content={!track ? 'Lyrics' : lyricsOpen ? 'Hide lyrics (L)' : 'Show lyrics (L)'}
           side={sideTooltipSide}
           className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
         >
           <button
             type="button"
-            disabled={!track && !lyricsActive}
+            disabled={!track && !lyricsOpen}
             onClick={() => {
               closePopovers();
               onToggleLyrics();
             }}
-            aria-label={lyricsActive ? 'Hide lyrics' : 'Show lyrics'}
-            aria-pressed={lyricsActive}
-            className={barButton(lyricsActive)}
+            aria-label={lyricsOpen ? 'Hide lyrics' : 'Show lyrics'}
+            aria-pressed={lyricsOpen}
+            style={
+              lyricsOpen && !onColor ? { color: switchedOnColor(palette.rgb) } : undefined
+            }
+            className={barButton(lyricsOpen)}
           >
             <LyricsIcon />
           </button>
@@ -750,10 +769,10 @@ export function PlayerBar({
       aria-label="Playback controls"
       className={cn(
         // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
-        '@container/bar relative w-full shrink-0 border-t select-none transition-opacity duration-500',
+        '@container/bar relative w-full shrink-0 select-none transition-opacity duration-500',
         immersive
-          ? 'z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
-          : 'z-30 border-[var(--hairline)] bg-[#050507]',
+          ? 'z-[46] bg-gradient-to-t from-black/45 to-transparent'
+          : 'z-30 border-t border-[var(--hairline)] bg-[#050507]',
         // Never fade out from under an open popover.
         immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
       )}
@@ -1348,6 +1367,13 @@ export function PlayerBar({
           </div>
         )}
       </PopoverSurface>
+
+      <LyricsOptionsPopover
+        open={textOpen && lyricsOpen}
+        onClose={() => setTextOpen(false)}
+        anchorRef={textBtnRef}
+        isFullscreen
+      />
 
       {/* Queue Popover */}
       <PopoverSurface

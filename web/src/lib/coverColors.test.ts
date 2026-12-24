@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { fieldFromPixels, glowPixels, oklabToRgb, rgbToOklab } from './coverColors';
+
+type Rgb = [number, number, number];
+
+/** A square picture, painted by a function of its place. */
+function picture(size: number, paint: (x: number, y: number) => Rgb): Uint8ClampedArray {
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) data.set([...paint(x, y), 255], (y * size + x) * 4);
+  }
+  return data;
+}
+
+const chroma = (rgb: Rgb) => {
+  const [, a, b] = rgbToOklab(...rgb);
+  return Math.hypot(a, b);
+};
+const hue = (rgb: Rgb) => {
+  const [, a, b] = rgbToOklab(...rgb);
+  return (Math.atan2(b, a) * 180) / Math.PI;
+};
+
+describe('fieldFromPixels', () => {
+  it('leaves a grey cover grey', () => {
+    const field = fieldFromPixels(picture(24, (x) => [x * 10, x * 10, x * 10]))!;
+    expect(chroma(field)).toBeLessThan(0.01);
+  });
+
+  it('keeps the hue of the cover and is dark enough for white text', () => {
+    for (const paint of [[200, 60, 40], [240, 220, 60], [40, 90, 200], [250, 180, 210]] as Rgb[]) {
+      const field = fieldFromPixels(picture(24, () => paint))!;
+      expect(Math.abs(hue(field) - hue(paint)), `hue of ${paint}`).toBeLessThan(8);
+      expect(rgbToOklab(...field)[0], `lightness of ${paint}`).toBeLessThan(0.4);
+      expect(rgbToOklab(...field)[0], `lightness of ${paint}`).toBeGreaterThan(0.2);
+    }
+  });
+
+  it('takes the background of a portrait, not the skin', () => {
+    const field = fieldFromPixels(
+      picture(24, (x, y) =>
+        x > 6 && x < 18 && y > 6 && y < 18 ? [214, 170, 140] : [40, 110, 120],
+      ),
+    )!;
+    expect(field[2]).toBeGreaterThan(field[0]);
+  });
+
+  it('has nothing to say about an empty picture', () => {
+    expect(fieldFromPixels(new Uint8ClampedArray(24 * 24 * 4))).toBeNull();
+  });
+});
+
+describe('glowPixels', () => {
+  const half = picture(24, (x) => (x < 12 ? [230, 60, 40] : [40, 80, 220]));
+
+  it('keeps the colors where they were and has no edges', () => {
+    const size = 64;
+    const glow = glowPixels(half, 24, size);
+    const at = (x: number): Rgb => {
+      const i = (32 * size + x) * 4;
+      return [glow[i], glow[i + 1], glow[i + 2]];
+    };
+    expect(at(1)[0]).toBeGreaterThan(at(1)[2]);
+    expect(at(62)[2]).toBeGreaterThan(at(62)[0]);
+    for (let x = 1; x < size; x += 1) {
+      const step = Math.max(...at(x).map((c, i) => Math.abs(c - at(x - 1)[i])));
+      expect(step, `at ${x}`).toBeLessThan(20);
+    }
+  });
+
+  it('never gets so light that white text is lost', () => {
+    const glow = glowPixels(picture(24, () => [255, 252, 240]), 24, 16);
+    expect(rgbToOklab(glow[0], glow[1], glow[2])[0]).toBeLessThan(0.45);
+  });
+
+  it('does not invent color for a grey cover', () => {
+    const glow = glowPixels(picture(24, (x) => [x * 10, x * 10, x * 10]), 24, 16);
+    expect(chroma([glow[0], glow[1], glow[2]])).toBeLessThan(0.012);
+  });
+});
+
+describe('oklab', () => {
+  it('goes there and back', () => {
+    for (const rgb of [[0, 0, 0], [255, 255, 255], [12, 200, 99], [180, 20, 240]] as Rgb[]) {
+      oklabToRgb(...rgbToOklab(...rgb)).forEach((channel, i) =>
+        expect(Math.abs(channel - rgb[i])).toBeLessThan(1.5),
+      );
+    }
+  });
+});

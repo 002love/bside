@@ -21,6 +21,7 @@ import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
 import type { FriendOption } from '@/components/FriendMultiSelect';
+import { LyricsPage } from '@/components/lyrics/LyricsPage';
 import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
@@ -49,7 +50,7 @@ import { useWarmPages } from '@/hooks/useWarmPages';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isDownloadLink } from '@/lib/download';
 import { countListeners, jamButtons } from '@/lib/jamApi';
-import { isNowPlayingHotkey } from '@/lib/nowPlaying';
+import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache } from '@/lib/resourceCache';
@@ -80,9 +81,9 @@ function AppShell() {
     focusedContextUri,
     focusedFriendUri,
     jamLink,
-    navigateTab,
-    navigatePlaylist,
-    navigateFriend,
+    navigateTab: routeToTab,
+    navigatePlaylist: routeToPlaylist,
+    navigateFriend: routeToFriend,
     clearPlaylistContext,
     clearJamLink,
   } = useAppRouter();
@@ -117,6 +118,48 @@ function AppShell() {
   const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
   const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
 
+  // Lyrics in the window lie over the page. Going anywhere, also to that very page, puts them away.
+  const [lyricsPageOpen, setLyricsPageOpen] = useState(false);
+  const navigateTab = useCallback(
+    (tab: NavKey) => {
+      setLyricsPageOpen(false);
+      routeToTab(tab);
+    },
+    [routeToTab],
+  );
+  const navigatePlaylist = useCallback(
+    (contextUri: string) => {
+      setLyricsPageOpen(false);
+      routeToPlaylist(contextUri);
+    },
+    [routeToPlaylist],
+  );
+  const navigateFriend = useCallback(
+    (friendUri: string | null) => {
+      setLyricsPageOpen(false);
+      routeToFriend(friendUri);
+    },
+    [routeToFriend],
+  );
+  // The back button and links from outside go around the three above.
+  useEffect(
+    () => setLyricsPageOpen(false),
+    [activeTab, focusedContextUri, focusedFriendUri, jamLink],
+  );
+  // It stays under the fullscreen player until that one is there in full, and is back at once when it
+  // leaves. Otherwise the page below both would flash up in between.
+  const [nowPlayingCovers, setNowPlayingCovers] = useState(false);
+  useEffect(() => {
+    if (!nowPlayingOpen) return;
+    const timer = window.setTimeout(() => setNowPlayingCovers(true), 400);
+    return () => {
+      window.clearTimeout(timer);
+      setNowPlayingCovers(false);
+    };
+  }, [nowPlayingOpen]);
+  const lyricsPageShown = lyricsPageOpen && !(nowPlayingOpen && nowPlayingCovers);
+  const closeLyricsPage = useCallback(() => setLyricsPageOpen(false), []);
+
   const setLyricsPreference = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
     setNowPlayingLyricsOpen((prev) => {
       const value = typeof next === 'function' ? next(prev) : next;
@@ -131,13 +174,16 @@ function AppShell() {
 
   const handleToggleLyricsFromBar = useCallback(() => {
     setFiltersOpen(false);
-    if (!nowPlayingOpen) {
-      setLyricsPreference(true);
-      setNowPlayingOpen(true);
-    } else {
-      setLyricsPreference((prev) => !prev);
-    }
+    if (nowPlayingOpen) setLyricsPreference((prev) => !prev);
+    else setLyricsPageOpen((prev) => !prev);
   }, [nowPlayingOpen, setLyricsPreference]);
+
+  /** The fullscreen view takes the lyrics along if they are open in the window. */
+  const toggleNowPlaying = useCallback(() => {
+    setFiltersOpen(false);
+    if (lyricsPageOpen && !nowPlayingOpen) setLyricsPreference(true);
+    setNowPlayingOpen((prev) => !prev);
+  }, [lyricsPageOpen, nowPlayingOpen, setLyricsPreference]);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
 
@@ -267,20 +313,35 @@ function AppShell() {
       if (settingsOpen || startScreenOpen) return;
       if (isNowPlayingHotkey(event)) {
         event.preventDefault();
-        setFiltersOpen(false);
-        setNowPlayingOpen((prev) => !prev);
+        toggleNowPlaying();
+        return;
+      }
+      if (isLyricsHotkey(event)) {
+        // The fullscreen view has the same key for its own lyrics.
+        if (nowPlayingOpen || document.querySelector('.bside-popover')) return;
+        event.preventDefault();
+        setLyricsPageOpen((prev) => !prev);
         return;
       }
       if (!isFiltersShortcut(event)) return;
-      // Only these two sections have filters, and the fullscreen view covers them.
-      if (nowPlayingOpen || (sectionKey !== 'library' && sectionKey !== 'you')) return;
+      // Only these two sections have filters, and the fullscreen view and the lyrics cover them.
+      if (nowPlayingOpen || lyricsPageOpen) return;
+      if (sectionKey !== 'library' && sectionKey !== 'you') return;
       event.preventDefault();
       setFiltersOpen((prev) => !prev);
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openSettings, settingsOpen, startScreenOpen, nowPlayingOpen, sectionKey]);
+  }, [
+    openSettings,
+    settingsOpen,
+    startScreenOpen,
+    nowPlayingOpen,
+    lyricsPageOpen,
+    sectionKey,
+    toggleNowPlaying,
+  ]);
 
   // Seamless background sync triggered by live activity changes (debounced 1500ms after initial hydration)
   const liveFingerprint = useMemo(() => {
@@ -529,6 +590,8 @@ function AppShell() {
     return keys.join(keys[0] === '⌘' ? '' : '+');
   }, []);
 
+  const canMoveInSong = jamButtons(jam.isOn ? jam.state : null).canMove;
+
   const openFromPlayer = (tab: NavKey) => {
     setNowPlayingOpen(false);
     navigateTab(tab);
@@ -616,6 +679,7 @@ function AppShell() {
             {/* Full-Bleed View Stage (NO centered max-w webpage container!) */}
             <main
               ref={mainRef}
+              inert={lyricsPageOpen}
               className={cn(
                 'min-h-0 flex-1 w-full',
                 isSplitViewport ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
@@ -776,6 +840,16 @@ function AppShell() {
                 </PageTransition>
               )}
             </main>
+            {lyricsPageShown && (
+              <LyricsPage
+                onClose={closeLyricsPage}
+                profile={visibleAccountProfile}
+                avatarMap={avatarMap}
+                isCovered={nowPlayingOpen}
+                fadesIn={!nowPlayingCovers}
+                canMove={canMoveInSong}
+              />
+            )}
           </div>
           </div>
 
@@ -783,11 +857,8 @@ function AppShell() {
           {/* Persistent Full-Width Studio Player Dock */}
           <PlayerBar
             avatarMap={avatarMap}
-            onToggleNowPlaying={() => {
-              setFiltersOpen(false);
-              setNowPlayingOpen((prev) => !prev);
-            }}
-            lyricsOpen={nowPlayingLyricsOpen}
+            onToggleNowPlaying={toggleNowPlaying}
+            lyricsOpen={nowPlayingOpen ? nowPlayingLyricsOpen : lyricsPageOpen}
             onToggleLyrics={handleToggleLyricsFromBar}
             immersive={nowPlayingOpen}
             immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
@@ -861,12 +932,13 @@ function AppShell() {
             open={nowPlayingOpen}
             onClose={() => setNowPlayingOpen(false)}
             avatarMap={avatarMap}
+            profile={visibleAccountProfile}
             onChromeVisibleChange={setNowPlayingChromeVisible}
             topActionsRef={setNowPlayingTopSlot}
             keepChrome={playerPopoverOpen}
             lyricsOpen={nowPlayingLyricsOpen}
             onToggleLyrics={() => setLyricsPreference((prev) => !prev)}
-            canMove={jamButtons(jam.isOn ? jam.state : null).canMove}
+            canMove={canMoveInSong}
           />
         </div>
         {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
