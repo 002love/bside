@@ -157,7 +157,8 @@ impl Song {
     pub fn level(&self, from: f32, to: f32) -> f32 {
         let part = self.loudness(from, to);
         let power = part.iter().map(|db| 10_f32.powf(db / 10.0)).sum::<f32>() / part.len() as f32;
-        10.0 * (power + 1e-6).log10()
+        // In f64: built on a new Linux, log10 of an f32 asks for glibc 2.43 and starts nowhere else.
+        10.0 * f64::from(power + 1e-6).log10() as f32
     }
 
     /// The segment that sounds at a moment.
