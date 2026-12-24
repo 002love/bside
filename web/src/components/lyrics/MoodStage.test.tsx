@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MoodRings } from '@/components/lyrics/MoodRings';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { DEFAULT_LYRICS_PREFS, updateLyricsPrefs } from '@/lib/lyricsPrefs';
@@ -181,5 +182,152 @@ describe('MoodStage', () => {
     await show();
     expect(frames).toHaveLength(0);
     expect(flare()).toBe(0);
+  });
+
+  it('pauses the rAF loop when the document becomes hidden and resumes when visible', async () => {
+    let visibility: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    });
+    try {
+      await show();
+      draw(100);
+      expect(frames.length).toBeGreaterThan(0);
+
+      visibility = 'hidden';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(frames).toHaveLength(0);
+
+      visibility = 'visible';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(frames.length).toBeGreaterThan(0);
+      draw(600);
+      expect(flare()).toBeGreaterThan(0.7);
+    } finally {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'visible',
+      });
+    }
+  });
+
+  it('pauses the rAF loop while the paused prop is true', async () => {
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () =>
+      root!.render(
+        <MoodStage paused>
+          <Flare />
+        </MoodStage>,
+      ),
+    );
+    expect(frames).toHaveLength(0);
+
+    await act(async () =>
+      root!.render(
+        <MoodStage paused={false}>
+          <Flare />
+        </MoodStage>,
+      ),
+    );
+    expect(frames.length).toBeGreaterThan(0);
+    draw(650);
+    expect(flare()).toBeGreaterThan(0.7);
+  });
+
+  it('performs zero per-frame layout reads and caches animations during rAF', async () => {
+    const getAnimationsSpy = vi.fn(() => [
+      {
+        playbackRate: 1,
+        playState: 'running',
+        updatePlaybackRate: vi.fn(),
+      } as unknown as Animation,
+    ]);
+    function StageWithRingsAndDrift() {
+      const driftRef = useMoodPart('drift');
+      const coverRef = useMoodPart('cover');
+      return (
+        <div data-stage-root style={{ position: 'relative' }}>
+          <div ref={coverRef} data-cover />
+          <div ref={driftRef} data-drift />
+          <MoodRings part="rings" />
+        </div>
+      );
+    }
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute('data-cover')) {
+          return { left: 100, top: 200, width: 300, height: 300, right: 400, bottom: 500, x: 100, y: 200, toJSON: () => {} };
+        }
+        return { left: 0, top: 0, width: 1280, height: 800, right: 1280, bottom: 800, x: 0, y: 0, toJSON: () => {} };
+      });
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const offsetWidthSpy = vi.fn(() => 1280);
+    const offsetHeightSpy = vi.fn(() => 800);
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get: offsetWidthSpy,
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: offsetHeightSpy,
+    });
+
+    try {
+      root ??= createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () =>
+        root!.render(
+          <MoodStage>
+            <StageWithRingsAndDrift />
+          </MoodStage>,
+        ),
+      );
+
+      const stageRoot = document.querySelector<HTMLElement>('[data-stage-root]')!;
+      const ringsWrap = stageRoot.querySelector<HTMLElement>('.mood-ring')!.parentElement!;
+      Object.defineProperty(ringsWrap, 'offsetParent', {
+        configurable: true,
+        get: () => stageRoot,
+      });
+      const driftEl = document.querySelector<HTMLElement>('[data-drift]')!;
+      driftEl.getAnimations = getAnimationsSpy;
+      // Notify geometry cache after stubbing offsetParent in jsdom.
+      window.dispatchEvent(new Event('resize'));
+
+      // Warm up one frame so initial geometry & animation refs are synced.
+      draw(50);
+      rectSpy.mockClear();
+      offsetWidthSpy.mockClear();
+      offsetHeightSpy.mockClear();
+      getAnimationsSpy.mockClear();
+
+      // Run 15 frames across the drop (1_500 ms) — zero synchronous layout reads or getAnimations calls.
+      draw(750);
+      expect(rectSpy).not.toHaveBeenCalled();
+      expect(offsetWidthSpy).not.toHaveBeenCalled();
+      expect(offsetHeightSpy).not.toHaveBeenCalled();
+      expect(getAnimationsSpy).not.toHaveBeenCalled();
+
+      // Ring origin anchored to cover center (100 + 300/2 = 250, 200 + 300/2 = 350).
+      expect(ringsWrap.style.transform).toBe('translate3d(250px, 350px, 0px)');
+
+      // Active ring becomes visible and scales against RING_BASE_PX (256); unused rings stay hidden.
+      const rings = [...document.querySelectorAll<HTMLElement>('.mood-ring')];
+      expect(rings).toHaveLength(5);
+      expect(rings[0].style.visibility).toBe('visible');
+      expect(rings[0].style.willChange).toBe('transform, opacity');
+      expect(rings[0].style.transform).toContain('translate(-50%, -50%) scale(');
+      expect(rings[4].style.visibility).toBe('hidden');
+    } finally {
+      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+    }
   });
 });

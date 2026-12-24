@@ -48,7 +48,6 @@ export function CoverBackdrop({
       if (!lift?.animate || prefersReducedMotion() || stage?.isMoving) return;
       lift.animate(
         [
-          { opacity: Number(getComputedStyle(lift).opacity) },
           { opacity: 0.7, offset: 0.22 },
           { opacity: LIFT_OPACITY },
         ],
@@ -62,7 +61,7 @@ export function CoverBackdrop({
     <div
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 overflow-hidden transition-[background-color] duration-700"
-      style={{ backgroundColor: palette.field }}
+      style={{ backgroundColor: palette.field, contain: 'strict' }}
     >
       {isGradient && (
         <div ref={lightPart} className={cn('absolute inset-0', !isMoving && 'glow-still')}>

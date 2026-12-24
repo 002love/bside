@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
@@ -7,6 +7,7 @@ import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { usePlayerProgress } from '@/headless';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { useSungLine } from '@/hooks/useSungLine';
 import { fadeIn } from '@/lib/glide';
@@ -45,8 +46,8 @@ export function RecordLyrics({
 }: Omit<LyricsViewProps, 'room' | 'startsAway' | 'onReturn'> & {
   song: RecordSong;
   face: RecordFace | null;
-  /** How much of the song is over, from 0 to 1. */
-  progress: number;
+  /** How much of the song is over, from 0 to 1. Omit to subscribe inside the disc ring only. */
+  progress?: number;
   color: string;
   isTextOnly?: boolean;
   /** For a cover that comes from somewhere else on the screen. */
@@ -235,13 +236,29 @@ function Hero({
     const room = el?.closest<HTMLElement>('.lyrics-record-words');
     if (!el || !room) return;
     const fit = () => {
-      let scale = heroScale(text);
-      for (let step = 0; step <= MAX_SHRINKS; step += 1) {
-        el.style.fontSize = `${scale}em`;
-        const fits =
-          el.offsetHeight <= room.clientHeight * HERO_SHARE && el.scrollWidth <= el.clientWidth + 1;
-        if (fits) return;
-        scale *= SHRINK_STEP;
+      const baseScale = heroScale(text);
+      const maxHeight = room.clientHeight * HERO_SHARE;
+      let lastStep = -1;
+      const fitsAt = (step: number) => {
+        lastStep = step;
+        el.style.fontSize = `${baseScale * SHRINK_STEP ** step}em`;
+        return el.offsetHeight <= maxHeight && el.scrollWidth <= el.clientWidth + 1;
+      };
+      if (fitsAt(0)) return;
+      let low = 1;
+      let high = MAX_SHRINKS - 1;
+      let best = MAX_SHRINKS;
+      while (low <= high) {
+        const mid = (low + high) >> 1;
+        if (fitsAt(mid)) {
+          best = mid;
+          high = mid - 1;
+        } else {
+          low = mid + 1;
+        }
+      }
+      if (lastStep !== best) {
+        el.style.fontSize = `${baseScale * SHRINK_STEP ** best}em`;
       }
     };
     fit();
@@ -299,6 +316,27 @@ function Hero({
 
 const RING_RADIUS = 48.6;
 
+function DiscProgressCircle({ progress, color }: { progress: number; color: string }) {
+  return (
+    <circle
+      cx="50"
+      cy="50"
+      r={RING_RADIUS}
+      pathLength="1"
+      fill="none"
+      stroke={color}
+      strokeWidth="1.8"
+      strokeDasharray={`${Math.min(1, Math.max(0, progress))} 1`}
+      className="transition-[stroke] duration-700"
+    />
+  );
+}
+
+const LiveDiscProgress = memo(function LiveDiscProgress({ color }: { color: string }) {
+  const { progress } = usePlayerProgress();
+  return <DiscProgressCircle progress={progress} color={color} />;
+});
+
 function Disc({
   face,
   progress,
@@ -307,7 +345,7 @@ function Disc({
   turn,
 }: {
   face: RecordFace | null;
-  progress: number;
+  progress?: number;
   color: string;
   isSpinning: boolean;
   /** The light on the record moves a little whenever this changes. */
@@ -335,17 +373,11 @@ function Disc({
               stroke="rgba(255,255,255,0.16)"
               strokeWidth="1.8"
             />
-            <circle
-              cx="50"
-              cy="50"
-              r={RING_RADIUS}
-              pathLength="1"
-              fill="none"
-              stroke={color}
-              strokeWidth="1.8"
-              strokeDasharray={`${Math.min(1, Math.max(0, progress))} 1`}
-              className="transition-[stroke] duration-700"
-            />
+            {progress !== undefined ? (
+              <DiscProgressCircle progress={progress} color={color} />
+            ) : (
+              <LiveDiscProgress color={color} />
+            )}
           </svg>
           <div
             ref={spinPart}
