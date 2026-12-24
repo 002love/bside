@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::dataset::Catalog;
-use super::player::build_demo_lyrics;
+use super::player::{build_demo_lyrics, build_demo_mood};
 use super::seed::local_date;
 use super::*;
 
@@ -763,6 +763,24 @@ async fn demo_embeds_enabled_with_inlined_cover_art_and_stats() {
 
     drop(rt);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn demo_moods_have_a_quiet_stretch_before_every_drop() {
+    use crate::spotify::MoodKind::*;
+    for kind in [Dance, Hard, Rap, Soft, Warm] {
+        for duration_ms in [0, 60_000, 210_000, 86_400_000] {
+            let mood = build_demo_mood("spotify:track:demo", duration_ms, kind);
+            assert_eq!(mood.kind, kind);
+            assert!(!mood.drops.is_empty(), "{kind:?} {duration_ms}");
+            let energy_at = |ms: u32| mood.energy[(ms / mood.energy_step_ms) as usize];
+            for drop in &mood.drops {
+                assert!(mood.beats_ms.contains(&drop.at_ms));
+                assert!(energy_at(drop.at_ms - 1_000) < 50 && energy_at(drop.at_ms + 1_000) > 90);
+                assert!(energy_at(drop.quiet_from_ms + 1_000) < 50);
+            }
+        }
+    }
 }
 
 #[test]

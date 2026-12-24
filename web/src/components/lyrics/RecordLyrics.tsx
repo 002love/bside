@@ -4,8 +4,10 @@ import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { UserAvatar } from '@/components/UserAvatar';
 import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
+import { MoodRings } from '@/components/lyrics/MoodRings';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { useMoodPart } from '@/hooks/useMoodStage';
 import { useSungLine } from '@/hooks/useSungLine';
 import { fadeIn } from '@/lib/glide';
 import { heroScale, isInstrumentalLine } from '@/lib/lyrics';
@@ -66,6 +68,8 @@ export function RecordLyrics({
   const next = lines.slice(activeIndex + 1).find((other) => !isInstrumentalLine(other));
   const isRtl = Boolean(lyrics?.is_rtl);
 
+  const coverPart = useMoodPart('cover');
+
   // Tied to the track, so that the next one begins with its line again.
   const trackUri = lyrics?.track_uri ?? null;
   const [readTrackUri, setReadTrackUri] = useState<string | null>(null);
@@ -112,20 +116,22 @@ export function RecordLyrics({
 
         {!isTextOnly && (
           <div className="absolute" style={{ left: 'var(--sleeve-x)', top: 'var(--sleeve-y)' }}>
-            <motion.div
-              layoutId={sleeveLayoutId}
-              transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
-              // As a style, so that the corners keep their size while the cover changes its own.
-              style={{ borderRadius: 4 }}
-              className="w-[var(--sleeve)] overflow-hidden shadow-[calc(var(--u)*1.2)_calc(var(--u)*0.8)_calc(var(--u)*4)_rgba(0,0,0,0.5)]"
-            >
-              <CoverArt
-                src={song.coverUrl}
-                alt={song.name}
-                size="fluid"
-                className="rounded-none"
-              />
-            </motion.div>
+            <div ref={coverPart}>
+              <motion.div
+                layoutId={sleeveLayoutId}
+                transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+                // As a style, so that the corners keep their size while the cover changes its own.
+                style={{ borderRadius: 4 }}
+                className="w-[var(--sleeve)] overflow-hidden shadow-[calc(var(--u)*1.2)_calc(var(--u)*0.8)_calc(var(--u)*4)_rgba(0,0,0,0.5)]"
+              >
+                <CoverArt
+                  src={song.coverUrl}
+                  alt={song.name}
+                  size="fluid"
+                  className="rounded-none"
+                />
+              </motion.div>
+            </div>
             <div className="relative mt-[calc(var(--u)*1.9)] w-[var(--name-w)]">
               <h2 className="line-clamp-2 text-[length:max(16px,calc(var(--u)*1.55))] leading-[1.2] font-bold tracking-[-0.02em] break-words">
                 {song.name}
@@ -307,45 +313,51 @@ function Disc({
   /** The light on the record moves a little whenever this changes. */
   turn: number;
 }) {
+  const discPart = useMoodPart('disc');
+  const spinPart = useMoodPart('spin');
   return (
     <div className="lyrics-record-disc absolute top-0 left-0">
-      <div className="lyrics-record-vinyl absolute inset-0 rounded-full" />
-      <div
-        className="record-sheen lyrics-record-sheen absolute inset-0 rounded-full"
-        style={{ transform: `rotate(${((turn * 7) % 36) - 18}deg)` }}
-      />
-      <div className="lyrics-record-face absolute top-1/2 left-1/2">
-        <svg viewBox="0 0 100 100" className="absolute -inset-[7%] -rotate-90">
-          <circle cx="50" cy="50" r="49.4" fill="#0d0d11" />
-          <circle
-            cx="50"
-            cy="50"
-            r={RING_RADIUS}
-            fill="none"
-            stroke="rgba(255,255,255,0.16)"
-            strokeWidth="1.8"
-          />
-          <circle
-            cx="50"
-            cy="50"
-            r={RING_RADIUS}
-            pathLength="1"
-            fill="none"
-            stroke={color}
-            strokeWidth="1.8"
-            strokeDasharray={`${Math.min(1, Math.max(0, progress))} 1`}
-            className="transition-[stroke] duration-700"
-          />
-        </svg>
+      <div ref={discPart} className="absolute inset-0">
+        <div className="lyrics-record-vinyl absolute inset-0 rounded-full" />
         <div
-          className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
-          style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
-        >
-          {face && (
-            <UserAvatar name={face.name} imageUrl={face.imageUrl} size="2xl" className="h-full w-full" />
-          )}
+          className="record-sheen lyrics-record-sheen absolute inset-0 rounded-full"
+          style={{ transform: `rotate(${((turn * 7) % 36) - 18}deg)` }}
+        />
+        <MoodRings part="grooves" />
+        <div className="lyrics-record-face absolute top-1/2 left-1/2">
+          <svg viewBox="0 0 100 100" className="absolute -inset-[7%] -rotate-90">
+            <circle cx="50" cy="50" r="49.4" fill="#0d0d11" />
+            <circle
+              cx="50"
+              cy="50"
+              r={RING_RADIUS}
+              fill="none"
+              stroke="rgba(255,255,255,0.16)"
+              strokeWidth="1.8"
+            />
+            <circle
+              cx="50"
+              cy="50"
+              r={RING_RADIUS}
+              pathLength="1"
+              fill="none"
+              stroke={color}
+              strokeWidth="1.8"
+              strokeDasharray={`${Math.min(1, Math.max(0, progress))} 1`}
+              className="transition-[stroke] duration-700"
+            />
+          </svg>
+          <div
+            ref={spinPart}
+            className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
+            style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
+          >
+            {face && (
+              <UserAvatar name={face.name} imageUrl={face.imageUrl} size="2xl" className="h-full w-full" />
+            )}
+          </div>
+          <div className="absolute inset-[47.2%] rounded-full bg-[#09090b]" />
         </div>
-        <div className="absolute inset-[47.2%] rounded-full bg-[#09090b]" />
       </div>
     </div>
   );

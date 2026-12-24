@@ -9,10 +9,14 @@ export type LyricsAlign = 'start' | 'center';
 /** The lines that are not being sung. */
 export type LyricsOtherLines = 'dim' | 'hidden';
 
+/** How much the background, the cover and the record move with the song. */
+export type SongMood = 'full' | 'calm' | 'off';
+
 /** How lyrics look on this screen. Each device keeps its own, as a phone needs another size than a TV. */
 export interface LyricsPrefs {
   look: LyricsLook;
   background: LyricsBackground;
+  mood: SongMood;
   /** In the fullscreen player: next to the cover, or alone on the screen. */
   layout: LyricsLayout;
   /** 1 is what bside would choose for the space there is. */
@@ -26,6 +30,7 @@ export interface LyricsPrefs {
 export const DEFAULT_LYRICS_PREFS: LyricsPrefs = {
   look: 'lines',
   background: 'gradient',
+  mood: 'full',
   layout: 'cover',
   size: 1,
   align: 'start',
@@ -61,6 +66,7 @@ export function parseLyricsPrefs(raw: string | null): LyricsPrefs {
       ['gradient', 'color', 'black'],
       fallback.background,
     ),
+    mood: oneOf<SongMood>(saved.mood, ['full', 'calm', 'off'], fallback.mood),
     layout: oneOf<LyricsLayout>(saved.layout, ['cover', 'text'], fallback.layout),
     size: oneOf(saved.size, LYRICS_SIZES, fallback.size),
     align: oneOf<LyricsAlign>(saved.align, ['start', 'center'], fallback.align),

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSongClock } from '@/hooks/useSongClock';
 import { findActiveLyricIndex, lineCues, withBreaks } from '@/lib/lyrics';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { LyricLine, TrackLyrics } from '@/types/player';
@@ -33,19 +34,11 @@ export function useSungLine(
   }, [lyrics, isSynced]);
   const cues = useMemo(() => (isSynced ? lineCues(lines) : []), [lines, isSynced]);
 
-  const anchorRef = useRef({ baseMs: positionMs, anchoredAt: 0, isRunning });
-  useLayoutEffect(() => {
-    anchorRef.current = { baseMs: positionMs, anchoredAt: performance.now(), isRunning };
-  }, [positionMs, isRunning]);
-
-  const getPositionMs = useCallback(() => {
-    const anchor = anchorRef.current;
-    const elapsed =
-      anchor.isRunning && anchor.anchoredAt > 0
-        ? Math.max(0, performance.now() - anchor.anchoredAt)
-        : 0;
-    return anchor.baseMs + elapsed + offsetMs;
-  }, [offsetMs]);
+  const getPositionMs = useSongClock(positionMs, isRunning, lyrics?.track_uri);
+  const reportedMsRef = useRef(positionMs);
+  useEffect(() => {
+    reportedMsRef.current = positionMs;
+  }, [positionMs]);
 
   const reported = useMemo(
     () => findActiveLyricIndex(cues, positionMs, offsetMs),
@@ -66,7 +59,7 @@ export function useSungLine(
   useEffect(() => {
     if (!isRunning || cues.length === 0) return;
     const timer = window.setInterval(() => {
-      const { baseMs } = anchorRef.current;
+      const baseMs = reportedMsRef.current;
       const index = findActiveLyricIndex(cues, getPositionMs());
       setTicked((prev) =>
         prev &&
