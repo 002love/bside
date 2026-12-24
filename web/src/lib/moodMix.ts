@@ -92,6 +92,54 @@ function news(rate: (from: number, to: number) => number, at: number): number {
   return 1 + 0.4 * (1 - clamp01(past / Math.max(0.2, now)));
 }
 
+// Only penalise isolated hits when there is enough rhythm information to
+// compare the same point in neighbouring bars, including between beats.
+function flashThreshold(beats: readonly number[], hits: readonly Hit[], at: number): number {
+  const i = lastBefore(beats.length, (j) => beats[j], at);
+  if (i < 0 || i + 1 >= beats.length || beats[i + 1] <= beats[i]) return 0;
+  const phase = (at - beats[i]) / (beats[i + 1] - beats[i]);
+  let checked = 0;
+  let repeats = 0;
+  for (const step of [-8, -4, 4, 8]) {
+    const j = i + step;
+    if (j < 0 || j + 1 >= beats.length) continue;
+    checked++;
+    const target = mix(beats[j], beats[j + 1], phase);
+    const k = lastBefore(hits.length, (index) => hits[index][0], target + 35);
+    if (k >= 0 && hits[k][0] >= target - 35 && powerOf(hits[k]) >= 0.4) repeats++;
+  }
+  if (checked < 2) return 0;
+  return repeats >= 2 ? 0.45 : 0.5;
+}
+
+// A single louder hit between two spaced accents can crowd out both. Choose
+// the strongest compatible sequence once per song, keeping the original times.
+function selectFlashes(candidates: readonly Beat[], mood: TrackMood): Beat[] {
+  // best[n] covers the first n hits. previous[i] is the length of the
+  // prefix that can be kept if we light hit i.
+  const best = [0];
+  const previous: number[] = [];
+  let end = 0;
+  for (const { at, light } of candidates) {
+    while (at - candidates[end].at >= FLASH_GAP_MS) end++;
+    const threshold = flashThreshold(mood.beats_ms, mood.snares, at);
+    // Favour distinct peaks over filling every available gap with weak hits.
+    const gain = light ** 2 - threshold ** 2;
+    previous.push(end);
+    best.push(Math.max(best[best.length - 1], best[end] + gain));
+  }
+  const flashes: Beat[] = [];
+  for (let i = candidates.length; i > 0; ) {
+    if (best[i] === best[i - 1]) {
+      i--;
+    } else {
+      flashes.push(candidates[i - 1]);
+      i = previous[i - 1];
+    }
+  }
+  return flashes.reverse();
+}
+
 export function mixVoices(mood: TrackMood): Voices {
   const { kicks, snares, notes } = mood;
   const kickRate = rateOf(kicks);
@@ -122,24 +170,16 @@ export function mixVoices(mood: TrackMood): Voices {
     return { at, light: power * accent * mix(1, 0.6, crowd) * under * news(kickRate, at) };
   });
 
-  // Of snares too close together the stronger one flashes.
-  const flashes: { at: number; power: number }[] = [];
   // In rap, a quiet vocal consonant can look like a snare. Keep strong backbeats
   // and softer accents supported by a low hit, including those between beats.
   const cracks = standingOut(snares).filter(
     ({ hit, power }) => power >= 0.6 || !busyRap(hit[0]) || isNear(kicks, hit[0], 50, 0.3),
   );
-  for (const { hit, power } of cracks) {
-    const next = { at: hit[0], power };
-    if (power < 0.4) continue;
-    const last = flashes[flashes.length - 1];
-    if (!last || next.at - last.at >= FLASH_GAP_MS) flashes.push(next);
-    else if (next.power > last.power) {
-      const earlier = flashes[flashes.length - 2];
-      if (!earlier || next.at - earlier.at >= FLASH_GAP_MS) flashes[flashes.length - 1] = next;
-    }
-  }
-  const sideBeats = flashes.map(({ at, power }, index): SideBeat => {
+  const flashes = selectFlashes(
+    cracks.filter(({ power }) => power >= 0.4).map(({ hit, power }) => ({ at: hit[0], light: power })),
+    mood,
+  );
+  const sideBeats = flashes.map(({ at, light: power }, index): SideBeat => {
     const crowd = ramp(0.8, 2.2, snareRate(at - 2_000, at + 2_000));
     return {
       at,

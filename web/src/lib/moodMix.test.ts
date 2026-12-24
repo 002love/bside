@@ -74,6 +74,32 @@ describe('mixVoices', () => {
     expect(punches.length).toBe(roll.length);
   });
 
+  it('keeps two spaced hits around a slightly stronger one, but lets a big accent win', () => {
+    const times = (power: number) =>
+      mixVoices(song({ snares: [[1_000, power], [1_200, 100], [1_400, power]] })).snares.map((hit) => hit.at);
+    expect(times(85)).toEqual([1_000, 1_400]);
+    expect(times(55)).toEqual([1_200]);
+  });
+
+  it('uses the local beat length when a repeating accent crosses a tempo change', () => {
+    const track = song({
+      beats_ms: [0, 400, 800, 1_200, 1_600, 2_100, 2_600, 3_100, 3_600, 4_200],
+      snares: [[200, 100], [1_850, 48], [3_900, 100]],
+    });
+    expect(mixVoices(track).snares.map((hit) => hit.at)).toEqual([200, 1_850, 3_900]);
+  });
+
+  it('keeps a repeating offbeat at its own time and skips a weak isolated accent', () => {
+    const track = song({
+      beats_ms: Array.from({ length: 25 }, (_, i) => i * 500),
+      snares: [[2_250, 80], [4_265, 48], [5_000, 100], [6_250, 80], [7_100, 48]],
+    });
+    const times = (mood: TrackMood) => mixVoices(mood).snares.map((hit) => hit.at);
+    expect(times(track)).toEqual([2_250, 4_265, 5_000, 6_250]);
+    expect(times({ ...track, beats_ms: [] })).toContain(7_100);
+    expect(times({ ...track, snares: track.snares.filter(([at]) => at !== 4_265) })).not.toContain(4_265);
+  });
+
   it('gives a melody the light where it is alone, and less of it behind drums', () => {
     const notes: TrackMood['notes'] = [...every(2_000, 8_000, 400, 80), ...every(22_000, 28_000, 400, 80)].map(
       ([at, power], index) => [at, index % 12, power],
