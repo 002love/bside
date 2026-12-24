@@ -35,6 +35,12 @@ export function JamQueue({
         className="mb-2 text-[17px] font-semibold tracking-[-0.02em] text-white"
       >
         Next up
+        {/* On phones the search covers most of the queue. */}
+        {songs.length > 1 && (
+          <span className="ml-2 font-normal text-[var(--ink-secondary)] tabular-nums md:hidden">
+            {songs.length}
+          </span>
+        )}
       </h2>
       <Songs
         jam={jam}
