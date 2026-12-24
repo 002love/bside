@@ -61,8 +61,6 @@ export interface PartyRoomSettingsProps {
   onDeviceChange?: (id: string | null) => void;
 
   disabled?: boolean;
-  /** `columns` splits the groups in two on wide screens (setup page). */
-  layout?: 'stack' | 'columns';
 }
 
 function commitOnEnter(commit?: () => void) {
@@ -95,7 +93,6 @@ export function PartyRoomSettings({
   deviceId = null,
   onDeviceChange,
   disabled = false,
-  layout = 'stack',
 }: PartyRoomSettingsProps) {
   const songs = rules.max_tracks_per_guest;
   // The demo has no relay, so its parties are local ones.
@@ -248,15 +245,6 @@ export function PartyRoomSettings({
       )}
     </>
   );
-
-  if (layout === 'columns') {
-    return (
-      <div className="grid grid-cols-1 gap-x-8 gap-y-6 xl:grid-cols-2">
-        <div className="space-y-6">{roomAndRules}</div>
-        <div className="space-y-6">{sharing}</div>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

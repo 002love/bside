@@ -38,7 +38,12 @@ export function RoomMenu({
   }, []);
 
   useEffect(() => {
-    if (isOpen) listRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    if (!isOpen) return;
+    // The popover is hidden until it has found its place, and nothing hidden takes the focus.
+    const frame = window.requestAnimationFrame(() =>
+      listRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus(),
+    );
+    return () => window.cancelAnimationFrame(frame);
   }, [isOpen]);
 
   const handleKeyDown = (event: KeyboardEvent) => {
