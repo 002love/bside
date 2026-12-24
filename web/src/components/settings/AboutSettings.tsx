@@ -90,7 +90,7 @@ export function AboutSettings() {
       <SettingsGroup>
         {status && !status.check_locked && (
           <SettingsSwitchRow
-            label="Look for new versions once a day"
+            label="Look for new versions automatically"
             checked={status.check_enabled}
             onCheckedChange={(check_enabled) => track(update({ check_enabled }))}
           />

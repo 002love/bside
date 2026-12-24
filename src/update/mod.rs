@@ -31,8 +31,9 @@ const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 /// How often the loop looks at the clock. A laptop that slept for days notices within this time.
 const TICK: Duration = Duration::from_secs(30 * 60);
-const CHECK_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
-const RETRY_AFTER_FAILURE_MS: i64 = 6 * 60 * 60 * 1000;
+const CHECK_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
+/// Short, because bside often starts together with the computer, before there is a network.
+const RETRY_AFTER_FAILURE_MS: i64 = 60 * 60 * 1000;
 
 /// Where the manifest is. Debug builds can be pointed at another one to try an update out.
 pub fn manifest_url() -> String {
@@ -209,11 +210,13 @@ impl Manifest {
 
 struct Inner {
     stored: Stored,
+    /// Every start looks once, however fresh the stored result is.
+    checked_since_start: bool,
     retry_at_ms: i64,
     install: InstallState,
 }
 
-/// Shared by the web API, the daily check and the desktop app.
+/// Shared by the web API, the regular check and the desktop app.
 pub struct UpdateHub {
     db_path: Option<PathBuf>,
     distribution: Distribution,
@@ -254,6 +257,7 @@ impl UpdateHub {
             manifest_url: manifest_url(),
             inner: Mutex::new(Inner {
                 stored,
+                checked_since_start: false,
                 retry_at_ms: 0,
                 install: InstallState::Idle,
             }),
@@ -321,6 +325,7 @@ impl UpdateHub {
                     let mut inner = self.inner();
                     inner.stored.latest = Some(latest.to_string());
                     inner.stored.checked_at_ms = Some(Utc::now().timestamp_millis());
+                    inner.checked_since_start = true;
                     inner.retry_at_ms = 0;
                     inner.stored.clone()
                 };
@@ -337,15 +342,16 @@ impl UpdateHub {
         let inner = self.inner();
         inner.stored.check_enabled
             && now_ms >= inner.retry_at_ms
-            && inner.stored.checked_at_ms.is_none_or(|at| {
-                // A clock that was set back must not switch the check off.
-                now_ms < at || now_ms - at >= CHECK_EVERY_MS
-            })
+            && (!inner.checked_since_start
+                || inner.stored.checked_at_ms.is_none_or(|at| {
+                    // A clock that was set back must not switch the check off.
+                    now_ms < at || now_ms - at >= CHECK_EVERY_MS
+                }))
     }
 
-    /// Checks once a day until `shutdown` turns `true`. Failures stay silent: being offline is
-    /// normal, and nobody asked.
-    pub async fn check_daily(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+    /// Checks soon after the start and then every [`CHECK_EVERY_MS`] until `shutdown` turns `true`.
+    /// Failures stay silent: being offline is normal, and nobody asked.
+    pub async fn check_regularly(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         if self.check_locked {
             return;
         }

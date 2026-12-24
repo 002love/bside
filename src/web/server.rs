@@ -207,7 +207,7 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         config.distribution,
         config.offline || config.no_update_check,
     ));
-    tokio::spawn(Arc::clone(&updates).check_daily(shutdown_rx.clone()));
+    tokio::spawn(Arc::clone(&updates).check_regularly(shutdown_rx.clone()));
     let password = config
         .password
         .then(|| DashboardPassword::load(&config.db_path).map(Arc::new))
