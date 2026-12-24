@@ -4,15 +4,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::Router;
+use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use url::Url;
 
 use super::MIN_POLL_INTERVAL_SECS;
+use super::api::auth::has_cached_credentials;
 use super::api::party::load_guests_via;
+use super::autostart::{Autostart, turn_on_when_connected};
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
 use super::live::{LiveHub, spawn_live_stream};
 use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
+use super::remote::{Proxy, ServerChoice, build_proxy_router, pass_on_notices};
 use super::router::{RouterOptions, build_router_with_options};
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
@@ -43,6 +50,8 @@ pub struct UiConfig {
     pub distribution: Distribution,
     /// Never ask GitHub for a newer version (`--no-update-check`).
     pub no_update_check: bool,
+    /// Lets the desktop app start with the computer. `None` for every other bside.
+    pub autostart: Option<Arc<Autostart>>,
     /// Whether a password can protect the dashboard. Off in the desktop app, whose window is the
     /// only way in, although it shares its database with `bside ui`.
     pub password: bool,
@@ -74,6 +83,7 @@ impl UiConfig {
             api_token: None,
             distribution: Distribution::DesktopArchive,
             no_update_check: false,
+            autostart: None,
             password: false,
             keep_port: true,
         }
@@ -84,8 +94,10 @@ pub struct EmbeddedServerHandle {
     pub addr: std::net::SocketAddr,
     pub notifications: Arc<NotificationHub>,
     pub updates: Arc<UpdateHub>,
-    shutdown_tx: tokio::sync::watch::Sender<bool>,
-    task: tokio::task::JoinHandle<()>,
+    /// Which bside the desktop app shows. `None` if this is not the desktop app.
+    pub server_choice: Option<Arc<ServerChoice>>,
+    shutdown_tx: watch::Sender<bool>,
+    task: JoinHandle<()>,
 }
 
 impl EmbeddedServerHandle {
@@ -114,8 +126,30 @@ pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
     NotificationHub::new(settings, liked, synced_at_ms)
 }
 
-pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedServerHandle> {
-    // Ensure database file and schema are initialized up front
+pub async fn start_embedded_server(config: UiConfig) -> Result<EmbeddedServerHandle> {
+    let listener = open_port(&config).await?;
+    start_own_bside(config, listener, None)
+}
+
+/// Starts what the desktop app shows: the bside of the server the person connected it to, or one
+/// of its own.
+pub async fn start_desktop_server(config: UiConfig) -> Result<EmbeddedServerHandle> {
+    let listener = open_port(&config).await?;
+    if let Some(autostart) = config.autostart.clone()
+        && let Err(err) = tokio::task::spawn_blocking(move || autostart.refresh()).await?
+    {
+        eprintln!("[warn] What starts bside with the computer may be out of date: {err:#}");
+    }
+    let own_port = listener.local_addr()?.port();
+    let choice = Arc::new(ServerChoice::load(config.db_path.clone(), own_port)?);
+    match choice.server() {
+        Some(server) => show_bside_of(server, &config, listener, choice),
+        None => start_own_bside(config, listener, Some(choice)),
+    }
+}
+
+/// Opens the port the dashboard answers on, after making sure that there is a database.
+async fn open_port(config: &UiConfig) -> Result<TcpListener> {
     let db = Database::open(&config.db_path)?;
 
     let ip: IpAddr = config
@@ -128,23 +162,111 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         .then(|| db.get_setting_json::<u16>(KEPT_PORT_KEY).ok().flatten())
         .flatten();
     let kept_listener = match kept_port {
-        Some(port) => tokio::net::TcpListener::bind((ip, port)).await.ok(),
+        Some(port) => TcpListener::bind((ip, port)).await.ok(),
         None => None,
     };
     let listener = match kept_listener {
         Some(listener) => listener,
-        None => tokio::net::TcpListener::bind(bind_addr)
+        None => TcpListener::bind(bind_addr)
             .await
             .with_context(|| format!("Failed to bind web server on {bind_addr}"))?,
     };
-    let addr = listener
+    let port = listener
         .local_addr()
-        .context("Failed to read local address for embedded web server")?;
-    if config.keep_port && kept_port != Some(addr.port()) {
-        db.set_setting_json(KEPT_PORT_KEY, &addr.port())?;
+        .context("Failed to read local address for embedded web server")?
+        .port();
+    if config.keep_port && kept_port != Some(port) {
+        db.set_setting_json(KEPT_PORT_KEY, &port)?;
     }
-    drop(db);
+    Ok(listener)
+}
 
+fn look_for_updates(config: &UiConfig, shutdown: &watch::Receiver<bool>) -> Arc<UpdateHub> {
+    let updates = Arc::new(UpdateHub::load(
+        config.db_path.clone(),
+        config.distribution,
+        config.offline || config.no_update_check,
+    ));
+    tokio::spawn(Arc::clone(&updates).check_regularly(shutdown.clone()));
+    updates
+}
+
+/// Answers on `listener` until `shutdown` turns `true`, then gives `background` time to finish.
+fn serve(
+    listener: TcpListener,
+    app: Router,
+    mut shutdown: watch::Receiver<bool>,
+    background: Option<JoinHandle<()>>,
+) -> JoinHandle<()> {
+    let mut grace_shutdown = shutdown.clone();
+    tokio::spawn(async move {
+        let shutdown_grace = async move {
+            let _ = grace_shutdown.wait_for(|stopping| *stopping).await;
+            tokio::time::sleep(OPEN_REQUESTS_GRACE).await;
+        };
+        let shutdown_fut = async move {
+            if *shutdown.borrow() {
+                return;
+            }
+            let _ = shutdown.changed().await;
+        };
+
+        let serve = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown_fut);
+        tokio::select! {
+            result = serve => {
+                if let Err(err) = result {
+                    eprintln!("[error] Embedded web server exited with error: {err:#}");
+                }
+            }
+            // An open page keeps its event streams open for as long as it is there.
+            _ = shutdown_grace => {}
+        }
+
+        if let Some(handle) = background {
+            let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
+        }
+    })
+}
+
+/// Shows the bside of another computer. Nothing is recorded here meanwhile.
+fn show_bside_of(
+    server: Url,
+    config: &UiConfig,
+    listener: TcpListener,
+    choice: Arc<ServerChoice>,
+) -> Result<EmbeddedServerHandle> {
+    let addr = listener.local_addr()?;
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let notifications = Arc::new(NotificationHub::default());
+    let updates = look_for_updates(config, &shutdown_rx);
+    let proxy = Proxy::new(server, Arc::clone(&choice))?;
+    let notices = tokio::spawn(pass_on_notices(
+        proxy.clone(),
+        Arc::clone(&notifications),
+        shutdown_rx.clone(),
+    ));
+    let app = build_proxy_router(proxy, Arc::clone(&updates), config.autostart.clone());
+    let task = serve(listener, app, shutdown_rx, Some(notices));
+    Ok(EmbeddedServerHandle {
+        addr,
+        notifications,
+        updates,
+        server_choice: Some(choice),
+        shutdown_tx,
+        task,
+    })
+}
+
+fn start_own_bside(
+    config: UiConfig,
+    listener: TcpListener,
+    server_choice: Option<Arc<ServerChoice>>,
+) -> Result<EmbeddedServerHandle> {
+    let addr = listener.local_addr()?;
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
     let notifications = Arc::new(load_notification_hub(&config.db_path));
     let live = Arc::new(
@@ -183,6 +305,22 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
         ));
     }
 
+    if let Some(autostart) = &config.autostart {
+        let turning_on = turn_on_when_connected(
+            Arc::clone(autostart),
+            Arc::clone(&live),
+            has_cached_credentials(&config.cache_dir),
+            crate::service::is_installed,
+        );
+        let mut stopping = shutdown_rx.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = turning_on => {}
+                _ = stopping.wait_for(|stopping| *stopping) => {}
+            }
+        });
+    }
+
     let stream_handle = if !config.offline {
         Some(spawn_live_stream(
             Arc::clone(&live),
@@ -201,13 +339,8 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
     };
 
     let embeds = Arc::new(EmbedHub::load_from_db(&config.db_path));
-    let api_token = ApiToken::load_with_db(config.api_token, &config.db_path);
-    let updates = Arc::new(UpdateHub::load(
-        config.db_path.clone(),
-        config.distribution,
-        config.offline || config.no_update_check,
-    ));
-    tokio::spawn(Arc::clone(&updates).check_daily(shutdown_rx.clone()));
+    let api_token = ApiToken::load_with_db(config.api_token.clone(), &config.db_path);
+    let updates = look_for_updates(&config, &shutdown_rx);
     let password = config
         .password
         .then(|| DashboardPassword::load(&config.db_path).map(Arc::new))
@@ -228,47 +361,18 @@ pub async fn start_embedded_server(config: UiConfig) -> anyhow::Result<EmbeddedS
             api_token: Some(api_token),
             embeds: Some(embeds),
             updates: Some(Arc::clone(&updates)),
+            server_choice: server_choice.clone(),
+            autostart: config.autostart,
             relay_until: Some(shutdown_rx.clone()),
         },
     );
-    let mut server_shutdown_rx = shutdown_rx.clone();
-    let mut grace_shutdown_rx = shutdown_rx;
-    let task = tokio::spawn(async move {
-        let shutdown_grace = async move {
-            let _ = grace_shutdown_rx.wait_for(|stopping| *stopping).await;
-            tokio::time::sleep(OPEN_REQUESTS_GRACE).await;
-        };
-        let shutdown_fut = async move {
-            if *server_shutdown_rx.borrow() {
-                return;
-            }
-            let _ = server_shutdown_rx.changed().await;
-        };
-
-        let serve = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(shutdown_fut);
-        tokio::select! {
-            result = serve => {
-                if let Err(err) = result {
-                    eprintln!("[error] Embedded web server exited with error: {err:#}");
-                }
-            }
-            // An open page keeps its event streams open for as long as it is there.
-            _ = shutdown_grace => {}
-        }
-
-        if let Some(handle) = stream_handle {
-            let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
-        }
-    });
+    let task = serve(listener, app, shutdown_rx, stream_handle);
 
     Ok(EmbeddedServerHandle {
         addr,
         notifications,
         updates,
+        server_choice,
         shutdown_tx,
         task,
     })

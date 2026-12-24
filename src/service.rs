@@ -310,6 +310,12 @@ pub fn restart_if_running() -> Result<bool> {
     platform::restart_if_running()
 }
 
+/// Whether `bside service install` was run on this computer. It counts as installed while it is
+/// stopped, because it starts again with the next login.
+pub fn is_installed() -> bool {
+    platform::is_installed()
+}
+
 /// Reports the live status of the background `bside watch` service.
 pub fn status() -> Result<()> {
     platform::status()
@@ -530,6 +536,10 @@ mod platform {
         Ok(true)
     }
 
+    pub fn is_installed() -> bool {
+        launchd_plist_path().is_ok_and(|path| path.exists())
+    }
+
     pub fn status() -> Result<()> {
         let plist_path = launchd_plist_path()?;
         let installed = plist_path.exists();
@@ -680,6 +690,10 @@ mod platform {
         Ok(true)
     }
 
+    pub fn is_installed() -> bool {
+        systemd_unit_path().is_ok_and(|path| path.exists())
+    }
+
     pub fn status() -> Result<()> {
         let unit_path = systemd_unit_path()?;
         let installed = unit_path.exists();
@@ -705,6 +719,7 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
     use std::time::Duration;
 
@@ -849,6 +864,16 @@ mod platform {
         Ok(true)
     }
 
+    pub fn is_installed() -> bool {
+        // The desktop app asks too, which has no console that this one could use.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("schtasks")
+            .args(["/Query", "/TN", WINDOWS_TASK_NAME])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .is_ok_and(|out| out.status.success())
+    }
+
     pub fn status() -> Result<()> {
         println!("Service: {WINDOWS_TASK_NAME} (Windows Task Scheduler)");
         println!("Logs:    {}", default_log_path().display());
@@ -898,6 +923,10 @@ mod platform {
 
     pub fn restart_if_running() -> Result<bool> {
         Ok(false)
+    }
+
+    pub fn is_installed() -> bool {
+        false
     }
 
     pub fn status() -> Result<()> {

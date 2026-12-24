@@ -22,6 +22,8 @@ describe('newestInstallers', () => {
         '-x86_64-linux.deb',
         '-x86_64-linux.rpm',
         '-x86_64-linux.AppImage',
+        '-x86_64-linux.pkg.tar.zst',
+        '-x86_64-linux-desktop.tar.gz',
         '-aarch64-macos.tar.gz',
         DMG,
         '-x86_64-macos.dmg',
@@ -35,6 +37,7 @@ describe('newestInstallers', () => {
       'mac-intel': 'bside-v1.0.0-x86_64-macos.dmg',
       deb: 'bside-v1.0.0-x86_64-linux.deb',
       rpm: 'bside-v1.0.0-x86_64-linux.rpm',
+      arch: 'bside-v1.0.0-x86_64-linux.pkg.tar.zst',
       appimage: 'bside-v1.0.0-x86_64-linux.AppImage',
     });
   });

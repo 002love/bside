@@ -5,6 +5,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { trackProgress } from '@/components/friend/friendStats';
 import { UserAvatar } from '@/components/UserAvatar';
 import { PasswordSettings } from '@/components/settings/PasswordSettings';
+import { ServerSettings } from '@/components/settings/ServerSettings';
 import {
   SettingsButton,
   SettingsGroup,
@@ -55,6 +56,7 @@ export function AccountSettings({
         stage={<AccountStage profile={null} liveItem={null} />}
       >
         <SettingsGroup>
+          <ServerSettings />
           <PasswordSettings />
         </SettingsGroup>
       </SettingsScene>
@@ -87,6 +89,7 @@ export function AccountSettings({
           label="Friends stopped updating?"
           control={<SettingsButton onClick={onConnectSpotify}>Sign in again</SettingsButton>}
         />
+        <ServerSettings />
         <PasswordSettings />
         <SignOutRow onSignedOut={onSignedOut} />
       </SettingsGroup>

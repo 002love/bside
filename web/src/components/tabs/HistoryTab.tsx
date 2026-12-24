@@ -628,7 +628,7 @@ export const HistoryTab = memo(function HistoryTab({
           <div
             role="radiogroup"
             aria-label="Filter listens"
-            className="inline-flex items-center rounded-[var(--radius-control)] border border-white/[0.08] bg-white/[0.03] p-0.5"
+            className="isolate inline-flex items-center rounded-[var(--radius-control)] border border-white/[0.08] bg-white/[0.03] p-0.5"
           >
             {FILTER_OPTIONS.map((opt) => {
               const active = playbackFilter === opt.value;
@@ -642,8 +642,8 @@ export const HistoryTab = memo(function HistoryTab({
                   className={cn(
                     'tactile-press relative cursor-pointer rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors',
                     active
-                      ? 'text-white'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                      ? 'z-0 text-white'
+                      : 'z-10 text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
                   )}
                 >
                   {active && (

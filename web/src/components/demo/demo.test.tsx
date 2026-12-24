@@ -129,6 +129,7 @@ it('DemoStrip links to the repository and offers bside itself', async () => {
 describe('DownloadDialog', () => {
   const RELEASE = 'https://github.com/002love/bside/releases/download/v1.2.3/';
   const SETUP = 'bside-v1.2.3-x86_64-windows-setup.exe';
+  const ARCH = 'bside-x86_64-linux.pkg.tar.zst';
   const visitWith = (userAgent: string) =>
     vi.stubGlobal('navigator', { userAgent, maxTouchPoints: 0 });
   const link = (label: string) =>
@@ -153,7 +154,7 @@ describe('DownloadDialog', () => {
         tag_name: 'v1.2.3',
         draft: false,
         prerelease: false,
-        assets: [{ name: SETUP, browser_download_url: RELEASE + SETUP }],
+        assets: [SETUP, ARCH].map((name) => ({ name, browser_download_url: RELEASE + name })),
       },
     ]);
     await show();
@@ -171,6 +172,15 @@ describe('DownloadDialog', () => {
 
     await act(async () => button('Other systems')?.click());
     expect(link('Download for Windows')).not.toBeNull();
+  });
+
+  it('gives Arch Linux the command for its own package', async () => {
+    visitWith('Mozilla/5.0 (X11; Linux x86_64)');
+    await show();
+    const arch = link('Download for Linux, Arch');
+    expect(arch?.href).toBe(RELEASE + ARCH);
+    await act(async () => arch?.click());
+    expect(document.querySelector('code')?.textContent).toBe(`sudo pacman -U ./${ARCH}`);
   });
 
   it('sends people on a phone to their computer', async () => {

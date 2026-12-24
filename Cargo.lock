@@ -514,7 +514,10 @@ dependencies = [
 name = "bside-desktop"
 version = "0.24.0"
 dependencies = [
+ "anyhow",
  "bside",
+ "objc2",
+ "objc2-app-kit",
  "open",
  "rustix 1.1.6",
  "serde_json",
@@ -527,6 +530,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "url",
+ "webkit2gtk",
 ]
 
 [[package]]

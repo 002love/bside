@@ -13,6 +13,7 @@ import { SegmentedControl, type SegmentedOption } from '@/components/ui/segmente
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { WHO_CAN_OPEN, reachOf } from '@/lib/addresses';
 import { localAddress } from '@/lib/partyApi';
+import { bsideOrigin } from '@/lib/server';
 import { cn } from '@/lib/utils';
 import type { GuestsVia, PartyNetworkInfo, PartyRelayStatus } from '@/types/party';
 
@@ -300,7 +301,7 @@ function WayIn({
       </AddressLine>
     );
   }
-  const { address, reach } = localAddress(network, window.location.origin);
+  const { address, reach } = localAddress(network, bsideOrigin());
   const problem = localProblem(network, reach);
   return (
     <AddressLine address={address}>

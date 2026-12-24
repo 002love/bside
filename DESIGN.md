@@ -59,12 +59,15 @@
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.
+   - The desktop app turns on starting with the computer by itself, once, after the first sign-in. The last step of the first run says so in one line, Settings → About has the switch. It then starts without a window; only a person opens one.
+   - The desktop app can show the bside of a server. The first screen offers that in one line of text under the button, Settings → Account has it later. While it is connected, every screen that can keep people out (the lock screen, `unreachable.html`) also has the way back to **bside on this computer**. Use `bsideOrigin()` from `lib/server.ts` for the address of bside, never `window.location`.
    - The sleeves and faces on side A are drawn in `art.tsx`. Don't load real covers before someone signs in.
    - The public demo (`bside demo` on any address but your own computer) opens on one such screen too (`web/src/components/demo/`), once per browser, and keeps a strip on top that says it is a demo. Both have **Get bside**, which opens the download window (`DownloadDialog.tsx`, also at `/#download`): the visitor's own system first, and after the click what to do with the file. A real bside and a local demo never show any of this.
    - An empty page says what will be there and how it gets there (`EmptyState`), with something to do when there is something. It never shows a shell command.
 
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).
+- A sliding `layoutId` pill always passes under the labels: the row is `isolate`, the chosen option `z-0`, the others `z-10`. Without that it covers the labels on its way to the right or down.
 
 ## Player Bar (`web/src/components/PlayerBar.tsx`)
 - Track on the left, transport and seek line in the middle, tools on the right. The outer columns are equally wide at every size, so the play button is always in the middle of the window.

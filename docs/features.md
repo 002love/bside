@@ -87,7 +87,9 @@ Across all views: a Spotify Connect **player bar** (play/pause, previous/next, s
 
 ## Desktop app
 
-A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. The app is single-instance, opens external links in your browser, and answers to `bside://` links, which invite to a [Jam](jam.md). It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
+A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. Once you have signed in to Spotify, the app starts together with your computer: as an icon in the tray, without a window, so it does not miss what your friends play. Turn that off in the menu of the icon or under **Settings → bside**; bside does not turn it on again. It leaves this alone if you use `bside service` or connected the app to your server. The app is single-instance, opens external links in your browser, and answers to `bside://` links, which invite to a [Jam](jam.md). It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
+
+If bside already runs on a server, the app can show that one instead of running its own: see [One history for the server and the app](docker.md#one-history-for-the-server-and-the-app).
 
 ## Limits
 

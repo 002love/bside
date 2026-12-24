@@ -105,16 +105,21 @@ impl NotificationSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationKind {
     FriendStarted,
     PlaylistRemoved,
     LikedTrack,
     Test,
+    /// The app starts with the computer from now on.
+    Autostart,
+    /// Something only the newer bside on the server knows about.
+    #[serde(other)]
+    Other,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Notification {
     pub kind: NotificationKind,
     pub title: String,
@@ -363,6 +368,11 @@ impl NotificationHub {
     /// True when something (the desktop shell) is subscribed to show toasts.
     pub fn delivery_available(&self) -> bool {
         self.tx.receiver_count() > 0
+    }
+
+    /// Shows what another bside has already decided to show.
+    pub(crate) fn pass_on(&self, notification: Notification) {
+        self.emit(vec![notification]);
     }
 
     fn emit(&self, notifications: Vec<Notification>) {

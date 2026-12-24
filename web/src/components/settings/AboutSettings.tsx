@@ -14,6 +14,7 @@ import {
   useSettingsSave,
 } from '@/components/settings/shared';
 import { StageRecord } from '@/components/settings/StageRecord';
+import { useAutostart } from '@/hooks/useAutostart';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
 import { useUpdates } from '@/hooks/useUpdates';
 import { REPO_URL } from '@/lib/project';
@@ -90,11 +91,12 @@ export function AboutSettings() {
       <SettingsGroup>
         {status && !status.check_locked && (
           <SettingsSwitchRow
-            label="Look for new versions once a day"
+            label="Look for new versions automatically"
             checked={status.check_enabled}
             onCheckedChange={(check_enabled) => track(update({ check_enabled }))}
           />
         )}
+        <AutostartRow />
         <AccessTokenRow />
         {/* Phones have no keys to press. */}
         <div className="pointer-coarse:hidden">
@@ -227,6 +229,21 @@ function UpToDate({ status, notes }: { status: UpdateStatus; notes: ReactNode })
         {notes}
       </div>
     </>
+  );
+}
+
+/** In the desktop app: whether it is there again after a restart of the computer. */
+function AutostartRow() {
+  const { status, change } = useAutostart();
+  const { track } = useSettingsSave();
+  if (!status?.available) return null;
+  return (
+    <SettingsSwitchRow
+      label="Start bside with your computer"
+      description="Without a window, so it doesn’t miss what your friends play"
+      checked={status.enabled}
+      onCheckedChange={(enabled) => track(change(enabled))}
+    />
   );
 }
 

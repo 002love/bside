@@ -1,4 +1,5 @@
 mod api;
+mod autostart;
 pub mod embed;
 mod error;
 mod guard;
@@ -6,22 +7,27 @@ mod live;
 mod password;
 mod player_hub;
 pub mod relay;
+mod remote;
 mod router;
 mod server;
 mod static_files;
 #[cfg(test)]
 mod tests;
 
+pub use autostart::{Autostart, LoginItems};
 pub use embed::{EMBED_SETTINGS_KEY, EmbedHub, EmbedSettings, LocalArtFuture, LocalArtResolver};
 pub use guard::{AllowedHosts, ApiToken, ApiTokenSource, RequestGuard, normalize_allowed_host};
 pub use live::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot};
 pub use password::{DashboardPassword, reset_password};
 pub use player_hub::PlayerHub;
+pub use remote::ServerChoice;
 pub use router::{
     RouterOptions, build_router, build_router_with_cache, build_router_with_hubs,
     build_router_with_options,
 };
-pub use server::{EmbeddedServerHandle, UiConfig, run_server, start_embedded_server};
+pub use server::{
+    EmbeddedServerHandle, UiConfig, run_server, start_desktop_server, start_embedded_server,
+};
 
 // Reused by the synthetic `bside demo` backend, which drives the real hubs and router.
 pub(crate) use api::jam::{JamCommands, player_commands_for_the_room};

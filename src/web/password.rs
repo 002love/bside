@@ -34,8 +34,8 @@ const ATTEMPT_PAUSE: Duration = Duration::from_secs(10);
 
 /// Browsers don't let a page on http replace a cookie that was set on https, and a bside behind
 /// Tailscale Serve is often used both ways, so each has a cookie of its own.
-const COOKIE_HTTP: &str = "bside_session";
-const COOKIE_HTTPS: &str = "__Host-bside_session";
+pub(super) const COOKIE_HTTP: &str = "bside_session";
+pub(super) const COOKIE_HTTPS: &str = "__Host-bside_session";
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Stored {
@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(server.get("/api/friends", "").await, StatusCode::OK);
         assert_eq!(
             server.status("").await,
-            json!({ "available": true, "enabled": false, "unlocked": true })
+            json!({ "available": true, "enabled": false, "unlocked": true, "serves_app": true })
         );
     }
 
@@ -598,7 +598,7 @@ mod tests {
         // Opening the lock screen asks for the status, and that notices.
         assert_eq!(
             server.status("").await,
-            json!({ "available": true, "enabled": false, "unlocked": true })
+            json!({ "available": true, "enabled": false, "unlocked": true, "serves_app": true })
         );
         assert_eq!(server.get("/api/friends", "").await, StatusCode::OK);
     }
@@ -628,7 +628,7 @@ mod tests {
         let server = Server::with(make_temp_db_path("password-off"), None);
         assert_eq!(
             server.status("").await,
-            json!({ "available": false, "enabled": false, "unlocked": true })
+            json!({ "available": false, "enabled": false, "unlocked": true, "serves_app": true })
         );
         let response = server.change("", Some(FIRST)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

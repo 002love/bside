@@ -1,31 +1,42 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, PoisonError,
 };
 
-use bside::web::{start_embedded_server, EmbeddedServerHandle, UiConfig};
+use bside::db::Database;
+use bside::web::{start_desktop_server, Autostart, EmbeddedServerHandle, ServerChoice, UiConfig};
 use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
     window::Color,
-    AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
 use url::Url;
 
+#[cfg(target_os = "linux")]
+mod arch;
+mod autostart;
 mod links;
 mod update;
+#[cfg(target_os = "linux")]
+mod webkit;
 
 struct AppState {
     server: Arc<Mutex<Option<EmbeddedServerHandle>>>,
     quitting: AtomicBool,
     has_tray: AtomicBool,
+    db_path: PathBuf,
+    /// Where the window finds the server.
+    dashboard: Url,
+    /// Held while the window is made, so that two clicks do not make two.
+    opening: Mutex<()>,
 }
 
 impl AppState {
@@ -42,11 +53,106 @@ fn is_external_http_url(url: &Url) -> bool {
 }
 
 fn show_main_window(app: &AppHandle) {
+    open_window(app, None);
+}
+
+/// Brings the window to the front, on `page` if there is one. An app that started with the
+/// computer has no window until now.
+fn open_window(app: &AppHandle, page: Option<Url>) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        return bring_to_front(&window, page);
     }
+    let app = app.clone();
+    // Windows needs the main thread to be free while a window is made.
+    std::thread::spawn(move || {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        let _opening = state.opening.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(window) = app.get_webview_window("main") {
+            return bring_to_front(&window, page);
+        }
+        #[cfg(target_os = "macos")]
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+        match create_window(&app, page.unwrap_or_else(|| state.dashboard.clone())) {
+            Ok(window) => bring_to_front(&window, None),
+            Err(err) => eprintln!("[error] Could not open the window: {err}"),
+        }
+    });
+}
+
+fn bring_to_front(window: &WebviewWindow, page: Option<Url>) {
+    if let Some(page) = page {
+        let _ = window.navigate(page);
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
+        .title("bside")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(920.0, 620.0)
+        .background_color(Color(9, 9, 11, 255))
+        .on_navigation(|nav_url| {
+            if is_external_http_url(nav_url) {
+                let _ = open::that(nav_url.as_str());
+                false
+            } else {
+                true
+            }
+        })
+        .on_new_window(|new_url, _features| {
+            if is_external_http_url(&new_url) {
+                let _ = open::that(new_url.as_str());
+                NewWindowResponse::Deny
+            } else {
+                NewWindowResponse::Allow
+            }
+        })
+        .build()?;
+    #[cfg(target_os = "linux")]
+    webkit::avoid_fullscreen_crash(app);
+    Ok(window)
+}
+
+/// `app_settings` key that says that the next start is really a restart.
+const OPEN_WINDOW_KEY: &str = "open_window_after_restart";
+
+/// A restart gets the same arguments as the start, so an app that once started with the computer
+/// would come back without the window that was open.
+fn open_window_after_restart(app: &AppHandle) {
+    if app.get_webview_window("main").is_none() {
+        return;
+    }
+    let saved = Database::open(&app.state::<AppState>().db_path)
+        .and_then(|db| db.set_setting_json(OPEN_WINDOW_KEY, &true));
+    if let Err(err) = saved {
+        eprintln!("[warn] The window may not open again by itself: {err:#}");
+    }
+}
+
+/// Whether the app had a window when it restarted itself. Counts for one start.
+fn had_window_before_restart(db_path: &Path) -> bool {
+    let take = || -> anyhow::Result<bool> {
+        let db = Database::open(db_path)?;
+        let had_window = db.get_setting_json(OPEN_WINDOW_KEY)?.unwrap_or(false);
+        if had_window {
+            db.set_setting_json(OPEN_WINDOW_KEY, &false)?;
+        }
+        Ok(had_window)
+    };
+    take().unwrap_or(false)
+}
+
+fn restart(app: &AppHandle) {
+    open_window_after_restart(app);
+    app.state::<AppState>()
+        .quitting
+        .store(true, Ordering::SeqCst);
+    app.request_restart();
 }
 
 async fn stop_server(app: &AppHandle) {
@@ -87,42 +193,65 @@ fn spawn_notification_forwarder(
     });
 }
 
-fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    let open_item = MenuItem::with_id(app, "open", "Open bside", true, None::<&str>)?;
-    let autostart_item = CheckMenuItem::with_id(
-        app,
-        "autostart",
-        "Launch at Login",
-        true,
-        autostart_enabled,
-        None::<&str>,
-    )?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit bside", true, None::<&str>)?;
+/// macOS draws this one from its alpha channel alone, in the color that fits the menu bar.
+const TRAY_TEMPLATE: &[u8] = include_bytes!("../icons/tray.png");
+/// Windows and Linux show the pixels as they are, on a panel that can be dark or light.
+const TRAY_COLOR: &[u8] = include_bytes!("../icons/tray-color.png");
 
-    let menu = Menu::with_items(app, &[&open_item, &autostart_item, &separator, &quit_item])?;
-    let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
-    let autostart_item_for_menu = autostart_item.clone();
+/// Starts the app again once the person has chosen another bside to show: the one on a server, or
+/// the one of this computer.
+fn restart_when_chosen(app: AppHandle, choice: Arc<ServerChoice>) {
+    tauri::async_runtime::spawn(async move {
+        choice.changed().await;
+        stop_server(&app).await;
+        restart(&app);
+    });
+}
 
-    TrayIconBuilder::with_id("bside-tray")
-        .icon(tray_icon)
-        .icon_as_template(cfg!(target_os = "macos"))
-        .tooltip("bside")
+fn setup_tray(
+    app: &tauri::App,
+    choice: Option<Arc<ServerChoice>>,
+    autostart: Option<Arc<Autostart>>,
+) -> tauri::Result<()> {
+    let item = |id, title| MenuItem::with_id(app, id, title, true, None::<&str>);
+    let menu = Menu::with_items(app, &[&item("open", "Open bside")?])?;
+    if let Some(autostart) = &autostart {
+        let title = "Launch at Login";
+        let item = CheckMenuItem::with_id(app, "autostart", title, true, false, None::<&str>)?;
+        menu.append(&item)?;
+        autostart::follow(app.handle(), Arc::clone(autostart), item);
+    }
+    // The settings have this too, but they come from the server.
+    if choice.as_ref().is_some_and(|choice| choice.address().is_some()) {
+        menu.append(&item("disconnect", "Use bside on This Computer")?)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&item("quit", "Quit bside")?)?;
+
+    let tray = TrayIconBuilder::with_id("bside-tray");
+    let tray = if cfg!(target_os = "macos") {
+        tray.icon_templated(Image::from_bytes(TRAY_TEMPLATE)?)
+    } else {
+        tray.icon(Image::from_bytes(TRAY_COLOR)?)
+    };
+
+    tray.tooltip("bside")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show_main_window(app),
             "autostart" => {
-                let autolaunch = app.autolaunch();
-                let currently_enabled = autolaunch.is_enabled().unwrap_or(false);
-                let _ = if currently_enabled {
-                    autolaunch.disable()
-                } else {
-                    autolaunch.enable()
-                };
-                let updated = autolaunch.is_enabled().unwrap_or(!currently_enabled);
-                let _ = autostart_item_for_menu.set_checked(updated);
+                if let Some(autostart) = &autostart {
+                    autostart::toggle(Arc::clone(autostart));
+                }
+            }
+            "disconnect" => {
+                let Some(choice) = choice.clone() else { return };
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = choice.disconnect().await {
+                        eprintln!("[error] Could not disconnect from the server: {err:#}");
+                    }
+                });
             }
             "quit" => {
                 let state = app.state::<AppState>();
@@ -150,16 +279,9 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        // Avoid WebKitGTK DMA-BUF / EGL crashes on Arch Linux, Wayland, and NVIDIA/Mesa setups
-        // unless the user explicitly configured this variable.
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
-        // An AppImage unpacks itself first where FUSE is missing. After an update the new one is
-        // started without the option that said so.
-        if std::env::var_os("APPDIR")
-            .is_some_and(|dir| dir.to_string_lossy().contains("/appimage_extracted_"))
-        {
+        webkit::choose_renderer();
+        // After an update the new one is started without the option that said so.
+        if update::is_unpacked_appimage() {
             std::env::set_var("APPIMAGE_EXTRACT_AND_RUN", "1");
         }
     }
@@ -167,8 +289,10 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(
             tauri_plugin_single_instance::Builder::new()
-                .callback(|app, _args, _cwd| {
-                    show_main_window(app);
+                .callback(|app, args, _cwd| {
+                    if !autostart::is_quiet_start(args.into_iter()) {
+                        show_main_window(app);
+                    }
                 })
                 // On Linux the plugin registers a D-Bus well-known name derived from the bundle
                 // identifier. `io.github.002love.bside` contains an element starting with a digit,
@@ -177,10 +301,7 @@ fn main() {
                 .dbus_id("io.github._002love.bside")
                 .build(),
         )
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            None,
-        ))
+        .plugin(autostart::plugin())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -196,48 +317,45 @@ fn main() {
             }
         })
         .setup(|app| {
+            let config = UiConfig::desktop_default();
+            let db_path = config.db_path.clone();
+            let autostart = autostart::login_items(app.handle())
+                .map(|items| Arc::new(Autostart::new(db_path.clone(), items)));
             let config = UiConfig {
                 distribution: update::distribution(),
-                ..UiConfig::desktop_default()
+                autostart: autostart.clone(),
+                ..config
             };
-            let server = tauri::async_runtime::block_on(start_embedded_server(config))
+            let server = tauri::async_runtime::block_on(start_desktop_server(config))
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             let url = Url::parse(&format!("http://127.0.0.1:{}", server.addr.port()))?;
             spawn_notification_forwarder(app.handle().clone(), server.notifications.subscribe());
             let updates = Arc::clone(&server.updates);
+            let choice = server.server_choice.clone();
 
             app.manage(AppState {
                 server: Arc::new(Mutex::new(Some(server))),
                 quitting: AtomicBool::new(false),
                 has_tray: AtomicBool::new(false),
+                db_path: db_path.clone(),
+                dashboard: url.clone(),
+                opening: Mutex::new(()),
             });
             update::spawn_installer(app.handle().clone(), updates);
+            if let Some(choice) = choice.clone() {
+                restart_when_chosen(app.handle().clone(), choice);
+            }
 
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.clone()))
-                .title("bside")
-                .inner_size(1280.0, 840.0)
-                .min_inner_size(920.0, 620.0)
-                .background_color(Color(9, 9, 11, 255))
-                .on_navigation(|nav_url| {
-                    if is_external_http_url(nav_url) {
-                        let _ = open::that(nav_url.as_str());
-                        false
-                    } else {
-                        true
-                    }
-                })
-                .on_new_window(|new_url, _features| {
-                    if is_external_http_url(&new_url) {
-                        let _ = open::that(new_url.as_str());
-                        NewWindowResponse::Deny
-                    } else {
-                        NewWindowResponse::Allow
-                    }
-                })
-                .build()?;
+            let had_window = had_window_before_restart(&db_path);
+            if autostart::is_quiet_start(std::env::args()) && !had_window {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                create_window(app.handle(), url.clone())?;
+            }
             links::follow(app.handle(), url);
 
-            match setup_tray(app) {
+            match setup_tray(app, choice, autostart) {
                 Ok(()) => {
                     app.state::<AppState>()
                         .has_tray
@@ -271,4 +389,44 @@ fn main() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The share of the picture that stands out from a gray panel, by the 3:1 contrast that WCAG
+    /// asks of icons.
+    fn visible_share(icon: &[u8], panel: u8) -> f64 {
+        fn light(channel: f64) -> f64 {
+            let c = channel / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        let panel = f64::from(panel);
+        let icon = Image::from_bytes(icon).unwrap();
+        let (pixels, _) = icon.rgba().as_chunks::<4>();
+        let visible = pixels.iter().filter(|pixel| {
+            let alpha = f64::from(pixel[3]) / 255.0;
+            let shown = |i: usize| light(f64::from(pixel[i]) * alpha + panel * (1.0 - alpha));
+            let icon = 0.2126 * shown(0) + 0.7152 * shown(1) + 0.0722 * shown(2);
+            let (a, b) = (icon + 0.05, light(panel) + 0.05);
+            a.max(b) / a.min(b) >= 3.0
+        });
+        visible.count() as f64 / pixels.len() as f64
+    }
+
+    #[test]
+    fn the_tray_icon_stands_out_on_dark_and_light_panels() {
+        for panel in [0, 28, 60, 243, 255] {
+            let share = visible_share(TRAY_COLOR, panel);
+            assert!(
+                share > 0.25,
+                "{share:.2} visible on a panel of gray {panel}"
+            );
+        }
+    }
 }
