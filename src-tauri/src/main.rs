@@ -87,6 +87,11 @@ fn spawn_notification_forwarder(
     });
 }
 
+/// macOS draws this one from its alpha channel alone, in the color that fits the menu bar.
+const TRAY_TEMPLATE: &[u8] = include_bytes!("../icons/tray.png");
+/// Windows and Linux show the pixels as they are, on a panel that can be dark or light.
+const TRAY_COLOR: &[u8] = include_bytes!("../icons/tray-color.png");
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let open_item = MenuItem::with_id(app, "open", "Open bside", true, None::<&str>)?;
@@ -102,13 +107,16 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "Quit bside", true, None::<&str>)?;
 
     let menu = Menu::with_items(app, &[&open_item, &autostart_item, &separator, &quit_item])?;
-    let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
     let autostart_item_for_menu = autostart_item.clone();
 
-    TrayIconBuilder::with_id("bside-tray")
-        .icon(tray_icon)
-        .icon_as_template(cfg!(target_os = "macos"))
-        .tooltip("bside")
+    let tray = TrayIconBuilder::with_id("bside-tray");
+    let tray = if cfg!(target_os = "macos") {
+        tray.icon_templated(Image::from_bytes(TRAY_TEMPLATE)?)
+    } else {
+        tray.icon(Image::from_bytes(TRAY_COLOR)?)
+    };
+
+    tray.tooltip("bside")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -271,4 +279,44 @@ fn main() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The share of the picture that stands out from a gray panel, by the 3:1 contrast that WCAG
+    /// asks of icons.
+    fn visible_share(icon: &[u8], panel: u8) -> f64 {
+        fn light(channel: f64) -> f64 {
+            let c = channel / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        let panel = f64::from(panel);
+        let icon = Image::from_bytes(icon).unwrap();
+        let (pixels, _) = icon.rgba().as_chunks::<4>();
+        let visible = pixels.iter().filter(|pixel| {
+            let alpha = f64::from(pixel[3]) / 255.0;
+            let shown = |i: usize| light(f64::from(pixel[i]) * alpha + panel * (1.0 - alpha));
+            let icon = 0.2126 * shown(0) + 0.7152 * shown(1) + 0.0722 * shown(2);
+            let (a, b) = (icon + 0.05, light(panel) + 0.05);
+            a.max(b) / a.min(b) >= 3.0
+        });
+        visible.count() as f64 / pixels.len() as f64
+    }
+
+    #[test]
+    fn the_tray_icon_stands_out_on_dark_and_light_panels() {
+        for panel in [0, 28, 60, 243, 255] {
+            let share = visible_share(TRAY_COLOR, panel);
+            assert!(
+                share > 0.25,
+                "{share:.2} visible on a panel of gray {panel}"
+            );
+        }
+    }
 }
