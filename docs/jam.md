@@ -2,20 +2,22 @@
 
 You and your friends hear the same song at the same time, and share one queue. Everyone listens in their own Spotify, with their own bside and Spotify Premium. You do not have to follow each other.
 
-1. Press **Start a Jam** on the Now page and send your friends the link.
-2. They open the link and press **Listen in bside**. Their bside comes up and asks whether to join. Opening a link never joins by itself.
+1. Press **Start a Jam** on the Now page. The room opens at once. **Invite** copies the link for your friends.
+2. They open the link and press **Listen in bside**. Their bside comes up, shows who is there and what plays, and asks whether to join. Opening a link never joins by itself.
 3. Play something. The Spotify of the person who started the Jam leads, the others follow.
 
 ## The way into your bside
 
 - **Desktop app**: **Listen in bside** opens it with a `bside://` link. The app has to have been started once since you installed or updated it.
 - **bside in a browser**, for example with `bside ui` or in Docker: press **I use bside in a browser** on the page behind the link and enter the address you open it at, such as `http://localhost:8787`. Your browser remembers it, so the next time the button leads there.
-- **By hand**: open **Jam** in your bside and paste the link anywhere on the page. That joins right away.
+- **By hand**: paste the link anywhere in your bside, outside of a text field. The same question comes up.
+
+bside only looks into a Jam before you join if it goes through the relay your bside uses itself. With any other relay the window names the server and shows no people or song.
 
 ## Who can do what
 
 - Everyone who listens can pause, skip, seek, and add, move and remove songs. The buttons of the player in bside mean the whole room as long as you listen along.
-- The host can keep the controls to themselves with **Everyone can pause and skip**. Then the others can add songs, remove their own, and pause for themselves.
+- The host can keep the controls to themselves: turn off **Everyone can pause and skip** behind the three dots. Then the others can add songs, remove their own, and pause for themselves.
 - Only the host can remove people, end the Jam, play whole playlists, and change shuffle and repeat.
 
 The Spotify app works too. What the host does there, everyone hears. In a friend's app:

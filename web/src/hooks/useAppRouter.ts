@@ -31,7 +31,7 @@ export interface AppRouteState {
   activeTab: NavKey;
   focusedContextUri: string | null;
   focusedFriendUri: string | null;
-  /** The Jam somebody was invited to: `/jam?link=…`. */
+  /** The Jam somebody was invited to: `/jam?link=…`. The page behind the question is Now. */
   jamLink: string | null;
 }
 
@@ -40,7 +40,8 @@ export interface UseAppRouterResult extends AppRouteState {
   navigatePlaylist: (contextUri: string) => void;
   navigateFriend: (friendUri: string | null) => void;
   clearPlaylistContext: () => void;
-  clearJamLink: () => void;
+  /** Goes on without the link: on the page behind it, or on `tab`. */
+  clearJamLink: (tab?: NavKey) => void;
 }
 
 const TAB_TO_PATH: Record<NavKey, string> = {
@@ -88,22 +89,26 @@ export function normalizePathname(rawPathname: string): string {
 
 export function parseLocation(pathname: string, search: string): AppRouteState {
   const normalized = normalizePathname(pathname);
-  const activeTab = PATH_TO_TAB[normalized] ?? 'live';
   const params = new URLSearchParams(search);
+  const rawJamLink = normalized === TAB_TO_PATH.jam ? params.get('link') : null;
+  const jamLink = rawJamLink && isJamLink(rawJamLink) ? rawJamLink.trim() : null;
+  const activeTab = jamLink ? 'live' : (PATH_TO_TAB[normalized] ?? 'live');
 
   const rawContext = activeTab === 'playlists' ? params.get('context') : null;
   const rawFriend = activeTab === 'profiles' ? params.get('friend') : null;
-  const rawJamLink = activeTab === 'jam' ? params.get('link') : null;
 
   return {
     activeTab,
     focusedContextUri: rawContext && rawContext.trim() !== '' ? rawContext : null,
     focusedFriendUri: rawFriend && rawFriend.trim() !== '' ? rawFriend : null,
-    jamLink: rawJamLink && isJamLink(rawJamLink) ? rawJamLink.trim() : null,
+    jamLink,
   };
 }
 
 export function buildUrl(route: AppRouteState): string {
+  if (route.jamLink) {
+    return `${TAB_TO_PATH.jam}?${new URLSearchParams({ link: route.jamLink })}`;
+  }
   const path = TAB_TO_PATH[route.activeTab];
   const params = new URLSearchParams();
 
@@ -111,8 +116,6 @@ export function buildUrl(route: AppRouteState): string {
     params.set('context', route.focusedContextUri);
   } else if (route.activeTab === 'profiles' && route.focusedFriendUri) {
     params.set('friend', route.focusedFriendUri);
-  } else if (route.activeTab === 'jam' && route.jamLink) {
-    params.set('link', route.jamLink);
   }
 
   const query = params.toString();
@@ -232,7 +235,12 @@ export function useAppRouter(): UseAppRouterResult {
   );
 
   const clearJamLink = useCallback(
-    () => replaceRoute((prev) => (prev.jamLink === null ? prev : { ...prev, jamLink: null })),
+    (tab?: NavKey) =>
+      replaceRoute((prev) =>
+        prev.jamLink === null
+          ? prev
+          : { ...prev, activeTab: tab ?? prev.activeTab, jamLink: null },
+      ),
     [replaceRoute],
   );
 

@@ -5,8 +5,9 @@
 
 ### Structure
 - Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (Playlists, History), **You** (Stats, Taste match). Sidebar on desktop, bottom tabs on phones. New features go into one of them, not next to them.
-- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open.
-- A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button. Any website can open such a link, so it never does anything by itself.
+- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
+- A room shows people and music. Everything that can be set about it, and its end, waits behind three dots (`room/RoomMenu.tsx`). Its start page has no settings either.
+- A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button over the page. Any website can open such a link, so it never does anything by itself, asks no server that this bside does not use anyway, and ignores a click in its first moments.
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
@@ -27,7 +28,7 @@
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
-   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
+   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). The rooms are records too: in a Jam everyone sits on the rim, with a ring in the color of the cover when they hear the same (`jam/JamRecord.tsx`), and at a party the sleeve is the QR code (`party/PartyStage.tsx`). They have no gradient. The paper of a QR code takes the color of the cover and stays light enough to scan (`lib/tintedPaper.ts`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
 5. **Real Dynamic Accent Colors Everywhere (`web/src/lib/extractColor.ts`)**:
    - Use `useCoverAccent(imageUrl, seed, spotifyColorInt)` on tracks, playlists, and friend profiles!
    - Spread the extracted `palette.accent` color directly to:

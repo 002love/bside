@@ -188,6 +188,16 @@ pub(super) async fn resolve_host_display_name(state: &AppState) -> Option<String
         .filter(|s| !s.is_empty())
 }
 
+/// The owner's picture on Spotify.
+pub(super) async fn resolve_host_image_url(state: &AppState) -> Option<String> {
+    let profile = state.account_profile.read().await.clone();
+    if let Some(url) = profile.and_then(|profile| profile.image_url) {
+        return Some(url);
+    }
+    let live = state.live.snapshot().await;
+    live.account_profile.and_then(|profile| profile.image_url)
+}
+
 // --- Host endpoints (strictly protected by local_request_guard) ------------------------------
 
 /// The saved way, or the default if nobody has chosen yet. A choice that cannot be read may have been

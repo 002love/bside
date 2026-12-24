@@ -24,7 +24,7 @@ export interface PartySettingsDialogProps {
   onOpenLinks: () => void;
 }
 
-/** Room settings for a running party. Every change applies at once, like the app's settings. */
+/** Room settings, also for the next party. Every change applies at once, like the app's settings. */
 export function PartySettingsDialog({
   open,
   onOpenChange,
@@ -158,28 +158,30 @@ function RoomSettingsBody({
         onDeviceChange={(id) => void party.updateSettings({ device_id: id })}
       />
 
-      <SettingsSection title="Link">
-        <SettingsGroup>
-          <SettingsRow
-            label="Make a new link"
-            description="The current QR code and link stop working. Guests scan the new one to get back in."
-            control={
-              <SettingsButton
-                onClick={() => void party.regenerateCode()}
-                disabled={party.pendingAction !== null}
-              >
-                <RefreshCw
-                  className={cn(
-                    'h-3.5 w-3.5',
-                    party.pendingAction === 'regenerate' && 'animate-spin',
-                  )}
-                />
-                New link
-              </SettingsButton>
-            }
-          />
-        </SettingsGroup>
-      </SettingsSection>
+      {state.active && (
+        <SettingsSection title="Link">
+          <SettingsGroup>
+            <SettingsRow
+              label="Make a new link"
+              description="The current QR code and link stop working. Guests scan the new one to get back in."
+              control={
+                <SettingsButton
+                  onClick={() => void party.regenerateCode()}
+                  disabled={party.pendingAction !== null}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      party.pendingAction === 'regenerate' && 'animate-spin',
+                    )}
+                  />
+                  New link
+                </SettingsButton>
+              }
+            />
+          </SettingsGroup>
+        </SettingsSection>
+      )}
     </div>
   );
 }

@@ -53,7 +53,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
 | `GET /listen-along`, `GET /listen-along/stream` (SSE), `POST /listen-along/{start,stop,resync}`, `PATCH /listen-along/settings` | Listen Along |
-| `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined |
+| `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,look,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined. `look` shows who is in one before you join |
 | `GET /jam/search`, `POST /jam/{queue,queue/move,queue/remove}` | The queue everyone in it shares |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
 | `GET /notifications/stream` (SSE) | Notifications for a desktop app that shows this bside |

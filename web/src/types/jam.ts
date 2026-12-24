@@ -29,6 +29,8 @@ export interface JamPerson {
   /** `null` for those who only opened the page in a browser. */
   id: number | null;
   name: string;
+  /** Missing for those with an older bside, or without a picture on Spotify. */
+  image_url?: string | null;
   sync: JamSync | null;
   is_host: boolean;
   is_you: boolean;
@@ -75,4 +77,21 @@ export interface JamState {
   /** You stepped out with a pause, so whatever you play next brings you back. */
   on_a_break: boolean;
   drift_ms: number | null;
+}
+
+/**
+ * What there is behind a link, before joining. `unknown`: the Jam goes through a server this bside
+ * does not use itself, which it does not call before somebody wants to join, or that server is too
+ * old or not reachable.
+ */
+export interface JamLook {
+  status: 'open' | 'over' | 'party' | 'unknown';
+  /** Of the Jam, such as "maya's Jam". Empty if unknown, like everything below. */
+  name: string;
+  /** Who listens, the host first. */
+  people: { name: string; image_url: string | null; is_host: boolean }[];
+  track: JamTrack | null;
+  is_playing: boolean;
+  position_ms: number;
+  position_timestamp_ms: number;
 }
