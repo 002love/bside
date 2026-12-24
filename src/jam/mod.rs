@@ -8,6 +8,7 @@
 //! What goes through the relay are track ids, positions, names and queue entries. Never music, and
 //! never anything that opens somebody's Spotify.
 
+pub mod app_queue;
 pub mod clock;
 pub mod follow;
 #[cfg(test)]
@@ -22,7 +23,8 @@ use serde_json::Value;
 use tokio::sync::{Mutex, Notify, broadcast, watch};
 use tokio::task::JoinHandle;
 
-use self::follow::{Command, Failed, Follower, Next, Own, Song, Sync, Target};
+use self::app_queue::AppQueue;
+use self::follow::{Command, Failed, Follower, Next, Own, Song, Sync, Target, Wish};
 use crate::listen_along::{
     ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand, ListenAlongPlayerAdapter,
 };
@@ -31,13 +33,16 @@ use crate::party::{
     GuestTrackMetadataHint, PartyError, PartyErrorCode, PartyManager, PartyRelayState,
     PartyRequestStatus, sanitize_guest_name,
 };
-use crate::spotify::{PlayerSnapshot, SearchTrackItem};
+use crate::spotify::{PlayerQueueItem, PlayerSnapshot, SearchTrackItem, TrackSource};
 use crate::web::relay::party::member::{RoomClient, RoomEvent, RoomLink, Trouble};
 
 /// How often members tell that they are still there.
 const REPORT_EVERY: Duration = Duration::from_secs(20);
 const REPORT_GAP: Duration = Duration::from_secs(2);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(8);
+const WISH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Whoever presses pause does not want to wait for a relay that is gone.
+const PAUSE_TIMEOUT: Duration = Duration::from_secs(3);
 const CLOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_BACKOFF: Duration = Duration::from_secs(20);
@@ -119,6 +124,14 @@ pub enum JamEnd {
     Removed,
 }
 
+/// What our own player does because of a command for the room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Music,
+    Silence,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JamPersonView {
     /// `None` for those who only opened the page.
@@ -166,6 +179,8 @@ pub struct JamState {
     pub position_timestamp_ms: i64,
     pub queue: Vec<JamSong>,
     pub sync: Sync,
+    /// Whether you stepped out with a pause, so that whatever you play next brings you back.
+    pub on_a_break: bool,
     pub drift_ms: Option<i64>,
 }
 
@@ -190,6 +205,10 @@ fn from_the_room(err: PartyError) -> PartyError {
 /// What a member knows. Never held across an await.
 struct Room {
     follower: Follower,
+    /// `None` until our Spotify told what it has queued. That was there before the Jam.
+    app_queue: Option<AppQueue>,
+    /// Songs we queued in the Spotify app, for the queue of everyone.
+    to_share: Vec<PlayerQueueItem>,
     now: Option<RoomNow>,
     /// What to add to our time to get the relay's.
     offset_ms: Option<i64>,
@@ -220,8 +239,28 @@ impl Room {
             position_ms: now.position_ms,
             at_ms: now.at_ms - offset_ms,
             next: now.next.as_ref().map(song),
+            may_control: now.everyone_controls,
         };
         self.follower.set_target(Some(target), now_ms());
+    }
+
+    /// Takes in what our own Spotify says.
+    fn observe(&mut self, snapshot: &PlayerSnapshot) {
+        let now = now_ms();
+        self.follower.observe(own(snapshot), now);
+        if !snapshot.connected || snapshot.track.is_none() {
+            return;
+        }
+        let is_first = self.app_queue.is_none();
+        let app_queue = self.app_queue.get_or_insert_default();
+        let has_left = self.follower.is_apart(now) && !self.follower.is_on_a_break();
+        let is_ours_alone = is_first || has_left;
+        for track in app_queue.news(snapshot.queued(), now) {
+            app_queue.know(&track.uri, now);
+            if !is_ours_alone && track.item_type == "track" {
+                self.to_share.push(track.clone());
+            }
+        }
     }
 }
 
@@ -232,6 +271,8 @@ struct Membership {
     room: StdMutex<Room>,
     /// The room or our own Spotify did something.
     news: Notify,
+    /// Something we did in our own Spotify may be for everyone.
+    pass_on: Notify,
     report: Notify,
 }
 
@@ -250,7 +291,13 @@ impl Membership {
     }
 
     fn observe(&self, snapshot: &PlayerSnapshot) {
-        self.room().follower.observe(own(snapshot), now_ms());
+        self.room().observe(snapshot);
+        self.news.notify_one();
+        self.pass_on.notify_one();
+    }
+
+    fn come_back(&self) {
+        self.room().follower.rejoin();
         self.news.notify_one();
     }
 }
@@ -373,21 +420,23 @@ impl JamManager {
         if let Some(before) = joined.take() {
             self.part_from(before);
         }
-        let mut follower = Follower::default();
-        let snapshot = self.party.player_snapshot().await;
-        follower.observe(own(&snapshot), now_ms());
+        let mut room = Room {
+            follower: Follower::default(),
+            app_queue: None,
+            to_share: Vec::new(),
+            now: None,
+            offset_ms: None,
+            you,
+            connection: JamConnection::Connecting,
+            message: None,
+        };
+        room.observe(&self.party.player_snapshot().await);
         let membership = Arc::new(Membership {
             client,
             name,
-            room: StdMutex::new(Room {
-                follower,
-                now: None,
-                offset_ms: None,
-                you,
-                connection: JamConnection::Connecting,
-                message: None,
-            }),
+            room: StdMutex::new(room),
             news: Notify::new(),
+            pass_on: Notify::new(),
             report: Notify::new(),
         });
         self.set_member(Some(Arc::clone(&membership)));
@@ -398,6 +447,7 @@ impl JamManager {
             let end = tokio::select! {
                 end = manager.stay(&member) => end,
                 () = manager.play_along(&member) => return,
+                () = manager.pass_on(&member) => return,
                 () = report(&member) => return,
             };
             manager.set_ended(Some(end));
@@ -446,24 +496,13 @@ impl JamManager {
     /// Follows the room again after stepping out.
     pub fn rejoin(&self) -> Result<(), PartyError> {
         let member = self.member().ok_or_else(no_jam)?;
-        member.room().follower.rejoin();
-        member.news.notify_one();
+        member.come_back();
         self.changed();
         Ok(())
     }
 
     pub async fn act(&self, act: JamAct) -> Result<(), PartyError> {
         if let Some(member) = self.member() {
-            // Whoever uses the controls of the room wants to hear it.
-            if !matches!(act, JamAct::Move { .. } | JamAct::Remove(_)) {
-                member.room().follower.rejoin();
-                member.news.notify_one();
-            }
-            // Then coming back is all there is to do.
-            if act == JamAct::Resume && member.room_plays() {
-                self.changed();
-                return Ok(());
-            }
             let you = member.client.act(act).await;
             self.heard_about_us(&member, you.map_err(from_the_room)?);
             return Ok(());
@@ -508,8 +547,13 @@ impl JamManager {
 
     /// Takes over a command for our own player, if it means the whole room now. `Err` says why
     /// it cannot be done in a Jam.
-    pub async fn take_command(&self, name: &str, body: &Value) -> Option<Result<(), PartyError>> {
-        let is_member = self.is_member();
+    pub async fn take_command(
+        &self,
+        name: &str,
+        body: &Value,
+    ) -> Option<Result<Effect, PartyError>> {
+        let member = self.member();
+        let is_member = member.is_some();
         if !is_member && !self.party.is_jam() {
             return None;
         }
@@ -517,12 +561,34 @@ impl JamManager {
         let name = match name {
             "toggle" if self.is_heard().await => "pause",
             "toggle" => "resume",
+            "play" if track_uri.is_none() && !body["context_uri"].is_string() => "resume",
             name => name,
         };
-        let may_control = self.member().is_none_or(|member| member.may_control());
+        if let Some(member) = member {
+            let (is_apart, is_on_a_break) = {
+                let room = member.room();
+                let follower = &room.follower;
+                (follower.is_apart(now_ms()), follower.is_on_a_break())
+            };
+            match name {
+                "pause" => return self.pause_as_member(&member).await,
+                // After a break, play leads back to the others.
+                "resume" if is_on_a_break || !is_apart => {
+                    return Some(self.resume_as_member(&member).await);
+                }
+                // There is an answer to this below.
+                "play" if is_on_a_break && track_uri.is_none() => {}
+                // Whoever uses the controls of everyone wants to hear what they do.
+                "next" | "previous" | "seek" | "play" if is_on_a_break && member.may_control() => {
+                    member.come_back();
+                }
+                "queue" if is_on_a_break => {}
+                // Whoever left has a player of their own.
+                _ if is_apart => return None,
+                _ => {}
+            }
+        }
         let act = match name {
-            // Everyone can stop listening for a while.
-            "pause" if !may_control => return None,
             "pause" => JamAct::Pause,
             "resume" => JamAct::Resume,
             "next" => JamAct::Next,
@@ -530,21 +596,22 @@ impl JamManager {
             "seek" => JamAct::Seek(body["position_ms"].as_i64().unwrap_or(0)),
             "queue" => {
                 let hint = GuestTrackMetadataHint::default();
-                return Some(self.queue(track_uri.unwrap_or_default(), hint, false).await);
+                let queued = self.queue(track_uri.unwrap_or_default(), hint, false);
+                return Some(queued.await.map(|()| Effect::Other));
             }
             // What the host plays, everyone hears anyway.
             _ if !is_member => return None,
             "play" => match track_uri {
                 Some(uri) => {
                     let hint = GuestTrackMetadataHint::default();
-                    return Some(self.queue(uri, hint, true).await);
+                    let queued = self.queue(uri, hint, true).await;
+                    return Some(queued.map(|()| Effect::Other));
                 }
-                None if body["context_uri"].is_string() => {
+                None => {
                     let error = "In a Jam you can play single songs, not whole playlists.";
                     let error = PartyError::new(PartyErrorCode::InvalidInput, error);
                     return Some(Err(error));
                 }
-                None => JamAct::Resume,
             },
             "shuffle" | "repeat" => {
                 let error = "In a Jam only the host can change that.";
@@ -553,14 +620,53 @@ impl JamManager {
             // Volume and speakers are everyone's own.
             _ => return None,
         };
-        Some(self.act(act).await)
+        let effect = match act {
+            JamAct::Pause => Effect::Silence,
+            JamAct::Resume => Effect::Music,
+            _ => Effect::Other,
+        };
+        Some(self.act(act).await.map(|()| effect))
     }
 
-    /// Whether there is music here that belongs to the room.
+    /// Stops the music for everyone, or only here if it is not theirs or nobody hears us.
+    async fn pause_as_member(&self, member: &Membership) -> Option<Result<Effect, PartyError>> {
+        let is_for_everyone = {
+            let room = member.room();
+            room.connection == JamConnection::Online && !room.follower.is_apart(now_ms())
+        };
+        if !is_for_everyone || !member.may_control() {
+            return None;
+        }
+        let pause = member.client.act(JamAct::Pause);
+        match tokio::time::timeout(PAUSE_TIMEOUT, pause).await {
+            Ok(Ok(you)) => {
+                self.heard_about_us(member, you);
+                Some(Ok(Effect::Silence))
+            }
+            // Then at least it is quiet here.
+            _ => None,
+        }
+    }
+
+    /// Hears the room again, and makes it go on if it is paused.
+    async fn resume_as_member(&self, member: &Membership) -> Result<Effect, PartyError> {
+        member.come_back();
+        self.changed();
+        if !member.room_plays() {
+            let you = member.client.act(JamAct::Resume).await;
+            self.heard_about_us(member, you.map_err(from_the_room)?);
+        }
+        Ok(Effect::Music)
+    }
+
+    /// Whether there is music here that goes on.
     async fn is_heard(&self) -> bool {
         let own = self.party.player_snapshot().await;
-        let room_plays = self.member().is_none_or(|member| member.room_plays());
-        own.is_playing && !own.is_paused && room_plays
+        // Our Spotify takes a moment to stop after the room did.
+        let goes_on = self
+            .member()
+            .is_none_or(|member| member.room_plays() || member.room().follower.is_apart(now_ms()));
+        own.is_playing && !own.is_paused && goes_on
     }
 
     fn heard_about_us(&self, member: &Membership, you: Option<JamAnswer>) {
@@ -683,6 +789,7 @@ impl JamManager {
                 let next = room.follower.next(now);
                 (next, room.follower.status(now))
             };
+            member.pass_on.notify_one();
             let is_same = shown.is_some_and(|(shown, _)| shown == sync);
             if !is_same {
                 member.report.notify_one();
@@ -708,6 +815,63 @@ impl JamManager {
                         () = tokio::time::sleep(wait) => {}
                         () = member.news.notified() => {}
                     }
+                }
+            }
+        }
+    }
+
+    /// Tells the room what we did in our own Spotify, as far as it is for everyone.
+    async fn pass_on(&self, member: &Membership) {
+        loop {
+            let (wish, songs) = {
+                let mut room = member.room();
+                // A song can wait for the host to come back. Nobody wants to skip that late.
+                let songs = match room.connection {
+                    JamConnection::Online => std::mem::take(&mut room.to_share),
+                    _ => Vec::new(),
+                };
+                (room.follower.take_wish(), songs)
+            };
+            if wish.is_none() && songs.is_empty() {
+                member.pass_on.notified().await;
+                continue;
+            }
+            if let Some(wish) = wish {
+                let act = async {
+                    let act = match wish {
+                        Wish::Resume => JamAct::Resume,
+                        Wish::Next => JamAct::Next,
+                        Wish::Seek(position_ms) => JamAct::Seek(position_ms),
+                        Wish::Play(song) => {
+                            let hint = GuestTrackMetadataHint {
+                                name: Some(song.name),
+                                duration_ms: Some(song.duration_ms).filter(|ms| *ms > 0),
+                                ..Default::default()
+                            };
+                            return member.client.queue(&song.uri, hint, true).await;
+                        }
+                    };
+                    member.client.act(act).await
+                };
+                match tokio::time::timeout(WISH_TIMEOUT, act).await {
+                    Ok(Ok(you)) => self.heard_about_us(member, you),
+                    _ => {
+                        member.room().follower.refused();
+                        member.news.notify_one();
+                    }
+                }
+            }
+            for song in songs {
+                let hint = GuestTrackMetadataHint {
+                    name: Some(song.name),
+                    artist_name: Some(song.artist_name),
+                    album_name: song.album_name,
+                    cover_url: song.cover_url,
+                    duration_ms: song.duration_ms,
+                };
+                // Most likely it is in the queue already.
+                if let Ok(you) = member.client.queue(&song.uri, hint, false).await {
+                    self.heard_about_us(member, you);
                 }
             }
         }
@@ -879,6 +1043,7 @@ impl JamManager {
                 })
                 .collect(),
             sync,
+            on_a_break: false,
             drift_ms: None,
         })
     }
@@ -894,6 +1059,7 @@ fn member_state(member: &Membership) -> JamState {
         message: room.message.clone(),
         link: Some(member.client.link().url()),
         sync,
+        on_a_break: room.follower.is_on_a_break(),
         drift_ms,
         ..Default::default()
     };
@@ -951,6 +1117,7 @@ fn own(snapshot: &PlayerSnapshot) -> Own {
             .any(|device| !device.is_offline && !device.is_restricted);
     Own {
         has_device,
+        device: snapshot.active_device_id.clone(),
         song: snapshot.track.as_ref().map(|track| Song {
             uri: track.uri.clone(),
             name: track.name.clone(),
@@ -958,6 +1125,8 @@ fn own(snapshot: &PlayerSnapshot) -> Own {
         }),
         is_playing: snapshot.is_playing && !snapshot.is_paused,
         is_buffering: snapshot.is_buffering,
+        came_by_itself: snapshot.source != TrackSource::Context,
+        next: snapshot.queue_next.first().map(|track| track.uri.clone()),
         position_ms: snapshot.position_ms,
         at_ms: snapshot.position_timestamp_ms,
     }

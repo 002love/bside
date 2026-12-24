@@ -29,6 +29,18 @@ const LOOK_AGAIN_MS: i64 = 1_000;
 const RETRY_NO_DEVICE_MS: i64 = 10_000;
 const MAX_BACKOFF_MS: i64 = 30_000;
 const MAX_TRIES: u8 = 2;
+/// Somebody moved the song if it jumps this far. Corrections, stutters and clocks do less.
+const BY_HAND_MS: i64 = 4_000;
+/// Spotify can fade into the next song up to 12 seconds before the end of this one.
+const MAX_CROSSFADE_MS: i64 = 13_000;
+/// How long the room has to do what somebody asked for in their own Spotify.
+const WISH_HOLDS_MS: i64 = 6_000;
+/// A command that Spotify did not answer may still arrive this much later.
+const MAY_ARRIVE_MS: i64 = 15_000;
+/// We look at least every second. After a longer break than this, the computer slept.
+const SLEPT_MS: i64 = 5_000;
+/// How long our Spotify needs to find its place after that.
+const WAKING_UP_MS: i64 = 15_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Song {
@@ -50,6 +62,8 @@ pub struct Target {
     pub at_ms: i64,
     /// What comes after the song, if that is certain.
     pub next: Option<Song>,
+    /// Whether we may change what the room hears.
+    pub may_control: bool,
 }
 
 /// What our own Spotify does, as it said last.
@@ -57,9 +71,15 @@ pub struct Target {
 pub struct Own {
     /// Whether there is anything to play on.
     pub has_device: bool,
+    /// The one that plays.
+    pub device: Option<String>,
     pub song: Option<Song>,
     pub is_playing: bool,
     pub is_buffering: bool,
+    /// Whether nobody picked the song: Spotify got there by itself or with its Next button.
+    pub came_by_itself: bool,
+    /// What it plans to play after the song.
+    pub next: Option<String>,
     pub position_ms: i64,
     pub at_ms: i64,
 }
@@ -71,10 +91,39 @@ impl Own {
     }
 
     fn has_ended(&self, now: i64) -> bool {
+        self.is_within(NEAR_END_MS, now)
+    }
+
+    /// Whether the song plays and has no more than this left.
+    fn is_within(&self, of_the_end_ms: i64, now: i64) -> bool {
         self.is_playing
             && self.song.as_ref().is_some_and(|song| {
-                song.duration_ms > 0 && now - self.origin_ms() >= song.duration_ms - NEAR_END_MS
+                song.duration_ms > 0 && now - self.origin_ms() >= song.duration_ms - of_the_end_ms
             })
+    }
+
+    fn position_ms(&self, now: i64) -> i64 {
+        match self.is_playing {
+            true => now - self.origin_ms(),
+            false => self.position_ms,
+        }
+    }
+
+    /// Whether Spotify went on from `before` with its Next button or by itself, instead of
+    /// playing something that somebody picked.
+    fn went_on_from(&self, before: &Own, now: i64) -> bool {
+        if self.device != before.device {
+            return false;
+        }
+        let uri = |own: &Own| own.song.as_ref().map(|song| song.uri.clone());
+        if uri(self) != uri(before) {
+            return self.came_by_itself || uri(self) == before.next;
+        }
+        // Without anything to go on with, it stops at the start.
+        before.is_playing
+            && !self.is_playing
+            && self.position_ms < LOOK_AGAIN_MS
+            && before.position_ms(now) > BY_HAND_MS
     }
 }
 
@@ -129,12 +178,37 @@ pub enum Sync {
     Unknown,
 }
 
+/// What somebody did in their own Spotify that is meant for the whole room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wish {
+    Resume,
+    Next,
+    Seek(i64),
+    Play(Song),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Left {
     Paused,
     /// Pressed play while the room was paused.
     Played,
     OtherSong,
+}
+
+/// What we make of it when our Spotify does something without us.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Deed {
+    Left(Left),
+    Wish(Wish),
+    /// It is done with the room's song before the room is.
+    Early,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wished {
+    wish: Wish,
+    at_ms: i64,
+    is_told: bool,
 }
 
 /// What we want our Spotify to do right now.
@@ -207,6 +281,17 @@ pub struct Follower {
     /// The room's song, and what Spotify plays for it here. Countries have different releases.
     alias: Option<(String, String)>,
     left: Option<Left>,
+    /// What we wait for the room to do.
+    wished: Option<Wished>,
+    /// When somebody last pressed Next in our Spotify, for everyone.
+    skipped_at_ms: Option<i64>,
+    /// Commands of ours that our Spotify did not follow yet. Whatever they do late, nobody did
+    /// by hand.
+    unanswered: Vec<(Command, i64)>,
+    /// The room's song, if our Spotify is done with it already.
+    early: Option<String>,
+    looked_at_ms: Option<i64>,
+    awake_since_ms: Option<i64>,
     /// The song and whether it plays, once our Spotify did the same as the room.
     held: Option<(String, bool)>,
     /// Whether what our Spotify plays was started for the room.
@@ -235,6 +320,12 @@ impl Default for Follower {
             news: Lead::guess(300),
             alias: None,
             left: None,
+            wished: None,
+            skipped_at_ms: None,
+            unanswered: Vec::new(),
+            early: None,
+            looked_at_ms: None,
+            awake_since_ms: None,
             held: None,
             is_ours: false,
             fixes: 0,
@@ -262,40 +353,102 @@ impl Follower {
             let target = target.as_ref()?;
             Some((target.is_playing, target.at_ms - target.position_ms))
         };
+        let place = |target: &Option<Target>| target.as_ref().map(|target| target.position_ms);
+        let mut has_answered = false;
         if song(&was) != song(&self.target) {
             self.unavailable = None;
+            self.early = None;
             self.tries = 0;
             self.fixes = 0;
-        } else if let (Some((was_playing, was)), Some((is_playing, is))) =
+            has_answered = true;
+        } else if let (Some((was_playing, was_line)), Some((is_playing, is_line))) =
             (line(&was), line(&self.target))
-            && (was_playing != is_playing || (is_playing && (was - is).abs() > TOLERANCE_MS))
         {
-            // Somebody moved the song, so we have to as well.
-            self.fixes = 0;
+            let moved_ms = match is_playing {
+                true => (was_line - is_line).abs(),
+                false => (place(&was).unwrap_or(0) - place(&self.target).unwrap_or(0)).abs(),
+            };
+            has_answered = was_playing != is_playing || moved_ms > CLEARLY_OFF_MS;
+            if was_playing != is_playing || (is_playing && moved_ms > TOLERANCE_MS) {
+                // Somebody moved the song, so we have to as well.
+                self.fixes = 0;
+            }
+            if has_answered {
+                self.early = None;
+            }
+        }
+        if has_answered && self.wished.as_ref().is_some_and(|wished| wished.is_told) {
+            // From here on we follow the room again.
+            self.wished = None;
+            self.held = None;
+            self.notice_release(now);
         }
         self.come_back(None, now);
     }
 
     /// What our Spotify says about itself.
     pub fn observe(&mut self, own: Own, now: i64) {
+        self.notice_sleep(now);
         if own.has_device && !self.own.has_device {
             self.no_device = false;
             self.blocked_until_ms = 0;
         }
         let before = std::mem::replace(&mut self.own, own);
+        if self.held.is_some() {
+            self.notice_release(now);
+        }
         if self.left.is_some() {
             self.come_back(Some(&before), now);
         } else if self.sent.is_some() {
-            self.confirm(now);
+            match self.has_skipped_again(&before, now) {
+                true => self.act_on(Some(Deed::Wish(Wish::Next)), now),
+                false => self.confirm(now),
+            }
+        } else if self.wished.is_some() {
+            self.wish_again(&before, now);
         } else {
-            self.left = self.who_left(&before, now);
-            self.is_ours &= self.left.is_none();
+            let deed = self.what_was_done(&before, now);
+            self.act_on(deed, now);
+        }
+    }
+
+    fn act_on(&mut self, deed: Option<Deed>, now: i64) {
+        match deed {
+            None => {}
+            Some(Deed::Left(left)) => {
+                self.left = Some(left);
+                self.is_ours = false;
+            }
+            Some(Deed::Early) => {
+                self.early = self.held.as_ref().map(|(uri, _)| uri.clone());
+            }
+            Some(Deed::Wish(wish)) => {
+                self.sent = None;
+                if wish == Wish::Next {
+                    self.skipped_at_ms = Some(now);
+                }
+                self.wished = Some(Wished {
+                    wish,
+                    at_ms: now,
+                    is_told: false,
+                });
+            }
+        }
+    }
+
+    /// While the computer slept, our Spotify and the room went different ways. Nobody did that.
+    fn notice_sleep(&mut self, now: i64) {
+        let looked_at_ms = self.looked_at_ms.replace(now);
+        if looked_at_ms.is_some_and(|at| now - at > SLEPT_MS) {
+            self.awake_since_ms = Some(now);
         }
     }
 
     /// Follows the room again after stepping out, or after giving up.
     pub fn rejoin(&mut self) {
         self.left = None;
+        self.wished = None;
+        self.early = None;
         self.held = None;
         self.sent = None;
         self.unavailable = None;
@@ -307,6 +460,35 @@ impl Follower {
         self.blocked_until_ms = 0;
     }
 
+    /// What to ask the room for now. Each wish comes only once.
+    pub fn take_wish(&mut self) -> Option<Wish> {
+        let wished = self.wished.as_mut().filter(|wished| !wished.is_told)?;
+        wished.is_told = true;
+        Some(wished.wish.clone())
+    }
+
+    /// The room did not do what [`Self::take_wish`] said.
+    pub fn refused(&mut self) {
+        self.left = match self.wished.take().map(|wished| wished.wish) {
+            Some(Wish::Next | Wish::Play(_)) => Some(Left::OtherSong),
+            Some(Wish::Resume) => Some(Left::Played),
+            // The place in the song is that of the room.
+            Some(Wish::Seek(_)) | None => return,
+        };
+        self.is_ours = false;
+    }
+
+    /// Whether our Spotify plays something that has nothing to do with the room.
+    pub fn is_apart(&self, now: i64) -> bool {
+        let has_nothing = matches!(self.goal(now), Goal::Nothing | Goal::Silence);
+        self.left.is_some() || (has_nothing && self.own.is_playing && !self.is_ours)
+    }
+
+    /// Whether we stopped our Spotify ourselves, so that play means coming back.
+    pub fn is_on_a_break(&self) -> bool {
+        self.left == Some(Left::Paused) && !self.own.is_playing
+    }
+
     /// How the command from [`Self::next`] went.
     pub fn done(&mut self, result: Result<(), Failed>, now: i64) {
         let Err(failed) = result else {
@@ -315,6 +497,9 @@ impl Follower {
             return;
         };
         let sent = self.sent.take();
+        if failed != Failed::Other {
+            self.unanswered.pop();
+        }
         match failed {
             Failed::NoDevice => {
                 self.no_device = true;
@@ -335,6 +520,7 @@ impl Follower {
 
     /// What to do now.
     pub fn next(&mut self, now: i64) -> Next {
+        self.notice_sleep(now);
         let later = Next::At(now + LOOK_AGAIN_MS);
         if self.left.is_some() {
             return later;
@@ -351,13 +537,25 @@ impl Follower {
         if let Some(until) = self.wait_for_answer(now) {
             return Next::At(until);
         }
+        if let Some(wished) = &self.wished {
+            let until = wished.at_ms + WISH_HOLDS_MS;
+            if now < until {
+                return Next::At(until.min(now + LOOK_AGAIN_MS));
+            }
+            self.refused();
+        }
         if self.left.is_some() {
             return later;
         }
         match self.goal(now) {
             Goal::Nothing => later,
             // Whoever joins a room without music keeps their own.
-            Goal::Silence if !self.is_ours => later,
+            Goal::Silence if !self.is_ours => {
+                if !self.own.is_playing {
+                    self.held = Some((String::new(), false));
+                }
+                later
+            }
             Goal::Silence => self.be_still(String::new(), now).unwrap_or(later),
             Goal::Still { song, position_ms } => {
                 if let Some(pause) = self.be_still(song.uri.clone(), now) {
@@ -496,6 +694,13 @@ impl Follower {
                 false => Next::At(look_again),
             };
         }
+        if self.early.as_ref() == Some(&song.uri) {
+            // Playing the end once more would only make Spotify go on early once more.
+            return match self.own.is_playing {
+                true => self.send(Command::Pause, 0, now),
+                false => Next::At(look_again.min(self.end_of(song, origin_ms, now))),
+            };
+        }
         let place = |lead: Lead| (now + lead.ms - origin_ms).max(0);
         let play = Command::Play {
             uri: song.uri.clone(),
@@ -531,11 +736,17 @@ impl Follower {
             return self.send(Command::Seek { position_ms }, position_ms, now);
         }
         // The next song has to be started right on time.
-        let start_next = end_ms - self.play.ms;
-        if song.duration_ms > 0 && start_next > now {
-            look_again = look_again.min(start_next);
-        }
+        look_again = look_again.min(self.end_of(song, origin_ms, now));
         Next::At(look_again)
+    }
+
+    /// When to start the next song, if that is still to come.
+    fn end_of(&self, song: &Song, origin_ms: i64, now: i64) -> i64 {
+        let start_next = origin_ms + song.duration_ms - self.play.ms;
+        match song.duration_ms > 0 && start_next > now {
+            true => start_next,
+            false => i64::MAX,
+        }
     }
 
     fn send(&mut self, command: Command, position_ms: i64, now: i64) -> Next {
@@ -543,6 +754,7 @@ impl Follower {
             self.held = None;
         }
         self.is_ours |= command != Command::Pause;
+        self.unanswered.push((command.clone(), now));
         self.sent = Some(Sent {
             command: command.clone(),
             at_ms: now,
@@ -565,7 +777,10 @@ impl Follower {
         let is_done = match &sent.command {
             Command::Pause => !own.is_playing,
             Command::Resume => own.is_playing,
-            Command::Seek { .. } => is_new,
+            // One that we sent before may still be on its way.
+            Command::Seek { position_ms } => {
+                is_new && (own.position_ms - position_ms).abs() < BY_HAND_MS / 2
+            }
             Command::Play { uri: wanted, .. } => {
                 let is_it = uri(own).as_ref() == Some(wanted);
                 if !is_it
@@ -588,8 +803,14 @@ impl Follower {
         };
         if is_done && is_new && sent.confirmed.is_none() {
             sent.confirmed = Some((now, own.clone()));
+            let answered = (sent.command.clone(), sent.at_ms);
+            self.unanswered.retain(|command| *command != answered);
             let is_start = matches!(sent.command, Command::Play { .. } | Command::Resume);
-            if is_start && let Goal::Playing { song, .. } = self.goal(now) {
+            // By now the room may hear another song than the one we asked for.
+            if is_start
+                && let Goal::Playing { song, .. } = self.goal(now)
+                && self.plays_same(&song)
+            {
                 self.held = Some((song.uri, true));
             }
         }
@@ -610,11 +831,11 @@ impl Follower {
         let sent = self.sent.take()?;
         if let Some((_, confirmed)) = &sent.confirmed {
             // Somebody may have used our Spotify right after it did what we asked for.
-            self.left = self.who_left(confirmed, now);
-            self.is_ours &= self.left.is_none();
-            if self.left.is_none() {
+            let deed = self.what_was_done(confirmed, now);
+            if deed.is_none() {
                 self.learn(&sent);
             }
+            self.act_on(deed, now);
             return None;
         }
         match sent.command {
@@ -658,32 +879,192 @@ impl Follower {
         }
     }
 
-    /// Our Spotify did the same as the room, and now it does not. Whether somebody used it.
-    fn who_left(&self, before: &Own, now: i64) -> Option<Left> {
+    /// Our Spotify did the same as the room, and now it does not. What somebody did with it.
+    fn what_was_done(&mut self, before: &Own, now: i64) -> Option<Deed> {
+        let deed = self.what_happened(before, now)?;
+        let is_by_hand = deed == Deed::Early || !self.is_late_command(before, now);
+        is_by_hand.then_some(deed)
+    }
+
+    /// Whether our Spotify only now does what we asked for long ago.
+    fn is_late_command(&mut self, before: &Own, now: i64) -> bool {
+        self.unanswered
+            .retain(|(_, at_ms)| now - at_ms < MAY_ARRIVE_MS);
+        let own = &self.own;
+        let is_same_song = own.song == before.song;
+        let late = self
+            .unanswered
+            .iter()
+            .position(|(command, _)| match command {
+                Command::Play { uri, .. } => {
+                    own.is_playing && own.song.as_ref().is_some_and(|song| song.uri == *uri)
+                }
+                Command::Resume => is_same_song && own.is_playing && !before.is_playing,
+                Command::Pause => is_same_song && !own.is_playing && before.is_playing,
+                Command::Seek { position_ms } => {
+                    let off_ms = own.position_ms - position_ms;
+                    is_same_song && off_ms.abs() < BY_HAND_MS / 2
+                }
+            });
+        late.map(|at| self.unanswered.remove(at)).is_some()
+    }
+
+    /// Somebody plays the song that is on now, instead of what the room hears.
+    fn picked(&self, before: &Own, now: i64, otherwise: Left) -> Deed {
+        // Cars and speakers like to go on with something as soon as they are connected.
+        let is_same_device = before.device.is_none() || self.own.device == before.device;
+        let song = self.own.song.as_ref();
+        // Nobody else can hear the others.
+        let song = song.filter(|song| song.uri.starts_with("spotify:track:"));
+        match song {
+            Some(song) if self.may_control() && is_same_device && !self.is_waking_up(now) => {
+                Deed::Wish(Wish::Play(song.clone()))
+            }
+            _ => Deed::Left(otherwise),
+        }
+    }
+
+    /// Countries have different releases of the same song, and Spotify may say so late.
+    fn notice_release(&mut self, now: i64) {
+        let Goal::Playing { song, .. } = self.goal(now) else {
+            return;
+        };
+        if let Some(own) = &self.own.song
+            && own.uri != song.uri
+            && is_same_recording(&song, own)
+        {
+            self.alias = Some((song.uri, own.uri.clone()));
+        }
+    }
+
+    fn is_waking_up(&self, now: i64) -> bool {
+        self.awake_since_ms
+            .is_some_and(|since| now - since < WAKING_UP_MS)
+    }
+
+    fn what_happened(&self, before: &Own, now: i64) -> Option<Deed> {
         let (uri, was_playing) = self.held.as_ref()?;
         if !self.own.has_device || self.own.song.is_none() {
             return None;
         }
+        // Without the controls, everything is only for oneself.
+        let wish = |wish: Wish, otherwise: Left| match self.may_control() {
+            true => Deed::Wish(wish),
+            false => Deed::Left(otherwise),
+        };
+        let went_on = self.own.went_on_from(before, now);
         match self.goal(now) {
-            Goal::Playing { song, .. } if *was_playing && song.uri == *uri => {
+            Goal::Playing { song, origin_ms } if *was_playing && song.uri == *uri => {
+                let plays_same = self.plays_same(&song);
                 if before.has_ended(now) {
                     None
-                } else if !self.plays_same(&song) {
-                    Some(Left::OtherSong)
+                } else if went_on && before.is_within(MAX_CROSSFADE_MS, now) {
+                    Some(Deed::Early)
+                } else if went_on {
+                    let otherwise = match plays_same {
+                        true => Left::Paused,
+                        false => Left::OtherSong,
+                    };
+                    Some(wish(Wish::Next, otherwise))
+                } else if !plays_same {
+                    Some(self.picked(before, now, Left::OtherSong))
                 } else if !self.own.is_playing {
-                    Some(Left::Paused)
+                    Some(Deed::Left(Left::Paused))
                 } else {
-                    None
+                    let off_ms = self.own.origin_ms() - origin_ms;
+                    self.moved_by_hand(before, off_ms, now)
                 }
             }
-            Goal::Still { song, .. } if !was_playing && song.uri == *uri => {
-                self.own.is_playing.then_some(Left::Played)
+            Goal::Still { song, position_ms } if !was_playing && song.uri == *uri => {
+                match self.own.is_playing {
+                    true if self.plays_same(&song) => Some(wish(Wish::Resume, Left::Played)),
+                    true if went_on => Some(wish(Wish::Next, Left::OtherSong)),
+                    true => Some(self.picked(before, now, Left::Played)),
+                    false => self.moved_by_hand(before, self.own.position_ms - position_ms, now),
+                }
             }
-            Goal::Silence if !was_playing && uri.is_empty() => {
-                self.own.is_playing.then_some(Left::Played)
+            Goal::Silence if !was_playing && uri.is_empty() && self.own.is_playing => {
+                // The host may hear something that nobody else can. That is no silence to fill.
+                let is_quiet = self.target.as_ref().is_some_and(|t| t.song.is_none());
+                Some(match is_quiet {
+                    true => self.picked(before, now, Left::Played),
+                    false => Deed::Left(Left::Played),
+                })
             }
             _ => None,
         }
+    }
+
+    fn may_control(&self) -> bool {
+        self.target
+            .as_ref()
+            .is_some_and(|target| target.may_control)
+    }
+
+    /// Whether somebody moved our song somewhere else, `off_ms` away from the room.
+    fn moved_by_hand(&self, before: &Own, off_ms: i64, now: i64) -> Option<Deed> {
+        let own = &self.own;
+        // Another speaker needs a moment to find the place in the song.
+        let is_same_song = own.song == before.song
+            && own.device == before.device
+            && own.is_playing == before.is_playing;
+        if !is_same_song || !self.may_control() || self.is_waking_up(now) {
+            return None;
+        }
+        if own.is_buffering || before.is_buffering {
+            return None;
+        }
+        let jumped_ms = own.position_ms(now) - before.position_ms(now);
+        if jumped_ms.abs() < BY_HAND_MS || off_ms.abs() < BY_HAND_MS {
+            return None;
+        }
+        // The song goes on here until the room has heard of it.
+        let ahead_ms = match own.is_playing {
+            true => self.news.ms + self.seek.ms,
+            false => 0,
+        };
+        Some(Deed::Wish(Wish::Seek(own.position_ms(now) + ahead_ms)))
+    }
+
+    /// Whether somebody pressed Next once more while the song that the first time brought is
+    /// still on its way to our Spotify.
+    fn has_skipped_again(&self, before: &Own, now: i64) -> bool {
+        let is_on_its_way = self.sent.as_ref().is_some_and(|sent| {
+            matches!(sent.command, Command::Play { .. }) && sent.confirmed.is_none()
+        });
+        let has_just_skipped = self
+            .skipped_at_ms
+            .is_some_and(|at| now - at < WISH_HOLDS_MS);
+        is_on_its_way
+            && has_just_skipped
+            && self.may_control()
+            && self.own.song != before.song
+            && self.own.came_by_itself
+    }
+
+    /// Somebody goes on using our Spotify before the room did what they wanted first.
+    fn wish_again(&mut self, before: &Own, now: i64) {
+        let is_the_rooms = match self.goal(now) {
+            Goal::Playing { song, .. } | Goal::Still { song, .. } => self.plays_same(&song),
+            _ => false,
+        };
+        // The room's song may have been on its way still. Nobody picked that one here.
+        let has_changed =
+            self.own.song != before.song && (self.own.came_by_itself || !is_the_rooms);
+        let deed = if has_changed && self.own.went_on_from(before, now) {
+            Some(Deed::Wish(Wish::Next))
+        } else if has_changed {
+            Some(self.picked(before, now, Left::OtherSong))
+        } else {
+            self.moved_by_hand(before, i64::MAX, now)
+        };
+        if deed.is_some() && self.is_late_command(before, now) {
+            return;
+        }
+        if let Some(Deed::Left(_)) = deed {
+            self.wished = None;
+        }
+        self.act_on(deed, now);
     }
 
     /// Whoever plays the room's song again wants to be back.
@@ -691,13 +1072,31 @@ impl Follower {
         let Some(left) = self.left else { return };
         let is_with_room = matches!(self.goal(now),
             Goal::Playing { song, .. } if self.own.is_playing && self.plays_same(&song));
-        let has_resumed = left == Left::Paused
-            && before.is_some_and(|before| {
-                !before.is_playing && self.own.is_playing && before.song == self.own.song
-            });
-        if is_with_room || has_resumed {
+        if is_with_room {
+            self.rejoin();
+            return;
+        }
+        let Some(before) = before.filter(|_| left == Left::Paused && self.own.is_playing) else {
+            return;
+        };
+        // A break is over with whatever they play next.
+        let deed = if self.own.song != before.song {
+            match self.own.went_on_from(before, now) && self.may_control() {
+                true => Deed::Wish(Wish::Next),
+                false => self.picked(before, now, Left::OtherSong),
+            }
+        } else if before.is_playing {
+            return;
+        } else if self.may_control() && matches!(self.goal(now), Goal::Still { .. }) {
+            Deed::Wish(Wish::Resume)
+        } else {
+            self.rejoin();
+            return;
+        };
+        if matches!(deed, Deed::Wish(_)) {
             self.rejoin();
         }
+        self.act_on(Some(deed), now);
     }
 }
 
@@ -732,6 +1131,11 @@ mod tests {
         relay: (i64, i64),
         is_online: bool,
         news: VecDeque<(i64, Target)>,
+        everyone_controls: bool,
+        /// The room does not answer, although we may control it.
+        is_refusing: bool,
+        asked: VecDeque<(i64, Wish)>,
+        wishes: Vec<Wish>,
         dice: Dice,
         /// How far the member really was ahead of the host, every 10 ms.
         drifts: Vec<i64>,
@@ -752,6 +1156,10 @@ mod tests {
                 relay: (30, 150),
                 is_online: true,
                 news: VecDeque::new(),
+                everyone_controls: true,
+                is_refusing: false,
+                asked: VecDeque::new(),
+                wishes: Vec::new(),
                 dice: Dice::new(seed + 2_000),
                 drifts: Vec::new(),
                 apart_ms: 0,
@@ -760,11 +1168,22 @@ mod tests {
 
         /// The host plays, and the member joined a while ago.
         fn playing(delays: Delays, seed: u64) -> Self {
-            let mut stage = Self::new(delays, seed);
-            stage.host.by_hand(play(1), stage.now);
-            stage.run(8_000);
-            stage.forget();
-            stage
+            Self::new(delays, seed).started()
+        }
+
+        fn started(mut self) -> Self {
+            self.host.by_hand(play(1), self.now);
+            self.run(8_000);
+            self.forget();
+            self
+        }
+
+        /// Somebody who has not got the controls, or loses them just as they use them.
+        fn without_controls(is_refusing: bool) -> Self {
+            let mut stage = Self::new(Delays::USUAL, 13);
+            stage.everyone_controls = is_refusing;
+            stage.is_refusing = is_refusing;
+            stage.started()
         }
 
         fn forget(&mut self) {
@@ -788,6 +1207,7 @@ mod tests {
                         is_playing: own.is_playing,
                         position_ms: own.position_ms,
                         at_ms: own.at_ms,
+                        may_control: self.everyone_controls,
                     };
                     if self.is_online {
                         let due = self.now + self.dice.between(self.relay);
@@ -810,6 +1230,26 @@ mod tests {
                         self.member.send(command, self.now);
                     }
                     self.follower.done(result, self.now);
+                }
+                if let Some(wish) = self.follower.take_wish() {
+                    self.wishes.push(wish.clone());
+                    let due = self.now + self.dice.between(self.relay);
+                    self.asked.push_back((due, wish));
+                }
+                while self.asked.front().is_some_and(|(due, _)| *due <= self.now) {
+                    match self.asked.pop_front().map(|(_, wish)| wish) {
+                        _ if self.is_refusing => self.follower.refused(),
+                        Some(Wish::Next) => self.host.skip(self.now),
+                        Some(Wish::Resume) => self.host.send(Command::Resume, self.now),
+                        Some(Wish::Play(song)) => {
+                            let (uri, position_ms) = (song.uri, 0);
+                            self.host.send(Command::Play { uri, position_ms }, self.now);
+                        }
+                        Some(Wish::Seek(position_ms)) => {
+                            self.host.send(Command::Seek { position_ms }, self.now);
+                        }
+                        None => {}
+                    }
                 }
                 match (self.host.hears(self.now), self.member.hears(self.now)) {
                     (Some((a, host)), Some((b, member))) if a == b => {
@@ -903,7 +1343,7 @@ mod tests {
     #[test]
     fn whoever_uses_their_own_spotify_steps_out_and_can_come_back() {
         for by_hand in [Command::Pause, play(7)] {
-            let mut stage = Stage::playing(Delays::USUAL, 3);
+            let mut stage = Stage::without_controls(false);
             stage.member.by_hand(by_hand.clone(), stage.now);
             stage.run(6_000);
             assert_eq!(stage.sync(), Sync::SteppedOut, "{by_hand:?}");
@@ -931,9 +1371,10 @@ mod tests {
                 stage.run(wait_ms);
                 stage.member.by_hand(play(12), stage.now);
                 stage.run(8_000);
-                let song = stage.member.song();
-                assert_eq!(song, Some(&super::tests::song(12)), "{wait_ms} {seed}");
-                assert_eq!(stage.sync(), Sync::SteppedOut);
+                let case = format!("{wait_ms} ms, seed {seed}");
+                assert_eq!(stage.member.song(), Some(&song(12)), "{case}");
+                assert_eq!(stage.host.song(), Some(&song(12)), "{case}");
+                assert_eq!(stage.sync(), Sync::InSync, "{case}");
             }
         }
         for seed in 1..=10 {
@@ -962,8 +1403,9 @@ mod tests {
     }
 
     #[test]
-    fn play_while_the_room_is_paused_is_not_undone() {
+    fn without_the_controls_play_in_a_paused_room_is_only_for_oneself() {
         let mut stage = Stage::playing(Delays::USUAL, 5);
+        stage.everyone_controls = false;
         stage.host.by_hand(Command::Pause, stage.now);
         stage.run(4_000);
         stage.forget();
@@ -971,6 +1413,7 @@ mod tests {
         stage.run(3_000);
         assert_eq!(stage.sync(), Sync::SteppedOut);
         assert_eq!(stage.member.commands, []);
+        assert_eq!(stage.wishes, []);
         stage.host.by_hand(Command::Resume, stage.now);
         stage.run(8_000);
         assert_eq!(stage.sync(), Sync::InSync);
@@ -1041,6 +1484,7 @@ mod tests {
             position_ms: 0,
             at_ms: stage.now,
             next: None,
+            may_control: true,
         };
         stage.is_online = false;
         stage.follower.set_target(Some(file), stage.now);
@@ -1080,6 +1524,400 @@ mod tests {
         stage.run(8_000);
         assert_eq!(stage.sync(), Sync::InSync);
         assert!(stage.drift() <= 300);
+    }
+
+    #[test]
+    fn quick_changes_push_nobody_out() {
+        type Act = fn(&mut SimSpotify, i64);
+        let next: Act = |host, now| host.by_hand(play(2), now);
+        let after_next: Act = |host, now| host.by_hand(play(3), now);
+        let back: Act = |host, now| host.by_hand(play(1), now);
+        let resume: Act = |host, now| host.by_hand(Command::Resume, now);
+        for (what, is_paused, first, second) in [
+            ("two songs", false, next, after_next),
+            ("there and back", false, next, back),
+            ("play and next", true, resume, after_next),
+        ] {
+            for gap_ms in [200, 500, 800, 1_200, 1_800] {
+                for seed in 1..=20 {
+                    let mut stage = Stage::playing(Delays::USUAL, seed);
+                    if is_paused {
+                        stage.host.by_hand(Command::Pause, stage.now);
+                        stage.run(4_000);
+                    }
+                    first(&mut stage.host, stage.now);
+                    stage.run(gap_ms);
+                    second(&mut stage.host, stage.now);
+                    stage.run(9_000);
+                    let case = format!("{what}, {gap_ms} ms, seed {seed}");
+                    assert_eq!(stage.sync(), Sync::InSync, "{case}");
+                    assert_eq!(stage.member.song(), stage.host.song(), "{case}");
+                    assert_eq!(stage.wishes, [], "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn next_in_ones_own_spotify_is_for_everyone() {
+        for (what, has_more) in [("goes on with something else", true), ("stops", false)] {
+            for seed in 1..=20 {
+                let mut stage = Stage::playing(Delays::USUAL, seed);
+                stage.host.upcoming = [song(2).uri, song(3).uri].into();
+                if has_more {
+                    stage.member.upcoming = [song(11).uri, song(12).uri].into();
+                }
+                stage.member.skip(stage.now);
+                stage.run(8_000);
+                let case = format!("Spotify {what}, seed {seed}");
+                assert_eq!(stage.wishes, [Wish::Next], "{case}");
+                assert_eq!(stage.host.song(), Some(&song(2)), "{case}");
+                assert_eq!(stage.member.song(), Some(&song(2)), "{case}");
+                assert_eq!(stage.sync(), Sync::InSync, "{case}");
+                assert!(stage.drift() <= 300, "{case}: {}", stage.drift());
+            }
+        }
+    }
+
+    #[test]
+    fn next_twice_in_ones_own_spotify_skips_two_songs() {
+        for seed in 1..=20 {
+            let mut stage = Stage::playing(Delays::USUAL, seed);
+            stage.host.upcoming = (2..=5).map(|n| song(n).uri).collect();
+            stage.member.upcoming = (11..=15).map(|n| song(n).uri).collect();
+            stage.member.skip(stage.now);
+            stage.run(500);
+            stage.member.skip(stage.now);
+            stage.run(9_000);
+            assert_eq!(stage.wishes, [Wish::Next, Wish::Next], "seed {seed}");
+            assert_eq!(stage.member.song(), Some(&song(3)), "seed {seed}");
+            assert_eq!(stage.sync(), Sync::InSync, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_seek_in_ones_own_spotify_is_for_everyone() {
+        for (from_ms, to_ms) in [(8_000, 20_000), (20_000, 2_000)] {
+            for is_paused in [false, true] {
+                for seed in 1..=20 {
+                    let mut stage = Stage::playing(Delays::USUAL, seed);
+                    let position_ms = from_ms;
+                    stage.host.by_hand(Command::Seek { position_ms }, stage.now);
+                    stage.run(4_000);
+                    if is_paused {
+                        stage.host.by_hand(Command::Pause, stage.now);
+                        stage.run(4_000);
+                    }
+                    stage.forget();
+                    let position_ms = to_ms;
+                    stage
+                        .member
+                        .by_hand(Command::Seek { position_ms }, stage.now);
+                    stage.run(5_000);
+                    let case = format!("{from_ms} to {to_ms}, paused {is_paused}, seed {seed}");
+                    assert_eq!(stage.wishes.len(), 1, "{case}: {:?}", stage.wishes);
+                    let expected_ms = to_ms + if is_paused { 0 } else { 5_000 };
+                    let host_ms = stage.host.position(stage.now);
+                    assert!((host_ms - expected_ms).abs() <= 1_000, "{case}: {host_ms}");
+                    if !is_paused {
+                        assert!(stage.drift() <= 300, "{case}: {}", stage.drift());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn play_in_ones_own_spotify_goes_on_for_everyone() {
+        for seed in 1..=20 {
+            let mut stage = Stage::playing(Delays::USUAL, seed);
+            stage.host.by_hand(Command::Pause, stage.now);
+            stage.run(4_000);
+            stage.member.by_hand(Command::Resume, stage.now);
+            stage.run(6_000);
+            assert_eq!(stage.wishes, [Wish::Resume], "seed {seed}");
+            assert!(stage.host.is_playing(), "seed {seed}");
+            assert_eq!(stage.sync(), Sync::InSync, "seed {seed}");
+            assert!(stage.drift() <= 300, "seed {seed}: {}", stage.drift());
+        }
+    }
+
+    #[test]
+    fn another_song_in_ones_own_spotify_is_for_everyone() {
+        type Before = fn(&mut Stage);
+        let while_it_plays: Before = |_| {};
+        let while_it_is_paused: Before = |stage| stage.host.by_hand(Command::Pause, stage.now);
+        let after_a_break: Before = |stage| stage.member.by_hand(Command::Pause, stage.now);
+        for (what, before) in [
+            ("music", while_it_plays),
+            ("a paused room", while_it_is_paused),
+            ("a break", after_a_break),
+        ] {
+            for seed in 1..=20 {
+                let mut stage = Stage::playing(Delays::USUAL, seed);
+                before(&mut stage);
+                stage.run(4_000);
+                stage.forget();
+                stage.member.by_hand(play(7), stage.now);
+                stage.run(8_000);
+                let case = format!("{what}, seed {seed}");
+                assert_eq!(stage.wishes, [Wish::Play(song(7))], "{case}");
+                assert_eq!(stage.host.song(), Some(&song(7)), "{case}");
+                assert_eq!(stage.member.song(), Some(&song(7)), "{case}");
+                assert_eq!(stage.sync(), Sync::InSync, "{case}");
+                assert!(stage.drift() <= 300, "{case}: {}", stage.drift());
+                let mut sent = stage.member.commands.iter();
+                let restarts = sent.any(|c| matches!(c, Command::Play { .. }));
+                assert!(!restarts, "{case}: it starts once, not twice");
+            }
+        }
+    }
+
+    #[test]
+    fn whoever_picks_two_songs_in_a_row_gets_the_second() {
+        for gap_ms in [300, 700, 1_200, 2_000, 3_000] {
+            for seed in 1..=10 {
+                let mut stage = Stage::playing(Delays::USUAL, seed);
+                stage.member.by_hand(play(7), stage.now);
+                stage.run(gap_ms);
+                stage.member.by_hand(play(8), stage.now);
+                stage.run(9_000);
+                let case = format!("{gap_ms} ms, seed {seed}");
+                assert_eq!(stage.host.song(), Some(&song(8)), "{case}");
+                assert_eq!(stage.member.song(), Some(&song(8)), "{case}");
+                assert_eq!(stage.sync(), Sync::InSync, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn anyone_can_play_the_first_song() {
+        let mut stage = Stage::new(Delays::USUAL, 18);
+        stage.host.by_hand(Command::Pause, stage.now);
+        stage.member.by_hand(Command::Pause, stage.now);
+        stage.run(3_000);
+        stage.member.by_hand(play(7), stage.now);
+        stage.run(8_000);
+        assert_eq!(stage.host.song(), Some(&song(7)));
+        assert_eq!(stage.sync(), Sync::InSync);
+    }
+
+    #[test]
+    fn play_after_a_break_goes_on_for_everyone_if_the_room_is_paused() {
+        for host_moved_on in [false, true] {
+            let mut stage = Stage::playing(Delays::USUAL, 21);
+            stage.member.by_hand(Command::Pause, stage.now);
+            stage.run(3_000);
+            if host_moved_on {
+                stage.host.by_hand(play(2), stage.now);
+                stage.run(1_000);
+            }
+            stage.host.by_hand(Command::Pause, stage.now);
+            stage.run(3_000);
+            stage.member.by_hand(Command::Resume, stage.now);
+            stage.run(8_000);
+            assert_eq!(stage.wishes, [Wish::Resume], "moved on {host_moved_on}");
+            assert!(stage.host.is_playing(), "moved on {host_moved_on}");
+            assert_eq!(stage.member.song(), stage.host.song());
+            assert_eq!(stage.sync(), Sync::InSync, "moved on {host_moved_on}");
+        }
+    }
+
+    #[test]
+    fn next_after_a_break_is_for_everyone_too() {
+        for seed in 1..=10 {
+            let mut stage = Stage::playing(Delays::USUAL, seed);
+            stage.host.upcoming = [song(2).uri, song(3).uri].into();
+            stage.member.upcoming = [song(11).uri].into();
+            stage.member.by_hand(Command::Pause, stage.now);
+            stage.run(3_000);
+            stage.member.skip(stage.now);
+            stage.run(8_000);
+            assert_eq!(stage.wishes, [Wish::Next], "seed {seed}");
+            assert_eq!(stage.member.song(), Some(&song(2)), "seed {seed}");
+            assert_eq!(stage.sync(), Sync::InSync, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn what_the_room_cannot_play_is_only_for_oneself() {
+        // On another speaker, something may have started by itself.
+        for is_podcast in [true, false] {
+            let mut stage = Stage::playing(Delays::USUAL, 19);
+            let uri = match is_podcast {
+                true => "spotify:episode:1".to_string(),
+                false => song(7).uri,
+            };
+            stage.member.add_song(Song {
+                uri: uri.clone(),
+                ..song(7)
+            });
+            if !is_podcast {
+                stage.member.device = Some("car".to_string());
+            }
+            let position_ms = 0;
+            stage
+                .member
+                .by_hand(Command::Play { uri, position_ms }, stage.now);
+            stage.run(6_000);
+            assert_eq!(stage.wishes, [], "podcast {is_podcast}");
+            assert_eq!(stage.host.song(), Some(&song(1)));
+            assert_eq!(stage.sync(), Sync::SteppedOut, "podcast {is_podcast}");
+        }
+    }
+
+    #[test]
+    fn a_slow_spotify_asks_for_nothing() {
+        let slow = Delays {
+            play: (500, 7_000),
+            other: (150, 5_000),
+            push: (80, 2_500),
+            clock_error: 0,
+        };
+        for seed in 1..=1_000 {
+            let mut stage = Stage::playing(Delays::USUAL, seed);
+            stage.member.delays = slow;
+            let mut dice = Dice::new(seed + 9_000);
+            for _ in 0..8 {
+                let command = match dice.between((0, 4)) {
+                    0 => Command::Pause,
+                    1 => Command::Resume,
+                    2 => Command::Seek {
+                        position_ms: dice.between((0, 15_000)),
+                    },
+                    _ => play(dice.between((1, 6)) as u8),
+                };
+                stage.host.by_hand(command, stage.now);
+                stage.run(dice.between((200, 6_000)));
+            }
+            assert_eq!(stage.wishes, [], "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn another_release_of_the_song_is_no_wish() {
+        let mut stage = Stage::playing(Delays::USUAL, 20);
+        let release = Song {
+            uri: "spotify:track:1b".to_string(),
+            ..song(1)
+        };
+        stage.member.add_song(release.clone());
+        // Spotify notices only now that it has another one here.
+        let mut own = stage.member.own(stage.now);
+        own.song = Some(release);
+        stage.follower.observe(own, stage.now);
+        assert_eq!(stage.follower.take_wish(), None);
+        assert_eq!(stage.sync(), Sync::InSync);
+    }
+
+    #[test]
+    fn whoever_may_not_control_does_not_move_the_others() {
+        for is_refusing in [false, true] {
+            let mut stage = Stage::without_controls(is_refusing);
+            // The room stays where it is, and so do we.
+            let position_ms = 22_000;
+            stage
+                .member
+                .by_hand(Command::Seek { position_ms }, stage.now);
+            stage.run(5_000);
+            assert_eq!(stage.sync(), Sync::InSync, "refusing {is_refusing}");
+            assert!(stage.drift() <= 300, "refusing {is_refusing}");
+        }
+    }
+
+    #[test]
+    fn whoever_may_not_control_skips_only_for_themselves() {
+        for is_refusing in [false, true] {
+            let mut stage = Stage::without_controls(is_refusing);
+            stage.host.upcoming = [song(2).uri].into();
+            stage.member.upcoming = [song(11).uri].into();
+            stage.member.skip(stage.now);
+            stage.run(5_000);
+            assert_eq!(stage.sync(), Sync::SteppedOut, "refusing {is_refusing}");
+            assert_eq!(stage.member.song(), Some(&song(11)));
+            assert_eq!(stage.host.song(), Some(&song(1)));
+            // From then on they have a Spotify of their own.
+            stage.everyone_controls = true;
+            stage.is_refusing = false;
+            stage.host.by_hand(play(4), stage.now);
+            stage.run(3_000);
+            stage.forget();
+            stage.wishes.clear();
+            stage.member.by_hand(play(7), stage.now);
+            stage.run(4_000);
+            assert_eq!(stage.wishes, [], "refusing {is_refusing}");
+            assert_eq!(stage.host.song(), Some(&song(4)));
+        }
+    }
+
+    #[test]
+    fn a_pause_of_ones_own_is_not_for_the_others() {
+        let mut stage = Stage::playing(Delays::USUAL, 14);
+        stage.member.by_hand(Command::Pause, stage.now);
+        stage.run(4_000);
+        assert_eq!(stage.wishes, []);
+        assert!(stage.host.is_playing());
+        assert_eq!(stage.sync(), Sync::SteppedOut);
+    }
+
+    #[test]
+    fn crossfade_skips_nothing_for_the_others() {
+        for has_more in [true, false] {
+            for seed in 1..=10 {
+                let mut stage = Stage::playing(Delays::USUAL, seed);
+                stage.host.upcoming = (2..=5).map(|n| song(n).uri).collect();
+                stage.member.crossfade_ms = 8_000;
+                if has_more {
+                    stage.member.upcoming = (11..=20).map(|n| song(n).uri).collect();
+                }
+                stage
+                    .host
+                    .by_hand(Command::Seek { position_ms: 9_000 }, stage.now);
+                stage.run(70_000);
+                let case = format!("more {has_more}, seed {seed}");
+                assert_eq!(stage.wishes, [], "{case}");
+                assert_eq!(stage.host.song(), Some(&song(3)), "{case}");
+                assert_eq!(stage.member.song(), Some(&song(3)), "{case}");
+                assert_eq!(stage.sync(), Sync::InSync, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn another_speaker_is_no_wish() {
+        for (from_ms, to_ms) in [(8_000, 20_000), (20_000, 0)] {
+            let mut stage = Stage::playing(Delays::USUAL, 16);
+            let position_ms = from_ms;
+            stage.host.by_hand(Command::Seek { position_ms }, stage.now);
+            stage.run(4_000);
+            // It takes a moment until Spotify knows where in the song the new one is.
+            stage.member.device = Some("speaker".to_string());
+            let position_ms = to_ms;
+            stage
+                .member
+                .by_hand(Command::Seek { position_ms }, stage.now);
+            stage.run(4_000);
+            assert_eq!(stage.wishes, [], "{from_ms} to {to_ms}");
+            assert_eq!(stage.sync(), Sync::InSync, "{from_ms} to {to_ms}");
+            assert!(stage.drift() <= 300, "{from_ms} to {to_ms}");
+        }
+    }
+
+    #[test]
+    fn waking_up_is_no_wish() {
+        for seed in 1..=10 {
+            let mut stage = Stage::playing(Delays::USUAL, seed);
+            // The laptop sleeps for 12 seconds. The room goes on, and nobody follows it.
+            for _ in 0..1_200 {
+                stage.now += STEP_MS;
+                stage.host.step(stage.now);
+            }
+            stage.member.stutter(12_000, stage.now);
+            stage.run(6_000);
+            assert_eq!(stage.wishes, [], "seed {seed}");
+            assert_eq!(stage.sync(), Sync::InSync, "seed {seed}");
+            assert!(stage.drift() <= 300, "seed {seed}: {}", stage.drift());
+        }
     }
 
     /// Not a guess but a measurement: `cargo test --lib how_far_apart -- --nocapture`.

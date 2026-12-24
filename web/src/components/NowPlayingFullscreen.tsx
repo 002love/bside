@@ -33,6 +33,8 @@ export interface NowPlayingFullscreenProps {
   lyricsOpen?: boolean;
   /** Toggles the lyrics pane on/off. */
   onToggleLyrics?: () => void;
+  /** False for those who may not seek in a Jam. */
+  canMove?: boolean;
 }
 
 /**
@@ -49,6 +51,7 @@ export function NowPlayingFullscreen({
   keepChrome,
   lyricsOpen = false,
   onToggleLyrics,
+  canMove,
 }: NowPlayingFullscreenProps) {
   return (
     <AnimatePresence>
@@ -62,6 +65,7 @@ export function NowPlayingFullscreen({
           keepChrome={keepChrome}
           lyricsOpen={lyricsOpen}
           onToggleLyrics={onToggleLyrics}
+          canMove={canMove}
         />
       )}
     </AnimatePresence>
@@ -153,6 +157,7 @@ function NowPlayingView({
   keepChrome = false,
   lyricsOpen = false,
   onToggleLyrics,
+  canMove = true,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
   const player = usePlayerContext();
   const listenAlong = useListenAlongContext();
@@ -172,7 +177,9 @@ function NowPlayingView({
     error: lyricsError,
     retry: retryLyrics,
   } = useLyrics(track, showLyricsPane);
-  const canSeek = Boolean(track && player.durationMs > 0 && player.restrictions.can_seek);
+  const canSeek = Boolean(
+    canMove && track && player.durationMs > 0 && player.restrictions.can_seek,
+  );
   const handleSeekLyric = useCallback(
     (ms: number) => {
       void player.seek(ms);

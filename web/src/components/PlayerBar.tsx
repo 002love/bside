@@ -42,6 +42,7 @@ import type { UseJamResult } from '@/hooks/useJam';
 import { usePlaybackTransport } from '@/hooks/usePlaybackTransport';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useCoverAccent } from '@/lib/extractColor';
+import { jamButtons } from '@/lib/jamApi';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import {
@@ -199,6 +200,8 @@ export function PlayerBar({
   immersiveTopSlot = null,
   onPopoverOpenChange,
 }: PlayerBarProps) {
+  const jamState = jam?.isOn ? jam.state : null;
+  const { areForEveryone, canMove, canChangeModes } = jamButtons(jamState);
   const {
     player,
     canSeek,
@@ -211,11 +214,10 @@ export function PlayerBar({
     isActivelyPlaying,
     playToggleBusy,
     canPlayPause,
-  } = usePlaybackTransport();
+  } = usePlaybackTransport({ canMove });
   const listenAlong = useListenAlongContext();
-  const jamState = jam?.isOn ? jam.state : null;
   // Songs somebody added come first. What follows them is up to the host's Spotify.
-  const queueNext = jamState ? jamState.queue : player.queueNext;
+  const queueNext = jamState && areForEveryone ? jamState.queue : player.queueNext;
 
   const [queueOpen, setQueueOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -739,8 +741,9 @@ export function PlayerBar({
   );
   const modeIcon = cn('h-5 w-5', immersive && 'max-sm:h-6 max-sm:w-6');
   const skipIcon = cn('h-[22px] w-[22px]', immersive && 'max-sm:h-8 max-sm:w-8');
-  const canSkipPrev = player.restrictions.can_skip_prev || canSeek || Boolean(track);
-  const canSkipNext = player.restrictions.can_skip_next || Boolean(track);
+  const canSkipPrev =
+    canMove && (player.restrictions.can_skip_prev || canSeek || Boolean(track));
+  const canSkipNext = canMove && (player.restrictions.can_skip_next || Boolean(track));
 
   return (
     <footer
@@ -1072,7 +1075,9 @@ export function PlayerBar({
             <button
               type="button"
               onClick={() => void player.toggleShuffle()}
-              disabled={!player.restrictions.can_toggle_shuffle && !activeDevice}
+              disabled={
+                !canChangeModes || (!player.restrictions.can_toggle_shuffle && !activeDevice)
+              }
               aria-label={player.shuffle ? 'Disable shuffle' : 'Enable shuffle'}
               aria-pressed={player.shuffle}
               {...modeButton(player.shuffle)}
@@ -1121,9 +1126,10 @@ export function PlayerBar({
               type="button"
               onClick={() => void player.cycleRepeat()}
               disabled={
-                !player.restrictions.can_toggle_repeat_context &&
-                !player.restrictions.can_toggle_repeat_track &&
-                !activeDevice
+                !canChangeModes ||
+                (!player.restrictions.can_toggle_repeat_context &&
+                  !player.restrictions.can_toggle_repeat_track &&
+                  !activeDevice)
               }
               aria-label={formatRepeatTooltip(player.repeatMode)}
               aria-pressed={player.repeatMode !== 'off'}
@@ -1412,7 +1418,7 @@ export function PlayerBar({
                   <button
                     key={`${item.uri}-${idx}`}
                     type="button"
-                    disabled={jamState !== null}
+                    disabled={areForEveryone}
                     onClick={() => {
                       void player.play({ track_uri: item.uri });
                     }}

@@ -18,7 +18,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::SSE_KEEP_ALIVE_SECS;
 use super::party::resolve_host_display_name;
-use crate::jam::{JamManager, JamState};
+use crate::jam::{Effect, JamManager, JamState};
 use crate::listen_along::StopListenAlongRequest;
 use crate::party::jam::JamAct;
 use crate::party::{GuestTrackMetadataHint, PartyError, PartyErrorCode};
@@ -33,7 +33,7 @@ type Answer = Result<Json<JamState>, Failure>;
 
 const MAX_COMMAND_BYTES: usize = 16 * 1024;
 /// How long a button waits for our own Spotify to do what the room does.
-const EFFECT_TIMEOUT: Duration = Duration::from_millis(1_500);
+const EFFECT_TIMEOUT: Duration = Duration::from_secs(4);
 
 async fn current(state: &AppState) -> JamState {
     let jam = state.jam.state().await;
@@ -303,8 +303,8 @@ pub(crate) async fn player_commands_for_the_room(
     match commands.jam.take_command(&command, &arguments).await {
         None => next.run(Request::from_parts(parts, Body::from(body))).await,
         Some(Err(err)) => party_error_response(err).into_response(),
-        Some(Ok(())) => {
-            let player = commands.effect_of(&command).await;
+        Some(Ok(effect)) => {
+            let player = commands.player_after(effect).await;
             let answer = json!({
                 "ok": true,
                 "device_id": player.active_device_id.clone().unwrap_or_default(),
@@ -318,11 +318,11 @@ pub(crate) async fn player_commands_for_the_room(
 impl JamCommands {
     /// Our own player, as soon as it does what the room was asked for. Without the wait the
     /// button would jump back for a moment.
-    async fn effect_of(&self, command: &str) -> PlayerSnapshot {
-        let wants_music = match command {
-            "pause" => false,
-            "resume" => true,
-            _ => return self.player.snapshot().await,
+    async fn player_after(&self, effect: Effect) -> PlayerSnapshot {
+        let wants_music = match effect {
+            Effect::Silence => false,
+            Effect::Music => true,
+            Effect::Other => return self.player.snapshot().await,
         };
         let mut changes = self.player.subscribe();
         let effect = async {

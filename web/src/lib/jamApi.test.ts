@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JamPerson, JamState } from '@/types/jam';
-import { countListeners, isJamState, jamStatus } from './jamApi';
+import { countListeners, isJamState, jamButtons, jamStatus } from './jamApi';
 
 const person = (name: string, more: Partial<JamPerson> = {}): JamPerson => ({
   id: 1,
@@ -35,6 +35,7 @@ const jam = (more: Partial<JamState> = {}): JamState => ({
   position_timestamp_ms: 0,
   queue: [],
   sync: 'in_sync',
+  on_a_break: false,
   drift_ms: 12,
   ...more,
 });
@@ -64,12 +65,41 @@ describe('jamStatus', () => {
       text: 'Maya is offline. The music goes on.',
       kind: 'problem',
     });
-    expect(jamStatus(jam({ sync: 'stepped_out' })).action).toBe('Listen again');
+    expect(jamStatus(jam({ sync: 'stepped_out' }))).toEqual({
+      text: 'You left the music. The buttons are only yours now.',
+      kind: 'problem',
+      action: 'Listen again',
+    });
+    expect(jamStatus(jam({ sync: 'stepped_out', on_a_break: true }))).toEqual({
+      text: 'You paused. The others go on.',
+      kind: 'calm',
+      action: 'Listen again',
+    });
+    const quiet = jam({ sync: 'stepped_out', on_a_break: true, is_playing: false });
+    expect(jamStatus(quiet)).toEqual({ text: 'Paused', kind: 'calm' });
     expect(jamStatus(jam({ sync: 'failed' })).action).toBe('Try again');
     expect(jamStatus(jam({ sync: 'no_device' })).action).toBeUndefined();
     const old = jam({ connection: 'unavailable', message: 'It needs a newer bside.' });
     expect(jamStatus(old).text).toBe('It needs a newer bside.');
   });
+});
+
+it('knows what the ordinary buttons can do for you', () => {
+  const all = { areForEveryone: true, canMove: true, canChangeModes: true };
+  expect(jamButtons(null)).toEqual({ ...all, areForEveryone: false });
+  expect(jamButtons(jam({ role: 'host' }))).toEqual(all);
+  // Shuffle and repeat are up to the host's Spotify.
+  expect(jamButtons(jam())).toEqual({ ...all, canChangeModes: false });
+  const locked = jam({ everyone_controls: false, can_control: false });
+  expect(jamButtons(locked)).toEqual({
+    areForEveryone: true,
+    canMove: false,
+    canChangeModes: false,
+  });
+  expect(jamButtons({ ...locked, sync: 'stepped_out' })).toEqual({ ...all, areForEveryone: false });
+  // A break is not the end of it: whatever you play next, you hear with the others.
+  const paused = jam({ sync: 'stepped_out', on_a_break: true });
+  expect(jamButtons(paused)).toEqual({ ...all, canChangeModes: false });
 });
 
 it('does not take an answer of something else for a Jam', () => {

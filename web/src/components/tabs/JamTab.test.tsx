@@ -50,6 +50,7 @@ const NO_JAM: JamState = {
   position_timestamp_ms: 0,
   queue: [],
   sync: 'waiting',
+  on_a_break: false,
   drift_ms: null,
 };
 
