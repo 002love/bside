@@ -263,7 +263,7 @@ impl Jam {
         let plays_on = snap.is_playing && !snap.is_paused;
         if plays_on {
             self.is_idle = false;
-            self.ends_at_ms = now_ms + snap.duration_ms - position_ms;
+            self.ends_at_ms = now_ms + snap.end_ms(now_ms) - position_ms;
         } else if self.was_playing && now_ms + RETRY_MS >= self.ends_at_ms {
             self.is_idle = true;
         }
@@ -542,7 +542,7 @@ impl PartyInner {
         if !snap.is_playing || snap.is_paused || snap.duration_ms <= 0 {
             return Step::Wait(None);
         }
-        let left_ms = snap.duration_ms - snap.estimated_position_ms(now_ms);
+        let left_ms = snap.end_ms(now_ms) - snap.estimated_position_ms(now_ms);
         match left_ms - HAND_OVER_MS {
             ..=0 => Step::HandOver {
                 id,
@@ -1197,6 +1197,21 @@ mod tests {
             uri: uri(song),
             then_skip,
         }
+    }
+
+    #[test]
+    fn songs_go_to_spotify_before_a_planned_mix_leaves_the_song() {
+        let mixed = |position_ms: i64, now_ms: i64| PlayerSnapshot {
+            plays_until_ms: Some(150_000),
+            ..playing("Own", position_ms, "Planned", now_ms)
+        };
+        let mut jam = jam_with(&["One"]);
+        let early = jam.sees(&mixed(100_000, 0), 0);
+        assert_eq!(early, Step::Wait(Some(50_000 - HAND_OVER_MS)));
+        assert_eq!(
+            jam.sees(&mixed(140_000, 40_000), 40_000),
+            hand_over(1, "One", false)
+        );
     }
 
     #[test]
