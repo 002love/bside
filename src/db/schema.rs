@@ -35,6 +35,7 @@ const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
 const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
 const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
 const REPAIR_V7_KEY: &str = "repair_v7_voice_clips_and_verdicts";
+const READ_INDEXES_KEY: &str = "dashboard_read_indexes_v1";
 const IMPORTED_COLUMN_KEY: &str = "listen_events_imported";
 
 const LISTENS_VIEW_SQL: &str = "
@@ -117,11 +118,53 @@ fn is_schema_fully_initialized(conn: &Connection) -> bool {
     count == 7
 }
 
+fn ensure_read_indexes(conn: &Connection) -> Result<()> {
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key = ?1)",
+        [READ_INDEXES_KEY],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "
+        CREATE INDEX IF NOT EXISTS idx_listen_events_context_time
+            ON listen_events(context_id, played_at_ms DESC) WHERE context_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_listen_events_time_id
+            ON listen_events(played_at_ms DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_listen_events_user_time_id
+            ON listen_events(user_id, played_at_ms DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_listen_events_skipped_time
+            ON listen_events(played_at_ms DESC) WHERE was_skipped = 1;
+        CREATE INDEX IF NOT EXISTS idx_listen_events_user_nonskipped
+            ON listen_events(user_id) WHERE COALESCE(was_skipped, 0) = 0;
+        CREATE INDEX IF NOT EXISTS idx_public_playlists_uri
+            ON friend_public_playlists(playlist_uri);
+        CREATE INDEX IF NOT EXISTS idx_public_playlists_uri_nocase
+            ON friend_public_playlists(playlist_uri COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_tracks_artist_name
+            ON tracks(artist_name);
+        CREATE INDEX IF NOT EXISTS idx_contexts_uri_nocase
+            ON contexts(context_uri COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_sessions_user_nocase_time
+            ON presence_sessions(user_uri COLLATE NOCASE, started_at_ms DESC);
+        ",
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
+        [READ_INDEXES_KEY],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
     configure_connection(conn)?;
 
     if is_schema_fully_initialized(conn) {
-        return Ok(());
+        return ensure_read_indexes(conn);
     }
 
     conn.execute_batch(
@@ -311,6 +354,7 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
         ",
     )?;
 
+    ensure_read_indexes(conn)?;
     run_one_time_repairs(conn)?;
 
     conn.execute(

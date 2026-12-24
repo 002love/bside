@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FriendPairOverlap, OverlapReport } from '@/types/api';
 import {
   DEFAULT_OVERLAP_FILTERS,
+  createListenerMatcher,
   extractOverlapPeople,
   filterOverlapReport,
+  needsUncappedSharedItems,
+  pairListeners,
   type OverlapFilterState,
 } from './overlapFilters';
 
@@ -134,6 +137,36 @@ function state(overrides: Partial<OverlapFilterState> = {}): OverlapFilterState 
   return { ...DEFAULT_OVERLAP_FILTERS, ...overrides };
 }
 
+describe('compact overlap', () => {
+  it('distinguishes listeners with the same name and falls back per missing URI', () => {
+    const first = makePair({ friend_a_uri: 'spotify:user:one', friend_b_uri: 'spotify:user:b' });
+    const second = makePair({ friend_a_uri: 'spotify:user:two', friend_b_uri: 'spotify:user:b' });
+    expect(pairListeners(first)).toEqual({ a: 'spotify:user:one', b: 'spotify:user:b' });
+    expect(pairListeners(second)).not.toEqual(pairListeners(first));
+    expect(pairListeners(makePair({ friend_b_uri: 'spotify:user:b' })))
+      .toEqual({ a: 'Alice', b: 'spotify:user:b' });
+  });
+
+  it.each(['total_shared_tracks', 'total_shared_artists'] as const)(
+    'expands truncated %s only on search, people filters or pagination near the end',
+    (total) => {
+      const report = { ...makeReport(), [total]: 500 };
+      expect(needsUncappedSharedItems(report, '  ', false, false)).toBe(false);
+      expect(needsUncappedSharedItems(report, 'burial', false, false)).toBe(true);
+      expect(needsUncappedSharedItems(report, '', true, false)).toBe(true);
+      expect(needsUncappedSharedItems(report, '', false, true)).toBe(true);
+    },
+  );
+
+  it('skips expansion for complete reports, including reports without totals', () => {
+    const report = makeReport();
+    expect(needsUncappedSharedItems(report, 'alice', true, true)).toBe(false);
+    report.total_shared_tracks = report.shared_tracks.length;
+    report.total_shared_artists = report.shared_artists.length;
+    expect(needsUncappedSharedItems(report, 'alice', true, true)).toBe(false);
+  });
+});
+
 describe('extractOverlapPeople', () => {
   it('ranks self first and computes active pair counts and best matches', () => {
     const people = extractOverlapPeople(makeReport(), 'Charlie');
@@ -255,5 +288,90 @@ describe('filterOverlapReport', () => {
       'Alice-Charlie',
     ]);
     expect(byGenre.genreMap?.genres).toEqual(['ambient']);
+  });
+});
+
+describe('large overlap reports', () => {
+  it('resolves mixed URIs and display names once for a 200-person circle', () => {
+    const listeners = Array.from({ length: 200 }, (_, i) => ({
+      user_uri: `spotify:user:${i}`, name: `Listener ${i}`, imageUrl: null,
+    }));
+    const avatars = Object.fromEntries(listeners.map((entry) => [entry.user_uri, entry]));
+    const selected = listeners.map((entry, i) =>
+      i % 2 ? entry.name.toLowerCase() : ` ${entry.user_uri.toUpperCase()} `,
+    );
+    // Count reads instead of timing a shared CI runner. A per-pair scan would make
+    // millions of reads here. Both positive and negative decisions should be cached.
+    let reads = 0;
+    const selection = new Proxy(selected, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const matches = createListenerMatcher(selection, avatars);
+    let pairs = 0;
+    for (let a = 0; a < listeners.length; a++) {
+      for (let b = a + 1; b < listeners.length; b++) {
+        if (matches(listeners[a].name) && matches(listeners[b].name)) pairs++;
+      }
+    }
+    expect(pairs).toBe(19_900);
+    expect(matches(' spotify:user:0 ')).toBe(true);
+    expect(matches(' Listener 0 ')).toBe(true);
+    expect(matches('Listener 200')).toBe(false);
+    expect(reads).toBe(selected.length);
+  });
+
+  it('applies resolved selections consistently to every section', () => {
+    const results = filterOverlapReport(
+      makeReport(),
+      state({ selectedPeople: [' SPOTIFY:USER:ONE ', 'bOB'] }),
+      { one: { user_uri: 'spotify:user:one', name: 'Alice', imageUrl: null } },
+    );
+    expect(results.activePairs).toHaveLength(1);
+    expect(results.sharedTracks.map((track) => track.track_name)).toEqual(['Weird Fishes']);
+    expect(results.sharedArtists.map(([artist]) => artist)).toEqual(['Radiohead']);
+    expect(results.trendsetterLeaderboard.map(([name]) => name)).toEqual(['Alice', 'Bob']);
+    expect(results.genreMap?.friends.map(({ friend }) => friend)).toEqual(['Alice', 'Bob']);
+  });
+
+  it('scans the leaderboard only once to distinguish person and music queries', () => {
+    const report = makeReport();
+    report.trendsetter_leaderboard = Array.from({ length: 200 }, (_, i) => [`Listener ${i}`, i]);
+    const scan = vi.spyOn(report.trendsetter_leaderboard, 'some');
+    const music = filterOverlapReport(report, state({ query: 'radiohead' }));
+    expect(music.trendsetterLeaderboard).toHaveLength(200);
+    expect(scan).toHaveBeenCalledTimes(1);
+    const person = filterOverlapReport(report, state({ query: 'LISTENER 199' }));
+    expect(person.trendsetterLeaderboard).toEqual([['Listener 199', 199]]);
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses normalized pair fields across successive searches', () => {
+    const report = makeReport();
+    let reads = 0;
+    const pair = makePair();
+    report.friend_pairs = [{
+      ...pair,
+      get top_shared_artists() {
+        reads++;
+        return pair.top_shared_artists;
+      },
+    }];
+    for (const query of ['boa', 'BOARDS', 'of canada']) {
+      expect(filterOverlapReport(report, state({ query })).activePairs).toHaveLength(1);
+    }
+    expect(reads).toBe(1);
+  });
+
+  it('counts collapsed zero pairs without sorting until expanded', () => {
+    const report = makeReport();
+    const zero = report.friend_pairs[3];
+    report.friend_pairs = [{ ...zero, friend_a: 'Zoe' }, zero];
+    const collapsed = filterOverlapReport(report, state());
+    expect(collapsed.zeroPairs.map((pair) => pair.friend_a)).toEqual(['Zoe', 'Alice']);
+    const expanded = filterOverlapReport(report, state({ includeZeroOverlap: true }));
+    expect(expanded.zeroPairs.map((pair) => pair.friend_a)).toEqual(['Alice', 'Zoe']);
   });
 });

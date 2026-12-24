@@ -420,50 +420,16 @@
 }
 
 /*
- * Colors taken from cover art. A gradient can't be transitioned directly, but
- * registered <color> properties can: a gradient built from these glides from one
- * track's colors to the next instead of jumping (where @property isn't supported
- * it just switches, as before).
+ * Colors taken from cover art. Static custom properties (no @property transition) so track
+ * changes never trigger 700ms of per-frame main-thread radial-gradient repaints or full-document
+ * style recalculation in WebKit.
  */
-@property --accent-fade-1 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: transparent;
-}
-
-@property --accent-fade-2 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: transparent;
-}
-
-@property --accent-fade-3 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: transparent;
-}
-
-@property --accent-fade-4 {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: transparent;
-}
-
 .accent-fade {
-  transition-property: --accent-fade-1, --accent-fade-2, --accent-fade-3, --accent-fade-4;
-  transition-duration: 700ms;
-  transition-timing-function: ease;
+  contain: paint;
 }
 
-/* The app's accent follows the track in the player and glides there the same way. */
-@property --accent-ember {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: #c8b6ff;
-}
-
-:root {
-  transition: --accent-ember 700ms ease;
+.contain-chrome {
+  contain: layout style;
 }
 
 @keyframes bsidePopoverIn {

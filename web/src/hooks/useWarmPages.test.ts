@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildApiUrl,
   contextsUrl,
   historyUrl,
   overlapUrl,
@@ -57,6 +58,18 @@ afterEach(() => {
 });
 
 describe('warmPages', () => {
+  const compactOverlap30 = buildApiUrl('/api/overlap', {
+    users: null,
+    days: 30,
+    compact: 1,
+    shared_limit: 400,
+  });
+  const selfStats30 = buildApiUrl('/api/overview', {
+    users: ME,
+    days: 30,
+    include_friends: 0,
+  });
+
   it('requests exactly what the pages open with', async () => {
     await warmPages(input, () => true);
     expect(requested).toEqual([
@@ -67,16 +80,15 @@ describe('warmPages', () => {
       PROFILES_URL,
       overviewUrl(ANNA, 30),
       overlapUrl(`${ME},${ANNA}`, 30),
-      overviewUrl(ME, 30),
-      overviewUrl(ME, 60),
-      overlapUrl(null, 30),
+      selfStats30,
+      compactOverlap30,
     ]);
   });
 
   it('goes on when requests fail, and stops when the app is closed', async () => {
     failing = true;
     await warmPages(input, () => true);
-    expect(requested).toContain(overlapUrl(null, 30));
+    expect(requested).toContain(compactOverlap30);
 
     requested = [];
     await warmPages(input, () => requested.length === 0);

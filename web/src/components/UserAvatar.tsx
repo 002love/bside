@@ -64,14 +64,9 @@ export function lookupAvatar(
     if (avatarMap[userName]?.imageUrl) {
       return avatarMap[userName].imageUrl;
     }
-    const lower = userName.toLowerCase();
-    if (avatarMap[lower]?.imageUrl) {
+    const lower = userName.trim().toLowerCase();
+    if (lower && avatarMap[lower]?.imageUrl) {
       return avatarMap[lower].imageUrl;
-    }
-    for (const entry of Object.values(avatarMap)) {
-      if (entry.name.toLowerCase() === lower && entry.imageUrl) {
-        return entry.imageUrl;
-      }
     }
   }
   return null;

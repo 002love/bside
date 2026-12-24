@@ -80,58 +80,13 @@ impl Database {
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
         bind_values.push(SqlValue::Integer(private_flag));
 
-        let listeners_sql = format!(
-            "
-            SELECT
-                COALESCE(NULLIF(c.context_uri, ''), c.context_name) AS ctx_key,
-                u.user_uri,
-                MAX(u.user_name) AS user_name,
-                MAX(NULLIF(p.image_url, '')) AS image_url
-            FROM listen_events e
-            JOIN users u ON u.id = e.user_id
-            JOIN contexts c ON c.id = e.context_id
-            LEFT JOIN friend_profiles p ON p.user_uri = u.user_uri
-            WHERE e.played_at_ms >= ?
-              AND {user_clause}
-              AND (
-                  (c.context_uri IS NOT NULL AND c.context_uri != '')
-                  OR (c.context_name IS NOT NULL AND c.context_name != '')
-              )
-              AND LOWER(COALESCE(c.context_type, '')) NOT IN ('track', 'search')
-              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:track:%'
-              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:search:%'
-              AND NOT (
-                  LOWER(COALESCE(c.context_type, '')) = 'other'
-                  AND (c.context_name IS NULL OR c.context_name = '')
-              )
-              AND (
-                  ? = 0
-                  OR c.context_is_private = 1
-                  OR LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj')
-              )
-            GROUP BY ctx_key, u.user_uri
-            ORDER BY MAX(e.played_at_ms) DESC, user_name COLLATE NOCASE ASC
-            "
-        );
-        let mut listeners_by_ctx: HashMap<String, Vec<ContextListener>> = HashMap::new();
-        {
-            let mut l_stmt = self.conn.prepare(&listeners_sql)?;
-            let l_rows = l_stmt.query_map(params_from_iter(bind_values.iter()), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    ContextListener {
-                        user_uri: row.get(1)?,
-                        user_name: row.get(2)?,
-                        image_url: row.get(3)?,
-                    },
-                ))
-            })?;
-            for r in l_rows {
-                let (ctx_key, listener) = r?;
-                listeners_by_ctx.entry(ctx_key).or_default().push(listener);
-            }
-        }
-
+        // Start with eligible contexts for the whole library. A user filter can
+        // instead be more selective, so let SQLite choose that join order.
+        let events_join = if user_clause == "1=1" {
+            "CROSS JOIN listen_events e INDEXED BY idx_listen_events_context_time"
+        } else {
+            "JOIN listen_events e"
+        };
         let sql = format!(
             "
             SELECT
@@ -159,7 +114,8 @@ impl Database {
                 ) AS is_priv,
                 COALESCE(
                     NULLIF(MAX(NULLIF(c.context_image_url, '')), ''),
-                    MAX(fpp.image_url),
+                    (SELECT MAX(NULLIF(image_url, '')) FROM friend_public_playlists
+                     WHERE playlist_uri = c.context_uri),
                     -- DJ and Liked Songs have artwork of their own in the UI.
                     MAX(
                         CASE
@@ -173,15 +129,10 @@ impl Database {
                 MIN(e.played_at_ms) AS first_seen_ms,
                 MAX(e.played_at_ms) AS last_seen_ms,
                 COALESCE(NULLIF(c.context_uri, ''), c.context_name) AS ctx_key
-            FROM listen_events e
+            FROM contexts c
+            {events_join} ON e.context_id = c.id
             JOIN users u ON u.id = e.user_id
             JOIN tracks t ON t.id = e.track_id
-            JOIN contexts c ON c.id = e.context_id
-            LEFT JOIN (
-                SELECT playlist_uri, MAX(NULLIF(image_url, '')) AS image_url
-                FROM friend_public_playlists
-                GROUP BY playlist_uri
-            ) fpp ON fpp.playlist_uri = c.context_uri
             WHERE e.played_at_ms >= ?
               AND {user_clause}
               AND (
@@ -206,30 +157,64 @@ impl Database {
         );
 
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt
+        let mut rows = stmt
             .query_map(params_from_iter(bind_values.iter()), |row| {
                 let is_priv: i64 = row.get(6)?;
                 let ctx_key: String = row.get(12)?;
-                let listeners = listeners_by_ctx.get(&ctx_key).cloned().unwrap_or_default();
-                Ok(ContextSummary {
-                    user_uri: row.get(0)?,
-                    user_name: row.get(1)?,
-                    context_uri: row.get(2)?,
-                    context_name: row.get(3)?,
-                    context_type: row.get(4)?,
-                    context_owner: row.get(5)?,
-                    is_private: is_priv != 0,
-                    image_url: row.get(7)?,
-                    listeners,
-                    unique_tracks: row.get(8)?,
-                    total_plays: row.get(9)?,
-                    first_seen_ms: row.get(10)?,
-                    last_seen_ms: row.get(11)?,
-                })
+                Ok((
+                    ctx_key,
+                    ContextSummary {
+                        user_uri: row.get(0)?,
+                        user_name: row.get(1)?,
+                        context_uri: row.get(2)?,
+                        context_name: row.get(3)?,
+                        context_type: row.get(4)?,
+                        context_owner: row.get(5)?,
+                        is_private: is_priv != 0,
+                        image_url: row.get(7)?,
+                        listeners: Vec::new(),
+                        unique_tracks: row.get(8)?,
+                        total_plays: row.get(9)?,
+                        first_seen_ms: row.get(10)?,
+                        last_seen_ms: row.get(11)?,
+                    },
+                ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        Ok(rows)
+        let images = self
+            .conn
+            .prepare("SELECT user_uri, image_url FROM friend_profiles WHERE image_url != ''")?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        let mut listeners_by_ctx: HashMap<String, Vec<(i64, ContextListener)>> = HashMap::new();
+        for (key, summary) in &rows {
+            listeners_by_ctx.entry(key.clone()).or_default().push((
+                summary.last_seen_ms,
+                ContextListener {
+                    user_uri: summary.user_uri.clone(),
+                    user_name: summary.user_name.clone(),
+                    image_url: images.get(&summary.user_uri).cloned(),
+                },
+            ));
+        }
+        for listeners in listeners_by_ctx.values_mut() {
+            listeners.sort_by_cached_key(|(last, listener)| {
+                (
+                    std::cmp::Reverse(*last),
+                    listener.user_name.to_ascii_lowercase(),
+                )
+            });
+        }
+        for (key, summary) in &mut rows {
+            summary.listeners = listeners_by_ctx[key]
+                .iter()
+                .map(|(_, l)| l.clone())
+                .collect();
+        }
+        Ok(rows.into_iter().map(|(_, summary)| summary).collect())
     }
 
     #[allow(dead_code)]
@@ -249,50 +234,7 @@ impl Database {
         days: Option<i64>,
         context_query: &str,
     ) -> Result<Vec<RebuiltTrack>> {
-        let since_ms = days
-            .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
-            .unwrap_or(0);
-        let trimmed_query = context_query.trim().to_lowercase();
-        let is_exact_uri = trimmed_query.starts_with("spotify:");
-
-        let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
-        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
-        let ctx_clause = if is_exact_uri {
-            bind_values.push(SqlValue::Text(trimmed_query));
-            "LOWER(COALESCE(c.context_uri, '')) = ?"
-        } else {
-            let ctx_pattern = format!("%{trimmed_query}%");
-            bind_values.push(SqlValue::Text(ctx_pattern.clone()));
-            bind_values.push(SqlValue::Text(ctx_pattern.clone()));
-            bind_values.push(SqlValue::Text(ctx_pattern));
-            "(LOWER(COALESCE(c.context_uri, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(COALESCE(c.context_type, '')) LIKE ?)"
-        };
-
-        let sql = format!(
-            "
-            SELECT
-                t.track_uri,
-                t.track_name,
-                COALESCE(NULLIF(t.all_artists, ''), t.artist_name) AS all_artists_display,
-                t.album_name,
-                NULLIF(t.cover_url, '') AS cover_url,
-                t.duration_ms,
-                t.release_date,
-                MAX(e.popularity) AS popularity,
-                COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS play_count,
-                MIN(e.played_at_ms) AS first_seen_ms,
-                MAX(e.played_at_ms) AS last_seen_ms
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            JOIN contexts c ON c.id = e.context_id
-            WHERE e.played_at_ms >= ?
-              AND {user_clause}
-              AND {ctx_clause}
-            GROUP BY e.track_id
-            ORDER BY play_count DESC, last_seen_ms DESC
-            "
-        );
-
+        let (sql, bind_values) = self.rebuild_query(users, days, context_query)?;
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt
             .query_map(params_from_iter(bind_values.iter()), |row| {
@@ -316,5 +258,57 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(rows)
+    }
+
+    pub(super) fn rebuild_query(
+        &self,
+        users: &[String],
+        days: Option<i64>,
+        context_query: &str,
+    ) -> Result<(String, Vec<SqlValue>)> {
+        let since_ms = days
+            .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
+            .unwrap_or(0);
+        let trimmed_query = context_query.trim().to_lowercase();
+        let is_exact_uri = trimmed_query.starts_with("spotify:");
+
+        let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
+        let ctx_clause = if is_exact_uri {
+            bind_values.push(SqlValue::Text(trimmed_query));
+            "c.context_uri = ? COLLATE NOCASE"
+        } else {
+            let ctx_pattern = format!("%{trimmed_query}%");
+            bind_values.push(SqlValue::Text(ctx_pattern.clone()));
+            bind_values.push(SqlValue::Text(ctx_pattern.clone()));
+            bind_values.push(SqlValue::Text(ctx_pattern));
+            "(LOWER(COALESCE(c.context_uri, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(COALESCE(c.context_type, '')) LIKE ?)"
+        };
+
+        let sql = format!(
+            "
+            SELECT
+                t.track_uri,
+                t.track_name,
+                COALESCE(NULLIF(t.all_artists, ''), t.artist_name) AS all_artists_display,
+                t.album_name,
+                NULLIF(t.cover_url, '') AS cover_url,
+                t.duration_ms,
+                t.release_date,
+                MAX(e.popularity) AS popularity,
+                COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS play_count,
+                MIN(e.played_at_ms) AS first_seen_ms,
+                MAX(e.played_at_ms) AS last_seen_ms
+            FROM listen_events e INDEXED BY idx_listen_events_context_time
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
+              AND {user_clause}
+              AND e.context_id IN (SELECT c.id FROM contexts c WHERE {ctx_clause})
+            GROUP BY e.track_id
+            ORDER BY play_count DESC, last_seen_ms DESC
+            "
+        );
+
+        Ok((sql, bind_values))
     }
 }

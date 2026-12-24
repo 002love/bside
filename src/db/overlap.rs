@@ -1,6 +1,5 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
 
 use anyhow::Result;
 use chrono::{Duration, Utc};
@@ -26,50 +25,86 @@ fn play_weight(plays: u64) -> f64 {
     (1.0 + plays as f64).ln()
 }
 
-fn weighted_cosine_similarity<K: Eq + Hash>(a: &HashMap<K, u64>, b: &HashMap<K, u64>) -> f64 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
+struct WeightedCounts<'a> {
+    counts: &'a HashMap<String, u64>,
+    norm_sq: f64,
+}
+
+impl<'a> WeightedCounts<'a> {
+    fn new(counts: &'a HashMap<String, u64>) -> Self {
+        let norm_sq = counts
+            .values()
+            .map(|&plays| play_weight(plays).powi(2))
+            .sum();
+        Self { counts, norm_sq }
     }
 
-    let norm_a_sq: f64 = a
-        .values()
-        .map(|&count| {
-            let w = play_weight(count);
-            w * w
-        })
-        .sum();
-    let norm_b_sq: f64 = b
-        .values()
-        .map(|&count| {
-            let w = play_weight(count);
-            w * w
-        })
-        .sum();
-
-    let denom = (norm_a_sq * norm_b_sq).sqrt();
-    if denom <= 0.0 {
-        return 0.0;
+    /// The dot product, intersection size and top contributors all need the same lookups.
+    fn compare(&self, other: &Self, rank: bool) -> (f64, usize, Vec<String>) {
+        let (small, large) = if self.counts.len() <= other.counts.len() {
+            (self.counts, other.counts)
+        } else {
+            (other.counts, self.counts)
+        };
+        let mut top: Vec<(&str, f64, u64)> = Vec::new();
+        let mut shared = 0;
+        let mut dot = 0.0;
+        for (key, &a) in small {
+            let Some(&b) = large.get(key) else { continue };
+            let weight = play_weight(a) * play_weight(b);
+            dot += weight;
+            shared += 1;
+            if rank {
+                let pos = top.partition_point(|&(name, score, plays)| {
+                    (score, plays, Reverse(name)) > (weight, a + b, Reverse(key.as_str()))
+                });
+                if pos < TOP_SHARED_ARTISTS_LIMIT {
+                    top.insert(pos, (key, weight, a + b));
+                    top.truncate(TOP_SHARED_ARTISTS_LIMIT);
+                }
+            }
+        }
+        let denom = (self.norm_sq * other.norm_sq).sqrt();
+        let similarity = if denom > 0.0 {
+            (dot / denom).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (
+            similarity,
+            shared,
+            top.into_iter()
+                .map(|(name, _, _)| name.to_owned())
+                .collect(),
+        )
     }
+}
 
-    let (smaller, larger) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let dot: f64 = smaller
-        .iter()
-        .filter_map(|(key, &count_a)| {
-            larger
-                .get(key)
-                .map(|&count_b| play_weight(count_a) * play_weight(count_b))
-        })
-        .sum();
-    // An empty f64 sum is -0.0; keep "no overlap" a clean 0.0.
-    if dot <= 0.0 {
-        return 0.0;
+struct TasteVector<'a> {
+    artists: WeightedCounts<'a>,
+    tracks: WeightedCounts<'a>,
+    genres: &'a UserGenreVector,
+}
+
+impl<'a> TasteVector<'a> {
+    fn new(
+        artists: &'a HashMap<String, u64>,
+        tracks: &'a HashMap<String, u64>,
+        genres: &'a UserGenreVector,
+    ) -> Self {
+        Self {
+            artists: WeightedCounts::new(artists),
+            tracks: WeightedCounts::new(tracks),
+            genres,
+        }
     }
-
-    (dot / denom).clamp(0.0, 1.0)
 }
 
 /// How well two listeners match, and what the match is made of.
 struct TasteScore {
+    shared_artists: usize,
+    shared_tracks: usize,
+    top_shared_artists: Vec<String>,
     artist_similarity: f64,
     track_similarity: f64,
     genre_similarity: Option<f64>,
@@ -78,13 +113,12 @@ struct TasteScore {
     compatibility: f64,
 }
 
-fn score_taste(
-    (artists_a, tracks_a, genres_a): (&HashMap<String, u64>, &HashMap<String, u64>, &UserGenreVector),
-    (artists_b, tracks_b, genres_b): (&HashMap<String, u64>, &HashMap<String, u64>, &UserGenreVector),
-) -> TasteScore {
-    let artist_similarity = weighted_cosine_similarity(artists_a, artists_b);
-    let track_similarity = weighted_cosine_similarity(tracks_a, tracks_b);
-    let listening_score = if tracks_a.is_empty() && tracks_b.is_empty() {
+fn score_taste(a: &TasteVector<'_>, b: &TasteVector<'_>, rank_artists: bool) -> TasteScore {
+    let (artist_similarity, shared_artists, top_shared_artists) =
+        a.artists.compare(&b.artists, rank_artists);
+    let (track_similarity, shared_tracks, _) = a.tracks.compare(&b.tracks, false);
+    let (genres_a, genres_b) = (a.genres, b.genres);
+    let listening_score = if a.tracks.counts.is_empty() && b.tracks.counts.is_empty() {
         artist_similarity
     } else {
         ARTIST_SIMILARITY_WEIGHT * artist_similarity + TRACK_SIMILARITY_WEIGHT * track_similarity
@@ -101,6 +135,9 @@ fn score_taste(
     .clamp(0.0, 1.0);
 
     TasteScore {
+        shared_artists,
+        shared_tracks,
+        top_shared_artists,
         artist_similarity,
         track_similarity,
         genre_similarity: genre_sim,
@@ -108,42 +145,6 @@ fn score_taste(
         genre_coverage: genres_a.coverage.min(genres_b.coverage),
         compatibility,
     }
-}
-
-fn map_overlap_counts(a: &HashMap<String, u64>, b: &HashMap<String, u64>) -> (usize, usize) {
-    let (smaller, larger) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let shared = smaller.keys().filter(|k| larger.contains_key(*k)).count();
-    let union = a.len() + b.len() - shared;
-    (shared, union)
-}
-
-fn top_shared_artists(
-    a: &HashMap<String, u64>,
-    b: &HashMap<String, u64>,
-    limit: usize,
-) -> Vec<String> {
-    let (smaller, larger) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let mut shared: Vec<(&str, f64, u64)> = smaller
-        .iter()
-        .filter_map(|(artist, &count_a)| {
-            larger.get(artist).map(|&count_b| {
-                let score = play_weight(count_a) * play_weight(count_b);
-                (artist.as_str(), score, count_a + count_b)
-            })
-        })
-        .collect();
-
-    shared.sort_by(|x, y| {
-        y.1.total_cmp(&x.1)
-            .then_with(|| y.2.cmp(&x.2))
-            .then_with(|| x.0.cmp(y.0))
-    });
-
-    shared
-        .into_iter()
-        .take(limit)
-        .map(|(artist, _, _)| artist.to_string())
-        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -354,6 +355,8 @@ fn build_taste_bridge(
 pub struct FriendPairOverlap {
     pub friend_a: String,
     pub friend_b: String,
+    pub friend_a_uri: String,
+    pub friend_b_uri: String,
     pub shared_artists: usize,
     pub total_union_artists: usize,
     pub artist_jaccard: f64,
@@ -372,8 +375,10 @@ pub struct FriendPairOverlap {
     pub top_shared_artists: Vec<String>,
     pub top_shared_genres: Vec<String>,
     pub genre_overlap: Vec<PairGenreShare>,
-    pub bridge_for_a: TasteBridge,
-    pub bridge_for_b: TasteBridge,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_for_a: Option<TasteBridge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_for_b: Option<TasteBridge>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -401,6 +406,9 @@ pub struct TrendsetterTrack {
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct OverlapReport {
+    pub total_shared_artists: usize,
+    pub total_shared_tracks: usize,
+    pub bridges_included: bool,
     pub friend_pairs: Vec<FriendPairOverlap>,
     pub shared_artists: Vec<(String, Vec<String>, i64)>,
     pub shared_tracks: Vec<TrendsetterTrack>,
@@ -408,13 +416,88 @@ pub struct OverlapReport {
     pub genre_map: GenreMap,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct OverlapOptions {
+    pub include_bridges: bool,
+    pub shared_limit: Option<usize>,
+}
+
+impl Default for OverlapOptions {
+    fn default() -> Self {
+        Self {
+            include_bridges: true,
+            shared_limit: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PairBridge {
+    pub bridge_for_a: TasteBridge,
+    pub bridge_for_b: TasteBridge,
+    pub genre_overlap: Vec<PairGenreShare>,
+}
+
+#[derive(Debug)]
+pub struct PairNotFound;
+
+impl std::fmt::Display for PairNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("No matching pair in the selected window")
+    }
+}
+
+impl std::error::Error for PairNotFound {}
+
+struct TrackAgg {
+    artist_name: String,
+    // track_uri -> (track_name, plays)
+    versions: HashMap<String, (String, i64)>,
+    users: BTreeSet<String>,
+    first_user_uri: String,
+    earliest_has_imported: bool,
+    first_played_ms: i64,
+    total_plays: i64,
+}
+
+struct OverlapData {
+    friend_names: HashMap<String, String>,
+    friend_artists: HashMap<String, HashMap<String, u64>>,
+    friend_tracks: HashMap<String, HashMap<String, u64>>,
+    friend_skipped: HashMap<String, SkippedItems>,
+    artist_agg: HashMap<String, (BTreeSet<String>, i64)>,
+    track_agg: HashMap<String, TrackAgg>,
+    track_meta: HashMap<String, TrackMeta>,
+    genre_vectors: HashMap<String, UserGenreVector>,
+    genre_coverage: GenreCoverage,
+    user_uris: Vec<String>,
+    user_artist_summaries: HashMap<String, HashMap<String, UserArtistSummary>>,
+}
+
+impl OverlapData {
+    fn bridge(&self, listener: &str, target: &str) -> TasteBridge {
+        build_taste_bridge(
+            &self.friend_artists[listener],
+            &self.friend_tracks[listener],
+            self.friend_skipped
+                .get(listener)
+                .unwrap_or(&SkippedItems::default()),
+            &self.friend_artists[target],
+            &self.friend_tracks[target],
+            &self.user_artist_summaries[target],
+            &self.track_meta,
+        )
+    }
+}
+
 impl Database {
-    #[allow(dead_code)]
-    pub fn query_overlap(
+    fn load_overlap_data(
         &self,
         days: Option<i64>,
         friends_filter: &[String],
-    ) -> Result<OverlapReport> {
+        include_bridges: bool,
+        pair: Option<(&str, &str)>,
+    ) -> Result<OverlapData> {
         let since_ms = days
             .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
             .unwrap_or(0);
@@ -423,16 +506,37 @@ impl Database {
         let user_clause =
             self.build_user_ids_filter_sql(friends_filter, "e.user_id", &mut bind_values)?;
 
+        let scope_params = bind_values.len();
+        let mut pair_clause = "";
+        if let Some((a, b)) = pair {
+            pair_clause = "AND e.user_id IN (SELECT id FROM users
+                WHERE user_name COLLATE NOCASE IN (?, ?) OR user_uri COLLATE NOCASE IN (?, ?))";
+            for name in [a, b, a, b] {
+                bind_values.push(SqlValue::Text(name.to_owned()));
+            }
+        }
+        // SQLite takes bare columns (imported and id) from the row supplying
+        // the sole MIN. (user_id, track_id, played_at_ms) is unique.
+        let skip_clause = if include_bridges {
+            ""
+        } else {
+            "AND COALESCE(e.was_skipped, 0) = 0"
+        };
         let sql = format!(
             "
-            SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name, e.played_at_ms, t.artist_uri,
-                   COALESCE(e.was_skipped, 0), {RECORDING_KEY}, e.imported
-            FROM listen_events e
-            JOIN users u ON u.id = e.user_id
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {user_clause}
-            ORDER BY e.played_at_ms ASC
+            WITH plays AS (
+                SELECT e.user_id, e.track_id, COALESCE(e.was_skipped, 0) AS skipped,
+                       MIN(e.played_at_ms) AS first_ms, e.imported, e.id, COUNT(*) AS plays
+                FROM listen_events e
+                WHERE e.played_at_ms >= ? AND {user_clause} {pair_clause} {skip_clause}
+                GROUP BY e.user_id, e.track_id, COALESCE(e.was_skipped, 0)
+            )
+            SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name,
+                   p.first_ms, t.artist_uri, p.skipped, {RECORDING_KEY}, p.imported, p.plays
+            FROM plays p
+            JOIN users u ON u.id = p.user_id
+            JOIN tracks t ON t.id = p.track_id
+            ORDER BY p.first_ms, p.id
             "
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -447,16 +551,6 @@ impl Database {
         // artist_name -> (set of user_uris, total plays)
         let mut artist_agg: HashMap<String, (BTreeSet<String>, i64)> = HashMap::new();
 
-        struct TrackAgg {
-            artist_name: String,
-            // track_uri -> (track_name, plays)
-            versions: HashMap<String, (String, i64)>,
-            users: BTreeSet<String>,
-            first_user_uri: String,
-            first_imported: bool,
-            first_played_ms: i64,
-            total_plays: i64,
-        }
         // Keyed by recording, like every track count here.
         let mut track_agg: HashMap<String, TrackAgg> = HashMap::new();
 
@@ -472,6 +566,7 @@ impl Database {
                 row.get::<_, bool>(7)?,
                 row.get::<_, String>(8)?,
                 row.get::<_, bool>(9)?,
+                row.get::<_, i64>(10)?,
             ))
         })?;
 
@@ -487,6 +582,7 @@ impl Database {
                 skipped,
                 recording,
                 imported,
+                plays,
             ) = row?;
             if skipped {
                 let items = friend_skipped.entry(user_uri).or_default();
@@ -498,42 +594,45 @@ impl Database {
                 artist_uris.entry(artist_name.clone()).or_insert(uri);
             }
 
-            // Rows are ordered by played_at_ms ASC, so inserting keeps the latest known display name.
             friend_names.insert(user_uri.clone(), user_name);
             *friend_artists
                 .entry(user_uri.clone())
                 .or_default()
                 .entry(artist_name.clone())
-                .or_insert(0) += 1;
+                .or_insert(0) += plays as u64;
             *friend_tracks
                 .entry(user_uri.clone())
                 .or_default()
                 .entry(recording.clone())
-                .or_insert(0) += 1;
+                .or_insert(0) += plays as u64;
 
             let artist_entry = artist_agg
                 .entry(artist_name.clone())
                 .or_insert_with(|| (BTreeSet::new(), 0));
             artist_entry.0.insert(user_uri.clone());
-            artist_entry.1 += 1;
+            artist_entry.1 += plays;
 
             let track_entry = track_agg.entry(recording).or_insert_with(|| TrackAgg {
                 artist_name,
                 versions: HashMap::new(),
                 users: BTreeSet::new(),
                 first_user_uri: user_uri.clone(),
-                first_imported: imported,
+                earliest_has_imported: false,
                 first_played_ms: played_at_ms,
                 total_plays: 0,
             });
-            track_entry.users.insert(user_uri.clone());
-            if played_at_ms < track_entry.first_played_ms {
-                track_entry.first_played_ms = played_at_ms;
-                track_entry.first_user_uri = user_uri;
-                track_entry.first_imported = imported;
+            // Groups arrive in first-play order. An import tied at the earliest
+            // timestamp rules out credit, even on a different release.
+            if played_at_ms == track_entry.first_played_ms {
+                track_entry.earliest_has_imported |= imported;
             }
-            track_entry.total_plays += 1;
-            track_entry.versions.entry(track_uri).or_insert((track_name, 0)).1 += 1;
+            track_entry.users.insert(user_uri);
+            track_entry.total_plays += plays;
+            track_entry
+                .versions
+                .entry(track_uri)
+                .or_insert((track_name, 0))
+                .1 += plays;
         }
 
         let mut user_uris: Vec<String> = friend_names.keys().cloned().collect();
@@ -545,8 +644,51 @@ impl Database {
                 .then_with(|| a.cmp(b))
         });
 
-        let mut track_meta: HashMap<String, TrackMeta> = track_agg
+        if pair.is_some() && !artist_agg.is_empty() {
+            // The report chooses the dominant release and earliest artist URI
+            // across the selected circle. Only ambiguous metadata needs events
+            // from outside this pair. Keep their play counts out of both vectors.
+            let artists = serde_json::to_string(&artist_agg.keys().collect::<Vec<_>>())?;
+            let sql = format!(
+                "
+                WITH candidates AS MATERIALIZED (
+                    SELECT t.id, t.artist_name, t.artist_uri, t.track_uri, t.track_name,
+                           {RECORDING_KEY} AS recording
+                    FROM tracks t WHERE t.artist_name IN (SELECT value FROM json_each(?))
+                )
+                SELECT c.recording, c.track_uri, c.track_name, COUNT(*),
+                       c.artist_name, c.artist_uri, MIN(e.played_at_ms) AS first_ms
+                FROM candidates c
+                CROSS JOIN listen_events e INDEXED BY idx_listen_events_track ON e.track_id = c.id
+                WHERE e.played_at_ms >= ? AND {user_clause} AND COALESCE(e.was_skipped, 0) = 0
+                  AND (c.recording IN (
+                           SELECT recording FROM candidates GROUP BY recording HAVING COUNT(*) > 1
+                       ) OR c.artist_name IN (
+                           SELECT artist_name FROM candidates GROUP BY artist_name
+                           HAVING COUNT(DISTINCT COALESCE(artist_uri, '')) > 1
+                       ))
+                GROUP BY c.id ORDER BY first_ms, e.id
+                "
+            );
+            let params = std::iter::once(SqlValue::Text(artists))
+                .chain(bind_values[..scope_params].iter().cloned());
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(params))?;
+            let mut first_uris = HashMap::new();
+            while let Some(row) = rows.next()? {
+                if let Some(agg) = track_agg.get_mut(&row.get::<_, String>(0)?) {
+                    agg.versions.insert(row.get(1)?, (row.get(2)?, row.get(3)?));
+                }
+                if let Some(uri) = row.get::<_, Option<String>>(5)?.filter(|u| !u.is_empty()) {
+                    first_uris.entry(row.get::<_, String>(4)?).or_insert(uri);
+                }
+            }
+            artist_uris.extend(first_uris);
+        }
+
+        let track_meta: HashMap<String, TrackMeta> = track_agg
             .iter()
+            .filter(|(_, agg)| include_bridges || agg.users.len() >= 2)
             .filter_map(|(recording, agg)| {
                 let (track_uri, (track_name, _)) = agg
                     .versions
@@ -563,13 +705,14 @@ impl Database {
 
         let user_artist_summaries: HashMap<String, HashMap<String, UserArtistSummary>> = user_uris
             .iter()
+            .filter(|_| include_bridges)
             .map(|uri| {
                 let summary = build_user_artist_summaries(&friend_tracks[uri], &track_meta);
                 (uri.clone(), summary)
             })
             .collect();
 
-        let genre_states = self.artist_genre_states_since(since_ms)?;
+        let genre_states = self.read_genre_states(None)?;
         let mut genre_coverage = GenreCoverage::default();
         let artist_lookups: HashMap<String, ArtistGenreLookup> = artist_agg
             .keys()
@@ -598,16 +741,97 @@ impl Database {
                 )
             })
             .collect();
+        Ok(OverlapData {
+            friend_names,
+            friend_artists,
+            friend_tracks,
+            friend_skipped,
+            artist_agg,
+            track_agg,
+            track_meta,
+            genre_vectors,
+            genre_coverage,
+            user_uris,
+            user_artist_summaries,
+        })
+    }
+
+    pub fn query_pair_bridge(
+        &self,
+        friend_a: &str,
+        friend_b: &str,
+        days: Option<i64>,
+        users: &[String],
+    ) -> Result<PairBridge> {
+        let data = self.load_overlap_data(days, users, true, Some((friend_a, friend_b)))?;
+        // Reserve both URI matches before resolving either display name.
+        let by_uri = |input: &str| {
+            data.user_uris
+                .iter()
+                .find(|uri| uri.eq_ignore_ascii_case(input))
+        };
+        let by_name = |name: &str, other: Option<&String>| {
+            data.user_uris
+                .iter()
+                .filter(|uri| Some(*uri) != other)
+                .find(|uri| data.friend_names[*uri].eq_ignore_ascii_case(name))
+        };
+        let b_uri = by_uri(friend_b);
+        let a = by_uri(friend_a)
+            .or_else(|| by_name(friend_a, b_uri))
+            .ok_or(PairNotFound)?;
+        let b = b_uri
+            .or_else(|| by_name(friend_b, Some(a)))
+            .filter(|uri| *uri != a)
+            .ok_or(PairNotFound)?;
+        Ok(PairBridge {
+            bridge_for_a: data.bridge(a, b),
+            bridge_for_b: data.bridge(b, a),
+            genre_overlap: pair_genre_overlap(&data.genre_vectors[a], &data.genre_vectors[b]),
+        })
+    }
+
+    pub fn query_overlap(
+        &self,
+        days: Option<i64>,
+        friends_filter: &[String],
+    ) -> Result<OverlapReport> {
+        self.query_overlap_with_options(days, friends_filter, OverlapOptions::default())
+    }
+
+    pub fn query_overlap_with_options(
+        &self,
+        days: Option<i64>,
+        friends_filter: &[String],
+        options: OverlapOptions,
+    ) -> Result<OverlapReport> {
+        let mut data =
+            self.load_overlap_data(days, friends_filter, options.include_bridges, None)?;
+        let OverlapData {
+            friend_names,
+            friend_artists,
+            friend_tracks,
+            genre_vectors,
+            user_uris,
+            ..
+        } = &data;
+        let vectors: Vec<_> = user_uris
+            .iter()
+            .map(|uri| {
+                TasteVector::new(
+                    &friend_artists[uri],
+                    &friend_tracks[uri],
+                    &genre_vectors[uri],
+                )
+            })
+            .collect();
         let genre_map = {
             let ordered: Vec<(&str, &UserGenreVector)> = user_uris
                 .iter()
                 .map(|uri| (friend_names[uri].as_str(), &genre_vectors[uri]))
                 .collect();
-            build_genre_map(&ordered, genre_coverage)
+            build_genre_map(&ordered, data.genre_coverage.clone())
         };
-
-        let nothing_skipped = SkippedItems::default();
-        let skipped_by = |uri: &str| friend_skipped.get(uri).unwrap_or(&nothing_skipped);
 
         let mut friend_pairs = Vec::new();
         for i in 0..user_uris.len() {
@@ -616,7 +840,9 @@ impl Database {
                 let ub = &user_uris[j];
                 let artists_a = &friend_artists[ua];
                 let artists_b = &friend_artists[ub];
-                let (shared_a, union_a) = map_overlap_counts(artists_a, artists_b);
+                let score = score_taste(&vectors[i], &vectors[j], true);
+                let shared_a = score.shared_artists;
+                let union_a = artists_a.len() + artists_b.len() - shared_a;
                 let artist_jaccard = if union_a > 0 {
                     shared_a as f64 / union_a as f64
                 } else {
@@ -625,7 +851,8 @@ impl Database {
 
                 let tracks_a = &friend_tracks[ua];
                 let tracks_b = &friend_tracks[ub];
-                let (shared_t, union_t) = map_overlap_counts(tracks_a, tracks_b);
+                let shared_t = score.shared_tracks;
+                let union_t = tracks_a.len() + tracks_b.len() - shared_t;
                 let track_jaccard = if union_t > 0 {
                     shared_t as f64 / union_t as f64
                 } else {
@@ -634,33 +861,14 @@ impl Database {
 
                 let genres_a = &genre_vectors[ua];
                 let genres_b = &genre_vectors[ub];
-                let score = score_taste(
-                    (artists_a, tracks_a, genres_a),
-                    (artists_b, tracks_b, genres_b),
-                );
-                let top_shared = top_shared_artists(artists_a, artists_b, TOP_SHARED_ARTISTS_LIMIT);
-                let bridge_for_a = build_taste_bridge(
-                    artists_a,
-                    tracks_a,
-                    skipped_by(ua),
-                    artists_b,
-                    tracks_b,
-                    &user_artist_summaries[ub],
-                    &track_meta,
-                );
-                let bridge_for_b = build_taste_bridge(
-                    artists_b,
-                    tracks_b,
-                    skipped_by(ub),
-                    artists_a,
-                    tracks_a,
-                    &user_artist_summaries[ua],
-                    &track_meta,
-                );
+                let bridge_for_a = options.include_bridges.then(|| data.bridge(ua, ub));
+                let bridge_for_b = options.include_bridges.then(|| data.bridge(ub, ua));
 
                 friend_pairs.push(FriendPairOverlap {
                     friend_a: friend_names[ua].clone(),
                     friend_b: friend_names[ub].clone(),
+                    friend_a_uri: ua.clone(),
+                    friend_b_uri: ub.clone(),
                     shared_artists: shared_a,
                     total_union_artists: union_a,
                     artist_jaccard,
@@ -673,9 +881,13 @@ impl Database {
                     genre_weight: score.genre_weight,
                     genre_coverage: score.genre_coverage,
                     compatibility_score: score.compatibility,
-                    top_shared_artists: top_shared,
+                    top_shared_artists: score.top_shared_artists,
                     top_shared_genres: top_shared_genres(genres_a, genres_b),
-                    genre_overlap: pair_genre_overlap(genres_a, genres_b),
+                    genre_overlap: if options.include_bridges {
+                        pair_genre_overlap(genres_a, genres_b)
+                    } else {
+                        Vec::new()
+                    },
                     bridge_for_a,
                     bridge_for_b,
                 });
@@ -690,7 +902,9 @@ impl Database {
                 .then_with(|| a.friend_b.cmp(&b.friend_b))
         });
 
-        let mut shared_artists: Vec<(String, Vec<String>, i64)> = artist_agg
+        let friend_names = &data.friend_names;
+        let mut shared_artists: Vec<(String, Vec<String>, i64)> = data
+            .artist_agg
             .into_iter()
             .filter(|(_, (users, _))| users.len() >= 2)
             .map(|(artist, (users, total_plays))| {
@@ -711,11 +925,11 @@ impl Database {
 
         let mut shared_tracks: Vec<TrendsetterTrack> = Vec::new();
         let mut trendsetter_counts: BTreeMap<String, i64> = BTreeMap::new();
-        for (recording, agg) in track_agg {
+        for (recording, agg) in data.track_agg {
             if agg.users.len() < 2 {
                 continue;
             }
-            let Some(meta) = track_meta.remove(&recording) else {
+            let Some(meta) = data.track_meta.remove(&recording) else {
                 continue;
             };
             let mut friends_who_played: Vec<String> = agg
@@ -725,7 +939,7 @@ impl Database {
                 .collect();
             friends_who_played.sort();
 
-            let first_player_name = (!agg.first_imported).then(|| {
+            let first_player_name = (!agg.earliest_has_imported).then(|| {
                 friend_names
                     .get(&agg.first_user_uri)
                     .cloned()
@@ -751,13 +965,23 @@ impl Database {
                 .cmp(&a.friends_who_played.len())
                 .then_with(|| b.total_plays.cmp(&a.total_plays))
                 .then_with(|| a.first_played_ms.cmp(&b.first_played_ms))
+                .then_with(|| a.track_uri.cmp(&b.track_uri))
         });
 
         let mut trendsetter_leaderboard: Vec<(String, i64)> =
             trendsetter_counts.into_iter().collect();
         trendsetter_leaderboard.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
+        let total_shared_artists = shared_artists.len();
+        let total_shared_tracks = shared_tracks.len();
+        if let Some(limit) = options.shared_limit {
+            shared_artists.truncate(limit);
+            shared_tracks.truncate(limit);
+        }
         Ok(OverlapReport {
+            total_shared_artists,
+            total_shared_tracks,
+            bridges_included: options.include_bridges,
             friend_pairs,
             shared_artists,
             shared_tracks,
@@ -807,7 +1031,7 @@ impl Database {
             return Ok(HashMap::new());
         };
 
-        let genre_states = self.artist_genre_states_since(since_ms)?;
+        let genre_states = self.read_genre_states(None)?;
         let lookups: HashMap<String, ArtistGenreLookup> = plays
             .values()
             .chain([&own])
@@ -819,13 +1043,15 @@ impl Database {
             .collect();
 
         let own_genres = build_user_genre_vector(&own.artists, &lookups);
+        let own_vector = TasteVector::new(&own.artists, &own.tracks, &own_genres);
         Ok(plays
             .iter()
             .map(|(&id, other)| {
                 let genres = build_user_genre_vector(&other.artists, &lookups);
                 let score = score_taste(
-                    (&own.artists, &own.tracks, &own_genres),
-                    (&other.artists, &other.tracks, &genres),
+                    &own_vector,
+                    &TasteVector::new(&other.artists, &other.tracks, &genres),
+                    false,
                 );
                 (id, score.compatibility)
             })

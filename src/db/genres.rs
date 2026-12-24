@@ -131,19 +131,30 @@ impl Database {
         &self,
         since_ms: i64,
     ) -> Result<HashMap<String, ArtistGenreState>> {
-        let mut stmt = self.conn.prepare(
-            "
-            SELECT g.artist_uri, g.genres_json, g.status
-            FROM artist_genres g
-            WHERE g.artist_uri IN (
-                SELECT DISTINCT t.artist_uri
-                FROM listen_events e
-                JOIN tracks t ON t.id = e.track_id
-                WHERE e.played_at_ms >= ?1 AND t.artist_uri IS NOT NULL
-            )
-            ",
-        )?;
-        let rows = stmt.query_map(params![since_ms], |row| {
+        // Standalone callers still get the requested date filter. Start at
+        // cached artists and stop at the first qualifying indexed listen.
+        self.read_genre_states(Some(since_ms))
+    }
+
+    /// Overlap already has the artists for its window. Read the small cache
+    /// directly and look up only those names while building the vectors.
+    pub(super) fn read_genre_states(
+        &self,
+        since_ms: Option<i64>,
+    ) -> Result<HashMap<String, ArtistGenreState>> {
+        let sql = if since_ms.is_some() {
+            "SELECT g.artist_uri, g.genres_json, g.status
+             FROM artist_genres g
+             WHERE EXISTS (
+                 SELECT 1 FROM tracks t INDEXED BY idx_tracks_artist_uri
+                 CROSS JOIN listen_events e INDEXED BY idx_listen_events_track ON e.track_id = t.id
+                 WHERE t.artist_uri = g.artist_uri AND e.played_at_ms >= ?1
+             )"
+        } else {
+            "SELECT artist_uri, genres_json, status FROM artist_genres"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(since_ms), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,

@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
-import { LyricsView } from '@/components/LyricsView';
+import { LyricsView, type LyricsRoom } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
-import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
+import { RecordLyrics, type RecordFace, type RecordSong } from '@/components/lyrics/RecordLyrics';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerProgress, usePlayerState } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useWakeLock } from '@/hooks/useWakeLock';
@@ -22,6 +22,7 @@ import {
 } from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
+import type { TrackLyrics } from '@/types/player';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
 const CHROME_IDLE_MS = 3_000;
@@ -67,7 +68,7 @@ export interface NowPlayingFullscreenProps {
  * tooltips (z-50); the regular player bar is raised above it to provide all the controls.
  * With lyrics on, the cover moves aside for them, or leaves them the whole screen.
  */
-export function NowPlayingFullscreen({
+export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   open,
   onClose,
   avatarMap,
@@ -97,7 +98,130 @@ export function NowPlayingFullscreen({
       )}
     </AnimatePresence>
   );
-}
+});
+
+const FullscreenLyricsPane = memo(function FullscreenLyricsPane({
+  lyrics,
+  loading,
+  error,
+  onRetry,
+  isActivelyPlaying,
+  isBuffering,
+  canSeek,
+  onSeek,
+  onLine,
+  room,
+}: {
+  lyrics: TrackLyrics | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  isActivelyPlaying: boolean;
+  isBuffering: boolean;
+  canSeek: boolean;
+  onSeek: (ms: number) => void;
+  onLine: () => void;
+  room: LyricsRoom;
+}) {
+  const { positionMs } = usePlayerProgress();
+  return (
+    <LyricsView
+      lyrics={lyrics}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      positionMs={positionMs}
+      isActivelyPlaying={isActivelyPlaying}
+      isBuffering={isBuffering}
+      canSeek={canSeek}
+      onSeek={onSeek}
+      onLine={onLine}
+      room={room}
+    />
+  );
+});
+
+const FullscreenRecordPane = memo(function FullscreenRecordPane({
+  lyrics,
+  loading,
+  error,
+  onRetry,
+  isActivelyPlaying,
+  isBuffering,
+  canSeek,
+  onSeek,
+  onLine,
+  song,
+  face,
+  color,
+  isTextOnly,
+  sleeveLayoutId,
+  children,
+}: {
+  lyrics: TrackLyrics | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  isActivelyPlaying: boolean;
+  isBuffering: boolean;
+  canSeek: boolean;
+  onSeek: (ms: number) => void;
+  onLine: () => void;
+  song: RecordSong;
+  face: RecordFace | null;
+  color: string;
+  isTextOnly: boolean;
+  sleeveLayoutId?: string;
+  children?: ReactNode;
+}) {
+  const { positionMs, progress } = usePlayerProgress();
+  return (
+    <RecordLyrics
+      lyrics={lyrics}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      positionMs={positionMs}
+      isActivelyPlaying={isActivelyPlaying}
+      isBuffering={isBuffering}
+      canSeek={canSeek}
+      onSeek={onSeek}
+      onLine={onLine}
+      song={song}
+      face={face}
+      progress={progress}
+      color={color}
+      isTextOnly={isTextOnly}
+      sleeveLayoutId={sleeveLayoutId}
+    >
+      {children}
+    </RecordLyrics>
+  );
+});
+
+const FullscreenProgressLine = memo(function FullscreenProgressLine({
+  chromeVisible,
+  accentColor,
+}: {
+  chromeVisible: boolean;
+  accentColor: string;
+}) {
+  const { progress } = usePlayerProgress();
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'absolute inset-x-0 bottom-0 z-10 h-[3px] overflow-hidden bg-white/[0.08] transition-opacity duration-500',
+        chromeVisible ? 'opacity-0' : 'opacity-100',
+      )}
+    >
+      <div
+        className="h-full w-full origin-left transition-[background-color] duration-700"
+        style={{ transform: `scaleX(${progress})`, backgroundColor: accentColor }}
+      />
+    </div>
+  );
+});
 
 /**
  * Asks the browser for real fullscreen while the view is mounted (best effort: the overlay
@@ -187,8 +311,8 @@ function NowPlayingView({
   onToggleLyrics,
   canMove = true,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
 
   const track = player.track;
   const activeDevice = player.activeDevice;
@@ -216,7 +340,7 @@ function NowPlayingView({
     (ms: number) => {
       void player.seek(ms);
     },
-    [player],
+    [player.seek],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -286,7 +410,6 @@ function NowPlayingView({
     loading: lyricsLoading,
     error: lyricsError,
     onRetry: retryLyrics,
-    positionMs: player.positionMs,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
     canSeek,
@@ -306,7 +429,7 @@ function NowPlayingView({
   const hostChip = listenAlong.active && listenAlong.target && (
     <div
       className={cn(
-        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
+        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/45 py-1 pr-3 pl-1 text-[13px] text-white/80',
         isSplit && 'max-md:hidden',
         hostChipClass,
       )}
@@ -367,17 +490,16 @@ function NowPlayingView({
             exit={{ opacity: 0, transition: { duration: 0.16 } }}
             className="absolute inset-0 [--lyrics-clear:env(safe-area-inset-left)]"
           >
-            <RecordLyrics
+            <FullscreenRecordPane
               {...view}
               song={{ name: track.name, artists: track.all_artists, coverUrl: track.cover_url }}
               face={face}
-              progress={player.progress}
               color={palette.accent}
               isTextOnly={arrangement === 'text'}
               sleeveLayoutId={COVER_LAYOUT_ID}
             >
               {hostChip}
-            </RecordLyrics>
+            </FullscreenRecordPane>
           </motion.section>
         )}
       </AnimatePresence>
@@ -544,7 +666,7 @@ function NowPlayingView({
                         : 'absolute inset-0 px-4 pt-2 pb-40 sm:px-8 sm:pb-24 lg:px-16 short:pt-0',
                     )}
                   >
-                    <LyricsView {...view} room={isSplit ? 'beside' : 'screen'} />
+                    <FullscreenLyricsPane {...view} room={isSplit ? 'beside' : 'screen'} />
                   </motion.section>
                 )}
               </AnimatePresence>
@@ -572,18 +694,7 @@ function NowPlayingView({
 
       {/* Thin progress line that stays when the controls fade out */}
       {track && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            'absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/[0.08] transition-opacity duration-500',
-            chromeVisible ? 'opacity-0' : 'opacity-100',
-          )}
-        >
-          <div
-            className="h-full transition-[background-color] duration-700"
-            style={{ width: `${player.progress * 100}%`, backgroundColor: palette.accent }}
-          />
-        </div>
+        <FullscreenProgressLine chromeVisible={chromeVisible} accentColor={palette.accent} />
       )}
     </motion.div>
   );
