@@ -1,4 +1,5 @@
 mod api;
+mod autostart;
 pub mod embed;
 mod error;
 mod guard;
@@ -13,6 +14,7 @@ mod static_files;
 #[cfg(test)]
 mod tests;
 
+pub use autostart::{Autostart, LoginItems};
 pub use embed::{EMBED_SETTINGS_KEY, EmbedHub, EmbedSettings, LocalArtFuture, LocalArtResolver};
 pub use guard::{AllowedHosts, ApiToken, ApiTokenSource, RequestGuard, normalize_allowed_host};
 pub use live::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot};

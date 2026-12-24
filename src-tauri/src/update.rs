@@ -3,7 +3,7 @@
 //! Only this code talks to the updater plugin. The page is served by the local web server, so to
 //! Tauri it is a foreign site, and it gets no permission to install anything.
 
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bside::update::{manifest_url, Distribution, InstallState, UpdateHub};
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Error, UpdaterExt};
 use url::Url;
 
-use crate::{shutdown_server, stop_server, AppState};
+use crate::{open_window_after_restart, restart, shutdown_server, stop_server, AppState};
 
 /// How long the page gets to show that the restart is coming.
 const RESTART_NOTICE: Duration = Duration::from_secs(1);
@@ -24,6 +24,29 @@ pub fn distribution() -> Distribution {
     } else {
         Distribution::DesktopArchive
     }
+}
+
+/// Whether this program will still be here, under the same path, the next time it is started.
+#[cfg(target_os = "macos")]
+pub fn keeps_its_place() -> bool {
+    can_replace_itself()
+}
+
+#[cfg(target_os = "linux")]
+pub fn keeps_its_place() -> bool {
+    std::env::var_os("APPIMAGE").is_none()
+        || tauri::utils::platform::current_exe().is_ok_and(|exe| own_appimage(&exe).is_some())
+}
+
+#[cfg(windows)]
+pub fn keeps_its_place() -> bool {
+    true
+}
+
+/// An AppImage unpacks itself first where FUSE is missing.
+pub fn is_unpacked_appimage() -> bool {
+    std::env::var_os("APPDIR")
+        .is_some_and(|dir| dir.to_string_lossy().contains("/appimage_extracted_"))
 }
 
 #[cfg(target_os = "macos")]
@@ -137,10 +160,7 @@ pub fn spawn_installer(app: AppHandle, updates: Arc<UpdateHub>) {
                     // Windows: everything was shut down for an installer that then did not start.
                 }
             }
-            app.state::<AppState>()
-                .quitting
-                .store(true, Ordering::SeqCst);
-            app.request_restart();
+            restart(&app);
         }
     });
 }
@@ -160,6 +180,7 @@ async fn install(app: &AppHandle, updates: &UpdateHub) -> Result<(), Error> {
         })
         // Only runs on Windows. This replaces the plugin's own hook, so it has to do that work too.
         .on_before_exit(move || {
+            open_window_after_restart(&app_for_exit);
             shutdown_server(&app_for_exit);
             app_for_exit.cleanup_before_exit();
         })

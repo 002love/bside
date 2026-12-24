@@ -3,23 +3,19 @@
 //! There is one kind: `bside://jam?link=https://…/p/ABCD2345` invites to a Jam. Any website can
 //! open it, so it only leads to the page that asks whether to join.
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
-use crate::show_main_window;
+use crate::open_window;
 
-/// Follows links from now on, and the one that started the app. The window has to exist.
+/// Follows links from now on, and the one that started the app.
 pub fn follow(app: &AppHandle, dashboard: Url) {
     let links = app.deep_link();
     let handle = app.clone();
     let open = move |urls: Vec<Url>| {
-        if let Some(page) = urls.iter().find_map(|url| page_for(url, &dashboard)) {
-            if let Some(window) = handle.get_webview_window("main") {
-                let _ = window.navigate(page);
-            }
-        }
-        show_main_window(&handle);
+        let page = urls.iter().find_map(|url| page_for(url, &dashboard));
+        open_window(&handle, page);
     };
     if let Ok(Some(urls)) = links.get_current() {
         open(urls);
@@ -57,9 +53,7 @@ fn registers_itself() -> bool {
         return false;
     };
     // The plugin registers the file in `APPIMAGE`, which can be the terminal bside was started in.
-    let is_what_it_seems =
-        std::env::var_os("APPIMAGE").is_none() || crate::update::own_appimage(&exe).is_some();
-    !tauri::is_dev() && !exe.starts_with("/usr/bin") && is_what_it_seems
+    !tauri::is_dev() && !exe.starts_with("/usr/bin") && crate::update::keeps_its_place()
 }
 
 #[cfg(test)]
