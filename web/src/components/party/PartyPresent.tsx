@@ -80,7 +80,7 @@ function PresentSurface({
         opacity: 0,
         transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
       }}
-      className="fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-white"
+      className="edge-x edge-b fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-white"
     >
       <AmbientArtGlow palette={palette} intensity="vivid" />
 

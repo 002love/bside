@@ -3,8 +3,10 @@ import { buildPaletteFromHsl } from './extractColor';
 import {
   isLyricsHotkey,
   isNowPlayingHotkey,
+  isTextOnlyHotkey,
   isTypingTarget,
   switchedOnColor,
+  textSizeStep,
 } from './nowPlaying';
 
 const NO_MODS = { shiftKey: false, metaKey: false, ctrlKey: false, altKey: false };
@@ -21,6 +23,22 @@ describe('hotkeys', () => {
     for (const mod of ['shiftKey', 'ctrlKey', 'metaKey', 'altKey']) {
       expect(isLyricsHotkey({ ...NO_MODS, key: 'l', [mod]: true }), mod).toBe(false);
     }
+  });
+
+  it('work with a keyboard layout that has no Latin letters', () => {
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'д', code: 'KeyL' })).toBe(true);
+    expect(isTextOnlyHotkey({ ...NO_MODS, key: 'е', code: 'KeyT' })).toBe(true);
+    expect(isNowPlayingHotkey({ ...NO_MODS, key: 'А', code: 'KeyF', shiftKey: true })).toBe(true);
+    // Where the letters are elsewhere, what is typed counts and not where the key is.
+    expect(isLyricsHotkey({ ...NO_MODS, key: 'n', code: 'KeyL' })).toBe(false);
+  });
+
+  it('change the text size with plus and minus, but leave the zoom of the browser alone', () => {
+    expect(textSizeStep({ ...NO_MODS, key: '+', shiftKey: true })).toBe(1);
+    expect(textSizeStep({ ...NO_MODS, key: '=' })).toBe(1);
+    expect(textSizeStep({ ...NO_MODS, key: '-' })).toBe(-1);
+    expect(textSizeStep({ ...NO_MODS, key: '-', ctrlKey: true })).toBeNull();
+    expect(textSizeStep({ ...NO_MODS, key: 'a' })).toBeNull();
   });
 
   it('are ignored while typing', () => {

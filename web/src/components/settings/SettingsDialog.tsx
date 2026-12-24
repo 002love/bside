@@ -18,6 +18,7 @@ import { AccountSettings } from '@/components/settings/AccountSettings';
 import { EmbedSettings } from '@/components/settings/EmbedSettings';
 import { LinksSettings } from '@/components/settings/LinksSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
+import { LyricsSettings } from '@/components/settings/LyricsSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
 import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui/motion';
@@ -156,6 +157,7 @@ export function SettingsDialog({
         )}
       </>
     ),
+    lyrics: 'Lyrics',
     notifications: 'Notifications',
     embeds: 'Cards',
     links: 'Links',
@@ -185,6 +187,9 @@ export function SettingsDialog({
       break;
     case 'listen-along':
       page = <ListenAlongSettings profile={profile} liveFriends={liveFriends} />;
+      break;
+    case 'lyrics':
+      page = <LyricsSettings profile={profile} />;
       break;
     case 'notifications':
       page = <NotificationSettings friends={friends} liveFriends={liveFriends} />;
@@ -250,14 +255,14 @@ export function SettingsDialog({
                   y: 14,
                   transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
                 }}
-                className="fixed inset-0 z-[81] bg-[var(--bg-canvas)] text-white outline-none [--settings-bar:56px] lg:[--settings-bar:76px]"
+                className="edge-x fixed inset-0 z-[81] bg-[var(--bg-canvas)] text-white outline-none [--settings-bar:56px] lg:[--settings-bar:76px]"
               >
                 <SettingsSaveContext.Provider value={{ track }}>
                   <Dialog.Title className="sr-only">Settings</Dialog.Title>
 
                   <header
                     className={cn(
-                      'absolute inset-x-0 top-0 z-20 flex h-[var(--settings-bar)] items-center gap-2 pr-2 pl-2 transition-colors duration-200 lg:pr-6 lg:pl-[22px]',
+                      'absolute top-0 right-[env(safe-area-inset-right)] left-[env(safe-area-inset-left)] z-20 flex h-[var(--settings-bar)] items-center gap-2 pr-2 pl-2 transition-colors duration-200 lg:pr-6 lg:pl-[22px]',
                       scrolled && 'bg-[var(--bg-canvas)] shadow-[0_1px_0_var(--hairline)]',
                     )}
                   >

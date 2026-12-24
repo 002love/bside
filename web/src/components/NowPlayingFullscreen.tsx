@@ -1,25 +1,51 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
-import { CrossfadeImage } from '@/components/CrossfadeImage';
-import { LyricsView } from '@/components/LyricsView';
+import { LyricsView, type LyricsRoom } from '@/components/LyricsView';
+import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { RecordLyrics, type RecordFace, type RecordSong } from '@/components/lyrics/RecordLyrics';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerProgress, usePlayerState } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
-import { accentFadeVars, useCoverAccent } from '@/lib/extractColor';
-import { getContextLabel, isLyricsHotkey, isTypingTarget } from '@/lib/nowPlaying';
+import { useRecordFace } from '@/hooks/useRecordFace';
+import { useWakeLock } from '@/hooks/useWakeLock';
+import { useCoverAccent } from '@/lib/extractColor';
+import { getLyricsPrefs, stepSize, updateLyricsPrefs, useLyricsPrefs } from '@/lib/lyricsPrefs';
+import {
+  getContextLabel,
+  isLyricsHotkey,
+  isTextOnlyHotkey,
+  isTypingTarget,
+  textSizeStep,
+} from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
-import type { AvatarMap } from '@/types/api';
+import type { AccountProfile, AvatarMap } from '@/types/api';
+import type { TrackLyrics } from '@/types/player';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
 const CHROME_IDLE_MS = 3_000;
+
+type Arrangement = 'cover' | 'split' | 'text';
+
+/** The cover is one and the same wherever it goes: in the middle, aside, or small in the corner. */
+const COVER_LAYOUT_ID = 'now-playing-cover';
+const COVER_MOVE = { duration: 0.45, ease: EASE_OUT_EXPO };
+
+const STAGE_CLASS: Record<Arrangement, string> = {
+  cover: 'items-center justify-center px-4 pt-4 pb-44 sm:px-8 sm:pb-32 short:pt-0 short:pb-24',
+  split:
+    'flex-col gap-3 px-4 pt-2 pb-40 sm:px-8 sm:pb-28 md:flex-row md:items-center md:justify-center md:gap-[4vw] md:pr-[4vw] md:pl-[6vw] md:pt-4 short:pt-0 short:pb-24 md:short:pl-8',
+  text: '',
+};
 
 export interface NowPlayingFullscreenProps {
   open: boolean;
   onClose: () => void;
   avatarMap: AvatarMap;
+  /** You, for the label of the record. */
+  profile?: AccountProfile | null;
   /**
    * Reports whether the controls should be showing. The player bar sits on top of this view
    * (it is not part of it) and uses this to fade out together with the rest of the chrome.
@@ -40,12 +66,13 @@ export interface NowPlayingFullscreenProps {
 /**
  * Fullscreen "now playing" view. It covers the app (z-45) but stays under popovers and
  * tooltips (z-50); the regular player bar is raised above it to provide all the controls.
- * When lyrics are toggled on, the cover shifts beside a synced/unsynced lyrics pane.
+ * With lyrics on, the cover moves aside for them, or leaves them the whole screen.
  */
-export function NowPlayingFullscreen({
+export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   open,
   onClose,
   avatarMap,
+  profile,
   onChromeVisibleChange,
   topActionsRef,
   keepChrome,
@@ -60,6 +87,7 @@ export function NowPlayingFullscreen({
           key="now-playing"
           onClose={onClose}
           avatarMap={avatarMap}
+          profile={profile}
           onChromeVisibleChange={onChromeVisibleChange}
           topActionsRef={topActionsRef}
           keepChrome={keepChrome}
@@ -70,7 +98,130 @@ export function NowPlayingFullscreen({
       )}
     </AnimatePresence>
   );
-}
+});
+
+const FullscreenLyricsPane = memo(function FullscreenLyricsPane({
+  lyrics,
+  loading,
+  error,
+  onRetry,
+  isActivelyPlaying,
+  isBuffering,
+  canSeek,
+  onSeek,
+  onLine,
+  room,
+}: {
+  lyrics: TrackLyrics | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  isActivelyPlaying: boolean;
+  isBuffering: boolean;
+  canSeek: boolean;
+  onSeek: (ms: number) => void;
+  onLine: () => void;
+  room: LyricsRoom;
+}) {
+  const { positionMs } = usePlayerProgress();
+  return (
+    <LyricsView
+      lyrics={lyrics}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      positionMs={positionMs}
+      isActivelyPlaying={isActivelyPlaying}
+      isBuffering={isBuffering}
+      canSeek={canSeek}
+      onSeek={onSeek}
+      onLine={onLine}
+      room={room}
+    />
+  );
+});
+
+const FullscreenRecordPane = memo(function FullscreenRecordPane({
+  lyrics,
+  loading,
+  error,
+  onRetry,
+  isActivelyPlaying,
+  isBuffering,
+  canSeek,
+  onSeek,
+  onLine,
+  song,
+  face,
+  color,
+  isTextOnly,
+  sleeveLayoutId,
+  children,
+}: {
+  lyrics: TrackLyrics | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  isActivelyPlaying: boolean;
+  isBuffering: boolean;
+  canSeek: boolean;
+  onSeek: (ms: number) => void;
+  onLine: () => void;
+  song: RecordSong;
+  face: RecordFace | null;
+  color: string;
+  isTextOnly: boolean;
+  sleeveLayoutId?: string;
+  children?: ReactNode;
+}) {
+  const { positionMs, progress } = usePlayerProgress();
+  return (
+    <RecordLyrics
+      lyrics={lyrics}
+      loading={loading}
+      error={error}
+      onRetry={onRetry}
+      positionMs={positionMs}
+      isActivelyPlaying={isActivelyPlaying}
+      isBuffering={isBuffering}
+      canSeek={canSeek}
+      onSeek={onSeek}
+      onLine={onLine}
+      song={song}
+      face={face}
+      progress={progress}
+      color={color}
+      isTextOnly={isTextOnly}
+      sleeveLayoutId={sleeveLayoutId}
+    >
+      {children}
+    </RecordLyrics>
+  );
+});
+
+const FullscreenProgressLine = memo(function FullscreenProgressLine({
+  chromeVisible,
+  accentColor,
+}: {
+  chromeVisible: boolean;
+  accentColor: string;
+}) {
+  const { progress } = usePlayerProgress();
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'absolute inset-x-0 bottom-0 z-10 h-[3px] overflow-hidden bg-white/[0.08] transition-opacity duration-500',
+        chromeVisible ? 'opacity-0' : 'opacity-100',
+      )}
+    >
+      <div
+        className="h-full w-full origin-left transition-[background-color] duration-700"
+        style={{ transform: `scaleX(${progress})`, backgroundColor: accentColor }}
+      />
+    </div>
+  );
+});
 
 /**
  * Asks the browser for real fullscreen while the view is mounted (best effort: the overlay
@@ -152,6 +303,7 @@ function useRecentActivity(idleMs: number): boolean {
 function NowPlayingView({
   onClose,
   avatarMap,
+  profile = null,
   onChromeVisibleChange,
   topActionsRef,
   keepChrome = false,
@@ -159,8 +311,8 @@ function NowPlayingView({
   onToggleLyrics,
   canMove = true,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
 
   const track = player.track;
   const activeDevice = player.activeDevice;
@@ -176,7 +328,11 @@ function NowPlayingView({
     loading: lyricsLoading,
     error: lyricsError,
     retry: retryLyrics,
-  } = useLyrics(track, showLyricsPane);
+  } = useLyrics(track, showLyricsPane, player.queueNext[0]);
+  const { layout, look } = useLyricsPrefs();
+  const arrangement: Arrangement = !showLyricsPane ? 'cover' : layout === 'text' ? 'text' : 'split';
+  const isSplit = arrangement === 'split';
+  const isRecord = showLyricsPane && look === 'record';
   const canSeek = Boolean(
     canMove && track && player.durationMs > 0 && player.restrictions.can_seek,
   );
@@ -184,13 +340,16 @@ function NowPlayingView({
     (ms: number) => {
       void player.seek(ms);
     },
-    [player],
+    [player.seek],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<BackdropHandle>(null);
+  const breathe = useCallback(() => backdropRef.current?.breathe(), []);
   const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
   const [autoHide] = useState(shouldAutoHide);
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
+  useWakeLock(isActivelyPlaying);
   // Keep the controls up while paused or a popover is open; hide them during playback when idle.
   const chromeVisible = !autoHide || recentlyActive || !isActivelyPlaying || keepChrome;
 
@@ -218,20 +377,45 @@ function NowPlayingView({
         close();
         return;
       }
-      if (onToggleLyrics && isLyricsHotkey(event)) {
-        if (isTypingTarget(event.target) || document.querySelector('.bside-popover')) return;
+      if (isTypingTarget(event.target)) return;
+      const sizeStep = lyricsOpen ? textSizeStep(event) : null;
+      if (sizeStep) {
+        event.preventDefault();
+        updateLyricsPrefs({ size: stepSize(getLyricsPrefs().size, sizeStep) });
+        return;
+      }
+      if (!onToggleLyrics || document.querySelector('.bside-popover')) return;
+      if (isLyricsHotkey(event)) {
         event.preventDefault();
         onToggleLyrics();
+      } else if (isTextOnlyHotkey(event)) {
+        event.preventDefault();
+        const isTextOnly = lyricsOpen && getLyricsPrefs().layout === 'text';
+        updateLyricsPrefs({ layout: isTextOnly ? 'cover' : 'text' });
+        if (!lyricsOpen) onToggleLyrics();
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [close, onToggleLyrics]);
+  }, [close, lyricsOpen, onToggleLyrics]);
 
   const hostAvatarUrl = listenAlong.target
     ? listenAlong.target.user_image_url ??
       lookupAvatar(avatarMap, listenAlong.target.user_uri, listenAlong.target.user_name)
     : null;
+
+  const face = useRecordFace(profile, avatarMap);
+  const view = {
+    lyrics,
+    loading: lyricsLoading,
+    error: lyricsError,
+    onRetry: retryLyrics,
+    isActivelyPlaying,
+    isBuffering: player.isBuffering,
+    canSeek,
+    onSeek: handleSeekLyric,
+    onLine: breathe,
+  };
 
   const idleHint = activeDevice
     ? `Ready on ${activeDevice.name}`
@@ -241,6 +425,34 @@ function NowPlayingView({
 
   // While the controls show, the bar's strip already says who you listen along with.
   const hostChipClass = cn('transition-opacity duration-500', chromeVisible && 'opacity-0');
+
+  const hostChip = listenAlong.active && listenAlong.target && (
+    <div
+      className={cn(
+        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/45 py-1 pr-3 pl-1 text-[13px] text-white/80',
+        isSplit && 'max-md:hidden',
+        hostChipClass,
+      )}
+    >
+      <UserAvatar
+        name={listenAlong.target.user_name}
+        imageUrl={hostAvatarUrl}
+        size="xs"
+        isLive={listenAlong.target.playing}
+        ringColor={hostPalette.accent}
+      />
+      <Headphones
+        className="h-3.5 w-3.5 shrink-0"
+        style={{ color: hostPalette.accent }}
+      />
+      <span className="truncate">
+        Listening along with{' '}
+        <span className="font-semibold text-white">
+          {listenAlong.target.user_name}
+        </span>
+      </span>
+    </div>
+  );
 
   const chromeClass = cn(
     'transition-opacity duration-500',
@@ -256,38 +468,41 @@ function NowPlayingView({
       tabIndex={-1}
       initial={{ opacity: 0, scale: 1.02 }}
       animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 1.02 }}
+      exit={{ opacity: 0, transition: { duration: 0.16, ease: 'easeOut' } }}
       transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
       className={cn(
-        'fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
+        'edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
         !chromeVisible && 'cursor-none',
       )}
     >
-      {/* Background: crossfaded blurred cover + smooth palette wash melting into the canvas */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute inset-0 opacity-45">
-          <CrossfadeImage
-            src={track?.cover_url}
-            alt=""
-            fallback={null}
-            imgClassName="scale-125 blur-[90px] saturate-150"
-          />
-        </div>
-        <div
-          className="accent-fade absolute inset-0"
-          style={{
-            ...accentFadeVars(
-              `rgba(${palette.rgb}, 0.42)`,
-              `rgba(${palette.rgb}, 0.14)`,
-              palette.wash,
-              palette.washMid,
-            ),
-            background:
-              'radial-gradient(ellipse 80% 70% at 50% 30%, var(--accent-fade-1) 0%, var(--accent-fade-2) 50%, transparent 80%), linear-gradient(180deg, var(--accent-fade-3) 0%, var(--accent-fade-4) 45%, #09090b 100%)',
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/60" />
-      </div>
+      <CoverBackdrop
+        ref={backdropRef}
+        coverUrl={track?.cover_url}
+        palette={palette}
+        isMoving={isActivelyPlaying}
+      />
+
+      <AnimatePresence>
+        {track && isRecord && (
+          <motion.section
+            key="record"
+            aria-label="Song lyrics"
+            exit={{ opacity: 0, transition: { duration: 0.16 } }}
+            className="absolute inset-0 [--lyrics-clear:env(safe-area-inset-left)]"
+          >
+            <FullscreenRecordPane
+              {...view}
+              song={{ name: track.name, artists: track.all_artists, coverUrl: track.cover_url }}
+              face={face}
+              color={palette.accent}
+              isTextOnly={arrangement === 'text'}
+              sleeveLayoutId={COVER_LAYOUT_ID}
+            >
+              {hostChip}
+            </FullscreenRecordPane>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {/* Top: where playback comes from */}
       <header
@@ -305,176 +520,157 @@ function NowPlayingView({
         >
           <ChevronDown className="h-6 w-6" />
         </button>
-        <div className="min-w-0 flex-1">
-          {contextLabel && (
-            <>
-              <div className="text-[12px] text-white/60">Playing from</div>
-              <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
-            </>
-          )}
-        </div>
+        {track && arrangement === 'text' ? (
+          // The only place left that says what plays.
+          <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:hidden">
+            <motion.div
+              layoutId={COVER_LAYOUT_ID}
+              transition={COVER_MOVE}
+              // As a style, so that the corners keep their size while the cover changes its own.
+              style={{ borderRadius: 4 }}
+              className="w-11 shrink-0 overflow-hidden"
+            >
+              <CoverArt src={track.cover_url} alt="" size="fluid" className="rounded-none" />
+            </motion.div>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-white">{track.name}</div>
+              <div className="truncate text-[13px] text-white/65">{track.all_artists}</div>
+            </div>
+          </div>
+        ) : (
+          // The buttons leave no room for this on a phone, and the song is named below them.
+          <div className={cn('min-w-0 flex-1', isSplit && 'max-sm:hidden')}>
+            {contextLabel && (
+              <>
+                <div className="text-[12px] text-white/60">Playing from</div>
+                <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
+              </>
+            )}
+          </div>
+        )}
         {/* The player bar renders Listen Along, queue and devices here */}
         <div ref={topActionsRef} className="flex shrink-0 items-center gap-1 sm:gap-1.5" />
       </header>
+      {track && arrangement === 'text' && (
+        <p className="relative z-10 truncate px-6 pt-1 text-sm text-white/65 sm:hidden">
+          <span className="font-semibold text-white">{track.name}</span> {track.all_artists}
+        </p>
+      )}
 
-      {/* Cover + track info (centered when lyrics are hidden; 2-column studio split when shown) */}
-      <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+      {/* Cover and track, alone in the middle or next to the lyrics, or only the lyrics */}
+      <main
+        className={cn(
+          'relative z-10 flex min-h-0 flex-1 overflow-hidden',
+          // The record has the whole screen, and the wheel over it is for its text.
+          track && isRecord && 'pointer-events-none',
+        )}
+      >
         <AnimatePresence mode="wait" initial={false}>
-          {track ? (
-            showLyricsPane ? (
-              <motion.div
-                key="lyrics-split"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                className="flex h-full min-h-0 w-full flex-col gap-3 px-4 pt-2 pb-40 sm:px-8 sm:pb-28 md:flex-row md:items-center md:justify-center md:gap-12 md:px-10 md:pt-4 lg:gap-16 lg:px-16 xl:gap-20 xl:px-24"
-              >
-                {/* Compact track header on narrow screens when lyrics take the canvas */}
-                <div className="flex shrink-0 items-center gap-3 px-2 pt-1 md:hidden">
-                  <CoverArt
-                    src={track.cover_url}
-                    alt={track.name}
-                    size="sm"
-                    className="h-11 w-11 shrink-0 rounded-[8px] shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
-                  />
-                  <div className="min-w-0 flex-1 text-left">
-                    <h2 className="truncate text-base font-bold tracking-tight text-white">
-                      {track.name}
-                    </h2>
-                    <p className="truncate text-xs text-white/65">{track.all_artists}</p>
-                  </div>
-                </div>
-
-                {/* Left column (md+): cover art + track metadata sized to match cover width */}
-                <div className="hidden shrink-0 flex-col items-start text-left md:flex md:w-[min(34vw,44vh,400px)] lg:w-[min(34vw,46vh,420px)]">
-                  <div className="w-full">
-                    <CoverArt
-                      src={track.cover_url}
-                      alt={track.name}
-                      size="fluid"
-                      className="rounded-[14px] shadow-[0_30px_80px_rgba(0,0,0,0.6)]"
-                    />
-                  </div>
-
+          {track && isRecord ? null : track ? (
+            <motion.div
+              key="playing"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+              className={cn('relative flex h-full min-h-0 w-full', STAGE_CLASS[arrangement])}
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                {arrangement !== 'text' && (
                   <motion.div
-                    key={track.uri}
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                    className="mt-6 w-full"
+                    key="cover"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                    className={
+                      isSplit
+                        ? 'flex shrink-0 gap-3 px-2 pt-1 text-left max-md:items-center md:w-[min(32vw,54vh)] md:flex-col md:gap-[2.6vh] md:p-0 md:short:w-[34vh] md:short:gap-2'
+                        : 'flex w-full flex-col items-center gap-6 text-center sm:gap-8 short:flex-row short:justify-center short:text-left'
+                    }
                   >
-                    <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words lg:text-3xl xl:text-4xl">
-                      {track.name}
-                    </h2>
-                    <p className="mt-1.5 line-clamp-1 text-base text-white/70 lg:text-lg">
-                      {track.all_artists}
-                    </p>
-
-                    {listenAlong.active && listenAlong.target && (
-                      <div
-                        className={cn(
-                          'mt-3.5 inline-flex max-w-full items-center gap-2 rounded-full bg-black/30 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
-                          hostChipClass,
-                        )}
-                      >
-                        <UserAvatar
-                          name={listenAlong.target.user_name}
-                          imageUrl={hostAvatarUrl}
-                          size="xs"
-                          isLive={listenAlong.target.playing}
-                          ringColor={hostPalette.accent}
-                        />
-                        <Headphones
-                          className="h-3.5 w-3.5 shrink-0"
-                          style={{ color: hostPalette.accent }}
-                        />
-                        <span className="truncate">
-                          Listening along with{' '}
-                          <span className="font-semibold text-white">
-                            {listenAlong.target.user_name}
-                          </span>
-                        </span>
-                      </div>
-                    )}
-                  </motion.div>
-                </div>
-
-                {/* Right column: full-height synced / unsynced lyrics */}
-                <section
-                  aria-label="Song lyrics"
-                  className="flex h-full min-h-0 w-full max-w-[740px] flex-1 flex-col"
-                >
-                  <LyricsView
-                    lyrics={lyrics}
-                    loading={lyricsLoading}
-                    error={lyricsError}
-                    onRetry={retryLyrics}
-                    positionMs={player.positionMs}
-                    isActivelyPlaying={isActivelyPlaying}
-                    isBuffering={player.isBuffering}
-                    canSeek={canSeek}
-                    onSeek={handleSeekLyric}
-                    palette={palette}
-                  />
-                </section>
-              </motion.div>
-            ) : (
-              <motion.div
-                key="cover-solo"
-                initial={{ opacity: 0, scale: 0.985 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.985 }}
-                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32"
-              >
-                <div className="w-[min(84vw,48vh,600px)] shrink">
-                  <CoverArt
-                    src={track.cover_url}
-                    alt={track.name}
-                    size="fluid"
-                    className="rounded-[14px] shadow-[0_30px_80px_rgba(0,0,0,0.6)]"
-                  />
-                </div>
-
-                <motion.div
-                  key={track.uri}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                  className="flex w-full max-w-[min(92vw,900px)] flex-col items-center"
-                >
-                  <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words sm:text-4xl lg:text-5xl">
-                    {track.name}
-                  </h2>
-                  <p className="mt-2 line-clamp-1 text-base text-white/70 sm:text-lg lg:text-xl">
-                    {track.all_artists}
-                  </p>
-
-                  {listenAlong.active && listenAlong.target && (
-                    <div
+                    {/* The same cover in both places, so it moves there instead of coming back */}
+                    <motion.div
+                      layoutId={COVER_LAYOUT_ID}
+                      layoutDependency={arrangement}
+                      transition={COVER_MOVE}
+                      style={{ borderRadius: 4 }}
                       className={cn(
-                        'mt-3 inline-flex max-w-full items-center gap-2 rounded-full bg-black/25 py-1 pr-3 pl-1 text-[13px] text-white/80 backdrop-blur-md',
-                        hostChipClass,
+                        'overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]',
+                        isSplit ? 'w-11 shrink-0 md:w-full' : 'w-[min(84vw,50vh)] shrink short:shrink-0',
                       )}
                     >
-                      <UserAvatar
-                        name={listenAlong.target.user_name}
-                        imageUrl={hostAvatarUrl}
-                        size="xs"
-                        isLive={listenAlong.target.playing}
-                        ringColor={hostPalette.accent}
+                      <CoverArt
+                        src={track.cover_url}
+                        alt={track.name}
+                        size="fluid"
+                        className="rounded-none"
                       />
-                      <Headphones className="h-3.5 w-3.5 shrink-0" style={{ color: hostPalette.accent }} />
-                      <span className="truncate">
-                        Listening along with{' '}
-                        <span className="font-semibold text-white">{listenAlong.target.user_name}</span>
-                      </span>
-                    </div>
-                  )}
-                </motion.div>
-              </motion.div>
-            )
+                    </motion.div>
+
+                    <motion.div
+                      key={track.uri}
+                      layout="position"
+                      layoutDependency={arrangement}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      transition={{ duration: 0.24, ease: EASE_OUT_EXPO, layout: COVER_MOVE }}
+                      // Above the cover, whose shadow would otherwise lie on the first row.
+                      className={cn(
+                        'relative z-[1]',
+                        isSplit
+                          ? 'min-w-0 flex-1 md:w-full md:flex-none'
+                          : 'flex w-full max-w-[min(92vw,68vh+30vw)] flex-col items-center short:w-auto short:min-w-0 short:items-start',
+                      )}
+                    >
+                      <h2
+                        className={cn(
+                          'font-bold tracking-tight',
+                          isSplit
+                            ? 'text-base max-md:truncate md:line-clamp-2 md:text-[max(22px,min(2.3vw,3.7vh))] md:leading-[1.12] md:break-words'
+                            : 'line-clamp-2 text-2xl leading-tight break-words sm:text-[max(34px,min(3.4vw,5.4vh))]',
+                        )}
+                      >
+                        {track.name}
+                      </h2>
+                      <p
+                        className={cn(
+                          'line-clamp-1 text-white/70',
+                          isSplit
+                            ? 'text-[13px] md:mt-[0.35em] md:text-[max(15px,min(1.3vw,2.1vh))]'
+                            : 'mt-2 text-base sm:text-[max(18px,min(1.5vw,2.4vh))]',
+                        )}
+                      >
+                        {track.all_artists}
+                      </p>
+
+                      {hostChip}
+                    </motion.div>
+                  </motion.div>
+                )}
+
+                {showLyricsPane && (
+                  <motion.section
+                    // Another size of text, so it does not move there but comes anew.
+                    key={arrangement}
+                    aria-label="Song lyrics"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1, transition: { duration: 0.35, delay: 0.2 } }}
+                    exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                    className={cn(
+                      'flex min-h-0 min-w-0 flex-col',
+                      // Outside the row, so that the cover leaving it does not change the size of the
+                      // text for a moment, which would let it jump.
+                      isSplit
+                        ? 'h-full w-full flex-1'
+                        : 'absolute inset-0 px-4 pt-2 pb-40 sm:px-8 sm:pb-24 lg:px-16 short:pt-0',
+                    )}
+                  >
+                    <FullscreenLyricsPane {...view} room={isSplit ? 'beside' : 'screen'} />
+                  </motion.section>
+                )}
+              </AnimatePresence>
+            </motion.div>
           ) : (
             <motion.div
               key="idle"
@@ -498,18 +694,7 @@ function NowPlayingView({
 
       {/* Thin progress line that stays when the controls fade out */}
       {track && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            'absolute inset-x-0 bottom-0 z-10 h-[3px] bg-white/[0.08] transition-opacity duration-500',
-            chromeVisible ? 'opacity-0' : 'opacity-100',
-          )}
-        >
-          <div
-            className="h-full transition-[background-color] duration-700"
-            style={{ width: `${player.progress * 100}%`, backgroundColor: palette.accent }}
-          />
-        </div>
+        <FullscreenProgressLine chromeVisible={chromeVisible} accentColor={palette.accent} />
       )}
     </motion.div>
   );

@@ -156,9 +156,19 @@ export interface PlayerCommandResponse {
 export type LyricsSyncType = 'synced' | 'unsynced' | 'instrumental' | 'none';
 export type LyricsSource = 'spotify' | 'lrclib' | 'demo';
 
+export interface LyricSyllable {
+  start_time_ms: number;
+  end_time_ms?: number;
+  text: string;
+}
+
 export interface LyricLine {
   start_time_ms: number | null;
+  /** When the singing stops, if the source says so. */
+  end_time_ms?: number;
   text: string;
+  /** Only a few songs have these. Their texts add up to `text`. */
+  syllables?: LyricSyllable[];
 }
 
 export interface TrackLyrics {

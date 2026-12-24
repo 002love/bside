@@ -773,36 +773,26 @@ fn overlap_builds_taste_bridge_recommendations_in_both_directions() {
     assert_eq!(pair.friend_a, "Alice");
     assert_eq!(pair.friend_b, "Roma");
 
+    let for_a = pair.bridge_for_a.as_ref().unwrap();
+    let for_b = pair.bridge_for_b.as_ref().unwrap();
     // Recommendations for Alice to get closer to Roma:
-    assert_eq!(pair.bridge_for_a.shared_artist_tracks.len(), 2);
-    assert_eq!(
-        pair.bridge_for_a.shared_artist_tracks[0].track_name,
-        "Roma Deep Cut"
-    );
-    assert_eq!(pair.bridge_for_a.shared_artist_tracks[0].target_plays, 10);
-    assert_eq!(
-        pair.bridge_for_a.shared_artist_tracks[1].track_name,
-        "Roma B-Side"
-    );
+    assert_eq!(for_a.shared_artist_tracks.len(), 2);
+    assert_eq!(for_a.shared_artist_tracks[0].track_name, "Roma Deep Cut");
+    assert_eq!(for_a.shared_artist_tracks[0].target_plays, 10);
+    assert_eq!(for_a.shared_artist_tracks[1].track_name, "Roma B-Side");
 
-    assert_eq!(pair.bridge_for_a.core_artists.len(), 2);
-    assert_eq!(pair.bridge_for_a.core_artists[0].artist_name, "RomaCore");
-    assert_eq!(pair.bridge_for_a.core_artists[0].target_plays, 8);
-    assert_eq!(
-        pair.bridge_for_a.core_artists[0].sample_track_name,
-        "Signature Anthem"
-    );
-    assert_eq!(pair.bridge_for_a.core_artists[0].sample_track_plays, 6);
-    assert_eq!(pair.bridge_for_a.core_artists[1].artist_name, "RomaMinor");
+    assert_eq!(for_a.core_artists.len(), 2);
+    assert_eq!(for_a.core_artists[0].artist_name, "RomaCore");
+    assert_eq!(for_a.core_artists[0].target_plays, 8);
+    assert_eq!(for_a.core_artists[0].sample_track_name, "Signature Anthem");
+    assert_eq!(for_a.core_artists[0].sample_track_plays, 6);
+    assert_eq!(for_a.core_artists[1].artist_name, "RomaMinor");
 
     // Recommendations for Roma to get closer to Alice:
-    assert!(pair.bridge_for_b.shared_artist_tracks.is_empty());
-    assert_eq!(pair.bridge_for_b.core_artists.len(), 1);
-    assert_eq!(pair.bridge_for_b.core_artists[0].artist_name, "AliceCore");
-    assert_eq!(
-        pair.bridge_for_b.core_artists[0].sample_track_name,
-        "Alice Signature"
-    );
+    assert!(for_b.shared_artist_tracks.is_empty());
+    assert_eq!(for_b.core_artists.len(), 1);
+    assert_eq!(for_b.core_artists[0].artist_name, "AliceCore");
+    assert_eq!(for_b.core_artists[0].sample_track_name, "Alice Signature");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2346,6 +2336,7 @@ fn genre_cache_tracks_pending_refresh_and_missing_artists() {
     // A transient miss on refresh keeps previously known genres.
     db.store_artist_genres(&[], &["spotify:artist:Popular".to_string()], now_ms + 5)
         .unwrap();
+    assert!(db.artist_genre_states_since(i64::MAX).unwrap().is_empty());
     let states = db.artist_genre_states_since(0).unwrap();
     assert_eq!(
         states.get("spotify:artist:Popular"),
@@ -3250,8 +3241,14 @@ fn overlap_ignores_skips_and_never_suggests_a_skipped_track() {
     assert_eq!(report.shared_tracks.len(), 1);
     assert_eq!(report.trendsetter_leaderboard, vec![("alice".to_string(), 1)]);
     assert_eq!(pair.friend_a, "alice");
-    assert!(pair.bridge_for_a.shared_artist_tracks.is_empty());
-    assert!(pair.bridge_for_a.core_artists.is_empty());
+    assert!(
+        pair.bridge_for_a
+            .as_ref()
+            .unwrap()
+            .shared_artist_tracks
+            .is_empty()
+    );
+    assert!(pair.bridge_for_a.as_ref().unwrap().core_artists.is_empty());
 
     assert_same_score_for_the_feed(&db, pair);
 
@@ -3326,6 +3323,42 @@ fn versions_of_one_recording_count_as_one_track_in_the_stats() {
 }
 
 #[test]
+fn overlap_withholds_first_player_when_an_import_ties_for_first() {
+    let (dir, path) = temp_db_path("overlap_import_tie");
+    let db = Database::open(&path).unwrap();
+    let t = local_noon(1);
+    finished_play(&db, "bob", "Band", "import first", t, 200_000);
+    finished_play(&db, "alice", "Band", "import first", t, 200_000);
+    finished_play(&db, "alice", "Band", "live first", t, 200_000);
+    finished_play(&db, "bob", "Band", "live first", t, 200_000);
+    finished_play(&db, "alice", "Band", "later import", t, 200_000);
+    finished_play(&db, "bob", "Band", "later import", t + 1, 200_000);
+    db.conn
+        .execute(
+            "UPDATE listen_events SET imported = 1
+             WHERE user_id = (SELECT id FROM users WHERE user_uri = 'spotify:user:bob')",
+            [],
+        )
+        .unwrap();
+
+    let report = db.query_overlap(None, &[]).unwrap();
+    assert_eq!(report.shared_tracks.len(), 3);
+    for track in report.shared_tracks {
+        let expected = (track.track_name == "later import").then_some("alice");
+        assert_eq!(
+            track.first_player_name.as_deref(),
+            expected,
+            "{}",
+            track.track_name
+        );
+        assert_eq!(track.first_played_ms, t);
+    }
+    assert_eq!(report.trendsetter_leaderboard, vec![("alice".into(), 1)]);
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn overlap_sees_the_same_recording_behind_different_versions() {
     let (dir, db_path) = temp_db_path("recording_overlap");
     let db = Database::open(&db_path).unwrap();
@@ -3358,12 +3391,20 @@ fn overlap_sees_the_same_recording_behind_different_versions() {
     assert_eq!(pair.friend_a, "alice");
     let suggested: Vec<_> = pair
         .bridge_for_a
+        .as_ref()
+        .unwrap()
         .shared_artist_tracks
         .iter()
         .map(|t| t.track_uri.as_str())
         .collect();
     assert_eq!(suggested, vec!["spotify:track:fresh"]);
-    assert!(pair.bridge_for_b.shared_artist_tracks.is_empty());
+    assert!(
+        pair.bridge_for_b
+            .as_ref()
+            .unwrap()
+            .shared_artist_tracks
+            .is_empty()
+    );
 
     assert_same_score_for_the_feed(&db, pair);
 
@@ -3490,4 +3531,126 @@ fn dj_and_liked_songs_never_borrow_a_track_cover() {
     assert!(covers["playlist"].is_some(), "other playlists still fall back to a track");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn existing_database_rebuild_uses_context_and_time_indexes() {
+    let (dir, path) = temp_db_path("rebuild_plan");
+    let db = Database::open(&path).unwrap();
+    db.insert_listen(&sample_activity(local_noon(1), "spotify:track:1", "Song"))
+        .unwrap();
+    db.conn
+        .execute_batch(
+            "DROP INDEX idx_listen_events_context_time;
+         DROP INDEX idx_contexts_uri_nocase;
+         DELETE FROM schema_meta WHERE key = 'dashboard_read_indexes_v1';",
+        )
+        .unwrap();
+    drop(db);
+    let db = Database::open(&path).unwrap();
+    let users = ["spotify:user:alice123".to_owned()];
+    for context in ["SPOTIFY:PLAYLIST:1", "Chill Mix"] {
+        let tracks = db
+            .rebuild_playlist_for_users(&users, Some(7), context)
+            .unwrap();
+        assert_eq!(tracks.len(), 1);
+        let (sql, params) = db.rebuild_query(&users, Some(7), context).unwrap();
+        let plan = db
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("\n");
+        println!("{context}\n{plan}");
+        assert!(plan.contains("SEARCH e USING INDEX idx_listen_events_context_time (context_id=? AND played_at_ms>?)"), "{plan}");
+        if context.starts_with("SPOTIFY:") {
+            assert!(
+                plan.contains("idx_contexts_uri_nocase (context_uri=?)"),
+                "{plan}"
+            );
+        }
+    }
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn hourly_aggregates_match_local_instants_across_clock_changes() {
+    use chrono::Timelike;
+    let (dir, path) = temp_db_path("hourly_localtime");
+    let db = Database::open(&path).unwrap();
+    let mut grid = [[0i64; 24]; 7];
+    let mut daily = std::collections::BTreeMap::new();
+    for (i, ts) in [
+        1_711_845_000_123,
+        1_711_848_600_456,
+        1_729_989_000_789,
+        1_729_992_600_123,
+        1_730_615_400_000,
+        1_730_619_000_000,
+        local_noon(1) - 43_200_001,
+        local_noon(1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dt = millis_to_local(ts).unwrap();
+        grid[dt.weekday().num_days_from_monday() as usize][dt.hour() as usize] += 1;
+        *daily.entry(dt.date_naive().to_string()).or_insert(0) += 1;
+        db.insert_listen(&sample_activity(ts, &format!("spotify:track:{i}"), "Song"))
+            .unwrap();
+    }
+    let stats = db.query_stats(None, None).unwrap();
+    assert_eq!(stats.heatmap_grid, grid);
+    assert_eq!(
+        stats
+            .daily_plays
+            .iter()
+            .map(|d| (d.date.clone(), d.plays))
+            .collect::<Vec<_>>(),
+        daily.into_iter().collect::<Vec<_>>()
+    );
+    assert_eq!(stats.release_decades, vec![("2020s".into(), 8)]);
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pair_bridge_uses_the_selected_circles_recording_versions() {
+    let (dir, path) = temp_db_path("pair_versions");
+    let db = Database::open(&path).unwrap();
+    let t = local_noon(1);
+    finished_play(&db, "alice", "Band", "old", t, 200_000);
+    finished_play(&db, "bob", "Band", "single", t, 200_000);
+    finished_play(&db, "carol", "Band", "album", t, 200_000);
+    finished_play(&db, "carol", "Band", "album", t + 300_000, 200_000);
+    set_isrc(&db, "single", "GB1234567890");
+    set_isrc(&db, "album", "GB1234567890");
+    for (users, expected) in [
+        (vec![], "album"),
+        (vec!["alice".to_owned(), "bob".to_owned()], "single"),
+    ] {
+        let report = db.query_overlap(None, &users).unwrap();
+        let full = report
+            .friend_pairs
+            .iter()
+            .find(|p| p.friend_a == "alice" && p.friend_b == "bob")
+            .unwrap();
+        let bridge = db.query_pair_bridge("alice", "bob", None, &users).unwrap();
+        assert_eq!(
+            bridge.bridge_for_a.shared_artist_tracks[0].track_name,
+            expected
+        );
+        assert_eq!(
+            serde_json::to_value(&bridge.bridge_for_a).unwrap(),
+            serde_json::to_value(&full.bridge_for_a).unwrap()
+        );
+    }
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
 }

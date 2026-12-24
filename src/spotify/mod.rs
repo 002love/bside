@@ -42,7 +42,7 @@ pub use genres::{
 };
 #[allow(unused_imports)]
 pub use lyrics::{
-    LyricLine, LyricsCache, LyricsQuery, LyricsSource, LyricsSyncType, TrackLyrics,
+    LyricLine, LyricSyllable, LyricsCache, LyricsQuery, LyricsSource, LyricsSyncType, TrackLyrics,
     build_lrclib_client, fetch_track_lyrics, parse_lrc, parse_plain_lyrics,
     parse_spotify_color_lyrics, track_id_from_uri,
 };

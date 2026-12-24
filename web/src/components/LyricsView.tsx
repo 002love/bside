@@ -1,20 +1,59 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { Loader2, LocateFixed, MicVocal, Music2, RotateCcw } from 'lucide-react';
-import { EASE_OUT_EXPO, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
-import type { AccentPalette } from '@/lib/extractColor';
 import {
-  findActiveLyricIndex,
-  formatLyricsCredit,
-  isInstrumentalLine,
-} from '@/lib/lyrics';
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Loader2, LocateFixed } from 'lucide-react';
+import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
+import { SungText } from '@/components/lyrics/SungText';
+import { EASE_OUT_EXPO, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { useSungLine } from '@/hooks/useSungLine';
+import { fadeIn, glide } from '@/lib/glide';
+import { formatLyricsCredit, isInstrumentalLine } from '@/lib/lyrics';
+import { useLyricsPrefs } from '@/lib/lyricsPrefs';
+import { FOCUS_RING } from '@/lib/playerBarLayout';
 import { cn } from '@/lib/utils';
 import type { TrackLyrics } from '@/types/player';
 
-const ACTIVE_TICK_MS = 60;
-const PROGRAMMATIC_SCROLL_SMOOTH_MS = 1400;
-const PROGRAMMATIC_SCROLL_INSTANT_MS = 240;
 const ACTIVE_SCROLL_RATIO = 0.36;
+/** A line that is alone looks better closer to the middle. */
+const LONE_LINE_SCROLL_RATIO = 0.46;
+/** After looking around in the text for this long without moving, it follows the song again. */
+const RETURN_AFTER_MS = 4_000;
+const OTHER_LINE_SCALE = 0.78;
+/** Most lyrics are here sooner, and then the note about looking for them would only flash by. */
+const LOADING_NOTE_AFTER_S = 0.45;
+/** Text that moves this soon after a key or a press was moved by it. */
+const INPUT_COUNTS_MS = 1_000;
+
+/** Where the lyrics are: next to the cover, on a page of the window, or with the screen to themselves. */
+export type LyricsRoom = 'beside' | 'page' | 'screen';
+
+/** The size at 100%, from the width of the lyrics themselves rather than of the window. */
+const ROOM_FONT_SIZE: Record<LyricsRoom, string> = {
+  beside: 'clamp(26px, 11px + 4.1cqw, 96px)',
+  page: 'clamp(27px, 13px + 3.2cqw, 80px)',
+  screen: 'clamp(29px, 9px + 5cqw, 132px)',
+};
+
+/** The further from the line being sung, the darker. */
+const NEXT_LINES = [0.52, 0.38, 0.28, 0.2];
+const PAST_LINES = [0.3, 0.22, 0.16];
+/** For somebody who looks for a line, all of them are the same. */
+const BROWSED_LINE = 0.6;
+
+function brightness(distance: number): number {
+  if (distance === 0) return 1;
+  const steps = distance > 0 ? NEXT_LINES : PAST_LINES;
+  return steps[Math.min(steps.length, Math.abs(distance)) - 1];
+}
 
 function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
   let top = 0;
@@ -36,12 +75,18 @@ export interface LyricsViewProps {
   isBuffering: boolean;
   canSeek: boolean;
   onSeek: (positionMs: number) => void;
-  palette: AccentPalette;
+  room?: LyricsRoom;
+  /** Opened by somebody who is looking for a line, so it does not follow the song yet. */
+  startsAway?: boolean;
+  /** It follows the song again after somebody has looked around. */
+  onReturn?: () => void;
+  /** Another line is being sung. */
+  onLine?: () => void;
 }
 
 /**
- * Full-height synced & unsynced lyrics sheet designed to sit directly on the fullscreen
- * backdrop beside the album cover.
+ * Synced and unsynced lyrics, straight on the backdrop of whatever they are shown in. Fills its
+ * parent, which has to have a height. How they look is up to `useLyricsPrefs`.
  */
 export function LyricsView({
   lyrics,
@@ -53,286 +98,246 @@ export function LyricsView({
   isBuffering,
   canSeek,
   onSeek,
-  palette,
+  room = 'beside',
+  startsAway = false,
+  onReturn,
+  onLine,
 }: LyricsViewProps) {
+  const prefs = useLyricsPrefs();
+  const isRunning = isActivelyPlaying && !isBuffering;
+  const { isSynced, lines, cues, activeIndex, getPositionMs } = useSungLine(
+    lyrics,
+    positionMs,
+    isRunning,
+    onLine,
+  );
+  const trackUri = lyrics?.track_uri ?? null;
+  const credit = useMemo(() => formatLyricsCredit(lyrics), [lyrics]);
+  const scrollRatio =
+    prefs.otherLines === 'hidden' ? LONE_LINE_SCROLL_RATIO : ACTIVE_SCROLL_RATIO;
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLElement>>(new Map());
-  const programmaticScrollRef = useRef({ active: false, expiresAt: 0 });
-  const lastScrolledTrackRef = useRef<string | null>(null);
+  /** Where every line was within the text when it was last looked at. */
+  const topsRef = useRef<Map<number, number>>(new Map());
+  /** Where the text was put. Anywhere else is where the listener has scrolled to. */
+  const ownTopRef = useRef(0);
+  const lastTrackRef = useRef<string | null>(null);
 
-  const isSynced = lyrics?.sync_type === 'synced';
-  const trackUri = lyrics?.track_uri ?? null;
-  const lines = useMemo(() => lyrics?.lines ?? [], [lyrics]);
-  const credit = useMemo(() => formatLyricsCredit(lyrics), [lyrics]);
+  // Tied to the track, so that the next one is followed again.
+  const [awayTrackUri, setAwayTrackUri] = useState(startsAway ? trackUri : null);
+  const isAway = Boolean(isSynced && trackUri && awayTrackUri === trackUri);
+  const lastTouchedAtRef = useRef(0);
 
-  // Anchor player position in an effect so the 60ms tick interpolates smoothly between 250ms polls.
-  const anchorRef = useRef({ baseMs: positionMs, anchoredAt: 0 });
-  useEffect(() => {
-    anchorRef.current = { baseMs: positionMs, anchoredAt: performance.now() };
-  }, [positionMs]);
+  // For the observer below, which would otherwise start anew with every line. Set before paint,
+  // because it runs right after it, still with the last song's text.
+  const latestRef = useRef({ activeIndex, isAway, isSynced });
+  useLayoutEffect(() => {
+    latestRef.current = { activeIndex, isAway, isSynced };
+  }, [activeIndex, isAway, isSynced]);
 
-  const baseActiveIndex = useMemo(
-    () => (isSynced ? findActiveLyricIndex(lines, positionMs) : -1),
-    [isSynced, lines, positionMs],
-  );
-  const [tickActive, setTickActive] = useState<{
-    trackUri: string | null;
-    baseMs: number;
-    index: number;
-  } | null>(null);
-
-  const activeIndex =
-    isSynced &&
-    tickActive &&
-    tickActive.trackUri === trackUri &&
-    tickActive.baseMs === positionMs
-      ? tickActive.index
-      : baseActiveIndex;
-
-  // Scoped to the current track URI so switching tracks automatically clears manual scroll lock.
-  const [manualScrollTrackUri, setManualScrollTrackUri] = useState<string | null>(null);
-  const userScrolled = Boolean(isSynced && trackUri && manualScrollTrackUri === trackUri);
-
-  // Mirror latest values in refs for the ResizeObserver without re-subscribing on every line tick.
-  const activeIndexRef = useRef(activeIndex);
-  const userScrolledRef = useRef(userScrolled);
-  const isSyncedRef = useRef(isSynced);
-  useEffect(() => {
-    activeIndexRef.current = activeIndex;
-    userScrolledRef.current = userScrolled;
-    isSyncedRef.current = isSynced;
-  }, [activeIndex, userScrolled, isSynced]);
-
-  // High-frequency interpolation while actively playing; only updates state when the line changes.
-  useEffect(() => {
-    if (!isSynced || !isActivelyPlaying || isBuffering || lines.length === 0) {
-      return;
+  const measureLines = useCallback(() => {
+    const container = scrollRef.current;
+    const tops = new Map<number, number>();
+    if (container) {
+      lineRefs.current.forEach((el, index) => tops.set(index, offsetTopWithin(el, container)));
     }
-    const timer = window.setInterval(() => {
-      const anchor = anchorRef.current;
-      if (anchor.anchoredAt <= 0) return;
-      const elapsed = Math.max(0, performance.now() - anchor.anchoredAt);
-      const interpolated = anchor.baseMs + elapsed;
-      const next = findActiveLyricIndex(lines, interpolated);
-      setTickActive((prev) =>
-        prev &&
-        prev.trackUri === trackUri &&
-        prev.baseMs === anchor.baseMs &&
-        prev.index === next
-          ? prev
-          : { trackUri, baseMs: anchor.baseMs, index: next },
-      );
-    }, ACTIVE_TICK_MS);
-    return () => window.clearInterval(timer);
-  }, [isSynced, isActivelyPlaying, isBuffering, lines, trackUri]);
+    return tops;
+  }, []);
 
-  const scrollLineIntoFocus = useCallback(
-    (index: number, behavior: ScrollBehavior): boolean => {
+  /** Puts the line at its reading place. The others go along, one after the other if asked to. */
+  const focusLine = useCallback(
+    (index: number, isMove: boolean): boolean => {
       const container = scrollRef.current;
-      if (!container) return false;
+      const lineEl = lineRefs.current.get(index);
+      if (!container || (index >= 0 && !lineEl)) return false;
 
-      const windowMs =
-        behavior === 'smooth' ? PROGRAMMATIC_SCROLL_SMOOTH_MS : PROGRAMMATIC_SCROLL_INSTANT_MS;
+      const oldTops = topsRef.current;
+      const oldScroll = container.scrollTop;
+      const tops = measureLines();
+      topsRef.current = tops;
+      const room = container.clientHeight;
+      const top = lineEl
+        ? Math.max(0, tops.get(index)! - room * scrollRatio + lineEl.offsetHeight / 2)
+        : 0;
+      container.scrollTo({ top, behavior: 'instant' });
+      const scroll = container.scrollTop;
+      ownTopRef.current = scroll;
+      if (!isMove) return true;
 
-      if (index < 0) {
-        programmaticScrollRef.current = {
-          active: true,
-          expiresAt: performance.now() + windowMs,
-        };
-        container.scrollTo({ top: 0, behavior });
+      if (Math.abs(scroll - oldScroll) > room) {
+        fadeIn(container);
         return true;
       }
-
-      const lineEl = lineRefs.current.get(index);
-      if (!lineEl) return false;
-
-      const lineTop = offsetTopWithin(lineEl, container);
-      const targetTop = Math.max(
-        0,
-        lineTop - container.clientHeight * ACTIVE_SCROLL_RATIO + lineEl.offsetHeight / 2,
+      const first = Math.max(0, index - 1);
+      glide(
+        [...lineRefs.current].map(([line, el]) => ({
+          el,
+          from: (oldTops.get(line) ?? tops.get(line)!) - oldScroll,
+          to: tops.get(line)! - scroll,
+          order: line - first,
+        })),
+        room,
       );
-      programmaticScrollRef.current = {
-        active: true,
-        expiresAt: performance.now() + windowMs,
-      };
-      container.scrollTo({ top: targetTop, behavior });
       return true;
     },
-    [],
+    [scrollRatio, measureLines],
   );
 
-  // Immediately focus the current line before paint when opening or switching tracks,
-  // and smoothly follow subsequent line changes unless the user scrolled away manually.
+  // Before paint: at once when the lyrics open or the track changes, then along with the song.
+  const isReadable =
+    !loading && !error && (lyrics?.sync_type === 'synced' || lyrics?.sync_type === 'unsynced');
   useLayoutEffect(() => {
-    if (loading || error || !trackUri || !lyrics || lyrics.sync_type === 'none' || lyrics.sync_type === 'instrumental') {
-      lastScrolledTrackRef.current = null;
+    if (!isReadable || !trackUri) {
+      lastTrackRef.current = null;
       return;
     }
+    const isNew = lastTrackRef.current !== trackUri;
     if (!isSynced) {
-      if (lastScrolledTrackRef.current !== trackUri && scrollRef.current) {
-        lastScrolledTrackRef.current = trackUri;
-        scrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
-      }
+      if (isNew) scrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+      lastTrackRef.current = trackUri;
       return;
     }
-    if (userScrolled) return;
-
-    const isTrackFirstScroll = lastScrolledTrackRef.current !== trackUri;
-    const scrolled = scrollLineIntoFocus(activeIndex, isTrackFirstScroll ? 'auto' : 'smooth');
-    if (scrolled) {
-      lastScrolledTrackRef.current = trackUri;
+    if (isAway && !isNew) {
+      topsRef.current = measureLines();
+      return;
     }
-  }, [activeIndex, error, isSynced, loading, lyrics, trackUri, userScrolled, scrollLineIntoFocus]);
+    if (focusLine(activeIndex, !isNew)) lastTrackRef.current = trackUri;
+  }, [activeIndex, isReadable, isSynced, trackUri, isAway, focusLine, measureLines]);
 
-  // Clear programmatic scroll guard as soon as smooth scrolling finishes, and keep the
-  // active line centered if viewport size changes (e.g. entering browser fullscreen).
+  // Another size of the room or the text (fullscreen, settings, fonts) leaves the line in its place.
   useEffect(() => {
     const container = scrollRef.current;
-    if (!container) return;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const measure = () => `${container.clientHeight}/${container.scrollHeight}`;
+    let lastSize = measure();
+    const observer = new ResizeObserver(() => {
+      const nextSize = measure();
+      if (nextSize === lastSize) return;
+      lastSize = nextSize;
+      const latest = latestRef.current;
+      if (latest.isSynced && !latest.isAway) focusLine(latest.activeIndex, false);
+    });
+    observer.observe(container);
+    for (const child of container.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [trackUri, isSynced, loading, focusLine]);
 
-    const handleScrollEnd = () => {
-      programmaticScrollRef.current.active = false;
-    };
-    container.addEventListener('scrollend', handleScrollEnd);
+  const lastSizeRef = useRef(prefs.size);
+  useEffect(() => {
+    if (lastSizeRef.current === prefs.size) return;
+    lastSizeRef.current = prefs.size;
+    if (scrollRef.current) fadeIn(scrollRef.current, 0.35);
+  }, [prefs.size]);
 
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      let lastHeight = container.clientHeight;
-      observer = new ResizeObserver(() => {
-        const nextHeight = container.clientHeight;
-        if (nextHeight === lastHeight) return;
-        lastHeight = nextHeight;
-        if (isSyncedRef.current && !userScrolledRef.current) {
-          scrollLineIntoFocus(activeIndexRef.current, 'auto');
-        }
-      });
-      observer.observe(container);
-    }
-
-    return () => {
-      container.removeEventListener('scrollend', handleScrollEnd);
-      observer?.disconnect();
-    };
-  }, [trackUri, isSynced, loading, scrollLineIntoFocus]);
-
-  const handleManualScrollIntent = useCallback(() => {
+  /** When the listener last did something that can move the text. */
+  const lastInputAtRef = useRef(-Infinity);
+  const lookAround = useCallback(() => {
+    lastTouchedAtRef.current = performance.now();
     if (!isSynced || !trackUri) return;
     const container = scrollRef.current;
     if (container && container.scrollHeight <= container.clientHeight + 2) return;
-    programmaticScrollRef.current.active = false;
-    setManualScrollTrackUri(trackUri);
+    setAwayTrackUri(trackUri);
   }, [isSynced, trackUri]);
 
-  const handleScroll = useCallback(() => {
-    if (!isSynced || !trackUri) return;
-    const prog = programmaticScrollRef.current;
-    if (prog.active) {
-      if (performance.now() < prog.expiresAt) return;
-      prog.active = false;
-    }
-    setManualScrollTrackUri(trackUri);
-  }, [isSynced, trackUri]);
+  const handleScroll = () => {
+    const top = scrollRef.current?.scrollTop ?? 0;
+    if (Math.abs(top - ownTopRef.current) <= 2) return;
+    if (isAway || performance.now() - lastInputAtRef.current < INPUT_COUNTS_MS) lookAround();
+    // The browser moved it, for reasons of its own.
+    else if (isSynced) focusLine(activeIndex, false);
+  };
+  const handleInput = () => {
+    lastInputAtRef.current = performance.now();
+  };
 
-  const handleResync = useCallback(() => {
-    setManualScrollTrackUri(null);
+  const onReturnRef = useRef(onReturn);
+  useEffect(() => {
+    onReturnRef.current = onReturn;
+  }, [onReturn]);
+  const follow = useCallback(() => {
+    setAwayTrackUri(null);
+    onReturnRef.current?.();
   }, []);
 
-  const handleLineClick = useCallback(
-    (startTimeMs: number | null) => {
-      if (!canSeek || startTimeMs == null) return;
-      setManualScrollTrackUri(null);
-      onSeek(startTimeMs);
-    },
-    [canSeek, onSeek],
-  );
+  // While the song is paused there is nothing to go back to, and time to read.
+  useEffect(() => {
+    if (!isAway || !isRunning) return;
+    lastTouchedAtRef.current = performance.now();
+    const timer = window.setInterval(() => {
+      if (performance.now() - lastTouchedAtRef.current >= RETURN_AFTER_MS) follow();
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [isAway, isRunning, follow]);
+
+  // The text moves on by itself. A line that ends up under a pointer lying still is not being
+  // pointed at, and lit up it would look like the one being sung.
+  const pointerRef = useRef({ x: -1, y: -1 });
+  const [pointedDuring, setPointedDuring] = useState<number | null>(null);
+  const isPointing = isAway || pointedDuring === activeIndex;
+  const handlePointerMove = (event: PointerEvent) => {
+    const { clientX: x, clientY: y } = event;
+    // Some browsers report a move when the page moves under the pointer.
+    if (pointerRef.current.x === x && pointerRef.current.y === y) return;
+    pointerRef.current = { x, y };
+    lastTouchedAtRef.current = performance.now();
+    setPointedDuring(activeIndex);
+  };
 
   if (loading) {
     return (
-      <motion.div
-        key="lyrics-loading"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-        className="flex h-full min-h-[240px] flex-col items-center justify-center gap-3 text-center"
-      >
-        <Loader2 className="h-5 w-5 animate-spin text-white/60" />
-        <p className="text-sm text-white/55">Finding lyrics…</p>
-      </motion.div>
+      <Message room={room} delay={LOADING_NOTE_AFTER_S}>
+        <p className="flex items-center gap-2.5 text-[15px] text-white/60">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Finding lyrics…
+        </p>
+      </Message>
     );
   }
 
   if (error) {
     return (
-      <motion.div
-        key="lyrics-error"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-        className="flex h-full min-h-[240px] flex-col items-center justify-center gap-4 px-6 text-center"
-      >
-        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.06] ring-1 ring-inset ring-white/[0.1]">
-          <MicVocal className="h-5 w-5 text-white/60" />
-        </div>
-        <div className="max-w-sm space-y-1">
-          <p className="text-base font-semibold text-white">Couldn’t load lyrics</p>
-          <p className="text-sm text-white/55">{error}</p>
-        </div>
+      <Message room={room} title="Couldn’t load lyrics" text={error}>
         <button
           type="button"
           onClick={onRetry}
-          className="tactile-press inline-flex cursor-pointer items-center gap-2 rounded-full bg-[var(--surface-raised)] px-4 py-2 text-xs font-medium text-white ring-1 ring-inset ring-[var(--hairline-strong)] transition-colors hover:bg-[var(--surface-raised-hover)]"
+          className={cn(
+            'mt-4 cursor-pointer rounded-[6px] text-[15px] font-semibold text-white/80 hover:text-white',
+            FOCUS_RING,
+          )}
         >
-          <RotateCcw className="h-3.5 w-3.5" />
           Try again
         </button>
-      </motion.div>
+      </Message>
     );
   }
 
   if (!lyrics || lyrics.sync_type === 'none') {
     return (
-      <motion.div
-        key="lyrics-none"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-        className="flex h-full min-h-[240px] flex-col items-center justify-center gap-3 px-6 text-center"
-      >
-        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.06] ring-1 ring-inset ring-white/[0.1]">
-          <MicVocal className="h-5 w-5 text-white/50" />
-        </div>
-        <div className="max-w-sm space-y-1">
-          <p className="text-base font-semibold text-white/90">No lyrics available</p>
-          <p className="text-sm text-white/50">
-            We couldn’t find lyrics for this track on Spotify or LRCLIB.
-          </p>
-        </div>
-      </motion.div>
+      <Message
+        room={room}
+        title="No lyrics for this one"
+        text="Neither Spotify nor LRCLIB has the words."
+      />
     );
   }
 
   if (lyrics.sync_type === 'instrumental') {
     return (
-      <motion.div
-        key="lyrics-instrumental"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-        className="flex h-full min-h-[240px] flex-col items-center justify-center gap-3 px-6 text-center"
-      >
-        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.06] ring-1 ring-inset ring-white/[0.1]">
-          <Music2 className="h-5 w-5" style={{ color: palette.accent }} />
-        </div>
-        <div className="max-w-sm space-y-1">
-          <p className="text-base font-semibold text-white/90">Instrumental track</p>
-          <p className="text-sm text-white/50">Enjoy the music.</p>
-        </div>
-        {credit && <p className="mt-2 text-xs text-white/35">{credit}</p>}
-      </motion.div>
+      <Message room={room} title="No words in this one" text="It is instrumental.">
+        {credit && <p className="mt-4 text-[13px] text-white/40">{credit}</p>}
+      </Message>
     );
   }
 
   const isRtl = Boolean(lyrics.is_rtl);
+  const isCentered = prefs.align === 'center';
+  // Somebody who scrolls is looking for a line, so they have to see them.
+  const areOthersHidden = prefs.otherLines === 'hidden' && !isAway;
+  const setLineRef = (index: number) => (el: HTMLElement | null) => {
+    if (el) lineRefs.current.set(index, el);
+    else lineRefs.current.delete(index);
+  };
 
   return (
     <motion.div
@@ -340,35 +345,51 @@ export function LyricsView({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-      className="relative flex h-full min-h-0 w-full flex-col"
+      className="relative flex h-full min-h-0 w-full flex-col [container-type:size]"
     >
       <div
         ref={scrollRef}
         dir={isRtl ? 'rtl' : 'ltr'}
-        onWheel={handleManualScrollIntent}
-        onTouchMove={handleManualScrollIntent}
+        onWheel={lookAround}
+        onTouchMove={lookAround}
+        onPointerMove={handlePointerMove}
+        onKeyDown={handleInput}
+        onPointerDown={handleInput}
+        onFocus={handleInput}
         onScroll={handleScroll}
+        style={{ fontSize: `calc(${ROOM_FONT_SIZE[room]} * ${prefs.size})` }}
         className={cn(
-          'lyrics-scroll relative min-h-0 flex-1 overflow-y-auto px-2 sm:px-4',
-          isSynced ? 'pt-[14vh] pb-[42vh] sm:pt-[18vh]' : 'pt-4 pb-28 sm:pt-8 select-text',
+          isAway && activeIndex >= 0 && 'lyrics-scroll-away',
+          'lyrics-scroll relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 [overflow-anchor:none] sm:px-4',
+          !isSynced
+            ? 'pt-4 pb-28 select-text sm:pt-8'
+            : cn('pb-[62cqh]', prefs.otherLines === 'hidden' ? 'pt-[42cqh]' : 'pt-[22cqh]'),
         )}
       >
-        {!isSynced && (
-          <p className="mb-6 text-xs text-white/45">
-            Lyrics aren’t time-synced for this track
-          </p>
-        )}
+        <div
+          className={cn(
+            'flex w-full max-w-[22em] flex-col',
+            isCentered ? 'mx-auto items-center text-center' : 'items-start text-start',
+            // With the screen to themselves, lines that start at the left still sit in the middle.
+            room !== 'beside' && 'mx-auto',
+            !isSynced && 'gap-[0.15em]',
+          )}
+        >
+          {!isSynced && (
+            <p className="mb-5 text-[13px] text-white/55">
+              These words come without times, so they do not follow the song
+            </p>
+          )}
 
-        <div className={cn('flex flex-col items-start', isSynced ? 'gap-3 sm:gap-4' : 'gap-2')}>
           {lines.map((line, index) => {
             if (!isSynced) {
               if (line.text.trim().length === 0) {
-                return <div key={`gap-${index}`} className="h-4" aria-hidden="true" />;
+                return <div key={`gap-${index}`} className="h-[0.4em]" aria-hidden="true" />;
               }
               return (
                 <p
                   key={`plain-${index}`}
-                  className="text-start text-lg leading-[1.6] font-medium text-white/88 sm:text-xl lg:text-[23px]"
+                  className="text-[0.62em] leading-[1.6] font-medium text-white/88"
                 >
                   {line.text}
                 </p>
@@ -376,111 +397,132 @@ export function LyricsView({
             }
 
             const isActive = index === activeIndex;
-            const isPast = activeIndex >= 0 && index < activeIndex;
-            const isSpacer = isInstrumentalLine(line);
             const isSeekable = canSeek && line.start_time_ms != null;
 
-            if (isSpacer) {
+            if (isInstrumentalLine(line)) {
               return (
-                <div
+                <LyricsBreak
                   key={`spacer-${index}-${line.start_time_ms ?? index}`}
-                  ref={(el) => {
-                    if (el) {
-                      lineRefs.current.set(index, el);
-                    } else {
-                      lineRefs.current.delete(index);
-                    }
-                  }}
-                  aria-hidden="true"
-                  className="flex items-center gap-2.5 py-2.5"
-                >
-                  {[0, 1, 2].map((dot) => (
-                    <span
-                      key={dot}
-                      className="h-2.5 w-2.5 rounded-full transition-[background-color,opacity,transform] duration-300 ease-out"
-                      style={{
-                        backgroundColor: isActive ? palette.accent : 'rgba(255,255,255,0.24)',
-                        opacity: isActive ? 0.95 : isPast ? 0.2 : 0.35,
-                        transform: isActive ? 'scale(1.15)' : 'scale(1)',
-                      }}
-                    />
-                  ))}
-                </div>
+                  ref={setLineRef(index)}
+                  startMs={line.start_time_ms ?? 0}
+                  endMs={cues[index + 1]?.start_time_ms ?? null}
+                  isActive={isActive}
+                  getPositionMs={getPositionMs}
+                />
               );
             }
 
+            const ink = isActive
+              ? 1
+              : areOthersHidden
+                ? 0
+                : isAway
+                  ? BROWSED_LINE
+                  : brightness(index - activeIndex);
             return (
               <button
                 key={`line-${index}-${line.start_time_ms ?? index}`}
-                ref={(el) => {
-                  if (el) {
-                    lineRefs.current.set(index, el);
-                  } else {
-                    lineRefs.current.delete(index);
-                  }
-                }}
+                ref={setLineRef(index)}
                 type="button"
                 disabled={!isSeekable}
-                onClick={() => handleLineClick(line.start_time_ms)}
+                // Keeps the focus where it was, so that Space still pauses the song.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  if (line.start_time_ms == null) return;
+                  follow();
+                  onSeek(line.start_time_ms);
+                }}
                 aria-current={isActive ? 'true' : undefined}
                 style={
-                  isActive
-                    ? { textShadow: `0 0 28px rgba(${palette.rgb}, 0.42)` }
-                    : undefined
+                  {
+                    '--ink': ink,
+                    transform: `scale(${isActive ? 1 : OTHER_LINE_SCALE})`,
+                  } as CSSProperties
                 }
                 className={cn(
-                  'w-fit max-w-full rounded-[6px] py-1 text-start text-[22px] leading-[1.34] font-bold tracking-[-0.02em] transition-[color,opacity,text-shadow] duration-300 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/35 focus-visible:ring-offset-4 focus-visible:ring-offset-transparent sm:text-[26px] lg:text-[30px] xl:text-[34px]',
-                  isSeekable ? 'cursor-pointer active:opacity-80' : 'cursor-default',
-                  isActive
-                    ? 'text-white'
-                    : isPast
-                      ? cn('text-white/30', isSeekable && 'hover:text-white/90')
-                      : cn('text-white/48', isSeekable && 'hover:text-white'),
+                  'w-fit max-w-full rounded-[6px] py-[0.14em] leading-[1.18] font-bold text-[rgb(255_255_255/var(--ink))] text-balance transition-[color,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:text-white focus-visible:ring-2 focus-visible:ring-white/35 focus-visible:outline-none',
+                  // Arabic letters hold on to each other, and closer together they would overlap.
+                  !isRtl && 'tracking-[-0.028em]',
+                  isCentered
+                    ? 'origin-center text-center'
+                    : cn('text-start', isRtl ? 'origin-right' : 'origin-left'),
+                  isSeekable ? 'cursor-pointer' : 'cursor-default',
+                  isSeekable && isPointing && !isActive && 'hover:text-white/75',
                 )}
               >
-                {line.text}
+                {isActive && line.syllables?.length ? (
+                  <SungText syllables={line.syllables} getPositionMs={getPositionMs} isRtl={isRtl} />
+                ) : (
+                  line.text
+                )}
               </button>
             );
           })}
-        </div>
 
-        {credit && (
-          <p className="mt-10 text-start text-xs text-white/35">
-            {credit}
-          </p>
-        )}
+          {credit && (
+            <p ref={setLineRef(lines.length)} className="mt-8 text-[13px] text-white/45">
+              {credit}
+            </p>
+          )}
+        </div>
       </div>
 
-      {/* Floating resync pill shown only after the user scrolls away from the active line */}
       <AnimatePresence>
-        {isSynced && userScrolled && activeIndex >= 0 && (
+        {isAway && activeIndex >= 0 && (
           <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.96 }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              scale: 1,
-              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              y: 4,
-              scale: 0.98,
-              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
-            }}
-            className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            // Gone at once, because the text comes back to where it is.
+            exit={{ opacity: 0, transition: { duration: 0.08 } }}
+            transition={{ duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT }}
+            className="pointer-events-none absolute inset-x-2 bottom-2 flex justify-center sm:inset-x-4"
           >
             <button
               type="button"
-              onClick={handleResync}
-              className="tactile-press pointer-events-auto inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white px-5 text-[13.5px] font-semibold text-[#09090b] shadow-[0_12px_32px_rgba(0,0,0,0.55),0_2px_8px_rgba(0,0,0,0.3)] transition-[transform,background-color,box-shadow] duration-150 hover:scale-[1.03] hover:bg-white/95 active:scale-[0.97]"
+              onClick={follow}
+              className={cn(
+                'pointer-events-auto inline-flex h-10 cursor-pointer items-center gap-2 rounded-[9px] px-3 text-[14px] font-semibold text-white/75 hover:text-white',
+                FOCUS_RING,
+              )}
             >
               <LocateFixed className="h-4 w-4 shrink-0" />
-              Sync to current line
+              Back to the song
             </button>
           </motion.div>
         )}
       </AnimatePresence>
+    </motion.div>
+  );
+}
+
+/** Instead of the words, at the place where they would begin. */
+function Message({
+  room,
+  title,
+  text,
+  delay = 0,
+  children,
+}: {
+  room: LyricsRoom;
+  title?: string;
+  text?: string;
+  /** In seconds. */
+  delay?: number;
+  children?: ReactNode;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.22, delay, ease: EASE_OUT_EXPO }}
+      className={cn(
+        'flex h-full flex-col justify-center px-2 sm:px-4',
+        room === 'beside' ? 'items-center text-center md:items-start md:text-start' : 'items-center text-center',
+      )}
+    >
+      {title && <p className="text-2xl font-bold tracking-tight text-white">{title}</p>}
+      {text && <p className="mt-2 max-w-sm text-[15px] text-white/60">{text}</p>}
+      {children}
     </motion.div>
   );
 }

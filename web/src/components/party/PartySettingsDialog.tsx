@@ -70,8 +70,8 @@ export function PartySettingsDialog({
                     transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
                   }}
                   className={cn(
-                    'pointer-events-auto flex max-h-[calc(100dvh-24px)] w-full flex-col overflow-hidden bg-[var(--surface-overlay)] text-white shadow-[var(--shadow-modal)] ring-1 ring-white/[0.09] outline-none',
-                    'rounded-t-[20px] sm:max-h-[min(760px,calc(100dvh-48px))] sm:w-[560px] sm:rounded-[18px]',
+                    'edge-b pointer-events-auto flex max-h-[calc(100dvh-24px)] w-full flex-col overflow-hidden bg-[var(--surface-overlay)] text-white shadow-[var(--shadow-modal)] ring-1 ring-white/[0.09] outline-none',
+                    'rounded-t-[20px] sm:max-h-[min(760px,calc(100dvh-48px))] sm:w-[560px] sm:rounded-[18px] sm:pb-0',
                   )}
                 >
                   <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-5 py-4">

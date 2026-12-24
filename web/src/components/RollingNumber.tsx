@@ -107,7 +107,6 @@ export function RollingNumber({ value, className, format }: RollingNumberProps) 
         value={value}
         animated={animated}
         respectMotionPreference
-        willChange
         className={cn('tabular-nums', className)}
       />
     );
@@ -130,7 +129,6 @@ export function RollingNumber({ value, className, format }: RollingNumberProps) 
         format={seg.format}
         animated={animated}
         respectMotionPreference
-        willChange
         className={cn('tabular-nums', className)}
       />
     );
@@ -148,7 +146,6 @@ export function RollingNumber({ value, className, format }: RollingNumberProps) 
               format={seg.format}
               animated={animated}
               respectMotionPreference
-              willChange
             />
           ) : (
             <span key={seg.key} className="whitespace-pre">

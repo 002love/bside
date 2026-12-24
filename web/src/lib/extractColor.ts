@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { fieldFromPixels, glowPixels, rgbToOklab, toField, type Rgb } from '@/lib/coverColors';
 import { loadImage } from '@/lib/imageCache';
 
 export interface AccentPalette {
@@ -12,6 +13,8 @@ export interface AccentPalette {
   washMid: string;
   /** RGB tuple string "r, g, b" for custom alpha composition */
   rgb: string;
+  /** The cover's own color, dark enough to fill a screen with. Never more colorful than the cover. */
+  field: string;
 }
 
 /** The lilac of the logo, for when there is no picture to take a color from. */
@@ -21,6 +24,7 @@ const DEFAULT_PALETTE: AccentPalette = {
   wash: 'rgba(72, 54, 138, 0.55)',
   washMid: 'rgba(33, 25, 62, 0.28)',
   rgb: '200, 182, 255',
+  field: 'rgb(43, 35, 66)',
 };
 
 const FALLBACK_HUES = [18, 345, 212, 152, 268, 36, 188, 326] as const;
@@ -105,7 +109,12 @@ export function luminance([r, g, b]: [number, number, number]): number {
 /** The least an accent needs to be read as small text (4.5:1) on every dark surface of the app. */
 const MIN_ACCENT_LUMINANCE = 0.232;
 
-export function buildPaletteFromHsl(h: number, s: number, l: number): AccentPalette {
+export function buildPaletteFromHsl(
+  h: number,
+  s: number,
+  l: number,
+  field: Rgb = toField(rgbToOklab(...hslToRgb(h, s, l))),
+): AccentPalette {
   const isNeutral = s < 0.08;
   // Vivid, high-contrast accent for bars, progress fills, and active text
   const accentS = isNeutral ? 0.08 : clamp(Math.max(s * 1.15, 0.62), 0.56, 0.9);
@@ -129,6 +138,7 @@ export function buildPaletteFromHsl(h: number, s: number, l: number): AccentPale
     wash: `rgba(${wr}, ${wg}, ${wb}, 0.62)`,
     washMid: `rgba(${mr}, ${mg}, ${mb}, 0.34)`,
     rgb: `${ar}, ${ag}, ${ab}`,
+    field: `rgb(${field.join(', ')})`,
   };
 }
 
@@ -175,20 +185,29 @@ export function peekPalette(url: string): AccentPalette | null | undefined {
   return paletteCache.get(url);
 }
 
+/** Covers are read this small: enough to tell their colors, and quick. */
+const SAMPLE_SIZE = 24;
+
+/** Throws a `SecurityError` if the image is cross-origin without CORS. */
+function readPixels(img: CanvasImageSource): Uint8ClampedArray | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = SAMPLE_SIZE;
+  canvas.height = SAMPLE_SIZE;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+  return ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+}
+
 /**
  * Picks the signature color of an image. Returns `null` if there are no usable
  * pixels, and throws a `SecurityError` if the image is cross-origin without CORS
  * (the canvas can't be read).
  */
 export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
-  const size = 24;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.drawImage(img, 0, 0, size, size);
-  const { data } = ctx.getImageData(0, 0, size, size);
+  const data = readPixels(img);
+  if (!data) return null;
+  const field = fieldFromPixels(data) ?? undefined;
 
   // Bucket hues into 24 sectors weighted by vibrancy so the true signature cover color wins
   const buckets = Array.from({ length: 24 }, () => ({
@@ -241,11 +260,11 @@ export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
     const g = best.gSum / best.weight;
     const b = best.bSum / best.weight;
     const [h, s, l] = rgbToHsl(r, g, b);
-    return buildPaletteFromHsl(h, s, l);
+    return buildPaletteFromHsl(h, s, l, field);
   }
   if (totalCount > 0) {
     const [h, s, l] = rgbToHsl(totalR / totalCount, totalG / totalCount, totalB / totalCount);
-    return buildPaletteFromHsl(h, s, l);
+    return buildPaletteFromHsl(h, s, l, field);
   }
   return null;
 }
@@ -263,11 +282,26 @@ function loadCorsImage(url: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Extracts the palette of the image at `url` (once per URL). Reads the image from
- * the shared image cache, so it costs no extra request when the image is
- * same-origin. A cross-origin image can only be read through CORS; that copy is
- * requested after the shared one has loaded, so it comes from the HTTP cache.
- * Resolves to `null` if the image can't be loaded or read.
+ * Reads the image at `url` from the shared image cache, so it costs no extra request when the
+ * image is same-origin. A cross-origin image can only be read through CORS; that copy is requested
+ * after the shared one has loaded, so it comes from the HTTP cache.
+ */
+function readCover<T>(url: string, read: (img: HTMLImageElement) => T): Promise<T> {
+  return loadImage(url).then((img) => {
+    try {
+      return read(img);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'SecurityError') {
+        return loadCorsImage(url).then(read);
+      }
+      throw err;
+    }
+  });
+}
+
+/**
+ * Extracts the palette of the image at `url` (once per URL). Resolves to `null` if the image
+ * can't be loaded or read.
  */
 export function extractPalette(url: string): Promise<AccentPalette | null> {
   const known = paletteCache.get(url);
@@ -278,17 +312,7 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
 
   if (typeof document === 'undefined') return Promise.resolve(null);
 
-  const promise = loadImage(url)
-    .then((img) => {
-      try {
-        return paletteFromImage(img);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'SecurityError') {
-          return loadCorsImage(url).then(paletteFromImage);
-        }
-        throw err;
-      }
-    })
+  const promise = readCover(url, paletteFromImage)
     .catch(() => null)
     .then((palette) => {
       rememberPalette(url, palette);
@@ -321,7 +345,9 @@ export function accentFadeVars(...colors: string[]): CSSProperties {
 }
 
 function samePalette(a: AccentPalette, b: AccentPalette): boolean {
-  return a.accent === b.accent && a.wash === b.wash && a.washMid === b.washMid;
+  return (
+    a.accent === b.accent && a.wash === b.wash && a.washMid === b.washMid && a.field === b.field
+  );
 }
 
 /** The palette for when there's no image (or it couldn't be read). */
@@ -374,4 +400,48 @@ export function useCoverAccent(
   }, [url, fallbackSeed, spotifyColorInt]);
 
   return resolved && !samePalette(resolved, shown) ? resolved : shown;
+}
+
+/** Pixels on each side. It is stretched over the screen, and there is nothing sharp in it. */
+const GLOW_SIZE = 64;
+const GLOW_CACHE_LIMIT = 24;
+const glowCache = new Map<string, Promise<string | null>>();
+
+function glowOf(img: CanvasImageSource): string | null {
+  const data = readPixels(img);
+  const canvas = document.createElement('canvas');
+  canvas.width = GLOW_SIZE;
+  canvas.height = GLOW_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!data || !ctx) return null;
+  const pixels = glowPixels(data, SAMPLE_SIZE, GLOW_SIZE);
+  ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
+  return canvas.toDataURL();
+}
+
+function loadGlow(url: string): Promise<string | null> {
+  let glow = glowCache.get(url);
+  glow ??= readCover(url, glowOf).catch(() => null);
+  glowCache.delete(url);
+  glowCache.set(url, glow);
+  if (glowCache.size > GLOW_CACHE_LIMIT) glowCache.delete(glowCache.keys().next().value!);
+  return glow;
+}
+
+/**
+ * The light of a cover as a small picture to stretch over the screen, or null if it has none. While
+ * the one of a new cover is being made, the previous one stays.
+ */
+export function useCoverGlow(coverUrl?: string | null): string | null {
+  const [glow, setGlow] = useState<string | null>(null);
+  useEffect(() => {
+    let isCurrent = true;
+    void (coverUrl ? loadGlow(coverUrl) : Promise.resolve(null)).then((next) => {
+      if (isCurrent) setGlow(next);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [coverUrl]);
+  return glow;
 }

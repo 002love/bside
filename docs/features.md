@@ -36,6 +36,17 @@ Start a room, send the link, and everyone hears the same song at the same time i
 
 [More about Jams](jam.md)
 
+## Lyrics
+
+Press the microphone in the player bar, or **L**, to read along in the window. The fullscreen player (**Shift+F**) shows them next to the cover, or alone on the screen (**T**).
+
+- They come from Spotify, or from [LRCLIB](https://lrclib.net) if Spotify has none that follow the song. Click a line to jump there.
+- Where nobody sings, three dots fill up until somebody does again. In the few songs that say when each syllable is sung, the line fills up along with the voice.
+- There are two looks. **Lines** shows the whole text moving along with the song. **Record** shows one line at a time on a large record with your picture on its label, or that of the friend you listen along with. Scroll there to see the whole text; it goes back to the song by itself.
+- The background is a slowly moving gradient of the cover's colors, one flat color of the cover, or black.
+- **Settings → Lyrics** has all of this, and the size (also **+** and **−**), the alignment, whether the other lines show, and whether the text comes earlier or later. Bluetooth speakers often need it a little later. The **Aa** button next to the lyrics has what you change most. Every device keeps its own settings.
+- The screen stays on while they are open and music plays, if the browser allows it.
+
 ## Hidden playlist rebuild and exports
 
 - Each logged play stores its context URI, type, owner and a private flag. Liked Songs appear as `spotify:user:<id>:collection`. A private playlist appears as a URI whose name and tracklist Spotify won't give you.

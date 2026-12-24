@@ -633,6 +633,42 @@ impl Database {
             |row| row.get(0),
         )?;
 
+        let items = self.history_items(&select_where, bind_values, limit, offset)?;
+        let has_more = (offset as i64 + items.len() as i64) < total;
+        Ok(PaginatedHistory {
+            items,
+            total,
+            limit,
+            offset,
+            has_more,
+        })
+    }
+
+    pub fn query_recent_listens(
+        &self,
+        users: &[String],
+        days: Option<i64>,
+    ) -> Result<Vec<ListenRecord>> {
+        let since_ms = days
+            .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
+            .unwrap_or(0);
+        let mut params = vec![SqlValue::Integer(since_ms)];
+        let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut params)?;
+        self.history_items(
+            &format!("e.played_at_ms >= ? AND {user_clause}"),
+            params,
+            10,
+            0,
+        )
+    }
+
+    fn history_items(
+        &self,
+        select_where: &str,
+        bind_values: Vec<SqlValue>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ListenRecord>> {
         let select_sql = format!(
             "
             SELECT
@@ -672,14 +708,7 @@ impl Database {
             items.push(r?);
         }
 
-        let has_more = (offset as i64 + items.len() as i64) < total;
-        Ok(PaginatedHistory {
-            items,
-            total,
-            limit,
-            offset,
-            has_more,
-        })
+        Ok(items)
     }
 
     pub fn repair_duplicate_listens_and_skips(&self) -> Result<RepairReport> {
@@ -704,24 +733,17 @@ impl Database {
         let now_ms = Utc::now().timestamp_millis();
         let mut stmt = self.conn.prepare(
             "
-            WITH ranked AS (
-                SELECT
-                    e.user_id,
-                    e.track_id,
-                    e.played_at_ms,
-                    e.logged_at_ms,
-                    e.is_playing_seen,
-                    e.ended_at_ms,
-                    COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0)
-                        OVER (PARTITION BY e.user_id) AS total_plays,
-                    ROW_NUMBER() OVER (PARTITION BY e.user_id ORDER BY e.played_at_ms DESC, e.id DESC) AS rn
-                FROM listen_events e
+            WITH counts AS (
+                SELECT user_id, COUNT(*) AS total_plays
+                FROM listen_events INDEXED BY idx_listen_events_user_nonskipped
+                WHERE COALESCE(was_skipped, 0) = 0
+                GROUP BY user_id
             )
             SELECT
                 u.user_uri,
                 u.user_name,
                 p.image_url,
-                r.total_plays,
+                COALESCE(counts.total_plays, 0),
                 r.played_at_ms,
                 r.logged_at_ms,
                 t.track_uri,
@@ -730,11 +752,15 @@ impl Database {
                 t.cover_url,
                 r.is_playing_seen,
                 r.ended_at_ms
-            FROM ranked r
-            JOIN users u ON u.id = r.user_id
+            FROM users u
+            JOIN listen_events r ON r.id = (
+                SELECT id FROM listen_events
+                WHERE user_id = u.id
+                ORDER BY played_at_ms DESC, id DESC LIMIT 1
+            )
+            LEFT JOIN counts ON counts.user_id = u.id
             JOIN tracks t ON t.id = r.track_id
             LEFT JOIN friend_profiles p ON p.user_uri = u.user_uri
-            WHERE r.rn = 1
             ORDER BY r.played_at_ms DESC, u.user_name COLLATE NOCASE ASC
             ",
         )?;

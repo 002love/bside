@@ -1,13 +1,11 @@
 import { memo, type MouseEvent, type ReactNode } from 'react';
 import { AudioLines, Headphones, QrCode, Settings } from 'lucide-react';
-import { motion } from 'motion/react';
 import { BrandMark } from '@/components/BrandMark';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
 import { SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { SPRING_SNAPPY } from '@/components/ui/motion';
 import { useListenAlongState } from '@/headless';
 import type { NavKey } from '@/hooks/useAppRouter';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -42,7 +40,7 @@ export interface SidebarProps {
   onFriendContextMenu: (event: MouseEvent, friend: LiveFriendItem) => void;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   activeTab,
   activeSection,
   liveFriends,
@@ -204,7 +202,7 @@ export function Sidebar({
       <div className="shrink-0 border-t border-white/[0.07] p-2.5">{account}</div>
     </div>
   );
-}
+});
 
 function NavButton({
   icon: Icon,
@@ -228,26 +226,21 @@ function NavButton({
       title={title}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'relative flex h-10 w-full cursor-pointer items-center gap-3 rounded-[8px] px-2.5 text-[14px] font-medium transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
-        active ? 'text-white' : 'text-[var(--ink-secondary)] hover:bg-white/[0.05] hover:text-white',
+        'relative flex h-10 w-full cursor-pointer items-center gap-3 rounded-[8px] px-2.5 text-[14px] font-medium transition-[color,background-color] duration-150 ease-out select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+        active
+          ? 'bg-white/[0.11] text-white'
+          : 'text-[var(--ink-secondary)] hover:bg-white/[0.05] hover:text-white',
       )}
     >
-      {active && (
-        <motion.span
-          layoutId="sidebar-nav-pill"
-          transition={SPRING_SNAPPY}
-          className="absolute inset-0 rounded-[8px] bg-white/[0.11]"
-        />
-      )}
       <Icon
         aria-hidden="true"
         className={cn(
-          'relative z-10 h-[18px] w-[18px] shrink-0',
+          'h-[18px] w-[18px] shrink-0',
           active ? 'text-white' : 'text-[var(--ink-body)]',
         )}
       />
-      <span className="relative z-10 min-w-0 flex-1 truncate text-left">{label}</span>
-      {children && <span className="relative z-10 shrink-0">{children}</span>}
+      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+      {children && <span className="shrink-0">{children}</span>}
     </button>
   );
 }

@@ -1,8 +1,17 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VirtualList } from './VirtualList';
+import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
+import { HistoryTab } from '@/components/tabs/HistoryTab';
+import { cachedResource, clearResourceCache, loadResource } from '@/lib/resourceCache';
+import {
+  contextsUrl, historyUrl, isContextList, isHistoryPage, isTrackList, playlistTracksUrl,
+} from '@/lib/pageRequests';
+
+vi.mock('@/headless', () => ({ usePlayerState: () => ({}) }));
+vi.mock('@/components/RollingNumber', () => ({ RollingNumber: ({ value }: { value: string }) => value }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -57,6 +66,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   scroller.remove();
+  clearResourceCache();
   delete (HTMLDivElement.prototype as Partial<HTMLDivElement>).getBoundingClientRect;
 });
 
@@ -75,6 +85,70 @@ describe('VirtualList', () => {
     expect(listHeight()).toBe(2000 * ROW);
   });
 
+  it('keeps fixed-height work bounded on first paint and far into a large list', async () => {
+    const count = 100_000;
+    const items = Array.from({ length: count }, (_, i) => i);
+    const from = vi.spyOn(Array, 'from');
+    const renderRow = vi.fn((item: number) => <span>{item}</span>);
+    await act(async () => root.render(
+      <VirtualList items={items} rowHeight={ROW} getKey={(item) => item} renderRow={renderRow} />,
+    ));
+    expect(renderRow.mock.calls.length).toBeLessThanOrEqual(Math.ceil((window.innerHeight + 280) / ROW));
+    await scrollTo(75_000 * ROW);
+    expect(rows()).toHaveLength(22);
+    expect(rows()[0]).toBe('74994');
+    expect(rows().at(-1)).toBe('75015');
+    expect(listHeight()).toBe(count * ROW);
+    expect(from).not.toHaveBeenCalledWith({ length: count + 1 }, expect.any(Function));
+  });
+
+  it('finds exact variable row boundaries and recomputes offsets after height changes', async () => {
+    const items = [0, 1, 2, 3, 4, 5];
+    const show = (heights: number[]) => act(async () => root.render(
+      <VirtualList
+        items={items}
+        rowHeight={(item) => heights[item]}
+        overscanPx={0}
+        getKey={(item) => item}
+        renderRow={(item) => <span>{item}</span>}
+      />,
+    ));
+    await show([50, 150, 100, 400, 200, 300]);
+    await scrollTo(200);
+    expect(rows()).toEqual(['2', '3']);
+    const list = scroller.firstElementChild as HTMLElement;
+    expect(list.style.paddingTop).toBe('200px');
+    expect(list.style.paddingBottom).toBe('500px');
+    expect((list.firstElementChild as HTMLElement).style.height).toBe('100px');
+    await show([50, 200, 100, 200, 200, 300]);
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    expect(rows()).toEqual(['1', '2', '3', '4']);
+    expect(list.style.paddingTop).toBe('50px');
+    expect(list.style.paddingBottom).toBe('300px');
+  });
+
+  it('retains the scroll listener and observer while the list grows', async () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      observe = observe;
+      disconnect = disconnect;
+    });
+    const add = vi.spyOn(scroller, 'addEventListener');
+    await render(10);
+    await render(200);
+    await scrollTo(5000);
+    expect(rows()).toContain('100@100');
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(add.mock.calls.filter(([name]) => name === 'scroll')).toHaveLength(1);
+    await render(0);
+    expect(rows()).toEqual([]);
+    await render(4);
+    await scrollTo(0);
+    expect(rows()).toEqual(['0@0', '1@1', '2@2', '3@3']);
+  });
+
   it('shows the rows that are left when the list gets shorter', async () => {
     await render(2000);
     await scrollTo(50_000);
@@ -82,5 +156,91 @@ describe('VirtualList', () => {
     await scrollTo(0);
     expect(rows()).toEqual(['0@0', '1@1', '2@2']);
     expect(listHeight()).toBe(3 * ROW);
+  });
+});
+
+describe('virtualized library views', () => {
+  const props = { selectedUsers: [], days: null, refreshTick: 4, avatarMap: {} };
+
+  it('hydrates a focused playlist, then keeps a 5000-item gallery small and skips rebuilds', async () => {
+    const contexts = Array.from({ length: 5000 }, (_, i) => ({
+      context_uri: `spotify:playlist:${i}`, context_name: `Collection ${i}`, context_type: 'playlist',
+      user_uri: 'spotify:user:one', user_name: 'One', total_plays: 5000 - i, unique_tracks: 1,
+    }));
+    const tracks = [{ track_uri: 'spotify:track:one', track_name: 'Warm track', play_count: 1 }];
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(contexts))
+      .mockResolvedValueOnce(Response.json(tracks))
+      .mockResolvedValueOnce(Response.json(contexts));
+    vi.stubGlobal('fetch', fetch);
+    const url = contextsUrl(null, null);
+    await loadResource(url, isContextList);
+    const focused = cachedResource(url, isContextList)![200];
+    await loadResource(playlistTracksUrl(focused, null, null, null)!, isTrackList);
+    const show = (refreshTick: number) => act(async () => root.render(
+      <PlaylistsTab {...props} refreshTick={refreshTick} liveSnapshot={null} focusedContextUri={focused.context_uri} />,
+    ));
+    await show(4);
+    expect(scroller.querySelector('section')?.textContent).toContain('Warm track');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const gallery = scroller.querySelector<HTMLButtonElement>('[title="Switch to gallery cover grid"]')!;
+    await act(async () => gallery.click());
+    await show(5);
+    await scrollTo(50_000);
+    const tiles = scroller.querySelectorAll('h3');
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(tiles.length).toBeLessThan(48);
+    expect(tiles[0].textContent).not.toBe('Collection 0');
+    expect(fetch.mock.calls.map(([url]) => url).filter((url) => url.startsWith('/api/rebuild'))).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not mount or fetch the hidden mobile inspector', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json([{
+      context_uri: 'spotify:playlist:1', context_name: 'One', context_type: 'playlist',
+      user_uri: 'spotify:user:one', user_name: 'One', total_plays: 1, unique_tracks: 1,
+    }]));
+    vi.stubGlobal('fetch', fetch);
+    await act(async () => root.render(<PlaylistsTab {...props} liveSnapshot={null} />));
+    expect(scroller.querySelector('aside')?.textContent).toContain('One');
+    expect(scroller.querySelector('section')).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('coalesces history pagination triggers and requires manual retry after failure', async () => {
+    const items = Array.from({ length: 50 }, (_, i) => ({
+      id: 100 - i, played_at_ms: Date.now() - i * 1000, track_name: `Listen ${i}`,
+      user_uri: 'spotify:user:one', user_name: 'One', artist_name: 'Artist', track_uri: 'spotify:track:1',
+    }));
+    const page = { items, total: 100, offset: 0, limit: 50, has_more: true };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(page))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(Response.json({ ...page, items: [], has_more: false, offset: 50 }));
+    vi.stubGlobal('fetch', fetch);
+    let intersect: () => void;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        intersect = () => callback([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    });
+    await loadResource(historyUrl(null, null), isHistoryPage);
+    await act(async () => root.render(<HistoryTab {...props} />));
+    expect(scroller.textContent).toContain('Listen 0');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { intersect(); intersect(); });
+    await scrollTo(2400);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const retry = [...scroller.querySelectorAll('button')].find((button) => button.textContent === 'Retry loading more');
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls[2][0]).toBe(historyUrl(null, null, { offset: 50 }));
+    expect(scroller.textContent).not.toContain('Retry loading more');
   });
 });

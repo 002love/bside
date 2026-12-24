@@ -51,6 +51,14 @@ export function useJam(): UseJamResult {
   /** Counts what the stream has sent, which is always newer than an answer still under way. */
   const streamedRef = useRef(0);
   const askedRef = useRef(0);
+  const stateJsonRef = useRef<string | null>(null);
+
+  const commitState = useCallback((next: JamState) => {
+    const serialized = JSON.stringify(next);
+    if (serialized === stateJsonRef.current) return;
+    stateJsonRef.current = serialized;
+    setState(next);
+  }, []);
 
   const isOn = state !== null && state.role !== 'none';
 
@@ -64,7 +72,7 @@ export function useJam(): UseJamResult {
       const askedBefore = askedRef.current;
       const next = await getJam().catch(() => null);
       const isNews = streamedRef.current === streamedBefore && askedRef.current === askedBefore;
-      if (!isDone && next && isJamState(next) && isNews) setState(next);
+      if (!isDone && next && isJamState(next) && isNews) commitState(next);
     };
     let timer: number | undefined;
     const lookRegularly = (everyMs: number) => {
@@ -87,7 +95,7 @@ export function useJam(): UseJamResult {
         const next: unknown = JSON.parse((event as MessageEvent<string>).data);
         if (!isJamState(next)) return;
         streamedRef.current += 1;
-        setState(next);
+        commitState(next);
       });
     } else {
       lookRegularly(IDLE_POLL_MS);
@@ -98,7 +106,7 @@ export function useJam(): UseJamResult {
       document.removeEventListener('visibilitychange', handleVisibility);
       source?.close();
     };
-  }, [isOn]);
+  }, [isOn, commitState]);
 
   const run = useCallback(async (name: string, ask: () => Promise<JamState>) => {
     const asked = ++askedRef.current;
@@ -107,7 +115,7 @@ export function useJam(): UseJamResult {
     setError(null);
     try {
       const next = await ask();
-      if (streamedRef.current === streamedBefore) setState(next);
+      if (streamedRef.current === streamedBefore) commitState(next);
       return true;
     } catch (err) {
       setError(err instanceof PartyApiError ? err.message : 'That did not work. Try again.');
@@ -115,7 +123,7 @@ export function useJam(): UseJamResult {
     } finally {
       if (askedRef.current === asked) setPending(null);
     }
-  }, []);
+  }, [commitState]);
 
   const actions = useMemo(
     () => ({
@@ -134,5 +142,8 @@ export function useJam(): UseJamResult {
     [run],
   );
 
-  return { state, isOn, pending, error, ...actions };
+  return useMemo(
+    () => ({ state, isOn, pending, error, ...actions }),
+    [state, isOn, pending, error, actions],
+  );
 }

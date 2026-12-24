@@ -37,6 +37,15 @@ export function useLiveFeed({
   const [polling, setPolling] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const fallbackTimerRef = useRef<number | null>(null);
+  const snapshotJsonRef = useRef<string | null>(null);
+
+  const commitSnapshot = useCallback((next: LiveSnapshot, rawJson?: string) => {
+    const serialized = rawJson ?? JSON.stringify(next);
+    if (serialized === snapshotJsonRef.current) return;
+    snapshotJsonRef.current = serialized;
+    setSnapshot(next);
+    setNow(Date.now());
+  }, []);
 
   const fetchSnapshot = useCallback(async () => {
     try {
@@ -47,15 +56,14 @@ export function useLiveFeed({
       }
       const data: unknown = await res.json();
       if (isLiveSnapshot(data)) {
-        setSnapshot(data);
-        setNow(Date.now());
+        commitSnapshot(data);
       }
     } catch {
       // Keep previous snapshot or null if live endpoint is unreachable
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [commitSnapshot]);
 
   const pollNow = useCallback(async () => {
     setPolling(true);
@@ -67,8 +75,7 @@ export function useLiveFeed({
           try {
             const parsed: unknown = JSON.parse(text);
             if (isLiveSnapshot(parsed)) {
-              setSnapshot(parsed);
-              setNow(Date.now());
+              commitSnapshot(parsed);
               return;
             }
           } catch {
@@ -82,7 +89,7 @@ export function useLiveFeed({
     } finally {
       setPolling(false);
     }
-  }, [fetchSnapshot]);
+  }, [commitSnapshot, fetchSnapshot]);
 
   useEffect(() => {
     let active = true;
@@ -110,9 +117,8 @@ export function useLiveFeed({
       try {
         const parsed: unknown = JSON.parse(raw);
         if (isLiveSnapshot(parsed)) {
-          setSnapshot(parsed);
+          commitSnapshot(parsed);
           setLoading(false);
-          setNow(Date.now());
         }
       } catch {
         // Ignore malformed SSE keepalive/comments
@@ -165,7 +171,7 @@ export function useLiveFeed({
         source.close();
       }
     };
-  }, [fetchSnapshot]);
+  }, [commitSnapshot, fetchSnapshot]);
 
   return useMemo(
     () => ({ snapshot, loading, polling, now, pollNow }),

@@ -42,11 +42,12 @@ use super::api::player::{
     api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
     api_player_transfer, api_player_volume,
 };
+use super::api::query::ReadPool;
 use super::api::server::{api_server_connect, api_server_disconnect, api_server_status};
 use super::api::social::{api_social, api_social_network};
 use super::api::stats::{
-    api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overview,
-    api_profiles, api_rebuild,
+    api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
+    api_overview, api_profiles, api_rebuild,
 };
 use super::api::update::{
     api_update_check, api_update_install, api_update_settings, api_update_status,
@@ -74,6 +75,7 @@ use crate::update::UpdateHub;
 
 #[derive(Clone)]
 pub(super) struct AppState {
+    pub(super) readers: Arc<ReadPool>,
     pub(super) db_path: Arc<PathBuf>,
     pub(super) cache_dir: Arc<PathBuf>,
     pub(super) live: Arc<LiveHub>,
@@ -255,6 +257,7 @@ pub fn build_router_with_options(
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
     let state = AppState {
+        readers: Arc::new(ReadPool::new(&db_path)),
         db_path: Arc::new(db_path),
         cache_dir: Arc::new(cache_dir),
         live,
@@ -300,6 +303,7 @@ pub fn build_router_with_options(
         .route("/contexts", get(api_contexts))
         .route("/rebuild", get(api_rebuild))
         .route("/overlap", get(api_overlap))
+        .route("/overlap/bridge", get(api_overlap_bridge))
         .route("/profiles", get(api_profiles))
         .route("/changes", get(api_changes))
         .route("/social", get(api_social))

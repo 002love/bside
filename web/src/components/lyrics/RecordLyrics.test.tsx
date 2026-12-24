@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RecordLyrics } from './RecordLyrics';
+import { DEFAULT_LYRICS_PREFS, updateLyricsPrefs } from '@/lib/lyricsPrefs';
+import type { TrackLyrics } from '@/types/player';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const LYRICS: TrackLyrics = {
+  track_uri: 'spotify:track:one',
+  sync_type: 'synced',
+  cached: false,
+  lines: [
+    { start_time_ms: 8_000, end_time_ms: 11_000, text: 'Static fades' },
+    { start_time_ms: 12_000, end_time_ms: 15_000, text: 'Hold the rhythm' },
+    { start_time_ms: 40_000, text: 'After the solo' },
+  ],
+};
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  Element.prototype.scrollTo = () => {};
+  updateLyricsPrefs({ ...DEFAULT_LYRICS_PREFS, look: 'record' });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  updateLyricsPrefs(DEFAULT_LYRICS_PREFS);
+});
+
+async function show(positionMs: number, lyrics: TrackLyrics | null = LYRICS) {
+  await act(async () =>
+    root.render(
+      <RecordLyrics
+        song={{ name: 'Borderline', artists: 'Tame Impala', coverUrl: null }}
+        face={{ name: 'Robin', imageUrl: null }}
+        progress={0.4}
+        color="rgb(1, 2, 3)"
+        lyrics={lyrics}
+        loading={false}
+        error={null}
+        onRetry={vi.fn()}
+        positionMs={positionMs}
+        isActivelyPlaying={false}
+        isBuffering={false}
+        canSeek
+        onSeek={vi.fn()}
+      />,
+    ),
+  );
+}
+
+const hero = () => [...container.querySelectorAll('.lyrics-record-word')].map((w) => w.textContent).join('');
+const room = () => container.querySelector('.lyrics-record-room')!;
+const wheel = () =>
+  act(async () => void room().dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 })));
+
+describe('RecordLyrics', () => {
+  it('shows the line being sung and the one after it', async () => {
+    await show(9_000);
+    expect(hero()).toBe('Static fades');
+    expect(container.textContent).toContain('Hold the rhythm');
+    expect(container.textContent).not.toContain('After the solo');
+  });
+
+  it('brings the record in while nobody sings', async () => {
+    await show(13_000);
+    expect(room().hasAttribute('data-break')).toBe(false);
+    await show(20_000);
+    expect(room().hasAttribute('data-break')).toBe(true);
+  });
+
+  it('shows the whole text to somebody who scrolls', async () => {
+    await show(9_000);
+    await wheel();
+    expect(container.querySelectorAll('.lyrics-scroll button')).toHaveLength(3);
+    // The next song begins with its line again.
+    await show(9_000, {
+      ...LYRICS,
+      track_uri: 'spotify:track:two',
+      lines: [{ start_time_ms: 1_000, text: 'Another song' }],
+    });
+    expect(hero()).toContain('Another song');
+  });
+
+  it('shows lyrics without times as a text', async () => {
+    await show(9_000, {
+      ...LYRICS,
+      sync_type: 'unsynced',
+      lines: [{ start_time_ms: null, text: 'One' }, { start_time_ms: null, text: 'Two' }],
+    });
+    expect(container.querySelector('.lyrics-scroll')?.textContent).toContain('OneTwo');
+    expect(room().hasAttribute('data-break')).toBe(false);
+  });
+
+  it('says that there are no lyrics', async () => {
+    await show(9_000, null);
+    expect(container.textContent).toContain('No lyrics for this one');
+  });
+});

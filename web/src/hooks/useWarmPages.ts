@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { buildPeople } from '@/components/friend/people';
 import {
+  buildApiUrl,
   canonicalLiveContextUri,
   contextsUrl,
   historyUrl,
@@ -15,7 +16,7 @@ import {
   playlistTracksUrl,
   PROFILES_URL,
 } from '@/lib/pageRequests';
-import { prefetchResource } from '@/lib/resourceCache';
+import { DEFAULT_STALE_TIME_MS, prefetchResource } from '@/lib/resourceCache';
 import type { AvatarMap, LiveSnapshot } from '@/types/api';
 
 /** Lets the page that is open load first. */
@@ -32,31 +33,66 @@ export interface WarmPagesInput {
 export async function warmPages(input: WarmPagesInput, isActive: () => boolean): Promise<void> {
   const { days, selfUri, avatarMap, snapshot } = input;
 
+  const compactOverlapUrl = buildApiUrl('/api/overlap', {
+    users: null,
+    days,
+    compact: 1,
+    shared_limit: 400,
+  });
+  const statsOverviewUrl = buildApiUrl('/api/overview', {
+    users: selfUri,
+    days,
+    include_friends: selfUri ? 0 : null,
+  });
+  const isPhone =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 767px)').matches;
+
   const steps: (() => Promise<unknown>)[] = [
     async () => {
-      const contexts = await prefetchResource(contextsUrl(null, days), isContextList);
-      // Playlists opens on the first one someone is playing from, or else on the most played.
-      const live = new Set(
-        snapshot?.friends.filter((f) => f.playing).map(canonicalLiveContextUri),
+      const contexts = await prefetchResource(
+        contextsUrl(null, days),
+        isContextList,
+        DEFAULT_STALE_TIME_MS,
       );
-      const first = contexts?.find((c) => live.has(c.context_uri)) ?? contexts?.[0] ?? null;
+      if (isPhone || !contexts || contexts.length === 0) return;
+      // Playlists prioritizes the live context with the most active listeners, then play count.
+      const liveCounts = new Map<string, number>();
+      for (const friend of snapshot?.friends ?? []) {
+        if (!friend.playing) continue;
+        const uri = canonicalLiveContextUri(friend);
+        if (!uri) continue;
+        liveCounts.set(uri, (liveCounts.get(uri) ?? 0) + 1);
+      }
+      let first = contexts[0];
+      let bestLiveCount = liveCounts.get(first.context_uri) ?? 0;
+      for (let i = 1; i < contexts.length; i += 1) {
+        const count = liveCounts.get(contexts[i].context_uri) ?? 0;
+        if (count > bestLiveCount) {
+          bestLiveCount = count;
+          first = contexts[i];
+        }
+      }
       const tracksUrl = playlistTracksUrl(first, null, null, days);
-      if (tracksUrl) await prefetchResource(tracksUrl, isTrackList);
+      if (tracksUrl) await prefetchResource(tracksUrl, isTrackList, DEFAULT_STALE_TIME_MS);
     },
-    () => prefetchResource(historyUrl(null, days), isHistoryPage),
+    () => prefetchResource(historyUrl(null, days), isHistoryPage, DEFAULT_STALE_TIME_MS),
     async () => {
-      const profiles = await prefetchResource(PROFILES_URL, isProfileList);
+      const profiles = await prefetchResource(PROFILES_URL, isProfileList, DEFAULT_STALE_TIME_MS);
       const person = buildPeople({ profiles: profiles ?? [], avatarMap, snapshot, selfUri })[0];
       if (!person) return;
-      await prefetchResource(overviewUrl(person.uri, days), isOverview);
+      await prefetchResource(overviewUrl(person.uri, days), isOverview, DEFAULT_STALE_TIME_MS);
       if (selfUri && !person.isSelf) {
-        await prefetchResource(overlapUrl(`${selfUri},${person.uri}`, days), isOverlapReport);
+        await prefetchResource(
+          overlapUrl(`${selfUri},${person.uri}`, days),
+          isOverlapReport,
+          DEFAULT_STALE_TIME_MS,
+        );
       }
     },
-    () => prefetchResource(overviewUrl(selfUri, days), isOverview),
-    // Stats compares the period with the one before it.
-    async () => days != null && prefetchResource(overviewUrl(selfUri, days * 2), isOverview),
-    () => prefetchResource(overlapUrl(null, days), isOverlapReport),
+    () => prefetchResource(statsOverviewUrl, isOverview, DEFAULT_STALE_TIME_MS),
+    () => prefetchResource(compactOverlapUrl, isOverlapReport, DEFAULT_STALE_TIME_MS),
   ];
   for (const step of steps) {
     if (!isActive()) return;
