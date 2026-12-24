@@ -32,6 +32,7 @@ import {
   togglePlayback as apiTogglePlayback,
   transferPlayback as apiTransferPlayback,
 } from '@/lib/playerApi';
+import { CLOCK_CHECK_MS, measureClockAhead, toBrowserClock } from '@/lib/serverClock';
 import type {
   PlayCommandPayload,
   PlayerCommandResponse,
@@ -214,6 +215,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   const lastStructuralKeyRef = useRef<string | null>(null);
   const lastClockKeyRef = useRef<string | null>(null);
   const actionSeqRef = useRef(0);
+  const clockAheadRef = useRef(0);
   const optimisticSeekRef = useRef<{
     targetMs: number;
     setAtMs: number;
@@ -266,7 +268,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   const applySnapshot = useCallback((rawNext: PlayerSnapshot) => {
     if (!mountedRef.current) return;
     const nowMs = Date.now();
-    let next = rawNext;
+    let next = toBrowserClock(rawNext, clockAheadRef.current);
 
     const seekGuard = optimisticSeekRef.current;
     if (seekGuard) {
@@ -416,6 +418,29 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       }
     };
   }, [applySnapshot, enabled, fallbackPollMs, fetchSnapshot]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    let checkedAt = 0;
+    const check = async () => {
+      if (document.visibilityState === 'hidden' || Date.now() - checkedAt < CLOCK_CHECK_MS) return;
+      checkedAt = Date.now();
+      const aheadMs = await measureClockAhead();
+      if (!active || aheadMs === null || aheadMs === clockAheadRef.current) return;
+      clockAheadRef.current = aheadMs;
+      void fetchSnapshot();
+    };
+    void check();
+    const id = window.setInterval(() => void check(), CLOCK_CHECK_MS);
+    const onVisible = () => void check();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [enabled, fetchSnapshot]);
 
   const runCommand = useCallback(
     async (

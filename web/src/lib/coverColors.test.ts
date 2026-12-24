@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fieldFromPixels, glowPixels, oklabToRgb, rgbToOklab } from './coverColors';
+import { fieldFromPixels, glowPixels, lampColors, oklabToRgb, rgbToOklab } from './coverColors';
 
 type Rgb = [number, number, number];
 
@@ -102,5 +102,51 @@ describe('oklab', () => {
         expect(Math.abs(channel - rgb[i])).toBeLessThan(1.5),
       );
     }
+  });
+});
+
+describe('lampColors', () => {
+  const light = (rgb: Rgb) => rgbToOklab(...rgb)[0];
+
+  it('has a lamp for each color the cover is made of, the largest first', () => {
+    const lamps = lampColors(
+      picture(48, (x) => (x < 24 ? [30, 70, 200] : x < 38 ? [200, 40, 40] : [10, 10, 12])),
+    );
+    expect(lamps).toHaveLength(4);
+    expect(Math.abs(hue(lamps[0]) - hue([30, 70, 200]))).toBeLessThan(12);
+    expect(Math.abs(hue(lamps[1]) - hue([200, 40, 40]))).toBeLessThan(12);
+    // The other two are these again, a little lighter or darker.
+    expect(Math.abs(hue(lamps[2]) - hue(lamps[0]))).toBeLessThan(12);
+    expect(light(lamps[2])).not.toBeCloseTo(light(lamps[0]), 2);
+  });
+
+  it('shines even for a dark cover, like its strongest color', () => {
+    const lamps = lampColors(picture(48, (x) => (x % 8 === 0 ? [120, 20, 140] : [14, 8, 16])));
+    for (const lamp of lamps) expect(light(lamp)).toBeGreaterThan(0.45);
+    expect(chroma(lamps[0])).toBeGreaterThan(0.1);
+  });
+
+  it('stays grey for a grey cover, and shows a small strong color too', () => {
+    for (const lamp of lampColors(picture(48, (x) => [x * 5, x * 5, x * 5]))) {
+      expect(chroma(lamp)).toBeLessThan(0.01);
+    }
+    const sticker = lampColors(
+      picture(48, (x, y) => (x < 10 && y < 10 ? [220, 20, 20] : [120, 120, 120])),
+    );
+    expect(chroma(sticker[0])).toBeLessThan(0.02);
+    expect(chroma(sticker[1])).toBeGreaterThan(0.15);
+  });
+
+  it('turns yellow to amber, as a dim yellow would be olive', () => {
+    const [lamp] = lampColors(picture(48, () => [232, 200, 64]));
+    expect(hue(lamp)).toBeLessThan(80);
+    expect(hue(lamp)).toBeGreaterThan(55);
+    const [green] = lampColors(picture(48, () => [40, 180, 80]));
+    expect(Math.abs(hue(green) - hue([40, 180, 80]))).toBeLessThan(3);
+  });
+
+  it('has a light even for a black or an empty picture', () => {
+    expect(lampColors(picture(8, () => [0, 0, 0]))).toHaveLength(4);
+    expect(lampColors(new Uint8ClampedArray(64))).toHaveLength(4);
   });
 });

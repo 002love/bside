@@ -1,3 +1,4 @@
+import { lastBefore, mixVoices, ramp, type Beat } from '@/lib/moodMix';
 import type { MoodKind, SongDrop, TrackMood } from '@/types/player';
 
 /**
@@ -20,14 +21,33 @@ export interface MoodFrame {
   /** How fast the light drifts, and the record turns. 1 is their usual speed. */
   speed: number;
   spin: number;
-  /** Grooves that run outwards from the cover. */
+  /** Waves of light that run outwards over the grooves of the record. */
   rings: readonly { size: number; opacity: number }[];
+  /** The lamps around the room, from 0 to 1: from below, and from both sides. */
+  floor: number;
+  left: number;
+  right: number;
+  /** How far the sides come in, from 0 to 1. */
+  close: number;
+  /** One lamp for each of the song's own harmonies. */
+  chords: readonly number[];
+  /** The light of single notes. A note keeps its place in the list as long as it is there. */
+  notes: readonly (NoteLight | null)[];
+  notesFrom: NotesFrom;
 }
 
-interface Hit {
-  flare: number;
-  zoom: number;
-  kick: number;
+/** Notes shine up from below, or from behind the cover where the bass has the floor. */
+export type NotesFrom = 'below' | 'cover';
+
+export interface NoteLight {
+  /** From 0 for C to 11 for B. */
+  name: number;
+  light: number;
+  /** From 0 when it is struck to 1 when it is gone. */
+  age: number;
+}
+
+interface Envelope {
   /** Until it is there in full. */
   attackMs: number;
   /** Until a third of it is left. */
@@ -35,66 +55,114 @@ interface Hit {
 }
 
 interface MoodStyle {
-  beat: Hit;
-  drop: Hit;
+  /** From below, with the bass. `hum` is what stays on between fast kicks. */
+  kick: Envelope & { light: number; hum: number; zoom: number };
+  /** From the sides, one after the other. */
+  snare: Envelope & { light: number };
+  /** What the cover and the record feel. */
+  punch: Envelope & { kick: number };
+  note: Envelope & { light: number; from: NotesFrom };
+  chord: { light: number; moveMs: number };
+  /** The sides while the song is a wall of sound. */
+  wall: number;
+  drop: Envelope & { flare: number; zoom: number; kick: number };
+  /** How much darker the room is all the time, for the lamps to have something to light. */
+  room: number;
   /** How dark it is before a drop. */
   build: number;
-  /** How dark it is where the song is quiet. */
+  /** How dark it is where the song is quiet, and while it stops for a moment. */
   dim: number;
+  stop: number;
   swing: number;
   shake: number;
-  rings: boolean;
+  /** Waves with every kick, and not only with a drop. */
+  waves: boolean;
 }
 
 const STYLES: Record<MoodKind, MoodStyle> = {
-  // The room of a club: dark before the drop, and then every beat sends out a groove.
+  // The room of a club: the floor beats, the light gathers before the drop and then it opens.
   dance: {
-    beat: { flare: 0.2, zoom: 0.03, kick: 0.3, attackMs: 40, fadeMs: 200 },
-    drop: { flare: 1, zoom: 0.2, kick: 1.2, attackMs: 40, fadeMs: 700 },
+    kick: { attackMs: 35, fadeMs: 210, light: 0.75, hum: 0.3, zoom: 0.022 },
+    snare: { attackMs: 25, fadeMs: 170, light: 0.45 },
+    punch: { attackMs: 30, fadeMs: 150, kick: 0.45 },
+    note: { attackMs: 40, fadeMs: 480, light: 0.8, from: 'cover' },
+    chord: { light: 0.5, moveMs: 700 },
+    wall: 0.35,
+    drop: { attackMs: 40, fadeMs: 700, flare: 1, zoom: 0.2, kick: 1.2 },
+    room: 0.5,
     build: 0.9,
     dim: 0.45,
+    stop: 0.7,
     swing: 0,
     shake: 0,
-    rings: true,
+    waves: true,
   },
-  // Short and hard, and it shakes.
+  // Drums hit from the sides, guitars close in, and it shakes.
   hard: {
-    beat: { flare: 0.14, zoom: 0.045, kick: 0.45, attackMs: 30, fadeMs: 130 },
-    drop: { flare: 1, zoom: 0.28, kick: 1.6, attackMs: 30, fadeMs: 450 },
+    kick: { attackMs: 25, fadeMs: 140, light: 0.5, hum: 0.35, zoom: 0.02 },
+    snare: { attackMs: 18, fadeMs: 150, light: 0.8 },
+    punch: { attackMs: 22, fadeMs: 110, kick: 0.6 },
+    note: { attackMs: 35, fadeMs: 420, light: 0.9, from: 'cover' },
+    chord: { light: 0.4, moveMs: 450 },
+    wall: 0.75,
+    drop: { attackMs: 30, fadeMs: 450, flare: 1, zoom: 0.26, kick: 1.6 },
+    room: 0.45,
     build: 0.7,
-    dim: 0.35,
+    dim: 0.4,
+    stop: 0.75,
     swing: 0,
     shake: 1,
-    rings: false,
+    waves: false,
   },
-  // Nods along, from one side to the other.
+  // The bass swells and stays, and the light nods along.
   rap: {
-    beat: { flare: 0.1, zoom: 0.02, kick: 0.5, attackMs: 40, fadeMs: 190 },
-    drop: { flare: 0.8, zoom: 0.16, kick: 1.3, attackMs: 40, fadeMs: 600 },
-    build: 0.85,
+    kick: { attackMs: 45, fadeMs: 420, light: 0.9, hum: 0.2, zoom: 0.024 },
+    snare: { attackMs: 22, fadeMs: 170, light: 0.45 },
+    punch: { attackMs: 35, fadeMs: 180, kick: 0.6 },
+    note: { attackMs: 45, fadeMs: 520, light: 0.75, from: 'cover' },
+    chord: { light: 0.45, moveMs: 700 },
+    wall: 0.3,
+    drop: { attackMs: 40, fadeMs: 600, flare: 0.8, zoom: 0.16, kick: 1.3 },
+    room: 0.45,
+    build: 0.8,
     dim: 0.4,
+    stop: 0.7,
     swing: 1,
     shake: 0,
-    rings: false,
+    waves: false,
   },
   warm: {
-    beat: { flare: 0.1, zoom: 0.014, kick: 0, attackMs: 90, fadeMs: 330 },
-    drop: { flare: 0.65, zoom: 0.12, kick: 0.5, attackMs: 120, fadeMs: 1_500 },
+    kick: { attackMs: 50, fadeMs: 280, light: 0.45, hum: 0.2, zoom: 0.012 },
+    snare: { attackMs: 35, fadeMs: 230, light: 0.35 },
+    punch: { attackMs: 45, fadeMs: 200, kick: 0.25 },
+    note: { attackMs: 50, fadeMs: 700, light: 0.85, from: 'cover' },
+    chord: { light: 0.55, moveMs: 900 },
+    wall: 0.45,
+    drop: { attackMs: 120, fadeMs: 1_500, flare: 0.65, zoom: 0.12, kick: 0.5 },
+    room: 0.25,
     build: 0.45,
     dim: 0.3,
+    stop: 0.45,
     swing: 0.4,
     shake: 0,
-    rings: false,
+    waves: false,
   },
-  // No beats: the light opens up slowly, and goes with the voice.
+  // No drums: the light opens up slowly, and goes with the chords and the single notes.
   soft: {
-    beat: { flare: 0, zoom: 0, kick: 0, attackMs: 1, fadeMs: 1 },
-    drop: { flare: 0.6, zoom: 0.14, kick: 0, attackMs: 1_100, fadeMs: 3_800 },
+    kick: { attackMs: 1, fadeMs: 1, light: 0, hum: 0, zoom: 0 },
+    snare: { attackMs: 1, fadeMs: 1, light: 0 },
+    punch: { attackMs: 1, fadeMs: 1, kick: 0 },
+    note: { attackMs: 120, fadeMs: 1_300, light: 0.7, from: 'below' },
+    chord: { light: 0.45, moveMs: 1_600 },
+    wall: 0.15,
+    drop: { attackMs: 1_100, fadeMs: 3_800, flare: 0.6, zoom: 0.14, kick: 0 },
+    room: 0,
     build: 0.35,
     dim: 0.5,
+    stop: 0,
     swing: 0,
     shake: 0,
-    rings: false,
+    waves: false,
   },
 };
 
@@ -103,6 +171,19 @@ const CALM = 0.45;
 
 export const RING_COUNT = 5;
 const RING_LIFE_MS = 2_300;
+export const CHORD_COUNT = 4;
+export const NOTE_COUNT = 6;
+/** Below this the song only opens up, as it does with a chorus. From there on it is a drop. */
+const DROP_POWER = 45;
+/** Everything goes dark for a moment before it hits. */
+const HUSH_MS = 380;
+/** For so long the room stays brighter after a drop. */
+const HEAT_MS = 7_000;
+/** Faster than this, one nods to every second beat. */
+const FASTEST_NOD_MS = 410;
+
+const NO_CHORDS: readonly number[] = Array.from({ length: CHORD_COUNT }, () => 0);
+const NO_NOTES: readonly null[] = Array.from({ length: NOTE_COUNT }, () => null);
 
 export const STILL: MoodFrame = {
   shade: 0,
@@ -114,31 +195,37 @@ export const STILL: MoodFrame = {
   speed: 1,
   spin: 1,
   rings: [],
+  floor: 0,
+  left: 0,
+  right: 0,
+  close: 0,
+  chords: NO_CHORDS,
+  notes: NO_NOTES,
+  notesFrom: 'below',
 };
 
-const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const smoothstep = (from: number, to: number, value: number) => {
-  const share = clamp01((value - from) / (to - from));
+  const share = ramp(from, to, value);
   return share * share * (3 - 2 * share);
 };
 
-/** The last one that is not after `ms`, or -1. */
-function lastBefore(count: number, at: (index: number) => number, ms: number): number {
-  let low = 0;
-  let high = count;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (at(middle) <= ms) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
-}
-
 /** How much of a hit is there so long after it, from 0 to 1. */
-function strike({ attackMs, fadeMs }: Hit, sinceMs: number): number {
+function strike({ attackMs, fadeMs }: Envelope, sinceMs: number): number {
   if (sinceMs < 0) return 0;
   if (sinceMs < attackMs) return smoothstep(0, attackMs, sinceMs);
   return Math.exp(-(sinceMs - attackMs) / fadeMs);
+}
+
+/** The light of the last few hits. A soft one does not cut off a hard one before it. */
+function lightOf(beats: readonly Beat[], envelope: Envelope): (ms: number) => number {
+  return (ms) => {
+    const last = lastBefore(beats.length, (index) => beats[index].at, ms);
+    let light = 0;
+    for (let i = last; i >= 0 && i > last - 4; i--) {
+      light = Math.max(light, beats[i].light * strike(envelope, ms - beats[i].at));
+    }
+    return light;
+  };
 }
 
 /** Always the same direction for the same beat. */
@@ -147,80 +234,191 @@ function directionOf(index: number): readonly [number, number] {
   return [Math.cos(angle), Math.sin(angle)];
 }
 
+/** Reads a curve with a value from 0 to 100 every so many milliseconds. */
+function curveOf(values: readonly number[], stepMs: number, unknown: number) {
+  return (ms: number): number => {
+    if (values.length === 0) return unknown;
+    const at = Math.min(values.length - 1, Math.max(0, ms / stepMs - 0.5));
+    const left = Math.floor(at);
+    const right = Math.min(values.length - 1, left + 1);
+    return (values[left] + (values[right] - values[left]) * (at - left)) / 100;
+  };
+}
+
+/** The average around every value. */
+function smoothed(values: readonly number[], around: number): number[] {
+  const sums = [0];
+  for (const value of values) sums.push(sums[sums.length - 1] + value);
+  return values.map((_, index) => {
+    const from = Math.max(0, index - around);
+    const to = Math.min(values.length, index + around + 1);
+    return (sums[to] - sums[from]) / (to - from);
+  });
+}
+
+/** Whether anything is known about a song that could move the page. */
+export function hasMood(mood: TrackMood): boolean {
+  return [mood.beats_ms, mood.energy, mood.drops, mood.kicks, mood.notes, mood.chords].some(
+    (part) => part.length > 0,
+  );
+}
+
 /** Reads what happens at a moment of the song. */
 export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodFrame {
-  const { beats_ms: beats, drops, energy, energy_step_ms: stepMs } = mood;
+  if (!hasMood(mood)) return () => STILL;
+  const { drops, chords, energy, energy_step_ms: stepMs } = mood;
   const style = STYLES[mood.kind] ?? STYLES.warm;
   const amount = isCalm ? CALM : 1;
-  if (!energy.length && !drops.length && !beats.length) return () => STILL;
 
-  const energyAt = (ms: number): number => {
-    if (energy.length === 0) return 1;
-    const at = Math.min(energy.length - 1, Math.max(0, ms / stepMs - 0.5));
-    const left = Math.floor(at);
-    const right = Math.min(energy.length - 1, left + 1);
-    return (energy[left] + (energy[right] - energy[left]) * (at - left)) / 100;
-  };
+  const voices = mixVoices(mood);
+  const kickLight = lightOf(voices.kicks, style.kick);
+  const leftLight = lightOf(voices.snares.filter((beat) => beat.side === 'left'), style.snare);
+  const rightLight = lightOf(voices.snares.filter((beat) => beat.side === 'right'), style.snare);
+  const punchOf = lightOf(voices.punches, style.punch);
+  const hasDrums = voices.kicks.length > 0 || voices.snares.length > 0;
+
+  // How loud the part is, without its single drums, and how loud it is right now.
+  const partAt = curveOf(smoothed(energy, Math.round(700 / stepMs)), stepMs, 1);
+  const nowAt = curveOf(energy, stepMs, 1);
+  const wallAt = curveOf(mood.wall, stepMs, 0);
   // Keep the first loud sample from lighting the end of a quiet passage early.
-  const levelAt = (ms: number, next?: SongDrop) =>
-    energyAt(next ? Math.min(ms, next.at_ms - stepMs) : ms);
-  // Beats are for the loud parts. In the others they would only be restless.
-  const beatWeight = (level: number) => smoothstep(0.5, 0.92, level);
+  const levelAt = (ms: number, next?: SongDrop) => {
+    const until = next ? next.at_ms - stepMs : Infinity;
+    return ms > until - 700 ? Math.min(partAt(ms), nowAt(Math.min(ms, until))) : partAt(ms);
+  };
+  const stopAt = (ms: number) => {
+    if (!style.stop || energy.length === 0 || ms < 2_000) return 0;
+    return smoothstep(0.35, 0.75, partAt(ms - 1_100) - nowAt(ms));
+  };
+
+  // A song may nod at every second beat only.
+  const gaps = mood.beats_ms.slice(1).map((at, index) => at - mood.beats_ms[index]);
+  const gap = [...gaps].sort((a, b) => a - b)[gaps.length >> 1] ?? 0;
+  const beats = gap < FASTEST_NOD_MS ? mood.beats_ms.filter((_, i) => i % 2 === 0) : mood.beats_ms;
 
   const powerOf = (drop: SongDrop) => 0.35 + 0.65 * (drop.power / 100);
+  const isDrop = (drop: SongDrop) => drop.power >= DROP_POWER;
+  /** A chorus lights up slower and less, as it is no surprise. */
+  const opening = (drop: SongDrop): Envelope =>
+    isDrop(drop)
+      ? style.drop
+      : { attackMs: Math.max(420, style.drop.attackMs), fadeMs: Math.max(1_600, style.drop.fadeMs) };
   // Dim whatever light is left, even if the song was already quiet before the build.
   const shadeAt = (level: number, build: number) => {
-    const dim = style.dim * (1 - level);
+    const dim = style.room + (1 - style.room) * style.dim * (1 - level);
     return dim + (1 - dim) * style.build * build;
   };
-  // A drop can fall between beats, or have no reliable beat grid at all. Give it its
-  // own wave at the exact hit and skip any beat close enough to double it.
-  const waves: { at: number; opacity: number }[] = [];
-  if (style.rings && !isCalm) {
-    let index = 0;
-    for (const at of beats) {
-      while (index < drops.length && drops[index].at_ms < at) index++;
-      const next = drops[index];
-      const previous = drops[index - 1];
-      if ((next && next.at_ms - at < 120) || (previous && at - previous.at_ms < 120)) continue;
-      const opacity = 0.26 * beatWeight(levelAt(at, next));
-      if (opacity > 0) waves.push({ at, opacity });
+
+  // A wave for every drop, and for every kick on the beat where one dances.
+  const waves: Beat[] = [];
+  if (!isCalm && mood.kind !== 'soft') {
+    if (style.waves) {
+      for (const kick of voices.kicks) {
+        const isNextToDrop = drops.some((drop) => Math.abs(drop.at_ms - kick.at) < 400);
+        const last = waves[waves.length - 1];
+        if (isNextToDrop || kick.light < 0.35 || (last && kick.at - last.at < 400)) continue;
+        waves.push({ at: kick.at, light: 0.3 * Math.min(1, kick.light) });
+      }
     }
-    for (const hit of drops) waves.push({ at: hit.at_ms, opacity: 0.8 * powerOf(hit) });
+    for (const drop of drops) {
+      if (isDrop(drop)) waves.push({ at: drop.at_ms, light: 0.8 * powerOf(drop) });
+    }
     waves.sort((a, b) => a.at - b.at);
   }
 
+  const chordsAt = (ms: number, light: number): number[] => {
+    const lamps = Array.from({ length: CHORD_COUNT }, () => 0);
+    const index = lastBefore(chords.length, (i) => chords[i][0], ms);
+    if (index < 0) return lamps;
+    const [at, chord] = chords[index];
+    const until = chords[index + 1]?.[0] ?? Infinity;
+    // It is there in full before the next one comes, so nothing ever jumps.
+    const moved = smoothstep(0, Math.min(style.chord.moveMs, until - at), ms - at);
+    if (index > 0) lamps[chords[index - 1][1] % CHORD_COUNT] += (1 - moved) * light;
+    lamps[chord % CHORD_COUNT] += moved * light;
+    return lamps;
+  };
+
+  const noteLifeMs = style.note.attackMs + style.note.fadeMs * 3.2;
+  const notesAt = (ms: number, light: number): (NoteLight | null)[] => {
+    const lights: (NoteLight | null)[] = [...NO_NOTES];
+    const { notes } = voices;
+    const last = lastBefore(notes.length, (index) => notes[index].at, ms);
+    for (let i = last; i >= 0 && i > last - NOTE_COUNT; i--) {
+      const since = ms - notes[i].at;
+      if (since >= noteLifeMs) break;
+      const age = since / noteLifeMs;
+      // To nothing at the end, not only to a third.
+      const left = strike(style.note, since) * (1 - age ** 4);
+      lights[i % NOTE_COUNT] = {
+        name: notes[i].name,
+        light: Math.min(1, notes[i].light) * left * light,
+        age,
+      };
+    }
+    return lights;
+  };
+
   return (ms) => {
-    const beatIndex = lastBefore(beats.length, (index) => beats[index], ms);
-    const beatAt = beats[beatIndex] ?? -Infinity;
     const dropIndex = lastBefore(drops.length, (index) => drops[index].at_ms, ms);
     const last = drops[dropIndex];
     const next = drops[dropIndex + 1];
     const level = levelAt(ms, next);
-    const loud = beatWeight(level);
-    const beat = strike(style.beat, ms - beatAt) * loud;
-    const drop = last ? strike(style.drop, ms - last.at_ms) * powerOf(last) : 0;
-
-    let build = 0;
-    if (next && ms > next.quiet_from_ms) {
-      build = clamp01((ms - next.quiet_from_ms) / (next.at_ms - next.quiet_from_ms));
-    }
-    const shade = shadeAt(level, next ? powerOf(next) * build ** 1.6 : 0);
-    // A drop that takes its time lets go of the dark just as slowly.
-    const leftOver =
-      last && ms - last.at_ms < style.drop.attackMs
-        ? shadeAt(levelAt(last.at_ms, last), powerOf(last)) *
-          (1 - smoothstep(0, style.drop.attackMs, ms - last.at_ms))
+    const stop = stopAt(ms) * style.stop;
+    const wall = wallAt(ms) * style.wall;
+    const drop = last ? strike(opening(last), ms - last.at_ms) * powerOf(last) : 0;
+    const flare = last && !isDrop(last) ? drop * 0.55 : drop;
+    // It comes up with the drop, or a slow song would jump.
+    const heat =
+      last && isDrop(last)
+        ? strike({ attackMs: style.drop.attackMs, fadeMs: HEAT_MS }, ms - last.at_ms) * powerOf(last)
         : 0;
 
-    const nextBeatAt = beats[beatIndex + 1] ?? Infinity;
-    const phase = clamp01((ms - beatAt) / (nextBeatAt - beatAt));
+    let build = 0;
+    let hush = 0;
+    if (next && isDrop(next) && ms > next.quiet_from_ms) {
+      const length = next.at_ms - next.quiet_from_ms;
+      if (length > HUSH_MS) {
+        build = ramp(0, length, ms - next.quiet_from_ms) * powerOf(next);
+        if (mood.kind !== 'soft') hush = smoothstep(next.at_ms - HUSH_MS, next.at_ms - 120, ms);
+      }
+    }
+    const gathered = build ** 1.6;
+    // A slow song does not let go of what has gathered in one moment.
+    const isLettingGo = last && mood.kind === 'soft' && isDrop(last) && last.quiet_from_ms < last.at_ms;
+    const tight = isLettingGo
+      ? Math.max(build, powerOf(last) * (1 - smoothstep(0, style.drop.attackMs, ms - last.at_ms)))
+      : build;
+    const shade = Math.max(shadeAt(level, gathered), stop, hush * style.build);
+    // A drop that takes its time lets go of the dark just as slowly.
+    const openMs = last ? opening(last).attackMs : 0;
+    const leftOver =
+      last && ms - last.at_ms < openMs
+        ? shadeAt(levelAt(last.at_ms, last), isDrop(last) && last.quiet_from_ms < last.at_ms ? powerOf(last) : 0) *
+          (1 - smoothstep(0, openMs, ms - last.at_ms))
+        : 0;
+
+    const beatIndex = lastBefore(beats.length, (index) => beats[index], ms);
+    const beatAt = beats[beatIndex] ?? -Infinity;
+    const phase = ramp(beatAt, beats[beatIndex + 1] ?? Infinity, ms);
     const side = beatIndex % 2 === 0 ? 1 : -1;
+    const loud = smoothstep(0.4, 0.85, level);
     const swing = beatIndex < 0 ? 0 : side * (1 - 2 * smoothstep(0, 1, phase)) * loud * style.swing;
 
-    const kick = Math.max(beat * style.beat.kick, drop * style.drop.kick);
-    const [x, y] = directionOf(beatIndex);
-    const shake = kick * style.shake * (isCalm ? 0 : 1);
+    // In the dark before a drop and in a stop there is nobody left to hit anything.
+    const lamps = amount * (1 - Math.max(hush, stop));
+    const thump = isCalm ? 0 : kickLight(ms);
+    const punch = isCalm ? 0 : punchOf(ms);
+    const hum = hasDrums ? voices.humAt(ms) * style.kick.hum : 0;
+    const gather = tight ** 1.6 * (isCalm ? 0.6 : 1);
+    const held = Math.max(wall, gather * 0.95);
+    const sideOf = (light: number) =>
+      lamps * Math.min(1, held * 0.75 + light * style.snare.light * (1 + 0.3 * heat));
+
+    const kick = Math.max(punch * style.punch.kick, drop * style.drop.kick);
+    const punches = lastBefore(voices.punches.length, (index) => voices.punches[index].at, ms);
+    const [x, y] = directionOf(punches);
+    const shake = isCalm ? 0 : kick * style.shake;
 
     const rings: { size: number; opacity: number }[] = [];
     const latest = lastBefore(waves.length, (index) => waves[index].at, ms);
@@ -230,21 +428,29 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
       if (age >= 1) break;
       rings.push({
         size: 0.06 + 0.94 * (1 - (1 - age) ** 1.7),
-        opacity: (1 - age) ** 1.6 * wave.opacity,
+        opacity: (1 - age) ** 1.6 * wave.light,
       });
     }
 
+    const chordLight = style.chord.light * (0.45 + 0.55 * level) * (1 + 0.6 * heat) * (1 - 0.8 * tight);
     return {
-      shade: amount * Math.max(leftOver, shade * (1 - drop)),
-      flare: amount * clamp01(Math.max(beat * style.beat.flare, drop * style.drop.flare)),
-      zoom: amount * Math.max(beat * style.beat.zoom, drop * style.drop.zoom),
+      shade: amount * Math.max(leftOver, shade * (1 - drop) * (1 - 0.35 * Math.max(wall, heat))),
+      flare: amount * Math.min(1, Math.max(flare * style.drop.flare, heat * 0.2, wall * 0.3)),
+      zoom: amount * Math.max(thump * style.kick.zoom, flare * style.drop.zoom),
       swing: amount * swing,
       kick: amount * kick,
       shake: [x * shake, y * shake],
       speed: Math.max(0.1, 1 + amount * (level * 1.6 - build * 1.4 + drop * 4)),
       // Held back like a DJ would, and let go.
-      spin: Math.max(0.1, 1 + amount * (drop * 3 - build ** 1.6 * 0.9)),
+      spin: Math.max(0.1, 1 + amount * (drop * 3 - gathered * 0.9 - stop * 0.9)),
       rings,
+      floor: lamps * Math.min(1, Math.max(hum, gather * 0.6) + thump * style.kick.light * (1 - hum)),
+      left: isCalm ? lamps * held * 0.75 : sideOf(leftLight(ms)),
+      right: isCalm ? lamps * held * 0.75 : sideOf(rightLight(ms)),
+      close: Math.max(wall, gather),
+      chords: chordsAt(ms, lamps * Math.min(1, chordLight)),
+      notes: notesAt(ms, lamps * style.note.light),
+      notesFrom: style.note.from,
     };
   };
 }

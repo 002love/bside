@@ -187,20 +187,32 @@ export type MoodKind = 'dance' | 'hard' | 'rap' | 'soft' | 'warm';
 
 export interface SongDrop {
   at_ms: number;
-  /** Since when the song has been building up to it. */
+  /** Since when the song has been building up to it. The same moment if it comes out of nowhere. */
   quiet_from_ms: number;
-  /** From 0 to 100. */
+  /** From 0 to 100. Below about 45 the song only opens up, as with many a chorus. */
   power: number;
 }
 
-/** What happens in a song. Everything is empty if Spotify does not know. */
+/**
+ * What happens in a song. Everything is empty if Spotify does not know. Times are in milliseconds,
+ * everything else goes from 0 to 100.
+ */
 export interface TrackMood {
   track_uri: string;
   kind: MoodKind;
   /** Empty if there is no steady beat. */
   beats_ms: number[];
+  /** When a drum is hit, and how hard: the low one, and the one that cracks. */
+  kicks: [at: number, power: number][];
+  snares: [at: number, power: number][];
+  /** When a note stands out, which one from 0 for C to 11 for B, and how much. */
+  notes: [at: number, name: number, power: number][];
+  /** When the harmony changes, and to which of the song's own four, from 0. */
+  chords: [at: number, chord: number][];
   energy_step_ms: number;
-  /** From 0 to 100, compared with the loud parts of the same song. */
+  /** Compared with the loud parts of the same song. */
   energy: number[];
+  /** How much of a wall of sound it is, in the same steps. Empty if it never is one. */
+  wall: number[];
   drops: SongDrop[];
 }

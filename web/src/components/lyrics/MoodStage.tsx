@@ -21,18 +21,25 @@ import { useSongClock } from '@/hooks/useSongClock';
 import { useTrackMood } from '@/hooks/useTrackMood';
 import { prefersReducedMotion } from '@/lib/glide';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
-import { STILL, readMood, type MoodFrame } from '@/lib/mood';
+import { STILL, hasMood, readMood, type MoodFrame } from '@/lib/mood';
+import { drawLamps, type Room } from '@/lib/moodLamps';
 import type { TrackMood } from '@/types/player';
 
-/** Below this the cover is only a small picture in a corner, and nothing should start there. */
-const MIN_ORIGIN_PX = 120;
-/** The size of `.mood-ring`, and how large it gets, compared with the longer side of the screen. */
+/** Below this the cover is only a small picture in a corner, and no light should come from there. */
+const MIN_COVER_PX = 120;
+/** The cover can move without a change of its size, so its place is looked up again now and then. */
+const MEASURE_MS = 1_500;
+/** The size of `.mood-ring`. */
 const RING_BASE_PX = 256;
-const RING_REACH = 2;
 /** Below this opacity a ring is invisible, so hide it to skip full-screen compositing. */
 const RING_MIN_OPACITY = 0.001;
 /** Setting the speed of an animation is not free, and small differences do not show. */
 const SPEED_STEP = 0.12;
+/**
+ * A picture takes a moment to get to the screen, and light seems to be with the sound when it is
+ * brightest and not when it begins. So everything is shown this much earlier.
+ */
+const LEAD_MS = 28;
 /** The song takes hold of the page, and lets go of it, in this time. */
 const FADE_MS = 500;
 
@@ -109,13 +116,9 @@ function drawRings(
   }
 }
 
-interface RingsEntry {
-  root: HTMLElement | null;
+interface LampsEntry extends Room {
   children: HTMLElement[];
-  originX: number;
-  originY: number;
-  reach: number;
-  lastTransform: string;
+  share: number;
 }
 
 interface GroovesEntry {
@@ -144,8 +147,8 @@ function sameElements(a: Set<HTMLElement>, b: Set<HTMLElement>): boolean {
  * changes so 60fps frames perform zero synchronous layout reads.
  */
 class StageGeometryCache {
-  readonly rings = new Map<HTMLElement, RingsEntry>();
   readonly grooves = new Map<HTMLElement, GroovesEntry>();
+  readonly lamps = new Map<HTMLElement, LampsEntry>();
   coverEl: HTMLElement | null = null;
   dirty = true;
   private observer: ResizeObserver | null = null;
@@ -160,14 +163,10 @@ class StageGeometryCache {
     if (this.dirty) return true;
     if (firstOf(parts.get('cover')) !== this.coverEl) return true;
 
-    const ringsSet = parts.get('rings');
-    const ringsCount = ringsSet?.size ?? 0;
-    if (ringsCount !== this.rings.size) return true;
-    if (ringsSet) {
-      for (const el of ringsSet) {
-        const entry = this.rings.get(el);
-        if (!entry || entry.children.length !== el.children.length) return true;
-      }
+    const lampsSet = parts.get('lamps');
+    if ((lampsSet?.size ?? 0) !== this.lamps.size) return true;
+    if (lampsSet) {
+      for (const el of lampsSet) if (!this.lamps.has(el)) return true;
     }
 
     const groovesSet = parts.get('grooves');
@@ -187,15 +186,11 @@ class StageGeometryCache {
     this.lastParts = parts;
     this.dirty = false;
 
-    const ringsSet = parts.get('rings');
     const groovesSet = parts.get('grooves');
     const cover = firstOf(parts.get('cover'));
     this.coverEl = cover;
 
     // Prune unmounted entries.
-    for (const el of this.rings.keys()) {
-      if (!ringsSet?.has(el)) this.rings.delete(el);
-    }
     for (const el of this.grooves.keys()) {
       if (!groovesSet?.has(el)) this.grooves.delete(el);
     }
@@ -203,48 +198,35 @@ class StageGeometryCache {
     const nextObserved = new Set<HTMLElement>();
     if (cover) nextObserved.add(cover);
 
-    if (ringsSet && ringsSet.size > 0) {
-      // Measure cover's untransformed layout box so active kick/shake does not shift ring origin.
-      let prevCoverTransform = '';
-      if (cover && cover.style.transform) {
-        prevCoverTransform = cover.style.transform;
-        cover.style.transform = '';
-      }
+    this.lamps.clear();
+    const lampsSet = parts.get('lamps');
+    if (lampsSet && lampsSet.size > 0) {
+      // Measured without its transform, so that a hit does not move the light behind it.
+      const moved = cover?.style.transform;
+      if (cover && moved) cover.style.transform = '';
       const box = cover?.getBoundingClientRect();
+      if (cover && moved) cover.style.transform = moved;
 
-      for (const el of ringsSet) {
-        const prev = this.rings.get(el);
-        const root = el.offsetParent as HTMLElement | null;
-        const children = Array.from(el.children) as HTMLElement[];
-        let originX = 0;
-        let originY = 0;
-        let reach = 0;
-        if (root) {
-          nextObserved.add(root);
-          const room = root.getBoundingClientRect();
-          const rootW = root.offsetWidth;
-          const rootH = root.offsetHeight;
-          // The settings show all of this smaller.
-          const scale = room.width / (rootW || 1) || 1;
-          const isOrigin = box != null && box.width > MIN_ORIGIN_PX * scale;
-          const left = isOrigin ? box.left + box.width / 2 - room.left : room.width / 2;
-          const top = isOrigin ? box.top + box.height / 2 - room.top : room.height / 2;
-          originX = left / scale;
-          originY = top / scale;
-          reach = RING_REACH * Math.max(rootW, rootH);
-        }
-        this.rings.set(el, {
-          root,
-          children,
-          originX,
-          originY,
-          reach,
-          lastTransform: prev?.lastTransform ?? '',
+      for (const el of lampsSet) {
+        nextObserved.add(el);
+        const room = el.getBoundingClientRect();
+        const width = el.offsetWidth;
+        // The settings show all of this smaller.
+        const scale = room.width / (width || 1) || 1;
+        const isLarge = box != null && box.width > MIN_COVER_PX * scale;
+        this.lamps.set(el, {
+          children: Array.from(el.children) as HTMLElement[],
+          share: Number(el.dataset.share ?? 1),
+          width,
+          height: el.offsetHeight,
+          cover: isLarge
+            ? {
+                x: (box.left + box.width / 2 - room.left) / scale,
+                y: (box.top + box.height / 2 - room.top) / scale,
+                size: box.width / scale,
+              }
+            : null,
         });
-      }
-
-      if (cover && prevCoverTransform) {
-        cover.style.transform = prevCoverTransform;
       }
     }
 
@@ -294,26 +276,14 @@ function apply(parts: MoodParts, frame: MoodFrame, hold: number, cache: StageGeo
   const [x, y] = frame.shake;
   const kick = frame.kick * hold;
 
-  const hasRecord = Boolean(parts.get('grooves')?.size);
-  each('rings', (el) => {
-    const entry = cache.rings.get(el);
-    if (!entry) return;
-    if (hasRecord || frame.rings.length === 0) {
-      drawRings(entry.children, [], 0);
-      return;
-    }
-    if (!entry.root) return;
-    const transform = `translate3d(${entry.originX.toFixed(1)}px, ${entry.originY.toFixed(1)}px, 0)`;
-    if (entry.lastTransform !== transform) {
-      el.style.transform = transform;
-      entry.lastTransform = transform;
-    }
-    drawRings(entry.children, frame.rings, entry.reach, hold);
-  });
   each('grooves', (el) => {
     const entry = cache.grooves.get(el);
     if (!entry) return;
     drawRings(entry.children, frame.rings, entry.reach, hold);
+  });
+  each('lamps', (el) => {
+    const entry = cache.lamps.get(el);
+    if (entry) drawLamps(entry.children, frame, entry, hold * entry.share);
   });
   each('light', (el) => {
     const left = (frame.swing * 1.8 + x * 0.7) * hold;
@@ -373,13 +343,13 @@ export function MoodStage({
   const cache = useMemo(() => new StageGeometryCache(), []);
 
   const read = useMemo(() => {
-    if (!mood || !(mood.beats_ms.length || mood.energy.length || mood.drops.length)) return null;
+    if (!mood || !hasMood(mood)) return null;
     return readMood(mood, amount === 'calm');
   }, [mood, amount]);
 
   const isMoving = read != null && isRunning;
   const isEffectivelyPaused = paused || pageHidden;
-  const hasRings = read != null && amount === 'full' && mood?.kind === 'dance';
+  const hasRings = read != null && amount === 'full' && mood?.kind !== 'soft';
   const stage = useMemo<MoodStageHandle>(
     () => ({ parts, isMoving, hasRings }),
     [parts, isMoving, hasRings],
@@ -403,13 +373,18 @@ export function MoodStage({
     window.addEventListener('resize', onResize, { passive: true });
 
     let lastAt = performance.now();
+    let measuredAt = lastAt;
     let request = 0;
     const draw = (now: number) => {
+      if (now - measuredAt >= MEASURE_MS) {
+        measuredAt = now;
+        cache.markDirty();
+      }
       const passed = Math.max(0, now - lastAt) / FADE_MS;
       lastAt = now;
       holdRef.current = Math.min(1, Math.max(0, holdRef.current + (isMoving ? passed : -passed)));
       // Paused, or between two songs: what was last there goes away.
-      if (isMoving) frameRef.current = read(getPositionMs());
+      if (isMoving) frameRef.current = read(getPositionMs() + LEAD_MS);
       apply(parts, frameRef.current, holdRef.current, cache);
       if (isMoving || holdRef.current > 0) request = requestAnimationFrame(draw);
     };

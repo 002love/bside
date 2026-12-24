@@ -4,6 +4,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { UserAvatar } from '@/components/UserAvatar';
 import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
+import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
@@ -28,6 +29,9 @@ export interface RecordSong {
   artists: string;
   coverUrl: string | null;
 }
+
+/** How much of the lamps around the room one sees on the black of the record. */
+const VINYL_SHINE = 0.45;
 
 /**
  * Lyrics as one line at a time, over a record so large that only a part of it fits in the room. You
@@ -56,7 +60,7 @@ export function RecordLyrics({
   children?: ReactNode;
 }) {
   const { lyrics, loading, error, onLine } = view;
-  const { size } = useLyricsPrefs();
+  const { size, background } = useLyricsPrefs();
   const isPlaying = view.isActivelyPlaying && !view.isBuffering;
   const { isSynced, lines, cues, activeIndex, getPositionMs } = useSungLine(
     lyrics,
@@ -114,6 +118,9 @@ export function RecordLyrics({
             isSpinning={isPlaying}
             turn={activeIndex}
           />
+          {background !== 'black' && (
+            <MoodLamps coverUrl={song.coverUrl} share={VINYL_SHINE} />
+          )}
         </motion.div>
 
         {!isTextOnly && (
@@ -362,7 +369,7 @@ function Disc({
           className="record-sheen lyrics-record-sheen absolute inset-0 rounded-full"
           style={{ transform: `rotate(${((turn * 7) % 36) - 18}deg)` }}
         />
-        <MoodRings part="grooves" />
+        <MoodRings />
         <div className="lyrics-record-face absolute top-1/2 left-1/2">
           <svg viewBox="0 0 100 100" className="absolute -inset-[7%] -rotate-90">
             <circle cx="50" cy="50" r="49.4" fill="#0d0d11" />

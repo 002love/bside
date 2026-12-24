@@ -1234,13 +1234,23 @@ pub(super) fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyric
     }
 }
 
-/// Makes up what happens in a demo song: a beat that suits its kind, and a drop about every minute
-/// after a quiet stretch.
+/// Makes up what happens in a demo song: drums, chords and a tune that suit its kind, and a drop
+/// about every minute after a quiet stretch.
 pub(super) fn build_demo_mood(track_uri: &str, duration_ms: i64, kind: MoodKind) -> TrackMood {
     const FIRST_DROP_BARS: u32 = 8;
     const QUIET_BARS: u32 = 4;
     const LOUD_BARS: u32 = 12;
     const ROUND_BARS: u32 = 28;
+    /// Any five of these sound fine together.
+    const SCALE: [u8; 5] = [0, 2, 4, 7, 9];
+    const CHORDS: [u8; 4] = [0, 1, 2, 1];
+
+    #[derive(PartialEq)]
+    enum Part {
+        Loud,
+        Between,
+        Quiet,
+    }
 
     let total = duration_ms.clamp(60_000, 3_600_000) as u32;
     let slowest = match kind {
@@ -1250,13 +1260,54 @@ pub(super) fn build_demo_mood(track_uri: &str, duration_ms: i64, kind: MoodKind)
         MoodKind::Rap => 84,
         MoodKind::Soft => 68,
     };
-    let bpm = slowest + (fnv1a(track_uri) % 9) as u32;
-    let beat_at = |beat: u32| beat * 60_000 / bpm;
-    let bar_at = |bar: u32| beat_at(bar * 4);
+    let seed = fnv1a(track_uri);
+    let bpm = slowest + (seed % 9) as u32;
+    let half_at = |half: u32| half * 30_000 / bpm;
+    let bar_at = |bar: u32| half_at(bar * 8);
+    // Counted from the drop, or from where the first one would have been a round earlier.
+    let part_of = |bar: u32| match (bar + ROUND_BARS - FIRST_DROP_BARS) % ROUND_BARS {
+        part if part < LOUD_BARS => Part::Loud,
+        part if part >= ROUND_BARS - QUIET_BARS => Part::Quiet,
+        _ => Part::Between,
+    };
 
     let mut mood = TrackMood::unknown(track_uri);
     mood.kind = kind;
-    mood.beats_ms = (0..).map(beat_at).take_while(|&ms| ms < total).collect();
+    let key = (seed % 12) as u8;
+    for half in (0..).take_while(|&half| half_at(half) < total) {
+        let (at, bar, place) = (half_at(half), half / 8, half % 8);
+        let part = part_of(bar);
+        if place % 2 == 0 {
+            mood.beats_ms.push(at);
+        }
+        if place == 0 {
+            mood.chords.push((at, CHORDS[(bar % 4) as usize]));
+        }
+        let kick = match kind {
+            MoodKind::Dance => place % 2 == 0,
+            MoodKind::Soft => place == 0,
+            _ => matches!(place, 0 | 4 | 5),
+        };
+        if kick && part != Part::Quiet {
+            mood.kicks.push((at, if part == Part::Loud { 90 } else { 65 }));
+        }
+        let snare = match kind {
+            MoodKind::Soft => (part == Part::Loud && place == 6).then_some(45),
+            _ => (part != Part::Quiet && place % 4 == 2).then_some(80),
+        };
+        // The last bar before the drop fills up.
+        let is_fill = kind != MoodKind::Soft && part_of(bar + 1) == Part::Loud && part == Part::Quiet;
+        if let Some(power) = snare.or(is_fill.then_some(40 + place as u8 * 7)) {
+            mood.snares.push((at, power));
+        }
+        // The same tune again every two bars, and louder where nothing else plays.
+        let step = fnv1a(&format!("{track_uri}{}", half % 16));
+        if !step.is_multiple_of(3) {
+            let name = (key + SCALE[(step / 3 % 5) as usize]) % 12;
+            mood.notes
+                .push((at, name, if part == Part::Loud { 45 } else { 75 }));
+        }
+    }
     mood.drops = (0..)
         .map(|round| FIRST_DROP_BARS + round * ROUND_BARS)
         .take_while(|&bar| bar_at(bar) + 20_000 < total)
@@ -1266,17 +1317,19 @@ pub(super) fn build_demo_mood(track_uri: &str, duration_ms: i64, kind: MoodKind)
             power: if kind == MoodKind::Soft { 60 } else { 90 },
         })
         .collect();
-    mood.energy = (0..=total / ENERGY_STEP_MS)
-        .map(|step| {
-            let bar = step * ENERGY_STEP_MS / bar_at(1);
-            // Counted from the drop, or from where the first one would have been a round earlier.
-            match (bar + ROUND_BARS - FIRST_DROP_BARS) % ROUND_BARS {
-                part if part < LOUD_BARS => 98,
-                part if part >= ROUND_BARS - QUIET_BARS => 30,
-                _ => 66,
-            }
-        })
-        .collect();
+    let each_step = |loud: u8, between: u8, quiet: u8| -> Vec<u8> {
+        (0..=total / ENERGY_STEP_MS)
+            .map(|step| match part_of(step * ENERGY_STEP_MS / bar_at(1)) {
+                Part::Loud => loud,
+                Part::Between => between,
+                Part::Quiet => quiet,
+            })
+            .collect()
+    };
+    mood.energy = each_step(98, 66, 30);
+    if kind == MoodKind::Hard {
+        mood.wall = each_step(90, 20, 0);
+    }
     mood
 }
 

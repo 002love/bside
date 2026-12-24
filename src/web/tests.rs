@@ -1733,6 +1733,11 @@ async fn player_mood_endpoint_knows_nothing_without_spotify() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body["code"], "mood_fetch_failed");
 
+    let (status, body) = get_json(&offline, "/api/player/clock").await;
+    assert_eq!(status, StatusCode::OK);
+    let off_by = chrono::Utc::now().timestamp_millis() - body["now_ms"].as_i64().expect("a time");
+    assert!((0..5_000).contains(&off_by), "{off_by}");
+
     let _ = std::fs::remove_file(&db_path);
 }
 

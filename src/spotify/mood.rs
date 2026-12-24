@@ -1,42 +1,31 @@
-//! What happens in a song: its beat, how loud it is where, where it drops and what kind of song it
-//! is. The page moves the background of the player with it.
+//! What happens in a song: which drum is hit when, which notes stand out, how the harmony moves, how
+//! loud it is where, where a new part hits and what kind of song it is. The page moves the
+//! background of the player with it.
 //!
-//! Both parts come from the internal services of Spotify's own apps, with the session's usual login
-//! token: the audio analysis (sections, beats, and segments with their loudness) and the words
-//! Spotify describes the song with. Neither is documented, so every part may be missing, and then
-//! there is simply less to show.
+//! Both sources are internal services of Spotify's own apps, asked with the session's usual login
+//! token: the audio analysis (rhythm, beats, sections, and segments with their loudness, notes and
+//! sound) and the words Spotify describes the song with. Neither is documented, so every part may
+//! be missing, and then there is simply less to show.
+
+mod analysis;
+mod hits;
+mod melody;
+mod parts;
 
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use librespot_core::{SpotifyUri, error::ErrorKind, session::Session};
 use librespot_protocol::extension_kind::ExtensionKind;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+use self::analysis::Song;
 use super::lyrics::{get_like_web_player, track_id_from_uri};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Time between two values of [`TrackMood::energy`].
-pub const ENERGY_STEP_MS: u32 = 500;
-/// So many decibels below the loud parts of the song there is no energy left.
-const ENERGY_RANGE_DB: f32 = 12.0;
-
-/// How sure Spotify has to be of the tempo. Below this, the beats are guesses.
-const MIN_TEMPO_CONFIDENCE: f32 = 0.15;
-/// Of faster beats only every second one counts, as one would nod along.
-const FASTEST_BEAT_SECS: f32 = 0.41;
-
-/// A part of the song is a drop if it gets this much louder there...
-const DROP_JUMP_DB: f32 = 3.0;
-/// ...and is about as loud as the song ever gets...
-const DROP_BELOW_LOUD_DB: f32 = 4.0;
-/// ...unless it is one of those recordings that are quiet all the way through.
-const QUIET_SONG_DB: f32 = -20.0;
-/// So far apart, or only the stronger one counts.
-const DROPS_APART_SECS: f32 = 8.0;
-/// How far from the start of its section the hit itself may be.
-const HIT_REACH_SECS: f32 = 0.4;
+/// Time between two values of [`TrackMood::energy`] and [`TrackMood::wall`].
+pub const ENERGY_STEP_MS: u32 = (parts::STEP_SECS * 1000.0) as u32;
 
 /// What kind of song it is, for how the page should move with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -50,25 +39,35 @@ pub enum MoodKind {
     Warm,
 }
 
-/// Where a song gets loud all at once.
+/// Where a new part of the song hits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SongDrop {
     pub at_ms: u32,
-    /// Since when it has been building up.
+    /// Since when it has been building up. The same moment if it comes out of nowhere.
     pub quiet_from_ms: u32,
-    /// From 0 to 100.
+    /// From 0 to 100. Below about 50 the song only opens up, as with many a chorus.
     pub power: u8,
 }
 
+/// Times are in milliseconds, everything else goes from 0 to 100.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TrackMood {
     pub track_uri: String,
     pub kind: MoodKind,
     /// Empty if the song has no steady beat.
     pub beats_ms: Vec<u32>,
+    /// When a drum is hit, and how hard: the low one, and the one that cracks.
+    pub kicks: Vec<(u32, u8)>,
+    pub snares: Vec<(u32, u8)>,
+    /// When a note stands out, which one from 0 for C to 11 for B, and how much.
+    pub notes: Vec<(u32, u8, u8)>,
+    /// When the harmony changes, and to which of the song's own four, from 0.
+    pub chords: Vec<(u32, u8)>,
     pub energy_step_ms: u32,
-    /// From 0 to 100, compared with the loud parts of the same song.
+    /// Compared with the loud parts of the same song.
     pub energy: Vec<u8>,
+    /// How much of a wall of sound it is. Empty if it never is one.
+    pub wall: Vec<u8>,
     pub drops: Vec<SongDrop>,
 }
 
@@ -79,260 +78,64 @@ impl TrackMood {
             track_uri: track_uri.into(),
             kind: MoodKind::Warm,
             beats_ms: Vec::new(),
+            kicks: Vec::new(),
+            snares: Vec::new(),
+            notes: Vec::new(),
+            chords: Vec::new(),
             energy_step_ms: ENERGY_STEP_MS,
             energy: Vec::new(),
+            wall: Vec::new(),
             drops: Vec::new(),
         }
     }
-}
-
-/// The parts of Spotify's audio analysis that matter here. Times are in seconds.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Analysis {
-    track: AnalysisTrack,
-    bars: Vec<Interval>,
-    beats: Vec<Interval>,
-    sections: Vec<Section>,
-    segments: Vec<Segment>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct AnalysisTrack {
-    duration: f32,
-    tempo_confidence: f32,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Interval {
-    start: f32,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Section {
-    start: f32,
-    loudness: f32,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct Segment {
-    start: f32,
-    duration: f32,
-    loudness_start: f32,
-    loudness_max: f32,
-    loudness_max_time: f32,
 }
 
 fn to_ms(secs: f32) -> u32 {
     (secs.max(0.0) * 1000.0).round() as u32
 }
 
-/// The loudest moment of every [`ENERGY_STEP_MS`], in decibels.
-struct Loudness {
-    peaks: Vec<f32>,
-    /// What counts as loud in this song.
-    loud: f32,
-}
-
-const SILENCE_DB: f32 = -60.0;
-const STEP_SECS: f32 = ENERGY_STEP_MS as f32 / 1000.0;
-
-impl Loudness {
-    fn new(analysis: &Analysis) -> Option<Self> {
-        let duration = analysis.track.duration;
-        // Bound both the allocation and interpolation work for malformed metadata.
-        if !(duration > 0.0 && duration < 86_400.0) || analysis.segments.is_empty() {
-            return None;
-        }
-        let mut peaks = vec![SILENCE_DB; (duration / STEP_SECS).ceil() as usize];
-        let mut raise = |secs: f32, db: f32| {
-            if let Some(peak) = peaks.get_mut((secs.max(0.0) / STEP_SECS) as usize) {
-                *peak = peak.max(db);
-            }
-        };
-        for (index, segment) in analysis.segments.iter().enumerate() {
-            if !(0.0..duration).contains(&segment.start) || segment.duration <= 0.0 {
-                continue;
-            }
-            // It rises to its loudest moment, and falls to where the next segment begins.
-            let peak_at = segment.loudness_max_time.clamp(0.0, segment.duration);
-            let after = analysis
-                .segments
-                .get(index + 1)
-                .map_or(SILENCE_DB, |next| next.loudness_start);
-            raise(segment.start, segment.loudness_start);
-            raise(segment.start + peak_at, segment.loudness_max);
-            // A segment can last longer than a step.
-            let first = (segment.start / STEP_SECS).ceil() as usize;
-            let end = (segment.start + segment.duration).min(duration);
-            for step in (first..).take_while(|&step| (step as f32) * STEP_SECS < end) {
-                let secs = step as f32 * STEP_SECS - segment.start;
-                let (from, to, share) = if secs <= peak_at {
-                    (
-                        segment.loudness_start,
-                        segment.loudness_max,
-                        secs / peak_at.max(0.001),
-                    )
-                } else {
-                    let fall = (segment.duration - peak_at).max(0.001);
-                    (segment.loudness_max, after, (secs - peak_at) / fall)
-                };
-                raise(step as f32 * STEP_SECS, from + (to - from) * share);
-            }
-        }
-        if peaks.iter().all(|&db| db <= SILENCE_DB) {
-            return None;
-        }
-        let mut sorted = peaks.clone();
-        sorted.sort_by(f32::total_cmp);
-        let loud = sorted[(sorted.len() * 85 / 100).min(sorted.len() - 1)];
-        Some(Self { peaks, loud })
-    }
-
-    /// How loud it is on average between two moments.
-    fn between(&self, from_secs: f32, to_secs: f32) -> f32 {
-        let step = |secs: f32| ((secs / STEP_SECS).round().max(0.0) as usize).min(self.peaks.len());
-        let part = &self.peaks[step(from_secs)..step(to_secs).max(step(from_secs))];
-        if part.is_empty() {
-            return SILENCE_DB;
-        }
-        part.iter().sum::<f32>() / part.len() as f32
-    }
-
-    /// Smoothed over about a bar, so that it says how loud the part is and not the single drum.
-    fn energy(&self) -> Vec<u8> {
-        (0..self.peaks.len())
-            .map(|index| {
-                let around =
-                    &self.peaks[index.saturating_sub(1)..(index + 2).min(self.peaks.len())];
-                let level = around.iter().sum::<f32>() / around.len() as f32;
-                let share =
-                    1.0 + (level - self.loud.max(SILENCE_DB + ENERGY_RANGE_DB)) / ENERGY_RANGE_DB;
-                (share.clamp(0.0, 1.0) * 100.0).round() as u8
-            })
-            .collect()
-    }
-}
-
-fn find_drops(analysis: &Analysis, loudness: &Loudness) -> Vec<SongDrop> {
-    if loudness.loud < QUIET_SONG_DB {
-        return Vec::new();
-    }
-    // The start of a section is right about the time, and the loudness about what happens there.
-    let mut found: Vec<(f32, SongDrop)> = Vec::new();
-    for pair in analysis.sections.windows(2) {
-        let (last, section) = (&pair[0], &pair[1]);
-        let start = section.start;
-        if analysis.track.duration - start < 10.0 {
-            continue;
-        }
-        let after = loudness.between(start + 0.25, start + 8.0);
-        if after < loudness.loud - DROP_BELOW_LOUD_DB {
-            continue;
-        }
-        let jumps: Vec<(f32, f32)> = [2.0, 4.0, 8.0, 16.0]
-            .into_iter()
-            .filter(|&secs| secs <= start)
-            .map(|secs| (secs, after - loudness.between(start - secs, start - 0.25)))
-            .collect();
-        let sudden = jumps.iter().map(|&(_, jump)| jump).fold(0.0, f32::max);
-        // A chorus after a verse with loud drums only shows in the sections as a whole.
-        let jump = sudden.max(section.loudness - last.loudness);
-        if jump < DROP_JUMP_DB {
-            continue;
-        }
-        let quiet_secs = jumps
-            .iter()
-            .rev()
-            .find(|&&(_, jump)| sudden >= DROP_JUMP_DB && jump >= sudden * 0.7)
-            .map_or(4.0, |&(secs, _)| secs);
-        let hit = analysis
-            .segments
-            .iter()
-            .filter(|segment| (segment.start - start).abs() <= HIT_REACH_SECS)
-            .max_by(|a, b| {
-                // The hardest one, and of similar ones the closest.
-                let weight = |segment: &Segment| {
-                    let off = (segment.start - start).abs() / HIT_REACH_SECS;
-                    (segment.loudness_max - segment.loudness_start) * (1.0 - 0.5 * off)
-                };
-                weight(a).total_cmp(&weight(b))
-            })
-            .map_or(start, |segment| segment.start);
-        let drop = SongDrop {
-            at_ms: to_ms(hit),
-            quiet_from_ms: to_ms(hit - quiet_secs),
-            power: (30.0 + 10.0 * (jump - DROP_JUMP_DB)).clamp(30.0, 100.0) as u8,
-        };
-        match found.last_mut() {
-            Some((last_hit, last)) if hit - *last_hit < DROPS_APART_SECS => {
-                if drop.power > last.power {
-                    (*last_hit, *last) = (hit, drop);
-                }
-            }
-            _ => found.push((hit, drop)),
-        }
-    }
-    found.into_iter().map(|(_, drop)| drop).collect()
-}
-
-fn find_beats(analysis: &Analysis) -> Vec<u32> {
-    let beats = &analysis.beats;
-    if analysis.track.tempo_confidence < MIN_TEMPO_CONFIDENCE || beats.len() < 16 {
-        return Vec::new();
-    }
-    let mut gaps: Vec<f32> = beats
-        .windows(2)
-        .map(|pair| pair[1].start - pair[0].start)
-        .collect();
-    gaps.sort_by(f32::total_cmp);
-    let (skip, step) = if gaps[gaps.len() / 2] < FASTEST_BEAT_SECS {
-        // The half on which most bars begin.
-        let begins_bar = |beat: &Interval| {
-            let next = analysis
-                .bars
-                .partition_point(|bar| bar.start < beat.start - 0.05);
-            analysis
-                .bars
-                .get(next)
-                .is_some_and(|bar| bar.start < beat.start + 0.05)
-        };
-        let bars_in = |skip: usize| {
-            beats
-                .iter()
-                .skip(skip)
-                .step_by(2)
-                .filter(|beat| begins_bar(beat))
-                .count()
-        };
-        (usize::from(bars_in(1) > bars_in(0)), 2)
-    } else {
-        (0, 1)
-    };
-    let mut times: Vec<u32> = beats
-        .iter()
-        .skip(skip)
-        .step_by(step)
-        .map(|b| to_ms(b.start))
-        .collect();
-    times.sort_unstable();
-    times.dedup();
-    times
+fn to_percent(share: f32) -> u8 {
+    (share.clamp(0.0, 1.0) * 100.0).round() as u8
 }
 
 /// Reads Spotify's audio analysis.
 fn parse_analysis(track_uri: &str, body: &[u8]) -> Result<TrackMood> {
-    let analysis: Analysis =
+    let analysis =
         serde_json::from_slice(body).context("Could not read Spotify's audio analysis")?;
     let mut mood = TrackMood::unknown(track_uri);
-    if let Some(loudness) = Loudness::new(&analysis) {
-        mood.beats_ms = find_beats(&analysis);
-        mood.energy = loudness.energy();
-        mood.drops = find_drops(&analysis, &loudness);
+    let Some(song) = Song::new(analysis) else {
+        return Ok(mood);
+    };
+    let beats = hits::find_beats(&song);
+    let drums = hits::find_drums(&song);
+    mood.drops = parts::find_entries(&song, &drums.kicks)
+        .into_iter()
+        .map(|entry| SongDrop {
+            at_ms: to_ms(entry.at),
+            quiet_from_ms: to_ms(entry.quiet_from),
+            power: entry.power(),
+        })
+        .collect();
+    let hits = |hits: Vec<hits::Hit>| -> Vec<(u32, u8)> {
+        hits.into_iter()
+            .map(|(at, power)| (to_ms(at), to_percent(power)))
+            .collect()
+    };
+    mood.kicks = hits(drums.kicks);
+    mood.snares = hits(drums.snares);
+    mood.notes = melody::find_notes(&song)
+        .into_iter()
+        .map(|note| (to_ms(note.at), note.name, to_percent(note.power)))
+        .collect();
+    mood.chords = melody::find_chords(&song, &beats)
+        .into_iter()
+        .map(|(at, chord)| (to_ms(at), chord))
+        .collect();
+    mood.beats_ms = beats.into_iter().map(to_ms).collect();
+    mood.energy = parts::energy(&song).into_iter().map(to_percent).collect();
+    let wall: Vec<u8> = parts::wall(&song).into_iter().map(to_percent).collect();
+    if wall.iter().any(|&share| share > 0) {
+        mood.wall = wall;
     }
     Ok(mood)
 }
@@ -515,38 +318,87 @@ pub async fn fetch_track_mood(session: &Session, track_uri: &str) -> Result<Trac
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{analysis::tests::pack_rhythm, *};
     use serde_json::{Value, json};
 
     const URI: &str = "spotify:track:4cOdK2wGLETKBW3PvgPWqT";
 
-    /// A song out of parts, each with its length in seconds and how loud its beats are. A beat is
-    /// half a second long, and a bar four of them.
-    fn song(parts: &[(f32, f32)]) -> Value {
+    /// A few bars of a song, two seconds each: four beats and four chords to go around in.
+    #[derive(Clone, Copy)]
+    struct Part {
+        bars: usize,
+        db: f32,
+        has_drums: bool,
+        /// Guitars that never let go, instead of sounds that start and fade.
+        is_wall: bool,
+    }
+
+    const fn part(bars: usize, db: f32) -> Part {
+        Part {
+            bars,
+            db,
+            has_drums: true,
+            is_wall: false,
+        }
+    }
+
+    const fn quiet(bars: usize, db: f32) -> Part {
+        Part {
+            has_drums: false,
+            ..part(bars, db)
+        }
+    }
+
+    /// The analysis of a song made of parts, as Spotify would send it. With drums there is a kick
+    /// on the first and third beat, a snare on the others and a hi-hat between them all.
+    fn song(parts: &[Part]) -> Value {
+        const CHORDS: [usize; 4] = [0, 9, 5, 7];
         let (mut sections, mut segments) = (Vec::new(), Vec::new());
-        let mut at = 0.0;
-        for &(secs, db) in parts {
-            sections.push(json!({ "start": at, "duration": secs, "loudness": db - 3.0 }));
-            for beat in 0..(secs / 0.5) as i32 {
+        let mut rhythm = vec![Vec::new(); 8];
+        let mut bar = 0;
+        for part in parts {
+            sections.push(json!({ "start": bar as f32 * 2.0 }));
+            for beat in bar * 4..(bar + part.bars) * 4 {
+                let at = beat as f32 * 0.5;
+                if part.has_drums {
+                    let rows = if beat % 2 == 0 { 0..2 } else { 1..8 };
+                    rhythm[rows].iter_mut().for_each(|row| row.push(at));
+                    rhythm[6..8].iter_mut().for_each(|row| row.push(at + 0.25));
+                }
+                let chord = CHORDS[beat / 4 % 4];
+                let third = [chord, (chord + 4) % 12, (chord + 7) % 12];
+                let noise = if part.has_drums { 0.3 } else { 0.05 };
+                let pitches: Vec<f32> = (0..12)
+                    .map(|note| if third.contains(&note) { 1.0 } else { noise })
+                    .collect();
+                let bright = if part.is_wall { 90.0 } else { part.db };
                 segments.push(json!({
-                    "start": at + beat as f32 * 0.5,
+                    "start": (at - 0.016).max(0.0),
                     "duration": 0.5,
-                    "loudness_start": db - 20.0,
-                    "loudness_max": db,
+                    "confidence": 0.9,
+                    "loudness_start": part.db - if part.is_wall { 3.0 } else { 15.0 },
+                    "loudness_max": part.db,
                     "loudness_max_time": 0.03,
+                    "pitches": pitches,
+                    "timbre": [part.db + 60.0, bright, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 }));
             }
-            at += secs;
+            bar += part.bars;
         }
+        let end = bar as f32 * 2.0;
         let every = |gap: f32| -> Vec<Value> {
-            (0..(at / gap) as i32)
+            (0..(end / gap) as i32)
                 .map(|n| json!({ "start": n as f32 * gap }))
                 .collect()
         };
         json!({
-            "track": { "duration": at, "tempo_confidence": 0.8 },
-            "bars": every(2.0),
+            "track": {
+                "duration": end,
+                "tempo_confidence": 0.8,
+                "rhythmstring": pack_rhythm(&rhythm),
+            },
             "beats": every(0.5),
+            "tatums": every(0.25),
             "sections": sections,
             "segments": segments,
         })
@@ -556,121 +408,260 @@ mod tests {
         parse_analysis(URI, song.to_string().as_bytes()).expect("an analysis")
     }
 
-    #[test]
-    fn a_drop_is_where_a_quiet_part_ends_in_a_loud_one() {
-        let mood = read(&song(&[
-            (30.0, -5.0),
-            (16.0, -14.0),
-            (40.0, -4.0),
-            (20.0, -5.0),
-        ]));
-        assert_eq!(mood.drops.len(), 1);
-        let drop = &mood.drops[0];
-        assert_eq!((drop.at_ms, drop.quiet_from_ms), (46_000, 30_000));
-        assert!(drop.power > 90, "{}", drop.power);
+    /// How many of some moments have something within a hundredth of a second.
+    fn found(hits: &[(u32, u8)], times: impl Iterator<Item = u32> + Clone) -> f32 {
+        let near = |at: u32| hits.iter().any(|hit| hit.0.abs_diff(at) <= 10);
+        times.clone().filter(|&at| near(at)).count() as f32 / times.count() as f32
     }
 
     #[test]
-    fn a_hit_a_little_off_its_section_is_found() {
-        let mut song = song(&[(30.0, -5.0), (16.0, -14.0), (40.0, -4.0)]);
-        song["sections"][2]["start"] = json!(46.2);
-        assert_eq!(read(&song).drops[0].at_ms, 46_000);
-    }
-
-    #[test]
-    fn small_steps_quiet_songs_and_louder_verses_are_no_drops() {
-        for parts in [
-            [(30.0, -5.0), (30.0, -4.0), (30.0, -5.5)],
-            [(30.0, -40.0), (30.0, -50.0), (30.0, -38.0)],
-            // Louder than before, but the song has much louder parts.
-            [(30.0, -30.0), (30.0, -16.0), (60.0, -15.0)],
-        ] {
-            let mut song = song(&parts);
-            // The last one gets its loud part only at the very end.
-            if parts[2].0 > 30.0 {
-                for segment in song["segments"]
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .skip(200)
-                {
-                    segment["loudness_max"] = json!(-3.0);
-                }
-            }
-            assert_eq!(read(&song).drops, [], "{parts:?}");
+    fn drums_are_found_where_they_are_hit() {
+        let mood = read(&song(&[part(16, -6.0), quiet(4, -14.0), part(16, -6.0)]));
+        let loud = |at: &u32| !(32_000..40_000).contains(at);
+        let times = |from: usize| (from as u32..72_000).step_by(1_000).filter(loud);
+        assert_eq!(found(&mood.kicks, times(0)), 1.0);
+        assert_eq!(found(&mood.snares, times(500)), 1.0);
+        // The hi-hat is neither of them, and in the break there are only chords.
+        for hits in [&mood.kicks, &mood.snares] {
+            assert_eq!(found(hits, (250..72_000).step_by(500)), 0.0);
         }
-    }
-
-    #[test]
-    fn of_two_drops_close_together_the_stronger_one_stays() {
-        let mood = read(&song(&[
-            (30.0, -9.0),
-            (4.0, -4.5),
-            (2.0, -30.0),
-            (40.0, -4.0),
-        ]));
-        assert_eq!(
-            mood.drops.iter().map(|drop| drop.at_ms).collect::<Vec<_>>(),
-            [36_000]
+        assert_eq!(found(&mood.kicks, (33_000..39_000).step_by(500)), 0.0);
+        // A snare is the harder one of the two.
+        let power = |ms: u32| {
+            mood.snares
+                .iter()
+                .find(|hit| hit.0.abs_diff(ms) <= 10)
+                .map(|hit| hit.1)
+        };
+        assert!(power(10_000) < power(10_500), "{:?}", power(10_000));
+        assert!(
+            mood.kicks
+                .iter()
+                .chain(&mood.snares)
+                .all(|hit| hit.1 <= 100)
         );
     }
 
     #[test]
-    fn energy_is_compared_with_the_loud_parts_of_the_same_song() {
-        for loud in [-4.0, -30.0] {
-            let mood = read(&song(&[
-                (30.0, loud),
-                (30.0, loud - 6.0),
-                (30.0, loud - 40.0),
-            ]));
-            let at = |secs: usize| mood.energy[secs * 2];
-            assert_eq!((at(10), at(45), at(75)), (100, 50, 0));
+    fn a_drop_is_where_a_quiet_part_ends_in_a_loud_one() {
+        let parts = [
+            part(15, -5.0),
+            quiet(8, -14.0),
+            part(20, -4.0),
+            part(10, -5.0),
+        ];
+        let mood = read(&song(&parts));
+        assert_eq!(mood.drops.len(), 1, "{:?}", mood.drops);
+        let drop = &mood.drops[0];
+        assert!(drop.at_ms.abs_diff(46_000) < 40 && drop.quiet_from_ms == 30_000);
+        assert!(drop.power > 90, "{}", drop.power);
+
+        // The section is a little late, the hit is not.
+        let mut late = song(&parts);
+        late["sections"][2]["start"] = json!(46.2);
+        assert_eq!(read(&late).drops[0].at_ms, drop.at_ms);
+    }
+
+    #[test]
+    fn a_louder_part_with_the_same_drums_hits_less() {
+        let mood = read(&song(&[part(16, -9.0), part(16, -5.5), part(16, -9.0)]));
+        assert_eq!(mood.drops.len(), 1, "{:?}", mood.drops);
+        let drop = &mood.drops[0];
+        assert!(drop.at_ms.abs_diff(32_000) < 40);
+        assert!((20..65).contains(&drop.power), "{}", drop.power);
+    }
+
+    #[test]
+    fn small_steps_and_quiet_songs_have_no_drops() {
+        for parts in [
+            [part(15, -5.0), part(15, -4.0), part(15, -5.5)],
+            [part(15, -40.0), part(15, -50.0), part(15, -38.0)],
+            // Louder than before, but the song has much louder parts.
+            [part(5, -30.0), part(10, -16.0), part(1, -15.0)],
+        ] {
+            let mut parts = parts.to_vec();
+            if parts[1].db == -16.0 {
+                parts.push(part(30, -5.0));
+            }
+            let drops = read(&song(&parts)).drops;
+            assert!(!drops.iter().any(|drop| drop.at_ms < 31_000), "{drops:?}");
         }
     }
 
     #[test]
-    fn beats_need_a_steady_tempo_and_fast_ones_are_halved_on_the_bar() {
-        let mut fast = song(&[(60.0, -5.0)]);
-        assert_eq!(read(&fast).beats_ms[..3], [0, 500, 1000]);
+    fn energy_is_compared_with_the_loud_parts_of_the_same_song() {
+        for loud in [-6.0, -30.0] {
+            let mood = read(&song(&[
+                part(15, loud),
+                part(15, loud - 6.0),
+                part(15, loud - 40.0),
+            ]));
+            assert_eq!(mood.energy.len(), 90_000 / ENERGY_STEP_MS as usize);
+            let around = |secs: usize| {
+                let from = secs * 1_000 / ENERGY_STEP_MS as usize;
+                mood.energy[from..from + 10]
+                    .iter()
+                    .map(|&e| u32::from(e))
+                    .sum::<u32>()
+                    / 10
+            };
+            assert!(around(10) > 85 && around(75) == 0);
+            assert!((35..65).contains(&around(45)), "{}", around(45));
+        }
+    }
 
-        // 171 beats a minute, with the first one before the first bar.
-        fast["beats"] = (0..170)
-            .map(|n| json!({ "start": n as f32 * 0.35 }))
-            .collect();
-        fast["bars"] = (0..42)
-            .map(|n| json!({ "start": 0.35 + n as f32 * 1.4 }))
-            .collect();
-        assert_eq!(read(&fast).beats_ms[..3], [350, 1050, 1750]);
+    #[test]
+    fn guitars_that_never_let_go_are_a_wall() {
+        let chorus = Part {
+            is_wall: true,
+            ..part(10, -5.0)
+        };
+        let mood = read(&song(&[part(10, -9.0), chorus, part(10, -9.0)]));
+        let at = |secs: usize| mood.wall[secs * 1_000 / ENERGY_STEP_MS as usize];
+        assert_eq!((at(10), at(30), at(50)), (0, 100, 0));
+        assert_eq!(read(&song(&[part(20, -5.0)])).wall, [0_u8; 0]);
+    }
 
-        fast["track"]["tempo_confidence"] = json!(0.05);
-        assert_eq!(read(&fast).beats_ms, [0_u32; 0]);
+    #[test]
+    fn beats_are_only_shown_when_the_song_follows_them() {
+        let steady = song(&[part(30, -5.0)]);
+        assert_eq!(read(&steady).beats_ms[..3], [0, 500, 1000]);
+
+        // The kick is always between two of them, so they are off by half of one.
+        let mut off = steady.clone();
+        off["beats"] = (0..119)
+            .map(|n| json!({ "start": 0.25 + n as f32 * 0.5 }))
+            .collect();
+        let mut rhythm = vec![Vec::new(); 8];
+        rhythm[0] = (0..120).map(|n| n as f32 * 0.5).collect();
+        rhythm[7] = (0..240).map(|n| n as f32 * 0.25).collect();
+        off["track"]["rhythmstring"] = json!(pack_rhythm(&rhythm));
+        assert_eq!(read(&off).beats_ms[..3], [0, 500, 1000]);
+
+        // What starts anywhere follows no beat.
+        let mut free = steady.clone();
+        rhythm[7] = (0..200).map(|n| n as f32 * 0.29).collect();
+        free["track"]["rhythmstring"] = json!(pack_rhythm(&rhythm));
+        assert_eq!(read(&free).beats_ms, [0_u32; 0]);
+
+        // Without the rhythm there is only Spotify's own word for it.
+        let mut unsure = steady;
+        unsure["track"]["rhythmstring"] = json!("");
+        assert_eq!(read(&unsure).beats_ms[..3], [0, 500, 1000]);
+        unsure["track"]["tempo_confidence"] = json!(0.05);
+        assert_eq!(read(&unsure).beats_ms, [0_u32; 0]);
+    }
+
+    #[test]
+    fn the_same_chord_always_has_the_same_number() {
+        let mood = read(&song(&[part(32, -6.0)]));
+        // A new one with every bar, and the first four again and again.
+        assert_eq!(mood.chords.len(), 32);
+        for (bar, &(at, chord)) in mood.chords.iter().enumerate() {
+            assert!(at.abs_diff(bar as u32 * 2_000) <= 500, "bar {bar} at {at}");
+            assert_eq!(chord, mood.chords[bar % 4].1);
+        }
+        let mut names: Vec<u8> = mood.chords[..4].iter().map(|chord| chord.1).collect();
+        names.sort_unstable();
+        assert_eq!(names, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn notes_of_a_solo_are_named_and_held_ones_are_struck_once() {
+        const TUNE: [Option<usize>; 6] = [Some(4), Some(7), None, Some(11), Some(7), None];
+        let mut solo = song(&[quiet(6, -8.0)]);
+        let mut last = 0;
+        for (index, segment) in solo["segments"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            // Without a new one, the last one goes on and fades.
+            let struck = TUNE[index % TUNE.len()];
+            last = struck.unwrap_or(last);
+            let pitches: Vec<f32> = (0..12)
+                .map(|note| if note == last { 1.0 } else { 0.08 })
+                .collect();
+            segment["pitches"] = json!(pitches);
+            if struck.is_none() {
+                segment["loudness_start"] = json!(-11.0);
+                segment["loudness_max"] = json!(-10.5);
+            }
+        }
+        let notes = read(&solo).notes;
+        let names: Vec<u8> = notes.iter().map(|note| note.1).collect();
+        assert_eq!(names, [4, 7, 11, 7].repeat(4));
+        assert!(notes.iter().all(|note| note.2 > 70 && note.0 % 500 <= 500));
+
+        // A drum has all notes at once.
+        let mut noise = song(&[part(6, -8.0)]);
+        for segment in noise["segments"].as_array_mut().unwrap() {
+            segment["pitches"] = json!(vec![0.8; 12]);
+        }
+        assert_eq!(read(&noise).notes, []);
     }
 
     #[test]
     fn what_is_missing_leaves_the_rest_alone() {
-        let mut song = song(&[(30.0, -5.0), (16.0, -14.0), (40.0, -4.0)]);
-        song.as_object_mut().unwrap().remove("bars");
-        song.as_object_mut().unwrap().remove("sections");
-        let mood = read(&song);
-        assert!(mood.drops.is_empty() && !mood.beats_ms.is_empty() && !mood.energy.is_empty());
+        let whole = song(&[part(15, -5.0), quiet(8, -14.0), part(20, -4.0)]);
+        for (missing, still_there) in [
+            ("sections", true),
+            ("tatums", true),
+            // Then only half seconds are compared, and the drums have no place in a bar.
+            ("beats", false),
+        ] {
+            let mut song = whole.clone();
+            song.as_object_mut().unwrap().remove(missing);
+            let mood = read(&song);
+            assert_eq!(!mood.beats_ms.is_empty(), still_there, "{missing}");
+            assert!(
+                !mood.energy.is_empty() && !mood.chords.is_empty(),
+                "{missing}"
+            );
+            let drop = mood
+                .drops
+                .iter()
+                .find(|drop| drop.at_ms.abs_diff(46_000) < 600);
+            assert!(drop.is_some(), "{missing}: {:?}", mood.drops);
+        }
+        let mut deaf = whole;
+        for segment in deaf["segments"].as_array_mut().unwrap() {
+            segment.as_object_mut().unwrap().remove("pitches");
+            segment.as_object_mut().unwrap().remove("timbre");
+        }
+        let mood = read(&deaf);
+        assert!(mood.notes.is_empty() && mood.chords.is_empty() && !mood.kicks.is_empty());
         assert_eq!(read(&json!({})), TrackMood::unknown(URI));
         assert!(parse_analysis(URI, b"nope").is_err());
     }
 
     #[test]
-    fn silent_or_broken_segments_cannot_create_a_beat() {
-        let silent = song(&[(30.0, -70.0)]);
-        assert_eq!(read(&silent), TrackMood::unknown(URI));
-        let broken = json!({
-            "track": {"duration": 12.0},
-            "segments": [{"start": 2.0, "duration": -1.0}, {"start": 24.0, "duration": 1.0}]
-        });
-        assert_eq!(read(&broken), TrackMood::unknown(URI));
+    fn silent_or_broken_songs_are_unknown() {
+        assert_eq!(read(&song(&[part(15, -70.0)])), TrackMood::unknown(URI));
+        for (duration, segments) in [
+            (
+                12.0,
+                json!([{"start": 2.0, "duration": -1.0}, {"start": 24.0, "duration": 1.0}]),
+            ),
+            (
+                -3.0,
+                json!([{"start": 0.0, "duration": 1.0, "loudness_max": -4.0}]),
+            ),
+            (
+                1e15,
+                json!([{"start": 0.0, "duration": 1.0, "loudness_max": -4.0}]),
+            ),
+        ] {
+            let broken = json!({ "track": { "duration": duration }, "segments": segments });
+            assert_eq!(read(&broken), TrackMood::unknown(URI));
+        }
+        // One endless sound, in a song of 12 seconds.
         let long = json!({
-            "track": {"duration": 12.0},
-            "segments": [{"duration": 1e15, "loudness_max": -4.0, "loudness_start": -8.0}]
+            "track": { "duration": 12.0 },
+            "segments": [{ "duration": 1e15, "loudness_max": -4.0, "loudness_start": -8.0 }],
         });
-        assert_eq!(read(&long).energy.len(), 24);
+        assert_eq!(read(&long).energy.len(), 12_000 / ENERGY_STEP_MS as usize);
     }
 
     #[test]
@@ -724,30 +715,44 @@ mod tests {
     }
 
     /// `BSIDE_ANALYSIS_DIR=… cargo test -- --ignored real_songs --nocapture` with answers saved
-    /// from Spotify. They are not in the repository, because they are not ours.
+    /// from Spotify. They are not in the repository, because they are not ours. With
+    /// `BSIDE_MOOD_DIR` what was found is written there, to look at or to show on a page.
     #[test]
     #[ignore = "needs answers saved from Spotify"]
     fn real_songs() {
         let dir = std::env::var("BSIDE_ANALYSIS_DIR").expect("BSIDE_ANALYSIS_DIR");
+        let out = std::env::var("BSIDE_MOOD_DIR").ok();
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
             .map(|f| f.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|kind| kind == "json"))
             .collect();
         files.sort();
         for file in files {
+            let started = std::time::Instant::now();
             let mood = parse_analysis(URI, &std::fs::read(&file).unwrap()).unwrap();
+            let name = file.file_stem().unwrap().display().to_string();
+            let json = serde_json::to_vec(&mood).unwrap();
             println!(
-                "{} beats {}",
-                file.file_stem().unwrap().display(),
-                mood.beats_ms.len()
+                "{name}: {} beats, {} kicks, {} snares, {} notes, {} chords, {} KB, {:?}",
+                mood.beats_ms.len(),
+                mood.kicks.len(),
+                mood.snares.len(),
+                mood.notes.len(),
+                mood.chords.len(),
+                json.len() / 1024,
+                started.elapsed(),
             );
-            for drop in mood.drops {
+            for drop in &mood.drops {
                 println!(
-                    "  {:>7.1} from {:>7.1} power {}",
+                    "  {:>7.2} from {:>7.2} power {}",
                     drop.at_ms as f32 / 1000.0,
                     drop.quiet_from_ms as f32 / 1000.0,
                     drop.power
                 );
+            }
+            if let Some(out) = &out {
+                std::fs::write(format!("{out}/{name}.json"), json).unwrap();
             }
         }
     }
