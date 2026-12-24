@@ -89,6 +89,13 @@ It opens at <http://127.0.0.1:8787>. To collect songs all the time, also when th
 
 **Desktop app**: download it for macOS, Windows or Linux from the [latest release](https://github.com/002love/bside/releases/latest). On a Mac, [one more step](docs/install.md#desktop-app) is needed the first time. If bside runs on your server already, the app can [show that one](docs/docker.md#one-history-for-the-server-and-the-app).
 
+**Desktop app on Arch Linux**, as a package:
+
+```bash
+curl -LO https://github.com/002love/bside/releases/latest/download/bside-x86_64-linux.pkg.tar.zst
+sudo pacman -U bside-x86_64-linux.pkg.tar.zst
+```
+
 **Docker and home servers**: `ghcr.io/002love/bside`, for amd64 and arm64. The [Docker guide](docs/docker.md) has a compose file to copy.
 
 ## Good to know
