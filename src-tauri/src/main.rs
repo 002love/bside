@@ -19,6 +19,8 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
 use url::Url;
 
+#[cfg(target_os = "linux")]
+mod arch;
 mod links;
 mod update;
 #[cfg(target_os = "linux")]

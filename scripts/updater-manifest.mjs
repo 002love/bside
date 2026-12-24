@@ -21,9 +21,14 @@ const PLATFORMS = {
   "linux-x86_64-appimage": "x86_64-linux.AppImage",
   "linux-x86_64-deb": "x86_64-linux.deb",
   "linux-x86_64-rpm": "x86_64-linux.rpm",
+  // Installed by src-tauri/src/arch.rs, the updater itself does not know this kind.
+  "linux-x86_64-pacman": "x86_64-linux.pkg.tar.zst",
   "windows-x86_64-msi": "x86_64-windows.msi",
   "windows-x86_64-nsis": "x86_64-windows-setup.exe",
 };
+
+// Its name has no version, see scripts/arch-package.sh.
+const UNVERSIONED = new Set(["linux-x86_64-pacman"]);
 
 // Built last. The app offers a Mac no version without its entry, see src/update/mod.rs.
 const MAY_FOLLOW_LATER = new Set(["darwin-aarch64-app", "darwin-x86_64-app"]);
@@ -108,7 +113,7 @@ function main([tag = "", dist = "", configPath]) {
   const platforms = {};
   const problems = [];
   for (const [platform, suffix] of Object.entries(PLATFORMS)) {
-    const name = `bside-${tag}-${suffix}`;
+    const name = UNVERSIONED.has(platform) ? `bside-${suffix}` : `bside-${tag}-${suffix}`;
     if (MAY_FOLLOW_LATER.has(platform) && !fs.existsSync(path.join(dist, name))) {
       console.log(`${platform} is not built yet`);
       continue;

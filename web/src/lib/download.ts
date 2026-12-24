@@ -7,6 +7,7 @@ const FILE_ENDINGS = {
   'mac-intel': '-x86_64-macos.dmg',
   deb: '-x86_64-linux.deb',
   rpm: '-x86_64-linux.rpm',
+  arch: '-x86_64-linux.pkg.tar.zst',
   appimage: '-x86_64-linux.AppImage',
 } as const;
 
