@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { UseJamResult } from '@/hooks/useJam';
 import type { UsePlayerResult } from '@/hooks/usePlayer';
+import type { JamState } from '@/types/jam';
 import { PlayerBar } from './PlayerBar';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -214,5 +215,58 @@ describe('PlayerBar', () => {
     );
     act(() => back!.click());
     expect(jam.rejoin).toHaveBeenCalledOnce();
+  });
+
+  it('only offers what works for somebody in a Jam', () => {
+    const song = (name: string) => ({ uri: `spotify:track:${name}`, name, artist_name: 'Clairo' });
+    const state = {
+      role: 'member',
+      connection: 'online',
+      name: 'Maya’s Jam',
+      people: [],
+      queue: [{ ...song('For everyone'), id: 1 }],
+      track: null,
+      sync: 'in_sync',
+      can_control: false,
+    } as unknown as JamState;
+    player = { ...player, queueNext: [song('Only mine')] } as unknown as Partial<UsePlayerResult>;
+    const show = (more: Partial<JamState>) => {
+      const jam = { state: { ...state, ...more }, isOn: true, rejoin: vi.fn() };
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <PlayerBar
+              avatarMap={{}}
+              onToggleNowPlaying={() => {}}
+              onToggleLyrics={() => {}}
+              jam={jam as unknown as UseJamResult}
+              onOpenJam={() => {}}
+            />
+          </TooltipProvider>,
+        ),
+      );
+    };
+    const locked = () =>
+      ['Enable shuffle', 'Previous track', 'Pause', 'Next track', 'Enable repeat'].filter(
+        (label) => (byLabel(label) as HTMLButtonElement).disabled,
+      );
+    const canSeek = () => byLabel('Seek position')!.getAttribute('aria-disabled') === 'false';
+
+    show({});
+    expect(locked()).toEqual(['Enable shuffle', 'Previous track', 'Next track', 'Enable repeat']);
+    expect(canSeek()).toBe(false);
+    show({ can_control: true });
+    expect(locked()).toEqual(['Enable shuffle', 'Enable repeat']);
+    expect(canSeek()).toBe(true);
+    click('Playback queue');
+    expect(popover('Playback queue')!.textContent).toContain('For everyone');
+    // Whoever left has a player of their own again.
+    show({ sync: 'stepped_out' });
+    expect(locked()).toEqual([]);
+    expect(canSeek()).toBe(true);
+    expect(popover('Playback queue')!.textContent).toContain('Only mine');
+    expect(popover('Playback queue')!.textContent).not.toContain('For everyone');
+    show({ role: 'host', can_control: true });
+    expect(locked()).toEqual([]);
   });
 });

@@ -22,6 +22,7 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 - Starts their current track at their estimated position: time since they started it plus a latency offset (default +500 ms). It plays inside their playlist or album when that context can be shared.
 - Follows track changes in real time and pauses when they pause (optional). It re-seeks automatically when drift exceeds a threshold (default 5 s, adjustable from 1.5 to 60 s, with a 15 s cooldown).
 - If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
+- Your own Spotify's crossfade doesn't count as skipping. If it is longer than the host's, you hear your next song until the host's starts, so it works best when both have the same crossfade.
 - You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
 - Start it from a friend's card on the Now page, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
 
@@ -96,5 +97,6 @@ A native window around the same dashboard. The server runs in-process on a rando
 - **Unofficial API.** bside relies on librespot and Spotify's internal endpoints (spclient, Dealer, Mercury, connect-state). These are undocumented and may change without notice. Use them responsibly.
 - **One logger per account.** Each `watch`, `service`, logging `ui` and desktop app opens its own Spotify session and writes to the database. Run one at a time, and use `bside ui --no-log` to browse while the service logs.
 - **Playback control needs an open Spotify client.** The player bar, Listen Along and a Jam send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
+- **Crossfade.** With Crossfade, Automix or the DJ, Spotify starts the next song before the current one is over, and the player's progress bar ends there too. bside asks Spotify for your Crossfade setting. If Spotify doesn't say, or a device does something else, bside learns it from two songs in a row that end equally early. For friends, bside only knows the full length of a song, so their bars can stop short of the end.
 - **Polling floor.** HTTP polling is clamped to a 10-second minimum.
 - **Genres.** Spotify no longer ships genres in its protobuf metadata, so bside looks them up from Web API artist objects (batches of 50, with your session token) and caches them. Many smaller artists have no genres; their plays are left out of the genre map. Spotify deprecated audio features (energy, tempo) in November 2024, so they aren't used.

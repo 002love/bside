@@ -452,6 +452,7 @@ pub(super) fn build_track_from_proto(uri: &str, t: &ProtoTrack) -> FriendTrack {
         release_date,
         album_label,
         cover_url,
+        skipped_intro_ms: 0,
     }
 }
 
@@ -516,5 +517,6 @@ pub(super) fn build_episode_from_proto(uri: &str, ep: &ProtoEpisode) -> FriendTr
         release_date,
         album_label,
         cover_url,
+        skipped_intro_ms: 0,
     }
 }

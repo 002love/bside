@@ -470,6 +470,7 @@ pub async fn enrich_activity(
             };
             if let Some(mut new_track) = enriched {
                 new_track.context = activity.track.context.take();
+                new_track.skipped_intro_ms = activity.track.skipped_intro_ms;
                 activity.track = new_track;
             }
         }
@@ -1022,6 +1023,7 @@ fn parse_web_api_track(
         release_date,
         album_label: None,
         cover_url,
+        skipped_intro_ms: 0,
     })
 }
 

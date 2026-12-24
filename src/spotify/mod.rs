@@ -1,5 +1,6 @@
 mod auth;
 mod collection;
+mod crossfade;
 mod feed;
 mod genres;
 pub mod lyrics;
@@ -8,6 +9,7 @@ mod models;
 mod own_observer;
 mod own_session;
 mod play_history;
+mod playback_settings;
 pub mod player;
 mod premium;
 mod profile;
@@ -27,6 +29,7 @@ pub use auth::{
     parse_auth_completion_input,
 };
 pub use collection::fetch_liked_track_uris;
+pub use crossfade::Crossfade;
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
@@ -57,10 +60,11 @@ pub use own_session::{OWN_SESSION_CHECK_INTERVAL, OwnSession, OwnSessionStatus};
 pub use play_history::{
     HistoryPage, HistoryPlay, fetch_history_tracks, fetch_play_history_page,
 };
+pub use playback_settings::fetch_crossfade_ms;
 #[allow(unused_imports)]
 pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
+    PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode, TrackSource,
 };
 pub use premium::NEEDS_PREMIUM;
 pub use profile::{fetch_user_followers, fetch_user_following, fetch_user_profile};

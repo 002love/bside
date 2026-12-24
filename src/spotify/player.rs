@@ -20,12 +20,15 @@ use protobuf::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
 use super::models::{
     NamedUri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
 
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
 const MAX_QUEUE_NEXT_ITEMS: usize = 20;
+/// How long after the expected end of a song the news of the next one may take.
+const NEWS_MS: i64 = 2_000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,6 +103,18 @@ pub struct PlayerQueueItem {
     pub item_type: String,
 }
 
+/// How Spotify got to a track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TrackSource {
+    /// From a playlist, an album or a search, by itself or because somebody picked it.
+    #[default]
+    Context,
+    /// Somebody put it into the queue.
+    Queue,
+    /// Spotify's own idea of what goes with the last songs.
+    Autoplay,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerRestrictions {
     pub can_pause: bool,
@@ -144,11 +159,18 @@ pub struct PlayerSnapshot {
     pub position_ms: i64,
     pub position_timestamp_ms: i64,
     pub duration_ms: i64,
+    /// Where Spotify goes on to the next song, if we expect that before the end.
+    pub plays_until_ms: Option<i64>,
     pub shuffle: bool,
     pub repeat_mode: RepeatMode,
     pub track: Option<PlayerTrack>,
+    #[serde(skip)]
+    pub source: TrackSource,
     pub context: Option<PlayerContext>,
     pub queue_next: Vec<PlayerQueueItem>,
+    /// How many of `queue_next` somebody put into the queue. They come first.
+    #[serde(skip)]
+    pub queued: usize,
     pub restrictions: PlayerRestrictions,
 }
 
@@ -166,17 +188,25 @@ impl Default for PlayerSnapshot {
             position_ms: 0,
             position_timestamp_ms: 0,
             duration_ms: 0,
+            plays_until_ms: None,
             shuffle: false,
             repeat_mode: RepeatMode::Off,
             track: None,
+            source: TrackSource::default(),
             context: None,
             queue_next: Vec::new(),
+            queued: 0,
             restrictions: PlayerRestrictions::default(),
         }
     }
 }
 
 impl PlayerSnapshot {
+    /// The songs somebody put into the queue, in order.
+    pub fn queued(&self) -> &[PlayerQueueItem] {
+        &self.queue_next[..self.queued.min(self.queue_next.len())]
+    }
+
     pub fn estimated_position_ms(&self, now_ms: i64) -> i64 {
         let base = self.position_ms.max(0);
         let pos = if self.is_playing
@@ -200,6 +230,23 @@ impl PlayerSnapshot {
         } else {
             pos.max(0)
         }
+    }
+
+    /// The place where the song ends, for whoever shows how far it is. If it plays on past the
+    /// place we expected, it is the full length after all.
+    pub fn end_ms(&self, now_ms: i64) -> i64 {
+        let position_ms = self.estimated_position_ms(now_ms);
+        self.plays_until_ms
+            .filter(|until_ms| position_ms <= until_ms + NEWS_MS)
+            .unwrap_or(self.duration_ms)
+    }
+
+    /// From here on, Spotify may go on to the next song by itself, whatever we know of the
+    /// crossfade.
+    pub fn goes_on_from_ms(&self) -> Option<i64> {
+        let crossfade_ms = self.duration_ms - MAX_CROSSFADE_MS;
+        let expected_ms = self.plays_until_ms.map_or(crossfade_ms, |ms| ms - NEWS_MS);
+        (self.duration_ms > 0).then_some(crossfade_ms.min(expected_ms).max(0))
     }
 
     pub fn resolve_target_device_id(&self, requested: Option<&str>) -> Option<String> {
@@ -589,6 +636,17 @@ fn parse_current_track(track: &ProvidedTrack, state_duration_ms: i64) -> Option<
     })
 }
 
+fn track_source(track: &ProvidedTrack) -> TrackSource {
+    let is_flagged = |key: &str| track.metadata.get(key).is_some_and(|value| value == "true");
+    match track.provider.as_str() {
+        "queue" => TrackSource::Queue,
+        _ if is_flagged("is_queued") => TrackSource::Queue,
+        "autoplay" => TrackSource::Autoplay,
+        _ if is_flagged("autoplay.is_autoplay") => TrackSource::Autoplay,
+        _ => TrackSource::Context,
+    }
+}
+
 fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
     let uri = track.uri.trim();
     if !is_valid_playable_track_uri(uri) {
@@ -695,7 +753,18 @@ pub fn cluster_to_player_snapshot(
     };
     let position_ms = player_state.position_as_of_timestamp.max(0);
     let position_timestamp_ms = player_state.timestamp;
-    let duration_ms = player_state.duration.max(0);
+    let next_track = player_state
+        .next_tracks
+        .iter()
+        .find(|track| is_valid_playable_track_uri(track.uri.trim()));
+    let announced_ms = player_state.duration.max(0);
+    let (duration_ms, plays_until_ms) = match player_state.track.as_ref() {
+        Some(track) => (
+            full_duration_ms(track, announced_ms),
+            planned_end_ms(track, next_track, announced_ms),
+        ),
+        None => (announced_ms, None),
+    };
 
     let (shuffle, repeat_mode) = match player_state.options.as_ref() {
         Some(opts) => {
@@ -803,6 +872,18 @@ pub fn cluster_to_player_snapshot(
         .take(MAX_QUEUE_NEXT_ITEMS)
         .collect();
 
+    let queued = player_state
+        .next_tracks
+        .iter()
+        .filter(|track| parse_queue_item(track).is_some())
+        .take_while(|track| track_source(track) == TrackSource::Queue)
+        .count()
+        .min(queue_next.len());
+    let source = player_state
+        .track
+        .as_ref()
+        .map_or(TrackSource::Context, track_source);
+
     let restrictions = parse_restrictions(player_state.restrictions.as_ref());
 
     PlayerSnapshot {
@@ -817,11 +898,14 @@ pub fn cluster_to_player_snapshot(
         position_ms,
         position_timestamp_ms,
         duration_ms,
+        plays_until_ms,
         shuffle,
         repeat_mode,
         track,
+        source,
         context,
         queue_next,
+        queued,
         restrictions,
     }
 }
@@ -1485,6 +1569,102 @@ mod tests {
         assert_eq!(snap.devices[2].volume_percent, 50);
         assert!(!snap.devices[2].supports_volume);
         assert_eq!(snap.devices[2].volume_steps, 16);
+    }
+
+    #[test]
+    fn cluster_to_player_snapshot_tells_what_somebody_queued() {
+        let from = |provider: &str, uri: &str| ProvidedTrack {
+            provider: provider.to_string(),
+            ..sample_provided_track(uri, uri, "Somebody")
+        };
+        let mut flagged = from("context", "spotify:track:flagged");
+        flagged
+            .metadata
+            .insert("is_queued".to_string(), "true".to_string());
+        let playing = |provider: &str| Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                track: MessageField::some(from(provider, "spotify:track:now")),
+                next_tracks: vec![
+                    from("queue", "spotify:track:one"),
+                    from("queue", "spotify:delimiter"),
+                    flagged.clone(),
+                    from("context", "spotify:track:playlist"),
+                    from("queue", "spotify:track:odd"),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let snap = cluster_to_player_snapshot(&playing("context"), "self", 1);
+        let queued: Vec<&str> = snap.queued().iter().map(|t| t.uri.as_str()).collect();
+        assert_eq!(queued, ["spotify:track:one", "spotify:track:flagged"]);
+        assert_eq!(snap.source, TrackSource::Context);
+        for (provider, source) in [
+            ("queue", TrackSource::Queue),
+            ("autoplay", TrackSource::Autoplay),
+            ("", TrackSource::Context),
+        ] {
+            let snap = cluster_to_player_snapshot(&playing(provider), "self", 1);
+            assert_eq!(snap.source, source, "{provider}");
+        }
+    }
+
+    #[test]
+    fn a_planned_mix_ends_the_song_but_does_not_shorten_it() {
+        let mut track = sample_provided_track("spotify:track:now", "Now", "Somebody");
+        let mut next = sample_provided_track("spotify:track:next", "Next", "Somebody");
+        for (key, value) in [
+            ("duration", "200000"),
+            ("audio.fade_out_start_time", "188000"),
+            ("audio.fade_out_duration", "6000"),
+        ] {
+            track.metadata.insert(key.to_string(), value.to_string());
+        }
+        next.metadata
+            .insert("audio.fade_overlap".to_string(), "6000".to_string());
+        let state = |duration: i64| Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                timestamp: 1_000,
+                duration,
+                track: MessageField::some(track.clone()),
+                next_tracks: vec![next.clone()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let mixed = cluster_to_player_snapshot(&state(188_000), "self", 1);
+        assert_eq!(mixed.duration_ms, 200_000);
+        assert_eq!(mixed.track.as_ref().unwrap().duration_ms, 200_000);
+        assert_eq!(mixed.plays_until_ms, Some(188_000));
+
+        let whole = cluster_to_player_snapshot(&state(200_000), "self", 1);
+        assert_eq!((whole.duration_ms, whole.plays_until_ms), (200_000, None));
+    }
+
+    #[test]
+    fn a_song_ends_where_the_next_one_comes_in() {
+        let mut snap = PlayerSnapshot {
+            is_playing: true,
+            position_timestamp_ms: 1_000_000,
+            duration_ms: 200_000,
+            ..PlayerSnapshot::default()
+        };
+        assert_eq!(snap.end_ms(1_100_000), 200_000);
+        assert_eq!(snap.goes_on_from_ms(), Some(187_000), "a crossfade we know nothing of");
+
+        snap.plays_until_ms = Some(195_000);
+        assert_eq!(snap.end_ms(1_100_000), 195_000);
+        assert_eq!(snap.end_ms(1_196_000), 195_000, "the news is on its way");
+        assert_eq!(snap.end_ms(1_198_000), 200_000, "it did not end there");
+        assert_eq!(snap.goes_on_from_ms(), Some(187_000));
+
+        snap.plays_until_ms = Some(150_000);
+        assert_eq!(snap.goes_on_from_ms(), Some(148_000), "a mix long before the end");
+
+        assert_eq!(PlayerSnapshot::default().goes_on_from_ms(), None);
     }
 
     #[test]

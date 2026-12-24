@@ -621,7 +621,10 @@ pub(in crate::web) async fn build_now_playing_card(
     if let Some(track) = &snap.track {
         let look =
             resolve_look(state, track.cover_url.as_deref(), custom_accent, &track.uri).await;
-        let duration_ms = snap.duration_ms.max(track.duration_ms).max(0);
+        let duration_ms = match snap.plays_until_ms {
+            Some(_) => snap.end_ms(now_ms),
+            None => snap.duration_ms.max(track.duration_ms).max(0),
+        };
         let position_ms = snap.estimated_position_ms(now_ms).clamp(0, duration_ms);
         let playing_state = if snap.is_playing && !snap.is_paused {
             NowPlayingState::Playing
@@ -1524,6 +1527,7 @@ mod tests {
                 position_ms: 60_000,
                 position_timestamp_ms: now_ms,
                 duration_ms: 240_000,
+                plays_until_ms: Some(235_000),
                 shuffle: false,
                 repeat_mode: RepeatMode::Off,
                 track: Some(PlayerTrack {
@@ -1546,6 +1550,7 @@ mod tests {
                 context: None,
                 queue_next: Vec::new(),
                 restrictions: Default::default(),
+                ..Default::default()
             })
             .await;
 
@@ -1656,6 +1661,7 @@ mod tests {
         let sse_text = String::from_utf8(first_chunk.to_vec()).unwrap();
         assert!(sse_text.contains("event: now_playing"));
         assert!(sse_text.contains("Daft Punk"));
+        assert!(sse_text.contains("\"duration_ms\":235000"), "ends where the next song starts");
         assert!(!sse_text.contains("active_device_id"));
         assert!(!sse_text.contains("queue_next"));
 

@@ -14,9 +14,9 @@ const SEEK_STEP_LARGE_MS = 15_000;
 /**
  * Seek scrubbing and transport state shared by the player dock and the fullscreen view.
  * Each caller gets its own scrub state; attach `seekTrackRef` and `seekHandlers` to the
- * element that acts as the seek slider.
+ * element that acts as the seek slider. `canMove` is false for those who may not seek in a Jam.
  */
-export function usePlaybackTransport() {
+export function usePlaybackTransport({ canMove = true }: { canMove?: boolean } = {}) {
   const player = usePlayerContext();
   const track = player.track;
 
@@ -27,7 +27,9 @@ export function usePlaybackTransport() {
   const trackUri = track?.uri ?? null;
   const scrubMs = scrub && scrub.trackUri === trackUri ? scrub.ms : null;
 
-  const canSeek = Boolean(track && player.durationMs > 0 && player.restrictions.can_seek);
+  const canSeek = Boolean(
+    canMove && track && player.durationMs > 0 && player.restrictions.can_seek,
+  );
   const displayPositionMs = scrubMs ?? player.positionMs;
   const displayProgress =
     player.durationMs > 0 ? Math.min(1, Math.max(0, displayPositionMs / player.durationMs)) : 0;

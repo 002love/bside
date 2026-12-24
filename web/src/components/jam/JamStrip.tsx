@@ -8,7 +8,7 @@ import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { cn } from '@/lib/utils';
 import type { JamState } from '@/types/jam';
 
-/** Above the player on every other page: its buttons mean the whole room now. */
+/** Above the player on every other page: its buttons mean the whole room, unless you left. */
 export function JamStrip({
   jam,
   state,

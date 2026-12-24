@@ -89,6 +89,7 @@ fn sample_activity(ts: i64, track_uri: &str, track_name: &str) -> FriendActivity
             release_date: Some("2021-05-14".to_string()),
             album_label: Some("Indie Records".to_string()),
             cover_url: Some("https://i.scdn.co/image/abc123".to_string()),
+            skipped_intro_ms: 0,
         },
     }
 }
