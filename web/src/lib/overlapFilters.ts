@@ -1,4 +1,5 @@
 import type {
+  AvatarMap,
   FriendPairOverlap,
   GenreMap,
   OverlapReport,
@@ -52,6 +53,24 @@ export interface FilteredOverlapResult {
   trendsetterLeaderboard: [string, number][];
   genreMap?: GenreMap;
   totalPairsBeforeFilters: number;
+}
+
+export function pairListeners(pair: FriendPairOverlap) {
+  return {
+    a: pair.friend_a_uri ?? pair.friend_a,
+    b: pair.friend_b_uri ?? pair.friend_b,
+  };
+}
+
+export function needsUncappedSharedItems(
+  report: OverlapReport,
+  query: string,
+  peopleFiltered: boolean,
+  nearEnd: boolean,
+): boolean {
+  const truncated = (report.total_shared_tracks ?? 0) > report.shared_tracks.length ||
+    (report.total_shared_artists ?? 0) > report.shared_artists.length;
+  return truncated && (query.trim().length > 0 || peopleFiltered || nearEnd);
 }
 
 export function isZeroOverlapPair(pair: FriendPairOverlap): boolean {
@@ -194,27 +213,57 @@ function comparePairs(
   );
 }
 
+const normalize = (name: string) => name.trim().toLowerCase();
+
+/** Resolve aliases once per selection. The same listener can occur in thousands of pairs. */
+export function createListenerMatcher(selected: readonly string[], avatars?: AvatarMap) {
+  const keys = new Set(selected.map(normalize).filter(Boolean));
+  if (!keys.size) return () => true;
+  const names = new Set(keys);
+  if (avatars) {
+    for (const entry of Object.values(avatars)) {
+      const uri = normalize(entry.user_uri);
+      const name = normalize(entry.name);
+      if (keys.has(uri)) names.add(name);
+      if (keys.has(name)) names.add(uri);
+    }
+  }
+
+  const decisions = new Map<string, boolean>();
+  return (name: string) => {
+    let matches = decisions.get(name);
+    if (matches === undefined) {
+      matches = names.has(normalize(name));
+      decisions.set(name, matches);
+    }
+    return matches;
+  };
+}
+
+// Reports are immutable. Index only searched pairs, and release them with the report.
+const pairSearch = new WeakMap<FriendPairOverlap, string>();
 function pairMatchesQuery(pair: FriendPairOverlap, q: string): boolean {
   if (!q) return true;
-  if (pair.friend_a.toLowerCase().includes(q)) return true;
-  if (pair.friend_b.toLowerCase().includes(q)) return true;
-  if (pair.top_shared_artists?.some((artist) => artist.toLowerCase().includes(q))) {
-    return true;
+  let fields = pairSearch.get(pair);
+  if (fields === undefined) {
+    fields = [
+      pair.friend_a, pair.friend_b,
+      ...(pair.top_shared_artists ?? []),
+      ...(pair.top_shared_genres ?? []),
+    ].join('\0').toLowerCase();
+    pairSearch.set(pair, fields);
   }
-  if (pair.top_shared_genres?.some((genre) => genre.toLowerCase().includes(q))) {
-    return true;
-  }
-  return false;
+  return fields.includes(q);
 }
 
 function filterGenreMapBySelection(
   map: GenreMap,
-  includedNamesLower: Set<string> | null,
-  prioritizeLower: Set<string>,
+  include: ((name: string) => boolean) | null,
+  prioritize: ((name: string) => boolean) | null,
   queryLower: string,
 ): GenreMap {
-  let friends = includedNamesLower
-    ? map.friends.filter((f) => includedNamesLower.has(f.friend.toLowerCase()))
+  let friends = include
+    ? map.friends.filter((f) => include(f.friend))
     : [...map.friends];
 
   // If searching by a person's name (and not a genre), narrow friends to those matching
@@ -229,14 +278,12 @@ function filterGenreMapBySelection(
     }
   }
 
-  // Place selected/focused people first in the matrix columns
-  if (prioritizeLower.size > 0) {
-    friends.sort((a, b) => {
-      const aSelected = prioritizeLower.has(a.friend.toLowerCase()) ? 0 : 1;
-      const bSelected = prioritizeLower.has(b.friend.toLowerCase()) ? 0 : 1;
-      return aSelected - bSelected;
-    });
-  }
+  // Keep focused listeners on the first page, then favor better genre coverage.
+  friends.sort((a, b) => {
+    const aSelected = prioritize?.(a.friend) ? 0 : 1;
+    const bSelected = prioritize?.(b.friend) ? 0 : 1;
+    return aSelected - bSelected || b.coverage - a.coverage;
+  });
 
   const keepIndices = map.genres
     .map((_, idx) => idx)
@@ -266,6 +313,7 @@ function filterGenreMapBySelection(
 export function filterOverlapReport(
   report: OverlapReport,
   state: OverlapFilterState,
+  avatars?: AvatarMap,
 ): FilteredOverlapResult {
   const selectedLower = new Set(
     state.selectedPeople.map((name) => name.trim().toLowerCase()).filter(Boolean),
@@ -279,10 +327,11 @@ export function filterOverlapReport(
         ? 'focus'
         : state.peopleMode;
 
+  const isSelected = createListenerMatcher(state.selectedPeople, avatars);
   const pairPassesPeople = (pair: FriendPairOverlap): boolean => {
     if (effectiveMode === 'all') return true;
-    const hasA = selectedLower.has(pair.friend_a.toLowerCase());
-    const hasB = selectedLower.has(pair.friend_b.toLowerCase());
+    const hasA = isSelected(pair.friend_a);
+    const hasB = isSelected(pair.friend_b);
     return effectiveMode === 'between' ? hasA && hasB : hasA || hasB;
   };
 
@@ -313,20 +362,32 @@ export function filterOverlapReport(
   }
 
   activePairs.sort((a, b) => comparePairs(a, b, state.sortBy));
-  zeroPairs.sort(
-    (a, b) =>
-      a.friend_a.localeCompare(b.friend_a) || a.friend_b.localeCompare(b.friend_b),
-  );
+  if (state.includeZeroOverlap) {
+    zeroPairs.sort(
+      (a, b) => a.friend_a.localeCompare(b.friend_a) || a.friend_b.localeCompare(b.friend_b),
+    );
+  }
+
+  // Many shared tracks and artists have exactly the same listeners.
+  const nameHits = new Map<string, boolean>();
+  const matchesName = (name: string) => {
+    let hit = nameHits.get(name);
+    if (hit === undefined) {
+      hit = name.toLowerCase().includes(queryLower);
+      nameHits.set(name, hit);
+    }
+    return hit;
+  };
 
   // Shared tracks
   const sharedTracks: TrendsetterTrack[] = [];
   for (const track of report.shared_tracks) {
     let listeners = track.friends_who_played;
     if (effectiveMode === 'between') {
-      listeners = listeners.filter((name) => selectedLower.has(name.toLowerCase()));
+      listeners = listeners.filter(isSelected);
       if (listeners.length < 2) continue;
     } else if (effectiveMode === 'focus' || effectiveMode === 'involving') {
-      if (!listeners.some((name) => selectedLower.has(name.toLowerCase()))) continue;
+      if (!listeners.some(isSelected)) continue;
     }
 
     if (queryLower) {
@@ -334,7 +395,7 @@ export function filterOverlapReport(
         track.track_name.toLowerCase().includes(queryLower) ||
         track.artist_name.toLowerCase().includes(queryLower) ||
         track.first_player_name?.toLowerCase().includes(queryLower) ||
-        listeners.some((name) => name.toLowerCase().includes(queryLower));
+        listeners.some(matchesName);
       if (!matches) continue;
     }
 
@@ -350,16 +411,16 @@ export function filterOverlapReport(
   for (const [artist, friendNames, plays] of report.shared_artists) {
     let listeners = friendNames;
     if (effectiveMode === 'between') {
-      listeners = listeners.filter((name) => selectedLower.has(name.toLowerCase()));
+      listeners = listeners.filter(isSelected);
       if (listeners.length < 2) continue;
     } else if (effectiveMode === 'focus' || effectiveMode === 'involving') {
-      if (!listeners.some((name) => selectedLower.has(name.toLowerCase()))) continue;
+      if (!listeners.some(isSelected)) continue;
     }
 
     if (queryLower) {
       const matches =
         artist.toLowerCase().includes(queryLower) ||
-        listeners.some((name) => name.toLowerCase().includes(queryLower));
+        listeners.some(matchesName);
       if (!matches) continue;
     }
 
@@ -367,35 +428,29 @@ export function filterOverlapReport(
   }
 
   // Circle of relevant people for Trendsetters & Genre map
-  let relevantNamesLower: Set<string> | null = null;
+  let isRelevant: ((name: string) => boolean) | null = null;
   if (effectiveMode === 'between') {
-    relevantNamesLower = selectedLower;
+    isRelevant = isSelected;
   } else if (effectiveMode === 'focus' || effectiveMode === 'involving') {
-    relevantNamesLower = new Set<string>(selectedLower);
+    const partners = new Set<string>();
     for (const pair of activePairs) {
-      relevantNamesLower.add(pair.friend_a.toLowerCase());
-      relevantNamesLower.add(pair.friend_b.toLowerCase());
+      partners.add(normalize(pair.friend_a));
+      partners.add(normalize(pair.friend_b));
     }
+    isRelevant = (name) => isSelected(name) || partners.has(normalize(name));
   }
 
-  const trendsetterLeaderboard = report.trendsetter_leaderboard.filter(([name]) => {
-    const lower = name.toLowerCase();
-    if (relevantNamesLower && !relevantNamesLower.has(lower)) return false;
-    if (queryLower && !lower.includes(queryLower)) {
-      // Keep trendsetters if query matched tracks/artists rather than a person
-      const anyNameMatchesQuery = report.trendsetter_leaderboard.some(([n]) =>
-        n.toLowerCase().includes(queryLower),
-      );
-      if (anyNameMatchesQuery) return false;
-    }
-    return true;
-  });
+  // A track/artist search leaves the leaderboard intact unless it also matches a name.
+  const filterNames = queryLower && report.trendsetter_leaderboard.some(([n]) => matchesName(n));
+  const trendsetterLeaderboard = report.trendsetter_leaderboard.filter(([name]) =>
+    (!isRelevant || isRelevant(name)) && (!filterNames || matchesName(name)),
+  );
 
   const genreMap = report.genre_map
     ? filterGenreMapBySelection(
         report.genre_map,
-        relevantNamesLower,
-        selectedLower,
+        isRelevant,
+        selectedLower.size ? isSelected : null,
         queryLower,
       )
     : undefined;

@@ -12,10 +12,14 @@ import type {
   FriendPairOverlap,
   PairGenreShare,
   TasteBridge,
+  TasteBridgeResponse,
 } from '@/types/api';
 
 export interface TasteBridgeDialogProps {
   pair: FriendPairOverlap;
+  bridgeData?: TasteBridgeResponse | null;
+  loading?: boolean;
+  failed?: boolean;
   avatarA: string | null;
   avatarB: string | null;
   onClose: () => void;
@@ -32,10 +36,10 @@ function pct(value: number | undefined | null): number {
  * reflow / repaint every frame in WebKitGTK and tanked FPS when the bridge was expanded inline.
  * The entrance/exit is a single opacity + scale animation on the compositor.
  */
-export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBridgeDialogProps) {
+export function TasteBridgeDialog({
+  pair, bridgeData, avatarA, avatarB, onClose, loading = false, failed = false,
+}: TasteBridgeDialogProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const [closing, setClosing] = useState(false);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
@@ -53,6 +57,7 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
   }, [requestClose]);
 
   const scorePct = pct(pair.compatibility_score);
+  const genres = pair.genre_overlap?.length ? pair.genre_overlap : bridgeData?.genre_overlap ?? [];
   const stats: { label: string; value: string; hint: string; fill: number }[] = [
     {
       label: 'Artists',
@@ -105,7 +110,7 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
 
   return createPortal(
     <>
-      <AnimatePresence onExitComplete={() => onCloseRef.current()}>
+      <AnimatePresence onExitComplete={onClose}>
         {!closing && (
           <motion.div
             initial={{ opacity: 0 }}
@@ -226,9 +231,9 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {(pair.genre_overlap?.length ?? 0) > 0 && (
+          {genres.length > 0 && (
             <GenreMirror
-              rows={pair.genre_overlap ?? []}
+              rows={genres}
               nameA={pair.friend_a}
               nameB={pair.friend_b}
               avatarA={avatarA}
@@ -236,24 +241,42 @@ export function TasteBridgeDialog({ pair, avatarA, avatarB, onClose }: TasteBrid
             />
           )}
 
-          {/* Both directions side by side */}
-          <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-white/[0.07]">
-            <BridgeColumn
-              listenerName={pair.friend_a}
-              listenerAvatar={avatarA}
-              targetName={pair.friend_b}
-              bridge={pair.bridge_for_a}
-              onTrackMenu={openMenu}
-            />
-            <BridgeColumn
-              listenerName={pair.friend_b}
-              listenerAvatar={avatarB}
-              targetName={pair.friend_a}
-              bridge={pair.bridge_for_b}
-              onTrackMenu={openMenu}
-              className="border-t border-white/[0.07] md:border-t-0"
-            />
-          </div>
+          {loading ? (
+            <div role="status" className="space-y-4 px-6 py-6">
+              <span className="text-xs text-[var(--ink-secondary)]">Finding recommendations…</span>
+              <div aria-hidden="true" className="grid gap-6 motion-safe:animate-pulse md:grid-cols-2">
+                {[0, 1].map((column) => (
+                  <div key={column} className="space-y-3">
+                    <div className="h-4 w-2/3 rounded bg-white/10" />
+                    <div className="h-8 rounded bg-white/5" />
+                    <div className="h-8 rounded bg-white/5" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : failed ? (
+            <p role="alert" className="px-6 py-8 text-sm text-[var(--ink-secondary)]">
+              Couldn’t load recommendations. Reopen this bridge to try again.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-white/[0.07]">
+              <BridgeColumn
+                listenerName={pair.friend_a}
+                listenerAvatar={avatarA}
+                targetName={pair.friend_b}
+                bridge={bridgeData?.bridge_for_a ?? pair.bridge_for_a}
+                onTrackMenu={openMenu}
+              />
+              <BridgeColumn
+                listenerName={pair.friend_b}
+                listenerAvatar={avatarB}
+                targetName={pair.friend_a}
+                bridge={bridgeData?.bridge_for_b ?? pair.bridge_for_b}
+                onTrackMenu={openMenu}
+                className="border-t border-white/[0.07] md:border-t-0"
+              />
+            </div>
+          )}
         </div>
             </motion.div>
           </motion.div>
@@ -368,7 +391,7 @@ function BridgeColumn({
   listenerName: string;
   listenerAvatar: string | null;
   targetName: string;
-  bridge?: TasteBridge;
+  bridge?: TasteBridge | null;
   onTrackMenu: (event: MouseEvent, trackUri: string, trackName: string) => void;
   className?: string;
 }) {

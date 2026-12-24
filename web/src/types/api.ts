@@ -123,10 +123,18 @@ export interface PaginatedHistoryResponse {
   has_more: boolean;
 }
 
+export interface PreviousPeriodSummary {
+  total_plays: number;
+  imported_plays: number;
+  first_played_ms: number | null;
+}
+
 export interface OverviewResponse {
   stats: StatsSummary;
   friends_summary: FriendSummary[];
   recent_listens: ListenRecord[];
+  /** Totals for the doubled timeframe (days * 2) so the Stats tab avoids a second full overview fetch. */
+  previous_period?: PreviousPeriodSummary | null;
 }
 
 export interface ContextListener {
@@ -189,6 +197,8 @@ export interface TasteBridge {
 export interface FriendPairOverlap {
   friend_a: string;
   friend_b: string;
+  friend_a_uri?: string;
+  friend_b_uri?: string;
   shared_artists: number;
   total_union_artists: number;
   artist_jaccard: number;
@@ -207,8 +217,14 @@ export interface FriendPairOverlap {
   top_shared_artists: string[];
   top_shared_genres?: string[];
   genre_overlap?: PairGenreShare[];
-  bridge_for_a?: TasteBridge;
-  bridge_for_b?: TasteBridge;
+  bridge_for_a?: TasteBridge | null;
+  bridge_for_b?: TasteBridge | null;
+}
+
+export interface TasteBridgeResponse {
+  bridge_for_a: TasteBridge;
+  bridge_for_b: TasteBridge;
+  genre_overlap?: PairGenreShare[];
 }
 
 export interface PairGenreShare {
@@ -262,6 +278,12 @@ export interface OverlapReport {
   shared_tracks: TrendsetterTrack[];
   trendsetter_leaderboard: [string, number][];
   genre_map?: GenreMap;
+  /** Total shared artist count before compact capping (if capped). */
+  total_shared_artists?: number;
+  /** Total shared track count before compact capping (if capped). */
+  total_shared_tracks?: number;
+  /** False when bridges were omitted for compact payloads and should be fetched on demand. */
+  bridges_included?: boolean;
 }
 
 export interface NamedUri {

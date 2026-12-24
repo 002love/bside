@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   Download,
   History as HistoryIcon,
@@ -14,16 +13,21 @@ import {
 import { Button } from '@/components/ui/button';
 import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { Input } from '@/components/ui/input';
-import { SPRING_SNAPPY } from '@/components/ui/motion';
 import { EmptyState } from '@/components/EmptyState';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useVirtualWindow } from '@/hooks/useVirtualWindow';
-import { mergeFreshPage } from '@/lib/historyPages';
+import { appendHistoryPage, groupHistoryDays, mergeHistoryRefresh } from '@/lib/historyPages';
 import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage } from '@/lib/pageRequests';
-import { cachedResource, fetchResource, loadResource } from '@/lib/resourceCache';
+import {
+  cachedResource,
+  DEFAULT_STALE_TIME_MS,
+  fetchResource,
+  isResourceFresh,
+  loadResource,
+} from '@/lib/resourceCache';
 import { SPOTIFY_HISTORY_LABEL } from '@/lib/spotifyHistory';
 import {
   cn,
@@ -76,12 +80,6 @@ function shouldShowPrivateLock(
   return normalized !== 'dj' && normalized !== 'liked_songs' && normalized !== 'collection';
 }
 
-interface DayGroup {
-  key: string;
-  label: string;
-  items: ListenRecord[];
-}
-
 type VirtualHistoryRow =
   | {
       kind: 'day';
@@ -99,28 +97,21 @@ type VirtualHistoryRow =
       height: number;
     };
 
-function formatDayGroup(ms: number): { key: string; label: string } {
-  const date = new Date(ms);
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
-
-  const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`;
-
-  if (diffDays === 0) return { key, label: 'Today' };
-  if (diffDays === 1) return { key, label: 'Yesterday' };
-
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const label = date.toLocaleDateString(undefined, {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
-  return { key, label };
+function initialHistory(url: string) {
+  const page = cachedResource(url, isHistoryPage);
+  const items = page?.items ?? [];
+  return {
+    url,
+    items,
+    seen: new Set(items.map((item) => item.id)),
+    offset: 0,
+    total: page?.total ?? 0,
+    // A concurrent load-more can observe an import before page one refreshes.
+    firstPageTotal: page?.total ?? 0,
+    hasMore: page?.has_more ?? false,
+    loading: !page,
+    moreFailed: false,
+  };
 }
 
 interface HistoryListenRowProps {
@@ -352,101 +343,111 @@ export const HistoryTab = memo(function HistoryTab({
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [playbackFilter, setPlaybackFilter] = useState<PlaybackFilter>('all');
-  const [items, setItems] = useState<ListenRecord[]>([]);
-  const [total, setTotal] = useState<number>(0);
-  const [offset, setOffset] = useState<number>(0);
-  const [hasMore, setHasMore] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
+  const firstPageUrl = historyUrl(usersParam, days, { query: debouncedQuery });
+  const [history, setHistory] = useState(() => initialHistory(firstPageUrl));
+  const { items, total, hasMore, loading, moreFailed } = history;
+  const [loadingMore, setLoadingMore] = useState(false);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  /** Goes up when the filters change; answers for earlier filters are dropped. */
-  const filterSeqRef = useRef<number>(0);
-  const lastFilterKeyRef = useRef<string | null>(null);
-
-  const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
+  // Both request paths commit to the same snapshot before React schedules the next render.
+  const historyRef = useRef(history);
+  const loadingMoreRef = useRef<AbortController | null>(null);
+  const lastRefresh = useRef(refreshTick);
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
     return () => window.clearTimeout(id);
   }, [query]);
 
-  /** The first page replaces the list, or is merged into it by a silent background refresh. */
-  const fetchPage = useCallback(
-    async (nextOffset: number, silent = false) => {
-      const seq = filterSeqRef.current;
-      const isFirst = nextOffset === 0;
-      if (!isFirst) setLoadingMore(true);
-
-      const url = historyUrl(usersParam, days, { offset: nextOffset, query: debouncedQuery });
-      try {
-        // Only what the tab opens with is worth keeping, not every page scrolled through.
-        const page =
-          isFirst && !debouncedQuery
-            ? await loadResource(url, isHistoryPage)
-            : await fetchResource(url, isHistoryPage);
-        if (seq !== filterSeqRef.current) return;
-
-        setTotal(page.total);
-        if (isFirst && silent) {
-          setItems((prev) => mergeFreshPage(prev, page.items, HISTORY_PAGE_SIZE));
-          setHasMore((prev) => prev || page.has_more);
-          return;
-        }
-        setItems((prev) => {
-          if (isFirst) return page.items;
-          const seen = new Set(prev.map((r) => r.id));
-          return [...prev, ...page.items.filter((r) => !seen.has(r.id))];
-        });
-        setOffset(page.offset);
-        setHasMore(page.has_more);
-      } catch {
-        if (seq !== filterSeqRef.current) return;
-        if (isFirst && !silent) {
-          setItems([]);
-          setTotal(0);
-          setHasMore(false);
-        }
-      } finally {
-        if (seq === filterSeqRef.current) {
-          if (isFirst) setLoading(false);
-          else setLoadingMore(false);
-        }
-      }
-    },
-    [usersParam, days, debouncedQuery],
-  );
-
-  // Full reset only when filters/search actually change; silent merge on background refreshTick
   useEffect(() => {
-    const filterKey = `${usersParam ?? ''}|${days ?? 'all'}|${debouncedQuery}`;
-    const filtersChanged = lastFilterKeyRef.current !== filterKey;
-    lastFilterKeyRef.current = filterKey;
-    if (!filtersChanged) {
-      void fetchPage(0, true);
-      return;
+    if (historyRef.current.url !== firstPageUrl) {
+      historyRef.current = initialHistory(firstPageUrl);
+      setHistory(historyRef.current);
     }
+    // Activity can reconnect with the same URL after cleanup aborted a later page.
+    if (loadingMoreRef.current === null) setLoadingMore(false);
+    return () => {
+      loadingMoreRef.current?.abort();
+      loadingMoreRef.current = null;
+    };
+  }, [firstPageUrl]);
 
-    filterSeqRef.current += 1;
-    const cached = cachedResource(
-      historyUrl(usersParam, days, { query: debouncedQuery }),
-      isHistoryPage,
-    );
-    setItems(cached?.items ?? []);
-    if (cached) setTotal(cached.total);
-    setOffset(0);
-    setHasMore(cached?.has_more ?? false);
-    setLoading(cached === null);
-    setLoadingMore(false);
-    void fetchPage(0, cached !== null);
-  }, [fetchPage, usersParam, days, debouncedQuery, refreshTick]);
+  useEffect(() => {
+    const force = lastRefresh.current !== refreshTick;
+    lastRefresh.current = refreshTick;
+    if (!force && !historyRef.current.loading && isResourceFresh(firstPageUrl)) return;
 
-  const handleLoadMore = useCallback(() => {
-    if (loading || loadingMore || !hasMore) return;
-    void fetchPage(offset + HISTORY_PAGE_SIZE);
-  }, [fetchPage, hasMore, loading, loadingMore, offset]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const request = debouncedQuery
+      ? fetchResource(firstPageUrl, isHistoryPage, signal)
+      : loadResource(firstPageUrl, isHistoryPage, signal, {
+          staleTimeMs: force ? 0 : DEFAULT_STALE_TIME_MS,
+        });
+    request.then((page) => {
+      if (signal.aborted) return;
+      const prev = historyRef.current;
+      const refreshed = mergeHistoryRefresh(prev, page);
+      if (refreshed.offset === 0 && (prev.offset > 0 || page.total !== prev.firstPageTotal)) {
+        // A pending page still uses the pre-import offset.
+        loadingMoreRef.current?.abort();
+      }
+      historyRef.current = {
+        ...prev,
+        ...refreshed,
+        firstPageTotal: page.total,
+        moreFailed: refreshed.offset > 0 && prev.moreFailed,
+        loading: false,
+      };
+      setHistory(historyRef.current);
+    }).catch(() => {
+      if (signal.aborted || !historyRef.current.loading) return;
+      historyRef.current = { ...historyRef.current, loading: false };
+      setHistory(historyRef.current);
+    });
+    return () => controller.abort();
+  }, [firstPageUrl, debouncedQuery, refreshTick]);
+
+  const handleLoadMore = useCallback(async (manual = false) => {
+    const current = historyRef.current;
+    if (
+      current.url !== firstPageUrl || current.loading || !current.hasMore ||
+      loadingMoreRef.current || (current.moreFailed && !manual)
+    ) return;
+    const controller = new AbortController();
+    loadingMoreRef.current = controller;
+    setLoadingMore(true);
+    const url = historyUrl(usersParam, days, {
+      offset: current.offset + HISTORY_PAGE_SIZE,
+      query: debouncedQuery,
+    });
+    try {
+      const page = await fetchResource(url, isHistoryPage, controller.signal);
+      if (controller.signal.aborted) return;
+      const prev = historyRef.current;
+      historyRef.current = {
+        ...prev,
+        items: appendHistoryPage(prev.items, page.items, prev.seen),
+        total: page.total,
+        offset: page.offset,
+        hasMore: page.has_more,
+        moreFailed: false,
+      };
+      setHistory(historyRef.current);
+    } catch {
+      if (controller.signal.aborted) return;
+      historyRef.current = { ...historyRef.current, moreFailed: true };
+      setHistory(historyRef.current);
+    } finally {
+      if (loadingMoreRef.current === controller) {
+        loadingMoreRef.current = null;
+        setLoadingMore(false);
+      }
+    }
+  }, [firstPageUrl, usersParam, days, debouncedQuery]);
 
   const filteredItems = useMemo(() => {
     switch (playbackFilter) {
@@ -462,21 +463,9 @@ export const HistoryTab = memo(function HistoryTab({
     }
   }, [items, playbackFilter]);
 
-  const dayGroups = useMemo<DayGroup[]>(() => {
-    const map = new Map<string, DayGroup>();
-    for (const item of filteredItems) {
-      const { key, label } = formatDayGroup(item.played_at_ms);
-      const existing = map.get(key);
-      if (existing) {
-        existing.items.push(item);
-      } else {
-        map.set(key, { key, label, items: [item] });
-      }
-    }
-    return Array.from(map.values());
-  }, [filteredItems]);
+  const dayGroups = useMemo(() => groupHistoryDays(filteredItems), [filteredItems]);
 
-  // Flatten day headers + listen rows for O(1) virtualized windowing
+  // Flatten day headers and listens into a single variable-height list.
   const { flatRows, offsets, totalHeight } = useMemo(() => {
     const rows: VirtualHistoryRow[] = [];
     for (let gIdx = 0; gIdx < dayGroups.length; gIdx += 1) {
@@ -515,31 +504,25 @@ export const HistoryTab = memo(function HistoryTab({
 
   const { start: windowStart, end: windowEnd } = useVirtualWindow(listRef, offsets);
 
-  // Trigger infinite scroll early as the virtual window nears the end of loaded rows
+  const canAutoLoad = history.url === firstPageUrl && hasMore && !loading && !loadingMore && !moreFailed;
+  const nearEnd = windowEnd >= flatRows.length - 12;
   useEffect(() => {
-    if (!hasMore || loading || loadingMore) return;
-    if (flatRows.length > 0 && windowEnd >= flatRows.length - 12) {
-      handleLoadMore();
+    if (!canAutoLoad || !flatRows.length) return;
+    if (nearEnd) {
+      void handleLoadMore();
+      return;
     }
-  }, [windowEnd, flatRows.length, hasMore, loading, loadingMore, handleLoadMore]);
-
-  // Keep IntersectionObserver as a fallback for short lists where everything fits on screen
-  useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasMore) return;
-
+    if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) {
-          handleLoadMore();
-        }
+        if (entries[0]?.isIntersecting) void handleLoadMore();
       },
       { rootMargin: '240px' },
     );
-
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, handleLoadMore]);
+  }, [canAutoLoad, nearEnd, flatRows.length, handleLoadMore]);
 
   const handleExportCsv = useCallback(() => {
     if (filteredItems.length === 0) return;
@@ -600,7 +583,7 @@ export const HistoryTab = memo(function HistoryTab({
 
   return (
     <div className="w-full bg-[#09090b] px-6 pt-1 pb-6 lg:px-8">
-      {/* Inline Search + Sliding Segmented Filter */}
+      {/* Inline Search + Segmented Filter */}
       <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
           {/* Search Input */}
@@ -642,18 +625,11 @@ export const HistoryTab = memo(function HistoryTab({
                   className={cn(
                     'tactile-press relative cursor-pointer rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors',
                     active
-                      ? 'z-0 text-white'
+                      ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.08]'
                       : 'z-10 text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="history-filter-pill"
-                      transition={SPRING_SNAPPY}
-                      className="absolute inset-0 rounded-[6px] bg-white/[0.12] ring-1 ring-inset ring-white/[0.08]"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
+                  {opt.label}
                 </button>
               );
             })}
@@ -768,7 +744,7 @@ export const HistoryTab = memo(function HistoryTab({
       )}
 
       {/* Clean Pagination & Infinite Scroll Footer */}
-      {filteredItems.length > 0 && (
+      {(filteredItems.length > 0 || hasMore) && (
         <div
           ref={sentinelRef}
           className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4"
@@ -788,8 +764,8 @@ export const HistoryTab = memo(function HistoryTab({
               </span>
             )}
             {hasMore && !loadingMore && (
-              <Button variant="secondary" size="sm" onClick={handleLoadMore}>
-                Load more
+              <Button variant="secondary" size="sm" onClick={() => void handleLoadMore(true)}>
+                {moreFailed ? 'Retry loading more' : 'Load more'}
               </Button>
             )}
           </div>

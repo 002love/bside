@@ -3,6 +3,8 @@ import {
   RESOURCE_CACHE_LIMIT,
   cachedResource,
   clearResourceCache,
+  invalidateResourceCache,
+  isResourceFresh,
   loadResource,
   prefetchResource,
 } from './resourceCache';
@@ -10,14 +12,17 @@ import {
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 
 let answers: ((body: unknown, ok?: boolean) => void)[];
+let signals: (AbortSignal | undefined)[];
 
 beforeEach(() => {
   answers = [];
+  signals = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(
-      () =>
+      (_url: string, init?: RequestInit) =>
         new Promise((resolve) => {
+          signals.push(init?.signal ?? undefined);
           answers.push((body, ok = true) =>
             resolve({ ok, status: ok ? 200 : 500, json: async () => body }),
           );
@@ -63,6 +68,61 @@ describe('resourceCache', () => {
 
     expect(await prefetchResource('/a', isNumber)).toBe(7);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates concurrent loadResource calls for the same URL', async () => {
+    const first = loadResource('/a', isNumber);
+    const second = loadResource('/a', isNumber);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    answers[0](42);
+    expect(await Promise.all([first, second])).toEqual([42, 42]);
+  });
+
+  it('serves fresh cached data immediately when staleTimeMs is set', async () => {
+    await load('/a', 10);
+    expect(isResourceFresh('/a', 30_000)).toBe(true);
+    const value = await loadResource('/a', isNumber, undefined, { staleTimeMs: 30_000 });
+    expect(value).toBe(10);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    invalidateResourceCache('/a');
+    expect(isResourceFresh('/a', 30_000)).toBe(false);
+    expect(cachedResource('/a', isNumber)).toBe(10);
+  });
+
+  it('detaches and aborts in-flight fetches on invalidateResourceCache so stale responses never win', async () => {
+    const stalePrefetch = prefetchResource('/a', isNumber);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    invalidateResourceCache('/a');
+    expect(signals[0]?.aborted).toBe(true);
+
+    const freshLoad = loadResource('/a', isNumber);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // Even if the invalidated in-flight response resolves after the fresh request started,
+    // it must not overwrite or mark the cache fresh.
+    answers[0](1);
+    answers[1](2);
+    expect(await stalePrefetch).toBe(1);
+    expect(await freshLoad).toBe(2);
+    expect(cachedResource('/a', isNumber)).toBe(2);
+  });
+
+  it('aborts the underlying fetch only when every subscriber cancels', async () => {
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const p1 = loadResource('/a', isNumber, ac1.signal);
+    const p2 = loadResource('/a', isNumber, ac2.signal);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    ac1.abort();
+    await expect(p1).rejects.toThrow(/aborted/i);
+    expect(signals[0]?.aborted).toBe(false);
+
+    ac2.abort();
+    await expect(p2).rejects.toThrow(/aborted/i);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   it('asks again after a failed prefetch', async () => {

@@ -3,8 +3,10 @@ import { Map as MapIcon, Sparkles } from 'lucide-react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { cn } from '@/lib/utils';
-import type { AvatarMap, FriendGenreProfile, GenreMap } from '@/types/api';
+import type { AvatarMap, FriendGenreProfile, GenreMap, GenreShare } from '@/types/api';
 
+const LISTENERS_PER_PAGE = 12;
+const INITIAL_SIGNATURES = 4;
 const HEAT_SWATCHES = [
   'var(--heat-0)',
   'var(--heat-1)',
@@ -91,7 +93,7 @@ function FriendHeader({
   );
 }
 
-function SignatureList({
+const SignatureList = memo(function SignatureList({
   profiles,
   avatarMap,
   findUserUri,
@@ -167,7 +169,7 @@ function SignatureList({
                     <div
                       style={{ width: `${Math.max(4, (genre.share / maxShare) * 100)}%` }}
                       className={cn(
-                        'h-full rounded-full transition-[width] duration-300',
+                        'h-full rounded-full',
                         gIdx === 0 ? 'bg-[var(--accent-ember)]' : 'bg-[var(--accent-ember)]/55',
                       )}
                     />
@@ -185,7 +187,100 @@ function SignatureList({
       })}
     </div>
   );
-}
+});
+
+const GenreGrid = memo(function GenreGrid({
+  friends, genres, maxShare, avatarMap, findUserUri, onSelectPerson, onOpenFriend, onHover,
+}: Omit<GenreTasteMapProps, 'genreMap'> & {
+  friends: FriendGenreProfile[];
+  genres: string[];
+  maxShare: number;
+  onHover: (cell: HoveredCell | null) => void;
+}) {
+  const details = useMemo(() => friends.map((profile) => {
+    const byGenre = new Map<string, GenreShare>();
+    for (const detail of profile.top_genres) byGenre.set(detail.genre, detail);
+    return byGenre;
+  }), [friends]);
+  const columns = `minmax(128px, 200px) repeat(${friends.length}, minmax(60px, 104px))`;
+
+  return (
+    <div
+      className="overflow-x-auto border-t border-white/[0.07] pt-3"
+      onMouseLeave={() => onHover(null)}
+    >
+      <div
+        role="table"
+        aria-label="Genre taste map"
+        className="grid w-max gap-1"
+        style={{ gridTemplateColumns: columns }}
+      >
+        <div role="row" className="contents">
+          <div
+            role="columnheader"
+            className="self-end pb-1 text-[11px] text-[var(--ink-muted)]"
+          >
+            Genre
+          </div>
+          {friends.map((profile) => (
+            <div role="columnheader" key={profile.friend} className="min-w-0 px-0.5">
+              <FriendHeader
+                name={profile.friend}
+                avatarMap={avatarMap}
+                findUserUri={findUserUri}
+                onSelectPerson={onSelectPerson}
+                onOpenFriend={onOpenFriend}
+              />
+            </div>
+          ))}
+        </div>
+
+        {genres.map((genre, rowIdx) => (
+          <div role="row" key={genre} className="group contents">
+            <div
+              role="rowheader"
+              className="flex min-w-0 items-center pr-3 text-[12.5px] text-[var(--ink-secondary)] transition-colors group-hover:text-white"
+            >
+              <span className="truncate">{genre}</span>
+            </div>
+            {friends.map((profile, colIdx) => {
+              const share = profile.shares[rowIdx] ?? 0;
+              const level = heatLevel(share, maxShare);
+              const artists =
+                details[colIdx].get(genre)?.top_artists ?? [];
+              const tooltipTitle =
+                share > 0
+                  ? `${profile.friend} · ${genre}: ${formatShare(share)} of genre-tagged plays${artists.length > 0 ? ` (${artists.join(', ')})` : ''}`
+                  : `${profile.friend} · ${genre}: Not in tagged plays`;
+
+              return (
+                <div
+                  role="cell"
+                  key={profile.friend}
+                  title={tooltipTitle}
+                  onMouseEnter={() =>
+                    onHover({ friend: profile.friend, genre, share, artists })
+                  }
+                  className={cn(
+                    'flex h-8 cursor-default items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums ring-1 ring-inset ring-white/[0.05] transition-transform hover:scale-[1.04]',
+                    level >= 4
+                      ? 'text-[var(--ink-on-accent)]'
+                      : level === 3
+                        ? 'text-[var(--heat-ink-3)]'
+                        : 'text-white/90',
+                  )}
+                  style={{ backgroundColor: HEAT_SWATCHES[level] }}
+                >
+                  {formatShare(share)}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
 
 /**
  * Friends × genres matrix built from Spotify artist genres. Rows are the circle's most
@@ -200,12 +295,32 @@ export const GenreTasteMap = memo(function GenreTasteMap({
   onOpenFriend,
 }: GenreTasteMapProps) {
   const { genres, friends } = genreMap;
-  const maxShare = useMemo(() => Math.max(0, ...friends.flatMap((f) => f.shares)), [friends]);
+  const maxShare = useMemo(() => {
+    let max = 0;
+    for (const profile of friends) {
+      for (const value of profile.shares) if (value > max) max = value;
+    }
+    return max;
+  }, [friends]);
+  const [page, setPage] = useState(0);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(friends.length / LISTENERS_PER_PAGE) - 1));
+  const start = currentPage * LISTENERS_PER_PAGE;
+  const visibleFriends = useMemo(
+    () => friends.slice(start, start + LISTENERS_PER_PAGE),
+    [friends, start],
+  );
   const [hovered, setHovered] = useState<HoveredCell | null>(null);
   const [showAllSignatures, setShowAllSignatures] = useState(false);
   const pending = genreMap.coverage.artists_pending;
 
-  const visibleSignatures = showAllSignatures ? friends : friends.slice(0, 8);
+  const visibleSignatures = useMemo(
+    () => showAllSignatures ? visibleFriends : visibleFriends.slice(0, INITIAL_SIGNATURES),
+    [showAllSignatures, visibleFriends],
+  );
+  function changePage(next: number) {
+    setHovered(null);
+    setPage(next);
+  }
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -266,87 +381,45 @@ export const GenreTasteMap = memo(function GenreTasteMap({
     );
   }
 
-  const columns = `minmax(128px, 200px) repeat(${friends.length}, minmax(60px, 104px))`;
-
   return (
     <section className="grid grid-cols-1 gap-10 border-b border-white/[0.07] pb-10 lg:grid-cols-3">
       <div className="min-w-0 space-y-4 lg:col-span-2">
         {header}
 
-        <div
-          className="overflow-x-auto border-t border-white/[0.07] pt-3"
-          onMouseLeave={() => setHovered(null)}
-        >
-          <div
-            role="table"
-            aria-label="Genre taste map"
-            className="grid w-max gap-y-1"
-            style={{ gridTemplateColumns: columns }}
-          >
-            <div role="row" className="contents">
-              <div
-                role="columnheader"
-                className="self-end pb-1 text-[11px] text-[var(--ink-muted)]"
-              >
-                Genre
-              </div>
-              {friends.map((profile) => (
-                <div role="columnheader" key={profile.friend} className="min-w-0 px-0.5">
-                  <FriendHeader
-                    name={profile.friend}
-                    avatarMap={avatarMap}
-                    findUserUri={findUserUri}
-                    onSelectPerson={onSelectPerson}
-                    onOpenFriend={onOpenFriend}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {genres.map((genre, rowIdx) => (
-              <div role="row" key={genre} className="group contents">
-                <div
-                  role="rowheader"
-                  className="flex min-w-0 items-center pr-3 text-[12.5px] text-[var(--ink-secondary)] transition-colors group-hover:text-white"
-                >
-                  <span className="truncate">{genre}</span>
-                </div>
-                {friends.map((profile) => {
-                  const share = profile.shares[rowIdx] ?? 0;
-                  const level = heatLevel(share, maxShare);
-                  const artists =
-                    profile.top_genres.find((g) => g.genre === genre)?.top_artists ?? [];
-                  const tooltipTitle =
-                    share > 0
-                      ? `${profile.friend} · ${genre}: ${formatShare(share)} of genre-tagged plays${artists.length > 0 ? ` (${artists.join(', ')})` : ''}`
-                      : `${profile.friend} · ${genre}: Not in tagged plays`;
-
-                  return (
-                    <div role="cell" key={profile.friend} className="px-0.5">
-                      <div
-                        title={tooltipTitle}
-                        onMouseEnter={() =>
-                          setHovered({ friend: profile.friend, genre, share, artists })
-                        }
-                        className={cn(
-                          'flex h-8 cursor-default items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums ring-1 ring-inset ring-white/[0.05] transition-transform hover:scale-[1.04]',
-                          level >= 4
-                            ? 'text-[var(--ink-on-accent)]'
-                            : level === 3
-                              ? 'text-[var(--heat-ink-3)]'
-                              : 'text-white/90',
-                        )}
-                        style={{ backgroundColor: HEAT_SWATCHES[level] }}
-                      >
-                        {formatShare(share)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+        {friends.length > LISTENERS_PER_PAGE && (
+          <div className="flex items-center gap-3 text-xs text-[var(--ink-secondary)]">
+            <button
+              type="button"
+              disabled={start === 0}
+              onClick={() => changePage(currentPage - 1)}
+              className="enabled:cursor-pointer enabled:hover:text-white disabled:opacity-40"
+            >
+              Previous friends
+            </button>
+            <span className="tabular-nums">
+              {start + 1}–{start + visibleFriends.length} of {friends.length}
+            </span>
+            <button
+              type="button"
+              disabled={start + visibleFriends.length >= friends.length}
+              onClick={() => changePage(currentPage + 1)}
+              className="enabled:cursor-pointer enabled:hover:text-white disabled:opacity-40"
+            >
+              Next friends
+            </button>
           </div>
-        </div>
+        )}
+        <GenreGrid
+          key={start}
+          friends={visibleFriends}
+          genres={genres}
+          maxShare={maxShare}
+          avatarMap={avatarMap}
+          findUserUri={findUserUri}
+          onSelectPerson={onSelectPerson}
+          onOpenFriend={onOpenFriend}
+          onHover={setHovered}
+        />
       </div>
 
       <div className="flex min-w-0 flex-col lg:border-l lg:border-white/[0.07] lg:pl-8">
@@ -368,7 +441,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
           onSelectPerson={onSelectPerson}
           onOpenFriend={onOpenFriend}
         />
-        {friends.length > 8 && (
+        {visibleFriends.length > INITIAL_SIGNATURES && (
           <div className="pt-3">
             <button
               type="button"
@@ -377,7 +450,7 @@ export const GenreTasteMap = memo(function GenreTasteMap({
             >
               {showAllSignatures
                 ? 'Show fewer'
-                : `Show all ${friends.length} listeners`}
+                : `Show all ${visibleFriends.length} on this page`}
             </button>
           </div>
         )}

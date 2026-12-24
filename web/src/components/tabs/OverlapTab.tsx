@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown,
   Award,
@@ -36,20 +36,24 @@ import {
   extractOverlapPeople,
   filterOverlapReport,
   hasActiveOverlapFilters,
+  needsUncappedSharedItems,
+  pairListeners,
+  type FilteredOverlapResult,
   type OverlapFilterState,
   type OverlapPeopleMode,
   type OverlapPersonOption,
   type OverlapSortKey,
 } from '@/lib/overlapFilters';
-import { isOverlapReport, overlapUrl } from '@/lib/pageRequests';
-import { cachedResource, loadResource } from '@/lib/resourceCache';
-import { cn, formatRelativeTime, matchesSelectedUsers, spotifyUriToUrl } from '@/lib/utils';
+import { buildApiUrl, isOverlapReport } from '@/lib/pageRequests';
+import { cachedResource, DEFAULT_STALE_TIME_MS, loadResource } from '@/lib/resourceCache';
+import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
 import {
   buildUsersParam,
   type AvatarMap,
   type FriendPairOverlap,
   type OverlapReport,
   type TasteBridge,
+  type TasteBridgeResponse,
 } from '@/types/api';
 
 export interface OverlapTabProps {
@@ -60,9 +64,10 @@ export interface OverlapTabProps {
   onOpenFriend?: (userUri: string) => void;
 }
 
-const PAIRS_PAGE_SIZE = 12;
-const SHARED_TRACKS_PAGE_SIZE = 20;
-const SHARED_ARTISTS_PAGE_SIZE = 20;
+const PAIRS_PAGE_SIZE = 24;
+const INITIAL_PAIRS = 8;
+const INITIAL_SHARED = 4;
+const INITIAL_LEADERS = 10;
 
 const SORT_OPTIONS: { value: OverlapSortKey; label: string }[] = [
   { value: 'match', label: 'Overall match' },
@@ -117,7 +122,7 @@ function ListenerAvatarStack({
   names,
   avatarMap,
   onSelectPerson,
-  maxVisible = 6,
+  maxVisible = 3,
 }: {
   names: string[];
   avatarMap: AvatarMap;
@@ -180,7 +185,7 @@ function genreStatTooltip(pair: FriendPairOverlap): string {
   return `Genre similarity. Only ${coverage}% of one friend's plays have genres so far, so it isn't counted in the match yet.`;
 }
 
-function hasBridgeItems(bridge?: TasteBridge): boolean {
+function hasBridgeItems(bridge?: TasteBridge | null): boolean {
   return Boolean(
     bridge && (bridge.shared_artist_tracks.length > 0 || bridge.core_artists.length > 0),
   );
@@ -210,12 +215,13 @@ function OverlapPeoplePicker({
 
   const showSearch = people.length > 5;
 
+  const closePicker = useCallback(() => {
+    setOpen(false);
+    setSearch('');
+  }, []);
+
   useEffect(() => {
-    if (!open) {
-      setSearch('');
-      return;
-    }
-    if (!showSearch) return;
+    if (!open || !showSearch) return;
     const raf = window.requestAnimationFrame(() => searchInputRef.current?.focus());
     return () => window.cancelAnimationFrame(raf);
   }, [open, showSearch]);
@@ -244,7 +250,7 @@ function OverlapPeoplePicker({
 
   const focusPerson = (name: string) => {
     onChangePeople([name]);
-    setOpen(false);
+    closePicker();
   };
 
   const isOnlySelf =
@@ -262,7 +268,7 @@ function OverlapPeoplePicker({
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => open ? closePicker() : setOpen(true)}
         aria-expanded={open}
         aria-haspopup="dialog"
         className={cn(
@@ -321,7 +327,7 @@ function OverlapPeoplePicker({
 
       <PopoverSurface
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closePicker}
         anchorRef={triggerRef}
         align="start"
         preferredWidth={336}
@@ -443,7 +449,7 @@ function OverlapPeoplePicker({
               No people match “{search.trim()}”
             </div>
           ) : (
-            filteredPeople.map((person) => {
+            open && filteredPeople.map((person) => {
               const checked = selectedLower.has(person.name.toLowerCase());
               const uri = findUserUri(avatarMap, person.name);
               const img = lookupAvatar(avatarMap, uri, person.name);
@@ -515,16 +521,72 @@ function OverlapPeoplePicker({
   );
 }
 
+function isBridgeResponse(value: unknown): value is TasteBridgeResponse {
+  const response = value as TasteBridgeResponse | null;
+  const valid = (bridge?: TasteBridge) =>
+    Array.isArray(bridge?.shared_artist_tracks) && Array.isArray(bridge?.core_artists);
+  return valid(response?.bridge_for_a) && valid(response?.bridge_for_b);
+}
+
+function PairBridge({
+  pair, avatarA, avatarB, days, backendUsersParam, onClose,
+}: {
+  pair: FriendPairOverlap;
+  avatarA: string | null;
+  avatarB: string | null;
+  days: number | null;
+  backendUsersParam: string | null;
+  onClose: () => void;
+}) {
+  const url = pair.bridge_for_a && pair.bridge_for_b ? null : buildApiUrl('/api/overlap/bridge', {
+    ...pairListeners(pair), days, users: backendUsersParam,
+  });
+  const [bridge, setBridge] = useState(() => url ? cachedResource(url, isBridgeResponse) : null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!url) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadResource(url, isBridgeResponse, signal, { staleTimeMs: DEFAULT_STALE_TIME_MS })
+      .then((data) => {
+        if (!signal.aborted) setBridge(data);
+      })
+      .catch(() => {
+        if (!signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [url]);
+
+  return (
+    <TasteBridgeDialog
+      pair={pair}
+      bridgeData={url ? bridge : null}
+      loading={!!url && !bridge && !failed}
+      failed={!!url && !bridge && failed}
+      avatarA={avatarA}
+      avatarB={avatarB}
+      onClose={onClose}
+    />
+  );
+}
+
 const PairRow = memo(function PairRow({
   pair,
   avatarMap,
   focusedName,
+  days,
+  backendUsersParam,
+  bridgesIncluded,
   onSelectPerson,
   muted = false,
 }: {
   pair: FriendPairOverlap;
   avatarMap: AvatarMap;
   focusedName?: string | null;
+  days: number | null;
+  backendUsersParam: string | null;
+  bridgesIncluded?: boolean;
   onSelectPerson?: (name: string) => void;
   muted?: boolean;
 }) {
@@ -537,14 +599,15 @@ const PairRow = memo(function PairRow({
   const topSharedArtists = pair.top_shared_artists ?? [];
   const topSharedGenres = pair.top_shared_genres ?? [];
   const hasBridge =
+    (bridgesIncluded !== true && (!pair.bridge_for_a || !pair.bridge_for_b)) ||
     hasBridgeItems(pair.bridge_for_a) ||
     hasBridgeItems(pair.bridge_for_b) ||
     (pair.genre_overlap?.length ?? 0) > 0;
   const [bridgeOpen, setBridgeOpen] = useState(false);
   const closeBridge = useCallback(() => setBridgeOpen(false), []);
 
-  const uriA = findUserUri(avatarMap, pair.friend_a);
-  const uriB = findUserUri(avatarMap, pair.friend_b);
+  const uriA = pair.friend_a_uri ?? findUserUri(avatarMap, pair.friend_a);
+  const uriB = pair.friend_b_uri ?? findUserUri(avatarMap, pair.friend_b);
   const avatarA = lookupAvatar(avatarMap, uriA, pair.friend_a);
   const avatarB = lookupAvatar(avatarMap, uriB, pair.friend_b);
 
@@ -648,7 +711,7 @@ const PairRow = memo(function PairRow({
         <div
           style={{ width: `${muted ? 0 : Math.max(3, scorePct)}%` }}
           className={cn(
-            'h-full rounded-full transition-[width] duration-300',
+            'h-full rounded-full',
             muted ? 'bg-[var(--ink-muted)]/40' : 'bg-[var(--accent-ember)]',
           )}
         />
@@ -724,7 +787,9 @@ const PairRow = memo(function PairRow({
       )}
 
       {bridgeOpen && hasBridge && (
-        <TasteBridgeDialog
+        <PairBridge
+          days={days}
+          backendUsersParam={backendUsersParam}
           pair={pair}
           avatarA={avatarA}
           avatarB={avatarB}
@@ -735,20 +800,59 @@ const PairRow = memo(function PairRow({
   );
 });
 
-/** Drops excluded friends and any genre column left empty by global 2+ user filter. */
-function filterGenreMapGlobal(
-  map: NonNullable<OverlapReport['genre_map']>,
-  isIncluded: (name: string) => boolean,
-): NonNullable<OverlapReport['genre_map']> {
-  const friends = map.friends.filter((f) => isIncluded(f.friend));
-  const keep = map.genres
-    .map((_, idx) => idx)
-    .filter((idx) => friends.some((f) => (f.shares[idx] ?? 0) > 0));
-  return {
-    ...map,
-    genres: keep.map((idx) => map.genres[idx]),
-    friends: friends.map((f) => ({ ...f, shares: keep.map((idx) => f.shares[idx] ?? 0) })),
-  };
+function NearViewport({ children }: { children: () => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (visible || !ref.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setVisible(true);
+      }
+    }, { rootMargin: '400px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  return visible ? children() : <div ref={ref} className="h-96" aria-hidden="true" />;
+}
+
+// The first page is deliberately short. Subsequent pages replace it, bounding the DOM
+// even when a large circle has tens of thousands of pairs.
+function usePage<T>(items: T[], initial: number, label: string, size = 20, onNearEnd?: () => void) {
+  const [page, setPage] = useState(0);
+  function goTo(button: HTMLButtonElement, next: number) {
+    setPage(next);
+    if (next > page && items.length - (initial + next * size) <= size) onNearEnd?.();
+    const top = button.closest('[data-page]');
+    if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' });
+  }
+  const last = Math.max(0, Math.ceil((items.length - initial) / size));
+  const current = Math.min(page, last);
+  const start = current ? initial + (current - 1) * size : 0;
+  const end = Math.min(items.length, initial + current * size);
+  const remaining = items.length - end;
+  const controls = last > 0 && (
+    <div className="flex flex-wrap items-center gap-3 pt-2 text-xs text-[var(--ink-secondary)]">
+      {current > 0 && (
+        <button type="button" className="cursor-pointer hover:text-white" onClick={(event) => goTo(event.currentTarget, current - 1)}>
+          Previous {label}
+        </button>
+      )}
+      <span className="tabular-nums">{start + 1}–{end} of {items.length}</span>
+      {remaining > 0 && (
+        <button
+          type="button"
+          className="tactile-press cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 font-medium text-white hover:bg-white/[0.08]"
+          onClick={(event) => goTo(event.currentTarget, current + 1)}
+        >
+          Show {Math.min(size, remaining)} more {label}
+        </button>
+      )}
+    </div>
+  );
+  return { rows: items.slice(start, end), start, controls };
 }
 
 export const OverlapTab = memo(function OverlapTab({
@@ -757,12 +861,9 @@ export const OverlapTab = memo(function OverlapTab({
   refreshTick,
   avatarMap,
 }: OverlapTabProps) {
-  const [rawReport, setRawReport] = useState<OverlapReport | null>(null);
-  const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState<OverlapFilterState>(DEFAULT_OVERLAP_FILTERS);
-  const [pairsLimit, setPairsLimit] = useState(PAIRS_PAGE_SIZE);
-  const [tracksLimit, setTracksLimit] = useState(SHARED_TRACKS_PAGE_SIZE);
-  const [artistsLimit, setArtistsLimit] = useState(SHARED_ARTISTS_PAGE_SIZE);
+  const [searchQuery, setSearchQuery] = useState('');
+  const query = useDeferredValue(searchQuery);
   const [showZeroPairs, setShowZeroPairs] = useState(false);
 
   // If the global filter has exactly 1 user, querying `/api/overlap?users=X` would return 0 pairs.
@@ -777,67 +878,50 @@ export const OverlapTab = memo(function OverlapTab({
     () => (selectedUsers.length >= 2 ? buildUsersParam(selectedUsers) : null),
     [selectedUsers],
   );
-  const lastFilterKeyRef = useRef<string | null>(null);
+  const scope = { users: backendUsersParam, days, compact: 1 };
+  const url = buildApiUrl('/api/overlap', { ...scope, shared_limit: 400 });
+  const uncappedUrl = buildApiUrl('/api/overlap', { ...scope, shared_limit: 0 });
+  const [{ report, reportUrl, failed }, setReport] = useState(() => ({
+    report: cachedResource(url, isOverlapReport), reportUrl: url, failed: false,
+  }));
+  const [nearEndUrl, setNearEndUrl] = useState<string | null>(null);
+  const handleNearEnd = useCallback(() => setNearEndUrl(url), [url]);
+  const [retry, setRetry] = useState(0);
 
+  // Keep the compact report visible during expansion, and keep the expanded
+  // report for this scope when the search clears or the user pages back.
+  const sameScope = reportUrl === url || reportUrl === uncappedUrl;
+  const baseReport = sameScope ? report : cachedResource(url, isOverlapReport);
+  const loading = !baseReport && (!sameScope || !failed);
+  const expand = baseReport && needsUncappedSharedItems(
+    baseReport, query, filters.selectedPeople.length > 0 || selectedUsers.length > 0, nearEndUrl === url,
+  );
+  const requestUrl = reportUrl === uncappedUrl || expand ? uncappedUrl : url;
+  const lastRefresh = useRef(refreshTick);
   useEffect(() => {
-    let active = true;
-    const filterKey = `${backendUsersParam ?? ''}|${days ?? 'all'}`;
-    const isFilterChange = lastFilterKeyRef.current !== filterKey;
-    lastFilterKeyRef.current = filterKey;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const staleTimeMs = refreshTick > lastRefresh.current ? 0 : DEFAULT_STALE_TIME_MS;
+    lastRefresh.current = refreshTick;
 
-    const url = overlapUrl(backendUsersParam, days);
-    const cached = isFilterChange ? cachedResource(url, isOverlapReport) : null;
-    if (cached) setRawReport(cached);
-    if (isFilterChange) setLoading(cached === null);
-
-    loadResource(url, isOverlapReport)
+    loadResource(requestUrl, isOverlapReport, signal, { staleTimeMs })
       .then((data) => {
-        if (active) setRawReport(data);
+        if (signal.aborted) return;
+        setReport((prev) => prev.report === data && prev.reportUrl === requestUrl && !prev.failed
+          ? prev
+          : { report: data, reportUrl: requestUrl, failed: false });
       })
       .catch(() => {
-        if (active && isFilterChange && !cached) setRawReport(null);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (signal.aborted) return;
+        setReport((prev) => ({
+          report: prev.reportUrl === url || prev.reportUrl === requestUrl
+            ? prev.report : cachedResource(url, isOverlapReport),
+          reportUrl: requestUrl,
+          failed: true,
+        }));
       });
-
-    return () => {
-      active = false;
-    };
-  }, [backendUsersParam, days, refreshTick]);
-
-  // Apply global 2+ user filter cleanly to rawReport before local Taste Overlap filters
-  const baseReport = useMemo<OverlapReport | null>(() => {
-    if (!rawReport) return null;
-    if (selectedUsers.length < 2) return rawReport;
-    const isIncluded = (name: string) =>
-      matchesSelectedUsers(selectedUsers, findUserUri(avatarMap, name), name);
-    return {
-      ...rawReport,
-      genre_map: rawReport.genre_map
-        ? filterGenreMapGlobal(rawReport.genre_map, isIncluded)
-        : undefined,
-      friend_pairs: rawReport.friend_pairs.filter(
-        (pair) => isIncluded(pair.friend_a) && isIncluded(pair.friend_b),
-      ),
-      trendsetter_leaderboard: rawReport.trendsetter_leaderboard.filter(([name]) =>
-        isIncluded(name),
-      ),
-      shared_tracks: rawReport.shared_tracks
-        .map((t) => ({
-          ...t,
-          friends_who_played: t.friends_who_played.filter(isIncluded),
-        }))
-        .filter((t) => t.friends_who_played.length >= 2),
-      shared_artists: rawReport.shared_artists
-        .map(([artist, friendNames, plays]): [string, string[], number] => [
-          artist,
-          friendNames.filter(isIncluded),
-          plays,
-        ])
-        .filter(([, friendNames]) => friendNames.length >= 2),
-    };
-  }, [rawReport, selectedUsers, avatarMap]);
+    return () => controller.abort();
+  }, [requestUrl, url, refreshTick, retry]);
 
   const selfName = useMemo(() => findSelfName(avatarMap), [avatarMap]);
 
@@ -846,45 +930,30 @@ export const OverlapTab = memo(function OverlapTab({
     [baseReport, selfName],
   );
 
-  // Drop stale local selections when global filters / timeframe change
-  useEffect(() => {
-    if (availablePeople.length === 0) return;
-    const validLower = new Set(availablePeople.map((p) => p.name.toLowerCase()));
-    setFilters((prev) => {
-      const cleaned = prev.selectedPeople.filter((n) => validLower.has(n.toLowerCase()));
-      return cleaned.length === prev.selectedPeople.length
-        ? prev
-        : { ...prev, selectedPeople: cleaned };
+  const availableNames = useMemo(
+    () => new Set(availablePeople.map((person) => person.name.toLowerCase())),
+    [availablePeople],
+  );
+  if (baseReport && filters.selectedPeople.some((name) => !availableNames.has(name.toLowerCase()))) {
+    setFilters({
+      ...filters,
+      selectedPeople: filters.selectedPeople.filter((name) => availableNames.has(name.toLowerCase())),
     });
-  }, [availablePeople]);
+  }
 
-  // Effective filter state: if global filter is focused on 1 user and user hasn't picked local people,
-  // automatically focus on that global user.
-  const effectiveFilters = useMemo<OverlapFilterState>(() => {
-    if (filters.selectedPeople.length === 0 && globalFocusName) {
-      return { ...filters, selectedPeople: [globalFocusName] };
-    }
-    return filters;
-  }, [filters, globalFocusName]);
+  const effectiveFilters = useMemo<OverlapFilterState>(() => ({
+    ...filters,
+    query,
+    includeZeroOverlap: showZeroPairs,
+    selectedPeople: !filters.selectedPeople.length && globalFocusName
+      ? [globalFocusName]
+      : filters.selectedPeople,
+  }), [filters, query, globalFocusName, showZeroPairs]);
 
   const filtered = useMemo(
-    () => (baseReport ? filterOverlapReport(baseReport, effectiveFilters) : null),
-    [baseReport, effectiveFilters],
+    () => (baseReport ? filterOverlapReport(baseReport, effectiveFilters, avatarMap) : null),
+    [baseReport, effectiveFilters, avatarMap],
   );
-
-  // Reset display limits when filter criteria change
-  useEffect(() => {
-    setPairsLimit(PAIRS_PAGE_SIZE);
-    setTracksLimit(SHARED_TRACKS_PAGE_SIZE);
-    setArtistsLimit(SHARED_ARTISTS_PAGE_SIZE);
-  }, [
-    effectiveFilters.selectedPeople,
-    effectiveFilters.peopleMode,
-    effectiveFilters.minScorePct,
-    effectiveFilters.onlyWithSharedTracks,
-    effectiveFilters.sortBy,
-    effectiveFilters.query,
-  ]);
 
   const handleTogglePerson = useCallback((name: string) => {
     setFilters((prev) => {
@@ -909,10 +978,11 @@ export const OverlapTab = memo(function OverlapTab({
 
   const handleResetFilters = useCallback(() => {
     setFilters(DEFAULT_OVERLAP_FILTERS);
+    setSearchQuery('');
     setShowZeroPairs(false);
   }, []);
 
-  const filtersActive = hasActiveOverlapFilters(filters);
+  const filtersActive = hasActiveOverlapFilters(filters) || searchQuery.trim().length > 0;
 
   if (loading && !baseReport) {
     return (
@@ -952,27 +1022,10 @@ export const OverlapTab = memo(function OverlapTab({
     );
   }
 
-  const {
-    effectiveMode,
-    activePairs,
-    zeroPairs,
-    sharedTracks,
-    sharedArtists,
-    trendsetterLeaderboard,
-    genreMap,
-    totalPairsBeforeFilters,
-  } = filtered;
-
-  const visiblePairs = activePairs.slice(0, pairsLimit);
-  const remainingPairs = Math.max(0, activePairs.length - visiblePairs.length);
-  const visibleTracks = sharedTracks.slice(0, tracksLimit);
-  const remainingTracks = Math.max(0, sharedTracks.length - visibleTracks.length);
-  const visibleArtists = sharedArtists.slice(0, artistsLimit);
-  const remainingArtists = Math.max(0, sharedArtists.length - visibleArtists.length);
-
-  const focusedSingleName =
-    effectiveMode === 'focus' ? effectiveFilters.selectedPeople[0] : null;
-  const maxTrendsetter = trendsetterLeaderboard[0]?.[1] ?? 1;
+  const { effectiveMode, activePairs, sharedTracks, sharedArtists, totalPairsBeforeFilters } = filtered;
+  const showTotals = effectiveMode === 'all' && !query.trim();
+  const trackCount = showTotals ? baseReport.total_shared_tracks ?? sharedTracks.length : sharedTracks.length;
+  const artistCount = showTotals ? baseReport.total_shared_artists ?? sharedArtists.length : sharedArtists.length;
 
   const scopeSummary =
     effectiveMode === 'focus'
@@ -1000,8 +1053,8 @@ export const OverlapTab = memo(function OverlapTab({
             {filtersActive &&
               totalPairsBeforeFilters > activePairs.length &&
               ` of ${totalPairsBeforeFilters}`}{' '}
-            · {sharedTracks.length} shared {sharedTracks.length === 1 ? 'track' : 'tracks'} ·{' '}
-            {sharedArtists.length} shared {sharedArtists.length === 1 ? 'artist' : 'artists'}
+            · {trackCount} shared {trackCount === 1 ? 'track' : 'tracks'} ·{' '}
+            {artistCount} shared {artistCount === 1 ? 'artist' : 'artists'}
           </span>
         </div>
 
@@ -1059,17 +1112,15 @@ export const OverlapTab = memo(function OverlapTab({
           <div className="relative min-w-[200px] flex-1 sm:max-w-[260px]">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
             <Input
-              value={filters.query}
-              onChange={(e) =>
-                setFilters((prev) => ({ ...prev, query: e.target.value }))
-              }
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter person, artist, track, genre..."
               className="h-8 pl-8 pr-7 text-xs"
             />
-            {filters.query && (
+            {searchQuery && (
               <button
                 type="button"
-                onClick={() => setFilters((prev) => ({ ...prev, query: '' }))}
+                onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
                 className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[var(--ink-muted)] hover:text-white"
               >
@@ -1191,10 +1242,67 @@ export const OverlapTab = memo(function OverlapTab({
         )}
       </header>
 
+      <OverlapResults
+        key={JSON.stringify([url, globalFocusName, filters, query])}
+        backendUsersParam={backendUsersParam}
+        onNearEnd={handleNearEnd}
+        sharedStatus={expand && (
+          failed && reportUrl === uncappedUrl ? (
+            <button type="button" className="text-xs text-white underline" onClick={() => {
+              setReport((prev) => ({ ...prev, failed: false }));
+              setRetry((value) => value + 1);
+            }}>
+              Retry loading all shared music
+            </button>
+          ) : <span role="status" className="text-xs text-[var(--ink-secondary)]">Loading all shared music…</span>
+        )}
+        filtered={filtered}
+        report={baseReport}
+        days={days}
+        avatarMap={avatarMap}
+        focusedSingleName={effectiveMode === 'focus' ? effectiveFilters.selectedPeople[0] : null}
+        filtersActive={hasActiveOverlapFilters(filters) || !!query.trim()}
+        handleTogglePerson={handleTogglePerson}
+        showZeroPairs={showZeroPairs}
+        setShowZeroPairs={setShowZeroPairs}
+      />
+    </div>
+  );
+});
+
+// Keyed by scope and deferred filters so every list starts on page one in the same commit.
+const OverlapResults = memo(function OverlapResults({
+  filtered, report, days, backendUsersParam, avatarMap, focusedSingleName, filtersActive,
+  handleTogglePerson, showZeroPairs, setShowZeroPairs, onNearEnd, sharedStatus,
+}: {
+  filtered: FilteredOverlapResult;
+  report: OverlapReport;
+  days: number | null;
+  backendUsersParam: string | null;
+  onNearEnd: () => void;
+  sharedStatus: ReactNode;
+  avatarMap: AvatarMap;
+  focusedSingleName: string | null;
+  filtersActive: boolean;
+  handleTogglePerson: (name: string) => void;
+  showZeroPairs: boolean;
+  setShowZeroPairs: (value: boolean) => void;
+}) {
+  const { activePairs, zeroPairs, sharedTracks, sharedArtists, trendsetterLeaderboard, genreMap } = filtered;
+  const pairs = usePage(activePairs, INITIAL_PAIRS, 'pairs', PAIRS_PAGE_SIZE);
+  const zero = usePage(zeroPairs, PAIRS_PAGE_SIZE, 'zero-overlap pairs', PAIRS_PAGE_SIZE);
+  const leaders = usePage(trendsetterLeaderboard, INITIAL_LEADERS, 'listeners');
+  const tracks = usePage(sharedTracks, INITIAL_SHARED, 'tracks', 20, onNearEnd);
+  const artists = usePage(sharedArtists, INITIAL_SHARED, 'artists', 20, onNearEnd);
+  const maxTrendsetter = trendsetterLeaderboard[0]?.[1] ?? 1;
+  const resolveUri = useCallback((name: string) => findUserUri(avatarMap, name), [avatarMap]);
+
+  return (
+    <>
       {/* Pair Compatibility & Trendsetter Leaderboard */}
       <section className="grid grid-cols-1 gap-10 border-b border-white/[0.07] pb-10 lg:grid-cols-3">
         {/* Friend Compatibility */}
-        <div className="space-y-4 lg:col-span-2">
+        <div data-page className="scroll-mt-4 space-y-4 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -1208,13 +1316,9 @@ export const OverlapTab = memo(function OverlapTab({
                 Ranked taste overlap across shared artists, tracks, and genres
               </p>
             </div>
-            {activePairs.length > 0 && (
-              <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-                {visiblePairs.length < activePairs.length
-                  ? `Showing ${visiblePairs.length} of ${activePairs.length} pairs`
-                  : `${activePairs.length} ${activePairs.length === 1 ? 'pair' : 'pairs'}`}
-              </span>
-            )}
+            <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+              {activePairs.length} {activePairs.length === 1 ? 'pair' : 'pairs'}
+            </span>
           </div>
 
           {activePairs.length === 0 ? (
@@ -1232,64 +1336,32 @@ export const OverlapTab = memo(function OverlapTab({
               <div
                 className={cn(
                   'grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07]',
-                  visiblePairs.length > 1 && 'md:grid-cols-2',
+                  pairs.rows.length > 1 && 'md:grid-cols-2',
                 )}
               >
-                {visiblePairs.map((pair) => (
+                {pairs.rows.map((pair) => (
                   <PairRow
-                    key={`${pair.friend_a}-${pair.friend_b}`}
+                    key={JSON.stringify(pairListeners(pair))}
+                    backendUsersParam={backendUsersParam}
                     pair={pair}
                     avatarMap={avatarMap}
+                    days={days}
+                    bridgesIncluded={report.bridges_included}
                     focusedName={focusedSingleName}
                     onSelectPerson={handleTogglePerson}
                   />
                 ))}
               </div>
 
-              {(remainingPairs > 0 || pairsLimit > PAIRS_PAGE_SIZE) && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {remainingPairs > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPairsLimit((n) => n + PAIRS_PAGE_SIZE)}
-                        className="tactile-press inline-flex items-center gap-1.5 rounded-[8px] border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] cursor-pointer"
-                      >
-                        Show {Math.min(PAIRS_PAGE_SIZE, remainingPairs)} more
-                        <span className="text-[var(--ink-muted)] tabular-nums">
-                          ({remainingPairs} left)
-                        </span>
-                      </button>
-                      {remainingPairs > PAIRS_PAGE_SIZE && (
-                        <button
-                          type="button"
-                          onClick={() => setPairsLimit(activePairs.length)}
-                          className="tactile-press inline-flex items-center rounded-[8px] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
-                        >
-                          Show all {activePairs.length}
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {pairsLimit > PAIRS_PAGE_SIZE && (
-                    <button
-                      type="button"
-                      onClick={() => setPairsLimit(PAIRS_PAGE_SIZE)}
-                      className="tactile-press inline-flex items-center rounded-[8px] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
-                    >
-                      Collapse to top {PAIRS_PAGE_SIZE}
-                    </button>
-                  )}
-                </div>
-              )}
+              {pairs.controls}
             </>
           )}
 
           {zeroPairs.length > 0 && (
-            <div className="pt-2">
+            <div data-page className="scroll-mt-4 pt-2">
               <button
                 type="button"
-                onClick={() => setShowZeroPairs((v) => !v)}
+                onClick={() => setShowZeroPairs(!showZeroPairs)}
                 className="tactile-press inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-white/[0.18] hover:text-white cursor-pointer"
               >
                 {showZeroPairs ? (
@@ -1309,22 +1381,20 @@ export const OverlapTab = memo(function OverlapTab({
 
               {showZeroPairs && (
                 <div className="mt-4 grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
-                  {zeroPairs.slice(0, 24).map((pair) => (
+                  {zero.rows.map((pair) => (
                     <PairRow
-                      key={`${pair.friend_a}-${pair.friend_b}`}
+                      key={JSON.stringify(pairListeners(pair))}
+                      backendUsersParam={backendUsersParam}
                       pair={pair}
                       avatarMap={avatarMap}
+                      days={days}
+                      bridgesIncluded={report.bridges_included}
                       focusedName={focusedSingleName}
                       onSelectPerson={handleTogglePerson}
                       muted
                     />
                   ))}
-                  {zeroPairs.length > 24 && (
-                    <p className="col-span-full py-3 text-xs text-[var(--ink-muted)]">
-                      Showing first 24 of {zeroPairs.length} zero-overlap pairs. Pick specific
-                      people above to inspect others.
-                    </p>
-                  )}
+                  <div className="col-span-full">{zero.controls}</div>
                 </div>
               )}
             </div>
@@ -1332,7 +1402,7 @@ export const OverlapTab = memo(function OverlapTab({
         </div>
 
         {/* Trendsetter Leaderboard */}
-        <div className="flex flex-col lg:border-l lg:border-white/[0.07] lg:pl-8">
+        <div data-page className="flex scroll-mt-4 flex-col lg:border-l lg:border-white/[0.07] lg:pl-8">
           <div className="pb-4">
             <div className="flex items-center gap-2">
               <Award className="h-4 w-4 text-[var(--accent-ember)]" />
@@ -1355,7 +1425,7 @@ export const OverlapTab = memo(function OverlapTab({
                 No trendsetter entries match the current filters.
               </p>
             ) : (
-              trendsetterLeaderboard.map(([name, count], idx) => {
+              leaders.rows.map(([name, count], idx) => {
                 const uri = findUserUri(avatarMap, name);
                 const img = lookupAvatar(avatarMap, uri, name);
                 const pct = Math.max(5, (count / maxTrendsetter) * 100);
@@ -1368,7 +1438,7 @@ export const OverlapTab = memo(function OverlapTab({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
-                          {String(idx + 1).padStart(2, '0')}
+                          {String(leaders.start + idx + 1).padStart(2, '0')}
                         </span>
                         <button
                           type="button"
@@ -1392,7 +1462,7 @@ export const OverlapTab = memo(function OverlapTab({
                     <div className="mt-2 ml-7 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
                       <div
                         style={{ width: `${pct}%` }}
-                        className="h-full rounded-full bg-[var(--accent-ember)]/85 transition-[width] duration-300"
+                        className="h-full rounded-full bg-[var(--accent-ember)]/85"
                       />
                     </div>
                   </div>
@@ -1400,236 +1470,221 @@ export const OverlapTab = memo(function OverlapTab({
               })
             )}
           </div>
+          {leaders.controls}
         </div>
       </section>
 
       {genreMap && (
-        <GenreTasteMap
-          genreMap={genreMap}
-          avatarMap={avatarMap}
-          findUserUri={(name) => findUserUri(avatarMap, name)}
-          onSelectPerson={handleTogglePerson}
-        />
+        <NearViewport>
+          {() => (
+            <GenreTasteMap
+              genreMap={genreMap}
+              avatarMap={avatarMap}
+              findUserUri={resolveUri}
+              onSelectPerson={handleTogglePerson}
+            />
+          )}
+        </NearViewport>
       )}
 
       {/* Shared Tracks */}
-      <section className="space-y-4 border-b border-white/[0.07] pb-10">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-              Shared tracks
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Tracks played by multiple friends, highlighting who discovered them first
-            </p>
-          </div>
-          {sharedTracks.length > 0 && (
-            <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-              {visibleTracks.length < sharedTracks.length
-                ? `Showing ${visibleTracks.length} of ${sharedTracks.length} tracks`
-                : `${sharedTracks.length} ${sharedTracks.length === 1 ? 'track' : 'tracks'}`}
-            </span>
-          )}
-        </div>
+      <NearViewport>
+        {() => (
+          <section data-page className="scroll-mt-4 space-y-4 border-b border-white/[0.07] pb-10">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+                  Shared tracks
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  Tracks played by multiple friends, highlighting who discovered them first
+                </p>
+              </div>
+              <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+                {sharedTracks.length} tracks
+                {(report.total_shared_tracks ?? 0) > report.shared_tracks.length &&
+                  ` · top ${report.shared_tracks.length} of ${report.total_shared_tracks} loaded`}
+              </span>
+            </div>
 
-        {sharedTracks.length === 0 ? (
-          <p className="border-t border-white/[0.07] py-8 text-xs text-[var(--ink-muted)]">
-            No shared tracks match the current filters.
-          </p>
-        ) : (
-          <>
-            <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-              {visibleTracks.map((t) => {
-                const url = spotifyUriToUrl(t.track_uri);
-                const first = t.first_player_name;
+            {sharedStatus}
+            {sharedTracks.length === 0 ? (
+              !sharedStatus && <p className="border-t border-white/[0.07] py-8 text-xs text-[var(--ink-muted)]">
+                No shared tracks match the current filters.
+              </p>
+            ) : (
+              <>
+                <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
+                  {tracks.rows.map((t) => {
+                    const url = spotifyUriToUrl(t.track_uri);
+                    const first = t.first_player_name;
 
-                return (
-                  <div
-                    key={t.track_uri}
-                    className="group -mx-2.5 flex flex-col gap-2.5 rounded-[8px] px-2.5 py-3 transition-colors hover:bg-white/[0.055] sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                  >
-                    {/* Track & artist */}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        {url ? (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                          >
-                            {t.track_name}
-                          </a>
-                        ) : (
-                          <span className="truncate text-[13px] font-medium text-white">
-                            {t.track_name}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--ink-secondary)]">
-                        <span className="truncate">{t.artist_name}</span>
-                        {first != null && (
-                          <>
-                            <span className="text-white/20" aria-hidden="true">
-                              ·
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
-                              <span>First by</span>
-                              <button
-                                type="button"
-                                onClick={() => handleTogglePerson(first)}
-                                className="tactile-press inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--accent-ember)] transition-opacity hover:opacity-85"
+                    return (
+                      <div
+                        key={t.track_uri}
+                        className="group -mx-2.5 flex flex-col gap-2.5 rounded-[8px] px-2.5 py-3 transition-colors hover:bg-white/[0.055] sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                      >
+                        {/* Track & artist */}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            {url ? (
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
                               >
-                                <UserAvatar
-                                  name={first}
-                                  imageUrl={lookupAvatar(avatarMap, findUserUri(avatarMap, first), first)}
-                                  size="xs"
-                                  disableCrossfade
-                                />
-                                <span>{first}</span>
-                              </button>
-                              <span className="font-mono text-[12px] text-[var(--ink-muted)]">
-                                {formatRelativeTime(t.first_played_ms)}
+                                {t.track_name}
+                              </a>
+                            ) : (
+                              <span className="truncate text-[13px] font-medium text-white">
+                                {t.track_name}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--ink-secondary)]">
+                            <span className="truncate">{t.artist_name}</span>
+                            {first != null && (
+                              <>
+                                <span className="text-white/20" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                                  <span>First by</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePerson(first)}
+                                    className="tactile-press inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--accent-ember)] transition-opacity hover:opacity-85"
+                                  >
+                                    <UserAvatar
+                                      name={first}
+                                      imageUrl={lookupAvatar(avatarMap, findUserUri(avatarMap, first), first)}
+                                      size="xs"
+                                      disableCrossfade
+                                    />
+                                    <span>{first}</span>
+                                  </button>
+                                  <span className="font-mono text-[12px] text-[var(--ink-muted)]">
+                                    {formatRelativeTime(t.first_played_ms)}
+                                  </span>
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Listener avatar stack + plays + external link */}
+                        <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
+                          <ListenerAvatarStack
+                            names={t.friends_who_played}
+                            avatarMap={avatarMap}
+                            onSelectPerson={handleTogglePerson}
+                          />
+
+                          <div className="flex items-center gap-2">
+                            <span className="min-w-[54px] text-right text-xs font-medium text-white tabular-nums">
+                              {t.total_plays.toLocaleString()}{' '}
+                              <span className="font-normal text-[var(--ink-muted)]">
+                                {t.total_plays === 1 ? 'play' : 'plays'}
                               </span>
                             </span>
-                          </>
-                        )}
+
+                            {url && (
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Open in Spotify"
+                                aria-label={`Open ${t.track_name} in Spotify`}
+                                className="tactile-press inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    );
+                  })}
+                </div>
 
-                    {/* Listener avatar stack + plays + external link */}
-                    <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
-                      <ListenerAvatarStack
-                        names={t.friends_who_played}
-                        avatarMap={avatarMap}
-                        onSelectPerson={handleTogglePerson}
-                      />
-
-                      <div className="flex items-center gap-2">
-                        <span className="min-w-[54px] text-right text-xs font-medium text-white tabular-nums">
-                          {t.total_plays.toLocaleString()}{' '}
-                          <span className="font-normal text-[var(--ink-muted)]">
-                            {t.total_plays === 1 ? 'play' : 'plays'}
-                          </span>
-                        </span>
-
-                        {url && (
-                          <a
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Open in Spotify"
-                            aria-label={`Open ${t.track_name} in Spotify`}
-                            className="tactile-press inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {remainingTracks > 0 && (
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => setTracksLimit((n) => n + SHARED_TRACKS_PAGE_SIZE)}
-                  className="tactile-press inline-flex items-center gap-1.5 rounded-[8px] border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] cursor-pointer"
-                >
-                  Show {Math.min(SHARED_TRACKS_PAGE_SIZE, remainingTracks)} more tracks
-                  <span className="text-[var(--ink-muted)] tabular-nums">
-                    ({remainingTracks} left)
-                  </span>
-                </button>
-              </div>
+                {tracks.controls}
+              </>
             )}
-          </>
+          </section>
         )}
-      </section>
+      </NearViewport>
 
       {/* Shared Artists */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-[var(--ink-muted)]" />
-              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-                Shared artists
-              </h2>
+      <NearViewport>
+        {() => (
+          <section data-page className="scroll-mt-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-[var(--ink-muted)]" />
+                  <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+                    Shared artists
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  Artists listened to by two or more friends
+                </p>
+              </div>
+              <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+                {sharedArtists.length} artists
+                {(report.total_shared_artists ?? 0) > report.shared_artists.length &&
+                  ` · top ${report.shared_artists.length} of ${report.total_shared_artists} loaded`}
+              </span>
             </div>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Artists listened to by two or more friends
-            </p>
-          </div>
-          {sharedArtists.length > 0 && (
-            <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-              {visibleArtists.length < sharedArtists.length
-                ? `Showing ${visibleArtists.length} of ${sharedArtists.length} artists`
-                : `${sharedArtists.length} ${sharedArtists.length === 1 ? 'artist' : 'artists'}`}
-            </span>
-          )}
-        </div>
 
-        {sharedArtists.length === 0 ? (
-          <p className="border-t border-white/[0.07] py-8 text-xs text-[var(--ink-muted)]">
-            No shared artists match the current filters.
-          </p>
-        ) : (
-          <>
-            <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-              {visibleArtists.map(([artist, friends, plays], idx) => (
-                <div
-                  key={artist}
-                  className="-mx-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-medium text-white">
-                        {artist}
+            {sharedStatus}
+            {sharedArtists.length === 0 ? (
+              !sharedStatus && <p className="border-t border-white/[0.07] py-8 text-xs text-[var(--ink-muted)]">
+                No shared artists match the current filters.
+              </p>
+            ) : (
+              <>
+                <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
+                  {artists.rows.map(([artist, friends, plays], idx) => (
+                    <div
+                      key={artist}
+                      className="-mx-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                          {String(artists.start + idx + 1).padStart(2, '0')}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate text-[13px] font-medium text-white">
+                            {artist}
+                          </div>
+                          <div className="truncate text-xs text-[var(--ink-muted)]">
+                            {friends.join(' · ')}
+                          </div>
+                        </div>
                       </div>
-                      <div className="truncate text-xs text-[var(--ink-muted)]">
-                        {friends.join(' · ')}
+
+                      <div className="flex shrink-0 items-center gap-4">
+                        <ListenerAvatarStack
+                          names={friends}
+                          avatarMap={avatarMap}
+                          onSelectPerson={handleTogglePerson}
+                        />
+                        <span className="min-w-[60px] text-right text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
+                          {plays.toLocaleString()} {plays === 1 ? 'play' : 'plays'}
+                        </span>
                       </div>
                     </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-4">
-                    <ListenerAvatarStack
-                      names={friends}
-                      avatarMap={avatarMap}
-                      onSelectPerson={handleTogglePerson}
-                    />
-                    <span className="min-w-[60px] text-right text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                      {plays.toLocaleString()} {plays === 1 ? 'play' : 'plays'}
-                    </span>
-                  </div>
+                  ))}
                 </div>
-              ))}
-            </div>
 
-            {remainingArtists > 0 && (
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => setArtistsLimit((n) => n + SHARED_ARTISTS_PAGE_SIZE)}
-                  className="tactile-press inline-flex items-center gap-1.5 rounded-[8px] border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] cursor-pointer"
-                >
-                  Show {Math.min(SHARED_ARTISTS_PAGE_SIZE, remainingArtists)} more artists
-                  <span className="text-[var(--ink-muted)] tabular-nums">
-                    ({remainingArtists} left)
-                  </span>
-                </button>
-              </div>
+                {artists.controls}
+              </>
             )}
-          </>
+          </section>
         )}
-      </section>
-    </div>
+      </NearViewport>
+    </>
   );
 });

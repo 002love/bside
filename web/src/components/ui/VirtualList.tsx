@@ -3,32 +3,35 @@ import { useVirtualWindow } from '@/hooks/useVirtualWindow';
 
 export interface VirtualListProps<T> {
   items: readonly T[];
-  /** Height of every row in pixels, including the gap to the next one. */
-  rowHeight: number;
+  /** Height in pixels, including the gap to the next row. */
+  rowHeight: number | ((item: T, index: number) => number);
+  overscanPx?: number;
   getKey: (item: T) => Key;
   renderRow: (item: T, index: number) => ReactNode;
 }
 
-/**
- * A long list of equally tall rows that only renders the ones near the viewport. Scrolls with its
- * closest scrollable ancestor.
- */
-export function VirtualList<T>({ items, rowHeight, getKey, renderRow }: VirtualListProps<T>) {
+/** Renders just the rows near the viewport of the closest scrollable ancestor. */
+export function VirtualList<T>({
+  items, rowHeight, overscanPx, getKey, renderRow,
+}: VirtualListProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const count = items.length;
-  const offsets = useMemo(
-    () => Array.from({ length: count + 1 }, (_, index) => index * rowHeight),
-    [count, rowHeight],
-  );
-  const { start, end } = useVirtualWindow(listRef, offsets);
+  const layout = useMemo(() => {
+    if (typeof rowHeight === 'number') return { count, rowHeight };
+    const offsets = [0];
+    for (let i = 0; i < count; i++) offsets.push(offsets[i] + rowHeight(items[i], i));
+    return offsets;
+  }, [count, items, rowHeight]);
+  const { start, end } = useVirtualWindow(listRef, layout, overscanPx);
+  const offset = (index: number) => Array.isArray(layout) ? layout[index] : index * layout.rowHeight;
 
   return (
     <div
       ref={listRef}
-      style={{ paddingTop: start * rowHeight, paddingBottom: (count - end) * rowHeight }}
+      style={{ paddingTop: offset(start), paddingBottom: offset(count) - offset(end) }}
     >
       {items.slice(start, end).map((item, i) => (
-        <div key={getKey(item)} style={{ height: rowHeight }}>
+        <div key={getKey(item)} style={{ height: offset(start + i + 1) - offset(start + i) }}>
           {renderRow(item, start + i)}
         </div>
       ))}

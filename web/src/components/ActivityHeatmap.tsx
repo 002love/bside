@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { cn, formatTotalTime } from '@/lib/utils';
 import type { DailyPlayCount, StatsSummary } from '@/types/api';
 
@@ -39,25 +39,11 @@ function mondayWeekday(d: Date): number {
   return (d.getDay() + 6) % 7;
 }
 
-function formatFullDate(d: Date): string {
-  return d.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function formatShortDate(d: Date): string {
-  return d.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
-function formatMonthShort(d: Date): string {
-  return d.toLocaleDateString('en-US', { month: 'short' });
-}
+const fullDate = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+});
+const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const shortMonth = new Intl.DateTimeFormat('en-US', { month: 'short' });
 
 function formatAvg(val: number): string {
   if (val <= 0) return '0';
@@ -67,6 +53,101 @@ function formatAvg(val: number): string {
 
 function formatHourRange(hour: number): string {
   return `${String(hour).padStart(2, '0')}:00–${String((hour + 1) % 24).padStart(2, '0')}:00`;
+}
+
+function cellAttributes(plays: number, first: boolean, date?: string, hour?: number, duration?: number) {
+  return {
+    role: 'img',
+    tabIndex: first ? 0 : -1,
+    'data-plays': plays,
+    'data-date': date,
+    'data-hour': hour,
+    'data-duration': duration,
+    'aria-label': [date, hour == null ? null : formatHourRange(hour), `${plays} ${plays === 1 ? 'play' : 'plays'}`]
+      .filter(Boolean).join(' · '),
+  };
+}
+
+// The children retain their element identity while only the floating readout updates.
+function HeatmapTooltip({ children, rowStep }: { children: ReactNode; rowStep: number }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<{
+    cell: HTMLElement;
+    left: number;
+    top: number;
+    above: boolean;
+  } | null>(null);
+
+  function show(target: EventTarget) {
+    const cell = target instanceof Element ? target.closest<HTMLElement>('[data-plays]') : null;
+    if (!cell) return setActive(null);
+    if (cell === active?.cell) return;
+    const rect = cell.getBoundingClientRect();
+    const above = rect.top >= 76;
+    setActive({
+      cell,
+      left: Math.max(8, Math.min(window.innerWidth - 248, rect.left + rect.width / 2 - 120)),
+      top: above ? rect.top - 8 : rect.bottom + 8,
+      above,
+    });
+  }
+
+  // A date can roll out of range while hovered. React may reuse its div as a spacer.
+  useLayoutEffect(() => {
+    if (active && (!root.current?.contains(active.cell) || !active.cell.hasAttribute('data-plays'))) {
+      setActive(null);
+    }
+  }, [active, children]);
+  const visible = active !== null;
+  useEffect(() => {
+    if (!visible) return;
+    const hide = () => setActive(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [visible]);
+
+  const { date, hour, plays, duration } = active?.cell.dataset ?? {};
+  const day = date?.includes('-') ? fullDate.format(parseLocalDate(date)) : date;
+  return (
+    <div
+      role="group"
+      aria-label="Listening activity. Use arrow keys to explore."
+      ref={root}
+      onMouseOver={(e) => show(e.target)}
+      onMouseLeave={() => setActive(null)}
+      onFocus={(e) => show(e.target)}
+      onBlur={() => setActive(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setActive(null);
+        if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return;
+        e.preventDefault();
+        const cells = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-plays]'));
+        const delta = e.key === 'ArrowDown' ? rowStep : e.key === 'ArrowUp' ? -rowStep
+          : e.key === 'ArrowRight' ? 1 : -1;
+        cells[cells.indexOf(e.target as HTMLElement) + delta]?.focus();
+      }}
+    >
+      {children}
+      {active && createPortal(
+        <div
+          role="tooltip"
+          className="pointer-events-none fixed z-[100] w-60 max-w-[calc(100vw-16px)] rounded-lg border border-white/10 bg-[#18181b] px-3 py-2 text-center text-xs font-medium text-white shadow-lg"
+          style={{ left: active.left, top: active.top, transform: active.above ? 'translateY(-100%)' : undefined }}
+        >
+          {[day, hour == null ? null : formatHourRange(Number(hour))].filter(Boolean).join(' · ')}
+          <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
+            {Number(plays).toLocaleString()} {plays === '1' ? 'play' : 'plays'}
+            {Number(duration) > 0 && ` · ${formatTotalTime(Number(duration))}`}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
 }
 
 function heatLevel(count: number, max: number): 0 | 1 | 2 | 3 | 4 {
@@ -139,10 +220,12 @@ function findPeakHour(hourly: number[]): { hour: number; plays: number } {
   return { hour: bestHour, plays: bestPlays };
 }
 
-function buildDailyMap(dailyPlays: DailyPlayCount[] | undefined): Map<string, DailyPlayCount> {
+function buildDailyMap(dailyPlays: DailyPlayCount[] | undefined, limit: number): Map<string, DailyPlayCount> {
   const map = new Map<string, DailyPlayCount>();
   if (!dailyPlays) return map;
-  for (const item of dailyPlays) {
+  // The API returns one row per active day, oldest first.
+  for (let i = Math.max(0, dailyPlays.length - limit); i < dailyPlays.length; i++) {
+    const item = dailyPlays[i];
     map.set(item.date, item);
   }
   return map;
@@ -164,7 +247,6 @@ function SevenDayHeatmap({ stats }: { stats: StatsSummary }) {
           return {
             key: row.date,
             label: `${dayName} ${d.getDate()}`,
-            tooltipTitle: formatFullDate(d),
             hours,
             total: hours.reduce((acc, v) => acc + v, 0),
           };
@@ -174,7 +256,6 @@ function SevenDayHeatmap({ stats }: { stats: StatsSummary }) {
           return {
             key: day,
             label: day,
-            tooltipTitle: day,
             hours,
             total: hours.reduce((acc, v) => acc + v, 0),
           };
@@ -239,23 +320,12 @@ function SevenDayHeatmap({ stats }: { stats: StatsSummary }) {
                   {HOURS.map((h) => {
                     const count = row.hours[h] ?? 0;
                     return (
-                      <Tooltip key={h}>
-                        <TooltipTrigger asChild>
-                          <div
-                            className="h-6 w-6 shrink-0 rounded-[4px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.15] hover:ring-white/30"
-                            style={{ backgroundColor: heatCellColor(count, maxCell) }}
-                          />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <div className="text-xs font-medium text-white">
-                            {row.tooltipTitle} ·{' '}
-                            <span className="font-mono">{formatHourRange(h)}</span>
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
-                            {count.toLocaleString()} {count === 1 ? 'play' : 'plays'}
-                          </div>
-                        </TooltipContent>
-                      </Tooltip>
+                      <div
+                        key={h}
+                        {...cellAttributes(count, row === rows[0] && h === 0, row.key, h)}
+                        className="h-6 w-6 shrink-0 rounded-[4px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.15] hover:ring-white/30"
+                        style={{ backgroundColor: heatCellColor(count, maxCell) }}
+                      />
                     );
                   })}
                 </div>
@@ -317,7 +387,7 @@ interface CalendarCell {
 function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
   const { cells, maxPlays, busiestDay, totalPlays, activeDays, peakHour, maxHourly } =
     useMemo(() => {
-      const dailyMap = buildDailyMap(stats.daily_plays);
+      const dailyMap = buildDailyMap(stats.daily_plays, 30);
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const todayIso = toIsoDate(today);
@@ -375,6 +445,7 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
       };
     }, [stats]);
 
+  const firstDay = cells.find((cell) => cell.inRange);
   return (
     <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,440px)_1fr] lg:items-start">
       {/* Left: Mon–Sun Calendar Grid */}
@@ -407,56 +478,45 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
             const isBright = level === 4;
 
             return (
-              <Tooltip key={cell.iso}>
-                <TooltipTrigger asChild>
-                  <div
+              <div
+                key={cell.iso}
+                {...cellAttributes(cell.plays, cell === firstDay, cell.iso, undefined, cell.listenedMs)}
+                className={cn(
+                  'relative flex aspect-square flex-col items-center justify-center rounded-[6px] ring-1 ring-inset transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.08] hover:ring-white/35',
+                  cell.isToday ? 'ring-white/30' : 'ring-white/[0.06]',
+                )}
+                style={{ backgroundColor: HEAT_SWATCHES[level] }}
+              >
+                {cell.showMonth && (
+                  <span
                     className={cn(
-                      'relative flex aspect-square flex-col items-center justify-center rounded-[6px] ring-1 ring-inset transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.08] hover:ring-white/35',
-                      cell.isToday ? 'ring-white/30' : 'ring-white/[0.06]',
+                      'text-[9px] font-medium leading-none',
+                      isBright
+                        ? 'text-[var(--ink-on-accent)]/75'
+                        : level === 3
+                          ? 'text-[var(--heat-ink-3)]/75'
+                          : 'text-[var(--ink-muted)]',
                     )}
-                    style={{ backgroundColor: HEAT_SWATCHES[level] }}
                   >
-                    {cell.showMonth && (
-                      <span
-                        className={cn(
-                          'text-[9px] font-medium leading-none',
-                          isBright
-                            ? 'text-[var(--ink-on-accent)]/75'
-                            : level === 3
-                              ? 'text-[var(--heat-ink-3)]/75'
-                              : 'text-[var(--ink-muted)]',
-                        )}
-                      >
-                        {formatMonthShort(cell.date)}
-                      </span>
-                    )}
-                    <span
-                      className={cn(
-                        'text-[12px] leading-tight tabular-nums',
-                        cell.showMonth && 'mt-0.5',
-                        isBright
-                          ? 'font-semibold text-[var(--ink-on-accent)]'
-                          : level === 3
-                            ? 'font-medium text-[var(--heat-ink-3)]'
-                            : level === 2
-                              ? 'font-medium text-white'
-                              : 'font-normal text-[var(--ink-secondary)]',
-                      )}
-                    >
-                      {cell.date.getDate()}
-                    </span>
-                  </div>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <div className="text-xs font-medium text-white">
-                    {formatFullDate(cell.date)}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
-                    {cell.plays.toLocaleString()} {cell.plays === 1 ? 'play' : 'plays'}
-                    {cell.listenedMs > 0 ? ` · ${formatTotalTime(cell.listenedMs)}` : ''}
-                  </div>
-                </TooltipContent>
-              </Tooltip>
+                    {shortMonth.format(cell.date)}
+                  </span>
+                )}
+                <span
+                  className={cn(
+                    'text-[12px] leading-tight tabular-nums',
+                    cell.showMonth && 'mt-0.5',
+                    isBright
+                      ? 'font-semibold text-[var(--ink-on-accent)]'
+                      : level === 3
+                        ? 'font-medium text-[var(--heat-ink-3)]'
+                        : level === 2
+                          ? 'font-medium text-white'
+                          : 'font-normal text-[var(--ink-secondary)]',
+                  )}
+                >
+                  {cell.date.getDate()}
+                </span>
+              </div>
             );
           })}
         </div>
@@ -468,7 +528,7 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
           <SummaryMetric
             label="Busiest day"
             value={
-              busiestDay && busiestDay.plays > 0 ? formatShortDate(busiestDay.date) : '—'
+              busiestDay && busiestDay.plays > 0 ? shortDate.format(busiestDay.date) : '—'
             }
             subtext={
               busiestDay && busiestDay.plays > 0
@@ -516,31 +576,22 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
               const pct = count > 0 ? Math.max(10, Math.round((count / maxHourly) * 100)) : 4;
               const isPeak = count > 0 && h === peakHour.hour;
               return (
-                <Tooltip key={h}>
-                  <TooltipTrigger asChild>
-                    <div className="group flex h-full flex-1 items-end">
-                      <div
-                        className={cn(
-                          'w-full rounded-t-[2px] transition-opacity duration-150 group-hover:opacity-100',
-                          count === 0
-                            ? 'bg-white/[0.06]'
-                            : isPeak
-                              ? 'bg-[var(--accent-ember)]'
-                              : 'bg-[var(--accent-ember)]/65 opacity-85',
-                        )}
-                        style={{ height: `${pct}%` }}
-                      />
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <div className="font-mono text-xs font-medium text-white">
-                      {formatHourRange(h)}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
-                      {count.toLocaleString()} {count === 1 ? 'play' : 'plays'}
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
+                <div
+                  key={h}
+                  {...cellAttributes(count, false, undefined, h)}
+                  className="group flex h-full flex-1 items-end">
+                  <div
+                    className={cn(
+                      'w-full rounded-t-[2px] transition-opacity duration-150 group-hover:opacity-100',
+                      count === 0
+                        ? 'bg-white/[0.06]'
+                        : isPeak
+                          ? 'bg-[var(--accent-ember)]'
+                          : 'bg-[var(--accent-ember)]/65 opacity-85',
+                    )}
+                    style={{ height: `${pct}%` }}
+                  />
+                </div>
               );
             })}
           </div>
@@ -582,6 +633,7 @@ function buildContributionGrid(
   dailyMap: Map<string, DailyPlayCount>,
 ): {
   weeks: ContributionWeek[];
+  firstDay: ContributionDay | undefined;
   maxPlays: number;
   totalPlays: number;
   activeDays: number;
@@ -646,13 +698,14 @@ function buildContributionGrid(
       if (col - lastLabeledCol < 2 && lastLabeledCol >= 0) {
         weeks[lastLabeledCol].monthLabel = null;
       }
-      weeks[col].monthLabel = formatMonthShort(anchor.date);
+      weeks[col].monthLabel = shortMonth.format(anchor.date);
       lastLabeledMonth = month;
       lastLabeledCol = col;
     }
   }
 
-  return { weeks, maxPlays, totalPlays, activeDays, spanDays, busiestDay };
+  const firstDay = weeks[0]?.days.find((day) => day.inRange);
+  return { weeks, firstDay, maxPlays, totalPlays, activeDays, spanDays, busiestDay };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -660,8 +713,8 @@ function buildContributionGrid(
 /* -------------------------------------------------------------------------- */
 
 function NinetyDayHeatmap({ stats }: { stats: StatsSummary }) {
-  const { weeks, maxPlays, totalPlays, activeDays, busiestDay, peakHour } = useMemo(() => {
-    const dailyMap = buildDailyMap(stats.daily_plays);
+  const { weeks, firstDay, maxPlays, totalPlays, activeDays, busiestDay, peakHour } = useMemo(() => {
+    const dailyMap = buildDailyMap(stats.daily_plays, 90);
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const start = addDays(today, -89);
@@ -724,28 +777,14 @@ function NinetyDayHeatmap({ stats }: { stats: StatsSummary }) {
                         );
                       }
                       return (
-                        <Tooltip key={day.iso}>
-                          <TooltipTrigger asChild>
-                            <div
-                              className="h-[15px] w-[15px] rounded-[3px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.2] hover:ring-white/30 sm:h-[17px] sm:w-[17px]"
-                              style={{
-                                backgroundColor: heatCellColor(day.plays, maxPlays),
-                              }}
-                            />
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            <div className="text-xs font-medium text-white">
-                              {formatFullDate(day.date)}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
-                              {day.plays.toLocaleString()}{' '}
-                              {day.plays === 1 ? 'play' : 'plays'}
-                              {day.listenedMs > 0
-                                ? ` · ${formatTotalTime(day.listenedMs)}`
-                                : ''}
-                            </div>
-                          </TooltipContent>
-                        </Tooltip>
+                        <div
+                          key={day.iso}
+                          {...cellAttributes(day.plays, day === firstDay, day.iso, undefined, day.listenedMs)}
+                          className="h-[15px] w-[15px] rounded-[3px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.2] hover:ring-white/30 sm:h-[17px] sm:w-[17px]"
+                          style={{
+                            backgroundColor: heatCellColor(day.plays, maxPlays),
+                          }}
+                        />
                       );
                     })}
                   </div>
@@ -761,7 +800,7 @@ function NinetyDayHeatmap({ stats }: { stats: StatsSummary }) {
         <SummaryMetric
           label="Busiest day"
           value={
-            busiestDay && busiestDay.plays > 0 ? formatShortDate(busiestDay.date) : '—'
+            busiestDay && busiestDay.plays > 0 ? shortDate.format(busiestDay.date) : '—'
           }
           subtext={
             busiestDay && busiestDay.plays > 0
@@ -798,9 +837,9 @@ function NinetyDayHeatmap({ stats }: { stats: StatsSummary }) {
 /* -------------------------------------------------------------------------- */
 
 function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
-  const { weeks, maxPlays, totalPlays, spanDays, busiestEver, truncatedToYear } =
+  const { weeks, firstDay, maxPlays, totalPlays, spanDays, busiestEver, truncatedToYear } =
     useMemo(() => {
-      const dailyMap = buildDailyMap(stats.daily_plays);
+      const dailyMap = buildDailyMap(stats.daily_plays, 53 * 7);
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
@@ -809,20 +848,21 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
       let busiestOverall: { date: Date; plays: number; listenedMs: number } | null = null;
 
       if (stats.daily_plays && stats.daily_plays.length > 0) {
-        for (const item of stats.daily_plays) {
-          const d = parseLocalDate(item.date);
-          if (!earliestDate || d < earliestDate) earliestDate = d;
-          if (!busiestOverall || item.plays > busiestOverall.plays) {
-            busiestOverall = { date: d, plays: item.plays, listenedMs: item.listened_ms };
-          }
-        }
+        earliestDate = parseLocalDate(stats.daily_plays[0].date);
+        // Keep the all-time record even when it predates the grid. Only parse the winner.
+        const busiest = stats.daily_plays.reduce((best, row) => row.plays > best.plays ? row : best);
+        busiestOverall = {
+          date: parseLocalDate(busiest.date),
+          plays: busiest.plays,
+          listenedMs: busiest.listened_ms,
+        };
       } else if (stats.first_played_ms != null) {
         const d = new Date(stats.first_played_ms);
         earliestDate = new Date(d.getFullYear(), d.getMonth(), d.getDate());
       }
 
       const minStart = addDays(today, -(26 * 7 - 1));
-      const maxStart = addDays(today, -(53 * 7 - 1));
+      const maxStart = addDays(today, -52 * 7 - mondayWeekday(today));
 
       let startDate = minStart;
       let truncated = false;
@@ -902,28 +942,14 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
                       );
                     }
                     return (
-                      <Tooltip key={day.iso}>
-                        <TooltipTrigger asChild>
-                          <div
-                            className="h-[12px] w-[12px] rounded-[2.5px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.25] hover:ring-white/30 xl:h-[13px] xl:w-[13px]"
-                            style={{
-                              backgroundColor: heatCellColor(day.plays, maxPlays),
-                            }}
-                          />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <div className="text-xs font-medium text-white">
-                            {formatFullDate(day.date)}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-[var(--accent-ember)] tabular-nums">
-                            {day.plays.toLocaleString()}{' '}
-                            {day.plays === 1 ? 'play' : 'plays'}
-                            {day.listenedMs > 0
-                              ? ` · ${formatTotalTime(day.listenedMs)}`
-                              : ''}
-                          </div>
-                        </TooltipContent>
-                      </Tooltip>
+                      <div
+                        key={day.iso}
+                        {...cellAttributes(day.plays, day === firstDay, day.iso, undefined, day.listenedMs)}
+                        className="h-[12px] w-[12px] rounded-[2.5px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.25] hover:ring-white/30 xl:h-[13px] xl:w-[13px]"
+                        style={{
+                          backgroundColor: heatCellColor(day.plays, maxPlays),
+                        }}
+                      />
                     );
                   })}
                 </div>
@@ -945,7 +971,7 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
           label="Busiest day ever"
           value={
             busiestEver && busiestEver.plays > 0
-              ? formatShortDate(busiestEver.date)
+              ? shortDate.format(busiestEver.date)
               : '—'
           }
           subtext={
@@ -987,15 +1013,14 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
 /*  Public Component                                                          */
 /* -------------------------------------------------------------------------- */
 
-export function ActivityHeatmap({ stats, days }: ActivityHeatmapProps) {
-  if (days === 7) {
-    return <SevenDayHeatmap stats={stats} />;
-  }
-  if (days === 30) {
-    return <ThirtyDayHeatmap stats={stats} />;
-  }
-  if (days === 90) {
-    return <NinetyDayHeatmap stats={stats} />;
-  }
-  return <AllTimeHeatmap stats={stats} />;
-}
+export const ActivityHeatmap = memo(function ActivityHeatmap({ stats, days }: ActivityHeatmapProps) {
+  const Heatmap = days === 7 ? SevenDayHeatmap
+    : days === 30 ? ThirtyDayHeatmap
+    : days === 90 ? NinetyDayHeatmap
+    : AllTimeHeatmap;
+  return (
+    <HeatmapTooltip key={days ?? 'all'} rowStep={days === 7 ? HOURS.length : 1}>
+      <Heatmap stats={stats} />
+    </HeatmapTooltip>
+  );
+});

@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   ArrowUpDown,
   Check,
@@ -20,13 +19,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  AmbientArtGlow,
-  EASE_SMOOTH_OUT,
-  MOTION_DURATION,
-  SPRING_SNAPPY,
-  StaggerItem,
-} from '@/components/ui/motion';
+import { AmbientArtGlow } from '@/components/ui/motion';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
@@ -35,7 +28,7 @@ import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { usePlayerState } from '@/headless';
-import { useCoverAccent } from '@/lib/extractColor';
+import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
 import {
   canonicalLiveContextUri,
   contextsUrl,
@@ -43,7 +36,13 @@ import {
   isTrackList,
   playlistTracksUrl,
 } from '@/lib/pageRequests';
-import { cachedResource, loadResource } from '@/lib/resourceCache';
+import {
+  cachedResource,
+  DEFAULT_STALE_TIME_MS,
+  isResourceFresh,
+  loadResource,
+  type Validator,
+} from '@/lib/resourceCache';
 import {
   cn,
   downloadTextFile,
@@ -174,22 +173,83 @@ function isPlaylistLikeContext(ctx: ContextSummary): boolean {
   );
 }
 
-interface PlaylistRailItemProps {
-  ctx: ContextSummary;
-  itemKey: string;
-  isSelected: boolean;
-  isLive: boolean;
-  onSelect: () => void;
+const collator = new Intl.Collator();
+const NO_LISTENERS: LiveFriendItem[] = [];
+const NO_TRACKS: RebuiltTrack[] = [];
+const NO_CONTEXTS: ContextSummary[] = [];
+
+function useLibraryResource<T>(url: string | null, validate: Validator<T[]>, refreshTick: number) {
+  const initial = useMemo(() => ({
+    url,
+    data: url ? cachedResource(url, validate) : null,
+  }), [url, validate]);
+  const [result, setResult] = useState(initial);
+  const lastRefresh = useRef(refreshTick);
+  if (result.url !== url) setResult(initial);
+
+  useEffect(() => {
+    if (!url) return;
+    const force = lastRefresh.current !== refreshTick;
+    lastRefresh.current = refreshTick;
+    if (!force && initial.data && isResourceFresh(url)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadResource(url, validate, signal, { staleTimeMs: force ? 0 : DEFAULT_STALE_TIME_MS })
+      .then((data) => {
+        if (!signal.aborted) setResult({ url, data });
+      })
+      .catch(() => {
+        if (!signal.aborted) setResult((prev) => prev.data ? prev : { url, data: [] });
+      });
+    return () => controller.abort();
+  }, [url, initial, validate, refreshTick]);
+
+  return result.url === url ? result.data : initial.data;
 }
 
-function PlaylistRailItem({
-  ctx,
-  itemKey,
+function useSplitView() {
+  const [query] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia?.('(min-width: 768px)') : undefined,
+  );
+  const [split, setSplit] = useState(() => query?.matches ?? true);
+  useLayoutEffect(() => {
+    if (!query) return;
+    const update = () => setSplit(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, [query]);
+  return split;
+}
+
+function indexContext(ctx: ContextSummary) {
+  const displayName = contextDisplayName(ctx);
+  const type = contextTypeLabel(ctx.context_type, ctx.context_uri);
+  return {
+    ctx,
+    key: contextKey(ctx),
+    displayName,
+    search: [displayName, ctx.user_name, ctx.context_owner, type].join('\n').toLowerCase(),
+  };
+}
+
+type LibraryEntry = ReturnType<typeof indexContext>;
+type SelectContext = (entry: LibraryEntry, switchToLibrary?: boolean) => void;
+
+interface PlaylistRailItemProps {
+  entry: LibraryEntry;
+  isSelected: boolean;
+  isLive: boolean;
+  onSelect: SelectContext;
+}
+
+const PlaylistRailItem = memo(function PlaylistRailItem({
+  entry,
   isSelected,
   isLive,
   onSelect,
 }: PlaylistRailItemProps) {
-  const displayName = contextDisplayName(ctx);
+  const { ctx, key: itemKey, displayName } = entry;
   const isPersonalPrivate = isPersonalPrivateContext(ctx.context_type, ctx.context_uri, displayName);
   const isPrivate = ctx.is_private || isPersonalPrivate;
   const showPrivateLock = isPrivate && !isPersonalPrivate;
@@ -199,20 +259,12 @@ function PlaylistRailItem({
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={() => onSelect(entry)}
       className={cn(
         'group tactile-press relative flex h-[60px] w-full items-center gap-3 rounded-[8px] px-2.5 text-left transition-colors duration-150 cursor-pointer',
-        isSelected ? 'z-0' : 'z-10 hover:bg-white/[0.055]',
+        isSelected ? 'z-0 bg-white/[0.1]' : 'z-10 hover:bg-white/[0.055]',
       )}
     >
-      {isSelected && (
-        <motion.span
-          layoutId="playlist-active-row"
-          transition={SPRING_SNAPPY}
-          className="absolute inset-0 rounded-[8px] bg-white/[0.1]"
-        />
-      )}
-
       <div className="relative z-10 shrink-0">
         <PlaylistCover
           imageUrl={ctx.image_url}
@@ -221,6 +273,7 @@ function PlaylistRailItem({
           contextUri={ctx.context_uri}
           isPrivate={isPrivate}
           size="md"
+          disableCrossfade
           hoverZoom
           className="h-11 w-11 rounded-[7px]"
         />
@@ -256,28 +309,26 @@ function PlaylistRailItem({
       </div>
     </button>
   );
-}
+});
 
 interface GalleryTileProps {
-  ctx: ContextSummary;
-  itemKey: string;
+  entry: LibraryEntry;
+  tileRef: (node: HTMLButtonElement | null) => void;
   liveHere: LiveFriendItem[];
   selectedUsers: string[];
   avatarMap: AvatarMap;
-  index: number;
-  onSelect: () => void;
+  onSelect: SelectContext;
 }
 
-function GalleryTile({
-  ctx,
-  itemKey,
+const GalleryTile = memo(function GalleryTile({
+  entry,
+  tileRef,
   liveHere,
   selectedUsers,
   avatarMap,
-  index,
   onSelect,
 }: GalleryTileProps) {
-  const displayName = contextDisplayName(ctx);
+  const { ctx, key: itemKey, displayName } = entry;
   const isPersonalPrivate = isPersonalPrivateContext(ctx.context_type, ctx.context_uri, displayName);
   const isPrivate = ctx.is_private || isPersonalPrivate;
   const showPrivateLock = isPrivate && !isPersonalPrivate;
@@ -289,87 +340,395 @@ function GalleryTile({
   const tilePalette = useCoverAccent(isLive ? ctx.image_url : null, isLive ? itemKey : null);
 
   return (
-    <StaggerItem index={index}>
-      <button
-        type="button"
-        onClick={onSelect}
-        className="group tactile-press flex w-full flex-col text-left cursor-pointer focus-visible:outline-none"
-      >
-        <div className="relative w-full">
-          <PlaylistCover
-            imageUrl={ctx.image_url}
-            name={displayName}
-            contextType={ctx.context_type}
-            contextUri={ctx.context_uri}
-            isPrivate={isPrivate}
-            size="fluid"
-            hoverZoom
-            className="shadow-[var(--shadow-art)]"
-          />
+    <button
+      ref={tileRef}
+      data-gallery-key={itemKey}
+      type="button"
+      onClick={() => onSelect(entry, true)}
+      className="group tactile-press flex min-w-0 w-full flex-col rounded-[10px] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ember)] focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090b]"
+    >
+      <div className="relative w-full">
+        <PlaylistCover
+          imageUrl={ctx.image_url}
+          name={displayName}
+          contextType={ctx.context_type}
+          contextUri={ctx.context_uri}
+          isPrivate={isPrivate}
+          size="fluid"
+          hoverZoom
+          disableCrossfade
+        />
 
-          {isLive && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-1 text-[12px] font-medium text-white ring-1 ring-white/15 backdrop-blur-md">
-              <PixelEq active color={tilePalette.accent} className="h-2.5" />
-              <span>Live</span>
-            </div>
-          )}
+        {isLive && (
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/80 px-2.5 py-1 text-[12px] font-medium text-white ring-1 ring-white/15">
+            <PixelEq active color={tilePalette.accent} className="h-2.5" />
+            <span>Live</span>
+          </div>
+        )}
 
-          {showPrivateLock && !isLive && (
-            <div
-              title="Private collection"
-              className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-[var(--ink-secondary)] ring-1 ring-white/12 backdrop-blur-md"
-            >
-              <Lock className="h-3 w-3" />
-            </div>
-          )}
-        </div>
+        {showPrivateLock && !isLive && (
+          <div
+            title="Private collection"
+            className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-[var(--ink-secondary)] ring-1 ring-white/12"
+          >
+            <Lock className="h-3 w-3" />
+          </div>
+        )}
+      </div>
 
-        <div className="mt-2.5 space-y-1 px-0.5">
-          <h3 className="line-clamp-1 text-[13.5px] font-medium leading-snug tracking-[-0.01em] text-white transition-colors group-hover:text-white">
-            {displayName}
-          </h3>
-          <p className="truncate text-xs text-[var(--ink-secondary)] tabular-nums">
-            {ownerName || contextTypeLabel(ctx.context_type, ctx.context_uri)}
-            {' · '}
-            {ctx.unique_tracks} {ctx.unique_tracks === 1 ? 'track' : 'tracks'}
-            {' · '}
-            {ctx.total_plays} {ctx.total_plays === 1 ? 'play' : 'plays'}
-          </p>
-          {listeners.length > 0 && (
-            <div className="flex items-center gap-1.5 pt-0.5">
-              <div className="flex items-center -space-x-1.5">
-                {(isLive ? liveHere : listeners).slice(0, 3).map((person) => {
-                  const uri = person.user_uri;
-                  const name = person.user_name;
-                  const img =
-                    ('user_image_url' in person ? person.user_image_url : person.image_url) ??
-                    lookupAvatar(avatarMap, uri, name);
-                  return (
-                    <UserAvatar
-                      key={uri}
-                      name={name}
-                      imageUrl={img}
-                      size="xs"
-                      isLive={isLive}
-                      ringColor={isLive ? tilePalette.accent : undefined}
-                    />
-                  );
-                })}
-              </div>
-              <span className="truncate text-[12px] text-[var(--ink-muted)]">
-                {isLive
-                  ? liveHere.map((l) => l.user_name).join(', ')
-                  : listeners.length > 1
-                    ? `${listeners.length} listeners`
-                    : listeners[0]?.user_name}
-              </span>
+      <div className="mt-2.5 w-full space-y-1 px-0.5">
+        <h3 className="line-clamp-1 text-[13.5px] font-medium leading-snug tracking-[-0.01em] text-white transition-colors group-hover:text-white">
+          {displayName}
+        </h3>
+        <p className="truncate text-xs text-[var(--ink-secondary)] tabular-nums">
+          {ownerName || contextTypeLabel(ctx.context_type, ctx.context_uri)}
+          {' · '}
+          {ctx.unique_tracks} {ctx.unique_tracks === 1 ? 'track' : 'tracks'}
+          {' · '}
+          {ctx.total_plays} {ctx.total_plays === 1 ? 'play' : 'plays'}
+        </p>
+        {listeners.length > 0 && (
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <div className="flex items-center -space-x-1.5">
+              {(isLive ? liveHere : listeners).slice(0, 3).map((person) => {
+                const uri = person.user_uri;
+                const name = person.user_name;
+                const img =
+                  ('user_image_url' in person ? person.user_image_url : person.image_url) ??
+                  lookupAvatar(avatarMap, uri, name);
+                return (
+                  <UserAvatar
+                    disableCrossfade
+                    key={uri}
+                    name={name}
+                    imageUrl={img}
+                    size="xs"
+                    isLive={isLive}
+                    ringColor={isLive ? tilePalette.accent : undefined}
+                  />
+                );
+              })}
             </div>
-          )}
-        </div>
-      </button>
-    </StaggerItem>
+            <span className="truncate text-[12px] text-[var(--ink-muted)]">
+              {isLive
+                ? liveHere.map((l) => l.user_name).join(', ')
+                : listeners.length > 1
+                  ? `${listeners.length} listeners`
+                  : listeners[0]?.user_name}
+            </span>
+          </div>
+        )}
+      </div>
+    </button>
+  );
+});
+
+const GALLERY_GAP = 24;
+const TILE_DETAILS_HEIGHT = 76;
+
+function galleryLayout(width: number) {
+  const viewport = window.innerWidth;
+  let columns = viewport >= 1280 ? 5 : viewport >= 768 ? 4 : viewport >= 640 ? 3 : 2;
+  const rowHeight = () => (width + GALLERY_GAP) / columns + TILE_DETAILS_HEIGHT;
+  // Leave room for partial rows and one overscan row on either side on tall displays.
+  while (columns > 2 && (Math.ceil(window.innerHeight / rowHeight()) + 3) * columns >= 48) {
+    columns--;
+  }
+  const visibleRows = Math.floor(47 / columns) - 3;
+  return { columns, height: Math.max(rowHeight(), Math.ceil(window.innerHeight / visibleRows)) };
+}
+
+interface GalleryProps extends Omit<GalleryTileProps, 'entry' | 'liveHere' | 'tileRef'> {
+  entries: LibraryEntry[];
+  listeners: Map<string, LiveFriendItem[]>;
+}
+
+function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<string | null>(null);
+  const restoreFocus = useCallback((tile: HTMLButtonElement | null) => {
+    if (!tile || tile.dataset.galleryKey !== pendingFocus.current) return;
+    pendingFocus.current = null;
+    if (document.activeElement === document.body) tile.focus();
+  }, []);
+  const [{ columns, height }, setLayout] = useState(() => galleryLayout(window.innerWidth));
+  useLayoutEffect(() => {
+    const node = container.current;
+    if (!node) return;
+    const measure = () => {
+      const next = galleryLayout(node.clientWidth || window.innerWidth);
+      const focused = document.activeElement;
+      if (next.columns !== columns && focused instanceof HTMLButtonElement && node.contains(focused)) {
+        pendingFocus.current = focused.dataset.galleryKey ?? null;
+      }
+      setLayout((prev) => prev.columns === next.columns && prev.height === next.height ? prev : next);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    observer?.observe(node);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [columns]);
+  // A deep row may be outside the virtual window after reflow. Bring it into
+  // range first, then restore focus when its button mounts.
+  useLayoutEffect(() => {
+    const node = container.current;
+    const scroller = node?.parentElement;
+    if (!node || !scroller || pendingFocus.current === null) return;
+    const index = entries.findIndex((entry) => entry.key === pendingFocus.current);
+    if (index < 0 || document.activeElement !== document.body) {
+      pendingFocus.current = null;
+      return;
+    }
+    const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollBy({ top: top + Math.floor(index / columns) * height, behavior: 'instant' });
+  }, [columns, entries, height]);
+  const rows = useMemo(() => {
+    const result: LibraryEntry[][] = [];
+    for (let i = 0; i < entries.length; i += columns) result.push(entries.slice(i, i + columns));
+    return result;
+  }, [entries, columns]);
+
+  return (
+    <div ref={container} className="pb-8">
+      <VirtualList
+        key={columns}
+        items={rows}
+        rowHeight={height}
+        overscanPx={height}
+        getKey={(row) => row[0].key}
+        renderRow={(row) => (
+          <div
+            className="grid"
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: GALLERY_GAP }}
+          >
+            {row.map((entry) => (
+              <GalleryTile
+                key={entry.key}
+                tileRef={restoreFocus}
+                entry={entry}
+                liveHere={listeners.get(entry.ctx.context_uri) ?? NO_LISTENERS}
+                selectedUsers={selectedUsers}
+                avatarMap={avatarMap}
+                onSelect={onSelect}
+              />
+            ))}
+          </div>
+        )}
+      />
+    </div>
   );
 }
+
+interface PlaylistTrackRowProps {
+  track: RebuiltTrack;
+  idx: number;
+  spinningNow: LiveFriendItem[];
+  isPlayerTrack: boolean;
+  isPlayerTrackPlaying: boolean;
+  maxTrackPlays: number;
+  playableContextUri: string | null;
+  headerContextType: string;
+  headerTitle: string;
+  selectedPalette: AccentPalette;
+  avatarMap: AvatarMap;
+  openTrackMenu: ReturnType<typeof useTrackContextMenu>['openTrackMenu'];
+  play: ReturnType<typeof usePlayerState>['play'];
+  togglePlay: ReturnType<typeof usePlayerState>['togglePlay'];
+}
+
+const PlaylistTrackRow = memo(function PlaylistTrackRow({
+  track, idx, spinningNow, isPlayerTrack, isPlayerTrackPlaying, maxTrackPlays,
+  playableContextUri, headerContextType, headerTitle, selectedPalette, avatarMap,
+  openTrackMenu, play, togglePlay,
+}: PlaylistTrackRowProps) {
+  const trackUrl =
+    (track.spotify_url && track.spotify_url.startsWith('https://')
+      ? track.spotify_url
+      : spotifyUriToUrl(track.track_uri)) ?? null;
+  const isSpinning = spinningNow.length > 0;
+  const isHighlighted = isSpinning || isPlayerTrack;
+  const playBarPct =
+    track.play_count > 0
+      ? Math.max(8, Math.round((track.play_count / maxTrackPlays) * 100))
+      : 0;
+
+  const handlePlayRow = () => {
+    if (isPlayerTrack) {
+      void togglePlay();
+    } else if (playableContextUri) {
+      void play({
+        context_uri: playableContextUri,
+        skip_to_uri: track.track_uri,
+      });
+    } else {
+      void play({ track_uri: track.track_uri });
+    }
+  };
+
+  return (
+    <div
+      onContextMenu={(e) =>
+        openTrackMenu(e, {
+          trackUri: track.track_uri,
+          trackName: track.track_name,
+          spotifyUrl: trackUrl,
+          contextUri: playableContextUri,
+          contextType: headerContextType,
+          contextLabel: headerTitle,
+        })
+      }
+      style={
+        isHighlighted
+          ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
+          : undefined
+      }
+      className={cn(
+        'group grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] h-14 items-center gap-3 rounded-[7px] px-2 -mx-2 transition-colors duration-150',
+        !isHighlighted && 'hover:bg-white/[0.06]',
+      )}
+    >
+      {/* # Index / Play Toggle / Live EQ */}
+      <div className="flex items-center justify-center">
+        <button
+          type="button"
+          onClick={handlePlayRow}
+          title={
+            isPlayerTrackPlaying
+              ? `Pause ${track.track_name}`
+              : `Play ${track.track_name}`
+          }
+          aria-label={
+            isPlayerTrackPlaying
+              ? `Pause ${track.track_name}`
+              : `Play ${track.track_name}`
+          }
+          className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
+        >
+          {isPlayerTrackPlaying ? (
+            <>
+              <span className="flex items-center justify-center group-hover:hidden">
+                <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+              </span>
+              <Pause className="hidden h-3.5 w-3.5 fill-current group-hover:block" />
+            </>
+          ) : isSpinning ? (
+            <>
+              <span className="flex items-center justify-center group-hover:hidden">
+                <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+              </span>
+              <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
+            </>
+          ) : (
+            <>
+              <span className="text-xs text-[var(--ink-muted)] tabular-nums group-hover:hidden">
+                {idx + 1}
+              </span>
+              <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* 40x40 Cover + Title + Artist */}
+      <div className="flex min-w-0 items-center gap-3">
+        <CoverArt
+          src={track.cover_url}
+          alt={track.track_name}
+          size="sm"
+          kind="track"
+          hoverZoom
+          disableCrossfade
+          className="h-10 w-10 rounded-[6px]"
+        />
+        <div className="min-w-0 flex-1">
+          {trackUrl ? (
+            <a
+              href={trackUrl}
+              target="_blank"
+              rel="noreferrer"
+              style={isHighlighted ? { color: selectedPalette.accent } : undefined}
+              className={cn(
+                'block truncate text-[13.5px] font-medium leading-snug transition-colors hover:underline',
+                !isHighlighted && 'text-white',
+              )}
+            >
+              {track.track_name}
+            </a>
+          ) : (
+            <div
+              style={isHighlighted ? { color: selectedPalette.accent } : undefined}
+              className={cn(
+                'truncate text-[13.5px] font-medium leading-snug',
+                !isHighlighted && 'text-white',
+              )}
+            >
+              {track.track_name}
+            </div>
+          )}
+          <div className="mt-0.5 flex items-center gap-1.5">
+            <span className="truncate text-xs text-[var(--ink-secondary)]">
+              {track.all_artists}
+            </span>
+            {isSpinning && (
+              <span className="inline-flex shrink-0 items-center -space-x-1">
+                {spinningNow.map((lf) => (
+                  <UserAvatar
+                    disableCrossfade
+                    key={lf.user_uri}
+                    name={lf.user_name}
+                    imageUrl={
+                      lf.user_image_url ??
+                      lookupAvatar(avatarMap, lf.user_uri, lf.user_name)
+                    }
+                    size="xs"
+                    isLive
+                    ringColor={selectedPalette.accent}
+                  />
+                ))}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Album */}
+      <div className="hidden xl:block min-w-0 truncate text-xs text-[var(--ink-secondary)]">
+        {track.album_name || '—'}
+      </div>
+
+      {/* Proportional Accent Play Bar + Count */}
+      <div className="flex items-center justify-end gap-2">
+        <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
+          <div
+            className="h-full rounded-full transition-[width,background-color] duration-300"
+            style={{
+              width: `${playBarPct}%`,
+              backgroundColor: selectedPalette.accent,
+            }}
+          />
+        </div>
+        <span
+          style={isHighlighted ? { color: selectedPalette.accent } : undefined}
+          className={cn(
+            'min-w-[22px] text-right text-xs font-medium tabular-nums',
+            !isHighlighted && 'text-[var(--ink-primary)]',
+          )}
+        >
+          {track.play_count}
+        </span>
+      </div>
+
+      {/* Duration */}
+      <div className="hidden text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums sm:block">
+        {formatDuration(track.duration_ms)}
+      </div>
+    </div>
+  );
+});
 
 export const PlaylistsTab = memo(function PlaylistsTab({
   selectedUsers,
@@ -391,28 +750,40 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   // Phones show the list or one playlist. The route says which, except for contexts without a URI.
   const [openWithoutUri, setOpenWithoutUri] = useState(false);
   const detailOpen = Boolean(focusedContextUri) || openWithoutUri;
-  const [contexts, setContexts] = useState<ContextSummary[]>([]);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [externalContextUri, setExternalContextUri] = useState<string | null>(null);
-  const [tracks, setTracks] = useState<RebuiltTrack[]>([]);
-  const [loadingContexts, setLoadingContexts] = useState(true);
-  const [loadingTracks, setLoadingTracks] = useState(false);
+  const split = useSplitView();
+  const showInspector = viewMode === 'library' && (split || detailOpen);
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
   const [copiedUrls, setCopiedUrls] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
 
-  // The same playlist is listed once per listener, so its URI alone doesn't say which was picked.
-  const pickedKeyRef = useRef<string | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
-  const lastContextFilterKeyRef = useRef<string | null>(null);
-  const lastTracksUrlRef = useRef<string | null>(null);
-  const prevFocusedContextRef = useRef<string | null | undefined>(focusedContextUri);
+  const [previousFocus, setPreviousFocus] = useState(focusedContextUri);
+
+  // Reset route-specific filters before committing a request for a new deep link.
+  if (previousFocus !== focusedContextUri) {
+    setPreviousFocus(focusedContextUri);
+    if (focusedContextUri) {
+      setOpenWithoutUri(false);
+      setTypeFilter('all');
+      setPlaylistQuery('');
+      setTrackQuery('');
+      setViewMode('library');
+    }
+  }
 
   const privateOnly = typeFilter === 'private';
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
 
+  const contextData = useLibraryResource(
+    contextsUrl(usersParam, days, { privateOnly }), isContextList, refreshTick,
+  );
+  const loadingContexts = contextData === null;
+  const contexts = contextData ?? NO_CONTEXTS;
+  const entries = useMemo(() => contexts.map(indexContext), [contexts]);
+
   // Map canonical context_uri -> active live listeners (respecting selectedUsers filter)
-  const liveByContext = useMemo(() => {
+  const listenersByContext = useMemo(() => {
     const map = new Map<string, LiveFriendItem[]>();
     if (!liveSnapshot?.friends) return map;
     for (const f of liveSnapshot.friends) {
@@ -430,39 +801,15 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     return map;
   }, [liveSnapshot, selectedUsers]);
 
-  // Fetch discovered contexts
-  useEffect(() => {
-    let active = true;
-    const filterKey = `${usersParam ?? ''}|${days ?? 'all'}|${privateOnly ? '1' : '0'}`;
-    const isFilterChange = lastContextFilterKeyRef.current !== filterKey;
-    lastContextFilterKeyRef.current = filterKey;
+  // Track details change independently of the live membership used for ordering.
+  const membership = useMemo(() => JSON.stringify(
+    Array.from(listenersByContext, ([uri, listeners]) => [uri, listeners.map((f) => f.user_uri)]),
+  ), [listenersByContext]);
+  const liveByContext = useMemo(() => new Map<string, string[]>(JSON.parse(membership)), [membership]);
 
-    const url = contextsUrl(usersParam, days, { privateOnly });
-    const cached = isFilterChange ? cachedResource(url, isContextList) : null;
-    if (cached) setContexts(cached);
-    if (isFilterChange) setLoadingContexts(cached === null);
-
-    loadResource(url, isContextList)
-      .then((data) => {
-        if (active) setContexts(data);
-      })
-      .catch(() => {
-        if (active && isFilterChange && !cached) setContexts([]);
-      })
-      .finally(() => {
-        if (active) setLoadingContexts(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [usersParam, days, privateOnly, refreshTick]);
-
-  // Apply type filter, search query, and sort (keeping live contexts pinned first)
   const sortedAndFilteredContexts = useMemo(() => {
     const q = playlistQuery.trim().toLowerCase();
-
-    const filtered = contexts.filter((c) => {
+    const filtered = entries.filter(({ ctx: c, search }) => {
       if (typeFilter === 'playlist' && !isPlaylistLikeContext(c)) return false;
       if (typeFilter === 'album' && !isAlbumContext(c)) return false;
       if (
@@ -473,17 +820,12 @@ export const PlaylistsTab = memo(function PlaylistsTab({
         return false;
       }
 
-      if (!q) return true;
-      const name = contextDisplayName(c).toLowerCase();
-      const user = (c.user_name || '').toLowerCase();
-      const owner = (c.context_owner || '').toLowerCase();
-      const type = contextTypeLabel(c.context_type, c.context_uri).toLowerCase();
-      return name.includes(q) || user.includes(q) || owner.includes(q) || type.includes(q);
+      return !q || search.includes(q);
     });
 
-    return [...filtered].sort((a, b) => {
-      const aLive = a.context_uri ? (liveByContext.get(a.context_uri)?.length ?? 0) : 0;
-      const bLive = b.context_uri ? (liveByContext.get(b.context_uri)?.length ?? 0) : 0;
+    return filtered.sort(({ ctx: a, displayName: aName }, { ctx: b, displayName: bName }) => {
+      const aLive = liveByContext.get(a.context_uri)?.length ?? 0;
+      const bLive = liveByContext.get(b.context_uri)?.length ?? 0;
       if (aLive !== bLive) return bLive - aLive;
 
       switch (sortBy) {
@@ -493,25 +835,26 @@ export const PlaylistsTab = memo(function PlaylistsTab({
           if (b.unique_tracks !== a.unique_tracks) return b.unique_tracks - a.unique_tracks;
           return b.total_plays - a.total_plays;
         case 'name':
-          return contextDisplayName(a).localeCompare(contextDisplayName(b));
+          return collator.compare(aName, bName);
         case 'plays':
         default:
           if (b.total_plays !== a.total_plays) return b.total_plays - a.total_plays;
           return (b.last_seen_ms ?? 0) - (a.last_seen_ms ?? 0);
       }
     });
-  }, [contexts, typeFilter, playlistQuery, sortBy, liveByContext]);
+  }, [entries, typeFilter, playlistQuery, sortBy, liveByContext]);
 
   // The rail only renders the rows on screen, so a selected one is scrolled to by its position.
-  const railKeysRef = useRef<string[]>([]);
+  const railEntries = useRef(sortedAndFilteredContexts);
   useEffect(() => {
-    railKeysRef.current = sortedAndFilteredContexts.map(contextKey);
+    railEntries.current = sortedAndFilteredContexts;
   }, [sortedAndFilteredContexts]);
   const scrollRailTo = useCallback((key: string) => {
     window.requestAnimationFrame(() => {
       const rail = railRef.current;
-      const index = railKeysRef.current.indexOf(key);
-      if (!rail || index < 0) return;
+      if (!rail?.clientHeight) return;
+      const index = railEntries.current.findIndex((entry) => entry.key === key);
+      if (index < 0) return;
       const top = index * RAIL_ROW_PX;
       const bottom = top + RAIL_ROW_PX + RAIL_PADDING_PX * 2;
       if (top < rail.scrollTop) {
@@ -522,64 +865,32 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     });
   }, []);
 
-  // Derive active selection synchronously so there is never a stale or blank intermediate frame
-  const effectiveSelectedKey = useMemo(() => {
-    if (externalContextUri) return null;
-    if (selectedKey && sortedAndFilteredContexts.some((c) => contextKey(c) === selectedKey)) {
-      return selectedKey;
-    }
-    return sortedAndFilteredContexts[0] ? contextKey(sortedAndFilteredContexts[0]) : null;
-  }, [externalContextUri, selectedKey, sortedAndFilteredContexts]);
-
-  // Handle external deep-linking & browser Back/Forward via focusedContextUri
-  useEffect(() => {
-    const prevFocused = prevFocusedContextRef.current;
-    prevFocusedContextRef.current = focusedContextUri;
-
-    if (!focusedContextUri) {
-      if (prevFocused) {
-        setExternalContextUri(null);
-        setSelectedKey(null);
+  // Resolve the route before building the track URL. A URI can appear once per listener.
+  const selectedEntry = useMemo(() => {
+    if (focusedContextUri && !openWithoutUri) {
+      let first: LibraryEntry | null = null;
+      for (const entry of entries) {
+        if (entry.ctx.context_uri !== focusedContextUri) continue;
+        if (entry.key === pickedKey) return entry;
+        first ??= entry;
       }
-      return;
+      return first;
     }
+    const picked = pickedKey && (openWithoutUri || !onSelectContextUri)
+      ? sortedAndFilteredContexts.find((entry) => entry.key === pickedKey)
+      : null;
+    return picked ?? sortedAndFilteredContexts[0] ?? null;
+  }, [focusedContextUri, entries, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
 
-    const matches = contexts.filter((c) => c.context_uri === focusedContextUri);
-    const match = matches.find((c) => contextKey(c) === pickedKeyRef.current) ?? matches[0];
-    if (match) {
-      const key = contextKey(match);
-      setExternalContextUri(null);
-      setSelectedKey((prev) => (prev === key ? prev : key));
-      if (prevFocused !== focusedContextUri) {
-        setTypeFilter('all');
-        setPlaylistQuery('');
-        setTrackQuery('');
-        setViewMode('library');
-        scrollRailTo(key);
-      }
-    } else if (!loadingContexts) {
-      setExternalContextUri(focusedContextUri);
-      setSelectedKey(null);
-      if (prevFocused !== focusedContextUri) {
-        setTrackQuery('');
-        setViewMode('library');
-      }
-    }
-  }, [focusedContextUri, contexts, loadingContexts, scrollRailTo]);
-
-  const selectedContext = useMemo(
-    () =>
-      externalContextUri || !effectiveSelectedKey
-        ? null
-        : sortedAndFilteredContexts.find((c) => contextKey(c) === effectiveSelectedKey) ?? null,
-    [sortedAndFilteredContexts, effectiveSelectedKey, externalContextUri],
-  );
-
+  const effectiveSelectedKey = selectedEntry?.key ?? null;
+  const selectedContext = selectedEntry?.ctx ?? null;
+  const externalContextUri = !loadingContexts && !selectedContext ? focusedContextUri ?? null : null;
   const activeContextUri = selectedContext?.context_uri || externalContextUri || null;
-  const activeLiveListeners = useMemo(
-    () => (activeContextUri ? liveByContext.get(activeContextUri) ?? [] : []),
-    [activeContextUri, liveByContext],
-  );
+  const activeLiveListeners = (activeContextUri && listenersByContext.get(activeContextUri)) || NO_LISTENERS;
+
+  useEffect(() => {
+    if (focusedContextUri && effectiveSelectedKey) scrollRailTo(effectiveSelectedKey);
+  }, [focusedContextUri, effectiveSelectedKey, scrollRailTo]);
 
   // Map track_uri -> live listeners spinning that track in this context
   const liveByTrackUri = useMemo(() => {
@@ -596,36 +907,12 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     return map;
   }, [activeLiveListeners]);
 
-  // Fetch rebuilt tracklist
-  const tracksUrl = playlistTracksUrl(selectedContext, externalContextUri, usersParam, days);
-  useEffect(() => {
-    const isSelectionChange = lastTracksUrlRef.current !== tracksUrl;
-    lastTracksUrlRef.current = tracksUrl;
-    if (!tracksUrl) {
-      setTracks([]);
-      return;
-    }
-
-    let active = true;
-    const cached = isSelectionChange ? cachedResource(tracksUrl, isTrackList) : null;
-    if (cached) setTracks(cached);
-    if (isSelectionChange) setLoadingTracks(cached === null);
-
-    loadResource(tracksUrl, isTrackList)
-      .then((data) => {
-        if (active) setTracks(data);
-      })
-      .catch(() => {
-        if (active && isSelectionChange && !cached) setTracks([]);
-      })
-      .finally(() => {
-        if (active) setLoadingTracks(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [tracksUrl, refreshTick]);
+  const tracksUrl = showInspector && !loadingContexts
+    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, days)
+    : null;
+  const trackData = useLibraryResource(tracksUrl, isTrackList, refreshTick);
+  const tracks = trackData ?? NO_TRACKS;
+  const loadingTracks = tracksUrl !== null && trackData === null;
 
   // Filter tracks by inline search
   const filteredTracks = useMemo(() => {
@@ -639,21 +926,20 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     );
   }, [tracks, trackQuery]);
 
-  const maxTrackPlays = useMemo(
-    () => Math.max(1, ...tracks.map((t) => t.play_count)),
-    [tracks],
-  );
-
-  const totalDurationMs = useMemo(
-    () => tracks.reduce((sum, t) => sum + (t.duration_ms ?? 0), 0),
-    [tracks],
-  );
+  const { maxTrackPlays, totalDurationMs } = useMemo(() => {
+    let maxTrackPlays = 1;
+    let totalDurationMs = 0;
+    for (const track of tracks) {
+      maxTrackPlays = Math.max(maxTrackPlays, track.play_count);
+      totalDurationMs += track.duration_ms ?? 0;
+    }
+    return { maxTrackPlays, totalDurationMs };
+  }, [tracks]);
 
   const liveCollectionCount = useMemo(
     () =>
       sortedAndFilteredContexts.reduce(
-        (count, c) =>
-          count + (c.context_uri && (liveByContext.get(c.context_uri)?.length ?? 0) > 0 ? 1 : 0),
+        (count, { ctx }) => count + (liveByContext.has(ctx.context_uri) ? 1 : 0),
         0,
       ),
     [sortedAndFilteredContexts, liveByContext],
@@ -661,11 +947,11 @@ export const PlaylistsTab = memo(function PlaylistsTab({
 
   // Resolve header details (works for both selectedContext and externalContextUri)
   const headerTitle = useMemo(() => {
-    if (selectedContext) return contextDisplayName(selectedContext);
+    if (selectedEntry) return selectedEntry.displayName;
     if (activeLiveListeners[0]?.context_name) return activeLiveListeners[0].context_name;
     if (externalContextUri) return externalContextUri;
     return 'Select a playlist';
-  }, [selectedContext, activeLiveListeners, externalContextUri]);
+  }, [selectedEntry, activeLiveListeners, externalContextUri]);
 
   const headerImageUrl =
     selectedContext?.image_url ?? activeLiveListeners[0]?.context_image_url ?? null;
@@ -696,7 +982,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     headerIsPersonalPrivate && headerOwnerName ? `${headerTitle}-${headerOwnerName}` : headerTitle;
 
   const selectedPalette = useCoverAccent(
-    headerImageUrl,
+    showInspector ? headerImageUrl : null,
     selectedContext?.context_uri || activeContextUri || headerTitle,
   );
   const player = usePlayerState();
@@ -719,9 +1005,11 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   };
 
   const inspectorKey = activeContextUri || effectiveSelectedKey || 'empty';
+  const prevInspectorKeyRef = useRef(inspectorKey);
   // Another playlist starts at its top, also when it was opened from far down the last one.
   useLayoutEffect(() => {
-    if (stageRef.current) stageRef.current.scrollTop = 0;
+    if (prevInspectorKeyRef.current !== inspectorKey && stageRef.current) stageRef.current.scrollTop = 0;
+    prevInspectorKeyRef.current = inspectorKey;
   }, [inspectorKey]);
 
   const heroTypeEyebrow = headerIsPrivate
@@ -765,21 +1053,20 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     return result;
   }, [activeLiveListeners, headerListeners, avatarMap]);
 
-  const handleSelectContext = (ctx: ContextSummary, switchToLibrary = false) => {
-    const key = contextKey(ctx);
-    pickedKeyRef.current = key;
-    setExternalContextUri(null);
-    setSelectedKey(key);
+  const handleSelectContext = useCallback<SelectContext>(({ ctx, key }, switchToLibrary) => {
+    setPickedKey(key);
     setTrackQuery('');
     setOpenWithoutUri(!ctx.context_uri);
-    if (ctx.context_uri && ctx.context_uri !== focusedContextUri) {
+    if (ctx.context_uri) {
       onSelectContextUri?.(ctx.context_uri);
+    } else {
+      onClearFocusedContext?.();
     }
     if (switchToLibrary) {
       setViewMode('library');
       scrollRailTo(key);
     }
-  };
+  }, [onSelectContextUri, onClearFocusedContext, scrollRailTo]);
 
   const handleCopyUrls = async () => {
     const urls = filteredTracks.map((t) => t.spotify_url).filter(Boolean).join('\n');
@@ -848,19 +1135,15 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     downloadTextFile(`${safeSlug(exportBaseName)}.csv`, `${[header, ...rows].join('\n')}\n`, 'text/csv');
   };
 
-  const showGlobalEmpty = !loadingContexts && contexts.length === 0 && !externalContextUri;
+  const showGlobalEmpty = !loadingContexts && !privateOnly && contexts.length === 0 && !externalContextUri;
 
   if (showGlobalEmpty) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#09090b] p-8">
         <EmptyState
           icon={ListMusic}
-          title={privateOnly ? 'No private playlists found yet' : 'No playlists yet'}
-          description={
-            privateOnly
-              ? 'Switch back to All to see every playlist and album. Private ones and Liked Songs appear when a friend plays from them.'
-              : 'When someone plays from a playlist or an album, it appears here and fills up song by song.'
-          }
+          title="No playlists yet"
+          description="When someone plays from a playlist or an album, it appears here and fills up song by song."
         />
       </div>
     );
@@ -909,16 +1192,9 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                     onClick={() => setTypeFilter(item.id)}
                     className={cn(
                       'relative inline-flex h-full items-center gap-1 rounded-[6px] px-2.5 text-xs font-medium transition-colors cursor-pointer select-none',
-                      active ? 'text-white' : 'text-[var(--ink-secondary)] hover:text-white',
+                      active ? 'bg-white/[0.12] text-white' : 'text-[var(--ink-secondary)] hover:text-white',
                     )}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="playlist-filter-pill"
-                        transition={SPRING_SNAPPY}
-                        className="absolute inset-0 rounded-[6px] bg-white/[0.12]"
-                      />
-                    )}
                     <span className="relative z-10 inline-flex items-center gap-1">
                       {item.id === 'private' && <Lock className="h-3 w-3 opacity-75" />}
                       {item.label}
@@ -980,13 +1256,8 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                 onClick={() => setViewMode('gallery')}
                 aria-pressed={true}
                 title="Artwork gallery grid"
-                className="relative inline-flex h-full items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium text-white transition-colors cursor-pointer select-none"
+                className="bg-white/[0.12] relative inline-flex h-full items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium text-white transition-colors cursor-pointer select-none"
               >
-                <motion.span
-                  layoutId="playlist-view-pill"
-                  transition={SPRING_SNAPPY}
-                  className="absolute inset-0 rounded-[6px] bg-white/[0.12]"
-                />
                 <LayoutGrid className="relative z-10 h-3.5 w-3.5" />
                 <span className="relative z-10 hidden sm:inline">Gallery</span>
               </button>
@@ -1010,7 +1281,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
         </div>
 
         {loadingContexts && contexts.length === 0 ? (
-          <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
             {Array.from({ length: 12 }).map((_, idx) => (
               <div key={idx} className="space-y-2.5">
                 <div className="aspect-square w-full rounded-[10px] bg-white/[0.04]" />
@@ -1038,24 +1309,13 @@ export const PlaylistsTab = memo(function PlaylistsTab({
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 pb-8">
-            {sortedAndFilteredContexts.map((ctx, idx) => {
-              const key = contextKey(ctx);
-              const liveHere = ctx.context_uri ? liveByContext.get(ctx.context_uri) ?? [] : [];
-              return (
-                <GalleryTile
-                  key={key}
-                  ctx={ctx}
-                  itemKey={key}
-                  liveHere={liveHere}
-                  selectedUsers={selectedUsers}
-                  avatarMap={avatarMap}
-                  index={idx}
-                  onSelect={() => handleSelectContext(ctx, true)}
-                />
-              );
-            })}
-          </div>
+          <Gallery
+            entries={sortedAndFilteredContexts}
+            listeners={listenersByContext}
+            selectedUsers={selectedUsers}
+            avatarMap={avatarMap}
+            onSelect={handleSelectContext}
+          />
         )}
       </div>
     );
@@ -1065,11 +1325,8 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#09090b]">
       {/* Left Library Rail */}
-      <aside
-        className={cn(
-          'flex h-full w-full shrink-0 flex-col border-white/[0.07] bg-[#060608] md:w-[290px] md:border-r xl:w-[320px]',
-          detailOpen && 'max-md:hidden',
-        )}
+      {(split || !detailOpen) && <aside
+        className="flex h-full w-full shrink-0 flex-col border-white/[0.07] bg-[#060608] md:w-[290px] md:border-r xl:w-[320px]"
       >
         {/* Sticky top compact header */}
         <div className="shrink-0 space-y-2.5 border-b border-white/[0.06] p-3.5">
@@ -1094,7 +1351,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
             )}
           </div>
 
-          {/* Compact sliding filter pills */}
+          {/* Collection type filters */}
           <div
             role="tablist"
             aria-label="Filter collection type"
@@ -1111,16 +1368,9 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                   onClick={() => setTypeFilter(item.id)}
                   className={cn(
                     'relative inline-flex h-full items-center justify-center rounded-[5px] px-1 text-[12px] font-medium transition-colors cursor-pointer select-none',
-                    active ? 'text-white' : 'text-[var(--ink-secondary)] hover:text-white',
+                    active ? 'bg-white/[0.12] text-white' : 'text-[var(--ink-secondary)] hover:text-white',
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="playlist-filter-pill"
-                      transition={SPRING_SNAPPY}
-                      className="absolute inset-0 rounded-[5px] bg-white/[0.12]"
-                    />
-                  )}
                   <span className="relative z-10 truncate">{item.label}</span>
                 </button>
               );
@@ -1169,13 +1419,8 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                 onClick={() => setViewMode('library')}
                 aria-pressed={true}
                 title="Split library view"
-                className="relative inline-flex h-full w-7 items-center justify-center rounded-[5px] text-white cursor-pointer"
+                className="bg-white/[0.12] relative inline-flex h-full w-7 items-center justify-center rounded-[5px] text-white cursor-pointer"
               >
-                <motion.span
-                  layoutId="playlist-view-pill"
-                  transition={SPRING_SNAPPY}
-                  className="absolute inset-0 rounded-[5px] bg-white/[0.12]"
-                />
                 <PanelLeft className="relative z-10 h-3.5 w-3.5" />
               </button>
               <button
@@ -1225,32 +1470,24 @@ export const PlaylistsTab = memo(function PlaylistsTab({
             <VirtualList
               items={sortedAndFilteredContexts}
               rowHeight={RAIL_ROW_PX}
-              getKey={contextKey}
-              renderRow={(ctx) => {
-                const key = contextKey(ctx);
-                const liveHere = ctx.context_uri ? liveByContext.get(ctx.context_uri) : undefined;
-                return (
-                  <PlaylistRailItem
-                    ctx={ctx}
-                    itemKey={key}
-                    isSelected={!externalContextUri && key === effectiveSelectedKey}
-                    isLive={liveHere !== undefined}
-                    onSelect={() => handleSelectContext(ctx)}
-                  />
-                );
-              }}
+              getKey={(entry) => entry.key}
+              renderRow={(entry) => (
+                <PlaylistRailItem
+                  entry={entry}
+                  isSelected={entry.key === effectiveSelectedKey}
+                  isLive={liveByContext.has(entry.ctx.context_uri)}
+                  onSelect={handleSelectContext}
+                />
+              )}
             />
           )}
         </div>
-      </aside>
+      </aside>}
 
       {/* Right Full-Bleed Playlist Stage */}
-      <section
+      {showInspector && <section
         ref={stageRef}
-        className={cn(
-          'h-full min-w-0 flex-1 overflow-y-auto bg-[#09090b]',
-          !detailOpen && 'max-md:hidden',
-        )}
+        className="h-full min-w-0 flex-1 overflow-y-auto bg-[#09090b]"
       >
         <button
           type="button"
@@ -1301,13 +1538,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
             </div>
           </div>
         ) : (
-          <motion.div
-            key={inspectorKey}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT }}
-            className="min-h-full"
-          >
+          <div className="min-h-full">
             {/* Full-Bleed Spotify-Grade Hero */}
             <div className="relative w-full overflow-hidden px-6 lg:px-8 pt-8 pb-7">
               <AmbientArtGlow palette={selectedPalette} intensity="vivid" />
@@ -1366,6 +1597,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                             className="tactile-press relative inline-flex rounded-full transition-transform hover:z-10 hover:scale-110 cursor-pointer focus-visible:outline-none"
                           >
                             <UserAvatar
+                              disableCrossfade
                               name={person.user_name}
                               imageUrl={person.image_url}
                               size="xs"
@@ -1487,7 +1719,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                       href={headerSpotifyUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3.5 text-xs font-medium tracking-[-0.01em] text-white backdrop-blur-md transition-colors hover:border-white/30 hover:bg-black/50"
+                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3.5 text-xs font-medium tracking-[-0.01em] text-white transition-colors hover:border-white/30 hover:bg-black/50"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       Open in Spotify
@@ -1552,7 +1784,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                       value={trackQuery}
                       onChange={(e) => setTrackQuery(e.target.value)}
                       placeholder="Filter tracks..."
-                      className="h-8 bg-black/35 border-white/[0.08] pl-8 pr-7 text-xs backdrop-blur-sm"
+                      className="h-8 bg-black/35 border-white/[0.08] pl-8 pr-7 text-xs"
                     />
                     {trackQuery && (
                       <button
@@ -1601,205 +1833,38 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                   {/* Track rows */}
                   <div className="pt-1">
                     <VirtualList
+                      key={inspectorKey}
                       items={filteredTracks}
                       rowHeight={TRACK_ROW_PX}
                       getKey={(track) => track.track_uri}
-                      renderRow={(track, idx) => {
-                        const trackUrl =
-                          (track.spotify_url && track.spotify_url.startsWith('https://')
-                            ? track.spotify_url
-                            : spotifyUriToUrl(track.track_uri)) ?? null;
-                        const spinningNow = liveByTrackUri.get(track.track_uri) ?? [];
-                        const isSpinning = spinningNow.length > 0;
-                        const isPlayerTrack = player.track?.uri === track.track_uri;
-                        const isPlayerTrackPlaying =
-                          isPlayerTrack && player.isPlaying && !player.isPaused;
-                        const isHighlighted = isSpinning || isPlayerTrack;
-                        const playBarPct =
-                          track.play_count > 0
-                            ? Math.max(8, Math.round((track.play_count / maxTrackPlays) * 100))
-                            : 0;
-
-                        const handlePlayRow = () => {
-                          if (isPlayerTrack) {
-                            void player.togglePlay();
-                          } else if (playableContextUri) {
-                            void player.play({
-                              context_uri: playableContextUri,
-                              skip_to_uri: track.track_uri,
-                            });
-                          } else {
-                            void player.play({ track_uri: track.track_uri });
+                      renderRow={(track, idx) => (
+                        <PlaylistTrackRow
+                          track={track}
+                          idx={idx}
+                          spinningNow={liveByTrackUri.get(track.track_uri) ?? NO_LISTENERS}
+                          isPlayerTrack={player.track?.uri === track.track_uri}
+                          isPlayerTrackPlaying={
+                            player.track?.uri === track.track_uri && player.isPlaying && !player.isPaused
                           }
-                        };
-
-                        return (
-                          <div
-                            onContextMenu={(e) =>
-                              openTrackMenu(e, {
-                                trackUri: track.track_uri,
-                                trackName: track.track_name,
-                                spotifyUrl: trackUrl,
-                                contextUri: playableContextUri,
-                                contextType: headerContextType,
-                                contextLabel: headerTitle,
-                              })
-                            }
-                            style={
-                              isHighlighted
-                                ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
-                                : undefined
-                            }
-                            className={cn(
-                              'group grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] h-14 items-center gap-3 rounded-[7px] px-2 -mx-2 transition-colors duration-150',
-                              !isHighlighted && 'hover:bg-white/[0.06]',
-                            )}
-                          >
-                            {/* # Index / Play Toggle / Live EQ */}
-                            <div className="flex items-center justify-center">
-                              <button
-                                type="button"
-                                onClick={handlePlayRow}
-                                title={
-                                  isPlayerTrackPlaying
-                                    ? `Pause ${track.track_name}`
-                                    : `Play ${track.track_name}`
-                                }
-                                aria-label={
-                                  isPlayerTrackPlaying
-                                    ? `Pause ${track.track_name}`
-                                    : `Play ${track.track_name}`
-                                }
-                                className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
-                              >
-                                {isPlayerTrackPlaying ? (
-                                  <>
-                                    <span className="flex items-center justify-center group-hover:hidden">
-                                      <PixelEq active color={selectedPalette.accent} className="h-3.5" />
-                                    </span>
-                                    <Pause className="hidden h-3.5 w-3.5 fill-current group-hover:block" />
-                                  </>
-                                ) : isSpinning ? (
-                                  <>
-                                    <span className="flex items-center justify-center group-hover:hidden">
-                                      <PixelEq active color={selectedPalette.accent} className="h-3.5" />
-                                    </span>
-                                    <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
-                                  </>
-                                ) : (
-                                  <>
-                                    <span className="text-xs text-[var(--ink-muted)] tabular-nums group-hover:hidden">
-                                      {idx + 1}
-                                    </span>
-                                    <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
-                                  </>
-                                )}
-                              </button>
-                            </div>
-
-                            {/* 40x40 Cover + Title + Artist */}
-                            <div className="flex min-w-0 items-center gap-3">
-                              <CoverArt
-                                src={track.cover_url}
-                                alt={track.track_name}
-                                size="sm"
-                                kind="track"
-                                hoverZoom
-                                disableCrossfade
-                                className="h-10 w-10 rounded-[6px]"
-                              />
-                              <div className="min-w-0 flex-1">
-                                {trackUrl ? (
-                                  <a
-                                    href={trackUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    style={isHighlighted ? { color: selectedPalette.accent } : undefined}
-                                    className={cn(
-                                      'block truncate text-[13.5px] font-medium leading-snug transition-colors hover:underline',
-                                      !isHighlighted && 'text-white',
-                                    )}
-                                  >
-                                    {track.track_name}
-                                  </a>
-                                ) : (
-                                  <div
-                                    style={isHighlighted ? { color: selectedPalette.accent } : undefined}
-                                    className={cn(
-                                      'truncate text-[13.5px] font-medium leading-snug',
-                                      !isHighlighted && 'text-white',
-                                    )}
-                                  >
-                                    {track.track_name}
-                                  </div>
-                                )}
-                                <div className="mt-0.5 flex items-center gap-1.5">
-                                  <span className="truncate text-xs text-[var(--ink-secondary)]">
-                                    {track.all_artists}
-                                  </span>
-                                  {isSpinning && (
-                                    <span className="inline-flex shrink-0 items-center -space-x-1">
-                                      {spinningNow.map((lf) => (
-                                        <UserAvatar
-                                          key={lf.user_uri}
-                                          name={lf.user_name}
-                                          imageUrl={
-                                            lf.user_image_url ??
-                                            lookupAvatar(avatarMap, lf.user_uri, lf.user_name)
-                                          }
-                                          size="xs"
-                                          isLive
-                                          ringColor={selectedPalette.accent}
-                                        />
-                                      ))}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Album */}
-                            <div className="hidden xl:block min-w-0 truncate text-xs text-[var(--ink-secondary)]">
-                              {track.album_name || '—'}
-                            </div>
-
-                            {/* Proportional Accent Play Bar + Count */}
-                            <div className="flex items-center justify-end gap-2">
-                              <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
-                                <div
-                                  className="h-full rounded-full transition-[width,background-color] duration-300"
-                                  style={{
-                                    width: `${playBarPct}%`,
-                                    backgroundColor: selectedPalette.accent,
-                                  }}
-                                />
-                              </div>
-                              <span
-                                style={isHighlighted ? { color: selectedPalette.accent } : undefined}
-                                className={cn(
-                                  'min-w-[22px] text-right text-xs font-medium tabular-nums',
-                                  !isHighlighted && 'text-[var(--ink-primary)]',
-                                )}
-                              >
-                                {track.play_count}
-                              </span>
-                            </div>
-
-                            {/* Duration */}
-                            <div className="hidden text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums sm:block">
-                              {formatDuration(track.duration_ms)}
-                            </div>
-                          </div>
-                        );
-                      }}
+                          maxTrackPlays={maxTrackPlays}
+                          playableContextUri={playableContextUri}
+                          headerContextType={headerContextType}
+                          headerTitle={headerTitle}
+                          selectedPalette={selectedPalette}
+                          avatarMap={avatarMap}
+                          openTrackMenu={openTrackMenu}
+                          play={player.play}
+                          togglePlay={player.togglePlay}
+                        />
+                      )}
                     />
                   </div>
                 </div>
               )}
             </div>
-          </motion.div>
+          </div>
         )}
-      </section>
+      </section>}
       {contextMenu}
     </div>
   );
