@@ -2,8 +2,15 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PlayerProvider, usePlayerProgress, usePlayerState } from './usePlayer';
-import type { PlayerSnapshot } from '@/types/player';
+import {
+  PlayerProvider,
+  usePlayerClockSnapshot,
+  usePlayerProgress,
+  usePlayerState,
+} from './usePlayer';
+import { useSungLine } from './useSungLine';
+import { computeInterpolatedPositionMs } from '@/lib/playerApi';
+import type { PlayerSnapshot, TrackLyrics } from '@/types/player';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -263,5 +270,213 @@ describe('PlayerProvider context split', () => {
     expect(stateRenders).toBeGreaterThan(rendersAfterHydration);
     expect(latestTrackUri).toBe('spotify:track:456');
     expect(latestPosition).toBe(0);
+  });
+
+  it('updates usePlayerClockSnapshot on same-track seek/restart without 250ms ticks or usePlayerState re-renders', async () => {
+    class MockEventSource {
+      static CLOSED = 2;
+      static instances: MockEventSource[] = [];
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      private listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>();
+      constructor(public url: string) {
+        MockEventSource.instances.push(this);
+      }
+      addEventListener(type: string, cb: (event: MessageEvent<string>) => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(cb);
+      }
+      emit(type: string, data: unknown) {
+        const event = { data: JSON.stringify(data) } as MessageEvent<string>;
+        this.listeners.get(type)?.forEach((cb) => cb(event));
+      }
+      close() {
+        this.readyState = MockEventSource.CLOSED;
+      }
+    }
+
+    vi.stubGlobal('EventSource', MockEventSource);
+    let resolveSeek!: (value: Response) => void;
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/api/player/seek')) {
+        return new Promise<Response>((resolve) => {
+          resolveSeek = resolve;
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ...PLAYING_SNAPSHOT,
+            position_ms: 0,
+            position_timestamp_ms: 1_700_000_000_000,
+            updated_at_ms: 1_700_000_000_000,
+          }),
+      } as Response);
+    });
+
+    const lyrics: TrackLyrics = {
+      track_uri: PLAYING_SNAPSHOT.track!.uri,
+      sync_type: 'synced',
+      cached: true,
+      lines: [
+        { start_time_ms: 0, text: 'Line zero' },
+        { start_time_ms: 20_000, text: 'Line one' },
+        { start_time_ms: 40_000, text: 'Line two' },
+      ],
+    };
+
+    let stateRenders = 0;
+    let clockRenders = 0;
+    const latest: {
+      clockSnapshot: PlayerSnapshot | null;
+      stateSnapshot: PlayerSnapshot | null;
+      activeIndex: number;
+    } = {
+      clockSnapshot: null,
+      stateSnapshot: null,
+      activeIndex: -1,
+    };
+    let seekFn!: (ms: number) => Promise<unknown>;
+
+    function StateConsumer() {
+      const state = usePlayerState();
+      stateRenders += 1;
+      latest.stateSnapshot = state.snapshot;
+      seekFn = state.seek;
+      return null;
+    }
+
+    function ClockConsumer() {
+      const clockSnapshot = usePlayerClockSnapshot();
+      clockRenders += 1;
+      latest.clockSnapshot = clockSnapshot;
+      return null;
+    }
+
+    function LyricsSyncConsumer() {
+      const clockSnapshot = usePlayerClockSnapshot();
+      const positionMs = computeInterpolatedPositionMs(clockSnapshot);
+      const clockAnchor = clockSnapshot
+        ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
+        : '';
+      const { activeIndex } = useSungLine(
+        lyrics,
+        positionMs,
+        Boolean(clockSnapshot?.is_playing && !clockSnapshot.is_paused),
+        undefined,
+        clockAnchor,
+      );
+      latest.activeIndex = activeIndex;
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ tickMs: 250, fallbackPollMs: 60_000 }}>
+          <StateConsumer />
+          <ClockConsumer />
+          <LyricsSyncConsumer />
+        </PlayerProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const source = MockEventSource.instances[0];
+    expect(latest.clockSnapshot?.position_ms).toBe(0);
+    expect(latest.activeIndex).toBe(0);
+
+    const stateRendersAfterHydration = stateRenders;
+    const clockRendersAfterHydration = clockRenders;
+
+    // 1. Advance 2 seconds (8 timer ticks at 250ms): neither usePlayerState nor usePlayerClockSnapshot re-renders!
+    await act(async () => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(stateRenders).toBe(stateRendersAfterHydration);
+    expect(clockRenders).toBe(clockRendersAfterHydration);
+
+    // 2. Optimistic same-track seek to 42_000ms: updates clockSnapshot & lyrics immediately before fetch resolves!
+    const clockRendersBeforeSeek = clockRenders;
+    let seekPromise!: Promise<unknown>;
+    await act(async () => {
+      seekPromise = seekFn(42_000);
+    });
+    expect(clockRenders).toBeGreaterThan(clockRendersBeforeSeek);
+    expect(latest.clockSnapshot?.position_ms).toBe(42_000);
+    expect(latest.stateSnapshot?.position_ms).toBe(0);
+    expect(latest.activeIndex).toBe(2);
+
+    await act(async () => {
+      resolveSeek({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            player: {
+              ...PLAYING_SNAPSHOT,
+              position_ms: 42_000,
+              position_timestamp_ms: Date.now(),
+              updated_at_ms: Date.now(),
+            },
+          }),
+      } as Response);
+      await seekPromise;
+    });
+
+    // 3. Remote same-track SSE seek / drift update: updates usePlayerClockSnapshot & lyrics
+    // immediately while NEVER re-rendering usePlayerState!
+    const stateRendersBeforeSse = stateRenders;
+    const clockRendersBeforeSse = clockRenders;
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        position_ms: 21_000,
+        position_timestamp_ms: Date.now(),
+        updated_at_ms: Date.now(),
+      });
+    });
+    expect(stateRenders).toBe(stateRendersBeforeSse);
+    expect(clockRenders).toBe(clockRendersBeforeSse + 1);
+    expect(latest.clockSnapshot?.position_ms).toBe(21_000);
+    expect(latest.activeIndex).toBe(1);
+
+    // 4. Same-track restart to 0:00 via SSE (even if followed by playing forward and restarting at 0:00 again):
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        position_ms: 0,
+        position_timestamp_ms: Date.now(),
+        updated_at_ms: Date.now(),
+      });
+    });
+    expect(stateRenders).toBe(stateRendersBeforeSse);
+    expect(latest.clockSnapshot?.position_ms).toBe(0);
+    expect(latest.activeIndex).toBe(0);
+
+    // Play forward 25s into Line one via useSungLine's internal clock (without any new snapshot).
+    await act(async () => {
+      vi.advanceTimersByTime(25_000);
+    });
+    expect(latest.activeIndex).toBe(1);
+
+    // Restart the same track at 0:00 again (same position_ms = 0, newer timestamp): must jump back to Line zero!
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        position_ms: 0,
+        position_timestamp_ms: Date.now(),
+        updated_at_ms: Date.now(),
+      });
+    });
+    expect(stateRenders).toBe(stateRendersBeforeSse);
+    expect(latest.activeIndex).toBe(0);
   });
 });

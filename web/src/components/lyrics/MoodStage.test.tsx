@@ -14,13 +14,35 @@ const player = vi.hoisted(() => ({
   track: { uri: 'spotify:track:one' },
   queueNext: [{ uri: 'spotify:track:two' }],
   positionMs: 900,
+  positionTimestampMs: 0,
   isPlaying: true,
   isPaused: false,
   isBuffering: false,
 }));
 const getTrackMood = vi.hoisted(() => vi.fn());
-vi.mock('@/headless', () => ({ usePlayerContext: () => player }));
-vi.mock('@/lib/playerApi', () => ({ getTrackMood }));
+vi.mock('@/headless', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/headless')>();
+  return {
+    ...actual,
+    usePlayerState: () => player,
+    usePlayerClockSnapshot: () => ({
+      connected: true,
+      is_playing: player.isPlaying,
+      is_paused: player.isPaused,
+      is_buffering: player.isBuffering,
+      position_ms: player.positionMs,
+      duration_ms: 200_000,
+      playback_speed: 1,
+      position_timestamp_ms: player.positionTimestampMs,
+      updated_at_ms: player.positionTimestampMs,
+      track: player.track,
+    }),
+  };
+});
+vi.mock('@/lib/playerApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/playerApi')>()),
+  getTrackMood,
+}));
 
 let songIndex = 0;
 let now = 0;
@@ -79,6 +101,7 @@ beforeEach(() => {
   songIndex += 1;
   Object.assign(player, {
     positionMs: 900,
+    positionTimestampMs: 0,
     isPaused: false,
     isBuffering: false,
     track: { uri: `spotify:track:current${songIndex}` },
@@ -139,6 +162,22 @@ describe('MoodStage', () => {
     act(() => updateLyricsPrefs({ offsetMs: 950 }));
     draw(50);
     expect(flare()).toBeGreaterThan(0.7);
+  });
+
+  it('re-anchors when the same track restarts at the same position with a new timestamp', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    player.positionMs = 900;
+    player.positionTimestampMs = 1_700_000_000_000;
+    await show();
+    draw(650);
+    expect(flare()).toBeGreaterThan(0.7);
+
+    // Track restarts at the exact same position_ms (900) with a newer anchor timestamp.
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_010_000);
+    player.positionTimestampMs = 1_700_000_010_000;
+    await show();
+    draw(50);
+    expect(flare()).toBeLessThan(0.05);
   });
 
   it('does not even ask when it is off or less motion is wanted', async () => {

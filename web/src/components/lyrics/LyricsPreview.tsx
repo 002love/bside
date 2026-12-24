@@ -4,7 +4,11 @@ import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
-import { computeInterpolatedPositionMs, usePlayerState } from '@/headless';
+import {
+  computeInterpolatedPositionMs,
+  usePlayerClockSnapshot,
+  usePlayerState,
+} from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecordFace } from '@/hooks/useRecordFace';
@@ -64,6 +68,7 @@ function useExampleClock(isOn: boolean): number {
  */
 export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
   const player = usePlayerState();
+  const clockSnapshot = usePlayerClockSnapshot();
   const { layout, look } = useLyricsPrefs();
   const { track } = player;
   const palette = useCoverAccent(track?.cover_url, track?.uri);
@@ -73,9 +78,13 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
   const exampleMs = useExampleClock(!isLive);
   const anchorKey = `${look}:${layout}:${isLive}:${lyrics?.track_uri ?? ''}`;
   const livePositionMs = useMemo(
-    () => (anchorKey ? computeInterpolatedPositionMs(player.snapshot) : 0),
-    [player.snapshot, anchorKey],
+    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
+    [clockSnapshot, anchorKey],
   );
+  const clockAnchor =
+    isLive && clockSnapshot
+      ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
+      : undefined;
 
   const face = useRecordFace(profile);
   const backdropRef = useRef<BackdropHandle>(null);
@@ -86,6 +95,7 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
     error: null,
     onRetry: noop,
     positionMs: isLive ? livePositionMs : exampleMs,
+    clockAnchor,
     isActivelyPlaying: isLive,
     isBuffering: player.isBuffering,
     canSeek: false,

@@ -69,7 +69,7 @@ export const LiveCard = memo(function LiveCard({
   return (
     <article
       onContextMenu={(event) => onContextMenu(event, friend)}
-      className={cn('group relative [contain:layout_style_paint]', CARD_CLASS)}
+      className={cn('group relative [contain:layout_style]', CARD_CLASS)}
     >
       <h3 className="min-w-0 [grid-area:name] sm:mb-3">
         <button

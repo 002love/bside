@@ -6,7 +6,11 @@ import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { CloseIcon, TextSizeIcon } from '@/components/playerIcons';
-import { computeInterpolatedPositionMs, usePlayerState } from '@/headless';
+import {
+  computeInterpolatedPositionMs,
+  usePlayerClockSnapshot,
+  usePlayerState,
+} from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useWakeLock } from '@/hooks/useWakeLock';
@@ -46,6 +50,7 @@ function LyricsPageView({
   canMove: boolean;
 }) {
   const player = usePlayerState();
+  const clockSnapshot = usePlayerClockSnapshot();
   const { track, seek } = player;
   const { look } = useLyricsPrefs();
   const face = useRecordFace(profile, avatarMap);
@@ -56,9 +61,12 @@ function LyricsPageView({
   useWakeLock(isActivelyPlaying);
   const anchorKey = `${look}:${lyrics?.track_uri ?? ''}`;
   const positionMs = useMemo(
-    () => (anchorKey ? computeInterpolatedPositionMs(player.snapshot) : 0),
-    [player.snapshot, anchorKey],
+    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
+    [clockSnapshot, anchorKey],
   );
+  const clockAnchor = clockSnapshot
+    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
+    : '';
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsRef = useRef<HTMLButtonElement>(null);
@@ -91,6 +99,7 @@ function LyricsPageView({
     error,
     onRetry: retry,
     positionMs,
+    clockAnchor,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
     canSeek: canMove && player.durationMs > 0 && player.restrictions.can_seek,

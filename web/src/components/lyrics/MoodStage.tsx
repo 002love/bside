@@ -12,7 +12,11 @@ import {
   type MoodParts,
   type MoodStageHandle,
 } from '@/hooks/useMoodStage';
-import { usePlayerContext } from '@/headless';
+import {
+  computeInterpolatedPositionMs,
+  usePlayerClockSnapshot,
+  usePlayerState,
+} from '@/headless';
 import { useSongClock } from '@/hooks/useSongClock';
 import { useTrackMood } from '@/hooks/useTrackMood';
 import { prefersReducedMotion } from '@/lib/glide';
@@ -341,7 +345,8 @@ export function MoodStage({
   paused?: boolean;
   children: ReactNode;
 }) {
-  const player = usePlayerContext();
+  const player = usePlayerState();
+  const clockSnapshot = usePlayerClockSnapshot();
   const { mood: amount } = useLyricsPrefs();
   const reducedMotion = useSyncExternalStore(watchMotionPreference, prefersReducedMotion);
   const pageHidden = useSyncExternalStore(watchVisibility, isPageHidden, () => false);
@@ -349,10 +354,18 @@ export function MoodStage({
   const loaded = useTrackMood(player.track?.uri, player.queueNext[0]?.uri, isOn && !example);
   const mood = example && isOn ? example.mood : loaded;
   const isRunning = example != null || (player.isPlaying && !player.isPaused && !player.isBuffering);
+  const livePositionMs = useMemo(
+    () => computeInterpolatedPositionMs(clockSnapshot),
+    [clockSnapshot],
+  );
+  const clockAnchor = clockSnapshot
+    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
+    : '';
   const getPositionMs = useSongClock(
-    example?.positionMs ?? player.positionMs,
+    example?.positionMs ?? livePositionMs,
     isRunning,
     example?.mood.track_uri ?? player.track?.uri,
+    example ? undefined : clockAnchor,
   );
   const holdRef = useRef(0);
   const frameRef = useRef(STILL);

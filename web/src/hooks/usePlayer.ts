@@ -765,6 +765,7 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
 }
 
 const PlayerStateContext = createContext<UsePlayerStateResult | null>(null);
+const PlayerClockSourceContext = createContext<ClockSnapshotSource | null>(null);
 const PlayerClockContext = createContext<PlayerProgress | null>(null);
 
 function PlayerClockProvider({
@@ -801,13 +802,17 @@ export function PlayerProvider({ children, options }: PlayerProviderProps) {
     PlayerStateContext.Provider,
     { value: state },
     createElement(
-      PlayerClockProvider,
-      {
-        clockSource,
-        tickMs,
-        enabled,
-        children,
-      },
+      PlayerClockSourceContext.Provider,
+      { value: clockSource },
+      createElement(
+        PlayerClockProvider,
+        {
+          clockSource,
+          tickMs,
+          enabled,
+          children,
+        },
+      ),
     ),
   );
 }
@@ -822,6 +827,23 @@ export function usePlayerState(): UsePlayerStateResult {
     throw new Error('usePlayerState must be used within a PlayerProvider');
   }
   return ctx;
+}
+
+/**
+ * Subscribe to the latest playback clock anchor snapshot WITHOUT re-rendering on the 250ms timer.
+ * Updates whenever an optimistic command or server update changes position, timestamp, playback
+ * state, speed, duration, or track — ideal for rAF-driven views like synced lyrics and MoodStage.
+ */
+export function usePlayerClockSnapshot(): PlayerSnapshot | null {
+  const source = useContext(PlayerClockSourceContext);
+  if (!source) {
+    throw new Error('usePlayerClockSnapshot must be used within a PlayerProvider');
+  }
+  return useSyncExternalStore(
+    source.subscribe,
+    source.getSnapshot,
+    source.getSnapshot,
+  );
 }
 
 /**
