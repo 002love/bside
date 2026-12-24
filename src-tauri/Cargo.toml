@@ -14,7 +14,7 @@ bside = { path = ".." }
 open = "5"
 # `tauri::generate_context!` writes code that uses it once a plugin has a configuration.
 serde_json = "1"
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
