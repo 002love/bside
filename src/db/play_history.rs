@@ -234,6 +234,7 @@ mod tests {
             release_date: None,
             album_label: None,
             cover_url: None,
+            skipped_intro_ms: 0,
         }
     }
 

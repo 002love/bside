@@ -1,3 +1,4 @@
+mod crossfade_watch;
 mod liked_sync;
 mod poll;
 

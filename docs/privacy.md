@@ -28,6 +28,10 @@ There is no telemetry and no analytics. bside talks to Spotify (OAuth, the acces
 
 After you sign in, bside asks Spotify once for the play history of your account, the same list Spotify's own apps show as recently played. It asks for the title, artist, album and cover of those songs too, and stores all of it in `history.db`. This goes over your existing sign-in and needs no extra permission. It is only ever your own history, never a friend's, and nobody but Spotify is contacted for it.
 
+### Your Crossfade setting
+
+To show where a song really ends, bside asks Spotify for the Crossfade setting of your account, over your existing sign-in. It asks once per connection, and again when a song ends earlier or later than expected. The answer stays in memory, and no other setting is requested.
+
 ### Update check
 
 bside asks GitHub once a day for the number of the newest version. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → About**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.

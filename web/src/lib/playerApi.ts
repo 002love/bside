@@ -159,6 +159,17 @@ export function isPlayerSnapshot(value: unknown): value is PlayerSnapshot {
   );
 }
 
+/** How far a song may play past the expected change: news of the next one takes a moment. */
+const NEWS_MS = 2_000;
+
+/** Where the song ends for the listener: where the next one is expected to come in, else its full length. */
+export function expectedEndMs(snapshot: PlayerSnapshot | null, positionMs: number): number {
+  if (!snapshot) return 0;
+  const playsUntilMs = snapshot.plays_until_ms;
+  if (playsUntilMs != null && positionMs <= playsUntilMs + NEWS_MS) return playsUntilMs;
+  return snapshot.duration_ms > 0 ? snapshot.duration_ms : snapshot.track?.duration_ms ?? 0;
+}
+
 export function computeInterpolatedPositionMs(
   snapshot: PlayerSnapshot | null,
   nowMs: number = Date.now(),
