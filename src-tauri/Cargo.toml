@@ -32,3 +32,7 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+
+# The same one that Tauri draws with, for a setting that Tauri does not pass on.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3"

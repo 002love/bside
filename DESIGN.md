@@ -67,6 +67,7 @@
 
 ## Motion (`web/src/components/ui/motion.tsx`)
 - Keep crisp spring animations (`SPRING_SNAPPY` for `layoutId` pills, `SPRING_SMOOTH` for layout/view transitions, `AnimatePresence mode="wait"` for swaps inside a page (pages and people only fade in: opening one never waits for the last to fade out), `tactile-press` on interactive buttons/rows, `hoverZoom` on cover art).
+- A sliding `layoutId` pill always passes under the labels: the row is `isolate`, the chosen option `z-0`, the others `z-10`. Without that it covers the labels on its way to the right or down.
 
 ## Player Bar (`web/src/components/PlayerBar.tsx`)
 - Track on the left, transport and seek line in the middle, tools on the right. The outer columns are equally wide at every size, so the play button is always in the middle of the window.

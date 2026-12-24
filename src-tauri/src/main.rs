@@ -23,6 +23,8 @@ use url::Url;
 mod autostart;
 mod links;
 mod update;
+#[cfg(target_os = "linux")]
+mod webkit;
 
 struct AppState {
     server: Arc<Mutex<Option<EmbeddedServerHandle>>>,
@@ -87,7 +89,7 @@ fn bring_to_front(window: &WebviewWindow, page: Option<Url>) {
 }
 
 fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
         .title("bside")
         .inner_size(1280.0, 840.0)
         .min_inner_size(920.0, 620.0)
@@ -108,7 +110,10 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
                 NewWindowResponse::Allow
             }
         })
-        .build()
+        .build()?;
+    #[cfg(target_os = "linux")]
+    webkit::avoid_fullscreen_crash(app);
+    Ok(window)
 }
 
 /// `app_settings` key that says that the next start is really a restart.
@@ -272,11 +277,7 @@ fn setup_tray(
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        // Avoid WebKitGTK DMA-BUF / EGL crashes on Arch Linux, Wayland, and NVIDIA/Mesa setups
-        // unless the user explicitly configured this variable.
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
+        webkit::choose_renderer();
         // After an update the new one is started without the option that said so.
         if update::is_unpacked_appimage() {
             std::env::set_var("APPIMAGE_EXTRACT_AND_RUN", "1");

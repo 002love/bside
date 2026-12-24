@@ -34,6 +34,8 @@ Installers are attached to every [GitHub Release](https://github.com/002love/bsi
   sudo pacman -S webkit2gtk-4.1 libayatana-appindicator
   ```
   If you use the `.AppImage` on Arch, install `fuse2` or launch it with `--appimage-extract-and-run`.
+- **Linux and the graphics card**: the app draws with the graphics card, except with NVIDIA's own driver, where that can crash the window. There the processor draws everything and the player is slow. If yours works with the card, start bside with `WEBKIT_DISABLE_DMABUF_RENDERER=0`. If the window stays empty or crashes with another card, `WEBKIT_DISABLE_DMABUF_RENDERER=1` keeps the card out of it.
+- **Fullscreen on Linux**: in the `.AppImage`, and wherever WebKitGTK is older than 2.52, the fullscreen player fills the window and not the screen, because real fullscreen crashes WebKitGTK 2.50. Make the window itself fullscreen to get the rest.
 
 ## Docker image
 
