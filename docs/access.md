@@ -24,6 +24,17 @@ Then open `https://<machine>.<tailnet>.ts.net`. bside accepts the names of your 
 
 **Funnel** opens an address to the whole internet. bside recognises such visitors (Tailscale 1.74 or newer) and only lets them into a running [party](party.md). The dashboard stays closed to them unless you both set a password and allow the name with `--allow-host`.
 
+## On your phone
+
+Put bside on the home screen of your phone and it opens like an app, with its own icon and without the browser around it. bside still runs on your computer or server, so that has to be on. The phone shows it and controls the music, it does not play any itself.
+
+1. Open your bside in the browser of the phone, at the address of your [Tailscale](#tailscale) or at `http://<machine>:8787` on your network. For the second one, bside has to run in Docker or with `bside ui --host 0.0.0.0`. The bside inside the desktop app cannot be opened from a phone.
+2. **iPhone and iPad**: press **Share**, then **Add to Home Screen**. **Android**: open **Settings → bside** in bside and press **Add**, or use **Add to Home screen** in the menu of the browser.
+
+- On Android, the address has to start with `https`, which `tailscale serve` gives you. With plain `http`, Chrome usually makes only a bookmark that opens in the browser. An iPhone takes both.
+- The app belongs to the address you added it from. If that one only works at home, so does the app.
+- On an iPhone, the app does not share the sign-in of Safari. If your bside has a [password](#password), it asks for it once more.
+
 ## Reverse proxies and other names
 
 Against DNS rebinding and cross-site requests, the dashboard only answers requests whose `Host` is `localhost`, an IP address, a [Tailscale](#tailscale) name (`*.ts.net`) or the name of the computer it runs on, and rejects state-changing requests from other origins. To open it under another name through a reverse proxy, allow that name: `bside ui --allow-host bside.example.com` (repeatable or comma-separated, or `BSIDE_ALLOWED_HOSTS`). The proxy must keep the browser's `Host` and, when it terminates TLS, send `X-Forwarded-Proto: https`. Tailscale Serve (`tailscale serve --bg 8787`) and Caddy do both by default; nginx needs `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`.

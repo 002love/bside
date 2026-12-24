@@ -114,7 +114,7 @@ sudo pacman -U bside-x86_64-linux.pkg.tar.zst
 | [Docker](docs/docker.md) | Compose files, home server, signing in, backups |
 | [What bside does](docs/features.md) | Every feature in detail, and its limits |
 | [Commands](docs/commands.md) | The whole command line, with examples |
-| [Access from other devices](docs/access.md) | Password, Tailscale, reverse proxies |
+| [Access from other devices](docs/access.md) | Password, Tailscale, bside as an app on your phone, reverse proxies |
 | [Jam](docs/jam.md) | Listening together, who can do what, phones |
 | [Party queue](docs/party.md) | Rooms, rules for guests, the relay |
 | [README cards and OBS](docs/cards.md) | Cards for GitHub, overlay for streams |

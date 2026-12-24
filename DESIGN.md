@@ -48,15 +48,21 @@
    - Nothing a person needs to read is smaller than 12px; names and rows are 13–14px (`text-xs` is 13px here). Only avatar initials, the explicit badge and heatmap axes may go lower.
    - `--ink-muted` is for details that can be missed. Anything needed to understand a row uses `--ink-secondary`.
    - Touch targets on phones are at least 40px tall.
+   - Text fields are 16px on an iPhone, which otherwise zooms in and stays there. `index.css` sees to that.
 
-8. **Floating Surfaces Are Solid, Never Stacked Glass**:
+8. **On the Home Screen of a Phone**:
+   - bside can be put there and then opens without a browser around it (`web/public/manifest.webmanifest`). Settings → bside says how, only on phones, and nothing else in the app asks for it.
+   - The page reaches to the edges. Backgrounds go all the way, content stays clear of the camera and of the line at the bottom: `edge-x` and `edge-b` on every bar and every full screen view. The top needs nothing, the status bar is above the page.
+   - `short:` is a phone held sideways. What stands under each other goes next to each other there.
+
+9. **Floating Surfaces Are Solid, Never Stacked Glass**:
    - Modals and popovers use the solid surface tokens in `index.css` (`--surface-overlay` → `--surface-group` → `--surface-raised`), each step a little lighter, separated by `--hairline` borders.
    - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
    - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters (`FiltersPopover`) and the people picker in You stay in lightweight popovers because they are changed while looking at the data. Both list people with `ListenerPicker`.
 
    - Addresses that people outside open are entered in one place, Settings → Links. Where a link is made, it shows the address it has and leads there. Never fill in the address of the page as if it were one of them.
 
-9. **First Run and Empty Pages**:
+10. **First Run and Empty Pages**:
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.

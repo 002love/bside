@@ -250,14 +250,14 @@ export function SettingsDialog({
                   y: 14,
                   transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
                 }}
-                className="fixed inset-0 z-[81] bg-[var(--bg-canvas)] text-white outline-none [--settings-bar:56px] lg:[--settings-bar:76px]"
+                className="edge-x fixed inset-0 z-[81] bg-[var(--bg-canvas)] text-white outline-none [--settings-bar:56px] lg:[--settings-bar:76px]"
               >
                 <SettingsSaveContext.Provider value={{ track }}>
                   <Dialog.Title className="sr-only">Settings</Dialog.Title>
 
                   <header
                     className={cn(
-                      'absolute inset-x-0 top-0 z-20 flex h-[var(--settings-bar)] items-center gap-2 pr-2 pl-2 transition-colors duration-200 lg:pr-6 lg:pl-[22px]',
+                      'absolute top-0 right-[env(safe-area-inset-right)] left-[env(safe-area-inset-left)] z-20 flex h-[var(--settings-bar)] items-center gap-2 pr-2 pl-2 transition-colors duration-200 lg:pr-6 lg:pl-[22px]',
                       scrolled && 'bg-[var(--bg-canvas)] shadow-[0_1px_0_var(--hairline)]',
                     )}
                   >
