@@ -332,7 +332,25 @@ export function getTrackLyrics(
   });
 }
 
-export function getTrackMood(trackUri: string): Promise<TrackMood> {
-  const query = new URLSearchParams({ track_uri: trackUri });
-  return requestPlaybackJson<TrackMood>(`/api/player/mood?${query.toString()}`, { method: 'GET' });
+export async function getTrackMood(trackUri: string): Promise<TrackMood> {
+  // Browsers keep an answer for a day. The number changes along with what is in it.
+  const query = new URLSearchParams({ track_uri: trackUri, v: '2' });
+  const mood = await requestPlaybackJson<Partial<TrackMood> & Pick<TrackMood, 'track_uri'>>(
+    `/api/player/mood?${query.toString()}`,
+    { method: 'GET' },
+  );
+  // A server that was not updated yet knows less.
+  return {
+    kind: 'warm',
+    beats_ms: [],
+    kicks: [],
+    snares: [],
+    notes: [],
+    chords: [],
+    energy_step_ms: 1_000,
+    energy: [],
+    wall: [],
+    drops: [],
+    ...mood,
+  };
 }

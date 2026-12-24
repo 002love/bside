@@ -1,0 +1,342 @@
+//! How loud the song is where, and where a new part of it hits.
+
+use super::{
+    analysis::{SILENCE_DB, Song, percentile, ramp},
+    hits::Hit,
+};
+
+/// Time between two values of [`energy`] and [`wall`].
+pub const STEP_SECS: f32 = 0.2;
+/// Every value is the average over this time, long enough for a drum and short enough for a stop.
+const WINDOW_SECS: f32 = 0.3;
+/// So many decibels below the loud parts of the song there is no energy left.
+const ENERGY_RANGE_DB: f32 = 12.0;
+/// Recordings that are quiet all the way through have no drops.
+const QUIET_SONG_DB: f32 = -24.0;
+
+/// How long before and after a beat the song is compared.
+const COMPARE_SECS: f32 = 8.0;
+/// How different it has to be where Spotify starts a new section, and elsewhere.
+const CHANGE_AT_SECTION: f32 = 1.5;
+const CHANGE_ELSEWHERE: f32 = 2.2;
+/// How far below the loud parts of the song a new part may still be.
+const BELOW_LOUD_DB: f32 = 5.0;
+/// So far apart, or only the clearer one counts.
+const APART_SECS: f32 = 6.0;
+/// How far from the start of its section the hit itself may be.
+const HIT_REACH_SECS: f32 = 0.4;
+
+fn steps(song: &Song) -> impl Iterator<Item = f32> {
+    let count = (song.duration / STEP_SECS).ceil() as usize;
+    (0..count).map(|step| (step as f32 + 0.5) * STEP_SECS)
+}
+
+/// From 0 to 1, compared with the loud parts of the same song.
+pub fn energy(song: &Song) -> Vec<f32> {
+    let levels: Vec<f32> = steps(song)
+        .map(|at| song.level(at - WINDOW_SECS / 2.0, at + WINDOW_SECS / 2.0))
+        .collect();
+    let loud = percentile(&levels, 85.0).max(SILENCE_DB + ENERGY_RANGE_DB);
+    levels
+        .into_iter()
+        .map(|level| ramp(loud - ENERGY_RANGE_DB, loud, level))
+        .collect()
+}
+
+/// Where the song is one dense, bright, loud sound, as with distorted guitars, from 0 to 1.
+pub fn wall(song: &Song) -> Vec<f32> {
+    let dense: Vec<(f32, f32, f32)> = song
+        .segments
+        .iter()
+        .map(|segment| {
+            let is_dense = ramp(10.0, 5.0, segment.rise())
+                * ramp(-13.0, -5.0, segment.loudness_max)
+                * ramp(15.0, 85.0, segment.tone(1));
+            (segment.start, segment.end(), is_dense)
+        })
+        .collect();
+    // About a bar, so that it neither opens for one chord nor closes for one snare.
+    const AROUND_SECS: f32 = 1.2;
+    steps(song)
+        .map(|at| {
+            let (from, to) = (at - AROUND_SECS, at + AROUND_SECS);
+            let first = dense.partition_point(|(_, end, _)| *end <= from);
+            let (mut sum, mut time) = (0.0, 0.0);
+            for &(start, end, is_dense) in dense[first..].iter().take_while(|part| part.0 < to) {
+                let secs = (end.min(to) - start.max(from)).max(0.0);
+                sum += is_dense * secs;
+                time += secs;
+            }
+            // Between the two it is just a loud song.
+            ramp(0.3, 0.75, sum / f32::max(time, 0.001))
+        })
+        .collect()
+}
+
+/// Where a part starts that is clearly more than what was there before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub at: f32,
+    /// Since when it has been quieter, or the moment itself.
+    pub quiet_from: f32,
+    /// How many decibels are added.
+    pub jump: f32,
+    /// How deep the stop right before it was, in decibels.
+    pub stop: f32,
+    /// How much more the kick does than before, in hard kicks a second.
+    pub kicks: f32,
+}
+
+impl Entry {
+    /// From 0 to 100: a chorus a little louder than its verse is below 50, a drop out of a
+    /// breakdown close to 100. What tells them apart best is a kick that comes back.
+    pub fn power(&self) -> u8 {
+        let stop = ramp(12.0, 24.0, self.stop) * 15.0;
+        (20.0 + 9.0 * self.jump + 26.0 * self.kicks + stop).clamp(20.0, 100.0) as u8
+    }
+}
+
+/// Loudness, its quiet floor between the hits, and five numbers for the sound.
+const FEATURES: usize = 7;
+/// Differences smaller than this are noise.
+const SPREAD: [f32; FEATURES] = [1.0, 1.5, 12.0, 12.0, 10.0, 8.0, 8.0];
+
+struct Beats {
+    at: Vec<f32>,
+    gap: f32,
+    features: Vec<[f32; FEATURES]>,
+}
+
+impl Beats {
+    fn new(song: &Song) -> Option<Self> {
+        let mut at = song.beats.clone();
+        if at.len() < 16 {
+            at = (0..(song.duration * 2.0) as usize)
+                .map(|half| half as f32 / 2.0)
+                .collect();
+        }
+        if at.len() < 16 {
+            return None;
+        }
+        let gaps: Vec<f32> = at.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let gap = percentile(&gaps, 50.0).max(0.1);
+        // Spotify counts from the first beat it hears, and the song may have begun long before.
+        let mut before = at[0] - gap;
+        let mut lead = Vec::new();
+        while before > 0.3 {
+            lead.push(before);
+            before -= gap;
+        }
+        lead.reverse();
+        lead.append(&mut at);
+        let features = (0..lead.len())
+            .map(|index| {
+                let end = lead.get(index + 1).copied().unwrap_or(song.duration);
+                Self::describe(song, lead[index], end)
+            })
+            .collect();
+        Some(Self {
+            at: lead,
+            gap,
+            features,
+        })
+    }
+
+    fn describe(song: &Song, from: f32, to: f32) -> [f32; FEATURES] {
+        let mut features = [0.0; FEATURES];
+        let (start, end) = ((from - 0.02).max(0.0), to - 0.02);
+        features[0] = song.level(start, end);
+        features[1] = percentile(song.loudness(start, end), 20.0);
+        let mut time = 0.0;
+        for segment in song.segments[song.segment_at(from)..]
+            .iter()
+            .take_while(|segment| segment.start < to)
+        {
+            let secs = (segment.end().min(to) - segment.start.max(from)).max(0.0);
+            time += secs;
+            for (index, feature) in features[2..].iter_mut().enumerate() {
+                *feature += segment.tone(index + 1) * secs;
+            }
+        }
+        for feature in &mut features[2..] {
+            *feature /= time.max(0.001);
+        }
+        features
+    }
+
+    fn within(&self, secs: f32) -> usize {
+        ((secs / self.gap).round() as usize).max(3)
+    }
+
+    fn mean(&self, from: usize, to: usize, feature: usize) -> f32 {
+        let part = &self.features[from..to.min(self.features.len()).max(from + 1)];
+        part.iter().map(|features| features[feature]).sum::<f32>() / part.len() as f32
+    }
+
+    /// How surely the seconds after a beat differ from those before it: by how much louder it is
+    /// on average, and how many spreads each feature moves.
+    fn change(&self, beat: usize) -> (f32, [f32; FEATURES]) {
+        let around = self.within(COMPARE_SECS);
+        let (from, to) = (
+            beat.saturating_sub(around),
+            (beat + around).min(self.at.len()),
+        );
+        let mut moved = [0.0; FEATURES];
+        let mut louder = 0.0;
+        for (feature, moved) in moved.iter_mut().enumerate() {
+            let (before, after) = (self.mean(from, beat, feature), self.mean(beat, to, feature));
+            let spread = |from: usize, to: usize, mean: f32| {
+                let part = &self.features[from..to];
+                part.iter()
+                    .map(|features| (features[feature] - mean).powi(2))
+                    .sum::<f32>()
+                    / part.len() as f32
+            };
+            let both = (spread(from, beat, before) + spread(beat, to, after)) / 2.0;
+            *moved = (after - before) / (both + SPREAD[feature].powi(2)).sqrt();
+            if feature == 0 {
+                louder = after - before;
+            }
+        }
+        (louder, moved)
+    }
+}
+
+/// Every moment where a new part hits. Spotify's sections say when, a comparison of the sound
+/// before and after says whether, and where the sound changes a lot no section is needed.
+pub fn find_entries(song: &Song, kicks: &[Hit]) -> Vec<Entry> {
+    let Some(beats) = Beats::new(song) else {
+        return Vec::new();
+    };
+    let count = beats.at.len();
+    let levels: Vec<f32> = beats.features.iter().map(|features| features[0]).collect();
+    let loud = percentile(&levels, 85.0);
+    if loud < QUIET_SONG_DB {
+        return Vec::new();
+    }
+    let around = beats.within(COMPARE_SECS);
+    let after = |beat: usize| beats.mean(beat, beat + around, 0);
+    let scores: Vec<f32> = (0..count)
+        .map(|beat| {
+            if beat < 2 || beat + 3 >= count || after(beat) <= loud - BELOW_LOUD_DB {
+                return 0.0;
+            }
+            let (louder, moved) = beats.change(beat);
+            let up = ((moved[0] + moved[1]) / 2.0).max(0.0);
+            let sound = moved[2..].iter().map(|by| by * by).sum::<f32>() / 5.0;
+            up + if louder > -1.5 { sound.sqrt() } else { 0.0 }
+        })
+        .collect();
+
+    // Those at a section come first, as their time is right.
+    let mut found: Vec<(bool, f32, f32, usize)> = Vec::new();
+    for &section in song.sections.iter().skip(1) {
+        let best = (0..count)
+            .filter(|&beat| (beats.at[beat] - section).abs() < 1.5)
+            .max_by(|&a, &b| scores[a].total_cmp(&scores[b]).then(b.cmp(&a)));
+        if let Some(beat) = best.filter(|&beat| scores[beat] >= CHANGE_AT_SECTION) {
+            let at = hardest_near(song, section, HIT_REACH_SECS, 0.0).unwrap_or(section);
+            found.push((true, scores[beat], at, beat));
+        }
+    }
+    for beat in 1..count.saturating_sub(1) {
+        let near = &scores[beat.saturating_sub(6)..(beat + 7).min(count)];
+        if scores[beat] >= CHANGE_ELSEWHERE && near.iter().all(|&other| other <= scores[beat]) {
+            let at = beats.at[beat];
+            found.push((
+                false,
+                scores[beat],
+                hardest_near(song, at, 0.15, 5.0).map_or(at, |hit| hit + 0.012),
+                beat,
+            ));
+        }
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+
+    let mut entries: Vec<Entry> = Vec::new();
+    for (_, _, at, beat) in found {
+        let is_free = entries
+            .iter()
+            .all(|entry| (entry.at - at).abs() >= APART_SECS);
+        if !(4.0..song.duration - 10.0).contains(&at) || !is_free {
+            continue;
+        }
+        let at = first_drum(kicks, at);
+        let level = after(beat);
+        let jump = [2.0, 4.0, 8.0]
+            .map(|secs| level - beats.mean(beat.saturating_sub(beats.within(secs)), beat, 0))
+            .into_iter()
+            .fold(0.0, f32::max);
+        // Everything stops for a moment, and then it hits.
+        let stop = beats.features[beat.saturating_sub(2)..beat]
+            .iter()
+            .map(|features| level - features[1])
+            .fold(0.0, f32::max);
+        entries.push(Entry {
+            at,
+            quiet_from: quiet_from(&beats, beat, level).map_or(at, |from| from.min(at)),
+            jump,
+            stop,
+            kicks: more_kicks(kicks, at),
+        });
+    }
+    entries.sort_by(|a, b| a.at.total_cmp(&b.at));
+    entries
+}
+
+/// Drums that come in with a fill hit hardest somewhere in it, but it starts with the first one.
+fn first_drum(kicks: &[Hit], at: f32) -> f32 {
+    const REACH_SECS: f32 = 0.5;
+    const CLEARLY: f32 = 0.7;
+    let now = more_kicks(kicks, at);
+    kicks
+        .iter()
+        .filter(|(kick, _)| (at - REACH_SECS..at).contains(kick))
+        .map(|&(kick, _)| (more_kicks(kicks, kick), kick))
+        .find(|&(more, _)| more >= 2.0 * CLEARLY && more >= now + CLEARLY)
+        .map_or(at, |(_, kick)| kick)
+}
+
+/// How much more the kick does after a moment than before it, in hard kicks a second.
+fn more_kicks(kicks: &[Hit], at: f32) -> f32 {
+    const AROUND_SECS: f32 = 4.0;
+    // The hit itself belongs to what comes.
+    let at = at - 0.06;
+    let between = |from: f32, to: f32| {
+        let first = kicks.partition_point(|(at, _)| *at < from);
+        let hits = kicks[first..].iter().take_while(|(at, _)| *at < to);
+        hits.map(|(_, power)| power).sum::<f32>() / AROUND_SECS
+    };
+    (between(at, at + AROUND_SECS) - between(at - AROUND_SECS, at)).clamp(0.0, 2.5)
+}
+
+/// The hardest hit close to a moment, and of similar ones the closest.
+fn hardest_near(song: &Song, secs: f32, reach: f32, at_least: f32) -> Option<f32> {
+    let from = song
+        .segments
+        .partition_point(|segment| segment.start < secs - reach);
+    song.segments[from..]
+        .iter()
+        .take_while(|segment| segment.start <= secs + reach)
+        .map(|segment| {
+            let off = (segment.start - secs).abs() / reach;
+            (segment.rise() * (1.0 - 0.5 * off), segment.start)
+        })
+        .filter(|(weight, _)| *weight > at_least)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, start)| start)
+}
+
+/// Back from the hit, as long as a bar is clearly below what comes.
+fn quiet_from(beats: &Beats, hit: usize, level: f32) -> Option<f32> {
+    const LONGEST_SECS: f32 = 20.0;
+    const SHORTEST_SECS: f32 = 1.5;
+    let mut from = hit;
+    while from > 0
+        && beats.at[hit] - beats.at[from - 1] <= LONGEST_SECS
+        && beats.mean(from.saturating_sub(4), from, 0) < level - 2.0
+    {
+        from -= 1;
+    }
+    (beats.at[hit] - beats.at[from] >= SHORTEST_SECS).then(|| beats.at[from])
+}

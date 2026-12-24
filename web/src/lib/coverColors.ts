@@ -155,3 +155,84 @@ export function glowPixels(
   });
   return out;
 }
+
+/** How much of a cover has to be in a color for it to have a lamp. A strong one needs less. */
+const MIN_LAMP_SHARE = 0.02;
+/** So many hues apart (of twelve), or it is the same light. */
+const LAMPS_APART = 0.9;
+
+/** Where yellow is on the circle of hues, and how far around it a light is turned to amber. */
+const YELLOW = 1.62;
+const YELLOW_WIDTH = 0.6;
+const AMBER_TURN = 0.42;
+
+/** Bright enough to shine in the dark, and no more colorful than what it was made of. */
+function toLamp([L, a, b]: Lab, lift: number): Rgb {
+  const chroma = Math.hypot(a, b);
+  const strength = Math.min(chroma, 0.21);
+  // Yellow is a bright color. A dim yellow light looks olive, so it is a little brighter than the
+  // others and turns to amber, like a lamp that is turned down.
+  const hue = Math.atan2(b, a);
+  const yellow = Math.max(0, Math.sin(hue)) * clamp(chroma / 0.1, 0, 1);
+  const lightness = clamp(L, 0.56 + 0.14 * yellow, 0.7 + 0.1 * yellow);
+  const past = Math.max(0, 1 - Math.abs(hue - YELLOW) / YELLOW_WIDTH);
+  const turned = hue - AMBER_TURN * past * clamp(chroma / 0.06, 0, 1);
+  return oklabToRgb(lightness + lift, Math.cos(turned) * strength, Math.sin(turned) * strength);
+}
+
+/**
+ * The colors of the lamps around the player: those the cover is made of, the one there is most of
+ * first. A cover with fewer colors than lamps gets some of them twice, once lighter and once darker.
+ */
+export function lampColors(data: Uint8ClampedArray, count = 4): Rgb[] {
+  const sums = Array.from({ length: HUES }, () => ({ share: 0, weight: 0, L: 0, a: 0, b: 0 }));
+  const grey = { weight: 0, L: 0, a: 0, b: 0 };
+  let seen = 0;
+  let colored = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 180) continue;
+    seen += 1;
+    const [L, a, b] = rgbToOklab(data[i], data[i + 1], data[i + 2]);
+    if (L < 0.18) continue;
+    const chroma = Math.hypot(a, b);
+    if (chroma < MIN_CHROMA) {
+      grey.weight += L;
+      grey.L += L * L;
+      grey.a += a * L;
+      grey.b += b * L;
+      continue;
+    }
+    colored += 1;
+    const hue = ((Math.atan2(b, a) / (2 * Math.PI)) * HUES + HUES) % HUES;
+    const sum = sums[Math.floor(hue)];
+    // A lamp shines like the strongest pixels of its color and not like their shadows.
+    const weight = chroma ** 2 * L;
+    sum.share += 0.3 + Math.min(chroma, 0.2) * 9;
+    sum.weight += weight;
+    sum.L += L * weight;
+    sum.a += a * weight;
+    sum.b += b * weight;
+  }
+
+  const found: { lab: Lab; hue: number }[] = [];
+  for (const { share, weight, L, a, b } of sums.sort((x, y) => y.share - x.share)) {
+    if (found.length === count || weight === 0 || share < seen * MIN_LAMP_SHARE) break;
+    const lab: Lab = [L / weight, a / weight, b / weight];
+    const hue = ((Math.atan2(lab[2], lab[1]) / (2 * Math.PI)) * HUES + HUES) % HUES;
+    const isNew = found.every((other) => {
+      const apart = Math.abs(other.hue - hue);
+      return Math.min(apart, HUES - apart) >= LAMPS_APART;
+    });
+    if (isNew) found.push({ lab, hue });
+  }
+  const main: Lab[] = found.map(({ lab }) => lab);
+  // A grey cover with a small red sticker shines grey, with a little red.
+  if (grey.weight > 0 && main.length < count && colored < seen * 0.12) {
+    main.unshift([grey.L / grey.weight, grey.a / grey.weight, grey.b / grey.weight]);
+  }
+  if (main.length === 0) main.push([0.5, 0, 0]);
+  return Array.from({ length: count }, (_, index) => {
+    const round = Math.floor(index / main.length);
+    return toLamp(main[index % main.length], [0, 0.07, -0.08, 0.12][round % 4]);
+  });
+}

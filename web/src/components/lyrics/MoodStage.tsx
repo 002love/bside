@@ -21,7 +21,8 @@ import { useSongClock } from '@/hooks/useSongClock';
 import { useTrackMood } from '@/hooks/useTrackMood';
 import { prefersReducedMotion } from '@/lib/glide';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
-import { STILL, readMood, type MoodFrame } from '@/lib/mood';
+import { STILL, hasMood, readMood, type MoodFrame } from '@/lib/mood';
+import { drawLamps } from '@/lib/moodLamps';
 import type { TrackMood } from '@/types/player';
 
 /** Below this the cover is only a small picture in a corner, and nothing should start there. */
@@ -33,6 +34,11 @@ const RING_REACH = 2;
 const RING_MIN_OPACITY = 0.001;
 /** Setting the speed of an animation is not free, and small differences do not show. */
 const SPEED_STEP = 0.12;
+/**
+ * A picture takes a moment to get to the screen, and light seems to be with the sound when it is
+ * brightest and not when it begins. So everything is shown this much earlier.
+ */
+const LEAD_MS = 28;
 /** The song takes hold of the page, and lets go of it, in this time. */
 const FADE_MS = 500;
 
@@ -118,6 +124,13 @@ interface RingsEntry {
   lastTransform: string;
 }
 
+interface LampsEntry {
+  children: HTMLElement[];
+  share: number;
+  width: number;
+  height: number;
+}
+
 interface GroovesEntry {
   parent: HTMLElement | null;
   children: HTMLElement[];
@@ -146,6 +159,7 @@ function sameElements(a: Set<HTMLElement>, b: Set<HTMLElement>): boolean {
 class StageGeometryCache {
   readonly rings = new Map<HTMLElement, RingsEntry>();
   readonly grooves = new Map<HTMLElement, GroovesEntry>();
+  readonly lamps = new Map<HTMLElement, LampsEntry>();
   coverEl: HTMLElement | null = null;
   dirty = true;
   private observer: ResizeObserver | null = null;
@@ -159,6 +173,12 @@ class StageGeometryCache {
   needsSync(parts: MoodParts): boolean {
     if (this.dirty) return true;
     if (firstOf(parts.get('cover')) !== this.coverEl) return true;
+
+    const lampsSet = parts.get('lamps');
+    if ((lampsSet?.size ?? 0) !== this.lamps.size) return true;
+    if (lampsSet) {
+      for (const el of lampsSet) if (!this.lamps.has(el)) return true;
+    }
 
     const ringsSet = parts.get('rings');
     const ringsCount = ringsSet?.size ?? 0;
@@ -248,6 +268,17 @@ class StageGeometryCache {
       }
     }
 
+    this.lamps.clear();
+    for (const el of parts.get('lamps') ?? []) {
+      nextObserved.add(el);
+      this.lamps.set(el, {
+        children: Array.from(el.children) as HTMLElement[],
+        share: Number(el.dataset.share ?? 1),
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+      });
+    }
+
     if (groovesSet && groovesSet.size > 0) {
       for (const el of groovesSet) {
         const parent = el.offsetParent as HTMLElement | null;
@@ -315,6 +346,10 @@ function apply(parts: MoodParts, frame: MoodFrame, hold: number, cache: StageGeo
     if (!entry) return;
     drawRings(entry.children, frame.rings, entry.reach, hold);
   });
+  each('lamps', (el) => {
+    const entry = cache.lamps.get(el);
+    if (entry) drawLamps(entry.children, frame, entry, hold * entry.share);
+  });
   each('light', (el) => {
     const left = (frame.swing * 1.8 + x * 0.7) * hold;
     el.style.transform = `translate3d(${left.toFixed(3)}%, ${(y * 0.7 * hold).toFixed(3)}%, 0) scale(${(1 + frame.zoom * hold).toFixed(4)})`;
@@ -373,13 +408,13 @@ export function MoodStage({
   const cache = useMemo(() => new StageGeometryCache(), []);
 
   const read = useMemo(() => {
-    if (!mood || !(mood.beats_ms.length || mood.energy.length || mood.drops.length)) return null;
+    if (!mood || !hasMood(mood)) return null;
     return readMood(mood, amount === 'calm');
   }, [mood, amount]);
 
   const isMoving = read != null && isRunning;
   const isEffectivelyPaused = paused || pageHidden;
-  const hasRings = read != null && amount === 'full' && mood?.kind === 'dance';
+  const hasRings = read != null && amount === 'full' && mood?.kind !== 'soft';
   const stage = useMemo<MoodStageHandle>(
     () => ({ parts, isMoving, hasRings }),
     [parts, isMoving, hasRings],
@@ -409,7 +444,7 @@ export function MoodStage({
       lastAt = now;
       holdRef.current = Math.min(1, Math.max(0, holdRef.current + (isMoving ? passed : -passed)));
       // Paused, or between two songs: what was last there goes away.
-      if (isMoving) frameRef.current = read(getPositionMs());
+      if (isMoving) frameRef.current = read(getPositionMs() + LEAD_MS);
       apply(parts, frameRef.current, holdRef.current, cache);
       if (isMoving || holdRef.current > 0) request = requestAnimationFrame(draw);
     };

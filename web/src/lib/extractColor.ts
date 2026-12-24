@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { fieldFromPixels, glowPixels, rgbToOklab, toField, type Rgb } from '@/lib/coverColors';
+import { fieldFromPixels, glowPixels, lampColors, rgbToOklab, toField, type Rgb } from '@/lib/coverColors';
 import { isSpotifyCorsImage, spotifyCoverUrl } from '@/lib/coverUrl';
 import { loadCorsImage, loadImage } from '@/lib/imageCache';
 
@@ -477,4 +477,33 @@ export function useCoverGlow(coverUrl?: string | null, isBright = false): string
     };
   }, [coverUrl, isBright]);
   return glow;
+}
+
+const lampCache = new Map<string, Promise<readonly string[] | null>>();
+
+function loadLamps(url: string): Promise<readonly string[] | null> {
+  let lamps = lampCache.get(url);
+  lamps ??= readCover(url, (img) => {
+    const data = readPixels(img);
+    return data ? lampColors(data).map(([r, g, b]) => `rgb(${r} ${g} ${b})`) : null;
+  }).catch(() => null);
+  lampCache.delete(url);
+  lampCache.set(url, lamps);
+  if (lampCache.size > GLOW_CACHE_LIMIT) lampCache.delete(lampCache.keys().next().value!);
+  return lamps;
+}
+
+/** The colors a song can light the room with, or null. The previous ones stay until they are there. */
+export function useCoverLamps(coverUrl?: string | null): readonly string[] | null {
+  const [lamps, setLamps] = useState<readonly string[] | null>(null);
+  useEffect(() => {
+    let isCurrent = true;
+    void (coverUrl ? loadLamps(coverUrl) : Promise.resolve(null)).then((next) => {
+      if (isCurrent) setLamps(next);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [coverUrl]);
+  return lamps;
 }

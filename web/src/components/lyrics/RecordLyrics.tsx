@@ -4,6 +4,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { UserAvatar } from '@/components/UserAvatar';
 import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
+import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
@@ -28,6 +29,9 @@ export interface RecordSong {
   artists: string;
   coverUrl: string | null;
 }
+
+/** How much of the lamps around the room one sees on the black of the record. */
+const VINYL_SHINE = 0.45;
 
 /**
  * Lyrics as one line at a time, over a record so large that only a part of it fits in the room. You
@@ -56,7 +60,7 @@ export function RecordLyrics({
   children?: ReactNode;
 }) {
   const { lyrics, loading, error, onLine } = view;
-  const { size } = useLyricsPrefs();
+  const { size, background } = useLyricsPrefs();
   const isPlaying = view.isActivelyPlaying && !view.isBuffering;
   const { isSynced, lines, cues, activeIndex, getPositionMs } = useSungLine(
     lyrics,
@@ -114,6 +118,9 @@ export function RecordLyrics({
             isSpinning={isPlaying}
             turn={activeIndex}
           />
+          {background !== 'black' && (
+            <MoodLamps coverUrl={song.coverUrl} share={VINYL_SHINE} />
+          )}
         </motion.div>
 
         {!isTextOnly && (

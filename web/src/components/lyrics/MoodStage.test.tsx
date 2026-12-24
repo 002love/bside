@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { useMoodPart } from '@/hooks/useMoodStage';
@@ -62,8 +63,13 @@ function moodOf(track_uri: string): TrackMood {
     track_uri,
     kind: 'dance',
     beats_ms: [],
+    kicks: [],
+    snares: [],
+    notes: [],
+    chords: [],
     energy_step_ms: 1_000,
     energy: [20, 100, 100],
+    wall: [],
     drops: [{ at_ms: 1_500, quiet_from_ms: 500, power: 100 }],
   };
 }
@@ -133,6 +139,40 @@ describe('MoodStage', () => {
     draw(700);
     expect(flare()).toBe(0);
     expect(frames).toHaveLength(0);
+  });
+
+  it('turns the lamps on with the drums and the notes, and off when it is paused', async () => {
+    getTrackMood.mockResolvedValue({
+      ...moodOf(player.track.uri),
+      drops: [],
+      energy: [100, 100, 100],
+      kicks: [[1_400, 100]],
+      notes: [[1_400, 3, 100]],
+    });
+    const size = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1_200);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(700);
+    const lit = () =>
+      [...document.querySelectorAll<HTMLElement>('.mood-lamp')].flatMap((lamp, index) =>
+        lamp.style.visibility === 'visible' ? [index] : [],
+      );
+    const page = () => (
+      <MoodStage>
+        <MoodLamps color="rgb(200 40 40)" />
+      </MoodStage>
+    );
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root!.render(page()));
+    draw(400);
+    expect(lit()).toEqual([]);
+    size.mockClear();
+    draw(200);
+    // The one below, and the first of those for notes.
+    expect(lit()).toEqual([0, 7]);
+    expect(size).not.toHaveBeenCalled();
+    player.isPaused = true;
+    await act(async () => root!.render(page()));
+    draw(700);
+    expect(lit()).toEqual([]);
   });
 
   it('gets the mood of the next song ahead of time', async () => {

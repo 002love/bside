@@ -1,5 +1,6 @@
 import { useImperativeHandle, useRef, type Ref } from 'react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
+import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useCoverGlow, type AccentPalette } from '@/lib/extractColor';
@@ -82,6 +83,7 @@ export function CoverBackdrop({
         <div ref={flarePart} className="absolute inset-0 bg-white/20 opacity-0" />
       )}
       <div ref={shadePart} className="absolute inset-0 bg-[#050507] opacity-0" />
+      <MoodLamps coverUrl={coverUrl} color={isGradient ? null : palette.field} />
       {isGradient && <MoodRings part="rings" />}
       {isGradient && <div className="glow-grain absolute inset-0" />}
     </div>
