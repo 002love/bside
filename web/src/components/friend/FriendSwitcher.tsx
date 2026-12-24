@@ -45,13 +45,13 @@ function FriendPortrait({
   onSelect: () => void;
 }) {
   const playing = isPlaying(person);
-  const palette = useCoverAccent(
-    (playing ? person.live?.cover_url : null) ?? person.imageUrl,
-    person.uri,
-    person.color,
-  );
   const listenAlong = useListenAlongState();
   const following = !person.isSelf && listenAlong.isFollowing(person.uri);
+  const accentImageUrl =
+    playing || active || following
+      ? (playing ? person.live?.cover_url : null) ?? person.imageUrl
+      : null;
+  const palette = useCoverAccent(accentImageUrl, person.uri, person.color);
   const label = person.isSelf ? 'You' : person.name;
   const status = playing ? `playing ${person.live?.track_name}` : 'not playing';
 
