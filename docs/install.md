@@ -36,7 +36,7 @@ Installers are attached to every [GitHub Release](https://github.com/002love/bsi
   ```
   It is called `bside-bin` and is not in the AUR yet, so `yay -Syu` does not update it. The app [does that itself](#updating).
 - **Other Linux systems**: use the `.AppImage`. Without FUSE 2, start it with `--appimage-extract-and-run`. The `-linux-desktop.tar.gz` archive has only the program. It draws with the WebKitGTK of your system and needs `webkit2gtk-4.1` and OpenSSL 3, plus `libayatana-appindicator` for the tray icon.
-- **Linux and the graphics card**: the app draws with the graphics card, except with NVIDIA's own driver, where that can crash the window. There the processor draws everything and the player is slow. If yours works with the card, start bside with `WEBKIT_DISABLE_DMABUF_RENDERER=0`. If the window stays empty or crashes with another card, `WEBKIT_DISABLE_DMABUF_RENDERER=1` keeps the card out of it.
+- **Linux and the graphics card**: the app draws with the graphics card, except with NVIDIA's own driver, where that can crash the window. There the processor draws everything and the player is slow. If yours works with the card, start bside with `WEBKIT_DISABLE_DMABUF_RENDERER=0`. If the window stays empty or crashes with another card, `WEBKIT_DISABLE_DMABUF_RENDERER=1` keeps the card out of it. The window follows the refresh rate of the screen it is on, and on Wayland it stops drawing while nobody can see it.
 - **Fullscreen on Linux**: in the `.AppImage`, and wherever WebKitGTK is older than 2.52, the fullscreen player fills the window and not the screen, because real fullscreen crashes WebKitGTK 2.50. Make the window itself fullscreen to get the rest.
 
 ## Docker image
