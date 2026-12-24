@@ -42,7 +42,7 @@ If you connect the desktop app to [the bside on your server](docker.md#one-histo
 
 ### Lyrics
 
-Lyrics come from Spotify. If you open them in the player and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. LRCLIB also sees your IP address and which version of bside you have.
+Lyrics come from Spotify. If you open them, or their page in the settings while music plays, and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. While lyrics are open it does the same for the next song in the queue, so that they are there when it starts. LRCLIB also sees your IP address and which version of bside you have.
 
 ### Cards through a relay
 

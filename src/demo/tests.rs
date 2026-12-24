@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::dataset::Catalog;
+use super::player::build_demo_lyrics;
 use super::seed::local_date;
 use super::*;
 
@@ -347,6 +348,10 @@ async fn demo_api_endpoints_return_rich_wellformed_data() {
     let network = get(&app, "/api/social/network?days=30").await;
     assert_eq!(network["tracked_user_count"], 10);
     assert!(network["connections"].as_array().unwrap().len() >= 25);
+
+    // The song the demo opens with is one of those timed word by word.
+    let lyrics = get(&app, "/api/player/lyrics").await;
+    assert!(lyrics["lines"][0]["syllables"].is_array());
 
     let player = get(&app, "/api/player").await;
     assert_eq!(player["connected"], true);
@@ -745,4 +750,65 @@ async fn demo_embeds_enabled_with_inlined_cover_art_and_stats() {
 
     drop(rt);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn demo_lyrics_show_word_timing_breaks_and_a_countdown() {
+    let uris: Vec<String> = (0..200)
+        .map(|n| format!("spotify:track:demo{n:018}"))
+        .collect();
+    let mut with_words = 0;
+    for uri in &uris {
+        for duration_ms in [0, 60_000, 95_000, 210_000, 1_200_000] {
+            let lyrics = build_demo_lyrics(uri, duration_ms);
+            assert_eq!(lyrics, build_demo_lyrics(uri, duration_ms));
+            let lines = &lyrics.lines;
+            let start = |idx: usize| lines[idx].start_time_ms.expect("synced");
+
+            // Room for a countdown before the first line.
+            assert!(start(0) >= 6_000, "{duration_ms}: starts at {}", start(0));
+            assert!(start(lines.len() - 1) < duration_ms.max(60_000));
+            assert!((1..lines.len()).all(|idx| start(idx - 1) < start(idx)));
+
+            // Long breaks, and none at either end.
+            let breaks: Vec<usize> = (0..lines.len())
+                .filter(|&idx| lines[idx].text.is_empty())
+                .collect();
+            assert!(!breaks.is_empty(), "{duration_ms}");
+            assert!(!breaks.contains(&(lines.len() - 1)), "{duration_ms}");
+            for &pause in &breaks {
+                assert!(start(pause + 1) - start(pause) >= 8_000, "{duration_ms}");
+            }
+            // Lines come as fast as in a real song, however long it is.
+            for idx in (1..lines.len()).filter(|idx| !breaks.contains(&(idx - 1))) {
+                let length = start(idx) - start(idx - 1);
+                assert!((2_000..=9_000).contains(&length), "{duration_ms}: {length}");
+            }
+
+            let sung: Vec<_> = lines.iter().filter(|l| !l.text.is_empty()).collect();
+            let timed = sung.iter().filter(|l| !l.syllables.is_empty()).count();
+            assert!(timed == 0 || timed == sung.len(), "{uri}: {timed} lines");
+            if duration_ms == 0 {
+                with_words += usize::from(timed > 0);
+            }
+            for (idx, line) in lines.iter().enumerate() {
+                if line.syllables.is_empty() {
+                    assert_eq!(line.end_time_ms, None);
+                    continue;
+                }
+                let joined: String = line.syllables.iter().map(|s| s.text.as_str()).collect();
+                assert_eq!(joined, line.text);
+                assert_eq!(line.syllables[0].start_time_ms, start(idx));
+                let mut now = start(idx);
+                for syllable in &line.syllables {
+                    let end = syllable.end_time_ms.expect("demo knows every end");
+                    assert!(syllable.start_time_ms >= now && end > syllable.start_time_ms);
+                    now = end;
+                }
+                assert_eq!(line.end_time_ms, Some(now));
+                assert!(idx + 1 == lines.len() || now <= start(idx + 1));
+            }
+        }
+    }
+    assert!((80..=120).contains(&with_words), "{with_words} of 200");
 }
