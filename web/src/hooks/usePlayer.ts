@@ -14,6 +14,7 @@ import {
   PlaybackApiError,
   addToQueue as apiAddToQueue,
   computeInterpolatedPositionMs,
+  expectedEndMs,
   getNextRepeatMode,
   getPlayerState,
   isPlayerSnapshot,
@@ -132,7 +133,6 @@ export interface UsePlayerResult extends UsePlayerStateResult, PlayerProgress {}
 
 function usePlayerProgressClock(
   snapshot: PlayerSnapshot | null,
-  durationMs: number,
   tickMs: number,
   enabled: boolean,
 ): PlayerProgress {
@@ -161,11 +161,13 @@ function usePlayerProgressClock(
   }, [shouldTick, tickMs]);
 
   return useMemo(() => {
-    const positionMs = computeInterpolatedPositionMs(snapshot, now);
+    const playedMs = computeInterpolatedPositionMs(snapshot, now);
+    const durationMs = expectedEndMs(snapshot, playedMs);
+    const positionMs = durationMs > 0 ? Math.min(playedMs, durationMs) : playedMs;
     const progress =
       durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
     return { positionMs, durationMs, progress };
-  }, [snapshot, now, durationMs]);
+  }, [snapshot, now]);
 }
 
 function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
@@ -688,7 +690,7 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
   const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
   const enabled = options.enabled ?? true;
   const state = usePlayerCore(options);
-  const clock = usePlayerProgressClock(state.snapshot, state.durationMs, tickMs, enabled);
+  const clock = usePlayerProgressClock(state.snapshot, tickMs, enabled);
 
   return useMemo(
     () => ({
@@ -704,18 +706,16 @@ const PlayerClockContext = createContext<PlayerProgress | null>(null);
 
 function PlayerClockProvider({
   snapshot,
-  durationMs,
   tickMs,
   enabled,
   children,
 }: {
   snapshot: PlayerSnapshot | null;
-  durationMs: number;
   tickMs: number;
   enabled: boolean;
   children: ReactNode;
 }) {
-  const progress = usePlayerProgressClock(snapshot, durationMs, tickMs, enabled);
+  const progress = usePlayerProgressClock(snapshot, tickMs, enabled);
   return createElement(PlayerClockContext.Provider, { value: progress }, children);
 }
 
@@ -736,7 +736,6 @@ export function PlayerProvider({ children, options }: PlayerProviderProps) {
       PlayerClockProvider,
       {
         snapshot: state.snapshot,
-        durationMs: state.durationMs,
         tickMs,
         enabled,
         children,

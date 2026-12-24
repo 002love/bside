@@ -165,7 +165,7 @@ impl PlayTracker {
                 if !item.playing {
                     item.timestamp <= prev.last_event_ts_ms
                 } else {
-                    item.timestamp + OUT_OF_ORDER_LIVE_TOLERANCE_MS < prev.last_event_ts_ms
+                    item.heard_from_ms() + OUT_OF_ORDER_LIVE_TOLERANCE_MS < prev.last_event_ts_ms
                 }
             };
 
@@ -651,7 +651,7 @@ impl PlayTracker {
 
         if prev.is_playing && !prev.stuck_finalized {
             if let Some(pending) = prev.pending_repeat.take() {
-                let ended_at_ms = next_item.timestamp.clamp(pending.started_at_ms, now_ms);
+                let ended_at_ms = next_item.heard_from_ms().clamp(pending.started_at_ms, now_ms);
                 let pending_listened = (ended_at_ms - pending.started_at_ms).max(0);
                 let confirm_ms = confirm_repeat_threshold(prev.duration_ms);
 
@@ -729,7 +729,7 @@ impl PlayTracker {
                     }
                 }
             } else {
-                let ended_at_ms = next_item.timestamp.clamp(prev.segment_started_at_ms, now_ms);
+                let ended_at_ms = next_item.heard_from_ms().clamp(prev.segment_started_at_ms, now_ms);
                 let seg_ms = (ended_at_ms - prev.segment_started_at_ms).max(0);
                 let total_listened =
                     clamp_to_dur(prev.accumulated_played_ms + seg_ms, prev.duration_ms);
@@ -856,7 +856,7 @@ impl PlayTracker {
             ActivePlay {
                 track_uri: item.track.uri.clone(),
                 cycle_started_at_ms: item.timestamp,
-                segment_started_at_ms: item.timestamp,
+                segment_started_at_ms: item.heard_from_ms().min(now_ms).max(item.timestamp),
                 accumulated_played_ms: 0,
                 last_event_ts_ms: item.timestamp,
                 last_activity_wall_ms: now_ms,
@@ -1563,6 +1563,62 @@ mod tests {
         let mut restarted = PlayTracker::new(Vec::new(), 0, 25_000);
         restarted.handle_friend_updated(&db, play("next", T0 + 300_000, true), T0 + 300_000);
         assert_eq!(verdict("long"), Some(false));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+    #[test]
+    fn a_song_faded_out_by_the_longest_crossfade_is_not_skipped() {
+        let db_path = make_temp_db_path("crossfade-is-no-skip");
+        let db = Database::open(&db_path).expect("open db");
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+
+        // Songs under 30 seconds are never judged, so that is where the margin is thinnest.
+        for (user, length_ms) in [("alice", 180_000), ("bob", 45_000), ("carol", 30_000)] {
+            let play = |track: &str, ts: i64| {
+                make_activity(user, user, track, track, ts, true, Some(length_ms))
+            };
+            let next_at = T0 + length_ms - 12_000;
+            tracker.handle_friend_updated(&db, play("fading", T0), T0);
+            tracker.handle_friend_updated(&db, play("next", next_at), next_at);
+
+            let history = db.query_history(Some(user), None, None).unwrap();
+            let fading = history.iter().find(|r| r.track_uri == "spotify:track:fading").unwrap();
+            assert_eq!(fading.was_skipped, Some(false), "{length_ms} ms");
+        }
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+    #[test]
+    fn a_mix_that_leaves_out_an_intro_takes_nothing_from_the_song_before() {
+        let db_path = make_temp_db_path("mix-intro");
+        let db = Database::open(&db_path).expect("open db");
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+        // Every song fades out at 2:20 of 3:00, and the next one comes in at 0:18.
+        let song = |name: &str, heard_from: i64, intro_ms: i64| {
+            let began = heard_from - intro_ms;
+            let mut item = make_activity("me", "Me", name, name, began, true, Some(180_000));
+            item.track.skipped_intro_ms = intro_ms;
+            item
+        };
+        let (second, third) = (T0 + 140_000, T0 + 140_000 + 122_000);
+        tracker.handle_friend_updated(&db, song("first", T0, 0), T0);
+        // Paused and resumed right before the mix, later than where the next song's 0:00 would be.
+        let mut paused = song("first", T0 + 130_000, 0);
+        paused.playing = false;
+        tracker.handle_friend_updated(&db, paused, T0 + 130_000);
+        tracker.handle_friend_updated(&db, song("first", T0, 0), T0 + 130_000);
+        tracker.handle_friend_updated(&db, song("second", second, 18_000), second + 200);
+        tracker.handle_friend_updated(&db, song("third", third, 18_000), third + 200);
+
+        let history = db.query_history(Some("me"), None, None).unwrap();
+        let listened = |name: &str| {
+            let uri = format!("spotify:track:{name}");
+            let row = history.iter().find(|r| r.track_uri == uri);
+            row.map(|row| row.listened_ms)
+        };
+        assert_eq!(listened("first"), Some(Some(140_000)));
+        assert_eq!(listened("second"), Some(Some(122_000)));
+        assert_eq!(listened("third"), Some(None), "still playing");
 
         let _ = std::fs::remove_file(&db_path);
     }

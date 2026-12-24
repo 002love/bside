@@ -158,6 +158,7 @@ impl Catalog {
             release_date: Some(album.release_date.format("%Y-%m-%d").to_string()),
             album_label: Some(album.label.clone()),
             cover_url: Some(cover),
+            skipped_intro_ms: 0,
         }
     }
 
@@ -217,6 +218,7 @@ impl Catalog {
                 release_date: Some(ep.release_date.format("%Y-%m-%d").to_string()),
                 album_label: None,
                 cover_url: Some(cover),
+                skipped_intro_ms: 0,
             },
         }
     }

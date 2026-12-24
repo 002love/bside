@@ -312,6 +312,7 @@ impl DemoPlayer {
             position_ms: Self::estimated_position(st, duration, now_ms),
             position_timestamp_ms: now_ms,
             duration_ms: duration,
+            plays_until_ms: None,
             shuffle: st.shuffle,
             repeat_mode: st.repeat,
             track,

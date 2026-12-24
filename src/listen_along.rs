@@ -327,6 +327,19 @@ pub struct OwnPlayerObservation {
     pub is_paused: bool,
     pub track_uri: Option<String>,
     pub estimated_position_ms: i64,
+    /// From here on, Spotify may go on to the next song by itself. `None` if we cannot tell.
+    #[serde(default)]
+    pub goes_on_from_ms: Option<i64>,
+}
+
+impl OwnPlayerObservation {
+    /// Whether Spotify may have gone on to the next song by itself this long after it said this.
+    fn is_done_with_its_song(&self, later_ms: i64) -> bool {
+        self.is_playing
+            && self
+                .goes_on_from_ms
+                .is_some_and(|from_ms| self.estimated_position_ms + later_ms.max(0) >= from_ms)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -536,6 +549,10 @@ struct ManagerInner {
     last_host_track_uri: Option<String>,
     last_host_timestamp_ms: Option<i64>,
     last_host_playing: Option<bool>,
+    /// What our own Spotify did last, and when.
+    last_own: Option<(OwnPlayerObservation, i64)>,
+    /// The song our Spotify went on to by itself while the host was still on the one before.
+    went_on_to: Option<String>,
 }
 
 impl ManagerInner {
@@ -548,7 +565,26 @@ impl ManagerInner {
             last_host_track_uri: None,
             last_host_timestamp_ms: None,
             last_host_playing: None,
+            last_own: None,
+            went_on_to: None,
         }
+    }
+
+    /// Our song may be over before the host's: with Crossfade, Spotify starts the next one up to
+    /// 12 seconds early. Nobody did that, so we stay with the host and wait for their next song.
+    fn notice_going_on(&mut self, obs: &OwnPlayerObservation, now_ms: i64) {
+        let before = self.last_own.replace((obs.clone(), now_ms));
+        if obs.track_uri.is_none() || obs.track_uri == self.went_on_to {
+            return;
+        }
+        let followed = [&self.state.last_synced_track_uri, &self.went_on_to];
+        let went_on = obs.track_uri != self.state.last_synced_track_uri
+            && before.is_some_and(|(before, at_ms)| {
+                before.track_uri.is_some()
+                    && followed.contains(&&before.track_uri)
+                    && before.is_done_with_its_song(now_ms - at_ms)
+            });
+        self.went_on_to = obs.track_uri.clone().filter(|_| went_on);
     }
 
     fn reset_to_idle(&mut self, now_ms: i64) {
@@ -564,6 +600,8 @@ impl ManagerInner {
         self.last_host_track_uri = None;
         self.last_host_timestamp_ms = None;
         self.last_host_playing = None;
+        self.last_own = None;
+        self.went_on_to = None;
     }
 }
 
@@ -632,7 +670,44 @@ impl ListenAlongManager {
         });
     }
 
+    /// Whether our Spotify already plays the host's new song where the host is, because both went
+    /// on to it by themselves. Starting it again would only cut into the crossfade.
+    async fn is_there_already(&self, inner: &mut ManagerInner, now_ms: i64) -> bool {
+        let Some(target) = inner.state.target.as_ref() else {
+            return false;
+        };
+        let own = self.player.current_observation(now_ms).await;
+        let settings = &inner.state.settings;
+        let drift_ms = own.estimated_position_ms
+            - compute_target_position_ms(
+                target.timestamp_ms,
+                target.duration_ms,
+                settings.latency_offset_ms,
+                now_ms,
+            );
+        let is_there = own.is_playing
+            && own.track_uri == target.track_uri
+            && (settings.device_id.is_none() || settings.device_id == own.active_device_id)
+            && drift_ms.abs() <= MIN_DRIFT_THRESHOLD_MS;
+        if is_there {
+            inner.went_on_to = None;
+            inner.state.status = ListenAlongStatus::Synced;
+            inner.state.resolved_device_id = own.active_device_id;
+            inner.state.last_synced_at_ms = Some(now_ms);
+            inner.state.last_synced_track_uri = own.track_uri;
+            inner.state.last_synced_position_ms = Some(own.estimated_position_ms);
+            inner.state.sync_count = inner.state.sync_count.saturating_add(1);
+            inner.state.drift_ms = Some(drift_ms);
+            inner.state.last_error = None;
+            inner.state.last_error_code = None;
+            inner.state.updated_at_ms = now_ms;
+            self.publish_state(&inner.state);
+        }
+        is_there
+    }
+
     async fn sync_play_to_target(&self, inner: &mut ManagerInner, now_ms: i64) {
+        inner.went_on_to = None;
         let Some(target) = inner.state.target.clone() else {
             inner.state.status = ListenAlongStatus::Waiting;
             inner.state.drift_ms = None;
@@ -782,6 +857,8 @@ impl ListenAlongManager {
         inner.last_host_track_uri = matched_target.as_ref().and_then(|t| t.track_uri.clone());
         inner.last_host_timestamp_ms = matched_target.as_ref().map(|t| t.timestamp_ms);
         inner.last_host_playing = matched_target.as_ref().map(|t| t.playing);
+        inner.last_own = None;
+        inner.went_on_to = None;
 
         let preserved_settings = inner.state.settings.clone();
         inner.state = ListenAlongState {
@@ -1053,7 +1130,9 @@ impl ListenAlongManager {
         // 1 & 2: Host started a new track or replayed the same track.
         if new_playing && new_track_uri.is_some() && (track_changed || replayed_same_track) {
             inner.state.diverged = false;
-            self.sync_play_to_target(&mut inner, now_ms).await;
+            if !track_changed || !self.is_there_already(&mut inner, now_ms).await {
+                self.sync_play_to_target(&mut inner, now_ms).await;
+            }
             return;
         }
 
@@ -1069,7 +1148,8 @@ impl ListenAlongManager {
                 let own_obs = self.player.current_observation(now_ms).await;
                 let playing_synced_track = own_obs.is_playing
                     && own_obs.track_uri.is_some()
-                    && own_obs.track_uri == inner.state.last_synced_track_uri;
+                    && (own_obs.track_uri == inner.state.last_synced_track_uri
+                        || own_obs.track_uri == inner.went_on_to);
                 if playing_synced_track {
                     let device_id = inner
                         .state
@@ -1149,6 +1229,7 @@ impl ListenAlongManager {
         if !inner.state.active {
             return;
         }
+        inner.notice_going_on(&obs, now_ms);
 
         // Auto-recover from `no_active_device` as soon as a playable device appears.
         if inner.state.status == ListenAlongStatus::Error
@@ -1184,6 +1265,14 @@ impl ListenAlongManager {
         let Some(target) = inner.state.target.clone() else {
             return;
         };
+
+        if inner.went_on_to.is_some() {
+            if inner.state.drift_ms.take().is_some() {
+                inner.state.updated_at_ms = now_ms;
+                self.publish_state(&inner.state);
+            }
+            return;
+        }
 
         // Detect manual track switch by the user (including while the host is paused).
         if obs.connected
@@ -1321,6 +1410,7 @@ mod tests {
                     is_paused: false,
                     track_uri: None,
                     estimated_position_ms: 0,
+                    goes_on_from_ms: None,
                 },
                 next_play_result: None,
                 next_seek_result: None,
@@ -1870,6 +1960,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:old_before_switch".to_string()),
                 estimated_position_ms: 50_000,
+                goes_on_from_ms: None,
             },
             now + 2_000,
         )
@@ -1887,6 +1978,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:my_own_song".to_string()),
                 estimated_position_ms: 1_000,
+                goes_on_from_ms: None,
             },
             now + 6_000,
         )
@@ -1931,6 +2023,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:another_own_song".to_string()),
                 estimated_position_ms: 1_000,
+                goes_on_from_ms: None,
             },
             now + 20_000,
         )
@@ -1981,6 +2074,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:t1".to_string()),
                 estimated_position_ms: 22_000,
+                goes_on_from_ms: None,
             },
             now + 10_000,
         )
@@ -1998,6 +2092,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:t1".to_string()),
                 estimated_position_ms: 30_000,
+                goes_on_from_ms: None,
             },
             now + 12_000,
         )
@@ -2023,6 +2118,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:t1".to_string()),
                 estimated_position_ms: 40_000, // target is 30_000 -> drift +10_000
+                goes_on_from_ms: None,
             },
             now + 20_000,
         )
@@ -2040,6 +2136,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:t1".to_string()),
                 estimated_position_ms: 50_000, // target is 38_000 -> drift +12_000
+                goes_on_from_ms: None,
             },
             now + 28_000,
         )
@@ -2066,6 +2163,7 @@ mod tests {
             is_paused: false,
             track_uri: None,
             estimated_position_ms: 0,
+            goes_on_from_ms: None,
         });
         player.set_next_play_error(ListenAlongError::new(
             ListenAlongErrorCode::NoActiveDevice,
@@ -2111,6 +2209,7 @@ mod tests {
                 is_paused: false,
                 track_uri: None,
                 estimated_position_ms: 0,
+                goes_on_from_ms: None,
             },
             now + 3_000,
         )
@@ -2215,6 +2314,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:other".to_string()),
                 estimated_position_ms: 5_000,
+                goes_on_from_ms: None,
             },
             now + 20_000,
         )
@@ -2287,6 +2387,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:manual".to_string()),
                 estimated_position_ms: 1_000,
+                goes_on_from_ms: None,
             },
             now + 6_000,
         )
@@ -2361,6 +2462,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:my_own".to_string()),
                 estimated_position_ms: 1_000,
+                goes_on_from_ms: None,
             },
             now + 10_000,
         )
@@ -2387,6 +2489,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:my_own_2".to_string()),
                 estimated_position_ms: 1_000,
+                goes_on_from_ms: None,
             },
             now + 15_000,
         )
@@ -2419,6 +2522,7 @@ mod tests {
                 is_paused: false,
                 track_uri: Some("spotify:track:other_own".to_string()),
                 estimated_position_ms: 0,
+                goes_on_from_ms: None,
             },
             now + 26_000,
         )
@@ -2426,5 +2530,130 @@ mod tests {
         let st = mgr.state().await;
         assert!(!st.active);
         assert_eq!(st.status, ListenAlongStatus::Idle);
+    }
+
+    /// Our own Spotify as it plays `track`, which is 200 seconds long like the host's.
+    fn own_playing(track: &str, position_ms: i64) -> OwnPlayerObservation {
+        OwnPlayerObservation {
+            connected: true,
+            active_device_id: Some("dev-default".to_string()),
+            has_playable_device: true,
+            is_playing: true,
+            is_paused: false,
+            track_uri: Some(track.to_string()),
+            estimated_position_ms: position_ms,
+            goes_on_from_ms: Some(187_000),
+        }
+    }
+
+    fn host_playing(track: &str, started_at_ms: i64) -> LiveTargetObservation {
+        sample_target("spotify:user:alice", track, true, started_at_ms, None, None, false)
+    }
+
+    /// Follows a host who started `spotify:track:t1` at 0, and plays it in step.
+    async fn following_since_the_start(
+        auto_stop_on_manual_change: bool,
+    ) -> (ListenAlongManager, Arc<MockPlayer>) {
+        let (mgr, player, _clock) = make_manager(1_000);
+        mgr.start(
+            StartListenAlongRequest {
+                user_uri: "alice".to_string(),
+                latency_offset_ms: Some(0),
+                auto_stop_on_manual_change: Some(auto_stop_on_manual_change),
+                ..Default::default()
+            },
+            Some("spotify:user:me"),
+            Some(host_playing("spotify:track:t1", 0)),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+        mgr.on_player_update(own_playing("spotify:track:t1", 100_000), 100_000)
+            .await;
+        player.clear_commands();
+        (mgr, player)
+    }
+
+    #[tokio::test]
+    async fn our_own_crossfade_is_not_a_manual_change() {
+        for auto_stop in [false, true] {
+            let (mgr, player) = following_since_the_start(auto_stop).await;
+
+            // With a crossfade of 12 seconds, our Spotify is done with the song before the host is.
+            mgr.on_player_update(own_playing("spotify:track:mine", 300), 188_300)
+                .await;
+            mgr.on_player_update(own_playing("spotify:track:mine", 5_000), 193_000)
+                .await;
+            let state = mgr.state().await;
+            assert!(state.active && !state.diverged, "auto stop: {auto_stop}");
+            assert_eq!(state.status, ListenAlongStatus::Synced);
+            assert_eq!(state.drift_ms, None);
+            assert!(player.commands().is_empty());
+
+            // The host's next song brings us back together.
+            mgr.on_live_update(&[host_playing("spotify:track:t2", 200_000)], 200_400)
+                .await;
+            assert!(matches!(
+                player.commands().as_slice(),
+                [RecordedCommand::Play(cmd)] if cmd.track_uri == "spotify:track:t2"
+            ));
+
+            // Leaving a song in the middle is still a decision.
+            mgr.on_player_update(own_playing("spotify:track:t2", 50_000), 250_000)
+                .await;
+            mgr.on_player_update(own_playing("spotify:track:mine", 0), 251_000)
+                .await;
+            let state = mgr.state().await;
+            assert_eq!((state.active, state.diverged), (!auto_stop, !auto_stop));
+        }
+    }
+
+    #[tokio::test]
+    async fn another_song_after_our_own_crossfade_is_a_manual_change() {
+        let (mgr, _player) = following_since_the_start(false).await;
+        mgr.on_player_update(own_playing("spotify:track:mine", 0), 188_000)
+            .await;
+        mgr.on_player_update(own_playing("spotify:track:picked", 0), 191_000)
+            .await;
+        assert!(mgr.state().await.diverged);
+    }
+
+    #[tokio::test]
+    async fn a_song_both_faded_into_is_not_started_again() {
+        let (mgr, player) = following_since_the_start(false).await;
+        // Both have the same playlist and the same crossfade.
+        mgr.on_player_update(own_playing("spotify:track:t2", 100), 195_100)
+            .await;
+        player.set_observation(own_playing("spotify:track:t2", 900));
+        mgr.on_live_update(&[host_playing("spotify:track:t2", 195_400)], 195_900)
+            .await;
+        assert!(player.commands().is_empty());
+        let state = mgr.state().await;
+        assert_eq!(state.status, ListenAlongStatus::Synced);
+        assert_eq!(state.last_synced_track_uri.as_deref(), Some("spotify:track:t2"));
+        assert_eq!(state.drift_ms, Some(400));
+
+        // Too far ahead of the host, we do have to move.
+        mgr.on_player_update(own_playing("spotify:track:t2", 190_000), 385_400)
+            .await;
+        mgr.on_player_update(own_playing("spotify:track:t3", 0), 386_000)
+            .await;
+        player.set_observation(own_playing("spotify:track:t3", 9_400));
+        mgr.on_live_update(&[host_playing("spotify:track:t3", 395_000)], 395_400)
+            .await;
+        assert_eq!(player.commands().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_host_stopping_also_stops_the_song_we_faded_into() {
+        let (mgr, player) = following_since_the_start(false).await;
+        mgr.on_player_update(own_playing("spotify:track:mine", 0), 188_000)
+            .await;
+        player.set_observation(own_playing("spotify:track:mine", 7_000));
+        let mut paused = host_playing("spotify:track:t1", 0);
+        paused.playing = false;
+        mgr.on_live_update(&[paused], 195_000).await;
+        assert!(matches!(player.commands().as_slice(), [RecordedCommand::Pause(_)]));
     }
 }

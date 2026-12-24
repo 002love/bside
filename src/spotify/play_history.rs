@@ -81,9 +81,9 @@ pub async fn fetch_history_tracks(
     Ok(tracks)
 }
 
-/// `SpClient::request` would add query parameters this service does not know, so the signed
+/// `SpClient::request` would add query parameters these services do not know, so the signed
 /// request is put together here.
-async fn post_protobuf(session: &Session, endpoint: &str, body: Vec<u8>) -> Result<Bytes> {
+pub(super) async fn post_protobuf(session: &Session, endpoint: &str, body: Vec<u8>) -> Result<Bytes> {
     let token = session.login5().auth_token().await?;
     let base_url = session.spclient().base_url().await?;
     let mut request = Request::builder()
@@ -181,13 +181,16 @@ fn parse_timestamp_ms(bytes: &[u8]) -> Result<Option<i64>> {
         .filter(|&ms| ms > 0))
 }
 
-enum Value {
+pub(super) enum Value {
     Varint(u64),
     Bytes(Vec<u8>),
 }
 
 /// Walks the fields of one protobuf message, passing over the kinds nothing here uses.
-fn read_fields(bytes: &[u8], mut each: impl FnMut(u32, Value) -> Result<()>) -> Result<()> {
+pub(super) fn read_fields(
+    bytes: &[u8],
+    mut each: impl FnMut(u32, Value) -> Result<()>,
+) -> Result<()> {
     let mut input = CodedInputStream::from_bytes(bytes);
     while let Some(tag) = input.read_raw_tag_or_eof()? {
         let field = tag >> 3;

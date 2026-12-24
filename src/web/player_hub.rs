@@ -1,8 +1,8 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::Utc;
 use librespot_core::session::Session;
-use tokio::sync::{RwLock, broadcast};
+use tokio::sync::{Notify, RwLock, broadcast};
 
 use super::live::LiveFriendItem;
 use crate::listen_along::{
@@ -11,7 +11,7 @@ use crate::listen_along::{
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::{
-    PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
+    Crossfade, PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
     lookup_track_by_uri, player as spotify_player, search_tracks,
 };
 
@@ -21,6 +21,8 @@ pub struct PlayerHub {
     /// Only what Spotify said, without what we assume after a command.
     confirmed: broadcast::Sender<PlayerSnapshot>,
     session: RwLock<Option<Session>>,
+    crossfade: Mutex<Crossfade>,
+    crossfade_surprise: Notify,
     offline: bool,
 }
 
@@ -33,6 +35,8 @@ impl PlayerHub {
             tx,
             confirmed,
             session: RwLock::new(None),
+            crossfade: Mutex::default(),
+            crossfade_surprise: Notify::new(),
             offline,
         }
     }
@@ -54,13 +58,46 @@ impl PlayerHub {
         self.confirmed.subscribe()
     }
 
-    pub async fn publish(&self, snapshot: PlayerSnapshot) {
+    pub async fn publish(&self, mut snapshot: PlayerSnapshot) {
         {
             let mut guard = self.latest.write().await;
+            if self.with_crossfade(|crossfade| crossfade.observe(&mut snapshot)) {
+                self.crossfade_surprise.notify_one();
+            }
             *guard = snapshot.clone();
         }
         let _ = self.confirmed.send(snapshot.clone());
         let _ = self.tx.send(snapshot);
+    }
+
+    fn with_crossfade<T>(&self, work: impl FnOnce(&mut Crossfade) -> T) -> T {
+        work(&mut self.crossfade.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn changes_song_by_hand(&self) {
+        let now_ms = Utc::now().timestamp_millis();
+        self.with_crossfade(|crossfade| crossfade.changed_by_hand(now_ms));
+    }
+
+    /// What the account's Crossfade setting says, 0 if it is off.
+    pub async fn set_crossfade_setting(&self, crossfade_ms: Option<i64>) {
+        let shown = {
+            let mut latest = self.latest.write().await;
+            let before = latest.plays_until_ms;
+            self.with_crossfade(|crossfade| {
+                crossfade.set_setting(crossfade_ms);
+                crossfade.predict(&mut latest);
+            });
+            (latest.plays_until_ms != before).then(|| latest.clone())
+        };
+        if let Some(snapshot) = shown {
+            let _ = self.tx.send(snapshot);
+        }
+    }
+
+    /// Waits until a song ends at another place than expected.
+    pub async fn crossfade_surprise(&self) {
+        self.crossfade_surprise.notified().await;
     }
 
     async fn update_optimistic(
@@ -85,6 +122,7 @@ impl PlayerHub {
             *guard = session;
         }
         if cleared {
+            self.with_crossfade(|crossfade| *crossfade = Crossfade::default());
             self.publish(PlayerSnapshot::default()).await;
         }
     }
@@ -135,6 +173,7 @@ impl PlayerHub {
         let (session, device_id) = self
             .resolve_session_and_device(req.device_id.as_deref())
             .await?;
+        self.changes_song_by_hand();
         spotify_player::play_with_context_fallback(&session, &device_id, &req).await?;
         Ok((device_id, self.snapshot().await))
     }
@@ -212,6 +251,7 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        self.changes_song_by_hand();
         spotify_player::skip_next(&session, &target_device_id).await?;
         Ok((target_device_id, self.snapshot().await))
     }
@@ -221,6 +261,7 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        self.changes_song_by_hand();
         spotify_player::skip_prev(&session, &target_device_id).await?;
         Ok((target_device_id, self.snapshot().await))
     }
@@ -364,6 +405,7 @@ pub(crate) fn player_snapshot_to_observation(snap: &PlayerSnapshot, now_ms: i64)
         is_paused: snap.is_paused,
         track_uri: snap.track.as_ref().map(|t| t.uri.clone()),
         estimated_position_ms: snap.estimated_position_ms(now_ms),
+        goes_on_from_ms: snap.goes_on_from_ms(),
     }
 }
 
@@ -559,5 +601,76 @@ impl PartyPlayerAdapter for HubPartyAdapter {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spotify::{PlayerQueueItem, PlayerTrack};
+
+    /// Song number `song` starts, five seconds before the last one is over.
+    fn fades_in(song: i64) -> PlayerSnapshot {
+        let uri = |song: i64| format!("spotify:track:{song}");
+        PlayerSnapshot {
+            connected: true,
+            active_device_id: Some("laptop".to_string()),
+            is_playing: true,
+            position_timestamp_ms: 1_000_000 + song * 195_000,
+            duration_ms: 200_000,
+            track: Some(PlayerTrack {
+                uri: uri(song),
+                name: "Song".to_string(),
+                artists: Vec::new(),
+                all_artists: String::new(),
+                album: None,
+                cover_url: None,
+                duration_ms: 200_000,
+                item_type: "track".to_string(),
+                spotify_url: String::new(),
+            }),
+            queue_next: vec![PlayerQueueItem {
+                uri: uri(song + 1),
+                name: "Next".to_string(),
+                artist_name: String::new(),
+                album_name: None,
+                cover_url: None,
+                duration_ms: None,
+                item_type: "track".to_string(),
+            }],
+            ..PlayerSnapshot::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_player_says_where_a_song_will_end() {
+        let hub = PlayerHub::new(false);
+        let mut shown = hub.subscribe();
+        for (song, end) in [(0, None), (1, None), (2, Some(195_000))] {
+            hub.publish(fades_in(song)).await;
+            assert_eq!(hub.snapshot().await.plays_until_ms, end, "song {song}");
+            assert_eq!(shown.recv().await.unwrap().plays_until_ms, end);
+        }
+        // The first one was a surprise, so there is something to ask.
+        hub.crossfade_surprise().await;
+
+        // Whatever the last account had says nothing about the next.
+        hub.set_session(None).await;
+        hub.publish(fades_in(3)).await;
+        assert_eq!(hub.snapshot().await.plays_until_ms, None);
+    }
+
+    #[tokio::test]
+    async fn the_setting_counts_for_the_song_that_already_plays() {
+        let hub = PlayerHub::new(false);
+        hub.publish(fades_in(0)).await;
+        let mut shown = hub.subscribe();
+        hub.set_crossfade_setting(Some(8_000)).await;
+        assert_eq!(shown.try_recv().unwrap().plays_until_ms, Some(192_000));
+        assert_eq!(hub.snapshot().await.plays_until_ms, Some(192_000));
+
+        // Nothing new, so nothing to tell.
+        hub.set_crossfade_setting(Some(8_000)).await;
+        assert!(shown.try_recv().is_err());
     }
 }

@@ -73,6 +73,9 @@ pub struct FriendTrack {
     pub album_label: Option<String>,
     #[serde(default)]
     pub cover_url: Option<String>,
+    /// How much of its beginning a planned mix left out.
+    #[serde(skip)]
+    pub skipped_intro_ms: i64,
 }
 
 impl Default for FriendTrack {
@@ -96,6 +99,7 @@ impl Default for FriendTrack {
             release_date: None,
             album_label: None,
             cover_url: None,
+            skipped_intro_ms: 0,
         }
     }
 }
@@ -268,6 +272,11 @@ pub(super) struct LiveEntry {
 
 #[allow(dead_code)]
 impl FriendActivity {
+    /// When the song could first be heard. `timestamp` counts from its very beginning.
+    pub fn heard_from_ms(&self) -> i64 {
+        self.timestamp + self.track.skipped_intro_ms
+    }
+
     pub fn artist_name(&self) -> &str {
         self.track
             .artist
