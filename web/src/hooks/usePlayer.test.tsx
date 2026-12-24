@@ -142,6 +142,36 @@ describe('PlayerProvider context split', () => {
     expect(stateRenders).toBe(stateRendersAfterHydration);
   });
 
+  it('knows where the song is even when the clock of the server is ahead', async () => {
+    const ahead = 5_000;
+    vi.mocked(fetch).mockImplementation(async (address) =>
+      String(address) === '/api/player/clock'
+        ? Response.json({ now_ms: Date.now() + ahead })
+        : Response.json({
+            ...PLAYING_SNAPSHOT,
+            position_ms: 10_000,
+            position_timestamp_ms: 1_700_000_000_000 + ahead,
+          }),
+    );
+    let positionMs = 0;
+    function ProgressConsumer() {
+      ({ positionMs } = usePlayerProgress());
+      return null;
+    }
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ tickMs: 250, fallbackPollMs: 60_000 }}>
+          <ProgressConsumer />
+        </PlayerProvider>,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    // Two seconds later the song is two seconds further, and not still where it was.
+    expect(positionMs).toBe(12_000);
+  });
+
   it('ends the song where the next one comes in, not at its full length', async () => {
     const fading = { ...PLAYING_SNAPSHOT, position_ms: 190_000, plays_until_ms: 195_000 };
     vi.mocked(fetch).mockResolvedValue({
