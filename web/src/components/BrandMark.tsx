@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 
 const FRONT_WAVE_PATH =
@@ -12,6 +12,11 @@ interface BrandMarkProps {
   animated?: boolean;
   className?: string;
 }
+
+const ROTATE_LAYER_STYLE: CSSProperties = {
+  transformOrigin: '50% 50%',
+  transformBox: 'border-box',
+};
 
 export function BrandMark({
   size = 24,
@@ -27,90 +32,119 @@ export function BrandMark({
   const strokeWidth = size <= 24 ? 4.4 : 3.2;
 
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 120 120"
-      fill="none"
+    <span
       aria-hidden="true"
-      className={cn('shrink-0', className)}
+      style={{ '--brand-size': `${size}px` } as CSSProperties}
+      className={cn(
+        'relative inline-block h-[var(--brand-size)] w-[var(--brand-size)] shrink-0',
+        className,
+      )}
     >
-      <defs>
-        <linearGradient
-          id={prismAId}
-          x1="22"
-          y1="18"
-          x2="74"
-          y2="102"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#D4B5FF" />
-          <stop offset="52%" stopColor="#A7D8FF" />
-          <stop offset="100%" stopColor="#FCE4C4" />
-        </linearGradient>
-        <linearGradient
-          id={prismBId}
-          x1="56"
-          y1="18"
-          x2="102"
-          y2="102"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#FFB8C9" />
-          <stop offset="50%" stopColor="#C8B6FF" />
-          <stop offset="100%" stopColor="#B8F2E6" />
-        </linearGradient>
-        <linearGradient
-          id={waveGradId}
-          x1="12"
-          y1="12"
-          x2="108"
-          y2="108"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#FFB8C9" />
-          <stop offset="50%" stopColor="#C8B6FF" />
-          <stop offset="100%" stopColor="#9BE7FF" />
-        </linearGradient>
-        <clipPath id={clipId}>
-          <rect
-            x="33"
-            y="33"
-            width="54"
-            height="54"
-            rx="15"
-            transform="rotate(45 60 60)"
+      {/* Back wave: own <svg> layer so rotation stays on the GPU compositor instead of 60Hz SVG path repaint. */}
+      <svg
+        viewBox="0 0 120 120"
+        fill="none"
+        style={animated ? ROTATE_LAYER_STYLE : undefined}
+        className={cn(
+          'pointer-events-none absolute inset-0 h-full w-full',
+          animated && 'bside-wave-ccw',
+        )}
+      >
+        <defs>
+          <linearGradient
+            id={waveGradId}
+            x1="12"
+            y1="12"
+            x2="108"
+            y2="108"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="#FFB8C9" />
+            <stop offset="50%" stopColor="#C8B6FF" />
+            <stop offset="100%" stopColor="#9BE7FF" />
+          </linearGradient>
+        </defs>
+        <path
+          d={BACK_WAVE_PATH}
+          stroke={`url(#${waveGradId})`}
+          strokeWidth={strokeWidth}
+          opacity="0.74"
+        />
+      </svg>
+
+      {/* Static center prism */}
+      <svg
+        viewBox="0 0 120 120"
+        fill="none"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      >
+        <defs>
+          <linearGradient
+            id={prismAId}
+            x1="22"
+            y1="18"
+            x2="74"
+            y2="102"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="#D4B5FF" />
+            <stop offset="52%" stopColor="#A7D8FF" />
+            <stop offset="100%" stopColor="#FCE4C4" />
+          </linearGradient>
+          <linearGradient
+            id={prismBId}
+            x1="56"
+            y1="18"
+            x2="102"
+            y2="102"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="#FFB8C9" />
+            <stop offset="50%" stopColor="#C8B6FF" />
+            <stop offset="100%" stopColor="#B8F2E6" />
+          </linearGradient>
+          <clipPath id={clipId}>
+            <rect
+              x="33"
+              y="33"
+              width="54"
+              height="54"
+              rx="15"
+              transform="rotate(45 60 60)"
+            />
+          </clipPath>
+        </defs>
+
+        <g clipPath={`url(#${clipId})`}>
+          <rect width="120" height="120" fill={`url(#${prismAId})`} />
+          <path
+            d="M60,14 C70,42 70,78 60,106 L120,106 L120,14 Z"
+            fill={`url(#${prismBId})`}
           />
-        </clipPath>
-      </defs>
+          <path
+            d="M12,62 C44,55 76,66 108,54 L108,112 L12,112 Z"
+            fill="#FFFFFF"
+            opacity="0.2"
+          />
+        </g>
+      </svg>
 
-      <path
-        d={BACK_WAVE_PATH}
-        stroke={`url(#${waveGradId})`}
-        strokeWidth={strokeWidth}
-        opacity="0.74"
-        className={animated ? 'bside-wave-ccw' : undefined}
-      />
-
-      <g clipPath={`url(#${clipId})`}>
-        <rect width="120" height="120" fill={`url(#${prismAId})`} />
+      {/* Front wave: own <svg> layer for GPU-composited rotation */}
+      <svg
+        viewBox="0 0 120 120"
+        fill="none"
+        style={animated ? ROTATE_LAYER_STYLE : undefined}
+        className={cn(
+          'pointer-events-none absolute inset-0 h-full w-full',
+          animated && 'bside-wave-cw',
+        )}
+      >
         <path
-          d="M60,14 C70,42 70,78 60,106 L120,106 L120,14 Z"
-          fill={`url(#${prismBId})`}
+          d={FRONT_WAVE_PATH}
+          stroke="#FFFFFF"
+          strokeWidth={strokeWidth}
         />
-        <path
-          d="M12,62 C44,55 76,66 108,54 L108,112 L12,112 Z"
-          fill="#FFFFFF"
-          opacity="0.2"
-        />
-      </g>
-
-      <path
-        d={FRONT_WAVE_PATH}
-        stroke="#FFFFFF"
-        strokeWidth={strokeWidth}
-        className={animated ? 'bside-wave-cw' : undefined}
-      />
-    </svg>
+      </svg>
+    </span>
   );
 }

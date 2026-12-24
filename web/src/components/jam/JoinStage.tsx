@@ -48,10 +48,14 @@ export function JoinStage({
         style={{
           top: 70 * scale,
           width: RECORD * scale,
-          filter: 'drop-shadow(0 24px 50px rgba(0,0,0,0.5))',
         }}
       >
-        <SongRecord song={song} accent={accent} labelSize={52} />
+        <SongRecord
+          song={song}
+          accent={accent}
+          labelSize={52}
+          className="rounded-full shadow-[0_24px_50px_rgba(0,0,0,0.5)]"
+        />
       </div>
       <AnimatePresence>
         {shown.map((person, index) => (

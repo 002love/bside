@@ -54,7 +54,6 @@ import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useCoverAccent } from '@/lib/extractColor';
 import { jamButtons } from '@/lib/jamApi';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
-import { computeInterpolatedPositionMs } from '@/lib/playerApi';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import {
   formatListenAlongError,
@@ -205,9 +204,9 @@ function PlayToggleGlyph({
     <AnimatePresence initial={false}>
       <motion.span
         key={busy ? 'busy' : playing ? 'pause' : 'play'}
-        initial={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
-        animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-        exit={{ opacity: 0, scale: 0.6, filter: 'blur(2px)' }}
+        initial={{ opacity: 0, scale: 0.6 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.6 }}
         transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
         className="absolute inset-0 flex items-center justify-center"
       >
@@ -262,8 +261,11 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
   const { positionMs, durationMs } = usePlayerProgressSafe();
   const seekTrackRef = useRef<HTMLDivElement>(null);
   const [scrub, setScrub] = useState<{ trackUri: string; ms: number } | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const scrubTrackUriRef = useRef<string | null>(null);
   const scrubMs = scrub && scrub.trackUri === trackUri ? scrub.ms : null;
+  const thumbActive = hovered || focused || scrubMs != null;
 
   const displayPositionMs = scrubMs ?? positionMs;
   const displayProgress =
@@ -356,6 +358,10 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onLostPointerCapture={onPointerCancel}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onKeyDown={onKeyDown}
         className={cn(
           'group/seek relative flex h-5 min-w-0 flex-1 items-center touch-none focus-visible:outline-none',
@@ -374,15 +380,25 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
             />
           </div>
           {canSeek && (
-            <span
-              className={cn(
-                SLIDER_THUMB,
-                scrubMs != null
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover/seek:opacity-100 group-focus-visible/seek:opacity-100',
-              )}
-              style={{ left: `${displayProgress * 100}%` }}
-            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={
+                thumbActive
+                  ? { transform: `translateX(${displayProgress * 100}%)` }
+                  : undefined
+              }
+            >
+              <span
+                className={cn(
+                  SLIDER_THUMB,
+                  'left-0',
+                  scrubMs != null
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover/seek:opacity-100 group-focus-visible/seek:opacity-100',
+                )}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -493,15 +509,13 @@ export const PlayerBar = memo(function PlayerBar({
   );
 
   const handlePrevious = useCallback(() => {
-    const currentPositionMs = player.snapshot
-      ? computeInterpolatedPositionMs(player.snapshot, Date.now())
-      : positionMsRef.current;
+    const currentPositionMs = positionMsRef.current;
     if (currentPositionMs >= PREVIOUS_RESTART_THRESHOLD_MS && canSeek) {
       void player.seek(0);
     } else {
       void player.previous();
     }
-  }, [player.snapshot, player.seek, player.previous, canSeek]);
+  }, [player.seek, player.previous, canSeek]);
 
   // Songs somebody added come first. What follows them is up to the host's Spotify.
   const queueNext = jamState && areForEveryone ? jamState.queue : player.queueNext;
@@ -1054,7 +1068,7 @@ export const PlayerBar = memo(function PlayerBar({
       aria-label="Playback controls"
       className={cn(
         // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
-        'edge-x @container/bar relative w-full shrink-0 select-none transition-opacity duration-500',
+        'edge-x @container/bar relative w-full shrink-0 select-none transition-opacity duration-500 [contain:layout_style_paint]',
         immersive
           ? 'edge-b z-[46] bg-gradient-to-t from-black/45 to-transparent'
           : // Below it are the sections, except on wide screens.
@@ -1695,6 +1709,7 @@ export const PlayerBar = memo(function PlayerBar({
                           src={item.cover_url}
                           alt={item.name}
                           size="sm"
+                          disableCrossfade
                           className="h-8 w-8 rounded-[5px]"
                         />
                         <div className="min-w-0 flex-1">
@@ -2053,6 +2068,7 @@ export const PlayerBar = memo(function PlayerBar({
                                 size="sm"
                                 isLive
                                 ringColor={following ? hostPalette.accent : undefined}
+                                disableCrossfade
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-xs font-medium text-white">

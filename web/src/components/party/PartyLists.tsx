@@ -104,6 +104,7 @@ function SongRow({ entry, onRemove }: { entry: PartyQueueEntry; onRemove?: () =>
         src={entry.cover_url}
         alt={entry.track_name}
         size="md"
+        disableCrossfade
         className="rounded-[4px]"
       />
       <div className="min-w-0 flex-1">
@@ -204,6 +205,7 @@ function GuestRow({
       <UserAvatar
         name={guest.name}
         size="xl"
+        disableCrossfade
         className={cn('h-12 w-12', guest.blocked && 'opacity-40')}
       />
       <div className="min-w-0 flex-1">

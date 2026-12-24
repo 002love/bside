@@ -1,14 +1,20 @@
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
-import { LyricsView, type LyricsRoom } from '@/components/LyricsView';
+import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
-import { RecordLyrics, type RecordFace, type RecordSong } from '@/components/lyrics/RecordLyrics';
+import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
-import { useListenAlongState, usePlayerProgress, usePlayerState } from '@/headless';
+import {
+  computeInterpolatedPositionMs,
+  useListenAlongState,
+  usePlayerClockSnapshot,
+  usePlayerProgress,
+  usePlayerState,
+} from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecordFace } from '@/hooks/useRecordFace';
@@ -24,10 +30,11 @@ import {
 } from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
-import type { TrackLyrics } from '@/types/player';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
 const CHROME_IDLE_MS = 3_000;
+/** Minimum interval between pointermove idle-timer resets while chrome is already visible. */
+const ACTIVITY_THROTTLE_MS = 250;
 
 type Arrangement = 'cover' | 'split' | 'text';
 
@@ -100,105 +107,6 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
         </MoodStage>
       )}
     </AnimatePresence>
-  );
-});
-
-const FullscreenLyricsPane = memo(function FullscreenLyricsPane({
-  lyrics,
-  loading,
-  error,
-  onRetry,
-  isActivelyPlaying,
-  isBuffering,
-  canSeek,
-  onSeek,
-  onLine,
-  room,
-}: {
-  lyrics: TrackLyrics | null;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
-  isActivelyPlaying: boolean;
-  isBuffering: boolean;
-  canSeek: boolean;
-  onSeek: (ms: number) => void;
-  onLine: () => void;
-  room: LyricsRoom;
-}) {
-  const { positionMs } = usePlayerProgress();
-  return (
-    <LyricsView
-      lyrics={lyrics}
-      loading={loading}
-      error={error}
-      onRetry={onRetry}
-      positionMs={positionMs}
-      isActivelyPlaying={isActivelyPlaying}
-      isBuffering={isBuffering}
-      canSeek={canSeek}
-      onSeek={onSeek}
-      onLine={onLine}
-      room={room}
-    />
-  );
-});
-
-const FullscreenRecordPane = memo(function FullscreenRecordPane({
-  lyrics,
-  loading,
-  error,
-  onRetry,
-  isActivelyPlaying,
-  isBuffering,
-  canSeek,
-  onSeek,
-  onLine,
-  song,
-  face,
-  color,
-  isTextOnly,
-  sleeveLayoutId,
-  children,
-}: {
-  lyrics: TrackLyrics | null;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
-  isActivelyPlaying: boolean;
-  isBuffering: boolean;
-  canSeek: boolean;
-  onSeek: (ms: number) => void;
-  onLine: () => void;
-  song: RecordSong;
-  face: RecordFace | null;
-  color: string;
-  isTextOnly: boolean;
-  sleeveLayoutId?: string;
-  children?: ReactNode;
-}) {
-  const { positionMs, progress } = usePlayerProgress();
-  return (
-    <RecordLyrics
-      lyrics={lyrics}
-      loading={loading}
-      error={error}
-      onRetry={onRetry}
-      positionMs={positionMs}
-      isActivelyPlaying={isActivelyPlaying}
-      isBuffering={isBuffering}
-      canSeek={canSeek}
-      onSeek={onSeek}
-      onLine={onLine}
-      song={song}
-      face={face}
-      progress={progress}
-      color={color}
-      isTextOnly={isTextOnly}
-      sleeveLayoutId={sleeveLayoutId}
-    >
-      {children}
-    </RecordLyrics>
   );
 });
 
@@ -283,18 +191,37 @@ function useRecentActivity(idleMs: number): boolean {
   const [active, setActive] = useState(true);
 
   useEffect(() => {
-    let timer = window.setTimeout(() => setActive(false), idleMs);
+    let isCurrentlyActive = true;
+    let lastWakeAt = performance.now();
+    let timer = window.setTimeout(() => {
+      isCurrentlyActive = false;
+      setActive(false);
+    }, idleMs);
+
     const wake = () => {
-      setActive(true);
+      if (!isCurrentlyActive) {
+        isCurrentlyActive = true;
+        setActive(true);
+      }
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setActive(false), idleMs);
+      timer = window.setTimeout(() => {
+        isCurrentlyActive = false;
+        setActive(false);
+      }, idleMs);
+      lastWakeAt = performance.now();
     };
-    window.addEventListener('pointermove', wake);
-    window.addEventListener('pointerdown', wake);
+
+    const onPointerMove = () => {
+      if (isCurrentlyActive && performance.now() - lastWakeAt < ACTIVITY_THROTTLE_MS) return;
+      wake();
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', wake, { passive: true });
     window.addEventListener('keydown', wake);
     return () => {
       window.clearTimeout(timer);
-      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', wake);
       window.removeEventListener('keydown', wake);
     };
@@ -315,6 +242,7 @@ function NowPlayingView({
   canMove = true,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
   const player = usePlayerState();
+  const clockSnapshot = usePlayerClockSnapshot();
   const listenAlong = useListenAlongState();
 
   const track = player.track;
@@ -409,11 +337,21 @@ function NowPlayingView({
 
   const face = useRecordFace(profile, avatarMap);
   const coverPart = useMoodPart('cover');
+  const anchorKey = `${look}:${arrangement}:${lyrics?.track_uri ?? ''}`;
+  const positionMs = useMemo(
+    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
+    [clockSnapshot, anchorKey],
+  );
+  const clockAnchor = clockSnapshot
+    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
+    : '';
   const view = {
     lyrics,
     loading: lyricsLoading,
     error: lyricsError,
     onRetry: retryLyrics,
+    positionMs,
+    clockAnchor,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
     canSeek,
@@ -494,7 +432,7 @@ function NowPlayingView({
             exit={{ opacity: 0, transition: { duration: 0.16 } }}
             className="absolute inset-0 [--lyrics-clear:env(safe-area-inset-left)]"
           >
-            <FullscreenRecordPane
+            <RecordLyrics
               {...view}
               song={{ name: track.name, artists: track.all_artists, coverUrl: track.cover_url }}
               face={face}
@@ -503,7 +441,7 @@ function NowPlayingView({
               sleeveLayoutId={COVER_LAYOUT_ID}
             >
               {hostChip}
-            </FullscreenRecordPane>
+            </RecordLyrics>
           </motion.section>
         )}
       </AnimatePresence>
@@ -676,7 +614,7 @@ function NowPlayingView({
                         : 'absolute inset-0 px-4 pt-2 pb-40 sm:px-8 sm:pb-24 lg:px-16 short:pt-0',
                     )}
                   >
-                    <FullscreenLyricsPane {...view} room={isSplit ? 'beside' : 'screen'} />
+                    <LyricsView {...view} room={isSplit ? 'beside' : 'screen'} />
                   </motion.section>
                 )}
               </AnimatePresence>

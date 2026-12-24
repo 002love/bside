@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
@@ -6,7 +6,11 @@ import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { CloseIcon, TextSizeIcon } from '@/components/playerIcons';
-import { usePlayerContext } from '@/headless';
+import {
+  computeInterpolatedPositionMs,
+  usePlayerClockSnapshot,
+  usePlayerState,
+} from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useWakeLock } from '@/hooks/useWakeLock';
@@ -20,7 +24,7 @@ import type { AccountProfile, AvatarMap } from '@/types/api';
 /** The lyrics in the window, over whatever page is open and above the player bar. */
 export function LyricsPage(props: ComponentProps<typeof LyricsPageView>) {
   return (
-    <MoodStage>
+    <MoodStage paused={props.isCovered}>
       <LyricsPageView {...props} />
     </MoodStage>
   );
@@ -45,7 +49,8 @@ function LyricsPageView({
   /** False for those who may not seek in a Jam. */
   canMove: boolean;
 }) {
-  const player = usePlayerContext();
+  const player = usePlayerState();
+  const clockSnapshot = usePlayerClockSnapshot();
   const { track, seek } = player;
   const { look } = useLyricsPrefs();
   const face = useRecordFace(profile, avatarMap);
@@ -54,6 +59,14 @@ function LyricsPageView({
   const { lyrics, loading, error, retry } = useLyrics(track, true, player.queueNext[0]);
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
   useWakeLock(isActivelyPlaying);
+  const anchorKey = `${look}:${lyrics?.track_uri ?? ''}`;
+  const positionMs = useMemo(
+    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
+    [clockSnapshot, anchorKey],
+  );
+  const clockAnchor = clockSnapshot
+    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
+    : '';
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsRef = useRef<HTMLButtonElement>(null);
@@ -85,7 +98,8 @@ function LyricsPageView({
     loading,
     error,
     onRetry: retry,
-    positionMs: player.positionMs,
+    positionMs,
+    clockAnchor,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
     canSeek: canMove && player.durationMs > 0 && player.restrictions.can_seek,
@@ -113,7 +127,6 @@ function LyricsPageView({
           {...view}
           song={{ name: track.name, artists: track.all_artists, coverUrl: track.cover_url }}
           face={face}
-          progress={player.progress}
           color={palette.accent}
         />
       )}

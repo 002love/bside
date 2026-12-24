@@ -9,7 +9,7 @@ import { LIVE_GRID_CLASS, LiveCard, LiveCardSkeleton } from '@/components/now/Li
 import { lookupAvatar } from '@/components/UserAvatar';
 import { Button } from '@/components/ui/button';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
-import { useLiveClock, type UseLiveFeedResult } from '@/hooks/useLiveFeed';
+import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { getLiveNotice, type LiveNotice } from '@/lib/liveStatus';
 import { cn } from '@/lib/utils';
@@ -63,7 +63,6 @@ export function NowTab({
   }, [snapshot, selfUri]);
   const playing = useStableOrder(playingNow, friendKey);
 
-  const now = useLiveClock(playing.length > 0);
   const notice = getLiveNotice(snapshot, loading);
   const waiting = !snapshot && loading;
 
@@ -166,7 +165,6 @@ export function NowTab({
                       friend.user_image_url ??
                       lookupAvatar(avatarMap, friend.user_uri, friend.user_name)
                     }
-                    now={now}
                     onOpenFriend={onOpenFriend}
                     onContextMenu={handleContextMenu}
                   />

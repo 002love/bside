@@ -12,7 +12,7 @@ export function MoodRings({ part }: { part: 'rings' | 'grooves' }) {
       className={part === 'rings' ? 'absolute top-0 left-0' : 'absolute top-1/2 left-1/2'}
     >
       {Array.from({ length: RING_COUNT }, (_, index) => (
-        <div key={index} className="mood-ring" />
+        <div key={index} className="mood-ring" style={{ visibility: 'hidden' }} />
       ))}
     </div>
   );

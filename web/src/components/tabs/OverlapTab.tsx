@@ -818,12 +818,28 @@ function NearViewport({ children }: { children: () => ReactNode }) {
   return visible ? children() : <div ref={ref} className="h-96" aria-hidden="true" />;
 }
 
+function pairKey(pair: FriendPairOverlap): string {
+  return `${pair.friend_a_uri ?? pair.friend_a}\0${pair.friend_b_uri ?? pair.friend_b}`;
+}
+
 // The first page is deliberately short. Subsequent pages replace it, bounding the DOM
 // even when a large circle has tens of thousands of pairs.
-function usePage<T>(items: T[], initial: number, label: string, size = 20, onNearEnd?: () => void) {
-  const [page, setPage] = useState(0);
+function usePage<T>(
+  items: T[],
+  initial: number,
+  label: string,
+  resetKey: string,
+  size = 20,
+  onNearEnd?: () => void,
+) {
+  const [state, setState] = useState({ page: 0, key: resetKey });
+  let page = state.page;
+  if (state.key !== resetKey) {
+    page = 0;
+    setState({ page: 0, key: resetKey });
+  }
   function goTo(button: HTMLButtonElement, next: number) {
-    setPage(next);
+    setState({ page: next, key: resetKey });
     if (next > page && items.length - (initial + next * size) <= size) onNearEnd?.();
     const top = button.closest('[data-page]');
     if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' });
@@ -953,6 +969,20 @@ export const OverlapTab = memo(function OverlapTab({
   const filtered = useMemo(
     () => (baseReport ? filterOverlapReport(baseReport, effectiveFilters, avatarMap) : null),
     [baseReport, effectiveFilters, avatarMap],
+  );
+  const paginationResetKey = useMemo(
+    () =>
+      [
+        url,
+        globalFocusName ?? '',
+        query,
+        filters.peopleMode,
+        filters.minScorePct,
+        filters.onlyWithSharedTracks ? '1' : '0',
+        filters.sortBy,
+        filters.selectedPeople.join('\x1f'),
+      ].join('\0'),
+    [url, globalFocusName, filters, query],
   );
 
   const handleTogglePerson = useCallback((name: string) => {
@@ -1243,7 +1273,7 @@ export const OverlapTab = memo(function OverlapTab({
       </header>
 
       <OverlapResults
-        key={JSON.stringify([url, globalFocusName, filters, query])}
+        resetKey={paginationResetKey}
         backendUsersParam={backendUsersParam}
         onNearEnd={handleNearEnd}
         sharedStatus={expand && (
@@ -1270,11 +1300,12 @@ export const OverlapTab = memo(function OverlapTab({
   );
 });
 
-// Keyed by scope and deferred filters so every list starts on page one in the same commit.
+// Resetting via `resetKey` keeps every section mounted while starting each list on page one.
 const OverlapResults = memo(function OverlapResults({
-  filtered, report, days, backendUsersParam, avatarMap, focusedSingleName, filtersActive,
+  resetKey, filtered, report, days, backendUsersParam, avatarMap, focusedSingleName, filtersActive,
   handleTogglePerson, showZeroPairs, setShowZeroPairs, onNearEnd, sharedStatus,
 }: {
+  resetKey: string;
   filtered: FilteredOverlapResult;
   report: OverlapReport;
   days: number | null;
@@ -1289,11 +1320,11 @@ const OverlapResults = memo(function OverlapResults({
   setShowZeroPairs: (value: boolean) => void;
 }) {
   const { activePairs, zeroPairs, sharedTracks, sharedArtists, trendsetterLeaderboard, genreMap } = filtered;
-  const pairs = usePage(activePairs, INITIAL_PAIRS, 'pairs', PAIRS_PAGE_SIZE);
-  const zero = usePage(zeroPairs, PAIRS_PAGE_SIZE, 'zero-overlap pairs', PAIRS_PAGE_SIZE);
-  const leaders = usePage(trendsetterLeaderboard, INITIAL_LEADERS, 'listeners');
-  const tracks = usePage(sharedTracks, INITIAL_SHARED, 'tracks', 20, onNearEnd);
-  const artists = usePage(sharedArtists, INITIAL_SHARED, 'artists', 20, onNearEnd);
+  const pairs = usePage(activePairs, INITIAL_PAIRS, 'pairs', resetKey, PAIRS_PAGE_SIZE);
+  const zero = usePage(zeroPairs, PAIRS_PAGE_SIZE, 'zero-overlap pairs', resetKey, PAIRS_PAGE_SIZE);
+  const leaders = usePage(trendsetterLeaderboard, INITIAL_LEADERS, 'listeners', resetKey);
+  const tracks = usePage(sharedTracks, INITIAL_SHARED, 'tracks', resetKey, 20, onNearEnd);
+  const artists = usePage(sharedArtists, INITIAL_SHARED, 'artists', resetKey, 20, onNearEnd);
   const maxTrendsetter = trendsetterLeaderboard[0]?.[1] ?? 1;
   const resolveUri = useCallback((name: string) => findUserUri(avatarMap, name), [avatarMap]);
 
@@ -1341,7 +1372,7 @@ const OverlapResults = memo(function OverlapResults({
               >
                 {pairs.rows.map((pair) => (
                   <PairRow
-                    key={JSON.stringify(pairListeners(pair))}
+                    key={pairKey(pair)}
                     backendUsersParam={backendUsersParam}
                     pair={pair}
                     avatarMap={avatarMap}
@@ -1383,7 +1414,7 @@ const OverlapResults = memo(function OverlapResults({
                 <div className="mt-4 grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
                   {zero.rows.map((pair) => (
                     <PairRow
-                      key={JSON.stringify(pairListeners(pair))}
+                      key={pairKey(pair)}
                       backendUsersParam={backendUsersParam}
                       pair={pair}
                       avatarMap={avatarMap}

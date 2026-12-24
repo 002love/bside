@@ -36,9 +36,7 @@ const render = (count: number) =>
 const rows = () => [...scroller.querySelectorAll('span')].map((el) => el.textContent);
 const listHeight = () => {
   const list = scroller.firstElementChild as HTMLElement;
-  return (
-    parseFloat(list.style.paddingTop) + parseFloat(list.style.paddingBottom) + rows().length * ROW
-  );
+  return parseFloat(list.style.height);
 };
 
 async function scrollTo(top: number) {
@@ -117,14 +115,20 @@ describe('VirtualList', () => {
     await scrollTo(200);
     expect(rows()).toEqual(['2', '3']);
     const list = scroller.firstElementChild as HTMLElement;
-    expect(list.style.paddingTop).toBe('200px');
-    expect(list.style.paddingBottom).toBe('500px');
-    expect((list.firstElementChild as HTMLElement).style.height).toBe('100px');
+    expect(list.style.position).toBe('relative');
+    expect(list.style.height).toBe('1200px');
+    expect(list.style.getPropertyValue('overflow-anchor')).toBe('none');
+    const firstRow = list.firstElementChild as HTMLElement;
+    expect(firstRow.style.position).toBe('absolute');
+    expect(firstRow.style.transform).toBe('translateY(200px)');
+    expect(firstRow.style.height).toBe('100px');
+    expect(firstRow.style.contain).toBe('layout style');
     await show([50, 200, 100, 200, 200, 300]);
     await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
     expect(rows()).toEqual(['1', '2', '3', '4']);
-    expect(list.style.paddingTop).toBe('50px');
-    expect(list.style.paddingBottom).toBe('300px');
+    expect(list.style.height).toBe('1050px');
+    expect((list.firstElementChild as HTMLElement).style.transform).toBe('translateY(50px)');
+    expect((list.firstElementChild as HTMLElement).style.height).toBe('200px');
   });
 
   it('retains the scroll listener and observer while the list grows', async () => {
@@ -139,7 +143,7 @@ describe('VirtualList', () => {
     await render(200);
     await scrollTo(5000);
     expect(rows()).toContain('100@100');
-    expect(observe).toHaveBeenCalledTimes(1);
+    expect(observe).toHaveBeenCalledTimes(2);
     expect(disconnect).not.toHaveBeenCalled();
     expect(add.mock.calls.filter(([name]) => name === 'scroll')).toHaveLength(1);
     await render(0);
@@ -147,6 +151,35 @@ describe('VirtualList', () => {
     await render(4);
     await scrollTo(0);
     expect(rows()).toEqual(['0@0', '1@1', '2@2', '3@3']);
+  });
+
+  it('avoids getBoundingClientRect calls on scroll frames and same-length fixed-height re-renders', async () => {
+    const scrollerRect = vi.fn(() => ({ top: 0 }) as DOMRect);
+    const listRect = vi.fn(() => ({ top: -scroller.scrollTop }) as DOMRect);
+    scroller.getBoundingClientRect = scrollerRect;
+    Object.defineProperty(HTMLDivElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: listRect,
+    });
+
+    await render(2000);
+    // Flush initial measurement frame that populates cachedOffsetTop.
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    scrollerRect.mockClear();
+    listRect.mockClear();
+
+    await scrollTo(5_000);
+    await scrollTo(10_000);
+    await scrollTo(25_000);
+    expect(rows()).toContain('500@500');
+    expect(scrollerRect).not.toHaveBeenCalled();
+    expect(listRect).not.toHaveBeenCalled();
+
+    // Re-rendering with a brand-new array of the same length keeps the fixed layout memoized.
+    await render(2000);
+    await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
+    expect(scrollerRect).not.toHaveBeenCalled();
+    expect(listRect).not.toHaveBeenCalled();
   });
 
   it('shows the rows that are left when the list gets shorter', async () => {

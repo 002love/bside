@@ -102,10 +102,10 @@ function HeatmapTooltip({ children, rowStep }: { children: ReactNode; rowStep: n
   useEffect(() => {
     if (!visible) return;
     const hide = () => setActive(null);
-    window.addEventListener('scroll', hide, true);
-    window.addEventListener('resize', hide);
+    window.addEventListener('scroll', hide, { capture: true, passive: true });
+    window.addEventListener('resize', hide, { passive: true });
     return () => {
-      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('scroll', hide, { capture: true });
       window.removeEventListener('resize', hide);
     };
   }, [visible]);

@@ -1,8 +1,9 @@
-import type { MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { ListenAlongButton, PlayableCover } from '@/components/PlaybackActions';
 import { trackProgress } from '@/components/friend/friendStats';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
+import { useLiveClock } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
 import type { LiveFriendItem } from '@/types/api';
@@ -19,24 +20,56 @@ const RECORD_CLASS = 'relative aspect-[1.66] self-center [grid-area:record]';
 export interface LiveCardProps {
   friend: LiveFriendItem;
   avatarUrl: string | null;
-  now: number;
+  /** Optional clock override (primarily for deterministic unit tests). */
+  now?: number;
   onOpenFriend: (userUri: string) => void;
   onContextMenu: (event: MouseEvent, friend: LiveFriendItem) => void;
 }
+
+/** Ticks once a second on its own so neither NowTab nor the rest of LiveCard re-renders. */
+const LiveProgressRing = memo(function LiveProgressRing({
+  timestampMs,
+  durationMs,
+  accent,
+  now: explicitNow,
+}: {
+  timestampMs: number;
+  durationMs: number | null | undefined;
+  accent: string;
+  now?: number;
+}) {
+  const liveNow = useLiveClock(explicitNow === undefined);
+  const played =
+    trackProgress(timestampMs, durationMs ?? null, explicitNow ?? liveNow)?.percent ?? 100;
+
+  return (
+    <div
+      className="absolute inset-[27.5%] rounded-full"
+      style={{
+        background: `conic-gradient(${accent} ${played}%, rgba(255,255,255,0.16) 0)`,
+      }}
+    />
+  );
+});
 
 /**
  * A friend who is playing right now: the sleeve is the song, and the record coming out of it has
  * the friend on its label. The whole card opens their page; its controls sit on top.
  */
-export function LiveCard({ friend, avatarUrl, now, onOpenFriend, onContextMenu }: LiveCardProps) {
+export const LiveCard = memo(function LiveCard({
+  friend,
+  avatarUrl,
+  now,
+  onOpenFriend,
+  onContextMenu,
+}: LiveCardProps) {
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const following = useListenAlongState().isFollowing(friend.user_uri);
-  const played = trackProgress(friend.timestamp_ms, friend.duration_ms, now)?.percent ?? 100;
 
   return (
     <article
       onContextMenu={(event) => onContextMenu(event, friend)}
-      className={cn('group relative', CARD_CLASS)}
+      className={cn('group relative [contain:layout_style]', CARD_CLASS)}
     >
       <h3 className="min-w-0 [grid-area:name] sm:mb-3">
         <button
@@ -57,11 +90,11 @@ export function LiveCard({ friend, avatarUrl, now, onOpenFriend, onContextMenu }
           <div className="record-vinyl absolute inset-0 rounded-full" />
           <div className="record-sheen absolute inset-0 rounded-full opacity-80" />
           {/* How much of the song has played, around the label. */}
-          <div
-            className="absolute inset-[27.5%] rounded-full"
-            style={{
-              background: `conic-gradient(${palette.accent} ${played}%, rgba(255,255,255,0.16) 0)`,
-            }}
+          <LiveProgressRing
+            timestampMs={friend.timestamp_ms}
+            durationMs={friend.duration_ms}
+            accent={palette.accent}
+            now={now}
           />
           <div className="absolute inset-[29.6%] rounded-full bg-[#0d0d11]" />
           <div className="record-label-spin absolute inset-[31%] overflow-hidden rounded-full">
@@ -112,7 +145,7 @@ export function LiveCard({ friend, avatarUrl, now, onOpenFriend, onContextMenu }
       </div>
     </article>
   );
-}
+});
 
 /** The shape of a card while the first friends are loading. */
 export function LiveCardSkeleton() {

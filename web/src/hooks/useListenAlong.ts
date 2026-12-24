@@ -145,6 +145,7 @@ function useListenAlongCore(
   const fallbackTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const stateRef = useRef<ListenAlongState | null>(null);
+  const lastStateJsonRef = useRef<string | null>(null);
   const actionSeqRef = useRef(0);
 
   stateRef.current = state;
@@ -158,6 +159,12 @@ function useListenAlongCore(
 
   const applyState = useCallback((next: ListenAlongState) => {
     if (!mountedRef.current) return;
+    const serialized = JSON.stringify(next);
+    if (serialized === lastStateJsonRef.current) {
+      setLoading(false);
+      return;
+    }
+    lastStateJsonRef.current = serialized;
     stateRef.current = next;
     setState(next);
     setLoading(false);

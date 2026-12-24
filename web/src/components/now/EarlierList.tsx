@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { ListenAlongButton } from '@/components/PlaybackActions';
 import { LIST_ROW_CLASS, SectionHeading } from '@/components/friend/parts';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -13,7 +13,7 @@ export interface EarlierListProps {
 }
 
 /** Friends who are not playing, with the last thing they had on. */
-export function EarlierList({ friends, avatarMap, onOpenFriend, onContextMenu }: EarlierListProps) {
+export const EarlierList = memo(function EarlierList({ friends, avatarMap, onOpenFriend, onContextMenu }: EarlierListProps) {
   return (
     <section className="min-w-0">
       <SectionHeading title="Earlier" />
@@ -30,6 +30,7 @@ export function EarlierList({ friends, avatarMap, onOpenFriend, onContextMenu }:
                 friend.user_image_url ?? lookupAvatar(avatarMap, friend.user_uri, friend.user_name)
               }
               size="md"
+              disableCrossfade
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline gap-2">
@@ -62,4 +63,4 @@ export function EarlierList({ friends, avatarMap, onOpenFriend, onContextMenu }:
       </ul>
     </section>
   );
-}
+});

@@ -332,6 +332,105 @@ const HistoryListenRow = memo(function HistoryListenRow({
   );
 });
 
+interface HistoryVirtualListProps {
+  flatRows: VirtualHistoryRow[];
+  offsets: number[];
+  totalHeight: number;
+  avatarMap: AvatarMap;
+  canAutoLoad: boolean;
+  onNearEnd: () => void;
+  onSelectPlaylist?: (contextUri: string) => void;
+  onOpenFriend?: (userUri: string) => void;
+  onOpenContextMenu: (e: React.MouseEvent, target: TrackContextMenuTarget) => void;
+}
+
+const HistoryVirtualList = memo(function HistoryVirtualList({
+  flatRows,
+  offsets,
+  totalHeight,
+  avatarMap,
+  canAutoLoad,
+  onNearEnd,
+  onSelectPlaylist,
+  onOpenFriend,
+  onOpenContextMenu,
+}: HistoryVirtualListProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const { start: windowStart, end: windowEnd } = useVirtualWindow(listRef, offsets);
+  const nearEnd = windowEnd >= flatRows.length - 12;
+
+  useEffect(() => {
+    if (canAutoLoad && flatRows.length > 0 && nearEnd) {
+      onNearEnd();
+    }
+  }, [canAutoLoad, flatRows.length, nearEnd, onNearEnd]);
+
+  const visibleSlice = flatRows.slice(windowStart, windowEnd);
+
+  return (
+    <div
+      ref={listRef}
+      className="mt-3"
+      style={{
+        position: 'relative',
+        height: totalHeight,
+        overflowAnchor: 'none',
+      }}
+    >
+      {visibleSlice.map((row, idx) => {
+        const y = offsets[windowStart + idx] ?? 0;
+        const rowStyle = {
+          position: 'absolute' as const,
+          top: 0,
+          left: 0,
+          right: 0,
+          height: row.height,
+          transform: `translateY(${y}px)`,
+          contain: 'layout style' as const,
+        };
+
+        if (row.kind === 'day') {
+          return (
+            <div
+              key={row.key}
+              style={rowStyle}
+              className={cn(
+                'flex items-center gap-3',
+                row.isFirst ? 'h-[34px] pb-1.5' : 'h-[56px] pt-5 pb-1.5',
+              )}
+            >
+              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-white">
+                {row.label}
+              </h2>
+              <div className="h-px flex-1 bg-white/[0.07]" />
+              <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+                {row.count} {row.count === 1 ? 'listen' : 'listens'}
+              </span>
+            </div>
+          );
+        }
+
+        const userAvatarUrl =
+          row.item.user_image_url ??
+          lookupAvatar(avatarMap, row.item.user_uri, row.item.user_name);
+
+        return (
+          <div key={row.key} style={rowStyle}>
+            <HistoryListenRow
+              item={row.item}
+              isLastInGroup={row.isLastInGroup}
+              userAvatarUrl={userAvatarUrl}
+              onSelectPlaylist={onSelectPlaylist}
+              onOpenFriend={onOpenFriend}
+              onOpenContextMenu={onOpenContextMenu}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export const HistoryTab = memo(function HistoryTab({
   selectedUsers,
   days,
@@ -350,7 +449,6 @@ export const HistoryTab = memo(function HistoryTab({
   const [loadingMore, setLoadingMore] = useState(false);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
-  const listRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   // Both request paths commit to the same snapshot before React schedules the next render.
   const historyRef = useRef(history);
@@ -502,16 +600,13 @@ export const HistoryTab = memo(function HistoryTab({
     return { flatRows: rows, offsets: nextOffsets, totalHeight: y };
   }, [dayGroups]);
 
-  const { start: windowStart, end: windowEnd } = useVirtualWindow(listRef, offsets);
-
   const canAutoLoad = history.url === firstPageUrl && hasMore && !loading && !loadingMore && !moreFailed;
-  const nearEnd = windowEnd >= flatRows.length - 12;
+  const handleNearEnd = useCallback(() => {
+    void handleLoadMore();
+  }, [handleLoadMore]);
+
   useEffect(() => {
     if (!canAutoLoad || !flatRows.length) return;
-    if (nearEnd) {
-      void handleLoadMore();
-      return;
-    }
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -522,7 +617,7 @@ export const HistoryTab = memo(function HistoryTab({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [canAutoLoad, nearEnd, flatRows.length, handleLoadMore]);
+  }, [canAutoLoad, flatRows.length, handleLoadMore]);
 
   const handleExportCsv = useCallback(() => {
     if (filteredItems.length === 0) return;
@@ -576,10 +671,6 @@ export const HistoryTab = memo(function HistoryTab({
     : total > 0
       ? `${total.toLocaleString()} ${total === 1 ? 'listen' : 'listens'}`
       : `${items.length.toLocaleString()} ${items.length === 1 ? 'listen' : 'listens'}`;
-
-  const topSpacerHeight = offsets[windowStart] ?? 0;
-  const bottomSpacerHeight = Math.max(0, totalHeight - (offsets[windowEnd] ?? totalHeight));
-  const visibleSlice = flatRows.slice(windowStart, windowEnd);
 
   return (
     <div className="w-full bg-[#09090b] px-6 pt-1 pb-6 lg:px-8">
@@ -693,53 +784,17 @@ export const HistoryTab = memo(function HistoryTab({
           </div>
 
           {/* Virtualized Day Groups & Track Rows */}
-          <div ref={listRef} className="mt-3">
-            {topSpacerHeight > 0 && (
-              <div style={{ height: topSpacerHeight }} aria-hidden="true" />
-            )}
-
-            {visibleSlice.map((row) => {
-              if (row.kind === 'day') {
-                return (
-                  <div
-                    key={row.key}
-                    className={cn(
-                      'flex items-center gap-3',
-                      row.isFirst ? 'h-[34px] pb-1.5' : 'h-[56px] pt-5 pb-1.5',
-                    )}
-                  >
-                    <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-white">
-                      {row.label}
-                    </h2>
-                    <div className="h-px flex-1 bg-white/[0.07]" />
-                    <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
-                      {row.count} {row.count === 1 ? 'listen' : 'listens'}
-                    </span>
-                  </div>
-                );
-              }
-
-              const userAvatarUrl =
-                row.item.user_image_url ??
-                lookupAvatar(avatarMap, row.item.user_uri, row.item.user_name);
-
-              return (
-                <HistoryListenRow
-                  key={row.key}
-                  item={row.item}
-                  isLastInGroup={row.isLastInGroup}
-                  userAvatarUrl={userAvatarUrl}
-                  onSelectPlaylist={onSelectPlaylist}
-                  onOpenFriend={onOpenFriend}
-                  onOpenContextMenu={openTrackMenu}
-                />
-              );
-            })}
-
-            {bottomSpacerHeight > 0 && (
-              <div style={{ height: bottomSpacerHeight }} aria-hidden="true" />
-            )}
-          </div>
+          <HistoryVirtualList
+            flatRows={flatRows}
+            offsets={offsets}
+            totalHeight={totalHeight}
+            avatarMap={avatarMap}
+            canAutoLoad={canAutoLoad}
+            onNearEnd={handleNearEnd}
+            onSelectPlaylist={onSelectPlaylist}
+            onOpenFriend={onOpenFriend}
+            onOpenContextMenu={openTrackMenu}
+          />
         </div>
       )}
 

@@ -189,7 +189,13 @@ function SongRow({
       onDragEnd={onDrop}
       className="group relative flex items-center gap-3.5 bg-[var(--bg-canvas)] py-2"
     >
-      <CoverArt src={song.cover_url} alt={song.name} size="md" className="rounded-[4px]" />
+      <CoverArt
+        src={song.cover_url}
+        alt={song.name}
+        size="md"
+        disableCrossfade
+        className="rounded-[4px]"
+      />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px] font-medium text-white">{song.name}</div>
         <div className="mt-0.5 truncate text-[14px] text-[var(--ink-secondary)]">

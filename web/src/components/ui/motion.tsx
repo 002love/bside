@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { cn } from '@/lib/utils';
-import { accentFadeVars, type AccentPalette } from '@/lib/extractColor';
+import type { AccentPalette } from '@/lib/extractColor';
 
 export const SPRING_SNAPPY = {
   type: 'spring' as const,
@@ -92,12 +92,6 @@ export function AmbientArtGlow({
 
   const gradientStyle = palette
     ? {
-        ...accentFadeVars(
-          `rgba(${palette.rgb}, ${topAlpha})`,
-          `rgba(${palette.rgb}, ${midAlpha})`,
-          palette.wash,
-          palette.washMid,
-        ),
         background:
           `radial-gradient(ellipse 90% 100% at 15% 0%, rgba(${palette.rgb}, ${topAlpha}) 0%, rgba(${palette.rgb}, ${midAlpha}) 48%, rgba(9, 9, 11, 0) 85%), linear-gradient(180deg, ${palette.wash} 0%, ${palette.washMid} 42%, #09090b 100%)`,
       }

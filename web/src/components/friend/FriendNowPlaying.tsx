@@ -279,9 +279,9 @@ function LiveProgress({ track, palette }: { track: HeroTrack; palette: AccentPal
       <span>{formatDuration(progress.elapsedMs)}</span>
       <div className="h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-white/[0.14]">
         <div
-          className="h-full rounded-full transition-[width,background-color] duration-1000 ease-linear"
+          className="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-1000 ease-linear"
           style={{
-            width: `${progress.percent}%`,
+            transform: `scaleX(${progress.percent / 100})`,
             backgroundColor: palette.accent,
             boxShadow: `0 0 12px ${palette.soft}`,
           }}

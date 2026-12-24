@@ -109,6 +109,7 @@ export function SettingsDialog({
   const [scrolled, setScrolled] = useState(false);
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const contentRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   const selectTab = (next: SettingsTab, focus = false) => {
@@ -128,6 +129,22 @@ export function SettingsDialog({
 
   useEffect(() => {
     if (open) tabRefs.current[tab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [open, tab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = panelRef.current;
+    if (!el) return;
+    let isScrolled = el.scrollTop > 2;
+    setScrolled((prev) => (prev === isScrolled ? prev : isScrolled));
+    const onScroll = () => {
+      const next = el.scrollTop > 2;
+      if (next === isScrolled) return;
+      isScrolled = next;
+      setScrolled(next);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
   }, [open, tab]);
 
   const name = profile?.display_name || profile?.username;
@@ -329,10 +346,10 @@ export function SettingsDialog({
                   <div
                     // A page starts at its top, wherever the last one was left.
                     key={tab}
+                    ref={panelRef}
                     id="settings-panel"
                     role="tabpanel"
                     aria-labelledby={`settings-tab-${tab}`}
-                    onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}
                     className="h-full animate-[bsideFadeIn_180ms_ease-out] overflow-x-hidden overflow-y-auto overscroll-contain pt-[var(--settings-bar)]"
                   >
                     {page}

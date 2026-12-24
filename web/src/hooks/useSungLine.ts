@@ -25,6 +25,8 @@ export function useSungLine(
   isRunning: boolean,
   /** Another line is being sung. */
   onLine?: () => void,
+  /** Changes whenever the playback clock re-anchors (e.g. restart/seek to the same positionMs). */
+  anchorKey?: string | number,
 ): SungLine {
   const { offsetMs } = useLyricsPrefs();
   const isSynced = lyrics?.sync_type === 'synced';
@@ -34,11 +36,11 @@ export function useSungLine(
   }, [lyrics, isSynced]);
   const cues = useMemo(() => (isSynced ? lineCues(lines) : []), [lines, isSynced]);
 
-  const getPositionMs = useSongClock(positionMs, isRunning, lyrics?.track_uri);
-  const reportedMsRef = useRef(positionMs);
+  const getPositionMs = useSongClock(positionMs, isRunning, lyrics?.track_uri, anchorKey);
+  const reportedRef = useRef({ baseMs: positionMs, anchorKey });
   useEffect(() => {
-    reportedMsRef.current = positionMs;
-  }, [positionMs]);
+    reportedRef.current = { baseMs: positionMs, anchorKey };
+  }, [positionMs, anchorKey]);
 
   const reported = useMemo(
     () => findActiveLyricIndex(cues, positionMs, offsetMs),
@@ -48,27 +50,33 @@ export function useSungLine(
   const [ticked, setTicked] = useState<{
     cues: SungLine['cues'];
     baseMs: number;
+    anchorKey: string | number | undefined;
     offsetMs: number;
     index: number;
   } | null>(null);
   const activeIndex =
-    ticked && ticked.cues === cues && ticked.baseMs === positionMs && ticked.offsetMs === offsetMs
+    ticked &&
+    ticked.cues === cues &&
+    ticked.baseMs === positionMs &&
+    ticked.anchorKey === anchorKey &&
+    ticked.offsetMs === offsetMs
       ? ticked.index
       : reported;
 
   useEffect(() => {
     if (!isRunning || cues.length === 0) return;
     const timer = window.setInterval(() => {
-      const baseMs = reportedMsRef.current;
+      const { baseMs, anchorKey: currentAnchorKey } = reportedRef.current;
       const index = findActiveLyricIndex(cues, getPositionMs());
       setTicked((prev) =>
         prev &&
         prev.cues === cues &&
         prev.baseMs === baseMs &&
+        prev.anchorKey === currentAnchorKey &&
         prev.offsetMs === offsetMs &&
         prev.index === index
           ? prev
-          : { cues, baseMs, offsetMs, index },
+          : { cues, baseMs, anchorKey: currentAnchorKey, offsetMs, index },
       );
     }, TICK_MS);
     return () => window.clearInterval(timer);
