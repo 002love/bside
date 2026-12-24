@@ -21,6 +21,8 @@ use url::Url;
 
 mod links;
 mod update;
+#[cfg(target_os = "linux")]
+mod webkit;
 
 struct AppState {
     server: Arc<Mutex<Option<EmbeddedServerHandle>>>,
@@ -158,11 +160,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        // Avoid WebKitGTK DMA-BUF / EGL crashes on Arch Linux, Wayland, and NVIDIA/Mesa setups
-        // unless the user explicitly configured this variable.
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
+        webkit::choose_renderer();
         // An AppImage unpacks itself first where FUSE is missing. After an update the new one is
         // started without the option that said so.
         if std::env::var_os("APPDIR")
@@ -243,6 +241,8 @@ fn main() {
                     }
                 })
                 .build()?;
+            #[cfg(target_os = "linux")]
+            webkit::avoid_fullscreen_crash(app.handle());
             links::follow(app.handle(), url);
 
             match setup_tray(app) {

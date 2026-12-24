@@ -27,3 +27,7 @@ url = "2"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+# The same one that Tauri draws with, for a setting that Tauri does not pass on.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3"
