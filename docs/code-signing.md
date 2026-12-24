@@ -15,7 +15,7 @@ Only files that are built from the source code in this repository, by [GitHub Ac
 
 ## Privacy
 
-bside has no telemetry. It contacts other servers for the features you use, and once a day it asks GitHub for the newest version, which you can turn off. [Data and privacy](privacy.md) lists every server and what it gets to see.
+bside has no telemetry. It contacts other servers for the features you use, and it asks GitHub for the newest version when it starts and every 6 hours after that, which you can turn off. [Data and privacy](privacy.md) lists every server and what it gets to see.
 
 ## Check a file yourself
 

@@ -12,6 +12,8 @@ fn hub(distribution: Distribution, latest: Option<&str>) -> UpdateHub {
     )
 }
 
+const HOUR_MS: i64 = 60 * 60 * 1000;
+
 const FOR_EVERYONE: &str = r#"{"version":"999.1.0","platforms":{
     "darwin-aarch64-app":{"url":"a","signature":"b"},
     "darwin-x86_64-app":{"url":"a","signature":"b"},
@@ -134,18 +136,38 @@ async fn a_failed_check_keeps_the_last_result_and_waits() {
     }
     assert_eq!(hub.status().latest.as_deref(), Some("999.0.0"));
     assert!(!hub.check_is_due(now));
-    assert!(hub.check_is_due(now + 2 * RETRY_AFTER_FAILURE_MS));
+    assert!(hub.check_is_due(now + 2 * HOUR_MS));
 }
 
-#[test]
-fn checks_are_due_once_a_day_and_only_when_wanted() {
-    let hub = hub(Distribution::Cli, None);
-    hub.inner().stored.checked_at_ms = Some(1_000);
-    assert!(!hub.check_is_due(1_000 + CHECK_EVERY_MS - 1));
-    assert!(hub.check_is_due(1_000 + CHECK_EVERY_MS));
+#[tokio::test]
+async fn checks_are_due_every_six_hours_and_only_when_wanted() {
+    let mut hub = hub(Distribution::Cli, None);
+    hub.manifest_url = serve(200, FOR_EVERYONE).await;
+    hub.check_now().await.unwrap();
+    let checked_at = hub.status().checked_at_ms.unwrap();
+    assert!(!hub.check_is_due(checked_at + 6 * HOUR_MS - 1));
+    assert!(hub.check_is_due(checked_at + 6 * HOUR_MS));
     assert!(hub.check_is_due(0), "the clock was set back");
     hub.inner().stored.check_enabled = false;
-    assert!(!hub.check_is_due(1_000 + CHECK_EVERY_MS));
+    assert!(!hub.check_is_due(checked_at + 6 * HOUR_MS));
+}
+
+#[tokio::test]
+async fn every_start_checks_once_however_fresh_the_last_result_is() {
+    let mut hub = hub(Distribution::Cli, None);
+    hub.manifest_url = serve(200, FOR_EVERYONE).await;
+    let now = Utc::now().timestamp_millis();
+    hub.inner().stored = Stored {
+        check_enabled: false,
+        checked_at_ms: Some(now - 1),
+        ..Stored::default()
+    };
+    assert!(!hub.check_is_due(now), "not wanted");
+    hub.inner().stored.check_enabled = true;
+    assert!(hub.check_is_due(now));
+
+    hub.check_now().await.unwrap();
+    assert!(!hub.check_is_due(Utc::now().timestamp_millis()));
 }
 
 #[tokio::test]

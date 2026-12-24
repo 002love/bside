@@ -52,5 +52,5 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined |
 | `GET /jam/search`, `POST /jam/{queue,queue/move,queue/remove}` | The queue everyone in it shares |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | Sign-in state |
-| `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, daily check, update of the desktop app |
+| `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, automatic check, update of the desktop app |
 
