@@ -516,6 +516,8 @@ version = "0.28.1"
 dependencies = [
  "anyhow",
  "bside",
+ "gdkwayland-sys",
+ "gtk",
  "objc2",
  "objc2-app-kit",
  "open",
