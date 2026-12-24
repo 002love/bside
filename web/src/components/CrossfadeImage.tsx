@@ -1,5 +1,15 @@
-import { memo, useEffect, useState, type ReactNode, type SyntheticEvent } from 'react';
-import { decodeImage, isImageReady, loadImage } from '@/lib/imageCache';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+  type SyntheticEvent,
+} from 'react';
+import { isThumbClassName, spotifyCoverUrl } from '@/lib/coverUrl';
+import { decodeImage, isImageReady, markImageReady } from '@/lib/imageCache';
 import {
   frontLayer,
   initLayers,
@@ -7,11 +17,14 @@ import {
   markReady,
   settle,
   showSource,
+  type LayerState,
 } from '@/lib/imageLayers';
 import { cn } from '@/lib/utils';
 
 /** Matches `.animate-cover-in` in index.css. */
 const FADE_MS = 240;
+
+export type CrossfadeImageSize = 'thumb' | 'full';
 
 export interface CrossfadeImageProps {
   src?: string | null;
@@ -25,6 +38,70 @@ export interface CrossfadeImageProps {
    * Use for static list rows (e.g. virtualized History) where `src` never swaps in place.
    */
   disableCrossfade?: boolean;
+  /**
+   * Hint for Spotify cover resolution. `'thumb'` uses 300x300 (falling back to the
+   * original URL on error); `'full'` always uses the original URL. When omitted,
+   * conservatively inferred from explicit small (`<= 96px`) container classes.
+   */
+  imageSize?: CrossfadeImageSize;
+}
+
+function hasFullBoxClasses(className: string): boolean {
+  const tokens = className.trim().split(/\s+/);
+  return tokens.includes('w-full') && tokens.includes('h-full');
+}
+
+/**
+ * Conservatively checks the enclosing container's Tailwind classes without forcing
+ * layout/reflow. Walks up at most one `h-full w-full` fill wrapper (e.g. `UserAvatar`).
+ */
+function detectThumbFromParent(el: HTMLElement | null): boolean {
+  const parent = el?.parentElement;
+  if (!parent) return false;
+  const parentClass = typeof parent.className === 'string' ? parent.className : '';
+  if (isThumbClassName(parentClass)) return true;
+  if (hasFullBoxClasses(parentClass)) {
+    const grand = parent.parentElement;
+    if (!grand) return false;
+    const grandClass = typeof grand.className === 'string' ? grand.className : '';
+    return isThumbClassName(grandClass);
+  }
+  return false;
+}
+
+function resolveStaticImageSize(
+  imageSize: CrossfadeImageSize | undefined,
+  imgClassName: string | undefined,
+): CrossfadeImageSize | null {
+  if (imageSize) return imageSize;
+  if (imgClassName && isThumbClassName(imgClassName)) return 'thumb';
+  if (typeof window === 'undefined') return 'full';
+  return null;
+}
+
+function useContainerImageSize(
+  src: string | null,
+  imageSize: CrossfadeImageSize | undefined,
+  imgClassName: string | undefined,
+): {
+  resolvedSize: CrossfadeImageSize | null;
+  waitingDetect: boolean;
+  probeRef: RefObject<HTMLElement | null>;
+} {
+  const staticSize = resolveStaticImageSize(imageSize, imgClassName);
+  const [detectedSize, setDetectedSize] = useState<CrossfadeImageSize | null>(null);
+  const probeRef = useRef<HTMLElement | null>(null);
+  const resolvedSize = staticSize ?? detectedSize;
+  const canRewrite = Boolean(src && spotifyCoverUrl(src, 'thumb') !== src);
+  const waitingDetect = resolvedSize === null && canRewrite;
+
+  useLayoutEffect(() => {
+    if (!waitingDetect) return;
+    if (!probeRef.current) return;
+    setDetectedSize(detectThumbFromParent(probeRef.current) ? 'thumb' : 'full');
+  }, [waitingDetect]);
+
+  return { resolvedSize, waitingDetect, probeRef };
 }
 
 function StaticImage({
@@ -32,22 +109,60 @@ function StaticImage({
   alt,
   fallback,
   imgClassName,
+  imageSize,
 }: Omit<CrossfadeImageProps, 'disableCrossfade'>) {
+  const rawTarget = src || null;
+  const { resolvedSize, waitingDetect, probeRef } = useContainerImageSize(
+    rawTarget,
+    imageSize,
+    imgClassName,
+  );
+  const [fallbackToOriginalFor, setFallbackToOriginalFor] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const target = src || null;
+
+  if (waitingDetect) {
+    return (
+      <span
+        ref={probeRef as RefObject<HTMLSpanElement | null>}
+        className="hidden"
+        aria-hidden="true"
+      />
+    );
+  }
+
+  const preferredSrc =
+    rawTarget && resolvedSize === 'thumb' ? spotifyCoverUrl(rawTarget, 'thumb') : rawTarget;
+  const target =
+    preferredSrc &&
+    rawTarget &&
+    preferredSrc !== rawTarget &&
+    fallbackToOriginalFor === preferredSrc
+      ? rawTarget
+      : preferredSrc;
 
   if (!target || failedSrc === target) {
-    return <div className="absolute inset-0">{fallback}</div>;
+    return (
+      <div ref={probeRef as RefObject<HTMLDivElement | null>} className="absolute inset-0">
+        {fallback}
+      </div>
+    );
   }
 
   return (
     <img
+      ref={probeRef as RefObject<HTMLImageElement | null>}
       src={target}
       alt={alt}
       loading="lazy"
       decoding="async"
       draggable={false}
-      onError={() => setFailedSrc(target)}
+      onError={() => {
+        if (preferredSrc && rawTarget && target === preferredSrc && preferredSrc !== rawTarget) {
+          setFallbackToOriginalFor(preferredSrc);
+        } else {
+          setFailedSrc(target);
+        }
+      }}
       className={cn('absolute inset-0 h-full w-full object-cover', imgClassName)}
     />
   );
@@ -65,6 +180,7 @@ export const CrossfadeImage = memo(function CrossfadeImage({
   fallback,
   imgClassName,
   disableCrossfade = false,
+  imageSize,
 }: CrossfadeImageProps) {
   if (disableCrossfade) {
     return (
@@ -73,6 +189,7 @@ export const CrossfadeImage = memo(function CrossfadeImage({
         alt={alt}
         fallback={fallback}
         imgClassName={imgClassName}
+        imageSize={imageSize}
       />
     );
   }
@@ -82,23 +199,50 @@ export const CrossfadeImage = memo(function CrossfadeImage({
       alt={alt}
       fallback={fallback}
       imgClassName={imgClassName}
+      imageSize={imageSize}
     />
   );
 });
+
+const EMPTY_LAYERS: LayerState = { target: null, layers: [], nextId: 0 };
 
 function AnimatedCrossfadeImage({
   src,
   alt,
   fallback,
   imgClassName,
+  imageSize,
 }: Omit<CrossfadeImageProps, 'disableCrossfade'>) {
-  const target = src || null;
-  const [state, setState] = useState(() => initLayers(target, isImageReady(target)));
+  const rawTarget = src || null;
+  const { resolvedSize, waitingDetect, probeRef } = useContainerImageSize(
+    rawTarget,
+    imageSize,
+    imgClassName,
+  );
+  const [fallbackToOriginalFor, setFallbackToOriginalFor] = useState<string | null>(null);
+
+  const preferredSrc =
+    rawTarget && resolvedSize === 'thumb' ? spotifyCoverUrl(rawTarget, 'thumb') : rawTarget;
+  const target =
+    preferredSrc &&
+    rawTarget &&
+    preferredSrc !== rawTarget &&
+    fallbackToOriginalFor === preferredSrc
+      ? rawTarget
+      : preferredSrc;
+
+  const [state, setState] = useState<LayerState>(() =>
+    waitingDetect ? EMPTY_LAYERS : initLayers(target, isImageReady(target)),
+  );
 
   // Adjust state while rendering (rather than in an effect), so the old picture
   // is never committed without the incoming layer on top of it.
-  if (state.target !== target) {
-    setState(showSource(state, target, isImageReady(target)));
+  if (!waitingDetect) {
+    if (state.layers.length === 0) {
+      setState(initLayers(target, isImageReady(target)));
+    } else if (state.target !== target) {
+      setState(showSource(state, target, isImageReady(target)));
+    }
   }
 
   const front = frontLayer(state);
@@ -113,16 +257,27 @@ function AnimatedCrossfadeImage({
     return () => window.clearTimeout(timer);
   }, [front, bottomId]);
 
+  if (state.layers.length === 0) {
+    return (
+      <span
+        ref={probeRef as RefObject<HTMLSpanElement | null>}
+        className="hidden"
+        aria-hidden="true"
+      />
+    );
+  }
+
   const handleLoad = (id: number, url: string) => (event: SyntheticEvent<HTMLImageElement>) => {
     const img = event.currentTarget;
-    void decodeImage(img).then(() => setState((s) => markReady(s, id)));
-    // Register it so a remount (or the color extractor) finds it ready.
-    void loadImage(url).catch(() => undefined);
+    void decodeImage(img).then(() => {
+      markImageReady(url, img);
+      setState((s) => markReady(s, id));
+    });
   };
 
   return (
     <>
-      {state.layers.map((layer) => {
+      {state.layers.map((layer, index) => {
         const isFront = layer.id === front?.id;
         const className = cn(
           'absolute inset-0',
@@ -136,6 +291,7 @@ function AnimatedCrossfadeImage({
           return (
             <div
               key={layer.id}
+              ref={index === 0 ? (probeRef as RefObject<HTMLDivElement | null>) : undefined}
               aria-hidden={!isFront}
               className={className}
               onAnimationEnd={onAnimationEnd}
@@ -148,13 +304,27 @@ function AnimatedCrossfadeImage({
         return (
           <img
             key={layer.id}
+            ref={index === 0 ? (probeRef as RefObject<HTMLImageElement | null>) : undefined}
             src={layer.src}
             alt={isFront ? alt : ''}
             aria-hidden={isFront ? undefined : true}
             loading="lazy"
+            decoding="async"
             draggable={false}
             onLoad={layer.ready ? undefined : handleLoad(layer.id, layer.src)}
-            onError={() => setState((s) => markFailed(s, layer.id))}
+            onError={() => {
+              if (
+                preferredSrc &&
+                rawTarget &&
+                layer.src === preferredSrc &&
+                preferredSrc !== rawTarget &&
+                fallbackToOriginalFor !== preferredSrc
+              ) {
+                setFallbackToOriginalFor(preferredSrc);
+              } else {
+                setState((s) => markFailed(s, layer.id));
+              }
+            }}
             onAnimationEnd={onAnimationEnd}
             className={cn('h-full w-full object-cover', className, imgClassName)}
           />

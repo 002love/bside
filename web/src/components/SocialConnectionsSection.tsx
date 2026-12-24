@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowUpDown,
@@ -10,7 +10,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { SPRING_SNAPPY, StaggerItem } from '@/components/ui/motion';
+import { SPRING_SNAPPY } from '@/components/ui/motion';
+import { VirtualList } from '@/components/ui/VirtualList';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
@@ -80,6 +81,259 @@ interface UnifiedChangeItem {
   summary?: string;
 }
 
+const SOCIAL_ROW_PX = 52;
+
+interface SocialChangeRowProps {
+  item: UnifiedChangeItem;
+  avatarMap: AvatarMap;
+  isLast: boolean;
+  onSelectFriend?: (userUri: string) => void;
+}
+
+const SocialChangeRow = memo(function SocialChangeRow({
+  item,
+  avatarMap,
+  isLast,
+  onSelectFriend,
+}: SocialChangeRowProps) {
+  const isAdded = item.kind === 'added';
+  const avatarUrl =
+    item.targetImageUrl ??
+    (item.targetUri
+      ? lookupAvatar(avatarMap, item.targetUri, item.targetName)
+      : null);
+  const spotifyUrl = item.targetUri ? spotifyUriToUrl(item.targetUri) : null;
+
+  return (
+    <div
+      className={cn(
+        'group -mx-2.5 flex h-[52px] items-center justify-between gap-3 rounded-[8px] px-2.5 transition-colors hover:bg-white/[0.055]',
+        !isLast && 'border-b border-white/[0.055]',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span
+          className={cn(
+            'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
+            isAdded
+              ? 'bg-[var(--accent-sage)]/15 text-[var(--accent-sage)]'
+              : 'bg-[var(--danger)]/15 text-[var(--danger)]',
+          )}
+        >
+          {isAdded ? (
+            <Plus className="h-3 w-3 stroke-[2.5]" />
+          ) : (
+            <Minus className="h-3 w-3 stroke-[2.5]" />
+          )}
+        </span>
+
+        {item.targetUri && (
+          <UserAvatar
+            name={item.targetName}
+            imageUrl={avatarUrl}
+            size="sm"
+            disableCrossfade
+          />
+        )}
+
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-x-2">
+            {item.isTrackedFriend && item.targetUri && onSelectFriend ? (
+              <button
+                type="button"
+                onClick={() => onSelectFriend(item.targetUri!)}
+                className="truncate text-[14px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
+              >
+                {item.targetName}
+              </button>
+            ) : spotifyUrl ? (
+              <a
+                href={spotifyUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="truncate text-[14px] font-medium text-white transition-colors hover:underline"
+              >
+                {item.targetName}
+              </a>
+            ) : (
+              <span className="truncate text-[14px] font-medium text-white">
+                {item.targetName}
+              </span>
+            )}
+
+            <span
+              className={cn(
+                'shrink-0 text-[13px] font-medium',
+                isAdded ? 'text-[var(--accent-sage)]' : 'text-[var(--danger)]',
+              )}
+            >
+              {item.label}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="font-mono text-[12px] text-[var(--ink-secondary)] tabular-nums">
+          {formatRelativeTime(item.timestampMs)}
+        </span>
+        {spotifyUrl && (
+          <a
+            href={spotifyUrl}
+            target="_blank"
+            rel="noreferrer"
+            title="Open in Spotify"
+            aria-label={`Open ${item.targetName} in Spotify`}
+            className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+});
+
+interface SocialEdgeRowProps {
+  item: SocialEdgeItem;
+  subTab: SocialSubTab;
+  avatarMap: AvatarMap;
+  isLast: boolean;
+  onSelectFriend?: (userUri: string) => void;
+}
+
+const SocialEdgeRow = memo(function SocialEdgeRow({
+  item,
+  subTab,
+  avatarMap,
+  isLast,
+  onSelectFriend,
+}: SocialEdgeRowProps) {
+  const avatarUrl =
+    item.target_image_url ??
+    lookupAvatar(avatarMap, item.target_uri, item.target_name);
+  const spotifyUrl = spotifyUriToUrl(item.target_uri);
+  const isRemoved = item.status === 'removed';
+  const removedLabel = subTab === 'following' ? 'Unfollowed' : 'Lost';
+
+  return (
+    <div
+      className={cn(
+        'group -mx-2.5 flex h-[52px] items-center justify-between gap-3 rounded-[8px] px-2.5 transition-colors hover:bg-white/[0.055]',
+        !isLast && 'border-b border-white/[0.055]',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <UserAvatar
+          name={item.target_name}
+          imageUrl={avatarUrl}
+          size="sm"
+          disableCrossfade
+        />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-x-2">
+            {item.is_tracked_friend && onSelectFriend ? (
+              <button
+                type="button"
+                onClick={() => onSelectFriend(item.target_uri)}
+                title={`View ${item.target_name}'s profile`}
+                className={cn(
+                  'truncate text-[14px] font-medium transition-colors hover:text-[var(--accent-ember)] cursor-pointer',
+                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
+                )}
+              >
+                {item.target_name}
+              </button>
+            ) : spotifyUrl ? (
+              <a
+                href={spotifyUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={cn(
+                  'truncate text-[14px] font-medium transition-colors hover:underline',
+                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
+                )}
+              >
+                {item.target_name}
+              </a>
+            ) : (
+              <span
+                className={cn(
+                  'truncate text-[14px] font-medium',
+                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
+                )}
+              >
+                {item.target_name}
+              </span>
+            )}
+
+            {item.is_tracked_friend && (
+              <span
+                className="inline-flex shrink-0 items-center gap-1 text-[12px] text-[var(--ink-secondary)]"
+                title="Tracked in your circle"
+              >
+                <UserCheck className="h-3 w-3" />
+              </span>
+            )}
+
+            {item.target_type === 'artist' && (
+              <span className="shrink-0 text-[12px] text-[var(--ink-secondary)]">Artist</span>
+            )}
+
+            {item.is_mutual && !isRemoved && subTab !== 'mutuals' && (
+              <span className="shrink-0 text-[12px] font-medium text-[var(--accent-blue)]">
+                Mutual
+              </span>
+            )}
+
+            {item.is_new && !isRemoved && (
+              <span className="shrink-0 text-[12px] font-medium text-[var(--accent-sage)]">
+                New
+              </span>
+            )}
+
+            {isRemoved && (
+              <span className="shrink-0 text-[12px] font-medium text-[var(--danger)]">
+                {removedLabel}
+                {item.removed_at_ms
+                  ? ` · ${formatRelativeTime(item.removed_at_ms)}`
+                  : ''}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <span
+          title={
+            item.first_seen_ms
+              ? new Date(item.first_seen_ms).toLocaleString()
+              : undefined
+          }
+          className="text-[12px] text-[var(--ink-secondary)] tabular-nums"
+        >
+          {formatSinceLabel(item)}
+        </span>
+
+        {spotifyUrl && (
+          <a
+            href={spotifyUrl}
+            target="_blank"
+            rel="noreferrer"
+            title="Open in Spotify"
+            aria-label={`Open ${item.target_name} in Spotify`}
+            className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function SocialConnectionsSection({
   userUri,
   userName,
@@ -93,6 +347,7 @@ export function SocialConnectionsSection({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [includeArtists, setIncludeArtists] = useState(false);
 
   const [report, setReport] = useState<UserSocialReport | null>(null);
@@ -284,7 +539,7 @@ export function SocialConnectionsSection({
       }
     }
 
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     if (q) {
       list = list.filter((item) => item.target_name.toLowerCase().includes(q));
     }
@@ -298,7 +553,36 @@ export function SocialConnectionsSection({
       sorted.sort((a, b) => a.target_name.localeCompare(b.target_name));
     }
     return sorted;
-  }, [rawEdgeList, subTab, statusFilter, query, sortMode]);
+  }, [rawEdgeList, subTab, statusFilter, deferredQuery, sortMode]);
+
+  const getChangeKey = useCallback((item: UnifiedChangeItem) => item.key, []);
+  const getEdgeKey = useCallback(
+    (item: SocialEdgeItem) => `${subTab}-${item.target_uri}`,
+    [subTab],
+  );
+  const renderChangeRow = useCallback(
+    (item: UnifiedChangeItem, idx: number) => (
+      <SocialChangeRow
+        item={item}
+        avatarMap={avatarMap}
+        isLast={idx === changeItems.length - 1}
+        onSelectFriend={onSelectFriend}
+      />
+    ),
+    [avatarMap, changeItems.length, onSelectFriend],
+  );
+  const renderEdgeRow = useCallback(
+    (item: SocialEdgeItem, idx: number) => (
+      <SocialEdgeRow
+        item={item}
+        subTab={subTab}
+        avatarMap={avatarMap}
+        isLast={idx === visibleEdges.length - 1}
+        onSelectFriend={onSelectFriend}
+      />
+    ),
+    [subTab, avatarMap, visibleEdges.length, onSelectFriend],
+  );
 
   const counts = report?.counts;
   const changesCount = Math.max(
@@ -521,107 +805,17 @@ export function SocialConnectionsSection({
                 No follower or following changes recorded for {userName} yet.
               </p>
             ) : (
-              <div className="divide-y divide-white/[0.055]">
-                {changeItems.map((item, idx) => {
-                  const isAdded = item.kind === 'added';
-                  const avatarUrl =
-                    item.targetImageUrl ??
-                    (item.targetUri
-                      ? lookupAvatar(avatarMap, item.targetUri, item.targetName)
-                      : null);
-                  const spotifyUrl = item.targetUri ? spotifyUriToUrl(item.targetUri) : null;
-
-                  return (
-                    <StaggerItem key={item.key} index={idx}>
-                      <div className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className={cn(
-                              'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
-                              isAdded
-                                ? 'bg-[var(--accent-sage)]/15 text-[var(--accent-sage)]'
-                                : 'bg-[var(--danger)]/15 text-[var(--danger)]',
-                            )}
-                          >
-                            {isAdded ? (
-                              <Plus className="h-3 w-3 stroke-[2.5]" />
-                            ) : (
-                              <Minus className="h-3 w-3 stroke-[2.5]" />
-                            )}
-                          </span>
-
-                          {item.targetUri && (
-                            <UserAvatar
-                              name={item.targetName}
-                              imageUrl={avatarUrl}
-                              size="sm"
-                            />
-                          )}
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              {item.isTrackedFriend && item.targetUri && onSelectFriend ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onSelectFriend(item.targetUri!)}
-                                  className="truncate text-[14px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
-                                >
-                                  {item.targetName}
-                                </button>
-                              ) : spotifyUrl ? (
-                                <a
-                                  href={spotifyUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="truncate text-[14px] font-medium text-white transition-colors hover:underline"
-                                >
-                                  {item.targetName}
-                                </a>
-                              ) : (
-                                <span className="truncate text-[14px] font-medium text-white">
-                                  {item.targetName}
-                                </span>
-                              )}
-
-                              <span
-                                className={cn(
-                                  'text-[13px] font-medium',
-                                  isAdded ? 'text-[var(--accent-sage)]' : 'text-[var(--danger)]',
-                                )}
-                              >
-                                {item.label}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span className="font-mono text-[12px] text-[var(--ink-secondary)] tabular-nums">
-                            {formatRelativeTime(item.timestampMs)}
-                          </span>
-                          {spotifyUrl && (
-                            <a
-                              href={spotifyUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Open in Spotify"
-                              aria-label={`Open ${item.targetName} in Spotify`}
-                              className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    </StaggerItem>
-                  );
-                })}
-              </div>
+              <VirtualList
+                items={changeItems}
+                rowHeight={SOCIAL_ROW_PX}
+                getKey={getChangeKey}
+                renderRow={renderChangeRow}
+              />
             )
           ) : visibleEdges.length === 0 ? (
             <p className="py-6 text-sm text-[var(--ink-secondary)]">
-              {query.trim()
-                ? `No matches for "${query.trim()}".`
+              {deferredQuery.trim()
+                ? `No matches for "${deferredQuery.trim()}".`
                 : subTab === 'mutuals'
                   ? `No mutual connections found for ${userName}.`
                   : statusFilter === 'new'
@@ -631,129 +825,12 @@ export function SocialConnectionsSection({
                       : `No ${subTab} found for ${userName}.`}
             </p>
           ) : (
-            <div className="divide-y divide-white/[0.055]">
-              {visibleEdges.map((item, idx) => {
-                const avatarUrl =
-                  item.target_image_url ??
-                  lookupAvatar(avatarMap, item.target_uri, item.target_name);
-                const spotifyUrl = spotifyUriToUrl(item.target_uri);
-                const isRemoved = item.status === 'removed';
-                const removedLabel = subTab === 'following' ? 'Unfollowed' : 'Lost';
-
-                return (
-                  <StaggerItem key={`${subTab}-${item.target_uri}`} index={idx}>
-                    <div className="group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <UserAvatar
-                          name={item.target_name}
-                          imageUrl={avatarUrl}
-                          size="sm"
-                        />
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            {item.is_tracked_friend && onSelectFriend ? (
-                              <button
-                                type="button"
-                                onClick={() => onSelectFriend(item.target_uri)}
-                                title={`View ${item.target_name}'s profile`}
-                                className={cn(
-                                  'truncate text-[14px] font-medium transition-colors hover:text-[var(--accent-ember)] cursor-pointer',
-                                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
-                                )}
-                              >
-                                {item.target_name}
-                              </button>
-                            ) : spotifyUrl ? (
-                              <a
-                                href={spotifyUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className={cn(
-                                  'truncate text-[14px] font-medium transition-colors hover:underline',
-                                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
-                                )}
-                              >
-                                {item.target_name}
-                              </a>
-                            ) : (
-                              <span
-                                className={cn(
-                                  'truncate text-[14px] font-medium',
-                                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
-                                )}
-                              >
-                                {item.target_name}
-                              </span>
-                            )}
-
-                            {item.is_tracked_friend && (
-                              <span
-                                className="inline-flex items-center gap-1 text-[12px] text-[var(--ink-secondary)]"
-                                title="Tracked in your circle"
-                              >
-                                <UserCheck className="h-3 w-3" />
-                              </span>
-                            )}
-
-                            {item.target_type === 'artist' && (
-                              <span className="text-[12px] text-[var(--ink-secondary)]">Artist</span>
-                            )}
-
-                            {item.is_mutual && !isRemoved && subTab !== 'mutuals' && (
-                              <span className="text-[12px] font-medium text-[var(--accent-blue)]">
-                                Mutual
-                              </span>
-                            )}
-
-                            {item.is_new && !isRemoved && (
-                              <span className="text-[12px] font-medium text-[var(--accent-sage)]">
-                                New
-                              </span>
-                            )}
-
-                            {isRemoved && (
-                              <span className="text-[12px] font-medium text-[var(--danger)]">
-                                {removedLabel}
-                                {item.removed_at_ms
-                                  ? ` · ${formatRelativeTime(item.removed_at_ms)}`
-                                  : ''}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span
-                          title={
-                            item.first_seen_ms
-                              ? new Date(item.first_seen_ms).toLocaleString()
-                              : undefined
-                          }
-                          className="text-[12px] text-[var(--ink-secondary)] tabular-nums"
-                        >
-                          {formatSinceLabel(item)}
-                        </span>
-
-                        {spotifyUrl && (
-                          <a
-                            href={spotifyUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Open in Spotify"
-                            aria-label={`Open ${item.target_name} in Spotify`}
-                            className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  </StaggerItem>
-                );
-              })}
-            </div>
+            <VirtualList
+              items={visibleEdges}
+              rowHeight={SOCIAL_ROW_PX}
+              getKey={getEdgeKey}
+              renderRow={renderEdgeRow}
+            />
           )}
         </>
       )}

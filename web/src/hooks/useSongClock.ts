@@ -9,12 +9,13 @@ export function useSongClock(
   positionMs: number,
   isRunning: boolean,
   trackUri?: string,
+  anchorKey?: string | number,
 ): () => number {
   const { offsetMs } = useLyricsPrefs();
   const anchorRef = useRef({ baseMs: positionMs, anchoredAt: 0, isRunning: false });
   useLayoutEffect(() => {
     anchorRef.current = { baseMs: positionMs, anchoredAt: performance.now(), isRunning };
-  }, [positionMs, isRunning, trackUri]);
+  }, [positionMs, isRunning, trackUri, anchorKey]);
 
   return useCallback(() => {
     const anchor = anchorRef.current;

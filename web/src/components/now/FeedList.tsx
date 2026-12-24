@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyNote, LIST_ROW_CLASS, LoadError, SectionHeading, SkeletonRows } from '@/components/friend/parts';
 import { sameUser } from '@/components/friend/people';
@@ -25,7 +25,7 @@ export interface FeedListProps {
 }
 
 /** What friends have been up to lately, one fact per row. */
-export function FeedList({
+export const FeedList = memo(function FeedList({
   refreshTick,
   selfUri,
   avatarMap,
@@ -93,6 +93,7 @@ export function FeedList({
                       item.user_image_url ?? lookupAvatar(avatarMap, item.user_uri, item.user_name)
                     }
                     size="md"
+                    disableCrossfade
                   />
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 text-[14px] leading-snug text-[var(--ink-secondary)]">
@@ -119,6 +120,7 @@ export function FeedList({
                       src={item.cover_url}
                       alt=""
                       size="sm"
+                      disableCrossfade
                       className="h-10 w-10 shrink-0 rounded-[6px]"
                     />
                   )}
@@ -130,4 +132,4 @@ export function FeedList({
       )}
     </section>
   );
-}
+});

@@ -71,6 +71,8 @@ export interface LyricsViewProps {
   error: string | null;
   onRetry: () => void;
   positionMs: number;
+  /** Changes whenever the underlying clock re-anchors (e.g. seek/restart to the same positionMs). */
+  clockAnchor?: string | number;
   isActivelyPlaying: boolean;
   isBuffering: boolean;
   canSeek: boolean;
@@ -94,6 +96,7 @@ export function LyricsView({
   error,
   onRetry,
   positionMs,
+  clockAnchor,
   isActivelyPlaying,
   isBuffering,
   canSeek,
@@ -110,6 +113,7 @@ export function LyricsView({
     positionMs,
     isRunning,
     onLine,
+    clockAnchor,
   );
   const trackUri = lyrics?.track_uri ?? null;
   const credit = useMemo(() => formatLyricsCredit(lyrics), [lyrics]);
@@ -118,6 +122,16 @@ export function LyricsView({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const lineRefCallbacks = useMemo(() => {
+    const map = new Map<number, (el: HTMLElement | null) => void>();
+    for (let index = 0; index <= lines.length; index++) {
+      map.set(index, (el: HTMLElement | null) => {
+        if (el) lineRefs.current.set(index, el);
+        else lineRefs.current.delete(index);
+      });
+    }
+    return map;
+  }, [lines.length]);
   /** Where every line was within the text when it was last looked at. */
   const topsRef = useRef<Map<number, number>>(new Map());
   /** Where the text was put. Anywhere else is where the listener has scrolled to. */
@@ -234,19 +248,31 @@ export function LyricsView({
   const lastInputAtRef = useRef(-Infinity);
   const lookAround = useCallback(() => {
     lastTouchedAtRef.current = performance.now();
-    if (!isSynced || !trackUri) return;
+    if (!isSynced || !trackUri || isAway) return;
     const container = scrollRef.current;
     if (container && container.scrollHeight <= container.clientHeight + 2) return;
     setAwayTrackUri(trackUri);
-  }, [isSynced, trackUri]);
+  }, [isSynced, trackUri, isAway]);
 
-  const handleScroll = () => {
-    const top = scrollRef.current?.scrollTop ?? 0;
-    if (Math.abs(top - ownTopRef.current) <= 2) return;
-    if (isAway || performance.now() - lastInputAtRef.current < INPUT_COUNTS_MS) lookAround();
-    // The browser moved it, for reasons of its own.
-    else if (isSynced) focusLine(activeIndex, false);
-  };
+  const handleScrollRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    handleScrollRef.current = () => {
+      const top = scrollRef.current?.scrollTop ?? 0;
+      if (Math.abs(top - ownTopRef.current) <= 2) return;
+      if (isAway || performance.now() - lastInputAtRef.current < INPUT_COUNTS_MS) lookAround();
+      // The browser moved it, for reasons of its own.
+      else if (isSynced) focusLine(activeIndex, false);
+    };
+  }, [isAway, isSynced, activeIndex, lookAround, focusLine]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const onScroll = () => handleScrollRef.current();
+    container.addEventListener('scroll', onScroll, { passive: true });
+    return () => container.removeEventListener('scroll', onScroll);
+  }, [isReadable, trackUri]);
+
   const handleInput = () => {
     lastInputAtRef.current = performance.now();
   };
@@ -334,10 +360,6 @@ export function LyricsView({
   const isCentered = prefs.align === 'center';
   // Somebody who scrolls is looking for a line, so they have to see them.
   const areOthersHidden = prefs.otherLines === 'hidden' && !isAway;
-  const setLineRef = (index: number) => (el: HTMLElement | null) => {
-    if (el) lineRefs.current.set(index, el);
-    else lineRefs.current.delete(index);
-  };
 
   return (
     <motion.div
@@ -356,7 +378,6 @@ export function LyricsView({
         onKeyDown={handleInput}
         onPointerDown={handleInput}
         onFocus={handleInput}
-        onScroll={handleScroll}
         style={{ fontSize: `calc(${ROOM_FONT_SIZE[room]} * ${prefs.size})` }}
         className={cn(
           isAway && activeIndex >= 0 && 'lyrics-scroll-away',
@@ -403,7 +424,7 @@ export function LyricsView({
               return (
                 <LyricsBreak
                   key={`spacer-${index}-${line.start_time_ms ?? index}`}
-                  ref={setLineRef(index)}
+                  ref={lineRefCallbacks.get(index)}
                   startMs={line.start_time_ms ?? 0}
                   endMs={cues[index + 1]?.start_time_ms ?? null}
                   isActive={isActive}
@@ -422,7 +443,7 @@ export function LyricsView({
             return (
               <button
                 key={`line-${index}-${line.start_time_ms ?? index}`}
-                ref={setLineRef(index)}
+                ref={lineRefCallbacks.get(index)}
                 type="button"
                 disabled={!isSeekable}
                 // Keeps the focus where it was, so that Space still pauses the song.
@@ -460,7 +481,7 @@ export function LyricsView({
           })}
 
           {credit && (
-            <p ref={setLineRef(lines.length)} className="mt-8 text-[13px] text-white/45">
+            <p ref={lineRefCallbacks.get(lines.length)} className="mt-8 text-[13px] text-white/45">
               {credit}
             </p>
           )}

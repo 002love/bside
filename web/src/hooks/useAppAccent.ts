@@ -28,6 +28,17 @@ export function restoreAppAccent() {
   }
 }
 
+const ACCENT_IDLE_TIMEOUT_MS = 120;
+
+function scheduleAccentPaint(fn: () => void): () => void {
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(() => fn(), { timeout: ACCENT_IDLE_TIMEOUT_MS });
+    return () => window.cancelIdleCallback?.(id);
+  }
+  const id = window.requestAnimationFrame(() => fn());
+  return () => window.cancelAnimationFrame(id);
+}
+
 /**
  * Gives the whole app the color of the cover in the player: switches, charts, bars, selected
  * things (`--accent-ember` and everything index.css derives from it). Without a cover, or when
@@ -37,17 +48,24 @@ export function useAppAccent(coverUrl: string | null | undefined) {
   useEffect(() => {
     if (!coverUrl) return;
     let active = true;
+    let cancelScheduled: (() => void) | null = null;
+
     void extractPalette(coverUrl).then((palette) => {
       if (!active || !palette) return;
-      paint(palette.accent);
-      try {
-        window.localStorage.setItem(STORAGE_KEY, palette.accent);
-      } catch {
-        // Only this window keeps the color then.
-      }
+      cancelScheduled = scheduleAccentPaint(() => {
+        if (!active) return;
+        paint(palette.accent);
+        try {
+          window.localStorage.setItem(STORAGE_KEY, palette.accent);
+        } catch {
+          // Only this window keeps the color then.
+        }
+      });
     });
+
     return () => {
       active = false;
+      cancelScheduled?.();
     };
   }, [coverUrl]);
 }

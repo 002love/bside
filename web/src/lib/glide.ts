@@ -30,17 +30,31 @@ export interface GlidingLine {
  */
 export function glide(lines: readonly GlidingLine[], roomHeight: number): void {
   if (prefersReducedMotion()) return;
-  for (const { el, from, to, order } of lines) {
+  // Pass 1: read geometry and computed translate for every line before starting any animations
+  // so DOM reads and writes never interleave into forced synchronous layouts.
+  const pending: { el: HTMLElement; delta: number; delay: number }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const { el, from, to, order } = lines[i];
     if (typeof el.animate !== 'function') return;
+    if (from === to) continue;
     const height = el.offsetHeight;
     const isSeen = (top: number) => top < roomHeight && top + height > 0;
-    if (from === to || (!isSeen(from) && !isSeen(to))) continue;
+    if (!isSeen(from) && !isSeen(to)) continue;
     const left = offsetNow(el);
-    el.animate([{ translate: `0 ${from - to + left}px` }, { translate: '0 0' }], {
-      duration: DURATION_MS,
-      easing: EASING,
+    pending.push({
+      el,
+      delta: from - to + left,
       // A line that is still moving goes on at once, otherwise it would stop for a moment.
       delay: left === 0 ? Math.min(MAX_STAGGERED, Math.max(0, order)) * STAGGER_MS : 0,
+    });
+  }
+  // Pass 2: write all animations after all reads have completed.
+  for (let i = 0; i < pending.length; i++) {
+    const { el, delta, delay } = pending[i];
+    el.animate([{ translate: `0 ${delta}px` }, { translate: '0 0' }], {
+      duration: DURATION_MS,
+      easing: EASING,
+      delay,
       fill: 'backwards',
     });
   }

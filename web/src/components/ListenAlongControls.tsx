@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { ChevronDown, Minus, Plus } from 'lucide-react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { Switch } from '@/components/ui/switch';
-import { useListenAlongContext, usePlayerContext } from '@/headless';
+import { useListenAlongState, usePlayerState } from '@/headless';
 import {
   DRIFT_THRESHOLD_PRESETS_MS,
   LATENCY_OFFSET_PRESETS_MS,
@@ -25,8 +25,8 @@ export function ListenAlongSettingsFields({
   accentColor,
 }: ListenAlongSettingsFieldsProps) {
   const selectId = useId();
-  const player = usePlayerContext();
-  const listenAlong = useListenAlongContext();
+  const player = usePlayerState();
+  const listenAlong = useListenAlongState();
 
   const { settings } = listenAlong;
   const busy = listenAlong.pendingAction === 'updateSettings';

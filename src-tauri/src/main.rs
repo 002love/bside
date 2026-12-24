@@ -25,7 +25,6 @@ mod arch;
 mod autostart;
 mod links;
 mod update;
-#[cfg(target_os = "linux")]
 mod webkit;
 
 struct AppState {
@@ -91,7 +90,7 @@ fn bring_to_front(window: &WebviewWindow, page: Option<Url>) {
 }
 
 fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
+    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page))
         .title("bside")
         .inner_size(1280.0, 840.0)
         .min_inner_size(920.0, 620.0)
@@ -111,8 +110,13 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
             } else {
                 NewWindowResponse::Allow
             }
-        })
-        .build()?;
+        });
+    if webkit::is_software_renderer() {
+        builder = builder.initialization_script(
+            "if (document.documentElement) { document.documentElement.dataset.softwareRenderer = '1'; } else { document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.softwareRenderer = '1'; }, { once: true }); }",
+        );
+    }
+    let window = builder.build()?;
     #[cfg(target_os = "linux")]
     webkit::avoid_fullscreen_crash(app);
     Ok(window)

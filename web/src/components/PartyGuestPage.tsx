@@ -282,7 +282,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
     return durationMs > 0 ? Math.min(durationMs, base) : base;
   }, [room, isPlaying, nowMs, durationMs]);
 
-  const progressPct = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+  const progressRatio = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
   // Where each song sits in the host's Spotify queue, and who asked for it.
   const queueIndexByUri = useMemo(() => {
@@ -433,8 +433,11 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                 </span>
                 <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.16]">
                   <div
-                    className="h-full rounded-full transition-[width] duration-500 ease-linear"
-                    style={{ width: `${progressPct}%`, backgroundColor: palette.accent }}
+                    className="h-full w-full origin-left rounded-full transition-transform duration-500 ease-linear"
+                    style={{
+                      transform: `scaleX(${progressRatio})`,
+                      backgroundColor: palette.accent,
+                    }}
                   />
                 </div>
                 <span className="w-9 text-right font-mono text-[12px] text-white/60">
@@ -646,7 +649,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                 return (
                   <TrackRow
                     key={item.uri}
-                    cover={<CoverArt src={item.cover_url} alt={item.name} size="md" />}
+                    cover={<CoverArt src={item.cover_url} alt={item.name} size="md" disableCrossfade />}
                     title={item.name}
                     subtitle={item.all_artists || 'Spotify'}
                     meta={
@@ -690,7 +693,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                       <TrackRow
                         key={req.id}
                         muted={req.status === 'played'}
-                        cover={<CoverArt src={req.cover_url} alt={req.track_name} size="md" />}
+                        cover={<CoverArt src={req.cover_url} alt={req.track_name} size="md" disableCrossfade />}
                         title={req.track_name}
                         subtitle={req.artist_name}
                         action={
@@ -724,7 +727,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                     return (
                       <TrackRow
                         key={`${item.uri}-${idx}`}
-                        cover={<CoverArt src={item.cover_url} alt={item.name} size="md" />}
+                        cover={<CoverArt src={item.cover_url} alt={item.name} size="md" disableCrossfade />}
                         title={item.name}
                         subtitle={item.artist_name}
                         action={

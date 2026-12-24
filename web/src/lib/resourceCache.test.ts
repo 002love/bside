@@ -24,7 +24,12 @@ beforeEach(() => {
         new Promise((resolve) => {
           signals.push(init?.signal ?? undefined);
           answers.push((body, ok = true) =>
-            resolve({ ok, status: ok ? 200 : 500, json: async () => body }),
+            resolve({
+              ok,
+              status: ok ? 200 : 500,
+              text: async () => JSON.stringify(body),
+              json: async () => body,
+            }),
           );
         }),
     ),
@@ -148,5 +153,48 @@ describe('resourceCache', () => {
     for (let i = 0; i <= RESOURCE_CACHE_LIMIT; i += 1) await load(`/${i}`, i);
     expect(cachedResource('/0', isNumber)).toBeNull();
     expect(cachedResource('/1', isNumber)).toBe(1);
+  });
+
+  it('preserves cached object identity and skips JSON.parse when refresh returns identical JSON text', async () => {
+    const isPayload = (value: unknown): value is { total: number; items: string[] } =>
+      typeof value === 'object' && value !== null && typeof (value as { total?: unknown }).total === 'number';
+
+    const parseSpy = vi.spyOn(JSON, 'parse');
+
+    const firstReq = loadResource('/poll', isPayload);
+    answers.at(-1)!({ total: 3, items: ['a', 'b'] });
+    const first = await firstReq;
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    invalidateResourceCache('/poll');
+    expect(isResourceFresh('/poll', 30_000)).toBe(false);
+
+    // Background refresh returns identical JSON payload: preserve reference without re-parsing.
+    const secondReq = loadResource('/poll', isPayload);
+    answers.at(-1)!({ total: 3, items: ['a', 'b'] });
+    const second = await secondReq;
+    expect(second).toBe(first);
+    expect(cachedResource('/poll', isPayload)).toBe(first);
+    expect(isResourceFresh('/poll', 30_000)).toBe(true);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    // When payload text changes, parse and store the new object reference.
+    const thirdReq = loadResource('/poll', isPayload);
+    answers.at(-1)!({ total: 4, items: ['a', 'b', 'c'] });
+    const third = await thirdReq;
+    expect(third).not.toBe(first);
+    expect(third).toEqual({ total: 4, items: ['a', 'b', 'c'] });
+    expect(cachedResource('/poll', isPayload)).toBe(third);
+    expect(parseSpy).toHaveBeenCalledTimes(2);
+    parseSpy.mockRestore();
+  });
+
+  it('falls back to res.json() when response mock omits text()', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => 99 })),
+    );
+    expect(await loadResource('/json-only', isNumber)).toBe(99);
+    expect(cachedResource('/json-only', isNumber)).toBe(99);
   });
 });

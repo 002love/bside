@@ -65,6 +65,7 @@ export function EventsTimeline({
                   name={event.user_name}
                   imageUrl={lookupAvatar(avatarMap, event.user_uri, event.user_name)}
                   size="sm"
+                  disableCrossfade
                 />
                 <span className="truncate">{event.user_name}</span>
               </button>

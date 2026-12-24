@@ -97,13 +97,17 @@ export function JamRecord({
           width: plan.size,
           left: plan.x - plan.size / 2,
           top: plan.y - plan.size / 2,
-          filter: 'drop-shadow(0 24px 50px rgba(0,0,0,0.5))',
         }}
         initial={plan.isSide ? { x: -48, opacity: 0 } : { y: -48, opacity: 0 }}
         animate={{ x: 0, y: 0, opacity: 1 }}
         transition={{ duration: 0.6, ease: EASE_SMOOTH_OUT }}
       >
-        <SongRecord song={song} accent={accent} labelSize={44} />
+        <SongRecord
+          song={song}
+          accent={accent}
+          labelSize={44}
+          className="rounded-full shadow-[0_24px_50px_rgba(0,0,0,0.5)]"
+        />
       </motion.div>
       <ul aria-label="In this Jam">
         <AnimatePresence initial={false}>

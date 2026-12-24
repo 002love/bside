@@ -74,3 +74,30 @@ it('fills the ring around the label as the song plays', async () => {
   await render(maya, STARTED + 900_000);
   expect(ring()).toContain('100%');
 });
+
+it('ticks its progress ring internally when no explicit clock is passed', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(STARTED + 20_000);
+  try {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <LiveCard
+            friend={maya}
+            avatarUrl={null}
+            onOpenFriend={onOpenFriend}
+            onContextMenu={() => {}}
+          />
+        </TooltipProvider>,
+      ),
+    );
+    expect(ring()).toContain('10%');
+
+    await act(async () => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(ring()).toContain('20%');
+  } finally {
+    vi.useRealTimers();
+  }
+});

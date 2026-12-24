@@ -132,8 +132,8 @@ export const PlaylistCover = memo(function PlaylistCover({
         background: 'linear-gradient(135deg, #450af5 0%, #6d5ce7 52%, #c4efd9 100%)',
       }}
       className={cn(
-        'flex h-full w-full items-center justify-center transition-transform duration-300 ease-out',
-        hoverZoom && 'group-hover:scale-[1.04]',
+        'flex h-full w-full items-center justify-center',
+        hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
       )}
     >
       <svg
@@ -156,8 +156,8 @@ export const PlaylistCover = memo(function PlaylistCover({
     <DjCoverArt
       simplified={isTiny}
       className={cn(
-        'h-full w-full transition-transform duration-300 ease-out',
-        hoverZoom && 'group-hover:scale-[1.04]',
+        'h-full w-full',
+        hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
       )}
     />
   ) : (
@@ -189,10 +189,11 @@ export const PlaylistCover = memo(function PlaylistCover({
         src={imageUrl}
         alt={name}
         disableCrossfade={disableCrossfade}
-        imgClassName={cn(
-          'transition-transform duration-300 ease-out',
-          hoverZoom && 'group-hover:scale-[1.04]',
-        )}
+        imgClassName={
+          hoverZoom
+            ? 'transition-transform duration-300 ease-out group-hover:scale-[1.04]'
+            : undefined
+        }
         fallback={fallback}
       />
     </div>

@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import {
@@ -170,7 +171,33 @@ function usePlayerProgressClock(
   }, [snapshot, now]);
 }
 
-function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
+interface ClockSnapshotSource {
+  getSnapshot: () => PlayerSnapshot | null;
+  subscribe: (listener: () => void) => () => void;
+}
+
+/**
+ * Exclude volatile position/timestamp fields so periodic position heartbeats
+ * do not replace PlayerStateContext or re-render state-only subscribers.
+ */
+function serializeStructuralSnapshot(s: PlayerSnapshot): string {
+  return JSON.stringify({
+    ...s,
+    position_ms: 0,
+    position_timestamp_ms: 0,
+    updated_at_ms: 0,
+  });
+}
+
+function serializeClockSnapshot(s: PlayerSnapshot): string {
+  const anchor = s.position_timestamp_ms > 0 ? s.position_timestamp_ms : s.updated_at_ms;
+  return `${s.connected ? 1 : 0}|${s.is_playing ? 1 : 0}|${s.is_paused ? 1 : 0}|${s.is_buffering ? 1 : 0}|${s.playback_speed}|${s.position_ms}|${anchor}|${s.duration_ms}|${s.plays_until_ms ?? ''}|${s.track?.uri ?? ''}|${s.track?.duration_ms ?? ''}`;
+}
+
+function usePlayerCore(options: UsePlayerOptions = {}): {
+  state: UsePlayerStateResult;
+  clockSource: ClockSnapshotSource;
+} {
   const fallbackPollMs = options.fallbackPollMs ?? DEFAULT_FALLBACK_POLL_MS;
   const enabled = options.enabled ?? true;
 
@@ -182,6 +209,10 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
   const fallbackTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const snapshotRef = useRef<PlayerSnapshot | null>(null);
+  const clockSnapshotRef = useRef<PlayerSnapshot | null>(null);
+  const clockListenersRef = useRef(new Set<() => void>());
+  const lastStructuralKeyRef = useRef<string | null>(null);
+  const lastClockKeyRef = useRef<string | null>(null);
   const actionSeqRef = useRef(0);
   const optimisticSeekRef = useRef<{
     targetMs: number;
@@ -195,7 +226,35 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
     expiresAtMs: number;
   } | null>(null);
 
-  snapshotRef.current = snapshot;
+  const clockSource = useMemo<ClockSnapshotSource>(
+    () => ({
+      getSnapshot: () => clockSnapshotRef.current,
+      subscribe: (listener) => {
+        clockListenersRef.current.add(listener);
+        return () => {
+          clockListenersRef.current.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
+
+  const commitSnapshot = useCallback((next: PlayerSnapshot) => {
+    snapshotRef.current = next;
+
+    const clockKey = serializeClockSnapshot(next);
+    if (clockKey !== lastClockKeyRef.current) {
+      lastClockKeyRef.current = clockKey;
+      clockSnapshotRef.current = next;
+      clockListenersRef.current.forEach((listener) => listener());
+    }
+
+    const structuralKey = serializeStructuralSnapshot(next);
+    if (structuralKey !== lastStructuralKeyRef.current) {
+      lastStructuralKeyRef.current = structuralKey;
+      setSnapshot(next);
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -259,10 +318,9 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
       }
     }
 
-    snapshotRef.current = next;
-    setSnapshot(next);
+    commitSnapshot(next);
     setLoading(false);
-  }, []);
+  }, [commitSnapshot]);
 
   const fetchSnapshot = useCallback(async (): Promise<PlayerSnapshot | null> => {
     try {
@@ -479,8 +537,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
           position_ms: clampedMs,
           position_timestamp_ms: nowMs,
         };
-        snapshotRef.current = optimistic;
-        setSnapshot(optimistic);
+        commitSnapshot(optimistic);
       }
 
       return runCommand('seek', () =>
@@ -496,7 +553,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
         return res;
       });
     },
-    [runCommand, fetchSnapshot],
+    [commitSnapshot, runCommand, fetchSnapshot],
   );
 
   const setVolume = useCallback(
@@ -520,8 +577,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
               : d,
           ),
         };
-        snapshotRef.current = optimistic;
-        setSnapshot(optimistic);
+        commitSnapshot(optimistic);
       }
 
       return runCommand('setVolume', () =>
@@ -537,7 +593,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
         return res;
       });
     },
-    [runCommand, fetchSnapshot],
+    [commitSnapshot, runCommand, fetchSnapshot],
   );
 
   const setShuffle = useCallback(
@@ -621,7 +677,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
       ? snapshot.duration_ms
       : snapshot?.track?.duration_ms ?? 0;
 
-  return useMemo<UsePlayerStateResult>(
+  const state = useMemo<UsePlayerStateResult>(
     () => ({
       snapshot,
       loading,
@@ -684,13 +740,20 @@ function usePlayerCore(options: UsePlayerOptions = {}): UsePlayerStateResult {
       clearError,
     ],
   );
+
+  return { state, clockSource };
 }
 
 export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
   const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
   const enabled = options.enabled ?? true;
-  const state = usePlayerCore(options);
-  const clock = usePlayerProgressClock(state.snapshot, tickMs, enabled);
+  const { state, clockSource } = usePlayerCore(options);
+  const clockSnapshot = useSyncExternalStore(
+    clockSource.subscribe,
+    clockSource.getSnapshot,
+    clockSource.getSnapshot,
+  );
+  const clock = usePlayerProgressClock(clockSnapshot, tickMs, enabled);
 
   return useMemo(
     () => ({
@@ -702,19 +765,25 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
 }
 
 const PlayerStateContext = createContext<UsePlayerStateResult | null>(null);
+const PlayerClockSourceContext = createContext<ClockSnapshotSource | null>(null);
 const PlayerClockContext = createContext<PlayerProgress | null>(null);
 
 function PlayerClockProvider({
-  snapshot,
+  clockSource,
   tickMs,
   enabled,
   children,
 }: {
-  snapshot: PlayerSnapshot | null;
+  clockSource: ClockSnapshotSource;
   tickMs: number;
   enabled: boolean;
   children: ReactNode;
 }) {
+  const snapshot = useSyncExternalStore(
+    clockSource.subscribe,
+    clockSource.getSnapshot,
+    clockSource.getSnapshot,
+  );
   const progress = usePlayerProgressClock(snapshot, tickMs, enabled);
   return createElement(PlayerClockContext.Provider, { value: progress }, children);
 }
@@ -727,19 +796,23 @@ export interface PlayerProviderProps {
 export function PlayerProvider({ children, options }: PlayerProviderProps) {
   const tickMs = options?.tickMs ?? DEFAULT_TICK_MS;
   const enabled = options?.enabled ?? true;
-  const state = usePlayerCore(options);
+  const { state, clockSource } = usePlayerCore(options);
 
   return createElement(
     PlayerStateContext.Provider,
     { value: state },
     createElement(
-      PlayerClockProvider,
-      {
-        snapshot: state.snapshot,
-        tickMs,
-        enabled,
-        children,
-      },
+      PlayerClockSourceContext.Provider,
+      { value: clockSource },
+      createElement(
+        PlayerClockProvider,
+        {
+          clockSource,
+          tickMs,
+          enabled,
+          children,
+        },
+      ),
     ),
   );
 }
@@ -754,6 +827,23 @@ export function usePlayerState(): UsePlayerStateResult {
     throw new Error('usePlayerState must be used within a PlayerProvider');
   }
   return ctx;
+}
+
+/**
+ * Subscribe to the latest playback clock anchor snapshot WITHOUT re-rendering on the 250ms timer.
+ * Updates whenever an optimistic command or server update changes position, timestamp, playback
+ * state, speed, duration, or track — ideal for rAF-driven views like synced lyrics and MoodStage.
+ */
+export function usePlayerClockSnapshot(): PlayerSnapshot | null {
+  const source = useContext(PlayerClockSourceContext);
+  if (!source) {
+    throw new Error('usePlayerClockSnapshot must be used within a PlayerProvider');
+  }
+  return useSyncExternalStore(
+    source.subscribe,
+    source.getSnapshot,
+    source.getSnapshot,
+  );
 }
 
 /**

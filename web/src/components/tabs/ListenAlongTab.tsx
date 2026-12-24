@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { memo, useCallback, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Check,
@@ -17,7 +16,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { AmbientArtGlow, EASE_OUT_EXPO, StaggerItem } from '@/components/ui/motion';
+import { AmbientArtGlow } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
@@ -31,11 +30,12 @@ import { DeviceIcon } from '@/components/playerIcons';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import {
-  useListenAlongContext,
+  useListenAlongProgress,
   useListenAlongState,
-  usePlayerContext,
+  usePlayerProgress,
+  usePlayerState,
 } from '@/headless';
-import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
+import { useLiveClock, type UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
   formatListenAlongError,
@@ -64,33 +64,172 @@ export interface ListenAlongTabProps {
   onOpenFriend?: (userUri: string) => void;
 }
 
-function LiveHostRow({
+const SessionElapsed = memo(function SessionElapsed({
+  startedAtMs,
+}: {
+  startedAtMs: number | null;
+}) {
+  const now = useLiveClock(startedAtMs != null);
+  const elapsed = formatSessionElapsed(startedAtMs, now);
+  if (!elapsed) return null;
+  return (
+    <span className="text-white/60">
+      &middot;{' '}
+      <span className="font-mono text-[12px] tabular-nums">{elapsed}</span>
+    </span>
+  );
+});
+
+const LiveHostProgress = memo(function LiveHostProgress({
+  timestampMs,
+  durationMs,
+  accent,
+  soft,
+}: {
+  timestampMs: number;
+  durationMs: number | null | undefined;
+  accent: string;
+  soft: string;
+}) {
+  const hasDuration = durationMs != null && durationMs > 0;
+  const now = useLiveClock(hasDuration);
+  const elapsed = hasDuration
+    ? Math.min(Math.max(0, now - timestampMs), durationMs)
+    : null;
+  const ratio =
+    elapsed != null && durationMs ? Math.min(1, Math.max(0, elapsed / durationMs)) : 1;
+
+  return (
+    <div className="hidden w-28 shrink-0 flex-col gap-1 md:flex">
+      <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+        <div
+          className="h-full w-full origin-left rounded-full transition-transform duration-1000 ease-linear"
+          style={{
+            transform: `scaleX(${hasDuration ? ratio : 1})`,
+            backgroundColor: accent,
+            boxShadow: `0 0 10px ${soft}`,
+          }}
+        />
+      </div>
+      <div className="flex items-center justify-between font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+        <span>{elapsed != null ? formatDuration(elapsed) : 'Live'}</span>
+        <span>{hasDuration ? formatDuration(durationMs) : '--:--'}</span>
+      </div>
+    </div>
+  );
+});
+
+const HostSyncTimeline = memo(function HostSyncTimeline({
+  userName,
+  playing,
+  durationMs,
+  accent,
+  soft,
+}: {
+  userName: string;
+  playing: boolean;
+  durationMs: number | null;
+  accent: string;
+  soft: string;
+}) {
+  const { estimatedHostPositionMs, hostProgress } = useListenAlongProgress();
+  const scale = playing && durationMs && hostProgress != null ? hostProgress : 0;
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[12px]">
+        <span className="font-medium text-white/80">
+          {userName}
+          {!playing && <span className="ml-1.5 text-white/50">· Paused</span>}
+        </span>
+        <span className="font-mono tabular-nums text-white/70">
+          {estimatedHostPositionMs != null ? formatDuration(estimatedHostPositionMs) : '--:--'} /{' '}
+          {durationMs ? formatDuration(durationMs) : '--:--'}
+        </span>
+      </div>
+      <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/[0.12]">
+        <div
+          className="h-full w-full origin-left rounded-full transition-transform duration-500 ease-linear"
+          style={{
+            transform: `scaleX(${scale})`,
+            backgroundColor: accent,
+            boxShadow: `0 0 12px ${soft}`,
+          }}
+        />
+      </div>
+    </div>
+  );
+});
+
+const OwnSyncTimeline = memo(function OwnSyncTimeline({
+  hasPlayerTrack,
+  playerTrackName,
+  sameTrackAsHost,
+  driftMs,
+}: {
+  hasPlayerTrack: boolean;
+  playerTrackName: string | null;
+  sameTrackAsHost: boolean;
+  driftMs: number | null;
+}) {
+  const { positionMs, durationMs } = usePlayerProgress();
+  const ownScale =
+    hasPlayerTrack && durationMs > 0
+      ? Math.min(1, Math.max(0, positionMs / durationMs))
+      : 0;
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[12px]">
+        <span className="text-white/65">
+          Your player
+          {sameTrackAsHost && driftMs != null ? (
+            <span className="ml-1.5 font-mono tabular-nums text-white/80">
+              &middot;{' '}
+              {Math.abs(driftMs) < 600
+                ? 'In sync'
+                : `Drift ${formatSignedDrift(driftMs)}`}
+            </span>
+          ) : playerTrackName && !sameTrackAsHost ? (
+            <span className="ml-1.5 text-[var(--warning)]">
+              &middot; Playing {playerTrackName}
+            </span>
+          ) : null}
+        </span>
+        <span className="font-mono tabular-nums text-white/60">
+          {hasPlayerTrack ? formatDuration(positionMs) : '--:--'} /{' '}
+          {durationMs > 0 ? formatDuration(durationMs) : '--:--'}
+        </span>
+      </div>
+      <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/[0.1]">
+        <div
+          className="h-full w-full origin-left rounded-full transition-transform duration-500 ease-linear"
+          style={{
+            transform: `scaleX(${ownScale})`,
+            backgroundColor: sameTrackAsHost
+              ? 'rgba(255,255,255,0.85)'
+              : 'var(--warning)',
+          }}
+        />
+      </div>
+    </div>
+  );
+});
+
+const LiveHostRow = memo(function LiveHostRow({
   friend,
   avatarUrl,
-  now,
-  index,
   onOpenFriend,
   onSelectPlaylist,
 }: {
   friend: LiveFriendItem;
   avatarUrl: string | null;
-  now: number;
-  index: number;
   onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }) {
   const listenAlong = useListenAlongState();
   const palette = useCoverAccent(friend.cover_url, friend.track_uri || friend.track_name);
   const following = listenAlong.isFollowing(friend.user_uri);
-
-  const hasDuration = friend.duration_ms != null && friend.duration_ms > 0;
-  const elapsed = hasDuration
-    ? Math.min(Math.max(0, now - friend.timestamp_ms), friend.duration_ms!)
-    : null;
-  const pct =
-    elapsed != null && friend.duration_ms
-      ? Math.min(100, (elapsed / friend.duration_ms) * 100)
-      : 0;
 
   const contextLabel = isSingleTrackContext(friend.context_type, friend.context_uri)
     ? 'Single track'
@@ -101,132 +240,124 @@ function LiveHostRow({
   );
 
   return (
-    <StaggerItem index={index}>
-      <div
-        className={cn(
-          'group -mx-2.5 flex items-center gap-3.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150',
-          following ? 'bg-white/[0.06]' : 'hover:bg-white/[0.055]',
-        )}
-      >
-        <PlayableCover
-          src={friend.cover_url}
-          trackUri={friend.track_uri}
-          trackName={friend.track_name}
-          accentColor={palette.accent}
-          size="sm"
-          hoverZoom
-        />
+    <div
+      className={cn(
+        'group -mx-2.5 flex items-center gap-3.5 rounded-[8px] px-2.5 py-2.5 transition-colors duration-150',
+        following ? 'bg-white/[0.06]' : 'hover:bg-white/[0.055]',
+      )}
+    >
+      <PlayableCover
+        src={friend.cover_url}
+        trackUri={friend.track_uri}
+        trackName={friend.track_name}
+        accentColor={palette.accent}
+        size="sm"
+        hoverZoom
+        disableCrossfade
+      />
 
-        {/* Host + Track */}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenFriend?.(friend.user_uri)}
-              className="tactile-press inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left"
-              title={`Open ${friend.user_name}`}
-            >
-              <UserAvatar
-                name={friend.user_name}
-                imageUrl={avatarUrl}
-                size="xs"
-                isLive
-                ringColor={palette.accent}
-              />
-              <span
-                className="truncate text-[13px] font-semibold text-white transition-colors hover:underline"
-                style={following ? { color: palette.accent } : undefined}
-              >
-                {friend.user_name}
-              </span>
-            </button>
-            <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
-          </div>
-
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
-            <span className="truncate font-medium text-white/90">{friend.track_name}</span>
-            <span className="text-white/25">&middot;</span>
-            <span className="truncate text-[var(--ink-secondary)]">{friend.all_artists}</span>
-          </div>
-        </div>
-
-        {/* Context */}
-        <div className="hidden w-44 shrink-0 xl:block">
-          {contextLabel ? (
-            canOpenContext && friend.context_uri ? (
-              <button
-                type="button"
-                onClick={() => onSelectPlaylist?.(friend.context_uri!)}
-                className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-white/[0.07] hover:text-white"
-              >
-                <PlaylistCover
-                  name={contextLabel}
-                  imageUrl={friend.context_image_url}
-                  contextType={friend.context_type}
-                  contextUri={friend.context_uri}
-                  isPrivate={friend.context_is_private}
-                  size="xs"
-                />
-                {friend.context_is_private &&
-                  !isPersonalPrivateContext(friend.context_type, friend.context_uri, contextLabel) && (
-                    <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
-                  )}
-                <span className="truncate">{contextLabel}</span>
-              </button>
-            ) : (
-              <span className="inline-flex max-w-full items-center gap-1.5 text-xs text-[var(--ink-muted)]">
-                <PlaylistCover
-                  name={contextLabel}
-                  imageUrl={friend.context_image_url}
-                  contextType={friend.context_type}
-                  contextUri={friend.context_uri}
-                  isPrivate={friend.context_is_private}
-                  size="xs"
-                />
-                {friend.context_is_private &&
-                  !isPersonalPrivateContext(friend.context_type, friend.context_uri, contextLabel) && (
-                    <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
-                  )}
-                <span className="truncate">{contextLabel}</span>
-              </span>
-            )
-          ) : (
-            <span className="text-xs text-[var(--ink-muted)]/45">&mdash;</span>
-          )}
-        </div>
-
-        {/* Progress */}
-        <div className="hidden w-28 shrink-0 flex-col gap-1 md:flex">
-          <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.08]">
-            <div
-              className="h-full rounded-full transition-[width] duration-1000 ease-linear"
-              style={{
-                width: hasDuration ? `${pct}%` : '100%',
-                backgroundColor: palette.accent,
-                boxShadow: `0 0 10px ${palette.soft}`,
-              }}
+      {/* Host + Track */}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenFriend?.(friend.user_uri)}
+            className="tactile-press inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left"
+            title={`Open ${friend.user_name}`}
+          >
+            <UserAvatar
+              name={friend.user_name}
+              imageUrl={avatarUrl}
+              size="xs"
+              isLive
+              ringColor={palette.accent}
+              disableCrossfade
             />
-          </div>
-          <div className="flex items-center justify-between font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-            <span>{elapsed != null ? formatDuration(elapsed) : 'Live'}</span>
-            <span>{hasDuration ? formatDuration(friend.duration_ms) : '--:--'}</span>
-          </div>
+            <span
+              className="truncate text-[13px] font-semibold text-white transition-colors hover:underline"
+              style={following ? { color: palette.accent } : undefined}
+            >
+              {friend.user_name}
+            </span>
+          </button>
+          <PixelEq active color={palette.accent} className="h-2.5 shrink-0" />
         </div>
 
-        {/* Actions */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
-          <ListenAlongButton
-            userUri={friend.user_uri}
-            userName={friend.user_name}
-            accentColor={palette.accent}
-            variant="compact"
-          />
+        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+          <span className="truncate font-medium text-white/90">{friend.track_name}</span>
+          <span className="text-white/25">&middot;</span>
+          <span className="truncate text-[var(--ink-secondary)]">{friend.all_artists}</span>
         </div>
       </div>
-    </StaggerItem>
+
+      {/* Context */}
+      <div className="hidden w-44 shrink-0 xl:block">
+        {contextLabel ? (
+          canOpenContext && friend.context_uri ? (
+            <button
+              type="button"
+              onClick={() => onSelectPlaylist?.(friend.context_uri!)}
+              className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-white/[0.07] hover:text-white"
+            >
+              <PlaylistCover
+                name={contextLabel}
+                imageUrl={friend.context_image_url}
+                contextType={friend.context_type}
+                contextUri={friend.context_uri}
+                isPrivate={friend.context_is_private}
+                size="xs"
+                disableCrossfade
+              />
+              {friend.context_is_private &&
+                !isPersonalPrivateContext(friend.context_type, friend.context_uri, contextLabel) && (
+                  <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
+                )}
+              <span className="truncate">{contextLabel}</span>
+            </button>
+          ) : (
+            <span className="inline-flex max-w-full items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+              <PlaylistCover
+                name={contextLabel}
+                imageUrl={friend.context_image_url}
+                contextType={friend.context_type}
+                contextUri={friend.context_uri}
+                isPrivate={friend.context_is_private}
+                size="xs"
+                disableCrossfade
+              />
+              {friend.context_is_private &&
+                !isPersonalPrivateContext(friend.context_type, friend.context_uri, contextLabel) && (
+                  <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/85" />
+                )}
+              <span className="truncate">{contextLabel}</span>
+            </span>
+          )
+        ) : (
+          <span className="text-xs text-[var(--ink-muted)]/45">&mdash;</span>
+        )}
+      </div>
+
+      {/* Progress */}
+      <LiveHostProgress
+        timestampMs={friend.timestamp_ms}
+        durationMs={friend.duration_ms}
+        accent={palette.accent}
+        soft={palette.soft}
+      />
+
+      {/* Actions */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
+        <ListenAlongButton
+          userUri={friend.user_uri}
+          userName={friend.user_name}
+          accentColor={palette.accent}
+          variant="compact"
+        />
+      </div>
+    </div>
   );
-}
+});
 
 interface IdleCandidate {
   user_uri: string;
@@ -245,21 +376,12 @@ export function ListenAlongTab({
   onSelectPlaylist,
   onOpenFriend,
 }: ListenAlongTabProps) {
-  const listenAlong = useListenAlongContext();
-  const player = usePlayerContext();
+  const listenAlong = useListenAlongState();
+  const player = usePlayerState();
 
   const [customTarget, setCustomTarget] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
   const [customBusy, setCustomBusy] = useState(false);
-  const [clockNow, setClockNow] = useState(() => Date.now());
-  const hasAnyLive = Boolean(live.snapshot?.friends.some((f) => f.playing));
-
-  useEffect(() => {
-    if (!listenAlong.active && !hasAnyLive) return;
-    setClockNow(Date.now());
-    const id = window.setInterval(() => setClockNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [listenAlong.active, hasAnyLive]);
 
   const allLiveFriends = live.snapshot?.friends ?? [];
   const hasFilter = selectedUsers.length > 0;
@@ -364,11 +486,6 @@ export function ListenAlongTab({
     return player.activeDevice;
   }, [listenAlong.resolvedDeviceId, listenAlong.settings.device_id, player.devices, player.activeDevice]);
 
-  const sessionElapsed = formatSessionElapsed(
-    listenAlong.state?.started_at_ms ?? null,
-    clockNow,
-  );
-
   const hostContextLabel = target
     ? isSingleTrackContext(target.context_type, target.context_uri)
       ? 'Single track'
@@ -383,17 +500,9 @@ export function ListenAlongTab({
   );
 
   const hostDurationMs = target?.duration_ms ?? null;
-  const hostPosMs = listenAlong.estimatedHostPositionMs;
-  const hostProgressPct =
-    listenAlong.hostProgress != null ? listenAlong.hostProgress * 100 : 0;
-
   const sameTrackAsHost = Boolean(
     target?.track_uri && player.track?.uri === target.track_uri,
   );
-  const ownProgressPct =
-    player.durationMs > 0
-      ? Math.min(100, Math.max(0, (player.positionMs / player.durationMs) * 100))
-      : 0;
 
   const isNoActiveDeviceError =
     listenAlong.state?.last_error_code === 'no_active_device' ||
@@ -438,14 +547,7 @@ export function ListenAlongTab({
                         {statusInfo.label}
                       </span>
                     </span>
-                    {sessionElapsed && (
-                      <span className="text-white/60">
-                        &middot;{' '}
-                        <span className="font-mono text-[12px] tabular-nums">
-                          {sessionElapsed}
-                        </span>
-                      </span>
-                    )}
+                    <SessionElapsed startedAtMs={listenAlong.state?.started_at_ms ?? null} />
                     {listenAlong.syncCount > 0 && (
                       <span className="text-white/60 tabular-nums">
                         &middot; {listenAlong.syncCount}{' '}
@@ -473,16 +575,8 @@ export function ListenAlongTab({
           </div>
 
           {/* Active Session Stage */}
-          <AnimatePresence mode="wait">
-            {listenAlong.active && target ? (
-              <motion.div
-                key={`active-${target.user_uri}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                className="space-y-5"
-              >
+          {listenAlong.active && target ? (
+            <div key={`active-${target.user_uri}`} className="space-y-5">
                 <div className="flex flex-col gap-6 sm:flex-row sm:items-stretch">
                   {/* Host artwork or portrait */}
                   {target.cover_url ? (
@@ -668,67 +762,19 @@ export function ListenAlongTab({
                       {/* Dual Sync Timeline: Host vs Your Player */}
                       {target.track_uri && (
                         <div className="max-w-2xl space-y-2 pt-1">
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[12px]">
-                              <span className="font-medium text-white/80">
-                                {target.user_name}
-                                {!target.playing && (
-                                  <span className="ml-1.5 text-white/50">· Paused</span>
-                                )}
-                              </span>
-                              <span className="font-mono tabular-nums text-white/70">
-                                {hostPosMs != null ? formatDuration(hostPosMs) : '--:--'} /{' '}
-                                {hostDurationMs ? formatDuration(hostDurationMs) : '--:--'}
-                              </span>
-                            </div>
-                            <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/[0.12]">
-                              <div
-                                className="h-full rounded-full transition-[width] duration-500 ease-linear"
-                                style={{
-                                  width: target.playing && hostDurationMs ? `${hostProgressPct}%` : '0%',
-                                  backgroundColor: heroPalette.accent,
-                                  boxShadow: `0 0 12px ${heroPalette.soft}`,
-                                }}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[12px]">
-                              <span className="text-white/65">
-                                Your player
-                                {sameTrackAsHost && listenAlong.driftMs != null ? (
-                                  <span className="ml-1.5 font-mono tabular-nums text-white/80">
-                                    &middot;{' '}
-                                    {Math.abs(listenAlong.driftMs) < 600
-                                      ? 'In sync'
-                                      : `Drift ${formatSignedDrift(listenAlong.driftMs)}`}
-                                  </span>
-                                ) : player.track && !sameTrackAsHost ? (
-                                  <span className="ml-1.5 text-[var(--warning)]">
-                                    &middot; Playing {player.track.name}
-                                  </span>
-                                ) : null}
-                              </span>
-                              <span className="font-mono tabular-nums text-white/60">
-                                {player.track ? formatDuration(player.positionMs) : '--:--'} /{' '}
-                                {player.durationMs > 0
-                                  ? formatDuration(player.durationMs)
-                                  : '--:--'}
-                              </span>
-                            </div>
-                            <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/[0.1]">
-                              <div
-                                className="h-full rounded-full transition-[width] duration-500 ease-linear"
-                                style={{
-                                  width: player.track ? `${ownProgressPct}%` : '0%',
-                                  backgroundColor: sameTrackAsHost
-                                    ? 'rgba(255,255,255,0.85)'
-                                    : 'var(--warning)',
-                                }}
-                              />
-                            </div>
-                          </div>
+                          <HostSyncTimeline
+                            userName={target.user_name}
+                            playing={target.playing}
+                            durationMs={hostDurationMs}
+                            accent={heroPalette.accent}
+                            soft={heroPalette.soft}
+                          />
+                          <OwnSyncTimeline
+                            hasPlayerTrack={Boolean(player.track)}
+                            playerTrackName={player.track?.name ?? null}
+                            sameTrackAsHost={sameTrackAsHost}
+                            driftMs={listenAlong.driftMs}
+                          />
                         </div>
                       )}
                     </div>
@@ -789,15 +835,11 @@ export function ListenAlongTab({
                     )}
                   </div>
                 )}
-              </motion.div>
+              </div>
             ) : (
               /* Idle Hero */
-              <motion.div
+              <div
                 key="idle-hero"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
                 className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center"
               >
                 <div className="max-w-xl space-y-2">
@@ -842,9 +884,8 @@ export function ListenAlongTab({
                     />
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
         </div>
       </section>
 
@@ -878,7 +919,7 @@ export function ListenAlongTab({
             </p>
           ) : (
             <div className="divide-y divide-white/[0.06]">
-              {liveHosts.map((friend, idx) => (
+              {liveHosts.map((friend) => (
                 <LiveHostRow
                   key={friend.user_uri}
                   friend={friend}
@@ -886,8 +927,6 @@ export function ListenAlongTab({
                     friend.user_image_url ??
                     lookupAvatar(avatarMap, friend.user_uri, friend.user_name)
                   }
-                  now={clockNow}
-                  index={idx}
                   onOpenFriend={onOpenFriend}
                   onSelectPlaylist={onSelectPlaylist}
                 />
@@ -923,52 +962,52 @@ export function ListenAlongTab({
               </p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
-                {idleCandidates.slice(0, 12).map((friend, idx) => {
+                {idleCandidates.slice(0, 12).map((friend) => {
                   const following = listenAlong.isFollowing(friend.user_uri);
                   return (
-                    <StaggerItem key={friend.user_uri} index={idx}>
-                      <div
-                        className={cn(
-                          'group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors',
-                          following ? 'bg-white/[0.06]' : 'hover:bg-white/[0.055]',
-                        )}
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <UserAvatar
-                            name={friend.user_name}
-                            imageUrl={friend.image_url}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="truncate text-[13px] font-medium text-white">
-                              {friend.user_name}
-                            </div>
-                            <div className="truncate text-xs text-[var(--ink-muted)]">
-                              {friend.last_track ? (
-                                <>
-                                  Last played {friend.last_track}
-                                  {friend.last_active_ms ? (
-                                    <span className="font-mono text-[12px]">
-                                      {' '}
-                                      &middot; {formatRelativeTime(friend.last_active_ms)}
-                                    </span>
-                                  ) : null}
-                                </>
-                              ) : (
-                                'Idle'
-                              )}
-                            </div>
+                    <div
+                      key={friend.user_uri}
+                      className={cn(
+                        'group -mx-2.5 flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors',
+                        following ? 'bg-white/[0.06]' : 'hover:bg-white/[0.055]',
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <UserAvatar
+                          name={friend.user_name}
+                          imageUrl={friend.image_url}
+                          size="sm"
+                          disableCrossfade
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-[13px] font-medium text-white">
+                            {friend.user_name}
+                          </div>
+                          <div className="truncate text-xs text-[var(--ink-muted)]">
+                            {friend.last_track ? (
+                              <>
+                                Last played {friend.last_track}
+                                {friend.last_active_ms ? (
+                                  <span className="font-mono text-[12px]">
+                                    {' '}
+                                    &middot; {formatRelativeTime(friend.last_active_ms)}
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              'Idle'
+                            )}
                           </div>
                         </div>
-
-                        <ListenAlongButton
-                          userUri={friend.user_uri}
-                          userName={friend.user_name}
-                          variant="compact"
-                          isIdleTarget
-                        />
                       </div>
-                    </StaggerItem>
+
+                      <ListenAlongButton
+                        userUri={friend.user_uri}
+                        userName={friend.user_name}
+                        variant="compact"
+                        isIdleTarget
+                      />
+                    </div>
                   );
                 })}
               </div>

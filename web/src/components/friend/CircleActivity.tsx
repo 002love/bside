@@ -178,7 +178,7 @@ function PersonLink({
       title={`Open ${name}`}
       className="tactile-press inline-flex min-h-10 max-w-full cursor-pointer items-center gap-2 justify-self-start text-[14px] font-medium text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] sm:min-h-8"
     >
-      <UserAvatar name={name} imageUrl={imageUrl} size="sm" />
+      <UserAvatar name={name} imageUrl={imageUrl} size="sm" disableCrossfade />
       <span className="truncate">{name}</span>
     </button>
   );

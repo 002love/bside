@@ -46,4 +46,31 @@ describe('glide', () => {
     glide([{ el, from: 200, to: 140, order: 0 }], 600);
     expect(animate).not.toHaveBeenCalled();
   });
+
+  it('completes all DOM reads before calling el.animate on any line', () => {
+    const events: string[] = [];
+    const make = (label: string) => {
+      const el = document.createElement('div');
+      Object.defineProperty(el, 'offsetHeight', {
+        get: () => {
+          events.push(`read:${label}`);
+          return 40;
+        },
+      });
+      el.animate = vi.fn(() => {
+        events.push(`write:${label}`);
+        return {} as Animation;
+      });
+      return el;
+    };
+    glide(
+      [
+        { el: make('a'), from: 200, to: 140, order: 0 },
+        { el: make('b'), from: 260, to: 200, order: 1 },
+        { el: make('c'), from: 320, to: 260, order: 2 },
+      ],
+      600,
+    );
+    expect(events).toEqual(['read:a', 'read:b', 'read:c', 'write:a', 'write:b', 'write:c']);
+  });
 });

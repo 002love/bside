@@ -26,6 +26,7 @@ interface Entry {
 export const IMAGE_CACHE_LIMIT = 96;
 
 const entries = new Map<string, Entry>();
+const corsEntries = new Map<string, Promise<HTMLImageElement>>();
 
 function touch(url: string, entry: Entry): void {
   entries.delete(url);
@@ -37,6 +38,14 @@ function trim(): void {
     const oldest = entries.keys().next().value;
     if (oldest === undefined) break;
     entries.delete(oldest);
+  }
+}
+
+function trimCors(): void {
+  while (corsEntries.size > IMAGE_CACHE_LIMIT) {
+    const oldest = corsEntries.keys().next().value;
+    if (oldest === undefined) break;
+    corsEntries.delete(oldest);
   }
 }
 
@@ -91,6 +100,52 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
   return entry.promise;
 }
 
+/**
+ * Loads `url` with `crossOrigin = "anonymous"` for canvas pixel reads (color/glow
+ * extraction), sharing the in-flight/completed promise across callers in a bounded LRU.
+ */
+export function loadCorsImage(url: string): Promise<HTMLImageElement> {
+  const hit = corsEntries.get(url);
+  if (hit) {
+    corsEntries.delete(url);
+    corsEntries.set(url, hit);
+    return hit;
+  }
+
+  if (typeof Image === 'undefined') {
+    return Promise.reject(new Error('images are not available in this environment'));
+  }
+
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`failed to load image: ${url}`));
+    img.src = url;
+  });
+  promise.catch(() => undefined);
+
+  corsEntries.set(url, promise);
+  trimCors();
+  return promise;
+}
+
+/**
+ * Registers an already-loaded and decoded `<img>` element under `url` so a
+ * subsequent mount finds it ready on its first frame without creating a duplicate
+ * `new Image()` request and decode.
+ */
+export function markImageReady(url: string, img: HTMLImageElement): void {
+  const hit = entries.get(url);
+  if (hit?.status === 'ready') {
+    touch(url, hit);
+    return;
+  }
+  entries.set(url, { status: 'ready', promise: Promise.resolve(img) });
+  trim();
+}
+
 /** Starts loading every distinct, non-empty URL. Already cached ones are not requested again. */
 export function preloadImages(urls: Iterable<string | null | undefined>): void {
   for (const url of new Set(urls)) {
@@ -116,4 +171,5 @@ export function imageCacheSize(): number {
 /** Drops every entry. Only meant for tests. */
 export function clearImageCache(): void {
   entries.clear();
+  corsEntries.clear();
 }

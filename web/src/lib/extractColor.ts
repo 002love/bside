@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { fieldFromPixels, glowPixels, rgbToOklab, toField, type Rgb } from '@/lib/coverColors';
-import { loadImage } from '@/lib/imageCache';
+import { isSpotifyCorsImage, spotifyCoverUrl } from '@/lib/coverUrl';
+import { loadCorsImage, loadImage } from '@/lib/imageCache';
 
 export interface AccentPalette {
   /** Vivid, legible accent color for progress bars, dancing EQ bars, active highlights */
@@ -188,15 +189,36 @@ export function peekPalette(url: string): AccentPalette | null | undefined {
 /** Covers are read this small: enough to tell their colors, and quick. */
 const SAMPLE_SIZE = 24;
 
+let sampleCanvas: HTMLCanvasElement | null = null;
+
+function getSampleCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!sampleCanvas) {
+    sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = SAMPLE_SIZE;
+    sampleCanvas.height = SAMPLE_SIZE;
+  }
+  return sampleCanvas;
+}
+
 /** Throws a `SecurityError` if the image is cross-origin without CORS. */
 function readPixels(img: CanvasImageSource): Uint8ClampedArray | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = SAMPLE_SIZE;
-  canvas.height = SAMPLE_SIZE;
+  const canvas = getSampleCanvas();
+  if (!canvas) return null;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
+  ctx.clearRect?.(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
   ctx.drawImage(img, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
-  return ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+  try {
+    return ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data;
+  } catch (err) {
+    // Once a non-CORS cross-origin image taints a canvas, its origin-clean flag
+    // stays false permanently; discard it so the next read gets a fresh canvas.
+    if (err instanceof DOMException && err.name === 'SecurityError') {
+      sampleCanvas = null;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -269,24 +291,23 @@ export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
   return null;
 }
 
-/** A CORS-enabled copy of a cross-origin image, for reading its pixels. */
-function loadCorsImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`failed to load image: ${url}`));
-    img.src = url;
-  });
-}
-
 /**
- * Reads the image at `url` from the shared image cache, so it costs no extra request when the
- * image is same-origin. A cross-origin image can only be read through CORS; that copy is requested
- * after the shared one has loaded, so it comes from the HTTP cache.
+ * Reads pixels from `url`. For Spotify 640x640 covers, fetches the 64x64 `'sample'`
+ * variant directly with CORS (falling back to the original URL with CORS on error),
+ * eliminating the guaranteed `SecurityError` double-fetch + 640x640 decode. Other
+ * same-origin/unknown URLs still reuse `loadImage(url)` and fall back to CORS only
+ * if the canvas is tainted.
  */
 function readCover<T>(url: string, read: (img: HTMLImageElement) => T): Promise<T> {
+  const sampleUrl = spotifyCoverUrl(url, 'sample');
+  if (sampleUrl !== url) {
+    return loadCorsImage(sampleUrl)
+      .catch(() => loadCorsImage(url))
+      .then(read);
+  }
+  if (isSpotifyCorsImage(url)) {
+    return loadCorsImage(url).then(read);
+  }
   return loadImage(url).then((img) => {
     try {
       return read(img);
@@ -407,13 +428,23 @@ const GLOW_SIZE = 64;
 const GLOW_CACHE_LIMIT = 32;
 const glowCache = new Map<string, Promise<string | null>>();
 
+let glowCanvas: HTMLCanvasElement | null = null;
+
+function getGlowCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!glowCanvas) {
+    glowCanvas = document.createElement('canvas');
+    glowCanvas.width = GLOW_SIZE;
+    glowCanvas.height = GLOW_SIZE;
+  }
+  return glowCanvas;
+}
+
 function glowOf(img: CanvasImageSource, isBright: boolean): string | null {
   const data = readPixels(img);
-  const canvas = document.createElement('canvas');
-  canvas.width = GLOW_SIZE;
-  canvas.height = GLOW_SIZE;
-  const ctx = canvas.getContext('2d');
-  if (!data || !ctx) return null;
+  const canvas = getGlowCanvas();
+  const ctx = canvas?.getContext('2d');
+  if (!data || !canvas || !ctx) return null;
   const pixels = glowPixels(data, SAMPLE_SIZE, GLOW_SIZE, isBright);
   ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
   return canvas.toDataURL();

@@ -105,4 +105,52 @@ describe('RecordLyrics', () => {
     await show(9_000, null);
     expect(container.textContent).toContain('No lyrics for this one');
   });
+
+  it('fits overflowing hero lines with binary search in at most 5 layout checks', async () => {
+    let heightReads = 0;
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('lyrics-record-words') ? 500 : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.tagName === 'P' && this.style.fontSize) {
+          heightReads += 1;
+          // Fit only when fontSize <= 0.45em (step 7 of 0.88^k from base scale 1.0).
+          const em = parseFloat(this.style.fontSize);
+          return em <= 0.45 ? 300 : 600;
+        }
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 200 });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 200 });
+
+    try {
+      await show(9_000, {
+        ...LYRICS,
+        lines: [{ start_time_ms: 8_000, text: 'A long line that needs several shrink steps' }],
+      });
+      const p = container.querySelector<HTMLParagraphElement>('.lyrics-record-words p')!;
+      const fitted = parseFloat(p.style.fontSize);
+      // Must fit (<= 0.45em), while one step larger would overflow (> 0.45em).
+      expect(fitted).toBeLessThanOrEqual(0.45);
+      expect(fitted / 0.88).toBeGreaterThan(0.45);
+      // Binary search instead of linear scan (step 7 would have taken 8 checks linearly).
+      expect(heightReads).toBeLessThanOrEqual(5);
+    } finally {
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
+      if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+    }
+  });
 });

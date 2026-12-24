@@ -98,34 +98,68 @@ export function useVirtualWindow(
     if (!listEl || !hasRows) return;
     const scroller = findScrollContainer(listEl);
     let rafId: number | null = null;
+    let cachedOffsetTop = 0;
+    let cachedViewportHeight = viewportHeight();
+    let metricsDirty = true;
+
+    const refreshMetrics = () => {
+      metricsDirty = false;
+      if (scroller) {
+        cachedOffsetTop =
+          listEl.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top +
+          scroller.scrollTop;
+        cachedViewportHeight = scroller.clientHeight || viewportHeight();
+      } else {
+        cachedOffsetTop = listEl.getBoundingClientRect().top + window.scrollY;
+        cachedViewportHeight = viewportHeight();
+      }
+    };
 
     const measure = () => {
       rafId = null;
+      if (metricsDirty) refreshMetrics();
       const { layout, overscanPx } = latest.current;
-      const top = (scroller?.getBoundingClientRect().top ?? 0) - listEl.getBoundingClientRect().top;
-      const next = visibleRange(layout, top, scroller?.clientHeight || viewportHeight(), overscanPx);
+      const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
+      const top = scrollTop - cachedOffsetTop;
+      const next = visibleRange(layout, top, cachedViewportHeight, overscanPx);
       setRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
     };
 
     const scheduleMeasure = () => {
       if (rafId === null) rafId = window.requestAnimationFrame(measure);
     };
-    schedule.current = scheduleMeasure;
-    scheduleMeasure();
+
+    const invalidateMetrics = () => {
+      metricsDirty = true;
+      scheduleMeasure();
+    };
+
+    schedule.current = invalidateMetrics;
+    invalidateMetrics();
 
     const scrollTarget: EventTarget = scroller ?? window;
     scrollTarget.addEventListener('scroll', scheduleMeasure, { passive: true });
-    window.addEventListener('resize', scheduleMeasure, { passive: true });
-    const observer = scroller && typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(scheduleMeasure)
+    window.addEventListener('resize', invalidateMetrics, { passive: true });
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(invalidateMetrics)
       : null;
-    if (scroller) observer?.observe(scroller);
+    if (observer) {
+      if (scroller) {
+        observer.observe(scroller);
+        const contentEl = scroller.firstElementChild;
+        if (contentEl instanceof HTMLElement && contentEl !== listEl && contentEl !== scroller) {
+          observer.observe(contentEl);
+        }
+      }
+      observer.observe(listEl);
+    }
 
     return () => {
       schedule.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       scrollTarget.removeEventListener('scroll', scheduleMeasure);
-      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('resize', invalidateMetrics);
       observer?.disconnect();
     };
   }, [listRef, hasRows]);
