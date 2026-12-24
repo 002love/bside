@@ -976,56 +976,47 @@ enum FetchOutcome {
     Failed(String),
 }
 
-async fn fetch_spotify_color_lyrics(
+/// Reads something from the services of Spotify's own apps, asking the way its web player does.
+pub(super) async fn get_like_web_player(
     session: &Session,
-    track_uri: &str,
-    track_id: &str,
-) -> FetchOutcome {
-    let base_url = match session.spclient().base_url().await {
-        Ok(url) => url,
-        Err(e) => return FetchOutcome::Failed(format!("spclient access point error: {e}")),
-    };
-    let url = format!(
-        "{base_url}/color-lyrics/v2/track/{track_id}?format=json&vocalRemoval=false&market=from_token"
-    );
-
-    let token = match session.login5().auth_token().await {
-        Ok(t) => t,
-        Err(e) => return FetchOutcome::Failed(format!("login5 auth token error: {e}")),
-    };
-    let auth_header =
-        match HeaderValue::from_str(&format!("{} {}", token.token_type, token.access_token)) {
-            Ok(v) => v,
-            Err(e) => return FetchOutcome::Failed(format!("invalid auth header: {e}")),
-        };
-
+    path: &str,
+    timeout: Duration,
+) -> std::result::Result<Bytes, LibrespotError> {
+    let base_url = session.spclient().base_url().await?;
+    let token = session.login5().auth_token().await?;
     let mut builder = Request::builder()
         .method(Method::GET)
-        .uri(&url)
+        .uri(format!("{base_url}{path}"))
         .header(ACCEPT, HeaderValue::from_static("application/json"))
         .header(APP_PLATFORM_HEADER, HeaderValue::from_static("WebPlayer"))
-        .header(AUTHORIZATION, auth_header);
-
+        .header(
+            AUTHORIZATION,
+            format!("{} {}", token.token_type, token.access_token),
+        );
     if let Ok(client_token) = session.spclient().client_token().await
         && let Ok(val) = HeaderValue::from_str(&client_token)
     {
         builder = builder.header(CLIENT_TOKEN, val);
     }
+    let request = builder
+        .body(Bytes::new())
+        .map_err(LibrespotError::invalid_argument)?;
+    tokio::time::timeout(timeout, session.http_client().request_body(request))
+        .await
+        .map_err(|_| LibrespotError::deadline_exceeded("Spotify did not answer in time"))?
+}
 
-    let request = match builder.body(Bytes::new()) {
-        Ok(req) => req,
-        Err(e) => return FetchOutcome::Failed(format!("failed to build lyrics request: {e}")),
-    };
-
-    let raw = match tokio::time::timeout(
-        SPOTIFY_LYRICS_TIMEOUT,
-        session.http_client().request_body(request),
-    )
-    .await
-    {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(err)) => return classify_spotify_lyrics_error(err),
-        Err(_) => return FetchOutcome::Failed("Spotify lyrics request timed out".to_string()),
+async fn fetch_spotify_color_lyrics(
+    session: &Session,
+    track_uri: &str,
+    track_id: &str,
+) -> FetchOutcome {
+    let path = format!(
+        "/color-lyrics/v2/track/{track_id}?format=json&vocalRemoval=false&market=from_token"
+    );
+    let raw = match get_like_web_player(session, &path, SPOTIFY_LYRICS_TIMEOUT).await {
+        Ok(bytes) => bytes,
+        Err(err) => return classify_spotify_lyrics_error(err),
     };
 
     if raw.is_empty() {

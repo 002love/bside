@@ -1711,6 +1711,32 @@ async fn player_lyrics_endpoint_handles_offline_and_non_track_uris() {
 }
 
 #[tokio::test]
+async fn player_mood_endpoint_knows_nothing_without_spotify() {
+    let db_path = make_temp_db_path("player-mood");
+    let _ = Database::open(&db_path).expect("open db");
+    let offline = build_router(db_path.clone(), Arc::new(LiveHub::new(15, true)));
+    let online = build_router(db_path.clone(), Arc::new(LiveHub::new(15, false)));
+    let track = "spotify:track:4cOdK2wGLETKBW3PvgPWqT";
+
+    for (app, uri) in [
+        (&offline, track),
+        (&online, "spotify:episode:4cOdK2wGLETKBW3PvgPWqT"),
+    ] {
+        let (status, body) = get_json(app, &format!("/api/player/mood?track_uri={uri}")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["track_uri"], uri);
+        assert_eq!(body["drops"], serde_json::json!([]));
+        assert_eq!(body["energy"], serde_json::json!([]));
+    }
+
+    let (status, body) = get_json(&online, &format!("/api/player/mood?track_uri={track}")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["code"], "mood_fetch_failed");
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
 async fn test_party_endpoints_lifecycle_moderation_and_sse() {
     use crate::party::{PartyManager, PartyNetworkInfo, PartyPlayerAdapter};
     use crate::spotify::{PlayerError, PlayerTrack, SearchTrackItem};
