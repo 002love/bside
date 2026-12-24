@@ -10,7 +10,7 @@ export function DemoStrip({ onGet }: { onGet: () => void }) {
   return (
     <aside
       aria-label="About this demo"
-      className="flex shrink-0 items-center justify-between gap-3 bg-[linear-gradient(90deg,#d4b5ff,#a7d8ff_45%,#b8f2e6)] py-1 pr-1.5 pl-6 text-[#15121c] sm:py-1.5 sm:pr-3 lg:pl-5"
+      className="flex shrink-0 items-center justify-between gap-3 bg-[linear-gradient(90deg,#d4b5ff,#a7d8ff_45%,#b8f2e6)] py-1 pr-[calc(env(safe-area-inset-right)+0.375rem)] pl-[calc(env(safe-area-inset-left)+1.5rem)] text-[#15121c] sm:py-1.5 sm:pr-[calc(env(safe-area-inset-right)+0.75rem)] lg:pl-5"
     >
       <p className="min-w-0 truncate text-[14px] font-medium">
         <span className="font-semibold">This is a demo</span>

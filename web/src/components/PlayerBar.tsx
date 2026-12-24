@@ -750,10 +750,11 @@ export function PlayerBar({
       aria-label="Playback controls"
       className={cn(
         // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
-        '@container/bar relative w-full shrink-0 border-t select-none transition-opacity duration-500',
+        'edge-x @container/bar relative w-full shrink-0 border-t select-none transition-opacity duration-500',
         immersive
-          ? 'z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
-          : 'z-30 border-[var(--hairline)] bg-[#050507]',
+          ? 'edge-b z-[46] border-transparent bg-gradient-to-t from-black/55 to-transparent'
+          : // Below it are the sections, except on wide screens.
+            'lg:edge-b z-30 border-[var(--hairline)] bg-[#050507]',
         // Never fade out from under an open popover.
         immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
       )}

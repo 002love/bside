@@ -37,7 +37,7 @@ export function StartScreen({
       {/* Keeps the text readable where the record passes behind it. */}
       <div aria-hidden="true" className="record-scrim absolute inset-0" />
 
-      <header className="absolute inset-x-0 top-0 z-10 flex items-center justify-between px-6 pt-6 min-[860px]:px-[clamp(2.5rem,5.5vw,6.5rem)] min-[860px]:pt-9">
+      <header className="absolute top-0 right-[env(safe-area-inset-right)] left-[env(safe-area-inset-left)] z-10 flex items-center justify-between px-6 pt-6 min-[860px]:px-[clamp(2.5rem,5.5vw,6.5rem)] min-[860px]:pt-9">
         <div className="flex items-center gap-2.5">
           <BrandMark size={30} animated />
           <span className="font-display text-[20px] font-bold tracking-[-0.04em]">bside</span>
@@ -45,8 +45,8 @@ export function StartScreen({
         {action}
       </header>
 
-      <main className="absolute inset-0 overflow-y-auto overscroll-contain">
-        <div className="flex min-h-full flex-col justify-end px-6 pt-[42vh] pb-8 group-data-long/start:pt-[27vh] min-[860px]:w-[min(46%,46rem)] min-[860px]:justify-center min-[860px]:py-24 min-[860px]:group-data-long/start:py-24 min-[860px]:pr-0 min-[860px]:pl-[clamp(2.5rem,5.5vw,6.5rem)]">
+      <main className="edge-x absolute inset-0 overflow-y-auto overscroll-contain">
+        <div className="flex min-h-full flex-col justify-end px-6 pt-[42vh] pb-[max(2rem,calc(env(safe-area-inset-bottom)+0.5rem))] group-data-long/start:pt-[27vh] min-[860px]:w-[min(46%,46rem)] min-[860px]:justify-center min-[860px]:py-24 min-[860px]:group-data-long/start:py-24 min-[860px]:pr-0 min-[860px]:pl-[clamp(2.5rem,5.5vw,6.5rem)]">
           {children}
         </div>
       </main>

@@ -576,7 +576,7 @@ function AppShell() {
           className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
         >
           {publicDemo && <DemoStrip onGet={handleGetBside} />}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="edge-x flex min-h-0 flex-1 overflow-hidden">
             <aside className="hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
               <Sidebar
                 activeTab={activeTab}

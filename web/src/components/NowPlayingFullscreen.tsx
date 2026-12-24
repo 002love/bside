@@ -259,7 +259,7 @@ function NowPlayingView({
       exit={{ opacity: 0, scale: 1.02 }}
       transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
       className={cn(
-        'fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
+        'edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
         !chromeVisible && 'cursor-none',
       )}
     >
@@ -426,9 +426,9 @@ function NowPlayingView({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.985 }}
                 transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-                className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32"
+                className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-6 px-4 pt-4 pb-44 text-center sm:gap-8 sm:px-8 sm:pb-32 short:flex-row short:pt-0 short:pb-24 short:text-left"
               >
-                <div className="w-[min(84vw,48vh,600px)] shrink">
+                <div className="w-[min(84vw,48vh,600px)] shrink short:shrink-0">
                   <CoverArt
                     src={track.cover_url}
                     alt={track.name}
@@ -442,7 +442,7 @@ function NowPlayingView({
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-                  className="flex w-full max-w-[min(92vw,900px)] flex-col items-center"
+                  className="flex w-full max-w-[min(92vw,900px)] flex-col items-center short:w-auto short:min-w-0 short:items-start"
                 >
                   <h2 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight break-words sm:text-4xl lg:text-5xl">
                     {track.name}

@@ -43,7 +43,10 @@ export function MobileTopBar({
   );
 }
 
-/** The sections, under the thumb. Sits below the player like in other music apps. */
+/**
+ * The sections, under the thumb. Sits below the player like in other music apps. The labels have
+ * some room of their own below, so they move up a little less than the line at the edge asks for.
+ */
 export function MobileTabBar({
   activeSection,
   liveCount,
@@ -56,7 +59,7 @@ export function MobileTabBar({
   return (
     <nav
       aria-label="Sections"
-      className="grid shrink-0 grid-cols-4 border-t border-white/[0.07] bg-[var(--bg-rail)] lg:hidden"
+      className="edge-x grid shrink-0 grid-cols-4 border-t border-white/[0.07] bg-[var(--bg-rail)] pb-[max(0px,calc(env(safe-area-inset-bottom)-12px))] lg:hidden"
     >
       {SECTIONS.map(({ key, label, icon: Icon }) => {
         const active = key === activeSection;

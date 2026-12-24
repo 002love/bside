@@ -447,7 +447,7 @@ export function DownloadDialog({ open, onClose }: { open: boolean; onClose: () =
                     y: 14,
                     transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
                   }}
-                  className="pointer-events-auto relative max-h-[92dvh] w-full max-w-[620px] overflow-y-auto overscroll-contain rounded-t-[20px] border border-[var(--hairline-strong)] bg-[#111114] p-6 pb-8 text-white shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none sm:rounded-[20px] sm:p-8"
+                  className="pointer-events-auto relative max-h-[92dvh] w-full max-w-[620px] overflow-y-auto overscroll-contain rounded-t-[20px] border border-[var(--hairline-strong)] bg-[#111114] p-6 pb-[max(2rem,calc(env(safe-area-inset-bottom)+0.5rem))] text-white shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none sm:rounded-[20px] sm:p-8"
                 >
                   <DownloadPages />
                   <Dialog.Close

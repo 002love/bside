@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { CopyButton } from '@/components/settings/CopyButton';
+import { HomeScreenRow } from '@/components/settings/HomeScreenRow';
 import {
   SettingsButton,
   SettingsGroup,
@@ -89,6 +90,7 @@ export function AboutSettings() {
       }
     >
       <SettingsGroup>
+        <HomeScreenRow />
         {status && !status.check_locked && (
           <SettingsSwitchRow
             label="Look for new versions automatically"
