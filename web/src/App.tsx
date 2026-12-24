@@ -533,6 +533,15 @@ function AppShell() {
     setNowPlayingOpen(false);
     navigateTab(tab);
   };
+  // One press and the room is there. Everything that can be set about it waits inside.
+  const openJam = () => {
+    if (jam.state?.role === 'none' && jam.state.can_start) void jam.start();
+    openFromPlayer('jam');
+  };
+  const openParty = () => {
+    if (partyHost.state && !partyHost.state.active) void partyHost.start();
+    openFromPlayer('party');
+  };
 
   // Pages share one scroll container, and each opens at its top.
   const mainRef = useRef<HTMLElement | null>(null);
@@ -668,8 +677,8 @@ function AppShell() {
                     jamListeners={jamListeners}
                     onOpenFriend={handleOpenFriend}
                     onSelectPlaylist={handleSelectPlaylist}
-                    onOpenParty={() => navigateTab('party')}
-                    onOpenJam={() => navigateTab('jam')}
+                    onOpenParty={openParty}
+                    onOpenJam={openJam}
                     onConnectSpotify={handleOpenConnectSpotify}
                   />
                 </PageTransition>
@@ -797,10 +806,10 @@ function AppShell() {
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={() => openFromPlayer('listen-along')}
             partyGuests={party?.guests ?? null}
-            onOpenParty={() => openFromPlayer('party')}
+            onOpenParty={openParty}
             jam={jam}
             jamOpen={activeTab === 'jam' && !nowPlayingOpen}
-            onOpenJam={() => openFromPlayer('jam')}
+            onOpenJam={openJam}
           />
 
           {!nowPlayingOpen && (
