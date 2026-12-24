@@ -352,6 +352,7 @@ function NowPlayingView({
     onRetry: retryLyrics,
     positionMs,
     clockAnchor,
+    durationMs: player.durationMs,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
     canSeek,

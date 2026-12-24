@@ -41,6 +41,7 @@ Start a room, send the link, and everyone hears the same song at the same time i
 Press the microphone in the player bar, or **L**, to read along in the window. The fullscreen player (**Shift+F**) shows them next to the cover, or alone on the screen (**T**).
 
 - They come from Spotify, or from [LRCLIB](https://lrclib.net) if Spotify has none that follow the song. Click a line to jump there.
+- Some songs only have words without times. They scroll by themselves at an even pace: once the singing has probably reached the middle of the screen, and until the end of the song. That is a guess, so no line lights up. Scroll to the right place yourself and they go on from there. With reduced motion turned on they stay still.
 - Where nobody sings, three dots fill up until somebody does again. In the few songs that say when each syllable is sung, the line fills up along with the voice.
 - There are two looks. **Lines** shows the whole text moving along with the song. **Record** shows one line at a time on a large record with your picture on its label, or that of the friend you listen along with. Scroll there to see the whole text; it goes back to the song by itself.
 - The background is a slowly moving gradient of the cover's colors, one flat color of the cover, or black.

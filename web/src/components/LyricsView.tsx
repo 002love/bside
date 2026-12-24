@@ -15,9 +15,11 @@ import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { useSungLine } from '@/hooks/useSungLine';
+import { useUntimedScroll } from '@/hooks/useUntimedScroll';
 import { fadeIn, glide } from '@/lib/glide';
 import { formatLyricsCredit, isInstrumentalLine } from '@/lib/lyrics';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
+import { RETURN_AFTER_MS, type TextSize } from '@/lib/lyricsScroll';
 import { FOCUS_RING } from '@/lib/playerBarLayout';
 import { cn } from '@/lib/utils';
 import type { TrackLyrics } from '@/types/player';
@@ -25,8 +27,6 @@ import type { TrackLyrics } from '@/types/player';
 const ACTIVE_SCROLL_RATIO = 0.36;
 /** A line that is alone looks better closer to the middle. */
 const LONE_LINE_SCROLL_RATIO = 0.46;
-/** After looking around in the text for this long without moving, it follows the song again. */
-const RETURN_AFTER_MS = 4_000;
 const OTHER_LINE_SCALE = 0.78;
 /** Most lyrics are here sooner, and then the note about looking for them would only flash by. */
 const LOADING_NOTE_AFTER_S = 0.45;
@@ -73,6 +73,8 @@ export interface LyricsViewProps {
   positionMs: number;
   /** Changes whenever the underlying clock re-anchors (e.g. seek/restart to the same positionMs). */
   clockAnchor?: string | number;
+  /** Of the song. Without it, words without times stand still. */
+  durationMs?: number;
   isActivelyPlaying: boolean;
   isBuffering: boolean;
   canSeek: boolean;
@@ -97,6 +99,7 @@ export function LyricsView({
   onRetry,
   positionMs,
   clockAnchor,
+  durationMs = 0,
   isActivelyPlaying,
   isBuffering,
   canSeek,
@@ -121,6 +124,7 @@ export function LyricsView({
     prefs.otherLines === 'hidden' ? LONE_LINE_SCROLL_RATIO : ACTIVE_SCROLL_RATIO;
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const columnRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLElement>>(new Map());
   const lineRefCallbacks = useMemo(() => {
     const map = new Map<number, (el: HTMLElement | null) => void>();
@@ -218,6 +222,34 @@ export function LyricsView({
     }
     if (focusLine(activeIndex, !isNew)) lastTrackRef.current = trackUri;
   }, [activeIndex, isReadable, isSynced, trackUri, isAway, focusLine, measureLines]);
+
+  const measureWords = useCallback((): TextSize | null => {
+    const container = scrollRef.current;
+    const column = columnRef.current;
+    const first = lineRefs.current.get(0);
+    const last = lineRefs.current.get(lines.length - 1);
+    if (!container || !column || !first || !last) return null;
+    const below = parseFloat(getComputedStyle(container).paddingBottom) || 0;
+    return {
+      wordsTop: offsetTopWithin(first, container),
+      wordsBottom: offsetTopWithin(last, container) + last.offsetHeight,
+      // Not `scrollHeight`, which counts text that is still gliding to its place.
+      contentHeight: offsetTopWithin(column, container) + column.offsetHeight + below,
+      roomHeight: container.clientHeight,
+    };
+  }, [lines.length]);
+  const scrollsByItself = useUntimedScroll({
+    isUntimed: isReadable && !isSynced,
+    trackUri,
+    durationMs,
+    positionMs,
+    clockAnchor,
+    isRunning,
+    getPositionMs,
+    scrollRef,
+    columnRef,
+    measure: measureWords,
+  });
 
   // Another size of the room or the text (fullscreen, settings, fonts) leaves the line in its place.
   useEffect(() => {
@@ -388,28 +420,39 @@ export function LyricsView({
         )}
       >
         <div
+          ref={columnRef}
           className={cn(
             'flex w-full max-w-[22em] flex-col',
             isCentered ? 'mx-auto items-center text-center' : 'items-start text-start',
             // With the screen to themselves, lines that start at the left still sit in the middle.
             room !== 'beside' && 'mx-auto',
-            !isSynced && 'gap-[0.15em]',
+            !isSynced && 'gap-[0.15em] will-change-transform',
           )}
         >
           {!isSynced && (
             <p className="mb-5 text-[13px] text-white/55">
-              These words come without times, so they do not follow the song
+              {scrollsByItself
+                ? 'These words come without times, so the scrolling is a guess'
+                : 'These words come without times, so they stay still'}
             </p>
           )}
 
           {lines.map((line, index) => {
             if (!isSynced) {
               if (line.text.trim().length === 0) {
-                return <div key={`gap-${index}`} className="h-[0.4em]" aria-hidden="true" />;
+                return (
+                  <div
+                    key={`gap-${index}`}
+                    ref={lineRefCallbacks.get(index)}
+                    className="h-[0.4em]"
+                    aria-hidden="true"
+                  />
+                );
               }
               return (
                 <p
                   key={`plain-${index}`}
+                  ref={lineRefCallbacks.get(index)}
                   className="text-[0.62em] leading-[1.6] font-medium text-white/88"
                 >
                   {line.text}

@@ -94,8 +94,9 @@
 - The background is `CoverBackdrop`: the light of the cover, its one color, or black, as the listener chooses. Its colors come from `lib/coverColors.ts` and are never made up, so a grey cover stays grey. `accent` is only for small things, as it is brighter than the cover.
 - The light of the cover is a 64 px picture, blurred once in JavaScript and moved with transforms. Never blur a cover with a CSS filter behind something that moves.
 - `MoodStage` reads the same playback clock as the lyrics. Apply beat and drop effects to the light, cover and record only, so the words stay still. Keep the black background black and respect reduced motion.
-- Lines move with `lib/glide.ts`: the text is put at its new place at once and every line gets there on its own. Never scroll the text smoothly.
+- Lines with times move with `lib/glide.ts`: the text is put at its new place at once and every line gets there on its own. Never scroll them smoothly.
 - Text that somebody has scrolled goes back to the song after 4 seconds, but only while it plays.
+- Words without times glide by slowly as a whole (`lib/lyricsScroll.ts`, `useUntimedScroll`), because their place is only a guess. The text says so, and no line is ever lit up. After somebody has scrolled them they go on from there, until the song jumps or the text is opened anew. They stand still with reduced motion.
 - Switching the fullscreen player between cover, cover with text and text only moves the one cover that is there (`COVER_LAYOUT_ID`). It never disappears and comes back.
 - The options open where they do not cover the line being sung.
 - Words light up one by one only if the source has their times. Never guess them from the length of the line.
