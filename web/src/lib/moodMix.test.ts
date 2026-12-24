@@ -35,6 +35,22 @@ describe('mixVoices', () => {
     expect(lightAt(kicks, 20_000)).toBeGreaterThan(1.2 * lightAt(kicks, 32_000));
   });
 
+  it('keeps strong and syncopated rap hits but leaves weak guesses in the background', () => {
+    const track = song({
+      kind: 'rap',
+      beats_ms: [1_000, 1_500, 2_000, 2_500, 3_000],
+      kicks: [...every(0, 2_100, 200, 15), [2_220, 75], [3_000, 100]],
+      snares: [[1_000, 50], [1_600, 100], [2_230, 50]],
+    });
+    const rap = mixVoices(track);
+    expect(rap.snares.map((hit) => hit.at)).toEqual([1_600, 2_230]);
+    expect(lightAt(rap.kicks, 1_200)).toBe(0);
+    expect(lightAt(rap.kicks, 2_220)).toBeGreaterThan(0.5);
+    expect(rap.punches.some((hit) => hit.at === 1_000)).toBe(false);
+    expect(mixVoices({ ...track, kind: 'hard' }).snares).toHaveLength(3);
+    expect(mixVoices({ ...track, kicks: [[3_000, 100]] }).snares).toHaveLength(3);
+  });
+
   it('hears quiet drums by what is around them', () => {
     const { kicks } = mixVoices(
       song({ kicks: [...every(0, 20_000, 1_000, 95), ...every(40_000, 60_000, 1_000, 45)] }),

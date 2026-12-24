@@ -2,7 +2,7 @@
 
 use super::{
     analysis::{SILENCE_DB, Song, percentile, ramp},
-    hits::Hit,
+    hits::{Drums, Hit},
 };
 
 /// Time between two values of [`energy`] and [`wall`].
@@ -25,6 +25,8 @@ const BELOW_LOUD_DB: f32 = 5.0;
 const APART_SECS: f32 = 6.0;
 /// How far from the start of its section the hit itself may be.
 const HIT_REACH_SECS: f32 = 0.4;
+/// Same boundary between a slow opening and a flash as DROP_POWER in mood.ts.
+const DROP_POWER: u8 = 45;
 
 fn steps(song: &Song) -> impl Iterator<Item = f32> {
     let count = (song.duration / STEP_SECS).ceil() as usize;
@@ -202,9 +204,9 @@ impl Beats {
     }
 }
 
-/// Every moment where a new part hits. Spotify's sections say when, a comparison of the sound
-/// before and after says whether, and where the sound changes a lot no section is needed.
-pub fn find_entries(song: &Song, kicks: &[Hit]) -> Vec<Entry> {
+/// A section suggests a change. The sound on either side says whether it is one, and
+/// the first clear attack can be on either side of the section boundary.
+pub fn find_entries(song: &Song, drums: &Drums) -> Vec<Entry> {
     let Some(beats) = Beats::new(song) else {
         return Vec::new();
     };
@@ -228,7 +230,7 @@ pub fn find_entries(song: &Song, kicks: &[Hit]) -> Vec<Entry> {
         })
         .collect();
 
-    // Those at a section come first, as their time is right.
+    // Prefer a change supported by a section over a nearby change in sound alone.
     let mut found: Vec<(bool, f32, f32, usize)> = Vec::new();
     for &section in song.sections.iter().skip(1) {
         let best = (0..count)
@@ -255,13 +257,15 @@ pub fn find_entries(song: &Song, kicks: &[Hit]) -> Vec<Entry> {
 
     let mut entries: Vec<Entry> = Vec::new();
     for (_, _, at, beat) in found {
-        let is_free = entries
-            .iter()
-            .all(|entry| (entry.at - at).abs() >= APART_SECS);
-        if !(4.0..song.duration - 10.0).contains(&at) || !is_free {
+        let allowed = |t: f32| {
+            (4.0..song.duration - 10.0).contains(&t)
+                && entries
+                    .iter()
+                    .all(|entry| (entry.at - t).abs() >= APART_SECS)
+        };
+        if !allowed(at) {
             continue;
         }
-        let at = first_drum(kicks, at);
         let level = after(beat);
         let jump = [2.0, 4.0, 8.0]
             .map(|secs| level - beats.mean(beat.saturating_sub(beats.within(secs)), beat, 0))
@@ -272,29 +276,79 @@ pub fn find_entries(song: &Song, kicks: &[Hit]) -> Vec<Entry> {
             .iter()
             .map(|features| level - features[1])
             .fold(0.0, f32::max);
-        entries.push(Entry {
+        let mut entry = Entry {
             at,
-            quiet_from: quiet_from(&beats, beat, level).map_or(at, |from| from.min(at)),
+            quiet_from: at,
             jump,
             stop,
-            kicks: more_kicks(kicks, at),
-        });
+            kicks: more_kicks(&drums.kicks, at),
+        };
+        // Keep slow openings on the section. Only the flashes need a drum anchor.
+        if entry.power() >= DROP_POWER {
+            let hit = drum_entry(song, drums, at);
+            if allowed(hit) {
+                entry.at = hit;
+            }
+        }
+        entry.quiet_from =
+            quiet_from(&beats, beat, level).map_or(entry.at, |from| from.min(entry.at));
+        entries.push(entry);
     }
     entries.sort_by(|a, b| a.at.total_cmp(&b.at));
     entries
 }
 
-/// Drums that come in with a fill hit hardest somewhere in it, but it starts with the first one.
-fn first_drum(kicks: &[Hit], at: f32) -> f32 {
-    const REACH_SECS: f32 = 0.5;
-    const CLEARLY: f32 = 0.7;
-    let now = more_kicks(kicks, at);
-    kicks
+/// A shout can start the section before the drums, or the second hit of a fill can
+/// be the loudest. Only move to a clear attack after a lull, with a bigger step up
+/// in the sound than at the original marker. Keep the actual time of the drum.
+fn drum_entry(song: &Song, drums: &Drums, at: f32) -> f32 {
+    const REACH: f32 = 1.5;
+    const LULL: f32 = 0.6;
+    const TOGETHER: f32 = 0.035;
+    const MIN_POWER: f32 = 0.25;
+    let jump = |t| song.level(t, t + WINDOW_SECS) - song.level(t - WINDOW_SECS, t);
+    let first = drums.kicks.partition_point(|&(t, _)| t < at - REACH - LULL);
+    let mut hits = drums.kicks[first..]
         .iter()
-        .filter(|(kick, _)| (at - REACH_SECS..at).contains(kick))
-        .map(|&(kick, _)| (more_kicks(kicks, kick), kick))
-        .find(|&(more, _)| more >= 2.0 * CLEARLY && more >= now + CLEARLY)
-        .map_or(at, |(_, kick)| kick)
+        .copied()
+        .take_while(|(t, _)| *t <= at + REACH + LULL)
+        .filter(|&(_, power)| power >= MIN_POWER)
+        .peekable();
+    let mut last = f32::NEG_INFINITY;
+    let mut best = at;
+    let mut threshold = (jump(at) + 2.0).max(3.0);
+    while let Some((t, power)) = hits.next() {
+        if t > at + REACH {
+            break;
+        }
+        let quiet = t - last >= LULL;
+        last = t;
+        if !quiet || t < at - REACH {
+            continue;
+        }
+        // A single isolated thump is not the start of a drum pattern.
+        if hits.peek().is_none_or(|&(next, _)| next - t > LULL) {
+            continue;
+        }
+        let attack = &song.segments[song.segment_at(t)];
+        if t - attack.start > 0.075 || attack.rise() < 10.0 {
+            continue;
+        }
+        // A low note alone is not enough. Look for a sharp attack at the same time.
+        let i = drums.snares.partition_point(|&(s, _)| s < t - TOGETHER);
+        let Some(&(crack, strength)) = drums.snares.get(i) else {
+            continue;
+        };
+        if crack > t + TOGETHER || strength < MIN_POWER {
+            continue;
+        }
+        let change = jump(attack.start);
+        if change > threshold {
+            best = if strength > power { crack } else { t };
+            threshold = change;
+        }
+    }
+    best
 }
 
 /// How much more the kick does after a moment than before it, in hard kicks a second.
@@ -339,4 +393,66 @@ fn quiet_from(beats: &Beats, hit: usize, level: f32) -> Option<f32> {
         from -= 1;
     }
     (beats.at[hit] - beats.at[from] >= SHORTEST_SECS).then(|| beats.at[from])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spotify::mood::analysis::{Analysis, AnalysisTrack, Segment};
+
+    fn entrance() -> Song {
+        Song::new(Analysis {
+            track: AnalysisTrack {
+                duration: 20.0,
+                ..Default::default()
+            },
+            segments: vec![
+                Segment {
+                    duration: 10.0,
+                    loudness_start: -24.0,
+                    loudness_max: -20.0,
+                    ..Default::default()
+                },
+                Segment {
+                    start: 10.0,
+                    duration: 10.0,
+                    loudness_start: -22.0,
+                    loudness_max: -4.0,
+                    loudness_max_time: 0.02,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_section_can_start_before_or_after_the_drums() {
+        let song = entrance();
+        let drums = Drums {
+            kicks: vec![(9.8, 0.1), (10.03, 0.6), (10.4, 1.0)],
+            snares: vec![(10.02, 0.9)],
+        };
+        assert_eq!(drum_entry(&song, &drums, 8.8), 10.02);
+        assert_eq!(drum_entry(&song, &drums, 10.4), 10.02);
+        assert_eq!(drum_entry(&song, &drums, 8.0), 8.0);
+    }
+
+    #[test]
+    fn require_a_new_drum_pattern_and_a_matching_attack() {
+        let song = entrance();
+        let mut drums = Drums {
+            kicks: vec![(10.03, 0.9)],
+            snares: vec![(10.02, 0.6)],
+        };
+        assert_eq!(drum_entry(&song, &drums, 9.0), 9.0);
+        drums.kicks.push((10.4, 0.8));
+        assert_eq!(drum_entry(&song, &drums, 9.0), 10.03);
+        drums.kicks.insert(0, (9.6, 0.7));
+        assert_eq!(drum_entry(&song, &drums, 9.0), 9.0);
+        drums.kicks.remove(0);
+        drums.snares.clear();
+        assert_eq!(drum_entry(&song, &drums, 9.0), 9.0);
+    }
 }

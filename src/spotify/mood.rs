@@ -108,7 +108,7 @@ fn parse_analysis(track_uri: &str, body: &[u8]) -> Result<TrackMood> {
     };
     let beats = hits::find_beats(&song);
     let drums = hits::find_drums(&song);
-    mood.drops = parts::find_entries(&song, &drums.kicks)
+    mood.drops = parts::find_entries(&song, &drums)
         .into_iter()
         .map(|entry| SongDrop {
             at_ms: to_ms(entry.at),
