@@ -298,11 +298,20 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
 
   const powerOf = (drop: SongDrop) => 0.35 + 0.65 * (drop.power / 100);
   const isDrop = (drop: SongDrop) => drop.power >= DROP_POWER;
-  /** A chorus lights up slower and less, as it is no surprise. */
-  const opening = (drop: SongDrop): Envelope =>
-    isDrop(drop)
-      ? style.drop
-      : { attackMs: Math.max(420, style.drop.attackMs), fadeMs: Math.max(1_600, style.drop.fadeMs) };
+  // A warm song may still have a sudden drum entrance. Give it the attack of
+  // the drum, keeping the long fade. Choruses and quiet songs still open slowly.
+  const openings = drops.map((drop): Envelope => {
+    if (!isDrop(drop)) {
+      return { attackMs: Math.max(420, style.drop.attackMs), fadeMs: Math.max(1_600, style.drop.fadeMs) };
+    }
+    if (!isCalm && mood.kind === 'warm') {
+      const i = lastBefore(mood.kicks.length, (index) => mood.kicks[index][0], drop.at_ms + 40);
+      if (i >= 0 && mood.kicks[i][0] >= drop.at_ms - 40 && mood.kicks[i][1] >= 60) {
+        return { attackMs: style.snare.attackMs, fadeMs: style.drop.fadeMs };
+      }
+    }
+    return style.drop;
+  });
   // Dim whatever light is left, even if the song was already quiet before the build.
   const shadeAt = (level: number, build: number) => {
     const dim = style.room + (1 - style.room) * style.dim * (1 - level);
@@ -366,12 +375,13 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
     const level = levelAt(ms, next);
     const stop = stopAt(ms) * style.stop;
     const wall = wallAt(ms) * style.wall;
-    const drop = last ? strike(opening(last), ms - last.at_ms) * powerOf(last) : 0;
+    const opening = openings[dropIndex];
+    const drop = last ? strike(opening, ms - last.at_ms) * powerOf(last) : 0;
     const flare = last && !isDrop(last) ? drop * 0.55 : drop;
     // It comes up with the drop, or a slow song would jump.
     const heat =
       last && isDrop(last)
-        ? strike({ attackMs: style.drop.attackMs, fadeMs: HEAT_MS }, ms - last.at_ms) * powerOf(last)
+        ? strike({ attackMs: opening.attackMs, fadeMs: HEAT_MS }, ms - last.at_ms) * powerOf(last)
         : 0;
 
     let build = 0;
@@ -391,7 +401,7 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
       : build;
     const shade = Math.max(shadeAt(level, gathered), stop, hush * style.build);
     // A drop that takes its time lets go of the dark just as slowly.
-    const openMs = last ? opening(last).attackMs : 0;
+    const openMs = opening?.attackMs ?? 0;
     const leftOver =
       last && ms - last.at_ms < openMs
         ? shadeAt(levelAt(last.at_ms, last), isDrop(last) && last.quiet_from_ms < last.at_ms ? powerOf(last) : 0) *
