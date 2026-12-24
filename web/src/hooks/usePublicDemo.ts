@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchEmbedSettings } from '@/lib/embedsApi';
 import { isSameMachine } from '@/lib/onboarding';
+import { bsideHostname } from '@/lib/server';
 
 /**
  * Whether this is `bside demo` on a public address, seen by people who don't have bside yet.
@@ -8,7 +9,7 @@ import { isSameMachine } from '@/lib/onboarding';
  */
 export function usePublicDemo(): boolean | null {
   const [demo, setDemo] = useState<boolean | null>(() =>
-    isSameMachine(window.location.hostname) ? false : null,
+    isSameMachine(bsideHostname()) ? false : null,
   );
   useEffect(() => {
     if (demo !== null) return;

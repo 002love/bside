@@ -47,6 +47,13 @@ fn cache_control(path: &str) -> HeaderValue {
     })
 }
 
+/// The logo as SVG, for pages that have to do without any other request.
+pub(super) fn logo() -> String {
+    WebAssets::get("favicon.svg")
+        .map(|file| String::from_utf8_lossy(&file.data).into_owned())
+        .unwrap_or_default()
+}
+
 /// The page a relay shows to party guests. It is built apart from the dashboard, for its own path.
 pub(super) struct GuestPage;
 

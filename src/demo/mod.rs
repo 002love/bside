@@ -243,6 +243,7 @@ impl DemoRuntime {
                 api_token: Some(token),
                 embeds: Some(embeds),
                 updates: None,
+                server_choice: None,
                 password: None,
                 relay_until,
             },
