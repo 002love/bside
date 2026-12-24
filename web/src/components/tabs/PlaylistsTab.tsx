@@ -202,7 +202,7 @@ function PlaylistRailItem({
       onClick={onSelect}
       className={cn(
         'group tactile-press relative flex h-[60px] w-full items-center gap-3 rounded-[8px] px-2.5 text-left transition-colors duration-150 cursor-pointer',
-        !isSelected && 'hover:bg-white/[0.055]',
+        isSelected ? 'z-0' : 'z-10 hover:bg-white/[0.055]',
       )}
     >
       {isSelected && (
@@ -1192,7 +1192,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
         </div>
 
         {/* Independently scrollable playlist list */}
-        <div ref={railRef} className="flex-1 min-h-0 overflow-y-auto p-2">
+        <div ref={railRef} className="isolate flex-1 min-h-0 overflow-y-auto p-2">
           {loadingContexts && contexts.length === 0 ? (
             <div className="space-y-1 p-1">
               {Array.from({ length: 8 }).map((_, idx) => (
