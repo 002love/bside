@@ -1,5 +1,5 @@
 import { requestJson } from '@/lib/partyApi';
-import type { JamPerson, JamState, JamSync } from '@/types/jam';
+import type { JamLook, JamPerson, JamState, JamSync } from '@/types/jam';
 import type { PartyTrackChoice } from '@/types/party';
 
 export const JAM_STREAM_URL = '/api/jam/stream';
@@ -33,6 +33,16 @@ export const setEveryoneControls = (everyone_controls: boolean) =>
 export const removePerson = (guest_id: string) => post('people/remove', { guest_id });
 export const moveSong = (id: number, before: number | null) => post('queue/move', { id, before });
 export const removeSong = (id: number) => post('queue/remove', { id });
+
+/** Who is in the Jam behind a link and what plays there. Nobody notices that you look. */
+export function lookIntoJam(link: string, signal?: AbortSignal): Promise<JamLook> {
+  return requestJson<JamLook>('/api/jam/look', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ link }),
+    signal,
+  });
+}
 
 /** Only the URI is known when somebody pastes a link. */
 export function addSong(track: Pick<PartyTrackChoice, 'uri'> & Partial<PartyTrackChoice>) {

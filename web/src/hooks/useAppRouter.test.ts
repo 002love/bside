@@ -46,8 +46,9 @@ describe('app routes', () => {
       };
       expect(reload(friend)).toEqual(friend);
     }
+    // Behind the question whether to join is Now, where people land who do not want to.
     const invitation: AppRouteState = {
-      activeTab: 'jam',
+      activeTab: 'live',
       focusedContextUri: null,
       focusedFriendUri: null,
       jamLink: 'https://relay.example/p/ABCD2345',

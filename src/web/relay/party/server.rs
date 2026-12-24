@@ -6,6 +6,7 @@
 //! | `GET /api/v1/party/clock` | everyone in a Jam | the relay's time |
 //! | `GET /p/{code}` | guests | the page |
 //! | `GET /p/assets/{file}` | guests | what the page loads |
+//! | `GET /p/{code}/look` | everyone with the link | who is in the Jam and what plays, without joining |
 //! | `POST /p/{code}/join` | guests | enters the room or changes the name |
 //! | `POST /p/{code}/search`, `queue` | guests who joined | finds or adds a track |
 //! | `POST /p/{code}/act` | people in a Jam | everything else they can do |
@@ -74,6 +75,7 @@ pub fn party_router(parties: Arc<Parties>, client_ip: ClientIp) -> Router {
         .route("/assets/{file}", get(asset))
         .route("/{code}", get(page))
         .route("/{code}/", get(page))
+        .route("/{code}/look", get(look))
         .route("/{code}/join", post(join))
         .route("/{code}/search", post(search))
         .route("/{code}/queue", post(queue))
@@ -310,12 +312,28 @@ async fn ask(visit: &Visit, guest: &str, action: GuestAction) -> Result<Answer, 
     }
 }
 
+/// For a bside that asks its owner whether they want to join. The host does not hear of it.
+async fn look(
+    State(state): State<PartyState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let visit = state.visit(&code, peer, &headers)?;
+    let look = state
+        .parties
+        .look(&visit.room, visit.visitor, Instant::now())?;
+    Ok(fresh(look))
+}
+
 #[derive(Deserialize)]
 struct JoinBody {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     listens: bool,
+    #[serde(default)]
+    image_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -341,6 +359,7 @@ async fn join(
     let action = GuestAction::Join {
         name: body.name,
         listens: body.listens,
+        image_url: body.image_url,
     };
     let Answer::Joined { you } = ask(&visit, &tag, action).await? else {
         return Err(Failure::nonsense());

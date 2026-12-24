@@ -1,135 +1,303 @@
-import { useEffect, useState } from 'react';
-import { Check, Link2, Loader2 } from 'lucide-react';
-import { CoverArt } from '@/components/CoverArt';
-import { JAM_ACCENT_BUTTON, JAM_BUTTON, JAM_QUIET_BUTTON } from '@/components/jam/buttons';
-import { JamInvitation } from '@/components/jam/JamInvitation';
-import { JamPeople } from '@/components/jam/JamPeople';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Check, Link2, Loader2, LogOut, Users } from 'lucide-react';
+import { JamPeopleDialog } from '@/components/jam/JamPeopleDialog';
 import { JamQueue } from '@/components/jam/JamQueue';
+import { JamRecord, type FreeSeat } from '@/components/jam/JamRecord';
 import { JamStart } from '@/components/jam/JamStart';
+import { planRoom, type RoomPlan } from '@/components/jam/rim';
 import { PixelEq } from '@/components/PixelEq';
-import { Switch } from '@/components/ui/switch';
+import { ROOM_ACCENT_BUTTON } from '@/components/room/buttons';
+import {
+  RoomMenu,
+  RoomMenuItem,
+  RoomMenuSeparator,
+  RoomMenuSwitch,
+} from '@/components/room/RoomMenu';
 import type { UseJamResult } from '@/hooks/useJam';
 import { copyText } from '@/lib/clipboard';
 import { useCoverAccent } from '@/lib/extractColor';
 import { jamStatus } from '@/lib/jamApi';
-import { isSameJam } from '@/lib/jamLink';
 import { cn } from '@/lib/utils';
 import type { AccountProfile } from '@/types/api';
-import type { JamState } from '@/types/jam';
+import type { JamPerson, JamState } from '@/types/jam';
 
 export interface JamTabProps {
   jam: UseJamResult;
   profile: AccountProfile | null;
-  /** The Jam somebody opened a link to. */
-  invitation: string | null;
-  onInvitationDone: () => void;
+  /** Opens the window that asks before joining, or asks for the link with `null`. */
+  onOpenLink: (link: string | null) => void;
 }
 
-/** A website could lay the button of an invitation under something else that people click. */
-const isFramed = window.top !== window.self;
+const TITLE =
+  'font-display text-[32px] leading-[1.06] font-bold tracking-[-0.04em] break-words text-white @min-[380px]:text-[38px] @min-[440px]:text-[50px]';
 
-export function JamTab({ jam, profile, invitation, onInvitationDone }: JamTabProps) {
+export function JamTab({ jam, profile, onOpenLink }: JamTabProps) {
   const { state } = jam;
-  const ownName = profile?.display_name ?? null;
-  const isThere = isSameJam(state?.link ?? null, invitation);
-  useEffect(() => {
-    if (isThere) onInvitationDone();
-  }, [isThere, onInvitationDone]);
+  const roomRef = useRef<HTMLDivElement>(null);
+  const plan = useRoomPlan(roomRef);
+  const ownImageUrl = profile?.image_url ?? null;
 
+  let content: ReactNode;
   if (!state) {
-    return (
+    content = (
       <div className="flex min-h-[360px] w-full items-center justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--ink-muted)]" />
       </div>
     );
+  } else {
+    const you: JamPerson = {
+      id: 0,
+      name: profile?.display_name || 'You',
+      sync: 'waiting',
+      is_host: true,
+      is_you: true,
+    };
+    if (state.role !== 'none') {
+      content = (
+        <JamRoom
+          jam={jam}
+          state={state}
+          plan={plan}
+          ownImageUrl={ownImageUrl}
+          onOpenLink={onOpenLink}
+        />
+      );
+    } else if (jam.pending === 'start') {
+      // The room as it is a moment later, so that nothing jumps when it is there.
+      const soon: JamState = {
+        ...state,
+        role: 'host',
+        connection: 'connecting',
+        everyone_controls: true,
+        can_control: true,
+        people: [you],
+      };
+      content = (
+        <JamRoom
+          jam={jam}
+          state={soon}
+          plan={plan}
+          ownImageUrl={ownImageUrl}
+          onOpenLink={onOpenLink}
+        />
+      );
+    } else {
+      content = (
+        <RoomFrame
+          plan={plan}
+          record={
+            <JamRecord
+              plan={plan}
+              song={state}
+              people={[you]}
+              ownImageUrl={ownImageUrl}
+              accent="var(--accent-ember)"
+              freeSeat={{ label: 'A friend' }}
+            />
+          }
+        >
+          <div className={plan.isSide ? 'pt-[max(48px,16vh)]' : 'pt-3'}>
+            <JamStart jam={jam} state={state} titleClass={TITLE} onOpenLink={onOpenLink} />
+          </div>
+        </RoomFrame>
+      );
+    }
   }
-  if (invitation && !isThere && !isFramed) {
-    return (
-      <JamInvitation
-        jam={jam}
-        state={state}
-        link={invitation}
-        ownName={ownName}
-        onDone={onInvitationDone}
-      />
-    );
-  }
-  if (state.role === 'none') {
-    return <JamStart jam={jam} state={state} ownName={ownName} />;
-  }
-  return <JamRoom jam={jam} state={state} ownImageUrl={profile?.image_url ?? null} />;
+  return (
+    <div ref={roomRef} className="w-full">
+      {content}
+    </div>
+  );
+}
+
+/** How the record fits between the bars of the app, also after the window changed. */
+function useRoomPlan(ref: RefObject<HTMLElement | null>): RoomPlan {
+  const [plan, setPlan] = useState(() => planRoom(1204, 820));
+  useLayoutEffect(() => {
+    const view = ref.current?.closest('main');
+    if (!view) return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = view;
+      if (width === 0) return;
+      setPlan((was) => {
+        const next = planRoom(width, height);
+        return JSON.stringify(next) === JSON.stringify(was) ? was : next;
+      });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(view);
+    return () => observer.disconnect();
+  }, [ref]);
+  return plan;
+}
+
+/** The record stays where it is while the text next to it scrolls. */
+function RoomFrame({
+  plan,
+  accent,
+  record,
+  children,
+}: {
+  plan: RoomPlan;
+  /** Of the song here. Somebody who stepped out hears another one in their own player. */
+  accent?: string;
+  record: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn('w-full', plan.isSide ? 'flex items-start' : 'overflow-x-clip')}
+      style={accent ? { ['--accent-ember' as string]: accent } : undefined}
+    >
+      <div
+        className={cn(plan.isSide ? 'sticky top-0 shrink-0' : 'w-full')}
+        style={{ width: plan.isSide ? plan.space : undefined, height: plan.height }}
+      >
+        {record}
+      </div>
+      <div
+        className={cn('@container relative min-w-0 flex-1', plan.isSide ? 'pr-8' : 'px-6')}
+        style={{ minHeight: plan.isSide ? plan.height : undefined }}
+      >
+        {children}
+      </div>
+    </div>
+  );
 }
 
 function JamRoom({
   jam,
   state,
+  plan,
   ownImageUrl,
+  onOpenLink,
 }: {
   jam: UseJamResult;
   state: JamState;
+  plan: RoomPlan;
   ownImageUrl: string | null;
+  onOpenLink: (link: string | null) => void;
 }) {
-  const { track } = state;
+  const { track, people } = state;
   const isHost = state.role === 'host';
-  const accent = useCoverAccent(track?.cover_url, track?.uri || 'jam').accent;
-  const host = state.people.find((person) => person.is_host)?.name ?? 'The host';
+  const isAlone = people.length < 2;
+  const cover = useCoverAccent(track?.cover_url, track?.uri || 'jam').accent;
+  const accent = track ? cover : 'var(--accent-ember)';
+  const host = people.find((person) => person.is_host)?.name ?? 'The host';
+  const [showsPeople, setShowsPeople] = useState(false);
+  const invite = useInvite(state.link);
+
+  const freeSeat: FreeSeat | null = isAlone
+    ? {
+        label: invite.isCopied ? 'Copied' : 'Invite',
+        onTake: () => void invite.copy(),
+        isDisabled: !state.link,
+      }
+    : null;
+  const actions = (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => void invite.copy()}
+        disabled={!state.link}
+        title={state.link ?? undefined}
+        className={cn(ROOM_ACCENT_BUTTON, invite.isCopied && 'px-4')}
+      >
+        {invite.isCopied ? (
+          <Check aria-hidden="true" className="h-[18px] w-[18px]" />
+        ) : (
+          <Link2 aria-hidden="true" className="h-[18px] w-[18px]" />
+        )}
+        <span aria-live="polite">{invite.isCopied ? 'Link copied' : 'Invite'}</span>
+      </button>
+      <RoomMenu label="More about this Jam" className="-mr-2.5">
+        {isHost && (
+          <RoomMenuSwitch
+            checked={state.everyone_controls}
+            onChange={(everyone) => void jam.setEveryoneControls(everyone)}
+          >
+            Everyone can pause and skip
+          </RoomMenuSwitch>
+        )}
+        <RoomMenuItem icon={<Users />} onSelect={() => setShowsPeople(true)}>
+          {isAlone ? 'Who is here' : `Who is here (${people.length})`}
+        </RoomMenuItem>
+        <RoomMenuSeparator />
+        <RoomMenuItem
+          icon={<LogOut />}
+          isDangerous={isHost}
+          disabled={jam.pending === 'leave'}
+          onSelect={() => void jam.leave()}
+        >
+          {isHost ? 'End Jam' : 'Leave'}
+        </RoomMenuItem>
+      </RoomMenu>
+    </div>
+  );
 
   return (
-    <div className="w-full px-6 pt-6 pb-16 lg:px-8 lg:pt-8">
-      <div className="flex flex-col gap-7 md:flex-row md:items-center lg:gap-12">
-        <CoverArt
-          src={track?.cover_url}
-          alt={track?.name ?? state.name}
-          size="fluid"
-          className="max-w-[240px] rounded-[12px] shadow-[var(--shadow-art)] md:max-w-[280px] xl:max-w-[340px]"
-        />
-        <div className="min-w-0 flex-1">
+    <>
+      <RoomFrame
+        plan={plan}
+        accent={track ? accent : undefined}
+        record={
+          <JamRecord
+            plan={plan}
+            song={state}
+            people={people}
+            ownImageUrl={ownImageUrl}
+            accent={accent}
+            freeSeat={freeSeat}
+            onOpenPeople={() => setShowsPeople(true)}
+          />
+        }
+      >
+        {plan.isSide && <div className="flex justify-end pt-8">{actions}</div>}
+        <div className={plan.isSide ? (plan.height < 700 ? 'pt-3' : 'pt-[52px]') : 'pt-2'}>
           <StatusLine jam={jam} state={state} accent={accent} />
-          <h1 className="mt-2 line-clamp-2 font-display text-[32px] leading-[1.08] font-bold tracking-[-0.04em] text-white sm:text-[44px]">
-            {track?.name ?? state.name}
-          </h1>
-          {track && (
-            <p className="mt-1.5 truncate text-[17px] text-[var(--ink-secondary)]">
-              {track.artist_name}
+          <h1 className={cn(TITLE, 'mt-2.5 line-clamp-2')}>{track?.name ?? state.name}</h1>
+          <div className="mt-2 flex items-center justify-between gap-4">
+            <p className="min-w-0 truncate text-[17px] text-[var(--ink-secondary)] sm:text-[19px]">
+              {track?.artist_name}
+            </p>
+            {!plan.isSide && actions}
+          </div>
+          {!isHost && !state.can_control && (
+            <p className="mt-3 text-[14px] text-[var(--ink-secondary)]">
+              {host} controls the music. You can add songs.
             </p>
           )}
-          <div className="mt-7">
-            <JamPeople
-              people={state.people}
-              ownImageUrl={ownImageUrl}
-              accent={accent}
-              onRemove={isHost ? (guestId) => void jam.removePerson(guestId) : undefined}
-            />
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <InviteButton link={state.link} isAlone={state.people.length < 2} />
-            <button
-              type="button"
-              onClick={() => void jam.leave()}
-              disabled={jam.pending === 'leave'}
-              className={JAM_QUIET_BUTTON}
-            >
-              {isHost ? 'End Jam' : 'Leave'}
-            </button>
-            {isHost && (
-              <label className="flex h-10 cursor-pointer items-center gap-2.5 text-[13px] text-[var(--ink-secondary)]">
-                <Switch
-                  checked={state.everyone_controls}
-                  onCheckedChange={(everyone) => void jam.setEveryoneControls(everyone)}
-                />
-                Everyone can pause and skip
-              </label>
-            )}
-            {!isHost && !state.can_control && (
-              <span className="ml-1 text-[13px] text-[var(--ink-secondary)]">
-                {host} controls the music. You can add songs.
-              </span>
-            )}
-          </div>
         </div>
-      </div>
-      <JamQueue jam={jam} songs={state.queue} canControl={state.can_control} />
-    </div>
+        <div className={cn(plan.isSide && plan.height >= 700 ? 'pt-11' : 'pt-7')}>
+          <JamQueue
+            jam={jam}
+            songs={state.queue}
+            people={people}
+            ownImageUrl={ownImageUrl}
+            canControl={state.can_control}
+          />
+        </div>
+        {isHost && isAlone && (
+          <button
+            type="button"
+            onClick={() => onOpenLink(null)}
+            className="tactile-press -mt-1 mb-5 h-11 cursor-pointer text-[14px] font-medium text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
+          >
+            Join a friend&rsquo;s Jam instead
+          </button>
+        )}
+      </RoomFrame>
+      <JamPeopleDialog
+        open={showsPeople}
+        people={people}
+        ownImageUrl={ownImageUrl}
+        accent={accent}
+        onRemove={isHost ? (guestId) => void jam.removePerson(guestId) : undefined}
+        onClose={() => setShowsPeople(false)}
+      />
+    </>
   );
 }
 
@@ -144,16 +312,16 @@ function StatusLine({
 }) {
   const status = jamStatus(state);
   return (
-    <div role="status" className="flex min-h-6 flex-wrap items-center gap-x-3 text-[14px]">
+    <div role="status" className="flex min-h-6 flex-wrap items-center gap-x-3 text-[15px]">
       <span
         className={cn(
-          'inline-flex items-center gap-2 font-semibold',
+          'inline-flex items-center gap-2.5 font-semibold',
           status.kind === 'problem' && 'text-[var(--warning)]',
           status.kind === 'calm' && 'text-[var(--ink-secondary)]',
         )}
         style={status.kind === 'good' ? { color: accent } : undefined}
       >
-        {status.kind === 'good' && <PixelEq active color={accent} className="h-3" />}
+        {status.kind === 'good' && <PixelEq active color={accent} className="h-[13px]" />}
         {status.text}
       </span>
       {status.action && (
@@ -169,24 +337,13 @@ function StatusLine({
   );
 }
 
-/** While nobody else is there, this is the one thing to do. */
-function InviteButton({ link, isAlone }: { link: string | null; isAlone: boolean }) {
+/** Copies the link, and says so for a moment. */
+function useInvite(link: string | null) {
   const [isCopied, setIsCopied] = useState(false);
   const copy = async () => {
     if (!link || !(await copyText(link))) return;
     setIsCopied(true);
     window.setTimeout(() => setIsCopied(false), 1_600);
   };
-  return (
-    <button
-      type="button"
-      onClick={() => void copy()}
-      disabled={!link}
-      title={link ?? undefined}
-      className={cn('min-w-[136px]', isAlone ? JAM_ACCENT_BUTTON : JAM_BUTTON)}
-    >
-      {isCopied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
-      {isCopied ? 'Link copied' : 'Copy link'}
-    </button>
-  );
+  return { isCopied, copy };
 }

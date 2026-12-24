@@ -510,13 +510,17 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
             .ok_or_else(|| PartyError::new(PartyErrorCode::RoomNotFound, "This party is over"))
     };
     match ask.action.clone().checked().map_err(invalid)? {
-        GuestAction::Join { name, listens } => {
+        GuestAction::Join {
+            name,
+            listens,
+            image_url,
+        } => {
             party
                 .guest_room_snapshot(code, guest, name.as_deref(), address)
                 .await?;
             // At a party nobody hears the music without being there.
             if listens && party.is_jam() {
-                party.jam_listen(code, guest).await?;
+                party.jam_listen(code, guest, image_url).await?;
             }
             Ok(Answer::Joined { you: you().await? })
         }

@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
 use super::SSE_KEEP_ALIVE_SECS;
-use super::party::resolve_host_display_name;
-use crate::jam::{Effect, JamManager, JamState};
+use super::party::{resolve_host_display_name, resolve_host_image_url};
+use crate::jam::{Effect, JamLook, JamManager, JamState};
 use crate::listen_along::StopListenAlongRequest;
 use crate::party::jam::JamAct;
 use crate::party::{GuestTrackMetadataHint, PartyError, PartyErrorCode};
@@ -109,7 +109,8 @@ pub(in crate::web) async fn api_jam_start(State(state): State<AppState>) -> Answ
         return Err(party_error_response(error));
     }
     let host_name = resolve_host_display_name(&state).await;
-    let started = state.jam.start(host_name).await;
+    let image_url = resolve_host_image_url(&state).await;
+    let started = state.jam.start(host_name, image_url).await;
     if started.is_ok() {
         stop_listening_along(&state).await;
     }
@@ -129,26 +130,54 @@ pub(in crate::web) struct JoinBody {
     name: Option<String>,
 }
 
+fn invalid(message: &str) -> Failure {
+    party_error_response(PartyError::new(PartyErrorCode::InvalidInput, message))
+}
+
+fn read_link(link: &str) -> Result<RoomLink, Failure> {
+    RoomLink::parse(link)
+        .ok_or_else(|| invalid("This is not a link to a Jam. It looks like https://…/p/ABCD2345."))
+}
+
+/// Whether a Jam goes through the relay this bside uses itself.
+fn is_own_relay(state: &AppState, link: &RoomLink) -> bool {
+    state.embeds.jam_relay_server().as_ref() == Some(&link.relay_url)
+}
+
+#[derive(Deserialize)]
+pub(in crate::web) struct LookBody {
+    link: String,
+}
+
+/// Who is in the Jam behind a link and what plays there, for the question whether to join.
+///
+/// Any website can open that question with a link of its own, and nobody has said yes to anything
+/// at that point. So this never calls a server that this bside does not use anyway.
+pub(in crate::web) async fn api_jam_look(
+    State(state): State<AppState>,
+    Json(body): Json<LookBody>,
+) -> Result<Json<JamLook>, Failure> {
+    let link = read_link(&body.link)?;
+    Ok(Json(match is_own_relay(&state, &link) {
+        true => state.jam.look(link).await,
+        false => JamLook::default(),
+    }))
+}
+
 pub(in crate::web) async fn api_jam_join(
     State(state): State<AppState>,
     Json(body): Json<JoinBody>,
 ) -> Answer {
-    let invalid = |message: &str| {
-        party_error_response(PartyError::new(PartyErrorCode::InvalidInput, message))
-    };
-    let link = RoomLink::parse(&body.link).ok_or_else(|| {
-        invalid("This is not a link to a Jam. It looks like https://…/p/ABCD2345.")
-    })?;
+    let link = read_link(&body.link)?;
     // Anybody can use a public demo, and it should not call addresses for them.
-    if state.embeds.is_demo_mode()
-        && state.embeds.jam_relay_server().as_ref() != Some(&link.relay_url)
-    {
+    if state.embeds.is_demo_mode() && !is_own_relay(&state, &link) {
         return Err(invalid("The demo can only join Jams of its own."));
     }
     let own_name = resolve_host_display_name(&state).await;
     let name = body.name.filter(|name| !name.trim().is_empty());
     let name = name.or(own_name).unwrap_or_default();
-    let joined = state.jam.join(link, &name).await;
+    let image_url = resolve_host_image_url(&state).await;
+    let joined = state.jam.join(link, &name, image_url).await;
     if joined.is_ok() {
         stop_listening_along(&state).await;
     }

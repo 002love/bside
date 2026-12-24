@@ -5,8 +5,8 @@
 //! and its queue is the one everyone shares, see [`crate::party::jam`]. The others follow what the
 //! host's bside tells them through a relay, each with a [`follow::Follower`] of their own.
 //!
-//! What goes through the relay are track ids, positions, names and queue entries. Never music, and
-//! never anything that opens somebody's Spotify.
+//! What goes through the relay are track ids, positions, names, the addresses of profile pictures
+//! and queue entries. Never music, and never anything that opens somebody's Spotify.
 
 pub mod app_queue;
 pub mod clock;
@@ -84,6 +84,40 @@ pub struct RoomNow {
     pub songs: Vec<RoomSong>,
 }
 
+/// What there is behind a link, for somebody who has not joined yet. All but the status is empty
+/// unless the Jam is open; of a party there is also the name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct JamLook {
+    pub status: LookStatus,
+    pub name: String,
+    /// Who listens, the host first.
+    pub people: Vec<JamFace>,
+    pub track: Option<JamTrack>,
+    pub is_playing: bool,
+    pub position_ms: i64,
+    /// When the song was there, by the clock of this computer.
+    pub position_timestamp_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookStatus {
+    Open,
+    Over,
+    /// The link is good, but for a party, where nobody listens along.
+    Party,
+    /// Nobody was asked, or did not answer.
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JamFace {
+    pub name: String,
+    pub image_url: Option<String>,
+    pub is_host: bool,
+}
+
 /// What the room says about us.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JamAnswer {
@@ -137,6 +171,8 @@ pub struct JamPersonView {
     /// `None` for those who only opened the page.
     pub id: Option<u32>,
     pub name: String,
+    /// Their picture on Spotify, if they have one and their bside tells.
+    pub image_url: Option<String>,
     pub sync: Option<Sync>,
     pub is_host: bool,
     pub is_you: bool,
@@ -268,6 +304,7 @@ impl Room {
 struct Membership {
     client: RoomClient,
     name: String,
+    image_url: Option<String>,
     room: StdMutex<Room>,
     /// The room or our own Spotify did something.
     news: Notify,
@@ -296,6 +333,12 @@ impl Membership {
         self.pass_on.notify_one();
     }
 
+    /// After the relay forgot about us.
+    async fn join_again(&self) -> Result<JamAnswer, PartyError> {
+        let image_url = self.image_url.as_deref();
+        self.client.join(&self.name, image_url).await
+    }
+
     fn come_back(&self) {
         self.room().follower.rejoin();
         self.news.notify_one();
@@ -307,12 +350,14 @@ struct Joined {
     task: JoinHandle<()>,
 }
 
-/// Finds the cover of a track that came without one.
-pub type FindCover = Arc<dyn Fn(&str) -> Option<String> + Send + std::marker::Sync>;
+/// Finds the picture of something that came without one: a track by its address, or a person by
+/// their name.
+pub type FindPicture = Arc<dyn Fn(&str) -> Option<String> + Send + std::marker::Sync>;
 
 /// The Jam this bside is in, as host or as a member.
 pub struct JamManager {
-    find_cover: Option<FindCover>,
+    find_cover: Option<FindPicture>,
+    find_face: Option<FindPicture>,
     party: Arc<PartyManager>,
     player: Arc<dyn ListenAlongPlayerAdapter>,
     joined: Mutex<Option<Joined>>,
@@ -326,6 +371,7 @@ impl JamManager {
     pub fn new(party: Arc<PartyManager>, player: Arc<dyn ListenAlongPlayerAdapter>) -> Self {
         Self {
             find_cover: None,
+            find_face: None,
             party,
             player,
             joined: Mutex::default(),
@@ -335,10 +381,24 @@ impl JamManager {
         }
     }
 
-    /// Relays only pass on covers from Spotify, and the demo has its own.
-    pub fn with_covers(mut self, find_cover: FindCover) -> Self {
-        self.find_cover = Some(find_cover);
+    /// Relays only pass on pictures from Spotify, and the demo has its own. Nobody else can go by
+    /// names, because everyone chooses theirs.
+    pub fn with_pictures(mut self, covers: FindPicture, faces: FindPicture) -> Self {
+        self.find_cover = Some(covers);
+        self.find_face = Some(faces);
         self
+    }
+
+    fn add_cover(&self, track: &mut JamTrack) {
+        if let (None, Some(find)) = (&track.cover_url, &self.find_cover) {
+            track.cover_url = find(&track.uri);
+        }
+    }
+
+    fn add_face(&self, name: &str, image_url: &mut Option<String>) {
+        if let (None, Some(find)) = (&image_url, &self.find_face) {
+            *image_url = find(name);
+        }
     }
 
     /// Changes with everything a member sees. What a host sees also changes with their party and
@@ -380,7 +440,11 @@ impl JamManager {
 
     // --- Coming and going ---
 
-    pub async fn start(&self, host_name: Option<String>) -> Result<(), PartyError> {
+    pub async fn start(
+        &self,
+        host_name: Option<String>,
+        host_image_url: Option<String>,
+    ) -> Result<(), PartyError> {
         let joined = self.joined.lock().await;
         if joined.is_some() {
             return Err(PartyError::new(
@@ -388,14 +452,37 @@ impl JamManager {
                 "You are in a Jam already. Leave it first.",
             ));
         }
-        self.party.start_jam(host_name).await?;
+        self.party.start_jam(host_name, host_image_url).await?;
         self.set_ended(None);
         self.changed();
         Ok(())
     }
 
+    /// Looks who is in the Jam behind a link and what plays there. Only its relay notices.
+    pub async fn look(&self, link: RoomLink) -> JamLook {
+        let Ok(client) = RoomClient::new(link) else {
+            return JamLook::default();
+        };
+        let mut look = client.look().await;
+        look.track
+            .iter_mut()
+            .for_each(|track| self.add_cover(track));
+        for JamFace {
+            name, image_url, ..
+        } in &mut look.people
+        {
+            self.add_face(name, image_url);
+        }
+        look
+    }
+
     /// Joins the Jam behind a link. From then on, our Spotify plays what the room hears.
-    pub async fn join(self: &Arc<Self>, link: RoomLink, name: &str) -> Result<(), PartyError> {
+    pub async fn join(
+        self: &Arc<Self>,
+        link: RoomLink,
+        name: &str,
+        image_url: Option<String>,
+    ) -> Result<(), PartyError> {
         let mut joined = self.joined.lock().await;
         if self.party.is_jam() {
             return Err(PartyError::new(
@@ -410,7 +497,7 @@ impl JamManager {
         }
         let name = sanitize_guest_name(name).unwrap_or_else(|| "Friend".to_string());
         let client = RoomClient::new(link)?;
-        let you = client.join(&name).await?;
+        let you = client.join(&name, image_url.as_deref()).await?;
         if you.person.is_none() {
             return Err(PartyError::new(
                 PartyErrorCode::InvalidInput,
@@ -434,6 +521,7 @@ impl JamManager {
         let membership = Arc::new(Membership {
             client,
             name,
+            image_url,
             room: StdMutex::new(room),
             news: Notify::new(),
             pass_on: Notify::new(),
@@ -723,7 +811,7 @@ impl JamManager {
                 }
             };
             let trouble = match trouble {
-                Trouble::NotJoined => match member.client.join(&member.name).await {
+                Trouble::NotJoined => match member.join_again().await {
                     Ok(you) => {
                         self.heard_about_us(member, Some(you));
                         failures += 1;
@@ -942,17 +1030,18 @@ impl JamManager {
 
     /// `can_start` is left for those who know the relay.
     pub async fn state(&self) -> JamState {
-        if let Some(member) = self.member() {
-            let mut state = member_state(&member);
-            if let Some(find_cover) = &self.find_cover {
-                let queue = state.queue.iter_mut().map(|song| &mut song.track);
-                for track in state.track.iter_mut().chain(queue) {
-                    track.cover_url = track.cover_url.take().or_else(|| find_cover(&track.uri));
-                }
+        let state = match self.member() {
+            Some(member) => Some(member_state(&member)),
+            None => self.host_state().await,
+        };
+        if let Some(mut state) = state {
+            let queue = state.queue.iter_mut().map(|song| &mut song.track);
+            for track in state.track.iter_mut().chain(queue) {
+                self.add_cover(track);
             }
-            return state;
-        }
-        if let Some(state) = self.host_state().await {
+            for person in &mut state.people {
+                self.add_face(&person.name, &mut person.image_url);
+            }
             return state;
         }
         let ended = self.ended.lock();
@@ -979,6 +1068,7 @@ impl JamManager {
                     .find(|guest| guest.person == Some(person.id))
                     .map(|guest| guest.guest_id.clone()),
                 name: person.name,
+                image_url: person.image_url,
                 sync: Some(person.sync),
             })
             .collect();
@@ -986,6 +1076,7 @@ impl JamManager {
         people.extend(only_watching.map(|guest| JamPersonView {
             id: None,
             name: guest.name,
+            image_url: None,
             sync: None,
             is_host: false,
             is_you: false,
@@ -1079,6 +1170,10 @@ fn member_state(member: &Membership) -> JamState {
             id: Some(person.id),
             name: person.name.clone(),
             // We know ourselves better than the host does.
+            image_url: match is_you {
+                true => member.image_url.clone(),
+                false => person.image_url.clone(),
+            },
             sync: Some(if is_you { sync } else { person.sync }),
             is_host: person.id == HOST_PERSON,
             is_you,

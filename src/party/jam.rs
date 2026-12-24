@@ -61,6 +61,7 @@ pub enum JamAct {
 pub struct JamPerson {
     pub id: u32,
     pub name: String,
+    pub image_url: Option<String>,
     pub sync: Sync,
 }
 
@@ -330,6 +331,7 @@ impl Jam {
         &self,
         requests: &VecDeque<PartyQueueEntry>,
         host: &str,
+        host_image_url: Option<&str>,
         snap: &PlayerSnapshot,
     ) -> JamRoom {
         let host_sync = match (&snap.track, snap.is_playing && !snap.is_paused) {
@@ -342,6 +344,7 @@ impl Jam {
             people: vec![JamPerson {
                 id: HOST_PERSON,
                 name: host.to_string(),
+                image_url: host_image_url.map(str::to_string),
                 sync: host_sync,
             }],
             next: self
@@ -408,14 +411,22 @@ impl PartyInner {
 
     pub(super) fn jam_room(&self, snap: &PlayerSnapshot) -> Option<JamRoom> {
         let jam = self.jam.as_ref()?;
-        let mut room = jam.room(&self.requests, &self.host_display_name(), snap);
+        let host_image_url = self.host_image_url.as_deref();
+        let mut room = jam.room(
+            &self.requests,
+            &self.host_display_name(),
+            host_image_url,
+            snap,
+        );
         let mut people: Vec<JamPerson> = jam
             .members
             .iter()
             .filter_map(|(guest_id, member)| {
+                let guest = self.guests.get(guest_id)?;
                 Some(JamPerson {
                     id: member.person,
-                    name: self.guests.get(guest_id)?.name.clone(),
+                    name: guest.name.clone(),
+                    image_url: guest.image_url.clone(),
                     sync: member.sync,
                 })
             })
@@ -679,7 +690,11 @@ fn removed() -> PartyError {
 impl PartyManager {
     /// Starts a Jam. A party that is on has to end first, because its guests came for something
     /// else.
-    pub async fn start_jam(&self, host_name: Option<String>) -> Result<(), PartyError> {
+    pub async fn start_jam(
+        &self,
+        host_name: Option<String>,
+        host_image_url: Option<String>,
+    ) -> Result<(), PartyError> {
         let now_ms = Utc::now().timestamp_millis();
         let mut inner = self.inner.lock().await;
         if inner.jam.is_some() {
@@ -696,6 +711,7 @@ impl PartyManager {
         {
             inner.host_name = Some(name);
         }
+        inner.host_image_url = host_image_url;
         inner.jam = Some(Jam::new(true));
         inner.status = PartyStatus::Open;
         inner.code = Some(generate_room_code());
@@ -790,8 +806,27 @@ impl PartyManager {
         })
     }
 
-    /// Somebody who joined hears the music with a bside of their own.
-    pub async fn jam_listen(&self, code: &str, guest_id: &str) -> Result<(), PartyError> {
+    /// Somebody who joined hears the music with a bside of their own, and has this picture from now
+    /// on.
+    pub async fn jam_listen(
+        &self,
+        code: &str,
+        guest_id: &str,
+        image_url: Option<String>,
+    ) -> Result<(), PartyError> {
+        {
+            let mut inner = self.inner.lock().await;
+            if !inner.matches_code(code) || inner.jam.is_none() {
+                return Err(over());
+            }
+            if let Some(guest) = inner.guests.get_mut(guest_id)
+                && guest.image_url != image_url
+            {
+                guest.image_url = image_url;
+                inner.updated_at_ms = Utc::now().timestamp_millis();
+                self.publish_locked(&inner);
+            }
+        }
         self.jam_act(code, By::Guest(guest_id), JamAct::Listening(Sync::Waiting))
             .await
     }
