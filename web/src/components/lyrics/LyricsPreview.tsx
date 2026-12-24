@@ -1,0 +1,152 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CoverArt } from '@/components/CoverArt';
+import { LyricsView } from '@/components/LyricsView';
+import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
+import { usePlayerContext } from '@/headless';
+import { useLyrics } from '@/hooks/useLyrics';
+import { useRecordFace } from '@/hooks/useRecordFace';
+import { useCoverAccent } from '@/lib/extractColor';
+import { useLyricsPrefs } from '@/lib/lyricsPrefs';
+import type { AccountProfile } from '@/types/api';
+import type { TrackLyrics } from '@/types/player';
+
+/** The screen that is shown smaller. */
+const SCREEN = { width: 1280, height: 800 };
+const LINE_MS = 2_600;
+const LINES = [
+  'This line has been sung',
+  'And this one too',
+  'The one being sung is bright',
+  'Here come the next words',
+  'Make them as large as you like',
+  'Or leave only the text',
+  'Then we start again',
+];
+const EXAMPLE_MS = LINES.length * LINE_MS;
+const EXAMPLE: TrackLyrics = {
+  track_uri: 'example',
+  sync_type: 'synced',
+  cached: true,
+  lines: LINES.map((text, index) => ({ start_time_ms: index * LINE_MS, text })),
+};
+const noop = () => {};
+
+/** The position in a song that does not exist, over and over. */
+function useExampleClock(isOn: boolean): number {
+  const [positionMs, setPositionMs] = useState(2 * LINE_MS);
+  useEffect(() => {
+    if (!isOn) return;
+    const timer = window.setInterval(
+      () => setPositionMs((now) => (now + 250) % EXAMPLE_MS),
+      250,
+    );
+    return () => window.clearInterval(timer);
+  }, [isOn]);
+  return positionMs;
+}
+
+/**
+ * The fullscreen player as it looks with the current settings, only smaller. With the words of the
+ * song that plays, so that their timing can be set by ear; otherwise with an example.
+ */
+export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
+  const player = usePlayerContext();
+  const { layout, look } = useLyricsPrefs();
+  const { track } = player;
+  const palette = useCoverAccent(track?.cover_url, track?.uri);
+  const isPlaying = player.isPlaying && !player.isPaused;
+  const { lyrics } = useLyrics(track, isPlaying);
+  const isLive = isPlaying && lyrics?.sync_type === 'synced';
+  const exampleMs = useExampleClock(!isLive);
+
+  const face = useRecordFace(profile);
+  const backdropRef = useRef<BackdropHandle>(null);
+  const breathe = useCallback(() => backdropRef.current?.breathe(), []);
+  const view = {
+    lyrics: isLive ? lyrics : EXAMPLE,
+    loading: false,
+    error: null,
+    onRetry: noop,
+    positionMs: isLive ? player.positionMs : exampleMs,
+    isActivelyPlaying: isLive,
+    isBuffering: player.isBuffering,
+    canSeek: false,
+    onSeek: noop,
+    onLine: breathe,
+  };
+
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0);
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const measure = () => setScale(frame.clientWidth / SCREEN.width);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className="grid place-items-center px-5 pb-6 sm:px-8 lg:px-10 lg:pb-[var(--settings-bar)]">
+      <div
+        ref={frameRef}
+        inert
+        aria-hidden="true"
+        className="relative w-full max-w-[860px] overflow-hidden rounded-[14px] bg-[var(--bg-canvas)] shadow-[0_0_0_1px_var(--hairline-strong)]"
+        style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}` }}
+      >
+        <div
+          className="absolute top-0 left-0 flex origin-top-left items-center"
+          style={{ ...SCREEN, transform: `scale(${scale})` }}
+        >
+          <CoverBackdrop
+            ref={backdropRef}
+            coverUrl={track?.cover_url}
+            palette={palette}
+            isMoving
+          />
+          {look === 'record' && (
+            <RecordLyrics
+              {...view}
+              song={{
+                name: track?.name ?? 'Your song',
+                artists: track?.all_artists ?? '',
+                coverUrl: track?.cover_url ?? null,
+              }}
+              face={face}
+              progress={isLive ? player.progress : exampleMs / EXAMPLE_MS}
+              color={palette.accent}
+              isTextOnly={layout === 'text'}
+            />
+          )}
+          {look === 'lines' && layout === 'cover' && (
+            <div className="relative ml-20 w-[368px] shrink-0">
+              <CoverArt
+                src={track?.cover_url}
+                alt=""
+                size="fluid"
+                className="rounded-[4px] shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
+              />
+              {track && (
+                <>
+                  <p className="relative mt-6 line-clamp-2 text-3xl leading-tight font-bold tracking-tight text-white">
+                    {track.name}
+                  </p>
+                  <p className="mt-1.5 truncate text-lg text-white/70">{track.all_artists}</p>
+                </>
+              )}
+            </div>
+          )}
+          {look === 'lines' && (
+            <div className="relative h-full min-w-0 flex-1 px-14">
+              <LyricsView {...view} room={layout === 'cover' ? 'beside' : 'screen'} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

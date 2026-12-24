@@ -1,0 +1,352 @@
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { CoverArt } from '@/components/CoverArt';
+import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
+import { UserAvatar } from '@/components/UserAvatar';
+import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
+import { SungText } from '@/components/lyrics/SungText';
+import { EASE_OUT_EXPO } from '@/components/ui/motion';
+import { useSungLine } from '@/hooks/useSungLine';
+import { fadeIn } from '@/lib/glide';
+import { heroScale, isInstrumentalLine } from '@/lib/lyrics';
+import { useLyricsPrefs } from '@/lib/lyricsPrefs';
+import { cn } from '@/lib/utils';
+import type { LyricLine } from '@/types/player';
+
+/** Who is on the label of the record. */
+export interface RecordFace {
+  name: string;
+  imageUrl: string | null;
+}
+
+/** The song as it stands under its sleeve. */
+export interface RecordSong {
+  name: string;
+  artists: string;
+  coverUrl: string | null;
+}
+
+/**
+ * Lyrics as one line at a time, over a record so large that only a part of it fits in the room. You
+ * are on its label, or whoever you listen along with. Scrolling shows the whole text for a while,
+ * and so do lyrics without times. Fills its positioned parent.
+ */
+export function RecordLyrics({
+  song,
+  face,
+  progress,
+  color,
+  isTextOnly = false,
+  sleeveLayoutId,
+  children,
+  ...view
+}: Omit<LyricsViewProps, 'room' | 'startsAway' | 'onReturn'> & {
+  song: RecordSong;
+  face: RecordFace | null;
+  /** How much of the song is over, from 0 to 1. */
+  progress: number;
+  color: string;
+  isTextOnly?: boolean;
+  /** For a cover that comes from somewhere else on the screen. */
+  sleeveLayoutId?: string;
+  /** Under the name of the song. */
+  children?: ReactNode;
+}) {
+  const { lyrics, loading, error, onLine } = view;
+  const { size } = useLyricsPrefs();
+  const isPlaying = view.isActivelyPlaying && !view.isBuffering;
+  const { isSynced, lines, cues, activeIndex, getPositionMs } = useSungLine(
+    lyrics,
+    view.positionMs,
+    isPlaying,
+    onLine,
+  );
+  const line: LyricLine | undefined = lines[activeIndex];
+  const isBreak = line != null && isInstrumentalLine(line);
+  const next = lines.slice(activeIndex + 1).find((other) => !isInstrumentalLine(other));
+  const isRtl = Boolean(lyrics?.is_rtl);
+
+  // Tied to the track, so that the next one begins with its line again.
+  const trackUri = lyrics?.track_uri ?? null;
+  const [readTrackUri, setReadTrackUri] = useState<string | null>(null);
+  const isReading = isSynced && readTrackUri === trackUri;
+  const hasLines = isSynced && !loading && !error;
+  const showsText = !hasLines || isReading;
+  const read = () => {
+    if (hasLines) setReadTrackUri(trackUri);
+  };
+
+  // The words get another place and size at once, which looks better if it is not seen.
+  const wordsRef = useRef<HTMLDivElement>(null);
+  const wasTextOnlyRef = useRef(isTextOnly);
+  useLayoutEffect(() => {
+    if (wasTextOnlyRef.current === isTextOnly) return;
+    wasTextOnlyRef.current = isTextOnly;
+    if (wordsRef.current) fadeIn(wordsRef.current);
+  }, [isTextOnly]);
+
+  return (
+    <div className="lyrics-record absolute inset-0 overflow-hidden">
+      <div
+        className="lyrics-record-room absolute inset-0"
+        data-text-only={isTextOnly || undefined}
+        data-break={(isBreak && !showsText) || undefined}
+        onWheel={read}
+        onTouchMove={read}
+      >
+        <motion.div
+          aria-hidden="true"
+          initial={{ opacity: 0, x: '12%' }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.8, ease: EASE_OUT_EXPO }}
+          className="pointer-events-none absolute inset-0"
+        >
+          <Disc
+            face={face}
+            progress={progress}
+            color={color}
+            isSpinning={isPlaying}
+            turn={activeIndex}
+          />
+        </motion.div>
+
+        {!isTextOnly && (
+          <div className="absolute" style={{ left: 'var(--sleeve-x)', top: 'var(--sleeve-y)' }}>
+            <motion.div
+              layoutId={sleeveLayoutId}
+              transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+              // As a style, so that the corners keep their size while the cover changes its own.
+              style={{ borderRadius: 4 }}
+              className="w-[var(--sleeve)] overflow-hidden shadow-[calc(var(--u)*1.2)_calc(var(--u)*0.8)_calc(var(--u)*4)_rgba(0,0,0,0.5)]"
+            >
+              <CoverArt
+                src={song.coverUrl}
+                alt={song.name}
+                size="fluid"
+                className="rounded-none"
+              />
+            </motion.div>
+            <div className="relative mt-[calc(var(--u)*1.9)] w-[var(--name-w)]">
+              <h2 className="line-clamp-2 text-[length:max(16px,calc(var(--u)*1.55))] leading-[1.2] font-bold tracking-[-0.02em] break-words">
+                {song.name}
+              </h2>
+              <p className="mt-[0.25em] line-clamp-2 text-[length:max(14px,calc(var(--u)*1.2))] leading-[1.35] text-white/66">
+                {song.artists}
+              </p>
+              {children}
+            </div>
+          </div>
+        )}
+
+        <div ref={wordsRef} className="lyrics-record-words absolute">
+          <AnimatePresence initial={false}>
+            {showsText ? (
+              <motion.div
+                key="text"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { duration: 0.25, delay: 0.1 } }}
+                exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                className="absolute inset-y-0 -inset-x-2 sm:-inset-x-4"
+              >
+                <LyricsView
+                  {...view}
+                  onLine={undefined}
+                  room="beside"
+                  startsAway={isReading}
+                  onReturn={() => setReadTrackUri(null)}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                // Of its own for every song, so that the last words are gone before the next ones come.
+                key={`line-${trackUri}`}
+                dir={isRtl ? 'rtl' : 'ltr'}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { duration: 0.25, delay: 0.1 } }}
+                exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                className="absolute inset-0 flex flex-col justify-center text-start"
+                style={{ fontSize: `calc(var(--hero) * ${size})` }}
+              >
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <Hero
+                    key={`${trackUri}-${activeIndex}`}
+                    line={line}
+                    startMs={line?.start_time_ms ?? 0}
+                    endMs={cues[activeIndex + 1]?.start_time_ms ?? null}
+                    getPositionMs={getPositionMs}
+                    isRtl={isRtl}
+                  />
+                </AnimatePresence>
+                <p
+                  key={next?.start_time_ms ?? 'end'}
+                  className={cn(
+                    'mt-[calc(var(--u)*2.4)] min-h-[1.3em] animate-[bsideWordIn_700ms_220ms_ease_both] text-[length:max(16px,calc(var(--u)*1.8))] leading-[1.3] font-[560] tracking-[-0.015em] text-white/60 transition-opacity duration-500',
+                    isBreak && 'opacity-0',
+                  )}
+                >
+                  {next?.text}
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Long lines get smaller until they fit, however large the listener wants them. */
+const SHRINK_STEP = 0.88;
+const MAX_SHRINKS = 10;
+/** The rest of the height belongs to the next line. */
+const HERO_SHARE = 0.78;
+/** The line before it has to be gone first. */
+const FIRST_WORD_MS = 130;
+const NEXT_WORD_MS = 34;
+
+function Hero({
+  ref,
+  line,
+  startMs,
+  endMs,
+  getPositionMs,
+  isRtl,
+}: {
+  /** From AnimatePresence, which has to know where the line was to let it leave from there. */
+  ref?: Ref<HTMLDivElement>;
+  line: LyricLine | undefined;
+  startMs: number;
+  endMs: number | null;
+  getPositionMs: () => number;
+  isRtl: boolean;
+}) {
+  const { size } = useLyricsPrefs();
+  const text = line?.text ?? '';
+  const textRef = useRef<HTMLParagraphElement>(null);
+
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    const room = el?.closest<HTMLElement>('.lyrics-record-words');
+    if (!el || !room) return;
+    const fit = () => {
+      let scale = heroScale(text);
+      for (let step = 0; step <= MAX_SHRINKS; step += 1) {
+        el.style.fontSize = `${scale}em`;
+        const fits =
+          el.offsetHeight <= room.clientHeight * HERO_SHARE && el.scrollWidth <= el.clientWidth + 1;
+        if (fits) return;
+        scale *= SHRINK_STEP;
+      }
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(room);
+    return () => observer.disconnect();
+  }, [text, size]);
+
+  return (
+    <motion.div
+      ref={ref}
+      exit={{ opacity: 0, y: '-0.28em', transition: { duration: 0.17, ease: 'easeIn' } }}
+      className="w-full"
+    >
+      {line && isInstrumentalLine(line) ? (
+        <LyricsBreak startMs={startMs} endMs={endMs} isActive getPositionMs={getPositionMs} />
+      ) : (
+        <p
+          ref={textRef}
+          aria-live="off"
+          className={cn(
+            'font-[780] text-balance',
+            // Arabic letters hold on to each other, and closer together they would overlap.
+            isRtl ? 'leading-[1.3]' : 'leading-[1.04] tracking-[-0.042em]',
+          )}
+        >
+          {line?.syllables?.length ? (
+            <span
+              className="lyrics-record-word inline-block leading-[1.12]"
+              style={{ animationDelay: `${FIRST_WORD_MS}ms` }}
+            >
+              <SungText
+                syllables={line.syllables}
+                getPositionMs={getPositionMs}
+                isRtl={isRtl}
+              />
+            </span>
+          ) : (
+            (text.match(/\S+\s*/g) ?? []).map((word, index) => (
+              <span
+                key={index}
+                className="lyrics-record-word inline-block whitespace-pre"
+                style={{ animationDelay: `${FIRST_WORD_MS + index * NEXT_WORD_MS}ms` }}
+              >
+                {word}
+              </span>
+            ))
+          )}
+        </p>
+      )}
+    </motion.div>
+  );
+}
+
+const RING_RADIUS = 48.6;
+
+function Disc({
+  face,
+  progress,
+  color,
+  isSpinning,
+  turn,
+}: {
+  face: RecordFace | null;
+  progress: number;
+  color: string;
+  isSpinning: boolean;
+  /** The light on the record moves a little whenever this changes. */
+  turn: number;
+}) {
+  return (
+    <div className="lyrics-record-disc absolute top-0 left-0">
+      <div className="lyrics-record-vinyl absolute inset-0 rounded-full" />
+      <div
+        className="record-sheen lyrics-record-sheen absolute inset-0 rounded-full"
+        style={{ transform: `rotate(${((turn * 7) % 36) - 18}deg)` }}
+      />
+      <div className="lyrics-record-face absolute top-1/2 left-1/2">
+        <svg viewBox="0 0 100 100" className="absolute -inset-[7%] -rotate-90">
+          <circle cx="50" cy="50" r="49.4" fill="#0d0d11" />
+          <circle
+            cx="50"
+            cy="50"
+            r={RING_RADIUS}
+            fill="none"
+            stroke="rgba(255,255,255,0.16)"
+            strokeWidth="1.8"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r={RING_RADIUS}
+            pathLength="1"
+            fill="none"
+            stroke={color}
+            strokeWidth="1.8"
+            strokeDasharray={`${Math.min(1, Math.max(0, progress))} 1`}
+            className="transition-[stroke] duration-700"
+          />
+        </svg>
+        <div
+          className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
+          style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
+        >
+          {face && (
+            <UserAvatar name={face.name} imageUrl={face.imageUrl} size="2xl" className="h-full w-full" />
+          )}
+        </div>
+        <div className="absolute inset-[47.2%] rounded-full bg-[#09090b]" />
+      </div>
+    </div>
+  );
+}

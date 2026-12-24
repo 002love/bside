@@ -18,6 +18,7 @@ import { AccountSettings } from '@/components/settings/AccountSettings';
 import { EmbedSettings } from '@/components/settings/EmbedSettings';
 import { LinksSettings } from '@/components/settings/LinksSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
+import { LyricsSettings } from '@/components/settings/LyricsSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
 import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui/motion';
@@ -156,6 +157,7 @@ export function SettingsDialog({
         )}
       </>
     ),
+    lyrics: 'Lyrics',
     notifications: 'Notifications',
     embeds: 'Cards',
     links: 'Links',
@@ -185,6 +187,9 @@ export function SettingsDialog({
       break;
     case 'listen-along':
       page = <ListenAlongSettings profile={profile} liveFriends={liveFriends} />;
+      break;
+    case 'lyrics':
+      page = <LyricsSettings profile={profile} />;
       break;
     case 'notifications':
       page = <NotificationSettings friends={friends} liveFriends={liveFriends} />;

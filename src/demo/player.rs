@@ -27,9 +27,9 @@ use crate::listen_along::{
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::player::percent_to_spotify_volume;
 use crate::spotify::{
-    LyricLine, LyricsSource, LyricsSyncType, NamedUri, PlayRequest, PlayerContext, PlayerDevice,
-    PlayerError, PlayerQueueItem, PlayerRestrictions, PlayerSnapshot, PlayerTrack, RepeatMode,
-    SearchTrackItem, TrackLyrics, parse_spotify_track_uri,
+    LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, NamedUri, PlayRequest, PlayerContext,
+    PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions, PlayerSnapshot, PlayerTrack,
+    RepeatMode, SearchTrackItem, TrackLyrics, parse_spotify_track_uri,
 };
 use crate::web::{
     LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
@@ -37,7 +37,7 @@ use crate::web::{
 };
 
 use super::dataset::{Catalog, HISTORY_DAYS, OWNER, weighted_sample};
-use super::rng::Rng;
+use super::rng::{Rng, fnv1a};
 use super::seed::PlayContext;
 
 const QUEUE_PREVIEW: usize = 12;
@@ -1148,8 +1148,26 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
     }
 }
 
-/// Generates deterministic synced demo lyrics timed across the track duration.
-fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyrics {
+/// Spreads the time a line is sung over its words, longer words taking longer.
+fn demo_syllables(text: &str, start_ms: i64, sung_ms: i64) -> Vec<LyricSyllable> {
+    let mut letters = 0;
+    let mut from = start_ms;
+    text.split_inclusive(' ')
+        .map(|word| {
+            letters += word.len();
+            let until = start_ms + sung_ms * letters as i64 / text.len() as i64;
+            LyricSyllable {
+                start_time_ms: std::mem::replace(&mut from, until),
+                end_time_ms: Some(until),
+                text: word.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Generates deterministic synced demo lyrics timed across the track duration. About every second
+/// song is timed word by word, so that the demo shows both kinds.
+pub(super) fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyrics {
     if !track_uri.starts_with("spotify:track:") {
         return TrackLyrics::empty(track_uri);
     }
@@ -1174,17 +1192,32 @@ fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyrics {
     ];
 
     let total = duration_ms.max(60_000);
-    let start_ms = (total as f64 * 0.06) as i64;
+    // The intro and the empty line are long enough to show a countdown, in short songs too.
+    let start_ms = ((total as f64 * 0.06) as i64).max(6_000);
     let end_ms = (total as f64 * 0.90) as i64;
-    let span = (end_ms - start_ms).max(15_000);
-    let step = span / DEMO_LINES.len() as i64;
+    let span = end_ms - start_ms;
+    // Long songs sing it all again, with another break before that, so that no line drags on.
+    let break_ms = 8_000;
+    let rounds = (span / 80_000).max(1);
+    let sung_lines = (DEMO_LINES.len() as i64 - 1) * rounds;
+    let step = (span - break_ms * (rounds * 2 - 1)) / sung_lines;
+    let sung_ms = step - (step / 6).min(1_500);
+    // This half includes the song the demo opens with.
+    let word_by_word = fnv1a(track_uri) & 1 == 1;
 
-    let lines = DEMO_LINES
+    let mut next_ms = start_ms;
+    let texts = vec![DEMO_LINES; rounds as usize].join(&"");
+    let lines = texts
         .iter()
-        .enumerate()
-        .map(|(idx, text)| LyricLine {
-            start_time_ms: Some(start_ms + step * idx as i64),
-            text: (*text).to_string(),
+        .map(|text| {
+            let line_ms = next_ms;
+            next_ms += if text.is_empty() { break_ms } else { step };
+            let mut line = LyricLine::new(Some(line_ms), *text);
+            if word_by_word && !text.is_empty() {
+                line.end_time_ms = Some(line_ms + sung_ms);
+                line.syllables = demo_syllables(text, line_ms, sung_ms);
+            }
+            line
         })
         .collect();
 

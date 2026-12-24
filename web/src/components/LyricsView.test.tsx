@@ -3,18 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LyricsView, type LyricsViewProps } from './LyricsView';
-import type { AccentPalette } from '@/lib/extractColor';
+import { DEFAULT_LYRICS_PREFS, updateLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { TrackLyrics } from '@/types/player';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const PALETTE: AccentPalette = {
-  accent: 'rgb(232, 139, 90)',
-  soft: 'rgba(232, 139, 90, 0.2)',
-  wash: 'rgba(138, 66, 36, 0.55)',
-  washMid: 'rgba(62, 30, 18, 0.28)',
-  rgb: '232, 139, 90',
-};
 
 const SYNCED_LYRICS: TrackLyrics = {
   track_uri: 'spotify:track:test-1',
@@ -46,8 +38,13 @@ const SECOND_TRACK_LYRICS: TrackLyrics = {
 
 let container: HTMLDivElement;
 let root: Root;
-let scrollCalls: Array<{ top: number; behavior?: ScrollBehavior }>;
+/** Where the text was put, one after the other. */
+let scrollCalls: number[];
+/** How far lines were from their new place when they began to move there. */
+let glides: { text: string | null; from: string }[];
 let contentHeight: number;
+let onScrollTo: (() => void) | null;
+let resizeCallbacks: Set<() => void>;
 
 /** jsdom has no layout: gives each lyric line a place in a 600 px high scroller. */
 function stubLayout() {
@@ -67,10 +64,15 @@ function stubLayout() {
       ? 200 + [...el.parentElement!.querySelectorAll('button')].indexOf(el as HTMLButtonElement) * 120
       : 0,
   );
-  Element.prototype.scrollTo = function (options?: ScrollToOptions | number) {
-    const { top = 0, behavior } = options as ScrollToOptions;
-    scrollCalls.push({ top, behavior });
+  Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
+    const { top = 0 } = options as ScrollToOptions;
+    this.scrollTop = top;
+    scrollCalls.push(top);
+    onScrollTo?.();
   } as typeof Element.prototype.scrollTo;
+  Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
+    if (frames[0].translate) glides.push({ text: this.textContent, from: `${frames[0].translate}` });
+  } as unknown as typeof Element.prototype.animate;
 }
 
 /** Where the scroller must be for line `index` to sit at its reading position. */
@@ -87,14 +89,24 @@ function defaultProps(overrides: Partial<LyricsViewProps> = {}): LyricsViewProps
     isBuffering: false,
     canSeek: true,
     onSeek: vi.fn(),
-    palette: PALETTE,
     ...overrides,
   };
 }
 
 beforeEach(() => {
   scrollCalls = [];
+  glides = [];
   contentHeight = 1800;
+  onScrollTo = null;
+  resizeCallbacks = new Set();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: () => void) {}
+      observe = () => void resizeCallbacks.add(this.callback);
+      disconnect = () => void resizeCallbacks.delete(this.callback);
+    },
+  );
   stubLayout();
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -104,6 +116,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
+  updateLyricsPrefs(DEFAULT_LYRICS_PREFS);
 });
 
 async function renderView(props: LyricsViewProps) {
@@ -120,23 +134,26 @@ async function wheel() {
 }
 
 const syncButton = () =>
-  [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Sync'));
+  [...container.querySelectorAll('button')].find((b) => b.textContent === 'Back to the song');
 
 describe('LyricsView', () => {
-  it('jumps to the current line when lyrics appear, then follows smoothly', async () => {
+  it('is at the current line when lyrics appear, then every line moves to its next place', async () => {
     await renderView(defaultProps({ loading: true, lyrics: null, positionMs: 36_000 }));
     expect(scrollCalls).toEqual([]);
 
     await renderView(defaultProps({ positionMs: 36_000 }));
-    expect(scrollCalls).toEqual([{ top: topOfLine(3), behavior: 'auto' }]);
+    expect(scrollCalls).toEqual([topOfLine(3)]);
+    expect(glides).toEqual([]);
 
     await renderView(defaultProps({ positionMs: 46_000 }));
-    expect(scrollCalls[1]).toEqual({ top: topOfLine(4), behavior: 'smooth' });
+    expect(scrollCalls[1]).toBe(topOfLine(4));
+    expect(glides).toContainEqual({ text: 'Line three', from: '0 120px' });
+    expect(glides).toContainEqual({ text: 'Line four', from: '0 120px' });
   });
 
   it('jumps to the current line when opened with lyrics already loaded', async () => {
     await renderView(defaultProps({ positionMs: 36_000 }));
-    expect(scrollCalls).toEqual([{ top: topOfLine(3), behavior: 'auto' }]);
+    expect(scrollCalls).toEqual([topOfLine(3)]);
   });
 
   it('stops following after a manual scroll until asked to sync again', async () => {
@@ -149,10 +166,79 @@ describe('LyricsView', () => {
     expect(scrollCalls).toEqual([]);
 
     await act(async () => syncButton()!.click());
-    expect(scrollCalls).toEqual([{ top: topOfLine(4), behavior: 'smooth' }]);
+    expect(scrollCalls).toEqual([topOfLine(4)]);
 
     await renderView(defaultProps({ positionMs: 16_000 }));
-    expect(scrollCalls[1]).toEqual({ top: topOfLine(1), behavior: 'smooth' });
+    expect(scrollCalls[1]).toBe(topOfLine(1));
+  });
+
+  it('tells its own movement from that of the listener', async () => {
+    const scroller = () => container.querySelector<HTMLElement>('.lyrics-scroll')!;
+    const scrolled = () => act(async () => void scroller().dispatchEvent(new Event('scroll')));
+    await renderView(defaultProps({ positionMs: 6_000 }));
+    await renderView(defaultProps({ positionMs: 26_000 }));
+    await scrolled();
+    expect(syncButton()).toBeUndefined();
+
+    // The browser itself does it at times, and nobody asked for that.
+    scroller().scrollTop -= 60;
+    await scrolled();
+    expect(syncButton()).toBeUndefined();
+    expect(scroller().scrollTop).toBe(topOfLine(2));
+
+    scroller().dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+    scroller().scrollTop += 80;
+    await scrolled();
+    expect(syncButton()).toBeDefined();
+  });
+
+  it('goes back to the song by itself, once nobody has touched the text for a while', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderView(defaultProps({ positionMs: 36_000, isActivelyPlaying: true }));
+      await wheel();
+      await act(async () => vi.advanceTimersByTime(3_000));
+      await wheel();
+      scrollCalls = [];
+      await act(async () => vi.advanceTimersByTime(3_000));
+      expect(scrollCalls).toEqual([]);
+      await act(async () => vi.advanceTimersByTime(1_500));
+      expect(scrollCalls).toEqual([topOfLine(3)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves the text where it is while the song is paused', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderView(defaultProps({ positionMs: 36_000 }));
+      await wheel();
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(syncButton()).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lights a line under the pointer only while the pointer points', async () => {
+    const line = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Line three')!;
+    await renderView(defaultProps({ positionMs: 6_000 }));
+    expect(line().className).not.toContain('hover:');
+    await act(async () => {
+      line().dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    });
+    expect(line().className).toContain('hover:');
+    // The text moved on by itself under a pointer that lies still.
+    await renderView(defaultProps({ positionMs: 16_000 }));
+    expect(line().className).not.toContain('hover:');
+  });
+
+  it('leaves the focus where it was when a line is clicked', async () => {
+    await renderView(defaultProps({ positionMs: 6_000 }));
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    container.querySelector('button')!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
   });
 
   it('keeps following when all lyrics fit on screen', async () => {
@@ -169,9 +255,79 @@ describe('LyricsView', () => {
     scrollCalls = [];
 
     await renderView(defaultProps({ lyrics: SECOND_TRACK_LYRICS, positionMs: 15_000 }));
-    expect(scrollCalls).toEqual([{ top: topOfLine(1), behavior: 'auto' }]);
+    expect(scrollCalls).toEqual([topOfLine(1)]);
 
     await renderView(defaultProps({ lyrics: SECOND_TRACK_LYRICS, positionMs: 25_000 }));
-    expect(scrollCalls[1]).toEqual({ top: topOfLine(2), behavior: 'smooth' });
+    expect(scrollCalls[1]).toBe(topOfLine(2));
+  });
+
+  it('stays at the line of the new song when the browser measures the old one a last time', async () => {
+    await renderView(defaultProps({ positionMs: 6_000 }));
+    scrollCalls = [];
+    // Between the first scroll of the new song and the effects that come after it.
+    onScrollTo = () => {
+      onScrollTo = null;
+      contentHeight = 900;
+      resizeCallbacks.forEach((callback) => callback());
+    };
+    await renderView(defaultProps({ lyrics: SECOND_TRACK_LYRICS, positionMs: 25_000 }));
+    expect(scrollCalls.length).toBeGreaterThan(1);
+    expect(new Set(scrollCalls)).toEqual(new Set([topOfLine(2)]));
+  });
+
+  it('keeps the line in place when the text gets another size', async () => {
+    await renderView(defaultProps({ positionMs: 36_000 }));
+    scrollCalls = [];
+    await act(async () => updateLyricsPrefs({ size: 1.4 }));
+    contentHeight = 2500;
+    resizeCallbacks.forEach((callback) => callback());
+    expect(scrollCalls).toEqual([topOfLine(3)]);
+  });
+
+  it('shows the text earlier or later, as the listener has set it', async () => {
+    const current = () => container.querySelector('[aria-current]')?.textContent;
+    await renderView(defaultProps({ positionMs: 24_000 }));
+    expect(current()).toBe('Line one');
+    await act(async () => updateLyricsPrefs({ offsetMs: 1_000 }));
+    expect(current()).toBe('Line two');
+    await act(async () => updateLyricsPrefs({ offsetMs: -10_000 }));
+    expect(current()).toBe('Line zero');
+  });
+
+  it('hides the other lines if asked to, until somebody looks for one', async () => {
+    updateLyricsPrefs({ otherLines: 'hidden' });
+    await renderView(defaultProps({ positionMs: 36_000 }));
+    const other = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Line one')!;
+    const ink = () => Number(other().style.getPropertyValue('--ink'));
+    expect(ink()).toBe(0);
+    await wheel();
+    expect(ink()).toBeGreaterThan(0.5);
+  });
+
+  it('puts a line with syllables together from its parts', async () => {
+    const lyrics: TrackLyrics = {
+      ...SYNCED_LYRICS,
+      lines: [
+        {
+          start_time_ms: 1_000,
+          text: 'Midnight sun',
+          syllables: [
+            { start_time_ms: 1_000, end_time_ms: 1_400, text: 'Mid' },
+            { start_time_ms: 1_400, end_time_ms: 1_900, text: 'night ' },
+            { start_time_ms: 1_900, end_time_ms: 2_500, text: 'sun' },
+          ],
+        },
+      ],
+    };
+    const nextFrames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => nextFrames.push(frame));
+    await renderView(defaultProps({ lyrics, positionMs: 1_300 }));
+    const line = container.querySelector('[aria-current]')!;
+    expect(line.textContent).toBe('Midnight sun');
+    // 1.3 s and the lead of 0.11 s: the second syllable has just begun, the third has not.
+    const places = () => [...line.querySelectorAll('span')].map((s) => s.style.backgroundPositionX);
+    expect(places()).toEqual(['0%', '98%', '100%']);
+    await act(async () => nextFrames.splice(0).forEach((frame) => frame(0)));
+    expect(places()).toEqual(['0%', '0%', '100%']);
   });
 });
