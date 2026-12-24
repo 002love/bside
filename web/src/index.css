@@ -798,6 +798,36 @@
 }
 
 /* While the music is paused. */
+/* One of the lamps around the room, in a color of the cover. Small and stretched as well. */
+@property --lamp {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.mood-lamp {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 256px;
+  height: 256px;
+  margin: -128px 0 0 -128px;
+  opacity: 0;
+  visibility: hidden;
+  /* Falls off like light does, or one would see where it ends. */
+  background: radial-gradient(
+    circle closest-side,
+    var(--lamp) 0%,
+    color-mix(in srgb, var(--lamp) 88%, transparent) 16%,
+    color-mix(in srgb, var(--lamp) 61%, transparent) 34%,
+    color-mix(in srgb, var(--lamp) 33%, transparent) 52%,
+    color-mix(in srgb, var(--lamp) 13%, transparent) 70%,
+    color-mix(in srgb, var(--lamp) 3.5%, transparent) 86%,
+    transparent 100%
+  );
+  transition: --lamp 900ms ease;
+}
+
 .glow-still .glow-drift,
 .glow-still .glow-drift-back {
   animation-play-state: paused;
@@ -824,7 +854,8 @@
 }
 
 [data-software-renderer="1"] .glow-grain,
-[data-software-renderer="1"] .mood-ring {
+[data-software-renderer="1"] .mood-ring,
+[data-software-renderer="1"] .mood-lamp-extra {
   display: none;
 }
 

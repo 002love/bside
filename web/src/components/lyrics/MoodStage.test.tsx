@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { useMoodPart } from '@/hooks/useMoodStage';
@@ -62,8 +63,13 @@ function moodOf(track_uri: string): TrackMood {
     track_uri,
     kind: 'dance',
     beats_ms: [],
+    kicks: [],
+    snares: [],
+    notes: [],
+    chords: [],
     energy_step_ms: 1_000,
     energy: [20, 100, 100],
+    wall: [],
     drops: [{ at_ms: 1_500, quiet_from_ms: 500, power: 100 }],
   };
 }
@@ -133,6 +139,40 @@ describe('MoodStage', () => {
     draw(700);
     expect(flare()).toBe(0);
     expect(frames).toHaveLength(0);
+  });
+
+  it('turns the lamps on with the drums and the notes, and off when it is paused', async () => {
+    getTrackMood.mockResolvedValue({
+      ...moodOf(player.track.uri),
+      drops: [],
+      energy: [100, 100, 100],
+      kicks: [[1_400, 100]],
+      notes: [[1_400, 3, 100]],
+    });
+    const size = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1_200);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(700);
+    const lit = () =>
+      [...document.querySelectorAll<HTMLElement>('.mood-lamp')].flatMap((lamp, index) =>
+        lamp.style.visibility === 'visible' ? [index] : [],
+      );
+    const page = () => (
+      <MoodStage>
+        <MoodLamps color="rgb(200 40 40)" />
+      </MoodStage>
+    );
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root!.render(page()));
+    draw(400);
+    expect(lit()).toEqual([]);
+    size.mockClear();
+    draw(200);
+    // The one below, and the first of those for notes.
+    expect(lit()).toEqual([0, 7]);
+    expect(size).not.toHaveBeenCalled();
+    player.isPaused = true;
+    await act(async () => root!.render(page()));
+    draw(700);
+    expect(lit()).toEqual([]);
   });
 
   it('gets the mood of the next song ahead of time', async () => {
@@ -279,6 +319,7 @@ describe('MoodStage', () => {
   });
 
   it('performs zero per-frame layout reads and caches animations during rAF', async () => {
+    getTrackMood.mockResolvedValue({ ...moodOf(player.track.uri), notes: [[1_600, 0, 100]] });
     const getAnimationsSpy = vi.fn(() => [
       {
         playbackRate: 1,
@@ -293,7 +334,10 @@ describe('MoodStage', () => {
         <div data-stage-root style={{ position: 'relative' }}>
           <div ref={coverRef} data-cover />
           <div ref={driftRef} data-drift />
-          <MoodRings part="rings" />
+          <MoodLamps color="rgb(200 40 40)" />
+          <div style={{ position: 'relative' }}>
+            <MoodRings />
+          </div>
         </div>
       );
     }
@@ -330,8 +374,8 @@ describe('MoodStage', () => {
       );
 
       const stageRoot = document.querySelector<HTMLElement>('[data-stage-root]')!;
-      const ringsWrap = stageRoot.querySelector<HTMLElement>('.mood-ring')!.parentElement!;
-      Object.defineProperty(ringsWrap, 'offsetParent', {
+      const grooves = stageRoot.querySelector<HTMLElement>('.mood-ring')!.parentElement!;
+      Object.defineProperty(grooves, 'offsetParent', {
         configurable: true,
         get: () => stageRoot,
       });
@@ -354,8 +398,10 @@ describe('MoodStage', () => {
       expect(offsetHeightSpy).not.toHaveBeenCalled();
       expect(getAnimationsSpy).not.toHaveBeenCalled();
 
-      // Ring origin anchored to cover center (100 + 300/2 = 250, 200 + 300/2 = 350).
-      expect(ringsWrap.style.transform).toBe('translate3d(250px, 350px, 0px)');
+      // The light of a note is behind the cover (100 + 300 / 2 = 250), a little above its middle for C.
+      const note = document.querySelectorAll<HTMLElement>('.mood-lamp')[7];
+      expect(note.style.visibility).toBe('visible');
+      expect(note.style.transform).toContain('translate3d(250px, 242px, 0');
 
       // Active ring becomes visible and scales against RING_BASE_PX (256); unused rings stay hidden.
       const rings = [...document.querySelectorAll<HTMLElement>('.mood-ring')];

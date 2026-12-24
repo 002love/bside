@@ -100,6 +100,7 @@ function LyricsPageView({
     onRetry: retry,
     positionMs,
     clockAnchor,
+    durationMs: player.durationMs,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
     canSeek: canMove && player.durationMs > 0 && player.restrictions.can_seek,

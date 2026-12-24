@@ -37,13 +37,20 @@ const EXAMPLE: TrackLyrics = {
   lines: LINES.map((text, index) => ({ start_time_ms: index * LINE_MS, text })),
 };
 const BEAT_MS = LINE_MS / 5;
-/** One drop, with the line that comes after the one in the middle. */
+const EXAMPLE_BEATS = Array.from({ length: EXAMPLE_MS / BEAT_MS }, (_, index) => index * BEAT_MS);
+/** One drop, with the line that comes after the one in the middle. Until then the drums are gone. */
+const EXAMPLE_DRUMS = EXAMPLE_BEATS.filter((at) => at < 2 * LINE_MS || at >= 4 * LINE_MS);
 const EXAMPLE_MOOD: TrackMood = {
   track_uri: 'example',
   kind: 'dance',
-  beats_ms: Array.from({ length: EXAMPLE_MS / BEAT_MS }, (_, index) => index * BEAT_MS),
+  beats_ms: EXAMPLE_BEATS,
+  kicks: EXAMPLE_DRUMS.map((at) => [at, 80]),
+  snares: EXAMPLE_DRUMS.filter((at) => (at / BEAT_MS) % 2 === 1).map((at) => [at, 80]),
+  notes: EXAMPLE_BEATS.map((at, index) => [at + BEAT_MS / 2, [0, 3, 7, 10, 7][index % 5], 70]),
+  chords: LINES.map((_, index) => [index * LINE_MS, index % 4]),
   energy_step_ms: LINE_MS,
   energy: [80, 70, 45, 30, 100, 100, 95],
+  wall: [],
   drops: [{ at_ms: 4 * LINE_MS, quiet_from_ms: 2 * LINE_MS, power: 80 }],
 };
 const noop = () => {};

@@ -778,7 +778,15 @@ fn demo_moods_have_a_quiet_stretch_before_every_drop() {
                 assert!(mood.beats_ms.contains(&drop.at_ms));
                 assert!(energy_at(drop.at_ms - 1_000) < 50 && energy_at(drop.at_ms + 1_000) > 90);
                 assert!(energy_at(drop.quiet_from_ms + 1_000) < 50);
+                assert!(mood.kicks.iter().any(|hit| hit.0 == drop.at_ms));
+                let quiet = drop.quiet_from_ms..drop.at_ms;
+                assert!(!mood.kicks.iter().any(|hit| quiet.contains(&hit.0)));
+                assert!(mood.notes.iter().any(|note| quiet.contains(&note.0)));
             }
+            assert!(!mood.snares.is_empty() || duration_ms == 0 || kind == Soft);
+            assert!(mood.notes.iter().all(|note| note.1 < 12));
+            assert!(mood.chords.iter().all(|chord| chord.1 < 4));
+            assert_eq!(mood.wall.is_empty(), kind != Hard);
         }
     }
 }

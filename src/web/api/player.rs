@@ -94,6 +94,22 @@ pub(in crate::web) async fn api_player_state(State(state): State<AppState>) -> J
     Json(state.player.snapshot().await)
 }
 
+#[derive(Debug, Serialize)]
+pub(in crate::web) struct ClockResponse {
+    now_ms: i64,
+}
+
+/// What time it is here. The player says where a song was at a moment of this clock, and the clock
+/// of a browser on another computer can be a little off.
+pub(in crate::web) async fn api_player_clock() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(ClockResponse {
+            now_ms: chrono::Utc::now().timestamp_millis(),
+        }),
+    )
+}
+
 pub(in crate::web) async fn api_player_stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
