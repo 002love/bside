@@ -76,7 +76,7 @@ pub async fn come_along(
 /// Returns once the Jam is over.
 async fn listen(link: RoomLink, name: &str, songs: Vec<String>) -> Option<()> {
     let client = RoomClient::new(link).ok()?;
-    client.join(name).await.ok()?;
+    client.join(name, None).await.ok()?;
     let mut events = client.watch().await.ok()?;
     let mut room: Option<RoomNow> = None;
     let mut songs = songs.into_iter();

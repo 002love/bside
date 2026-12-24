@@ -22,7 +22,9 @@ use crate::party::{generate_room_code, is_room_code, normalize_room_code};
 use crate::web::relay::limits::{Limiter, network};
 
 use super::until_true;
-use super::wire::{Answer, Ask, GuestAction, State, ToHost, You, guest_tag, is_guest_tag};
+use super::wire::{
+    self, Answer, Ask, GuestAction, Look, State, ToHost, You, guest_tag, is_guest_tag,
+};
 
 pub const DEFAULT_MAX_ROOMS: usize = 200;
 const MAX_ROOMS_PER_NETWORK: usize = 5;
@@ -89,6 +91,7 @@ pub struct Parties {
     connections: Limiter<IpAddr>,
     new_rooms: Limiter<IpAddr>,
     new_guests: Limiter<IpAddr>,
+    looks: Limiter<IpAddr>,
     wrong_codes: Limiter<IpAddr>,
     early_codes: Limiter<IpAddr>,
 }
@@ -109,6 +112,7 @@ impl Parties {
             new_rooms: Limiter::new(20, HOUR),
             // A whole house comes from one address.
             new_guests: Limiter::new(150, HOUR),
+            looks: Limiter::new(120, MINUTE),
             wrong_codes: Limiter::new(30, MINUTE),
             // The guests of a whole house try again and again until their host is back.
             early_codes: Limiter::new(300, MINUTE),
@@ -256,6 +260,16 @@ impl Parties {
         Ok(self.new_guests.take(network(visitor), now)?)
     }
 
+    /// What there is to see for somebody who has the link and has not joined yet.
+    pub fn look(&self, room: &Room, visitor: IpAddr, now: Instant) -> Result<Look, Refused> {
+        self.looks.take(network(visitor), now)?;
+        let inner = room.lock();
+        // Nobody can join before the host is back, and what played then says nothing anymore.
+        let shown = inner.shown.as_ref().filter(|_| inner.line.is_some());
+        let shown = shown.ok_or(Refused::HostAway)?;
+        Ok(Look::of(shown, self.now_ms()))
+    }
+
     /// What `guest` sees, from now on.
     pub fn watch(&self, room: &Arc<Room>, guest: &str) -> Result<Watcher, Refused> {
         let mut inner = room.lock();
@@ -356,6 +370,8 @@ struct Inner {
     away_since: Instant,
     was_used: bool,
     is_jam: bool,
+    /// The room as the host told it last, with times by our clock.
+    shown: Option<wire::Room>,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
     guests: HashMap<String, Guest>,
 }
@@ -384,6 +400,7 @@ impl Room {
                 away_since: now,
                 was_used: false,
                 is_jam: false,
+                shown: None,
                 waiting: HashMap::new(),
                 guests: HashMap::new(),
             }),
@@ -470,6 +487,7 @@ impl Room {
                 .max(0);
             self.view
                 .send_replace(View::Room(event("party_room", &room)));
+            inner.shown = Some(room);
         }
     }
 

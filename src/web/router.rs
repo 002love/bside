@@ -14,9 +14,9 @@ use super::api::auth::{
 };
 use super::api::autostart::{api_autostart_change, api_autostart_status};
 use super::api::jam::{
-    JamCommands, api_jam_join, api_jam_leave, api_jam_move_song, api_jam_queue, api_jam_rejoin,
-    api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
-    api_jam_state, api_jam_stream, player_commands_for_the_room,
+    JamCommands, api_jam_join, api_jam_leave, api_jam_look, api_jam_move_song, api_jam_queue,
+    api_jam_rejoin, api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings,
+    api_jam_start, api_jam_state, api_jam_stream, player_commands_for_the_room,
 };
 use super::api::listen_along::{
     api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
@@ -353,6 +353,7 @@ pub fn build_router_with_options(
         .route("/jam", get(api_jam_state))
         .route("/jam/stream", get(api_jam_stream))
         .route("/jam/start", post(api_jam_start))
+        .route("/jam/look", post(api_jam_look))
         .route("/jam/join", post(api_jam_join))
         .route("/jam/leave", post(api_jam_leave))
         .route("/jam/rejoin", post(api_jam_rejoin))
