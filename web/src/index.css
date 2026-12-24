@@ -722,49 +722,9 @@
   height: 72cqh;
 }
 
-/* Keep the current line visible while adjusting it. The popover is portalled to the body.
-   On phones it shares the space above the transport with the words. */
-@media (width < 40rem) {
-  body:has(> .lyrics-options-full) {
-    --options-height: clamp(8rem, 55dvh - 11rem, 19rem);
-  }
-
-  body:has(> .lyrics-options-page) {
-    --options-height: min(40dvh, 16rem);
-  }
-
-  .lyrics-options-full > div,
-  .lyrics-options-page > div {
-    max-height: var(--options-height);
-    overflow-y: auto;
-  }
-
-  body:has(> .lyrics-options-full) .lyrics-fullscreen > main {
-    margin-bottom: var(--options-height);
-  }
-
-  body:has(> .lyrics-options-full) .lyrics-fullscreen > section {
-    top: 3.5rem;
-    bottom: calc(12rem + var(--options-height));
-  }
-
-  body:has(> .lyrics-options-page) .lyrics-page {
-    padding-bottom: calc(2rem + var(--options-height));
-  }
-
-  body:has(> .lyrics-options-page) .lyrics-page > .lyrics-record {
-    bottom: calc(2rem + var(--options-height));
-  }
-
-}
-
-/* A phone held sideways has room next to the 372px options panel. */
+/* A phone held sideways has room next to the 372px options panel under Aa. */
 @media (40rem <= width < 66rem) {
-  body:has(> .lyrics-options-full.lyrics-options-left) .lyrics-fullscreen > :is(main, section) {
-    margin-left: calc(4vw + 372px);
-  }
-
-  body:has(> .lyrics-options-full:not(.lyrics-options-left)) .lyrics-fullscreen > :is(main, section) {
+  body:has(> .lyrics-options-full) .lyrics-fullscreen > :is(main, section) {
     margin-right: calc(2rem + 372px);
   }
 
@@ -772,12 +732,8 @@
     top: 3.5rem;
     bottom: 6rem;
   }
-}
 
-/* The words fit the space beside the menu. The vinyl can extend behind it. */
-@media (width < 66rem) {
-  body:has(> .lyrics-options-full) .lyrics-fullscreen .lyrics-record,
-  body:has(> .lyrics-options-page) .lyrics-page > .lyrics-record {
+  body:has(> .lyrics-options-full) .lyrics-fullscreen .lyrics-record {
     overflow: visible;
   }
 }
