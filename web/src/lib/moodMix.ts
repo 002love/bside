@@ -97,6 +97,13 @@ export function mixVoices(mood: TrackMood): Voices {
   const kickRate = rateOf(kicks);
   const snareRate = rateOf(snares);
   const noteRate = rateOf(notes);
+  // Count candidates, including weak ones. A burst of guesses on every syllable
+  // can have the same total power as a few well-spaced kicks.
+  const busyRap = (at: number) => {
+    if (mood.kind !== 'rap') return false;
+    const until = (ms: number) => lastBefore(kicks.length, (i) => kicks[i][0], ms);
+    return until(at + 2_000) - until(at - 2_000) >= 12;
+  };
   const isNear = (hits: readonly Hit[], at: number, reach: number, least: number) => {
     for (let i = lastBefore(hits.length, (index) => hits[index][0], at + reach); i >= 0; i--) {
       if (hits[i][0] < at - reach) return false;
@@ -110,12 +117,18 @@ export function mixVoices(mood: TrackMood): Voices {
     const crowd = ramp(1, 2.6, kickRate(at - 2_000, at + 2_000));
     // A snare on top of it is what one hears.
     const under = isNear(snares, at, 60, 0.6) ? 0.6 : 1;
-    return { at, light: power * mix(1, 0.6, crowd) * under * news(kickRate, at) };
+    // Let weak guesses blend into the continuous bass instead of pulsing on every syllable.
+    const accent = busyRap(at) ? ramp(0.15, 0.3, power) : 1;
+    return { at, light: power * accent * mix(1, 0.6, crowd) * under * news(kickRate, at) };
   });
 
   // Of snares too close together the stronger one flashes.
   const flashes: { at: number; power: number }[] = [];
-  const cracks = standingOut(snares);
+  // In rap, a quiet vocal consonant can look like a snare. Keep strong backbeats
+  // and softer accents supported by a low hit, including those between beats.
+  const cracks = standingOut(snares).filter(
+    ({ hit, power }) => power >= 0.6 || !busyRap(hit[0]) || isNear(kicks, hit[0], 50, 0.3),
+  );
   for (const { hit, power } of cracks) {
     const next = { at: hit[0], power };
     if (power < 0.4) continue;

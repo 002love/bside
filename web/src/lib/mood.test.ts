@@ -60,6 +60,18 @@ describe('readMood', () => {
     expect(at(DROP_MS + 14_900).flare).toBeLessThan(0.05);
   });
 
+  it('opens a warm track quickly only for a strong drum at the drop in Full', () => {
+    const peak = (offset: number, power: number, calm = false) => {
+      const at = readMood(song('warm', { kicks: [[DROP_MS + offset, power]] }), calm);
+      return at(DROP_MS + 35).flare / at(DROP_MS + 120).flare;
+    };
+    expect(peak(-10, 90)).toBeGreaterThan(1);
+    expect(peak(10, 90)).toBeGreaterThan(1);
+    expect(peak(100, 90)).toBeLessThan(0.3);
+    expect(peak(0, 20)).toBeLessThan(0.3);
+    expect(peak(0, 90, true)).toBeLessThan(0.3);
+  });
+
   it('gathers the light at the sides before a drop, and turns it off right before it hits', () => {
     for (const kind of ['dance', 'hard', 'rap', 'warm'] as const) {
       const at = readMood(song(kind));
