@@ -1,6 +1,6 @@
 [package]
 name = "bside-desktop"
-version = "0.28.1"
+version = "0.28.2"
 edition = "2021"
 description = "Desktop application for bside — local-first Spotify listening & friend-circle analytics"
 license = "MIT"
