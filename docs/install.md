@@ -22,18 +22,20 @@ Installs `bside.exe` to `%LOCALAPPDATA%\bside\bin` and adds it to your user `PAT
 
 ## Desktop app
 
-Installers are attached to every [GitHub Release](https://github.com/002love/bside/releases): `.dmg` for macOS (Apple Silicon and Intel), `.msi` and `-setup.exe` for Windows, and `.deb`, `.rpm`, `.AppImage` and `-linux-desktop.tar.gz` for Linux x86_64.
+Installers are attached to every [GitHub Release](https://github.com/002love/bside/releases): `.dmg` for macOS (Apple Silicon and Intel), `.msi` and `-setup.exe` for Windows, and `.deb`, `.rpm`, `.pkg.tar.zst` (Arch), `.AppImage` and `-linux-desktop.tar.gz` for Linux x86_64.
 
 - **Windows**: the files are not signed yet, so Windows warns about them. If the browser holds the download back, choose **Keep**. If a blue window says *"Windows protected your PC"*, press **More info**, then **Run anyway**. Why that is so, and how to check a file: [Code signing policy](code-signing.md).
 - **macOS**: drag `bside.app` into `/Applications`. Releases are ad-hoc signed rather than Apple-notarized, so Gatekeeper quarantines browser-downloaded `.dmg` files and reports *"bside is damaged and can't be opened"*. Clear the quarantine attribute once after copying:
   ```bash
   xattr -cr /Applications/bside.app
   ```
-- **Arch Linux**: use the standalone `bside-*-x86_64-linux-desktop.tar.gz` archive (it avoids Ubuntu-built AppImage FUSE2 and Mesa conflicts) and run `./bside-desktop`. It needs `webkit2gtk-4.1`, plus `libayatana-appindicator` for the tray icon:
+- **Arch Linux**: install the package. pacman brings what it needs, and bside appears among your apps:
   ```bash
-  sudo pacman -S webkit2gtk-4.1 libayatana-appindicator
+  curl -LO https://github.com/002love/bside/releases/latest/download/bside-x86_64-linux.pkg.tar.zst
+  sudo pacman -U bside-x86_64-linux.pkg.tar.zst
   ```
-  If you use the `.AppImage` on Arch, install `fuse2` or launch it with `--appimage-extract-and-run`.
+  It is called `bside-bin` and is not in the AUR yet, so `yay -Syu` does not update it. The app [does that itself](#updating).
+- **Other Linux systems**: use the `.AppImage`. Without FUSE 2, start it with `--appimage-extract-and-run`. The `-linux-desktop.tar.gz` archive has only the program. It draws with the WebKitGTK of your system and needs `webkit2gtk-4.1` and OpenSSL 3, plus `libayatana-appindicator` for the tray icon.
 - **Linux and the graphics card**: the app draws with the graphics card, except with NVIDIA's own driver, where that can crash the window. There the processor draws everything and the player is slow. If yours works with the card, start bside with `WEBKIT_DISABLE_DMABUF_RENDERER=0`. If the window stays empty or crashes with another card, `WEBKIT_DISABLE_DMABUF_RENDERER=1` keeps the card out of it.
 - **Fullscreen on Linux**: in the `.AppImage`, and wherever WebKitGTK is older than 2.52, the fullscreen player fills the window and not the screen, because real fullscreen crashes WebKitGTK 2.50. Make the window itself fullscreen to get the rest.
 
@@ -91,7 +93,7 @@ Pass `--seed <N>` to get a different dataset. The same seed always produces the 
 
 bside looks for a new version when it starts and then every 6 hours, and tells you in the dashboard. It installs nothing until you ask for it. A Mac can hear about a new version a little later than other computers, because the macOS files are built last.
 
-- **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb` or `.rpm`, it asks for your password. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
+- **Desktop app**: press **Update** in the app. It downloads the new version, replaces itself and starts again. If you installed the `.deb`, the `.rpm` or the Arch package, it asks for your password. Where the desktop has no window for that, bside shows the command to run in a terminal instead. The plain `-linux-desktop.tar.gz` archive cannot do this, so download the new one and replace the old files. Versions up to 0.19.0 cannot do it either: [install](#desktop-app) the newest release over them once.
 - **CLI**: run `bside update`. It downloads the newest release, checks its SHA-256 checksum, replaces the program and restarts the background service if that is running. `bside update --check` only tells you whether there is a new version. Versions up to 0.19.0 do not have this command, so run the [installer](#macos-and-linux) again.
 - **Docker**: run `docker compose pull && docker compose up -d`.
 
@@ -103,7 +105,7 @@ A dashboard that is open in another terminal keeps running the old version until
 2. Remove the program:
    - **Windows app**: Settings → Apps → Installed apps → bside → **Uninstall**.
    - **macOS app**: turn off **Launch at Login** in the menu of the bside icon in the menu bar, press **Quit bside** there and move it from Applications to the Trash.
-   - **Linux app**: turn off **Launch at Login** in the menu of the tray icon and press **Quit bside** there. Without a tray icon, turn off **Settings → bside → Start bside with your computer** and end `bside-desktop`. Then run `sudo apt remove bside` or `sudo dnf remove bside`, or delete the AppImage or the unpacked archive.
+   - **Linux app**: turn off **Launch at Login** in the menu of the tray icon and press **Quit bside** there. Without a tray icon, turn off **Settings → bside → Start bside with your computer** and end `bside-desktop`. Then run `sudo apt remove bside`, `sudo dnf remove bside` or `sudo pacman -R bside-bin`, or delete the AppImage or the unpacked archive.
    - **CLI**: delete `~/.local/bin/bside`. On Windows delete `%LOCALAPPDATA%\bside\bin` and take it out of your user `PATH`.
    - **Docker**: `docker compose down`.
 3. Your history and your sign-in stay on the computer, in case you come back. To delete them too, delete the [data directory](privacy.md#where-your-data-is). With Docker, `docker compose down -v` deletes them.

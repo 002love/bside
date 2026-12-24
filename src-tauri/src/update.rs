@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bside::update::{manifest_url, Distribution, InstallState, UpdateHub};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Error, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterBuilder, UpdaterExt};
 use url::Url;
 
 use crate::{open_window_after_restart, restart, shutdown_server, stop_server, AppState};
@@ -91,7 +91,8 @@ fn can_replace_itself() -> bool {
             command_output("rpm", &["-qf".as_ref(), exe.as_os_str()]).is_some()
                 && !Path::new("/run/ostree-booted").exists()
         }
-        _ => false,
+        // The bundler has no mark for this one: it is made from the plain archive.
+        _ => crate::arch::is_our_package(&exe),
     }
 }
 
@@ -123,7 +124,7 @@ fn runs_from_own_appimage(exe: &std::path::Path) -> bool {
 
 /// What a command prints, if it exists and succeeds.
 #[cfg(target_os = "linux")]
-fn command_output(program: &str, args: &[&std::ffi::OsStr]) -> Option<String> {
+pub fn command_output(program: &str, args: &[&std::ffi::OsStr]) -> Option<String> {
     let output = std::process::Command::new(program)
         .args(args)
         .output()
@@ -150,9 +151,9 @@ pub fn spawn_installer(app: AppHandle, updates: Arc<UpdateHub>) {
             match install(&app, &updates).await {
                 Ok(()) => stop_server(&app).await,
                 Err(err) => {
-                    eprintln!("[error] Could not install the update: {err}");
+                    eprintln!("[error] Could not install the update: {err:?}");
                     updates.set_install_state(InstallState::Failed {
-                        error: explain(&err),
+                        error: err.explain(),
                     });
                     if app.state::<AppState>().is_serving() {
                         continue;
@@ -165,12 +166,72 @@ pub fn spawn_installer(app: AppHandle, updates: Arc<UpdateHub>) {
     });
 }
 
+#[derive(Debug)]
+enum Failure {
+    Updater(Error),
+    #[cfg(target_os = "linux")]
+    Arch(crate::arch::Error),
+}
+
+impl From<Error> for Failure {
+    fn from(err: Error) -> Self {
+        Self::Updater(err)
+    }
+}
+
+impl Failure {
+    /// What the person gets to read. The details go to stderr.
+    fn explain(&self) -> String {
+        match self {
+            Self::Updater(err) => explain(err),
+            #[cfg(target_os = "linux")]
+            Self::Arch(err) => err.to_string(),
+        }
+    }
+}
+
 /// Returns once the new version is on disk. On Windows it does not return at all then: the
 /// installer closes the app and starts the new one.
-async fn install(app: &AppHandle, updates: &UpdateHub) -> Result<(), Error> {
+async fn install(app: &AppHandle, updates: &UpdateHub) -> Result<(), Failure> {
+    #[cfg(target_os = "linux")]
+    let is_arch_package = tauri::utils::platform::bundle_type().is_none()
+        && tauri::utils::platform::current_exe().is_ok_and(|exe| crate::arch::is_our_package(&exe));
+
+    let builder = app.updater_builder();
+    #[cfg(target_os = "linux")]
+    let builder = if is_arch_package {
+        builder.target(crate::arch::TARGET)
+    } else {
+        builder
+    };
+    let (update, package) = download(app, builder, updates).await?;
+
+    updates.set_install_state(InstallState::Installing);
+    tokio::time::sleep(RESTART_NOTICE).await;
+    #[cfg(target_os = "linux")]
+    if is_arch_package {
+        let folder = app.path().cache_dir().map_err(Error::from)?.join("bside");
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::arch::install(&package, &folder).map_err(Failure::Arch)
+        })
+        .await
+        .map_err(Error::from)?;
+    }
+    // Not on the main thread: the updater needs that one free to ask for a password.
+    tauri::async_runtime::spawn_blocking(move || update.install(package))
+        .await
+        .map_err(Error::from)?
+        .map_err(Failure::from)
+}
+
+/// The newest release and its package, which has the right signature.
+async fn download(
+    app: &AppHandle,
+    builder: UpdaterBuilder,
+    updates: &UpdateHub,
+) -> Result<(Update, Vec<u8>), Error> {
     let app_for_exit = app.clone();
-    let update = app
-        .updater_builder()
+    let update = builder
         .endpoints(vec![Url::parse(&manifest_url())?])?
         // Without these a dead connection would keep the download waiting forever.
         .configure_client(|client| {
@@ -199,11 +260,7 @@ async fn install(app: &AppHandle, updates: &UpdateHub) -> Result<(), Error> {
         }
     };
     let package = update.download(on_chunk, || {}).await?;
-
-    updates.set_install_state(InstallState::Installing);
-    tokio::time::sleep(RESTART_NOTICE).await;
-    // Not on the main thread: the updater needs that one free to ask for a password.
-    tauri::async_runtime::spawn_blocking(move || update.install(package)).await?
+    Ok((update, package))
 }
 
 /// Follows the download in whole percents. A chunk is only a few kilobytes.
@@ -227,7 +284,6 @@ impl Progress {
     }
 }
 
-/// What the person gets to read. The details go to stderr.
 fn explain(err: &Error) -> String {
     let message = match err {
         Error::ReleaseNotFound
