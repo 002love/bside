@@ -75,3 +75,17 @@
 - Plain dark, no color wash and no glow. Only the song's own line and what is switched on take the cover's color; the volume line is neutral.
 - The strip above the bar, for Listen along or a Jam, uses the same three columns: who, how it is going, what you can do. On phones the first two are two lines.
 - Popovers open above the bar's top edge and never cover the transport.
+
+## Lyrics (`web/src/components/LyricsView.tsx`, `web/src/components/lyrics/`)
+- One view for all places: over the page in the window, next to the cover or alone in the fullscreen player, and small in the settings. Its text is sized by its own width (`LyricsRoom`), never by the window's breakpoints, and everything inside is in `em` so that it grows along.
+- How lyrics look is kept in `useLyricsPrefs`, per device. `LyricsOptions` is the only place with the controls. The settings and the popover next to the lyrics both show it.
+- In the window they lie over the page that is open, and going anywhere puts them away. They are not a fifth section.
+- There are two looks, and both have to work everywhere: `LyricsView` with all lines, which is the default, and `RecordLyrics` with one line on a record as large as the room. The record is the one from the Now page, with you on its label, or whoever you listen along with. Its sizes are all in `--u` (index.css).
+- The one line being sung is white and larger. The others get darker with every line. No glow, and nothing behind the text.
+- The background is `CoverBackdrop`: the light of the cover, its one color, or black, as the listener chooses. Its colors come from `lib/coverColors.ts` and are never made up, so a grey cover stays grey. `accent` is only for small things, as it is brighter than the cover.
+- The light of the cover is a 64 px picture, blurred once in JavaScript and moved with transforms. Never blur a cover with a CSS filter behind something that moves.
+- Lines move with `lib/glide.ts`: the text is put at its new place at once and every line gets there on its own. Never scroll the text smoothly.
+- Text that somebody has scrolled goes back to the song after 4 seconds, but only while it plays.
+- Switching the fullscreen player between cover, cover with text and text only moves the one cover that is there (`COVER_LAYOUT_ID`). It never disappears and comes back.
+- The options open where they do not cover the line being sung.
+- Words light up one by one only if the source has their times. Never guess them from the length of the line.
