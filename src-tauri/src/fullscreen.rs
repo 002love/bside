@@ -15,7 +15,7 @@ use objc2_app_kit::{
     NSWindowDidExitFullScreenNotification, NSWindowWillExitFullScreenNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName};
-use tauri::{Manager, State, WebviewWindow, Window};
+use tauri::{Manager, State, Webview, WebviewWindow, Window};
 
 pub const PAGE_SCRIPT: &str = include_str!("fullscreen.js");
 const TELL_PAGE: &str = "window.__bsideLeftFullscreen?.()";
@@ -114,6 +114,10 @@ pub fn follow(window: &WebviewWindow) -> tauri::Result<()> {
         window,
         unsafe { NSWindowDidExitFullScreenNotification },
         move || {
+            // tao gives the keyboard to the empty view behind the page here, and Space or a
+            // shortcut would do nothing until somebody clicks.
+            let page: &Webview = left.as_ref();
+            let _ = page.set_focus();
             if left
                 .state::<PageFullscreen>()
                 .with(|it| std::mem::take(&mut it.hides_afterwards))
