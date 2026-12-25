@@ -6,14 +6,14 @@ use std::sync::Arc;
 use librespot_core::session::Session;
 
 use super::model::{
-    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Library, Page, PlaylistDetails,
+    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, LibraryEntry, Page, PlaylistDetails,
     ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
-use super::{Answer, LibraryError, LibrarySource, complete_library};
+use super::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
 use crate::spotify::catalog::{self, PlaylistLooks};
+use crate::spotify::fetch_user_profile;
 use crate::spotify::playlists::{self, Row};
-use crate::spotify::{ServiceError, fetch_user_profile};
 use crate::web::PlayerHub;
 
 pub struct SpotifySource {
@@ -41,25 +41,12 @@ impl LibrarySource for SpotifySource {
         })
     }
 
-    fn library(&self) -> Answer<'_, Library> {
-        Box::pin(async {
-            let session = self.session().await?;
-            let (entries, looks) = tokio::join!(
-                playlists::fetch_library(&session),
-                catalog::playlist_looks(&session)
-            );
-            let looks = match looks {
-                Ok(looks) => looks,
-                Err(err @ ServiceError::Busy(_)) => return Err(err.into()),
-                // Without the looks some covers and names are missing, which is no reason to show
-                // nothing at all.
-                Err(err) => {
-                    log::warn!("Could not read the covers of the playlists: {err}");
-                    PlaylistLooks::default()
-                }
-            };
-            Ok(complete_library(entries?, looks))
-        })
+    fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {
+        Box::pin(async { Ok(playlists::fetch_library(&self.session().await?).await?) })
+    }
+
+    fn looks(&self) -> Answer<'_, PlaylistLooks> {
+        Box::pin(async { Ok(catalog::playlist_looks(&self.session().await?).await?) })
     }
 
     fn saved(&self) -> Answer<'_, Saved> {

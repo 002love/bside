@@ -8,12 +8,13 @@ use chrono::{Datelike, NaiveTime};
 
 use super::dataset::{Catalog, HISTORY_DAYS, LIBRARY, OWNER, SHARED_PLAYLIST, Shelf, art_url};
 use crate::library::model::{
-    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, LIKED_SONGS_URI, Library,
-    LibraryEntry, Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, LIKED_SONGS_URI, LibraryEntry,
+    Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
     SearchResults, Song,
 };
 use crate::library::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
+use crate::spotify::catalog::PlaylistLooks;
 use crate::spotify::playlists::Row;
 use crate::spotify::{NamedUri, ServiceError};
 
@@ -141,12 +142,12 @@ impl DemoLibrary {
             .collect()
     }
 
-    fn read_library(&self) -> Library {
+    fn read_entries(&self) -> Vec<LibraryEntry> {
         let entry = |name: &str| {
             let playlist = self.cat.playlists.iter().position(|item| item.name == name)?;
             Some(LibraryEntry::Playlist(self.playlist_card(playlist)))
         };
-        let entries = LIBRARY
+        LIBRARY
             .iter()
             .filter_map(|shelf| match shelf {
                 Shelf::Playlist(name) => entry(name),
@@ -156,11 +157,7 @@ impl DemoLibrary {
                     entries: playlists.iter().filter_map(|name| entry(name)).collect(),
                 }),
             })
-            .collect();
-        Library {
-            entries,
-            liked_total: i64::try_from(self.cat.owner().liked.len()).ok(),
-        }
+            .collect()
     }
 
     fn read_saved(&self) -> Saved {
@@ -457,8 +454,15 @@ impl LibrarySource for DemoLibrary {
         Box::pin(std::future::ready(Some(self.cat.owner().id.clone())))
     }
 
-    fn library(&self) -> Answer<'_, Library> {
-        ready(Ok(self.read_library()))
+    fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {
+        ready(Ok(self.read_entries()))
+    }
+
+    fn looks(&self) -> Answer<'_, PlaylistLooks> {
+        ready(Ok(PlaylistLooks {
+            playlists: Vec::new(),
+            liked_total: i64::try_from(self.cat.owner().liked.len()).ok(),
+        }))
     }
 
     fn saved(&self) -> Answer<'_, Saved> {

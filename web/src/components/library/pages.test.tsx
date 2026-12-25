@@ -95,6 +95,14 @@ describe('SongList', () => {
     ]);
   });
 
+  it('pauses the song that plays, also when it does not come from this album', async () => {
+    Object.assign(player, { track: { uri: 'spotify:track:1' }, context: null, isPlaying: true });
+    await list([testSong('1')]);
+    await fire(button('Pause Song 1'), 'click');
+    expect(player.togglePlay).toHaveBeenCalledTimes(1);
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('opens an artist instead of playing when their name is pressed', async () => {
     await list([testSong('1')]);
     const artist = [...box.querySelectorAll('a')].find((el) => el.textContent === 'Artist A')!;
