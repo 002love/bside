@@ -7,6 +7,7 @@ import { ThingMenu } from '@/components/library/ThingMenu';
 import { usePlay } from '@/components/library/usePlay';
 import { nameWidth } from '@/components/library/words';
 import { cn } from '@/lib/utils';
+import type { PlaylistCard } from '@/types/library';
 
 /** Next to each other, or under each other where the page is narrow. */
 const HEADER =
@@ -25,6 +26,7 @@ export function ThingPage({ children }: { children: ReactNode }) {
 export function ThingHeader({
   uri,
   name,
+  playlist,
   front,
   label,
   fans,
@@ -34,6 +36,8 @@ export function ThingHeader({
 }: {
   uri: string;
   name: string;
+  /** If it is one, for what can be done with it. */
+  playlist?: PlaylistCard;
   front: ReactNode;
   label: ReactNode;
   fans: readonly Fan[];
@@ -71,7 +75,7 @@ export function ThingHeader({
               {isOn ? 'Pause' : 'Play'}
             </button>
           )}
-          <ThingMenu uri={uri} name={name} />
+          <ThingMenu uri={uri} name={name} playlist={playlist} />
           {end && <div className="ml-auto">{end}</div>}
         </div>
       </div>
