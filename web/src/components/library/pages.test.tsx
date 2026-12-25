@@ -204,11 +204,24 @@ describe('PlaylistPage', () => {
   };
 
   it('leads once to what friends played from a playlist that Spotify does not show', async () => {
-    answers({ '/api/playlist': () => ({ status: 404, body: { code: 'not_found' } }) });
+    answers({
+      '/api/playlist': () => ({ status: 404, body: { code: 'not_found' } }),
+      '/api/contexts': () => ({ body: [{ context_uri: uri }] }),
+    });
     await show(<PlaylistPage uri={uri} />);
     refreshTick += 1;
     await show(<PlaylistPage uri={uri} />);
-    expect(showRebuilt.mock.calls).toEqual([[uri]]);
+    expect(showRebuilt.mock.calls).toEqual([[uri, { instead: true }]]);
+  });
+
+  it('says so when neither Spotify nor friends know a playlist', async () => {
+    answers({
+      '/api/playlist': () => ({ status: 404, body: { code: 'not_found' } }),
+      '/api/contexts': () => ({ body: [{ context_uri: 'spotify:playlist:another' }] }),
+    });
+    await show(<PlaylistPage uri={uri} />);
+    expect(showRebuilt).not.toHaveBeenCalled();
+    expect(box.textContent).toContain('Spotify has no such playlist.');
   });
 
   it('says what it is in one line, and that there is nothing in it', async () => {

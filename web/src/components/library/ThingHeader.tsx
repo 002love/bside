@@ -13,12 +13,9 @@ const HEADER =
   'flex flex-col items-start gap-x-7 gap-y-6 [--gutter:40px] [--most:44px] [--sleeve:min(236px,calc((100cqw-40px)/1.66))] [--taken:var(--gutter)] @min-[600px]/page:flex-row @min-[600px]/page:items-center @min-[600px]/page:[--gutter:64px] @min-[600px]/page:[--most:60px] @min-[600px]/page:[--sleeve:clamp(150px,26cqw,236px)] @min-[600px]/page:[--taken:calc(var(--sleeve)*var(--with-record)+28px+var(--gutter))]';
 
 /** The root of a page. Everything on it follows the width of the page, never that of the window. */
-export function ThingPage({ accent, children }: { accent: string | null; children: ReactNode }) {
+export function ThingPage({ children }: { children: ReactNode }) {
   return (
-    <div
-      className="@container/page"
-      style={accent ? ({ '--thing-accent': accent } as CSSProperties) : undefined}
-    >
+    <div className="@container/page">
       <div className="px-5 pt-3 pb-12 @min-[600px]/page:px-8">{children}</div>
     </div>
   );

@@ -452,14 +452,14 @@ function SongFaces({ song }: { song: Song }) {
   return <FaceStack faces={songFaces(song.uri, song.listeners, liveFriends, avatarMap)} />;
 }
 
-/** In Liked Songs. The color is that of the page, or of the player where the page has none. */
+/** In Liked Songs. */
 function SavedCheck() {
   return (
     <svg
       viewBox="0 0 24 24"
       role="img"
       aria-label="In Liked Songs"
-      className="h-[18px] w-[18px] shrink-0 text-[var(--thing-accent,var(--accent-ember))]"
+      className="h-[18px] w-[18px] shrink-0 text-[var(--accent-ember)]"
       fill="none"
       strokeLinecap="round"
       strokeLinejoin="round"

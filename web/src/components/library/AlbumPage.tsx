@@ -15,7 +15,6 @@ import {
   ThingPage,
 } from '@/components/library/ThingHeader';
 import { useAnswer } from '@/components/library/useAnswer';
-import { useThingColor } from '@/components/library/useThingColor';
 import {
   playCount,
   playingNow,
@@ -32,7 +31,7 @@ export function AlbumPage({ uri }: { uri: string }) {
   const { data, error, retry } = useAnswer(albumUrl(uri), isAlbumDetails);
   if (data) return <Album album={data} />;
   return (
-    <ThingPage accent={null}>
+    <ThingPage>
       {error ? (
         <Problem error={error} thing="album" onRetry={retry} className="pt-6" />
       ) : (
@@ -53,7 +52,6 @@ function Album({ album }: { album: AlbumDetails }) {
     () => fansOf({ kind: 'album', uri, name, artists }, people.friends, liveFriends),
     [uri, name, artists, people, liveFriends],
   );
-  const color = useThingColor(album.cover_url, uri);
   const length = songs.reduce((sum, song) => sum + song.duration_ms, 0);
   const facts = [
     album.year,
@@ -71,7 +69,7 @@ function Album({ album }: { album: AlbumDetails }) {
   ];
 
   return (
-    <ThingPage accent={color}>
+    <ThingPage>
       <ThingHeader
         uri={uri}
         name={name}

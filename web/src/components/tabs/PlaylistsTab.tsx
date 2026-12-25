@@ -888,6 +888,21 @@ function Rebuilt({
     });
   }, []);
 
+  // Somebody asked for this one, so it is shown as well if it was only played before the chosen days.
+  const isLeftOut =
+    Boolean(focusedContextUri) &&
+    !openWithoutUri &&
+    !loadingContexts &&
+    !contexts.some((context) => context.context_uri === focusedContextUri);
+  const allTimeData = useLibraryResource(
+    isLeftOut ? contextsUrl(usersParam, null) : null, isContextList, refreshTick,
+  );
+  const olderEntry = useMemo(() => {
+    const context = isLeftOut && allTimeData?.find((c) => c.context_uri === focusedContextUri);
+    return context ? indexContext(context) : null;
+  }, [isLeftOut, allTimeData, focusedContextUri]);
+  const isLookingBack = isLeftOut && allTimeData === null;
+
   // Resolve the route before building the track URL. A URI can appear once per listener.
   const selectedEntry = useMemo(() => {
     if (focusedContextUri && !openWithoutUri) {
@@ -897,17 +912,18 @@ function Rebuilt({
         if (entry.key === pickedKey) return entry;
         first ??= entry;
       }
-      return first;
+      return first ?? olderEntry;
     }
     const picked = pickedKey && (openWithoutUri || !onSelectContextUri)
       ? sortedAndFilteredContexts.find((entry) => entry.key === pickedKey)
       : null;
     return picked ?? sortedAndFilteredContexts[0] ?? null;
-  }, [focusedContextUri, entries, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
+  }, [focusedContextUri, entries, olderEntry, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
 
   const effectiveSelectedKey = selectedEntry?.key ?? null;
   const selectedContext = selectedEntry?.ctx ?? null;
-  const externalContextUri = !loadingContexts && !selectedContext ? focusedContextUri ?? null : null;
+  const externalContextUri =
+    !loadingContexts && !isLookingBack && !selectedContext ? focusedContextUri ?? null : null;
   const activeContextUri = selectedContext?.context_uri || externalContextUri || null;
   const activeLiveListeners = (activeContextUri && listenersByContext.get(activeContextUri)) || NO_LISTENERS;
 
@@ -931,7 +947,7 @@ function Rebuilt({
   }, [activeLiveListeners]);
 
   const tracksUrl = showInspector && !loadingContexts
-    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, days)
+    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, olderEntry ? null : days)
     : null;
   const trackData = useLibraryResource(tracksUrl, isTrackList, refreshTick);
   const tracks = trackData ?? NO_TRACKS;
@@ -969,17 +985,19 @@ function Rebuilt({
   );
 
   // Resolve header details (works for both selectedContext and externalContextUri)
+  const headerContextType =
+    selectedContext?.context_type ??
+    activeLiveListeners[0]?.context_type ??
+    (externalContextUri?.startsWith('spotify:album:') ? 'album' : 'playlist');
+  const headerTypeLabel = contextTypeLabel(headerContextType, activeContextUri);
   const headerTitle = useMemo(() => {
     if (selectedEntry) return selectedEntry.displayName;
     if (activeLiveListeners[0]?.context_name) return activeLiveListeners[0].context_name;
-    if (externalContextUri) return externalContextUri;
-    return 'Select a playlist';
-  }, [selectedEntry, activeLiveListeners, externalContextUri]);
+    return externalContextUri ? headerTypeLabel : 'Select a playlist';
+  }, [selectedEntry, activeLiveListeners, externalContextUri, headerTypeLabel]);
 
   const headerImageUrl =
     selectedContext?.image_url ?? activeLiveListeners[0]?.context_image_url ?? null;
-  const headerContextType =
-    selectedContext?.context_type ?? activeLiveListeners[0]?.context_type ?? 'playlist';
   const headerIsLikedSongs = isLikedSongsContext(headerContextType, activeContextUri);
   const headerIsDj = isDjContext(headerContextType, activeContextUri);
   const headerIsPersonalPrivate = headerIsLikedSongs || headerIsDj;
@@ -1031,9 +1049,7 @@ function Rebuilt({
     prevInspectorKeyRef.current = inspectorKey;
   }, [inspectorKey]);
 
-  const heroTypeEyebrow = headerIsPrivate
-    ? `Private · ${contextTypeLabel(headerContextType, activeContextUri)}`
-    : contextTypeLabel(headerContextType, activeContextUri);
+  const heroTypeEyebrow = headerIsPrivate ? `Private · ${headerTypeLabel}` : headerTypeLabel;
 
   // Combine live listeners first, then remaining historical listeners (deduped by user_uri)
   const mergedHeroListeners = useMemo(() => {
@@ -1233,7 +1249,7 @@ function Rebuilt({
             From friends
           </button>
         )}
-        {loadingContexts && contexts.length === 0 && !externalContextUri ? (
+        {(loadingContexts && contexts.length === 0 && !externalContextUri) || isLookingBack ? (
           <div aria-hidden="true" className="px-6 pt-2 pb-10 @2xl:px-8">
             <div className="flex flex-col gap-6 @lg:flex-row @lg:items-end">
               <div className="h-44 w-44 shrink-0 rounded-[4px] bg-[#1b1b21]" />
@@ -1262,10 +1278,12 @@ function Rebuilt({
               />
 
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)]">
-                  {headerIsPrivate && <Lock aria-hidden="true" className="h-3 w-3" />}
-                  {heroTypeEyebrow}
-                </p>
+                {heroTypeEyebrow !== headerTitle && (
+                  <p className="flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)]">
+                    {headerIsPrivate && <Lock aria-hidden="true" className="h-3 w-3" />}
+                    {heroTypeEyebrow}
+                  </p>
+                )}
                 <h2 className="mt-1 line-clamp-2 text-[30px] leading-[1.15] font-bold tracking-[-0.03em] break-words text-white @3xl:text-[36px]">
                   {headerTitle}
                 </h2>

@@ -205,7 +205,7 @@ impl DemoLibrary {
                 || LIBRARY
                     .iter()
                     .any(|shelf| matches!(shelf, Shelf::Playlist(name) if *name == item.name)),
-            followers: Some(item.followers).filter(|_| item.public),
+            followers: item.public.then_some(item.followers),
         })
     }
 

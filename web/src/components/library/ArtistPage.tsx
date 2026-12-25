@@ -15,7 +15,6 @@ import {
 } from '@/components/library/ThingHeader';
 import { Tile, TileGrid } from '@/components/library/Tile';
 import { useAnswer } from '@/components/library/useAnswer';
-import { useThingColor } from '@/components/library/useThingColor';
 import { playCount, playingNow } from '@/components/library/words';
 import { artistUrl, isArtistDetails } from '@/lib/libraryApi';
 import { cn } from '@/lib/utils';
@@ -29,7 +28,7 @@ export function ArtistPage({ uri }: { uri: string }) {
   const { data, error, retry } = useAnswer(artistUrl(uri), isArtistDetails);
   if (data) return <Artist artist={data} />;
   return (
-    <ThingPage accent={null}>
+    <ThingPage>
       {error ? (
         <Problem error={error} thing="artist" onRetry={retry} className="pt-6" />
       ) : (
@@ -51,7 +50,6 @@ function Artist({ artist }: { artist: ArtistDetails }) {
   );
   // On the label is what they are known for.
   const labelUrl = artist.popular[0]?.cover_url ?? artist.albums.items[0]?.cover_url ?? null;
-  const color = useThingColor(labelUrl ?? artist.image_url, uri);
   const hasSongs = artist.popular.length > 0;
 
   const line = [
@@ -64,7 +62,7 @@ function Artist({ artist }: { artist: ArtistDetails }) {
   ];
 
   return (
-    <ThingPage accent={color}>
+    <ThingPage>
       <ThingHeader
         uri={uri}
         name={name}

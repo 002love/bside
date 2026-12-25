@@ -514,7 +514,8 @@ function AppShell() {
 
     lastFingerprintRef.current = liveFingerprint;
     const timerId = window.setTimeout(() => {
-      setRefreshTick((t) => t + 1);
+      // Nobody looks at a hidden window, and it catches up when it is shown again.
+      if (document.visibilityState === 'visible') setRefreshTick((t) => t + 1);
     }, 1500);
 
     return () => window.clearTimeout(timerId);
@@ -747,11 +748,11 @@ function AppShell() {
   );
 
   const showRebuilt = useCallback(
-    (contextUri: string) => {
+    (contextUri: string, { instead } = { instead: false }) => {
       setSelectedUsers([]);
-      startTransition(() => replaceWithPlaylist(contextUri));
+      startTransition(() => (instead ? replaceWithPlaylist : navigatePlaylist)(contextUri));
     },
-    [replaceWithPlaylist],
+    [replaceWithPlaylist, navigatePlaylist],
   );
 
   const libraryNav = useMemo(

@@ -17,12 +17,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::listen_along::BoxFuture;
-use crate::spotify::playlists::{Row, song_of_row};
 use crate::spotify::ServiceError;
+use crate::spotify::catalog::PlaylistLooks;
+use crate::spotify::playlists::{Row, song_of_row};
 
 use model::{
     AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Library, LibraryEntry, Page,
@@ -33,6 +35,10 @@ pub use spotify_source::SpotifySource;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
+/// About as many rows as Spotify gives at once. Long lists cost many questions, so they are kept
+/// longer, and asked for again as soon as the library shows another number of songs.
+const ROWS_AT_ONCE: usize = 300;
+const MAX_ROWS_MINUTES: usize = 15;
 const LAST_LIBRARY_KEY: &str = "library_last_known";
 /// Songs are remembered until there are this many of them.
 const MAX_SONGS: usize = 20_000;
@@ -114,6 +120,10 @@ pub struct LibraryHub {
     source: Arc<dyn LibrarySource>,
     db_path: PathBuf,
     account: Mutex<Option<String>>,
+    /// Held while the last known library is written, so that nothing is written after signing out.
+    disk: tokio::sync::Mutex<()>,
+    /// How many songs the lists had when the library was read last.
+    sizes: Mutex<HashMap<String, i64>>,
     /// Spotify asked for a pause until then.
     pause_until: Mutex<Option<Instant>>,
     library: Remembered<(), Library>,
@@ -134,16 +144,28 @@ impl LibraryHub {
             source,
             db_path,
             account: Mutex::new(None),
+            disk: tokio::sync::Mutex::new(()),
+            sizes: Mutex::new(HashMap::new()),
             pause_until: Mutex::new(None),
-            library: Remembered::new(MINUTE, 1),
-            saved: Remembered::new(5 * MINUTE, 1),
-            playlists: Remembered::new(5 * MINUTE, 200),
-            rows: Remembered::new(MINUTE, 20),
-            artists: Remembered::new(HOUR, 200),
-            releases: Remembered::new(HOUR, 200),
-            albums: Remembered::new(6 * HOUR, 200),
-            searches: Remembered::new(10 * MINUTE, 200),
-            names: Remembered::new(6 * HOUR, 1000),
+            library: Remembered::new(|_| 2 * MINUTE, 1),
+            saved: Remembered::new(|_| 5 * MINUTE, 1),
+            playlists: Remembered::new(|_| 5 * MINUTE, 200),
+            rows: Remembered::new(|rows| rows_are_good_for(rows.len()), 20),
+            artists: Remembered::new(|_| HOUR, 200),
+            releases: Remembered::new(|_| HOUR, 200),
+            albums: Remembered::new(|_| 6 * HOUR, 200),
+            searches: Remembered::new(|_| 10 * MINUTE, 200),
+            // Whoever could not be looked up gets another chance soon.
+            names: Remembered::new(
+                |name| {
+                    if name.is_some() {
+                        6 * HOUR
+                    } else {
+                        10 * MINUTE
+                    }
+                },
+                1000,
+            ),
             songs: Mutex::new(HashMap::new()),
         }
     }
@@ -162,11 +184,15 @@ impl LibraryHub {
         };
         let answer = self
             .library
-            .get((), || self.ask(self.source.library()))
+            .get((), || async {
+                let library = self.ask(self.source.library()).await?;
+                Ok(self.with_known_looks(library, &account).await)
+            })
             .await;
         match answer {
             Ok(fresh) => {
                 if fresh.is_new {
+                    self.notice_changes(&fresh.value);
                     self.keep_library(account, &fresh.value).await;
                 }
                 Ok(LibraryView {
@@ -301,6 +327,7 @@ impl LibraryHub {
     pub async fn forget_account(&self) {
         self.forget();
         *self.account.lock().expect("library account") = None;
+        let _writing = self.disk.lock().await;
         let db_path = self.db_path.clone();
         let _ = tokio::task::spawn_blocking(move || {
             Database::open(&db_path)?.set_setting_json(LAST_LIBRARY_KEY, &None::<LastLibrary>)
@@ -318,6 +345,7 @@ impl LibraryHub {
         self.albums.clear();
         self.searches.clear();
         self.names.clear();
+        self.sizes.lock().expect("library sizes").clear();
         self.songs.lock().expect("library songs").clear();
     }
 
@@ -396,7 +424,11 @@ impl LibraryHub {
             if known.len() + fetched.len() > MAX_SONGS {
                 known.clear();
             }
-            known.extend(fetched.iter().map(|(uri, song)| (uri.clone(), song.clone())));
+            known.extend(
+                fetched
+                    .iter()
+                    .map(|(uri, song)| (uri.clone(), song.clone())),
+            );
             found.extend(fetched);
         }
         Ok(found)
@@ -414,28 +446,70 @@ impl LibraryHub {
             }
             return;
         }
-        let mut names: HashMap<String, String> = HashMap::new();
+        let shown: BTreeSet<String> = songs
+            .iter()
+            .filter_map(|song| Some(song.added_by.as_ref()?.uri.clone()))
+            .collect();
+        let names = join_all(shown.into_iter().take(MAX_NAMES).map(|uri| async move {
+            let ask = || async { Ok(self.source.person_name(uri.clone()).await) };
+            let name = self.names.get(uri.clone(), ask).await.ok()?;
+            Some((uri, (*name.value).clone()?))
+        }));
+        let names: HashMap<String, String> = names.await.into_iter().flatten().collect();
         for person in songs.iter_mut().filter_map(|song| song.added_by.as_mut()) {
-            if !names.contains_key(&person.uri) && names.len() < MAX_NAMES {
-                let uri = person.uri.clone();
-                let name = self
-                    .names
-                    .get(uri.clone(), || async {
-                        Ok(self.source.person_name(uri.clone()).await)
-                    })
-                    .await
-                    .ok()
-                    .and_then(|name| (*name.value).clone())
-                    .unwrap_or_default();
-                names.insert(uri, name);
-            }
             if let Some(name) = names.get(&person.uri) {
                 person.name.clone_from(name);
             }
         }
     }
 
+    /// Spotify sometimes gives the playlists, but not their covers and the names of their owners.
+    /// The last known ones are better than none.
+    async fn with_known_looks(&self, library: Library, account: &str) -> Library {
+        if library.liked_total.is_some() {
+            return library;
+        }
+        let Some(last) = self.last_library(Some(account)).await else {
+            return library;
+        };
+        let mut playlists = Vec::new();
+        LibraryEntry::playlists(&last.entries, &mut playlists);
+        let looks = PlaylistLooks {
+            playlists: playlists.into_iter().cloned().collect(),
+            liked_total: last.liked_total,
+        };
+        complete_library(library.entries, looks)
+    }
+
+    /// Lists with another number of songs than before are read again when they are asked for.
+    fn notice_changes(&self, library: &Library) {
+        let mut playlists = Vec::new();
+        LibraryEntry::playlists(&library.entries, &mut playlists);
+        let playlists = playlists
+            .into_iter()
+            .filter_map(|playlist| Some((playlist.uri.clone(), playlist.total_songs?)));
+        let liked = library
+            .liked_total
+            .map(|total| (LIKED_SONGS_URI.to_string(), total));
+        let sizes: HashMap<String, i64> = playlists.chain(liked).collect();
+        let mut known = self.sizes.lock().expect("library sizes");
+        for (uri, size) in &sizes {
+            if known.get(uri).is_some_and(|known| known != size) {
+                self.rows.forget(uri);
+            }
+        }
+        *known = sizes;
+    }
+
     async fn keep_library(&self, account: String, library: &Library) {
+        let _writing = self.disk.lock().await;
+        let is_ours = {
+            let known = self.account.lock().expect("library account");
+            known.as_ref() == Some(&account)
+        };
+        if !is_ours {
+            return;
+        }
         let last = LastLibrary {
             account,
             library: library.clone(),
@@ -475,6 +549,11 @@ fn check_uri(uri: &str, kind: &str) -> Result<(), LibraryError> {
     }
 }
 
+fn rows_are_good_for(rows: usize) -> Duration {
+    let questions = rows.div_ceil(ROWS_AT_ONCE).clamp(1, MAX_ROWS_MINUTES);
+    MINUTE * u32::try_from(questions).unwrap_or(1)
+}
+
 fn liked_songs(total: usize) -> PlaylistDetails {
     PlaylistDetails {
         card: PlaylistCard {
@@ -497,10 +576,7 @@ fn liked_songs(total: usize) -> PlaylistDetails {
 }
 
 /// Adds what the list of playlists does not know itself.
-fn complete_library(
-    mut entries: Vec<LibraryEntry>,
-    looks: crate::spotify::catalog::PlaylistLooks,
-) -> Library {
+fn complete_library(mut entries: Vec<LibraryEntry>, looks: PlaylistLooks) -> Library {
     let by_uri: HashMap<&str, &PlaylistCard> = looks
         .playlists
         .iter()

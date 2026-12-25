@@ -44,7 +44,7 @@ export const SectionBar = memo(function SectionBar({
         hiddenOnPhones && 'max-md:hidden',
       )}
     >
-      <div className="flex min-w-0 flex-[1_1_240px] items-center gap-8 max-sm:basis-full max-sm:gap-6">
+      <div className="flex min-w-0 flex-auto items-center gap-8 max-sm:basis-full max-sm:gap-6">
         <h1 className="font-display text-[34px] leading-none font-bold tracking-[-0.03em] text-white max-sm:text-[28px]">
           {section.label}
         </h1>

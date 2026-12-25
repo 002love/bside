@@ -10,6 +10,9 @@ struct FakeSource {
     failure: Mutex<Option<ServiceError>>,
     asked: AtomicUsize,
     slow: AtomicBool,
+    /// The playlists come without their covers and without the number of Liked Songs.
+    plain: AtomicBool,
+    nameless: AtomicBool,
 }
 
 impl FakeSource {
@@ -68,13 +71,19 @@ fn playlist(name: &str) -> PlaylistCard {
 
 impl LibrarySource for FakeSource {
     fn account(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(std::future::ready(self.account.lock().expect("account").clone()))
+        Box::pin(std::future::ready(
+            self.account.lock().expect("account").clone(),
+        ))
     }
 
     fn library(&self) -> Answer<'_, Library> {
+        let plain = self.plain.load(Ordering::SeqCst);
         self.answer(Library {
-            entries: vec![LibraryEntry::Playlist(playlist("one"))],
-            liked_total: Some(2),
+            entries: vec![LibraryEntry::Playlist(PlaylistCard {
+                image_url: (!plain).then(|| "cover".to_string()),
+                ..playlist("one")
+            })],
+            liked_total: (!plain).then_some(2),
         })
     }
 
@@ -97,7 +106,10 @@ impl LibrarySource for FakeSource {
             row_id: Some(uri.to_string()),
         };
         self.answer(if uri.ends_with(":shared") {
-            vec![row("spotify:track:a", "sam"), row("spotify:track:gone", "ines")]
+            vec![
+                row("spotify:track:a", "sam"),
+                row("spotify:track:gone", "ines"),
+            ]
         } else {
             vec![
                 row("spotify:track:a", "sam"),
@@ -176,6 +188,7 @@ impl LibrarySource for FakeSource {
 
     fn person_name(&self, user_uri: String) -> BoxFuture<'_, Option<String>> {
         let name = user_uri.rsplit(':').next().map(str::to_uppercase);
+        let name = name.filter(|_| !self.nameless.load(Ordering::SeqCst));
         Box::pin(std::future::ready(name))
     }
 }
@@ -213,7 +226,9 @@ async fn the_library_outlives_a_silent_spotify_and_a_restart() {
     let seen = setup.hub().library().await.expect("library");
     assert!(seen.is_current);
 
-    setup.source.fail(ServiceError::NoAnswer("offline".to_string()));
+    setup
+        .source
+        .fail(ServiceError::NoAnswer("offline".to_string()));
     let hub = setup.hub();
     let known = hub.library().await.expect("last known library");
     assert!(!known.is_current);
@@ -221,7 +236,10 @@ async fn the_library_outlives_a_silent_spotify_and_a_restart() {
 
     // The same while bside is still connecting.
     *setup.source.account.lock().expect("account") = None;
-    assert_eq!(setup.hub().library().await.expect("library").library, seen.library);
+    assert_eq!(
+        setup.hub().library().await.expect("library").library,
+        seen.library
+    );
 
     // Another account does not get to see it, and nobody does after signing out.
     setup.source.sign_in("ines");
@@ -229,6 +247,72 @@ async fn the_library_outlives_a_silent_spotify_and_a_restart() {
     setup.source.sign_in("sam");
     hub.forget_account().await;
     assert!(setup.hub().library().await.is_err());
+}
+
+#[tokio::test]
+async fn covers_that_do_not_come_are_the_last_known_ones() {
+    let setup = Setup::new("plain");
+    let seen = setup.hub().library().await.expect("library");
+    setup.source.plain.store(true, Ordering::SeqCst);
+    let now = setup.hub().library().await.expect("library");
+    assert!(now.is_current);
+    assert_eq!(now.library, seen.library);
+}
+
+#[tokio::test]
+async fn nothing_is_kept_after_signing_out() {
+    let setup = Setup::new("late");
+    let hub = setup.hub();
+    let library = hub.library().await.expect("library").library;
+    hub.forget_account().await;
+    // An answer that was still on its way.
+    hub.keep_library("sam".to_string(), &library).await;
+    assert_eq!(hub.last_library(None).await, None);
+}
+
+#[tokio::test]
+async fn a_list_is_read_again_when_it_has_another_number_of_songs() {
+    let setup = Setup::new("sizes");
+    let hub = setup.hub();
+    let uri = "spotify:playlist:one";
+    let library = hub.library().await.expect("library").library;
+    hub.playlist_songs(uri, 0, 1).await.expect("songs");
+    let asked = setup.source.asked();
+    hub.notice_changes(&library);
+    hub.playlist_songs(uri, 0, 1).await.expect("songs");
+    assert_eq!(setup.source.asked(), asked);
+
+    let grown = Library {
+        entries: vec![LibraryEntry::Playlist(PlaylistCard {
+            total_songs: Some(4),
+            ..playlist("one")
+        })],
+        liked_total: Some(2),
+    };
+    hub.notice_changes(&grown);
+    hub.playlist_songs(uri, 0, 1).await.expect("songs");
+    assert_eq!(setup.source.asked(), asked + 1);
+
+    // Long lists cost many questions.
+    assert_eq!(rows_are_good_for(0), MINUTE);
+    assert_eq!(rows_are_good_for(1_000), 4 * MINUTE);
+    assert_eq!(rows_are_good_for(10_000), 15 * MINUTE);
+}
+
+#[tokio::test]
+async fn a_song_without_the_name_of_who_added_it_is_still_shown() {
+    let setup = Setup::new("nameless");
+    setup.source.nameless.store(true, Ordering::SeqCst);
+    let page = setup
+        .hub()
+        .playlist_songs("spotify:playlist:shared", 0, 10)
+        .await
+        .expect("songs");
+    let person = page.items[0].added_by.as_ref().expect("a person");
+    assert_eq!(
+        (person.uri.as_str(), person.name.as_str()),
+        ("spotify:user:sam", "")
+    );
 }
 
 #[tokio::test]
@@ -251,12 +335,16 @@ async fn an_answer_is_asked_for_once() {
 async fn bside_leaves_spotify_alone_when_asked_to() {
     let setup = Setup::new("busy");
     let hub = setup.hub();
-    setup.source.fail(ServiceError::Busy(Duration::from_secs(30)));
+    setup
+        .source
+        .fail(ServiceError::Busy(Duration::from_secs(30)));
     assert!(hub.artist("spotify:artist:one").await.is_err());
     setup.source.fail(None);
 
     let refused = hub.album("spotify:album:one").await.expect_err("a pause");
-    assert!(matches!(refused, LibraryError::Spotify(ServiceError::Busy(left)) if left.as_secs() > 25));
+    assert!(
+        matches!(refused, LibraryError::Spotify(ServiceError::Busy(left)) if left.as_secs() > 25)
+    );
     assert_eq!(setup.source.asked(), 1);
 }
 
@@ -291,13 +379,25 @@ async fn songs_come_in_parts_with_every_row_in_its_place() {
 async fn only_addresses_of_the_right_kind_are_asked_about() {
     let setup = Setup::new("addresses");
     let hub = setup.hub();
-    for uri in ["", "spotify:artist:", "spotify:track:one", "spotify:artist:../x", "one"] {
+    for uri in [
+        "",
+        "spotify:artist:",
+        "spotify:track:one",
+        "spotify:artist:../x",
+        "one",
+    ] {
         assert!(
             matches!(hub.artist(uri).await, Err(LibraryError::InvalidInput(_))),
             "{uri}"
         );
     }
-    assert!(hub.search("  ", SearchKind::All, 0, 10).await.expect("nothing").top.is_none());
+    assert!(
+        hub.search("  ", SearchKind::All, 0, 10)
+            .await
+            .expect("nothing")
+            .top
+            .is_none()
+    );
     assert_eq!(setup.source.asked(), 0);
     let liked = hub.playlist(LIKED_SONGS_URI).await.expect("liked songs");
     assert_eq!(liked.card.total_songs, Some(3));

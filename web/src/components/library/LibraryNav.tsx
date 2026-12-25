@@ -10,10 +10,10 @@ export interface LibraryNav {
   /** Goes to an artist, an album, a playlist, Liked Songs or a friend. */
   open: (uri: string) => void;
   /**
-   * Shows what friends played from a playlist that Spotify does not show, instead of the page it
-   * is called from.
+   * Shows what friends played from a playlist or an album. `instead` leaves out the page it is
+   * called from when going back, for playlists that Spotify does not show.
    */
-  showRebuilt: (contextUri: string) => void;
+  showRebuilt: (contextUri: string, options?: { instead: boolean }) => void;
 }
 
 /** Changes with every song somebody starts, so only what shows people asks for it. */

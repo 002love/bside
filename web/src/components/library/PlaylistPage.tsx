@@ -15,10 +15,10 @@ import {
 } from '@/components/library/ThingHeader';
 import { useAnswer } from '@/components/library/useAnswer';
 import { useSongs } from '@/components/library/useSongs';
-import { useThingColor } from '@/components/library/useThingColor';
 import { playCount, playingNow, songCount, totalLength } from '@/components/library/words';
 import { UserAvatar } from '@/components/UserAvatar';
 import { isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
+import { contextsUrl, isContextList } from '@/lib/pageRequests';
 import { LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
 
 /** The page of a playlist, and of Liked Songs. Scrolls inside the frame it is put into. */
@@ -28,17 +28,23 @@ export function PlaylistPage({ uri }: { uri: string }) {
 
   // What Spotify does not show can still be known from what friends played.
   const isHidden = error === 'not_found' && uri !== LIKED_SONGS_URI;
+  const played = useAnswer(isHidden ? contextsUrl(null, null) : null, isContextList);
+  const { liveFriends } = useLibraryPeople();
+  const isRebuilt =
+    isHidden &&
+    (played.data?.some((context) => context.context_uri === uri) ||
+      liveFriends.some((friend) => friend.context_uri === uri));
   const sentAway = useRef<string | null>(null);
   useEffect(() => {
-    if (!isHidden || sentAway.current === uri) return;
+    if (!isRebuilt || sentAway.current === uri) return;
     sentAway.current = uri;
-    showRebuilt(uri);
-  }, [isHidden, uri, showRebuilt]);
+    showRebuilt(uri, { instead: true });
+  }, [isRebuilt, uri, showRebuilt]);
 
   if (data) return <Playlist playlist={data} />;
   return (
-    <ThingPage accent={null}>
-      {error && !isHidden ? (
+    <ThingPage>
+      {error && !isRebuilt && !played.isLoading ? (
         <Problem error={error} thing="playlist" onRetry={retry} className="pt-6" />
       ) : (
         <>
@@ -75,7 +81,6 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
     () => fansOf({ kind: 'playlist', uri }, people.friends, liveFriends),
     [uri, people, liveFriends],
   );
-  const color = useThingColor(isLiked ? null : playlist.image_url, uri);
   const maker = owner ?? (selfUri && isLiked ? { uri: selfUri, name: '' } : null);
   const makerFace = maker ? avatarMap[maker.uri] : undefined;
 
@@ -98,7 +103,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   ];
 
   return (
-    <ThingPage accent={color}>
+    <ThingPage>
       <ThingHeader
         uri={uri}
         name={name}

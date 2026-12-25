@@ -10,7 +10,7 @@ use crate::spotify::ServiceError;
 
 struct Kept<V> {
     value: Arc<V>,
-    since: Instant,
+    until: Instant,
 }
 
 /// One place per question. Whoever asks holds it, so the others wait for the same answer instead
@@ -18,7 +18,7 @@ struct Kept<V> {
 type Place<V> = Arc<tokio::sync::Mutex<Option<Kept<V>>>>;
 
 pub(super) struct Remembered<K, V> {
-    good_for: Duration,
+    good_for: fn(&V) -> Duration,
     max: usize,
     places: Mutex<HashMap<K, (Place<V>, Instant)>>,
 }
@@ -32,7 +32,7 @@ pub(super) struct Found<V> {
 }
 
 impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
-    pub fn new(good_for: Duration, max: usize) -> Self {
+    pub fn new(good_for: fn(&V) -> Duration, max: usize) -> Self {
         Self {
             good_for,
             max,
@@ -48,7 +48,7 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
     {
         let place = self.place(key);
         let mut kept = place.lock().await;
-        if let Some(kept) = kept.as_ref().filter(|kept| kept.since.elapsed() < self.good_for) {
+        if let Some(kept) = kept.as_ref().filter(|kept| Instant::now() < kept.until) {
             return Ok(Found {
                 value: Arc::clone(&kept.value),
                 is_new: false,
@@ -57,10 +57,11 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
         }
         match ask().await {
             Ok(value) => {
+                let until = Instant::now() + (self.good_for)(&value);
                 let value = Arc::new(value);
                 *kept = Some(Kept {
                     value: Arc::clone(&value),
-                    since: Instant::now(),
+                    until,
                 });
                 Ok(Found {
                     value,
@@ -81,6 +82,10 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
                 })
                 .ok_or(err),
         }
+    }
+
+    pub fn forget(&self, key: &K) {
+        self.places.lock().expect("remembered answers").remove(key);
     }
 
     pub fn clear(&self) {

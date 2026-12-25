@@ -11,8 +11,9 @@ use super::model::{
 };
 use super::{Answer, LibraryError, LibrarySource, complete_library};
 use crate::listen_along::BoxFuture;
+use crate::spotify::catalog::{self, PlaylistLooks};
 use crate::spotify::playlists::{self, Row};
-use crate::spotify::{catalog, fetch_user_profile};
+use crate::spotify::{ServiceError, fetch_user_profile};
 use crate::web::PlayerHub;
 
 pub struct SpotifySource {
@@ -47,9 +48,17 @@ impl LibrarySource for SpotifySource {
                 playlists::fetch_library(&session),
                 catalog::playlist_looks(&session)
             );
-            // Without the looks some covers and names are missing, which is no reason to show
-            // nothing at all.
-            Ok(complete_library(entries?, looks.unwrap_or_default()))
+            let looks = match looks {
+                Ok(looks) => looks,
+                Err(err @ ServiceError::Busy(_)) => return Err(err.into()),
+                // Without the looks some covers and names are missing, which is no reason to show
+                // nothing at all.
+                Err(err) => {
+                    log::warn!("Could not read the covers of the playlists: {err}");
+                    PlaylistLooks::default()
+                }
+            };
+            Ok(complete_library(entries?, looks))
         })
     }
 

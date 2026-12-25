@@ -259,14 +259,26 @@ fn answer_data(body: &[u8]) -> Result<Value, ServiceError> {
     let mut answer: Value =
         serde_json::from_slice(body).map_err(|err| ServiceError::Unreadable(err.to_string()))?;
     let data = answer["data"].take();
-    if !data.is_null() {
+    let problem = text(&answer, "/errors/0/message");
+    // An empty answer without a problem means that there is no such thing. With one it only means
+    // that Spotify could not say.
+    if !data.is_null() && (problem.is_none() || !is_empty(&data)) {
         return Ok(data);
     }
-    let problem = text(&answer, "/errors/0/message").unwrap_or("it is empty");
+    let problem = problem.unwrap_or("it is empty");
     if problem.contains("PersistedQuery") {
         Err(ServiceError::Outdated)
     } else {
         Err(ServiceError::Unreadable(problem.to_string()))
+    }
+}
+
+/// Whether there is nothing but `null` in it.
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Object(fields) => fields.values().all(is_empty),
+        _ => false,
     }
 }
 
@@ -580,15 +592,15 @@ fn largest_picture(sources: &Value) -> Option<String> {
     best.map(|(url, _)| url.to_string())
 }
 
-/// The part of an answer that is `null` or an error object if Spotify has no such thing.
+/// The part of an answer that is `null` or says so by its type if Spotify has no such thing.
 fn found<'a>(data: &'a Value, path: &str) -> Result<&'a Value, ServiceError> {
     let value = at(data, path);
-    let missing = value.is_null()
-        || text(value, "/__typename").is_some_and(|name| {
-            name.contains("NotFound") || name.contains("Error") || name == "RestrictedContent"
-        });
-    if missing {
+    let kind = text(value, "/__typename").unwrap_or_default();
+    if value.is_null() || kind.contains("NotFound") || kind == "RestrictedContent" {
         Err(ServiceError::NotFound)
+    } else if kind.contains("Error") {
+        let problem = text(value, "/message").unwrap_or(kind);
+        Err(ServiceError::Unreadable(problem.to_string()))
     } else {
         Ok(value)
     }
@@ -721,6 +733,14 @@ mod tests {
             Err(ServiceError::Outdated)
         );
         assert!(matches!(answer_data(b"<html>"), Err(ServiceError::Unreadable(_))));
+
+        // A passing failure must not look as if the thing were gone.
+        let failed = br#"{"data":{"me":{"libraryV3":null}},"errors":[{"message":"timeout"}]}"#;
+        assert_eq!(answer_data(failed), Err(ServiceError::Unreadable("timeout".to_string())));
+        let partly = br#"{"data":{"albumUnion":{"name":"x"}},"errors":[{"message":"no colors"}]}"#;
+        assert!(answer_data(partly).is_ok());
+        let failed = json!({ "albumUnion": { "__typename": "GenericError" } });
+        assert!(matches!(parse_album(&failed), Err(ServiceError::Unreadable(_))));
     }
 
     #[test]
