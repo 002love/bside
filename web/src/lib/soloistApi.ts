@@ -98,44 +98,20 @@ export const SOLOIST_DASHBOARD_URL = 'https://developer.spotify.com/dashboard/so
 export interface QualityOption {
   value: AudioQuality;
   label: string;
-  shortSpec: string;
-  bitrateLabel: string;
-  trafficPerHour: string;
-  rank: number;
+  /** What comes out of it at best. */
+  spec: string;
+  detail: string;
 }
 
 export const AUDIO_QUALITY_OPTIONS: readonly QualityOption[] = [
-  {
-    value: 'normal',
-    label: 'Normal',
-    shortSpec: '96 kbps',
-    bitrateLabel: 'Vorbis 96 kbps',
-    trafficPerHour: '~45 MB/hr',
-    rank: 1,
-  },
-  {
-    value: 'high',
-    label: 'High',
-    shortSpec: '160 kbps',
-    bitrateLabel: 'Vorbis 160 kbps',
-    trafficPerHour: '~70 MB/hr',
-    rank: 2,
-  },
-  {
-    value: 'very_high',
-    label: 'Very high',
-    shortSpec: '320 kbps',
-    bitrateLabel: 'Vorbis 320 kbps',
-    trafficPerHour: '~145 MB/hr',
-    rank: 3,
-  },
+  { value: 'normal', label: 'Normal', spec: '96 kbps', detail: '45 MB an hour' },
+  { value: 'high', label: 'High', spec: '160 kbps', detail: '70 MB an hour' },
+  { value: 'very_high', label: 'Very high', spec: '320 kbps', detail: '145 MB an hour' },
   {
     value: 'lossless',
     label: 'Lossless',
-    shortSpec: 'FLAC',
-    bitrateLabel: 'FLAC up to 24-bit / 44.1 kHz',
-    trafficPerHour: '~450–750 MB/hr',
-    rank: 4,
+    spec: 'FLAC, 24-bit / 44.1 kHz',
+    detail: 'Up to 750 MB an hour',
   },
 ];
 
@@ -144,10 +120,10 @@ export const NORMALIZATION_OPTIONS: readonly {
   label: string;
   detail: string;
 }[] = [
-  { value: 'off', label: 'Off', detail: 'Original mastering dynamics' },
-  { value: 'quiet', label: 'Quiet', detail: 'Balanced for late-night listening (-19 dB)' },
-  { value: 'normal', label: 'Normal', detail: 'Even volume across tracks (-14 dB)' },
-  { value: 'loud', label: 'Loud', detail: 'Boosted for noisy rooms (-11 dB)' },
+  { value: 'off', label: 'Off', detail: 'Every song as loud as it was made' },
+  { value: 'quiet', label: 'Quiet', detail: 'All songs alike, for late at night' },
+  { value: 'normal', label: 'Normal', detail: 'All songs alike' },
+  { value: 'loud', label: 'Loud', detail: 'All songs alike, for noisy rooms' },
 ];
 
 export function qualityOption(quality: AudioQuality): QualityOption {

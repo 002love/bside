@@ -30,6 +30,8 @@ export interface UseSoloistResult {
   busy: boolean;
   actionError: string | null;
   clearActionError: () => void;
+  /** Does what `actionError` is about once more. */
+  retry: () => Promise<boolean>;
   refreshDevices: () => Promise<void>;
   updateSettings: (patch: SoloistSettingsPatch) => Promise<boolean>;
   saveKey: (apiKey: string, enable?: boolean) => Promise<boolean>;
@@ -56,6 +58,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const failedRef = useRef<(() => Promise<SoloistStateSnapshot>) | null>(null);
   const inflightRef = useRef(0);
   const seqRef = useRef(0);
 
@@ -122,6 +125,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       return true;
     } catch (err) {
       if (seq === seqRef.current) {
+        failedRef.current = work;
         setActionError(err instanceof Error ? err.message : 'Something went wrong.');
       }
       return false;
@@ -132,6 +136,11 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       }
     }
   }, []);
+
+  const retry = useCallback(async () => {
+    const work = failedRef.current;
+    return work ? runMutation(work) : false;
+  }, [runMutation]);
 
   const updateSettings = useCallback(
     (patch: SoloistSettingsPatch) => runMutation(() => updateSoloistSettings(patch)),
@@ -172,6 +181,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       busy,
       actionError,
       clearActionError,
+      retry,
       refreshDevices,
       updateSettings,
       saveKey,
@@ -189,6 +199,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       busy,
       actionError,
       clearActionError,
+      retry,
       refreshDevices,
       updateSettings,
       saveKey,
@@ -211,6 +222,7 @@ const FALLBACK_SOLOIST: UseSoloistResult = {
   busy: false,
   actionError: null,
   clearActionError: () => undefined,
+  retry: async () => false,
   refreshDevices: async () => undefined,
   updateSettings: async () => false,
   saveKey: async () => false,

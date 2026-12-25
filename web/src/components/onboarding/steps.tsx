@@ -461,8 +461,8 @@ const RUNS_BY_ITSELF = {
 
 const BUILT_IN_PLAYER = {
   icon: Disc3,
-  title: 'Play right inside bside',
-  text: 'Listen in bside — up to Lossless FLAC — without keeping Spotify open. Turn it on anytime in Settings → Player.',
+  title: 'Music from bside itself',
+  text: 'bside can play in up to lossless quality, without Spotify open. Set it up now, or later in Settings → Player.',
 };
 
 export function StartStep({

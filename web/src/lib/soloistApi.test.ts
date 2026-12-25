@@ -3,8 +3,8 @@ import { AUDIO_QUALITY_OPTIONS, formatBytes, qualityOption } from '@/lib/soloist
 
 describe('soloistApi helpers', () => {
   it('returns the matching quality option and defaults to Very high', () => {
-    expect(qualityOption('lossless').shortSpec).toBe('FLAC');
-    expect(qualityOption('very_high').rank).toBe(3);
+    expect(qualityOption('lossless').spec).toContain('FLAC');
+    expect(qualityOption('very_high').spec).toBe('320 kbps');
     expect(AUDIO_QUALITY_OPTIONS).toHaveLength(4);
   });
 

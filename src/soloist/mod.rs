@@ -12,35 +12,59 @@ pub mod owned;
 pub mod pairing;
 pub mod protocol;
 pub mod quality;
+mod resume;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use librespot_core::session::Session;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, Notify, RwLock, watch};
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::MissedTickBehavior;
 
 use crate::db::Database;
+use crate::spotify::RepeatMode;
 use crate::spotify::server_clock::ServerClock;
 use crate::web::PlayerHub;
 
 use audio_devices::AudioOutputDevice;
 use install::Build;
 use protocol::{LocalClient, SoloistPlaybackSnapshot, now_ms};
-use quality::{AudioQuality, LoudnessNormalization, StreamInfo, StreamLogReader, redact_line};
+use quality::{
+    AudioQuality, LogStream, LoudnessNormalization, StreamInfo, StreamLogReader, redact_line,
+};
+use resume::Interrupted;
 
 pub const SETTINGS_KEY: &str = "soloist_settings";
 pub const SOLOIST_DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard/soloist";
 const EXIT_FAILURE: i32 = 1;
 const EXIT_EXPIRED: i32 = 10;
+/// The only problem that goes away with the next connection to Spotify.
+const NO_DOWNLOAD: &str = "no_download";
 const RECONNECT_WINDOW: Duration = Duration::from_secs(15);
 const MAX_LOG_BYTES: usize = 5 * 1024 * 1024;
+const MAX_DIARY_BYTES: u64 = 256 * 1024;
+/// How long to wait before each new start after the player stopped by itself.
+const RETRY_AFTER: [Duration; 3] =
+    [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
+/// Whatever stopped a player that ran for this long has nothing to do with the last time.
+const STEADY: Duration = Duration::from_secs(10 * 60);
+/// Spotify answers in less than a second, or not at all.
+const SAVE_QUALITY_WITHIN: Duration = Duration::from_secs(8);
+const SAVE_QUALITY_TRIES: u32 = 4;
+const SAVE_QUALITY_AGAIN: Duration = Duration::from_secs(30);
+/// How long a player that was paired may take to say so.
+const PAIRED_WITHIN: Duration = Duration::from_secs(15);
+/// The demo starts over when the last visitor left it alone for this long.
+const DEMO_STARTS_OVER_AFTER: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SoloistSettings {
@@ -132,7 +156,7 @@ pub fn validate_api_key(raw: &str) -> Result<String> {
     let key = raw.trim();
     ensure!(
         !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| b.is_ascii_graphic()),
-        "That doesn't look like a Spotify Soloist API key."
+        "That does not look like a Soloist key."
     );
     Ok(key.to_string())
 }
@@ -200,9 +224,10 @@ impl SoloistStateSnapshot {
     }
 }
 
+#[derive(Default)]
 struct RuntimeSlot {
     stop_tx: Option<watch::Sender<bool>>,
-    task: Option<tokio::task::JoinHandle<()>>,
+    task: Option<JoinHandle<()>>,
 }
 
 pub struct SoloistManager {
@@ -218,6 +243,11 @@ pub struct SoloistManager {
     /// Serializes lifecycle transitions (`save_key`, `remove_key`, `update_settings`, `re_pair`, `shutdown`).
     lifecycle: Mutex<()>,
     quality_poke: Arc<Notify>,
+    /// What to go on with after a restart.
+    interrupted: std::sync::Mutex<Option<Interrupted>>,
+    /// bside is on its way out, so nothing starts any more.
+    closing: AtomicBool,
+    demo_changed_at: std::sync::Mutex<Option<Instant>>,
 }
 
 impl SoloistManager {
@@ -262,86 +292,44 @@ impl SoloistManager {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
-        Arc::new(Self {
+        Arc::new(Self::with(root_dir, db_path, http, false, snapshot))
+    }
+
+    fn with(
+        root_dir: PathBuf,
+        db_path: PathBuf,
+        http: reqwest::Client,
+        demo: bool,
+        state: SoloistStateSnapshot,
+    ) -> Self {
+        Self {
             root_dir,
             db_path,
             http,
-            demo: false,
-            state: RwLock::new(snapshot),
+            demo,
+            state: RwLock::new(state),
             session: RwLock::new(None),
             player_hub: RwLock::new(None),
             client: LocalClient::default(),
-            runtime: Mutex::new(RuntimeSlot {
-                stop_tx: None,
-                task: None,
-            }),
+            runtime: Mutex::default(),
             lifecycle: Mutex::new(()),
             quality_poke: Arc::new(Notify::new()),
-        })
+            interrupted: std::sync::Mutex::default(),
+            closing: AtomicBool::new(false),
+            demo_changed_at: std::sync::Mutex::default(),
+        }
     }
 
     /// Creates a simulated Soloist manager for `bside demo` so visitors can try
     /// the full setup, quality switch, and live signal-path stage without a real key.
     pub fn demo(db_path: PathBuf) -> Arc<Self> {
-        let now = install::now();
-        let expires_at = now + 87 * install::DAY;
-        let settings = SoloistSettings {
-            enabled: true,
-            device_name: "bside (MacBook Pro)".to_string(),
-            quality: AudioQuality::Lossless,
-            normalization: LoudnessNormalization::Normal,
-            audio_device: Some("BuiltInSpeakerDevice".to_string()),
-            exclusive: false,
-            initial_volume: 65,
-        };
-        let stream = demo_stream_for(settings.quality);
-        let snapshot = SoloistStateSnapshot {
-            available: true,
-            supported: true,
-            platform: "Apple Silicon Mac".to_string(),
-            demo: true,
-            has_key: true,
-            phase: SoloistPhase::Ready,
-            pairing_mode: None,
-            settings,
-            device_id: Some("demo-soloist-device".to_string()),
-            version: Some("2.1.1".to_string()),
-            expires_at: Some(expires_at),
-            days_remaining: Some(87),
-            update_available: None,
-            rolled_back: false,
-            download_received: 0,
-            download_total: 0,
-            playback: SoloistPlaybackSnapshot {
-                logged_in: true,
-                is_active: true,
-                status: "playing".to_string(),
-                is_playing: true,
-                is_paused: false,
-                is_buffering: false,
-                volume_percent: Some(65),
-                stream: Some(stream),
-                ..SoloistPlaybackSnapshot::default()
-            },
-            error: None,
-            error_code: None,
-        };
-        Arc::new(Self {
-            root_dir: PathBuf::new(),
+        Arc::new(Self::with(
+            PathBuf::new(),
             db_path,
-            http: reqwest::Client::new(),
-            demo: true,
-            state: RwLock::new(snapshot),
-            session: RwLock::new(None),
-            player_hub: RwLock::new(None),
-            client: LocalClient::default(),
-            runtime: Mutex::new(RuntimeSlot {
-                stop_tx: None,
-                task: None,
-            }),
-            lifecycle: Mutex::new(()),
-            quality_poke: Arc::new(Notify::new()),
-        })
+            reqwest::Client::new(),
+            true,
+            demo_state(),
+        ))
     }
 
     pub fn is_demo(&self) -> bool {
@@ -353,19 +341,118 @@ impl SoloistManager {
     }
 
     pub async fn snapshot(&self) -> SoloistStateSnapshot {
+        if self.demo && self.is_left_alone() {
+            *self.state.write().await = demo_state();
+        }
         self.state.read().await.clone()
+    }
+
+    /// Whether a visitor of the demo changed something and is gone by now.
+    fn is_left_alone(&self) -> bool {
+        let mut changed_at = self.demo_changed_at.lock().unwrap_or_else(|e| e.into_inner());
+        changed_at.take_if(|at| at.elapsed() > DEMO_STARTS_OVER_AFTER).is_some()
+    }
+
+    /// Writes down what happened to the player. The desktop app shows its own log to nobody.
+    fn note(&self, text: &str) {
+        log::info!("Soloist: {text}");
+        if self.demo {
+            return;
+        }
+        let path = self.root_dir.join("player.log");
+        if std::fs::metadata(&path).is_ok_and(|file| file.len() > MAX_DIARY_BYTES) {
+            let _ = std::fs::rename(&path, self.root_dir.join("player.old.log"));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = options.open(path).and_then(|mut file| {
+            use std::io::Write;
+            writeln!(file, "{now} {text}")
+        });
     }
 
     pub async fn attach_player_hub(self: &Arc<Self>, player: Arc<PlayerHub>) {
         *self.player_hub.write().await = Some(player);
     }
 
+    /// `None` while there is no connection to Spotify. Signing out is `sign_out`.
     pub async fn set_session(self: &Arc<Self>, session: Option<Session>) {
-        let valid = session.as_ref().is_some_and(|s| !s.is_invalid());
+        let account = signed_in_as(session.as_ref());
         *self.session.write().await = session;
-        if valid {
-            self.quality_poke.notify_one();
+        if let Some(account) = account
+            && !self.demo
+        {
+            // It can take seconds until a player has stopped, and the friends wait for this.
+            let manager = Arc::clone(self);
+            tokio::spawn(async move { manager.signed_in(&account).await });
         }
+    }
+
+    async fn signed_in(self: &Arc<Self>, account: &str) {
+        let _guard = self.lifecycle.lock().await;
+        if !self.state.read().await.has_key {
+            return;
+        }
+        match read_account(&self.root_dir) {
+            Some(before) if before != account => {
+                self.note("Another account signed in. The player and the key of the last one are gone.");
+                if let Err(err) = self.remove_key_locked().await {
+                    self.note(&format!("Could not remove the player: {err:#}"));
+                }
+                return;
+            }
+            Some(_) => {}
+            None => self.remember_account(account).await,
+        }
+        let is_worth_a_try = {
+            let state = self.state.read().await;
+            state.phase != SoloistPhase::Error || state.error_code.as_deref() == Some(NO_DOWNLOAD)
+        };
+        if is_worth_a_try {
+            self.ensure_running_locked().await;
+        }
+        self.quality_poke.notify_one();
+    }
+
+    async fn remember_account(&self, account: &str) {
+        let (path, account) = (account_path(&self.root_dir), account.to_string());
+        let _ = tokio::task::spawn_blocking(move || {
+            install::write_private_atomic(&path, account.as_bytes())
+        })
+        .await;
+    }
+
+    /// Stops the player and takes it out of the account. The key stays for the next sign-in.
+    pub async fn sign_out(self: &Arc<Self>) {
+        *self.session.write().await = None;
+        if self.demo {
+            return;
+        }
+        let _guard = self.lifecycle.lock().await;
+        self.stop_supervisor_locked().await;
+        self.forget_interrupted();
+        let _ = tokio::fs::remove_dir_all(soloist_data_dir(&self.root_dir)).await;
+        self.mutate(|s| {
+            s.device_id = None;
+            s.pairing_mode = None;
+            s.playback = SoloistPlaybackSnapshot::default();
+            s.error = None;
+            s.error_code = None;
+            if s.supported {
+                s.phase = SoloistPhase::Disabled;
+            }
+        })
+        .await;
+    }
+
+    fn forget_interrupted(&self) {
+        *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Starts Soloist automatically on app launch if it was previously enabled with a key.
@@ -374,7 +461,16 @@ impl SoloistManager {
             return;
         }
         let snap = self.snapshot().await;
-        if snap.supported && snap.settings.enabled && snap.has_key {
+        if !snap.supported || !snap.settings.enabled || !snap.has_key {
+            return;
+        }
+        // After signing out it knows no account, and gets one with the next sign-in. Only when the
+        // app shows the bside of a server is there nobody here who signs in.
+        let is_signed_out = self.player_hub.read().await.is_some()
+            && !soloist_data_dir(&self.root_dir).exists();
+        if is_signed_out {
+            self.mutate(|s| s.phase = SoloistPhase::Disabled).await;
+        } else {
             self.ensure_running().await;
         }
     }
@@ -429,7 +525,7 @@ impl SoloistManager {
 
         ensure!(
             install::supported(),
-            "Spotify does not publish Soloist for {}.",
+            "Spotify has no player for {}.",
             install::platform_label()
         );
 
@@ -440,6 +536,10 @@ impl SoloistManager {
             .await??;
         // A wrong key can look like a broken build, so with a new one every build gets a new try.
         install::forget_trial(&builds_dir(&self.root_dir)).await;
+        let account = signed_in_as(self.session.read().await.as_ref());
+        if let Some(account) = account {
+            self.remember_account(&account).await;
+        }
 
         let next_settings = {
             let mut s = self.state.write().await;
@@ -480,8 +580,19 @@ impl SoloistManager {
         }
 
         let _guard = self.lifecycle.lock().await;
+        let snap = self.remove_key_locked().await?;
+        for dir in [builds_dir(&self.root_dir), soloist_cache_dir(&self.root_dir)] {
+            let _ = tokio::fs::remove_dir_all(dir).await;
+        }
+        Ok(snap)
+    }
+
+    async fn remove_key_locked(self: &Arc<Self>) -> Result<SoloistStateSnapshot> {
         self.stop_supervisor_locked().await;
-        let _ = tokio::fs::remove_file(key_path(&self.root_dir)).await;
+        self.forget_interrupted();
+        for file in [key_path(&self.root_dir), account_path(&self.root_dir)] {
+            let _ = tokio::fs::remove_file(file).await;
+        }
         let _ = tokio::fs::remove_dir_all(soloist_data_dir(&self.root_dir)).await;
 
         let next_settings = {
@@ -567,6 +678,7 @@ impl SoloistManager {
 
         if !next.enabled {
             self.stop_supervisor_locked().await;
+            self.forget_interrupted();
             self.mutate(|s| {
                 s.phase = SoloistPhase::Disabled;
                 s.pairing_mode = None;
@@ -620,12 +732,22 @@ impl SoloistManager {
                 .await;
             return Ok(snap);
         }
-        // Try local WebSocket activate first; if we have a PlayerHub + device_id, transfer too.
-        let _ = self.client.activate().await;
+        // The player can only take over by itself. Spotify also starts the music.
+        let here = self.client.activate().await;
+        let hub = self.player_hub.read().await.clone();
         if let Some(device_id) = self.client.device_id()
-            && let Some(hub) = self.player_hub.read().await.clone()
+            && let Some(hub) = hub
+            && hub.active_session().await.is_some()
         {
-            let _ = hub.transfer(&device_id, Some(true)).await;
+            match hub.transfer(&device_id, Some(true)).await {
+                Ok(_) => return Ok(self.snapshot().await),
+                Err(err) => self.note(&format!("Spotify did not move the music here: {err}")),
+            }
+        }
+        if let Err(err) = here {
+            self.note(&format!("The player did not take over: {err:#}"));
+            let name = self.state.read().await.settings.device_name.clone();
+            anyhow::bail!("The music did not move here. Try again, or pick “{name}” in Spotify.");
         }
         Ok(self.snapshot().await)
     }
@@ -659,7 +781,7 @@ impl SoloistManager {
         }
         ensure!(
             install::supported(),
-            "Spotify does not publish Soloist for this platform."
+            "Spotify has no player for this computer."
         );
         let builds_dir = builds_dir(&self.root_dir);
         let current = install::saved(&builds_dir, "current.json").await;
@@ -677,12 +799,10 @@ impl SoloistManager {
                 s.update_available = Some(next.version.clone());
             })
             .await;
-            // If currently idle or not active, restart right away; otherwise the running
-            // supervisor will pick up `pending.json` on the next pause/idle.
+            // While music is loaded here, the running supervisor takes `pending.json` later.
             let _guard = self.lifecycle.lock().await;
             let snap = self.snapshot().await;
-            let idle = !snap.playback.is_active || !snap.playback.is_playing;
-            if snap.settings.enabled && snap.has_key && idle {
+            if snap.settings.enabled && snap.has_key && snap.playback.is_idle() {
                 self.restart_supervisor_locked().await;
             }
         } else if let Some(mut cur) = current {
@@ -693,7 +813,10 @@ impl SoloistManager {
     }
 
     pub async fn shutdown(&self) {
-        let _guard = self.lifecycle.lock().await;
+        self.closing.store(true, Ordering::SeqCst);
+        // Whoever changes something right now may wait for Spotify, and bside should not stay open
+        // for that. Nothing starts any more, so it is safe without the lock too.
+        let _guard = tokio::time::timeout(Duration::from_secs(2), self.lifecycle.lock()).await;
         self.stop_supervisor_locked().await;
     }
 
@@ -715,18 +838,18 @@ impl SoloistManager {
         let Some(session) = self.session.read().await.clone().filter(|s| !s.is_invalid()) else {
             return false;
         };
-        match quality::write_device_settings(&session, &self.http, &device_id, q, n).await {
-            Ok(()) => {
-                log::info!(
-                    "Saved Soloist quality ({:?}) & normalization ({:?}) on Spotify for device {}",
-                    q,
-                    n,
-                    device_id
-                );
+        let saving = quality::write_device_settings(&session, &self.http, &device_id, q, n);
+        match tokio::time::timeout(SAVE_QUALITY_WITHIN, saving).await {
+            Ok(Ok(())) => {
+                self.note(&format!("Spotify saved the quality ({q:?}) and the loudness ({n:?})."));
                 true
             }
-            Err(err) => {
-                log::warn!("Soloist WriteDeviceValue failed (will rely on prefs/retry): {err:#}");
+            Ok(Err(err)) => {
+                self.note(&format!("Spotify did not save the quality: {err:#}"));
+                false
+            }
+            Err(_) => {
+                self.note("Spotify did not answer when the quality was saved.");
                 false
             }
         }
@@ -745,11 +868,8 @@ impl SoloistManager {
             }
         }
         let mut slot = self.runtime.lock().await;
-        if slot
-            .task
-            .as_ref()
-            .is_some_and(|handle| !handle.is_finished())
-        {
+        let is_running = slot.task.as_ref().is_some_and(|handle| !handle.is_finished());
+        if is_running || self.closing.load(Ordering::SeqCst) {
             return;
         }
         let (stop_tx, stop_rx) = watch::channel(false);
@@ -776,7 +896,7 @@ impl SoloistManager {
                 .await
                 .is_err()
             {
-                log::warn!("Soloist supervisor did not stop within 5s; aborting task");
+                self.note("The player did not stop in time and was ended.");
                 abort.abort();
             }
         }
@@ -788,9 +908,80 @@ impl SoloistManager {
     }
 
     async fn mutate(&self, f: impl FnOnce(&mut SoloistStateSnapshot)) -> SoloistStateSnapshot {
+        if self.demo {
+            let mut changed_at = self.demo_changed_at.lock().unwrap_or_else(|e| e.into_inner());
+            *changed_at = Some(Instant::now());
+        }
         let mut guard = self.state.write().await;
         f(&mut guard);
         guard.clone()
+    }
+
+    /// Remembers what plays here, before the player goes away.
+    async fn remember_music(&self, device_id: &str) {
+        let Some(hub) = self.player_hub.read().await.clone() else {
+            return;
+        };
+        if let Some(music) = Interrupted::of(&hub.snapshot().await, device_id, now_ms()) {
+            *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = Some(music);
+        }
+    }
+
+    /// Goes on with what played before the restart.
+    async fn go_on(self: Arc<Self>, device_id: String) {
+        let music = self.interrupted.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let (Some(mut music), Some(hub)) = (music, self.player_hub.read().await.clone()) else {
+            return;
+        };
+        music.play.device_id = Some(device_id.clone());
+        // Spotify has to know the player again before it can send it anything.
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let snap = hub.snapshot().await;
+            let is_loaded = self.state.read().await.playback.track_uri.is_some();
+            if is_loaded || !music.is_wanted(&snap, now_ms()) {
+                return;
+            }
+            let is_known = snap.devices.iter().any(|it| it.id == device_id && !it.is_offline);
+            if !is_known || hub.play(music.play.clone()).await.is_err() {
+                continue;
+            }
+            for _ in 0..8 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if self.state.read().await.playback.track_uri.is_none() {
+                    continue;
+                }
+                self.note("The music goes on where it was.");
+                let here = Some(device_id.as_str());
+                if music.shuffle {
+                    let _ = hub.set_shuffle(true, here).await;
+                }
+                if music.repeat_mode != RepeatMode::Off {
+                    let _ = hub.set_repeat(music.repeat_mode, here).await;
+                }
+                for uri in &music.queued {
+                    let _ = hub.add_to_queue(uri, here).await;
+                }
+                return;
+            }
+        }
+        self.note("Could not go on with the music after the restart.");
+    }
+
+    /// The next start is as loud as this one was at the end.
+    async fn keep_volume(&self) {
+        let settings = {
+            let mut state = self.state.write().await;
+            match state.playback.volume_percent {
+                Some(volume) if volume != state.settings.initial_volume => {
+                    state.settings.initial_volume = volume;
+                    state.settings.clone()
+                }
+                _ => return,
+            }
+        };
+        let db_path = self.db_path.clone();
+        let _ = tokio::task::spawn_blocking(move || save_settings(&db_path, &settings)).await;
     }
 
     async fn supervisor_loop(self: Arc<Self>, mut stopped: watch::Receiver<bool>) {
@@ -802,14 +993,13 @@ impl SoloistManager {
             let code = err
                 .downcast_ref::<StartProblem>()
                 .map_or("soloist_error", |problem| problem.code);
-            log::warn!("Soloist supervisor stopped with error: {err:#}");
+            self.note(&format!("The player stays off: {err:#}"));
             self.client.clear();
             self.mutate(|s| {
                 s.phase = SoloistPhase::Error;
                 s.error = Some(message);
                 s.error_code = Some(code.to_string());
-                s.playback.is_playing = false;
-                s.playback.is_active = false;
+                s.playback = SoloistPlaybackSnapshot::default();
             })
             .await;
         }
@@ -818,12 +1008,12 @@ impl SoloistManager {
     async fn run_supervisor(self: &Arc<Self>, stopped: &mut watch::Receiver<bool>) -> Result<()> {
         ensure!(
             install::supported(),
-            "Spotify does not publish Soloist for {}.",
+            "Spotify has no player for {}.",
             install::platform_label()
         );
 
         let api_key = read_api_key(&self.root_dir)
-            .context("Save your Spotify Soloist API key to start the built-in player.")?;
+            .context("The player needs your Soloist key.")?;
 
         let builds = builds_dir(&self.root_dir);
         let data = soloist_data_dir(&self.root_dir);
@@ -859,6 +1049,7 @@ impl SoloistManager {
         let _ = install::collect(&builds, &keep).await;
 
         let mut expired_retries = 0u32;
+        let mut stops = 0;
 
         loop {
             if *stopped.borrow() {
@@ -866,13 +1057,36 @@ impl SoloistManager {
             }
 
             let previous = install::saved(&builds, "current.json").await;
-            let outcome = self
+            let started = Instant::now();
+            let mut outcome = self
                 .run_child_once(&builds, &data, &cache, &api_key, &build, stopped.clone())
                 .await;
+            if started.elapsed() > STEADY {
+                stops = 0;
+                expired_retries = 0;
+            }
+
+            // A new build that does not even get going makes room for the last one. After that,
+            // the problem is somewhere else.
+            if let Err(err) = &outcome
+                && let Some(old) = previous.filter(|old| old.digest != build.digest)
+                && install::load_trial(&builds).await.on_trial(&build.digest)
+            {
+                self.note(&format!("Back from {} to {}: {err:#}", build.label(), old.label()));
+                install::remember(&builds, "current.json", &old).await?;
+                let _ = tokio::fs::remove_file(builds.join("pending.json")).await;
+                self.mutate(|s| s.rolled_back = true).await;
+                build = old;
+                continue;
+            }
+            if matches!(outcome, Ok(ChildOutcome::Crashed { early: false })) {
+                outcome = Err(anyhow::anyhow!("The player stopped by itself. Try to start it again."));
+            }
 
             match outcome {
                 Ok(ChildOutcome::Stopped) => return Ok(()),
                 Ok(ChildOutcome::Update(next)) => {
+                    self.mutate(|s| s.rolled_back = false).await;
                     build = next;
                     continue;
                 }
@@ -883,14 +1097,11 @@ impl SoloistManager {
                 }
                 Ok(ChildOutcome::Expired) => {
                     anyhow::bail!(
-                        "This Soloist build has expired and Spotify hasn't published a new one yet."
+                        "This version of the player is too old, and Spotify has no newer one yet. Try again tomorrow."
                     );
                 }
                 Ok(ChildOutcome::Refused(problem)) => return Err(problem.into()),
-                Ok(ChildOutcome::Crashed { early }) => {
-                    if !early {
-                        anyhow::bail!("Soloist stopped unexpectedly. Try restarting the player.");
-                    }
+                Ok(ChildOutcome::Crashed { .. }) => {
                     let bad = record_early_crash(&builds, &build).await?;
                     if !bad {
                         // Brief pause before retrying an early crash.
@@ -900,7 +1111,7 @@ impl SoloistManager {
                         }
                     }
                     if let Some(fallback) = fallback_build(&builds, &build).await {
-                        log::warn!("Rolling back Soloist to {}", fallback.label());
+                        self.note(&format!("Back from {} to {}", build.label(), fallback.label()));
                         install::remember(&builds, "current.json", &fallback).await?;
                         for ptr in ["previous.json", "pending.json"] {
                             let _ = tokio::fs::remove_file(builds.join(ptr)).await;
@@ -920,26 +1131,27 @@ impl SoloistManager {
                         }
                         _ => {
                             anyhow::bail!(
-                                "Spotify's current Soloist build keeps crashing on this computer."
+                                "The player from Spotify keeps crashing on this computer. Try again when Spotify has a newer version."
                             );
                         }
                     }
                 }
-                Err(_)
-                    if previous
-                        .as_ref()
-                        .is_some_and(|old| old.digest != build.digest) =>
-                {
-                    let old = previous.expect("checked previous build");
-                    install::remember(&builds, "current.json", &old).await?;
-                    let _ = tokio::fs::remove_file(builds.join("pending.json")).await;
+                Err(err) => {
+                    let Some(wait) = RETRY_AFTER.get(stops) else {
+                        return Err(err);
+                    };
+                    stops += 1;
+                    self.note(&format!("Starting again in {} s: {err:#}", wait.as_secs()));
                     self.mutate(|s| {
-                        s.rolled_back = true;
+                        s.phase = SoloistPhase::Starting;
+                        s.playback = SoloistPlaybackSnapshot::default();
                     })
                     .await;
-                    build = old;
+                    tokio::select! {
+                        _ = stopped.changed() => return Ok(()),
+                        _ = tokio::time::sleep(*wait) => {}
+                    }
                 }
-                Err(err) => return Err(err),
             }
         }
     }
@@ -969,12 +1181,18 @@ impl SoloistManager {
 
         let next = tokio::select! {
             _ = stopped.changed() => anyhow::bail!("Stopped while downloading Soloist"),
-            res = install::download(builds, &self.http, &progress) => res.context("Couldn't download Soloist from Spotify. Check your connection and try again.")?,
+            res = install::download(builds, &self.http, &progress) => res.map_err(|err| {
+                self.note(&format!("Could not download the player: {err:#}"));
+                StartProblem {
+                    code: NO_DOWNLOAD,
+                    message: "The player could not be downloaded from Spotify. Check your connection and try again.".to_string(),
+                }
+            })?,
         };
         let trial = install::load_trial(builds).await;
         ensure!(
             !trial.is_bad(&next.digest),
-            "Spotify still serves a Soloist build that keeps crashing on this computer."
+            "The player from Spotify keeps crashing on this computer, and Spotify has no newer version yet."
         );
         Ok(next)
     }
@@ -991,6 +1209,7 @@ impl SoloistManager {
         let settings = self.state.read().await.settings.clone();
         self.mutate(|s| {
             s.phase = SoloistPhase::Starting;
+            s.playback = SoloistPlaybackSnapshot::default();
             s.version = Some(build.version.clone());
             s.expires_at = Some(build.expires_at());
             s.days_remaining = Some(build.days_remaining(install::now()));
@@ -1015,7 +1234,9 @@ impl SoloistManager {
         }
 
         // Persist API key into Soloist's data dir via stdin so it never appears on argv.
-        setup_api_key_via_stdin(&build.path(builds), data, api_key).await?;
+        if let Some(problem) = setup_api_key_via_stdin(&build.path(builds), data, api_key).await? {
+            return Ok(ChildOutcome::Refused(problem));
+        }
 
         let mut command = tokio::process::Command::new(build.path(builds));
         command
@@ -1051,7 +1272,7 @@ impl SoloistManager {
 
         let (mut child, bond) = owned::spawn(command)
             .await
-            .context("Could not start Spotify Soloist.")?;
+            .context("The player could not start.")?;
         let started = Instant::now();
 
         // Spawn log reader tasks for stdout & stderr to parse stream quality & ZeroConf port,
@@ -1095,7 +1316,7 @@ impl SoloistManager {
                     return Ok(StartupWait::Stopped);
                 }
                 if let Some(exit) = child.try_wait()? {
-                    log::warn!("Soloist exited during startup with code {:?}", exit.code());
+                    self.note(&format!("Stopped while starting, with code {:?}", exit.code()));
                     return Ok(StartupWait::Exited(exit.code()));
                 }
                 if let Ok(port_text) = tokio::fs::read_to_string(data.join("ws.port")).await
@@ -1107,7 +1328,7 @@ impl SoloistManager {
                     if !addr.is_empty() {
                         ensure!(
                             addr == "127.0.0.1",
-                            "Soloist did not bind its WebSocket API to localhost."
+                            "The player can be reached from other computers, so bside ended it."
                         );
                         return Ok(StartupWait::Port(port));
                     }
@@ -1119,13 +1340,12 @@ impl SoloistManager {
             }
         })
         .await
-        .context("Soloist took too long to start.")??;
+        .context("The player took too long to start.")??;
 
         let port = match startup {
             StartupWait::Port(port) => port,
             StartupWait::Stopped => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                owned::stop(&mut child).await;
                 bond.release();
                 return Ok(ChildOutcome::Stopped);
             }
@@ -1138,7 +1358,7 @@ impl SoloistManager {
 
         let mut socket = tokio::time::timeout(Duration::from_secs(5), protocol::connect(port))
             .await
-            .context("Could not connect to Soloist's local WebSocket.")??;
+            .context("bside could not connect to the player.")??;
 
         install::adopt(builds, build).await?;
         self.client.set_port(Some(port));
@@ -1159,65 +1379,87 @@ impl SoloistManager {
         let mut player_idle = true;
         let mut auto_pair_tried = false;
         let mut quality_synced = false;
+        let mut quality_tries = 0;
+        let mut quality_due = Instant::now();
+        let mut saving_quality: Option<JoinHandle<bool>> = None;
+        // What the log says about a song that is loaded, but not yet played.
+        let mut heard: Option<LogStream> = None;
+        // Ends with this player.
+        let mut helpers = JoinSet::new();
         let mut checked = build.checked;
         let mut pending_update: Option<Build> = None;
         let mut update_task: Option<tokio::task::JoinHandle<Result<Build>>> = None;
         let mut last_reconnect: Option<Instant> = None;
         let mut tick = tokio::time::interval(Duration::from_secs(15));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut device_poll = tokio::time::interval(Duration::from_secs(2));
+        device_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let quality_poke = Arc::clone(&self.quality_poke);
 
         // Request initial auth state right away.
         let _ = protocol::send_command(&mut socket, json!({"command": "get_auth_state"})).await;
 
-        let outcome: Result<ChildOutcome> = loop {
+        // As a block, so that what comes after it also happens when something in it fails.
+        let outcome: Result<ChildOutcome> = async { loop {
             let mut reconnected = false;
+            if logged_in
+                && !quality_synced
+                && saving_quality.is_none()
+                && quality_tries < SAVE_QUALITY_TRIES
+                && quality_due <= Instant::now()
+                && self.client.device_id().is_some()
+                && self.session.read().await.is_some()
+            {
+                quality_tries += 1;
+                quality_due = Instant::now() + SAVE_QUALITY_AGAIN;
+                let manager = Arc::clone(self);
+                saving_quality = Some(tokio::spawn(async move {
+                    manager.apply_quality_settings().await
+                }));
+            }
             tokio::select! {
                 _ = stopped.changed() => break Ok(ChildOutcome::Stopped),
+                saved = async { saving_quality.as_mut().expect("checked").await }, if saving_quality.is_some() => {
+                    saving_quality = None;
+                    quality_synced = saved.unwrap_or(false);
+                }
                 exit = child.wait() => {
                     let early = !played && started.elapsed() < install::TRIAL;
                     break Ok(how_it_ended(exit?.code(), early, &last_words).await);
                 }
                 Some(log_stream) = log_stream_rx.recv() => {
-                    let snap = self.mutate(|s| {
-                        match &mut s.playback.stream {
-                            Some(info) => info.merge_log_stream(&log_stream),
-                            None => {
-                                let mut info = StreamInfo::default();
-                                info.merge_log_stream(&log_stream);
-                                if info.codec.is_some() {
-                                    s.playback.stream = Some(info);
-                                }
-                            }
-                        }
-                    }).await;
-                    self.push_to_player_hub(&snap).await;
+                    // Soloist loads the next song while this one still plays.
+                    if self.state.read().await.playback.is_playing_uri(&log_stream.uri) {
+                        let snap = self.mutate(|s| s.playback.hear(&log_stream)).await;
+                        self.push_to_player_hub(&snap).await;
+                    } else {
+                        heard = Some(log_stream);
+                    }
                 }
-                _ = zc_rx.changed(), if !logged_in && !auto_pair_tried => {
+                Ok(()) = zc_rx.changed(), if !logged_in && !auto_pair_tried => {
                     let zc_port = *zc_rx.borrow();
                     if let Some(zc_port) = zc_port {
-                        auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name).await;
+                        auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name, &mut helpers).await;
                     }
                 }
                 _ = quality_poke.notified() => {
-                    if logged_in && !quality_synced && self.state.read().await.device_id.is_some() {
-                        quality_synced = self.apply_quality_settings().await;
-                    }
+                    quality_tries = 0;
+                    quality_due = Instant::now();
                     let zc_port = *zc_rx.borrow();
                     if !logged_in && !auto_pair_tried
                         && let Some(zc_port) = zc_port
                     {
-                        auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name).await;
+                        auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name, &mut helpers).await;
                     }
                 }
                 _ = device_poll.tick(), if self.state.read().await.device_id.is_none() => {
                     if let Some(dev_id) = read_device_id(data) {
                         self.client.set_device_id(Some(dev_id.clone()));
                         self.mutate(|s| {
-                            s.device_id = Some(dev_id);
+                            s.device_id = Some(dev_id.clone());
                         }).await;
-                        if logged_in && !quality_synced {
-                            quality_synced = self.apply_quality_settings().await;
+                        if logged_in {
+                            helpers.spawn(Arc::clone(self).go_on(dev_id));
                         }
                     }
                 }
@@ -1264,7 +1506,7 @@ impl SoloistManager {
                                 }
                             }
                             Err(err) => {
-                                log::debug!("Background Soloist update check failed: {err:#}");
+                                self.note(&format!("Could not look for a new version: {err:#}"));
                             }
                         }
                     }
@@ -1281,7 +1523,7 @@ impl SoloistManager {
                             }
                             socket = tokio::time::timeout(Duration::from_secs(5), protocol::connect(port))
                                 .await
-                                .context("Soloist local WebSocket did not reconnect in time")??;
+                                .context("bside lost the connection to the player.")??;
                             reconnected = true;
                             None
                         }
@@ -1297,6 +1539,9 @@ impl SoloistManager {
 
                         let snap = self.mutate(|s| {
                             s.playback.apply_event(&ev, now);
+                            if let Some(log) = heard.take_if(|log| s.playback.is_playing_uri(&log.uri)) {
+                                s.playback.hear(&log);
+                            }
                             if let Some(is_active) = ev["is_active"].as_bool() {
                                 active = is_active;
                             }
@@ -1343,19 +1588,19 @@ impl SoloistManager {
                         if became_logged_in {
                             if let Some(dev_id) = read_device_id(data) {
                                 self.client.set_device_id(Some(dev_id.clone()));
-                                self.mutate(|s| s.device_id = Some(dev_id)).await;
-                            }
-                            if !quality_synced {
-                                quality_synced = self.apply_quality_settings().await;
+                                self.mutate(|s| s.device_id = Some(dev_id.clone())).await;
+                                helpers.spawn(Arc::clone(self).go_on(dev_id));
                             }
                             reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_state"})).await?;
                         } else if became_logged_out {
                             auto_pair_tried = false;
                             quality_synced = false;
+                            quality_tries = 0;
+                            quality_due = Instant::now();
                         } else if !logged_in && !auto_pair_tried {
                             let zc_port = *zc_rx.borrow();
                             if let Some(zc_port) = zc_port {
-                                auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name).await;
+                                auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name, &mut helpers).await;
                             }
                         }
 
@@ -1382,7 +1627,7 @@ impl SoloistManager {
 
             if reconnected {
                 if last_reconnect.is_some_and(|at| at.elapsed() < RECONNECT_WINDOW) {
-                    break Err(anyhow::anyhow!("Soloist keeps losing its local connection."));
+                    break Err(anyhow::anyhow!("bside keeps losing the connection to the player."));
                 }
                 last_reconnect = Some(Instant::now());
             }
@@ -1398,20 +1643,42 @@ impl SoloistManager {
                     break Ok(ChildOutcome::Update(next));
                 }
             }
-        };
+        } }
+        .await;
 
+        // `client` is cleared by whoever stops the player.
+        if let Some(device_id) = self.state.read().await.device_id.clone() {
+            self.remember_music(&device_id).await;
+        }
+        helpers.abort_all();
         if let Some(task) = update_task {
             task.abort();
         }
+        if let Some(task) = saving_quality {
+            task.abort();
+        }
         self.client.clear();
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+        self.keep_volume().await;
+        if active && matches!(child.try_wait(), Ok(None)) {
+            // Otherwise Spotify shows a player that is not there any more for a while.
+            let _ = tokio::time::timeout(
+                Duration::from_millis(700),
+                protocol::let_go(&mut socket),
+            )
+            .await;
+        }
+        owned::stop(&mut child).await;
         bond.release();
         outcome
     }
 
     /// Returns `true` if a valid Spotify session was available and automatic pairing was dispatched.
-    async fn try_auto_pair(self: &Arc<Self>, zc_port: u16, device_name: &str) -> bool {
+    async fn try_auto_pair(
+        self: &Arc<Self>,
+        zc_port: u16,
+        device_name: &str,
+        helpers: &mut JoinSet<()>,
+    ) -> bool {
         let session = self.session.read().await.clone();
         let Some(session) = session.filter(|s| !s.is_invalid()) else {
             self.mutate(|s| {
@@ -1435,21 +1702,24 @@ impl SoloistManager {
         let http = self.http.clone();
         let name = device_name.to_string();
         let mgr = Arc::clone(self);
-        tokio::spawn(async move {
+        helpers.spawn(async move {
             match pairing::auto_pair(&http, &session, zc_port, &name).await {
                 Ok(()) => {
-                    log::info!("Soloist auto-paired via Spotify token exchange");
+                    // The player took it, but Spotify can still refuse it.
+                    tokio::time::sleep(PAIRED_WITHIN).await;
+                    if mgr.state.read().await.playback.logged_in {
+                        return;
+                    }
+                    mgr.note("The player was paired, but did not sign in.");
                 }
-                Err(err) => {
-                    log::warn!("Soloist auto-pairing fell back to Spotify Connect: {err:#}");
-                    mgr.mutate(|s| {
-                        if !s.playback.logged_in && s.phase == SoloistPhase::Pairing {
-                            s.pairing_mode = Some("manual".to_string());
-                        }
-                    })
-                    .await;
-                }
+                Err(err) => mgr.note(&format!("Could not pair the player: {err:#}")),
             }
+            mgr.mutate(|s| {
+                if !s.playback.logged_in && s.phase == SoloistPhase::Pairing {
+                    s.pairing_mode = Some("manual".to_string());
+                }
+            })
+            .await;
         });
         true
     }
@@ -1563,7 +1833,8 @@ fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     last_words: LastWords,
 ) {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
+        let mut reader = BufReader::new(reader);
+        let mut raw = Vec::new();
         let mut stream_reader = StreamLogReader::default();
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
@@ -1572,14 +1843,18 @@ fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
             .await
             .ok();
         let mut written_bytes: usize = 0;
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(port) = pairing::parse_zeroconf_port(&line) {
+        // By bytes: names of songs and devices are not always valid UTF-8, and somebody has to go on
+        // reading, or Soloist stops as soon as the pipe is full.
+        while next_line(&mut reader, &mut raw).await {
+            let text = String::from_utf8_lossy(&raw);
+            let line = text.trim_end_matches(['\r', '\n']);
+            if let Some(port) = pairing::parse_zeroconf_port(line) {
                 let _ = zc_tx.send(Some(port));
             }
-            if let Some(stream) = stream_reader.line(&line) {
+            if let Some(stream) = stream_reader.line(line) {
                 let _ = stream_tx.send(stream);
             }
-            let clean = redact_line(&line, Some(&api_key));
+            let clean = redact_line(line, Some(&api_key));
             last_words.push(clean.clone());
             if written_bytes < MAX_LOG_BYTES
                 && let Some(f) = file.as_mut()
@@ -1592,7 +1867,20 @@ fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     });
 }
 
-async fn setup_api_key_via_stdin(bin: &Path, data_dir: &Path, api_key: &str) -> Result<()> {
+/// Longer lines come in pieces.
+const MAX_LINE_BYTES: u64 = 64 * 1024;
+
+async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, line: &mut Vec<u8>) -> bool {
+    line.clear();
+    matches!(reader.take(MAX_LINE_BYTES).read_until(b'\n', line).await, Ok(read) if read > 0)
+}
+
+/// Gives Soloist its key. `Some` if it does not want it.
+async fn setup_api_key_via_stdin(
+    bin: &Path,
+    data_dir: &Path,
+    api_key: &str,
+) -> Result<Option<StartProblem>> {
     let mut cmd = tokio::process::Command::new(bin);
     cmd.arg("setup-api-key")
         .arg("--data-dir")
@@ -1603,18 +1891,21 @@ async fn setup_api_key_via_stdin(bin: &Path, data_dir: &Path, api_key: &str) -> 
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
-    let mut child = cmd.spawn().context("Could not run soloist setup-api-key")?;
+    let mut child = cmd.spawn().context("The player could not start.")?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(api_key.as_bytes()).await?;
         stdin.write_all(b"\n").await?;
         stdin.shutdown().await?;
     }
     let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await??;
-    ensure!(
-        output.status.success(),
-        "Soloist rejected the API key during setup."
-    );
-    Ok(())
+    if output.status.success() {
+        return Ok(None);
+    }
+    let words = LastWords::default();
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        words.push(redact_line(line, Some(api_key)));
+    }
+    Ok(Some(words.problem()))
 }
 
 async fn record_early_crash(builds: &Path, build: &Build) -> Result<bool> {
@@ -1656,18 +1947,31 @@ fn key_path(root: &Path) -> PathBuf {
     root.join("api-key")
 }
 
+/// Whose key it is. A key belongs to one person, so nobody else on this computer gets it.
+fn account_path(root: &Path) -> PathBuf {
+    root.join("account")
+}
+
+fn read_text(path: PathBuf) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(text.trim().to_string()).filter(|text| !text.is_empty())
+}
+
 fn read_api_key(root: &Path) -> Option<String> {
-    std::fs::read_to_string(key_path(root))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    read_text(key_path(root))
+}
+
+fn read_account(root: &Path) -> Option<String> {
+    read_text(account_path(root))
 }
 
 fn read_device_id(data_dir: &Path) -> Option<String> {
-    std::fs::read_to_string(data_dir.join(".device_id"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    read_text(data_dir.join(".device_id"))
+}
+
+fn signed_in_as(session: Option<&Session>) -> Option<String> {
+    let session = session.filter(|session| !session.is_invalid())?;
+    Some(session.username()).filter(|name| !name.is_empty())
 }
 
 fn load_settings(db_path: &Path) -> SoloistSettings {
@@ -1681,6 +1985,52 @@ fn save_settings(db_path: &Path, settings: &SoloistSettings) -> Result<()> {
     let db = Database::open(db_path)?;
     db.set_setting_json(SETTINGS_KEY, settings)?;
     Ok(())
+}
+
+fn demo_state() -> SoloistStateSnapshot {
+    let now = install::now();
+    let expires_at = now + 87 * install::DAY;
+    let settings = SoloistSettings {
+        enabled: true,
+        device_name: "bside (MacBook Pro)".to_string(),
+        quality: AudioQuality::Lossless,
+        normalization: LoudnessNormalization::Normal,
+        audio_device: Some("BuiltInSpeakerDevice".to_string()),
+        exclusive: false,
+        initial_volume: 65,
+    };
+    let stream = demo_stream_for(settings.quality);
+    SoloistStateSnapshot {
+        available: true,
+        supported: true,
+        platform: "Apple Silicon Mac".to_string(),
+        demo: true,
+        has_key: true,
+        phase: SoloistPhase::Ready,
+        pairing_mode: None,
+        settings,
+        device_id: Some("demo-soloist-device".to_string()),
+        version: Some("2.1.1".to_string()),
+        expires_at: Some(expires_at),
+        days_remaining: Some(87),
+        update_available: None,
+        rolled_back: false,
+        download_received: 0,
+        download_total: 0,
+        playback: SoloistPlaybackSnapshot {
+            logged_in: true,
+            is_active: true,
+            status: "playing".to_string(),
+            is_playing: true,
+            is_paused: false,
+            is_buffering: false,
+            volume_percent: Some(65),
+            stream: Some(stream),
+            ..SoloistPlaybackSnapshot::default()
+        },
+        error: None,
+        error_code: None,
+    }
 }
 
 fn demo_stream_for(quality: AudioQuality) -> StreamInfo {
@@ -1753,6 +2103,80 @@ mod tests {
         let after = manager.update_settings(patch(r#"{"audio_device":null}"#)).await.unwrap();
         assert_eq!(after.settings.audio_device, None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A player that is turned off, so that nothing is downloaded or started.
+    fn turned_off_with_a_key() -> (PathBuf, Arc<SoloistManager>) {
+        let dir = std::env::temp_dir().join(format!("bside-soloist-{}", rand::random::<u64>()));
+        let root = dir.join("soloist");
+        install::write_private_atomic(&key_path(&root), b"key").unwrap();
+        install::write_private_atomic(&soloist_data_dir(&root).join(".device_id"), b"id").unwrap();
+        let manager = SoloistManager::new(dir.clone(), dir.join("history.db"));
+        (dir, manager)
+    }
+
+    #[tokio::test]
+    async fn signing_out_takes_the_player_out_of_the_account() {
+        let (dir, manager) = turned_off_with_a_key();
+        assert_eq!(manager.snapshot().await.device_id.as_deref(), Some("id"));
+        manager.sign_out().await;
+        let after = manager.snapshot().await;
+        assert_eq!(after.device_id, None);
+        assert!(after.has_key, "the key is still there for the next sign-in");
+        assert!(!soloist_data_dir(&dir.join("soloist")).exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_key_is_only_for_the_account_it_came_with() {
+        let (dir, manager) = turned_off_with_a_key();
+        for _ in 0..2 {
+            manager.signed_in("robin").await;
+            assert!(manager.snapshot().await.has_key);
+        }
+        manager.signed_in("maya").await;
+        assert!(!manager.snapshot().await.has_key);
+        assert!(!key_path(&dir.join("soloist")).exists());
+        assert_eq!(read_account(&dir.join("soloist")), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn nothing_starts_once_bside_closes() {
+        let (dir, manager) = turned_off_with_a_key();
+        manager.shutdown().await;
+        manager.mutate(|s| s.settings.enabled = true).await;
+        manager.ensure_running().await;
+        assert!(manager.runtime.lock().await.task.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_demo_starts_over_when_nobody_is_there() {
+        let manager = SoloistManager::demo(PathBuf::new());
+        manager.remove_key().await.unwrap();
+        assert!(!manager.snapshot().await.has_key);
+        {
+            let mut changed_at = manager.demo_changed_at.lock().unwrap();
+            *changed_at = changed_at.and_then(|at| at.checked_sub(DEMO_STARTS_OVER_AFTER * 2));
+            if changed_at.is_none() {
+                return; // This computer has not been on for long enough.
+            }
+        }
+        assert!(manager.snapshot().await.has_key);
+    }
+
+    #[tokio::test]
+    async fn the_log_is_read_whatever_is_in_it() {
+        let mut long = vec![b'x'; MAX_LINE_BYTES as usize + 5];
+        long.extend_from_slice(b"\n\xff\xfe name\nlast");
+        let mut reader = BufReader::new(&long[..]);
+        let mut line = Vec::new();
+        let mut lengths = Vec::new();
+        while next_line(&mut reader, &mut line).await {
+            lengths.push(line.len());
+        }
+        assert_eq!(lengths, [MAX_LINE_BYTES as usize, 6, 8, 4]);
     }
 
     #[tokio::test]

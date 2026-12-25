@@ -81,6 +81,7 @@ function makeHook(overrides: Partial<UseSoloistResult> = {}): UseSoloistResult {
     busy: false,
     actionError: null,
     clearActionError: vi.fn(),
+    retry: vi.fn().mockResolvedValue(true),
     refreshDevices: vi.fn().mockResolvedValue(undefined),
     updateSettings: vi.fn().mockResolvedValue(true),
     saveKey: vi.fn().mockResolvedValue(true),
@@ -113,15 +114,15 @@ afterEach(async () => {
 });
 
 describe('PlayerSettings', () => {
-  it('shows 3-step onboarding when no Soloist key is saved yet and submits key', async () => {
+  it('says how to get a key while there is none, and saves it', async () => {
     const saveKey = vi.fn().mockResolvedValue(true);
     mockUseSoloist.mockReturnValue(makeHook({ saveKey }));
 
     await act(async () => root.render(<PlayerSettings />));
     await settle();
 
-    expect(container.textContent).toContain('1. Create your personal key');
-    expect(container.textContent).toContain('Open Spotify Soloist page');
+    expect(container.textContent).toContain('Get your key');
+    expect(container.textContent).toContain('Open the page at Spotify');
 
     const input = container.querySelector('input[type="password"]') as HTMLInputElement;
     expect(input).not.toBeNull();
@@ -131,7 +132,7 @@ describe('PlayerSettings', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     const submitBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Connect player'),
+      b.textContent?.includes('Set up'),
     );
     expect(submitBtn).toBeTruthy();
     await act(async () => submitBtn!.click());
@@ -212,6 +213,58 @@ describe('PlayerSettings', () => {
     await act(async () => root.render(<PlayerSettings />));
     await settle();
 
-    expect(container.textContent).toContain('Not available on Intel Mac');
+    expect(container.textContent).toContain('Not on Intel Mac yet');
+  });
+
+  const button = (label: string) => {
+    const found = [...container.querySelectorAll('button')].find(
+      (it) => it.textContent?.trim() === label,
+    );
+    if (!found) throw new Error(`No button "${label}" in: ${container.textContent}`);
+    return found;
+  };
+
+  it('repeats what failed, not something else', async () => {
+    const retry = vi.fn().mockResolvedValue(true);
+    const updateSettings = vi.fn().mockResolvedValue(true);
+    const status = baseSnapshot({ has_key: true, phase: 'ready' });
+    mockUseSoloist.mockReturnValue(
+      makeHook({ status, retry, updateSettings, actionError: 'The music did not move here.' }),
+    );
+    await act(async () => root.render(<PlayerSettings />));
+    await act(async () => button('Try again').click());
+    expect(retry).toHaveBeenCalledOnce();
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
+  it('asks for another key when Spotify does not take this one', async () => {
+    const status = baseSnapshot({
+      has_key: true,
+      phase: 'error',
+      error: 'Spotify did not accept the key.',
+      error_code: 'bad_key',
+    });
+    mockUseSoloist.mockReturnValue(makeHook({ status }));
+    await act(async () => root.render(<PlayerSettings />));
+    await act(async () => button('Replace key').click());
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+  });
+
+  it('never asks a visitor of the demo for a key', async () => {
+    const saveKey = vi.fn().mockResolvedValue(true);
+    mockUseSoloist.mockReturnValue(makeHook({ status: baseSnapshot({ demo: true }), saveKey }));
+    await act(async () => root.render(<PlayerSettings />));
+    expect(container.querySelector('input')).toBeNull();
+    await act(async () => button('Turn it on').click());
+    expect(saveKey).toHaveBeenCalledOnce();
+  });
+
+  it('says so when there is no newer version', async () => {
+    const status = baseSnapshot({ has_key: true, phase: 'ready', version: '2.1.1' });
+    mockUseSoloist.mockReturnValue(makeHook({ status }));
+    await act(async () => root.render(<PlayerSettings />));
+    await act(async () => button('Look for an update').click());
+    await settle();
+    expect(button('Up to date')).toBeTruthy();
   });
 });
