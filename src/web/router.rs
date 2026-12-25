@@ -57,7 +57,7 @@ use super::api::social::{api_social, api_social_network};
 use super::api::soloist::{
     api_soloist_activate, api_soloist_devices, api_soloist_open_dashboard, api_soloist_remove_key,
     api_soloist_repair, api_soloist_save_key, api_soloist_settings, api_soloist_status,
-    api_soloist_stream, api_soloist_update,
+    api_soloist_update,
 };
 use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
@@ -159,7 +159,6 @@ where
             get(api_autostart_status).put(api_autostart_change),
         )
         .route("/soloist", get(api_soloist_status))
-        .route("/soloist/stream", get(api_soloist_stream))
         .route("/soloist/devices", get(api_soloist_devices))
         .route(
             "/soloist/settings",

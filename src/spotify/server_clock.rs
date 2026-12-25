@@ -5,7 +5,7 @@
 
 /// What we know about the difference, in milliseconds that ours is ahead.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct ServerClock {
+pub(crate) struct ServerClock {
     /// From when a message was received: ours is ahead by no more than this.
     most: Option<i64>,
     /// From when a question was sent: ours is ahead by no less than this.
@@ -25,7 +25,7 @@ const ROUGHLY_MS: i64 = 2_500;
 impl ServerClock {
     /// A message that Spotify sent at `server_ms` came in at `received_ms`. If it answers a
     /// question, that one was sent at `asked_ms`.
-    pub(super) fn learn(&mut self, server_ms: i64, asked_ms: Option<i64>, received_ms: i64) {
+    pub(crate) fn learn(&mut self, server_ms: i64, asked_ms: Option<i64>, received_ms: i64) {
         if server_ms <= 0 {
             return;
         }
@@ -52,7 +52,7 @@ impl ServerClock {
 
     /// A time of Spotify's clock in ours. `roughly_ahead_ms` is how far ours is ahead by what
     /// Spotify said when we signed in, to the second.
-    pub(super) fn to_local(self, server_ms: i64, roughly_ahead_ms: i64) -> i64 {
+    pub(crate) fn to_local(self, server_ms: i64, roughly_ahead_ms: i64) -> i64 {
         if server_ms <= 0 {
             return server_ms;
         }

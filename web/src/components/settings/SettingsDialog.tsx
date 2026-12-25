@@ -102,7 +102,7 @@ export function SettingsDialog({
   onSignedOut,
 }: SettingsDialogProps) {
   const listenAlong = useListenAlongState();
-  const soloist = useSoloist();
+  const soloist = useSoloist(open);
   const updates = useUpdates();
   const playerTabVisible = Boolean(soloist.status?.available);
   const visibleTabs = playerTabVisible

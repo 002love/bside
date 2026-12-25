@@ -89,6 +89,7 @@ function makeHook(overrides: Partial<UseSoloistResult> = {}): UseSoloistResult {
     rePair: vi.fn().mockResolvedValue(true),
     checkUpdate: vi.fn().mockResolvedValue(true),
     openDashboard: vi.fn().mockResolvedValue(undefined),
+    watch: () => () => undefined,
     ...overrides,
   };
 }

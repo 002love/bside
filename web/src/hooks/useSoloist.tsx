@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  SOLOIST_STREAM_URL,
   activateSoloist,
   checkSoloistUpdate,
   fetchSoloistDevices,
@@ -39,7 +38,15 @@ export interface UseSoloistResult {
   rePair: () => Promise<boolean>;
   checkUpdate: () => Promise<boolean>;
   openDashboard: () => Promise<void>;
+  /** Keeps `status` up to date until the returned function is called. */
+  watch: () => () => void;
 }
+
+/**
+ * While somebody looks. A stream would be one of only six connections a page has to its server,
+ * and with the others and a Jam none would be left for anything else.
+ */
+const LOOK_AGAIN_MS = 1_000;
 
 const SoloistContext = createContext<UseSoloistResult | null>(null);
 
@@ -52,37 +59,36 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
   const inflightRef = useRef(0);
   const seqRef = useRef(0);
 
+  /** Counts what the page changed. An answer from before that is out of date. */
+  const changesRef = useRef(0);
+  const [watchers, setWatchers] = useState(0);
+
+  const watch = useCallback(() => {
+    setWatchers((count) => count + 1);
+    return () => setWatchers((count) => count - 1);
+  }, []);
+
+  // Once at the start, to know whether there is a player at all.
+  const isWatched = watchers > 0 && status?.available !== false;
   useEffect(() => {
     const controller = new AbortController();
-    let source: EventSource | null = null;
-    let disposed = false;
-
-    void fetchSoloistStatus(controller.signal)
-      .then((snap) => {
-        if (disposed) return;
-        setStatus(snap);
-        if (!snap.available) return;
-        if (typeof EventSource === 'undefined') return;
-        source = new EventSource(SOLOIST_STREAM_URL);
-        source.addEventListener('soloist', (event) => {
-          try {
-            const next = JSON.parse((event as MessageEvent<string>).data) as SoloistStateSnapshot;
-            setStatus(next);
-          } catch {
-            // Ignore malformed keepalive frames.
-          }
-        });
-      })
-      .catch(() => {
-        // Soloist endpoint unavailable on older servers or offline.
-      });
-
-    return () => {
-      disposed = true;
-      controller.abort();
-      source?.close();
+    let timer: number | undefined;
+    const look = async () => {
+      const changes = changesRef.current;
+      try {
+        const next = await fetchSoloistStatus(controller.signal);
+        if (changes === changesRef.current) setStatus(next);
+      } catch {
+        // An older server, or bside is on its way out.
+      }
+      if (isWatched && !controller.signal.aborted) timer = window.setTimeout(look, LOOK_AGAIN_MS);
     };
-  }, []);
+    void look();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [isWatched]);
 
   const refreshDevices = useCallback(async () => {
     setDevicesLoading(true);
@@ -109,6 +115,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     setActionError(null);
     try {
       const next = await work();
+      changesRef.current += 1;
       if (seq === seqRef.current) {
         setStatus(next);
       }
@@ -173,6 +180,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       rePair,
       checkUpdate,
       openDashboard,
+      watch,
     }),
     [
       status,
@@ -189,6 +197,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       rePair,
       checkUpdate,
       openDashboard,
+      watch,
     ],
   );
 
@@ -210,8 +219,13 @@ const FALLBACK_SOLOIST: UseSoloistResult = {
   rePair: async () => false,
   checkUpdate: async () => false,
   openDashboard: async () => undefined,
+  watch: () => () => undefined,
 };
 
-export function useSoloist(): UseSoloistResult {
-  return useContext(SoloistContext) ?? FALLBACK_SOLOIST;
+/** The built-in player. `isShown` while something on the screen shows what it does. */
+export function useSoloist(isShown = false): UseSoloistResult {
+  const soloist = useContext(SoloistContext) ?? FALLBACK_SOLOIST;
+  const { watch } = soloist;
+  useEffect(() => (isShown ? watch() : undefined), [isShown, watch]);
+  return soloist;
 }
