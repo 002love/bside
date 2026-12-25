@@ -188,6 +188,10 @@ export function PanelFrame({
   );
 }
 
+/** The fullscreen player is a dialog as well, but lies below the panel. */
+const ON_TOP_OF_PANEL =
+  '[role="dialog"]:not(.lyrics-fullscreen), .bside-popover:not(.panel-over)';
+
 /** A panel over the page. Escape and a press beside it put it away; the player bar stays free. */
 function PanelOver({
   side,
@@ -207,7 +211,7 @@ function PanelOver({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       // A field, a dialog or a popover on top of the panel takes this Esc for itself.
       if (isTypingTarget(event.target)) return;
-      if (document.querySelector('[role="dialog"], .bside-popover:not(.panel-over)')) return;
+      if (document.querySelector(ON_TOP_OF_PANEL)) return;
       event.preventDefault();
       // The panel is gone before the next one is asked, and that would then go away as well.
       event.stopImmediatePropagation();

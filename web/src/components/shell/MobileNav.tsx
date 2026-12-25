@@ -25,7 +25,7 @@ export function MobileTopBar({
   onOpenSettings: () => void;
 }) {
   return (
-    <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[var(--bg-canvas)] pr-3.5 pl-6 lg:hidden">
+    <div className="flex h-12 shrink-0 items-center border-b border-white/[0.06] bg-[var(--bg-canvas)] pr-3.5 pl-6 lg:hidden">
       <button
         type="button"
         onClick={onOpenNow}
@@ -37,7 +37,9 @@ export function MobileTopBar({
           bside
         </span>
       </button>
-      <div className="ml-auto hidden min-w-0 pl-6 md:block">{updateNotice}</div>
+      <div className="flex min-w-0 flex-1 justify-end pl-6">
+        <div className="hidden min-w-0 md:block">{updateNotice}</div>
+      </div>
       <button
         type="button"
         onClick={onOpenSearch}

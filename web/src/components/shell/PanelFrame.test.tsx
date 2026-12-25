@@ -179,3 +179,58 @@ describe('the edges of the side panels', () => {
     expect(panel('left').style.width).toBe('72px');
   });
 });
+
+describe('a panel over the page', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const close = vi.fn();
+  const escape = () =>
+    act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+
+  beforeEach(async () => {
+    close.mockClear();
+    window.localStorage.clear();
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <PanelFrame
+          left={null}
+          isLeftStrip={false}
+          leftOver={null}
+          onCloseLeft={() => {}}
+          right={null}
+          rightOver="queue"
+          onCloseRight={close}
+          top={null}
+          page={null}
+          isContainer
+          cover={null}
+        />,
+      ),
+    );
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    document.body.replaceChildren();
+  });
+
+  it('goes away with Escape, also over the fullscreen player', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<div role="dialog" class="lyrics-fullscreen">');
+    await escape();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Escape to whatever is open on top of it', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<div role="dialog">');
+    await escape();
+    document.body.lastElementChild!.outerHTML = '<div class="bside-popover">';
+    await escape();
+    expect(close).not.toHaveBeenCalled();
+  });
+});

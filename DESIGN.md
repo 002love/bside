@@ -4,27 +4,37 @@
 `bside` is a **true-dark, full-bleed desktop music studio** (Spotify Desktop × Apple Music macOS × Linear). Content paints directly across the full width of the canvas with **vivid, unmistakable dynamic accent colors extracted from real track/playlist/profile artwork**.
 
 ### Structure
-- Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (Playlists, History), **You** (Stats, Taste match). Sidebar on desktop, bottom tabs on phones. New features go into one of them, not next to them.
-- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the sidebar only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
+- Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (All, Playlists, Albums, Artists, From friends, History), **You** (Stats, Taste match). They are in the left panel on a computer and in the bottom tabs on phones. New features go into one of them, not next to them. Artists, albums and playlists have pages of their own, which belong to Library.
+- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the left panel only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
 - A room shows people and music. Everything that can be set about it, and its end, waits behind three dots (`room/RoomMenu.tsx`). Its start page has no settings either.
 - A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button over the page. Any website can open such a link, so it never does anything by itself, asks no server that this bside does not use anyway, and ignores a click in its first moments.
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
-- A new version of bside is one quiet line of text above the account in the sidebar (`UpdateNotice`), or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
+- A new version of bside is one quiet line of text above the account in the left panel (`UpdateNotice`), an icon with a tooltip when that is shrunk, or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
+
+### The Frame (`web/src/components/shell/PanelFrame.tsx`)
+- Three parts from left to right: the own library, the page, and a compact panel with queue, friends and history. Only the frame knows where a part is and how wide. A second look would be another frame around the same parts.
+- A new page never asks for the size of the window. Its place is a container: use `@container/page` steps like `@3xl/page:`. The one exception is the page of a party, whose big screen has to get out of it.
+- The left panel is the sections and, below a hairline, everything one has in the library, with folders that open in place. Shrunk it is a strip of covers with tooltips. Under 1100px it is always the strip, and opens over the page.
+- The right panel stands next to the page from 1280px. Below that, and over the fullscreen player, it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
+- Both can be resized by their inner edge (`PanelEdge.tsx`), which shows nothing but a lighter hairline. The page keeps 480px, and the right panel gives way first. During a drag the width goes straight to the element, never through React.
+- What the panels look like is remembered on the computer. A narrow window changes what is shown, never what was chosen.
+- One search field for everything is above every page (`TopBar.tsx`), with back and forward next to it. No page gets a second one for finding music. Only a Jam and a party fill the whole place, without the field and the right panel.
+- Going back brings a page back to where it was scrolled to. Put a new page into `PagePlace`, which sees to that.
 
 ### Hard Rules (Anti-Slop & Anti-Washed-Out)
 1. **True Deep Dark, NEVER muddy gray**:
-   - Left rail: `#000000` (`--bg-rail`)
+   - Side panels: `#000000` (`--bg-rail`)
    - Main canvas: `#09090b` (`--bg-canvas`)
    - Primary ink: `#ffffff` (`--ink-primary`) — crisp contrast, never dusty gray
    - Secondary ink: `#b3b3bd` (`--ink-secondary`)
 2. **NO Duplicate Headers**:
-   - Library and You get their title, page switch and shared controls from `SectionBar`; their pages have no title of their own.
+   - Library and You get their title, page switch and shared controls from `SectionBar`: the title in 34px, its pages as plain words next to it, the open one white, no box around them. Their pages have no title of their own.
    - Every other page owns its single, confident edge-to-edge hero or header at the top of the canvas.
 3. **Full-Bleed Edge-to-Edge Canvas**:
    - NEVER center the app in a narrow webpage column (`max-w-[1220px] mx-auto` is banned!).
-   - Views span `w-full` edge-to-edge across the right pane with consistent `px-6 lg:px-8` inner gutters and full-bleed color-washed hero bands (`-mx-*` or full-width hero sections that touch both edges and top!).
+   - Views span `w-full` edge-to-edge across the right pane with consistent `px-6 lg:px-8` inner gutters and full-bleed color-washed hero bands (`-mx-*` or full-width hero sections that touch both edges!). A glow at the top fades in below the search field (`glow-from-below-bar`), or it would begin with a hard line.
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
@@ -83,7 +93,7 @@
 - Nothing sits behind an icon: no plate, outline or dot, in any state. Off is dim, hover is white, on (shuffle, repeat, Listen along) is the cover's color with heavier lines.
 - Plain dark, no color wash and no glow. Only the song's own line and what is switched on take the cover's color; the volume line is neutral.
 - The strip above the bar, for Listen along or a Jam, uses the same three columns: who, how it is going, what you can do. On phones the first two are two lines.
-- Popovers open above the bar's top edge and never cover the transport.
+- Popovers open above the bar's top edge and never cover the transport. The queue is no popover: its button opens the right panel.
 
 ## Lyrics (`web/src/components/LyricsView.tsx`, `web/src/components/lyrics/`)
 - One view for all places: over the page in the window, next to the cover or alone in the fullscreen player, and small in the settings. Its text is sized by its own width (`LyricsRoom`), never by the window's breakpoints, and everything inside is in `em` so that it grows along.
