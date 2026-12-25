@@ -24,6 +24,7 @@ use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
 use super::models::{
     NamedUri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
+use super::realtime::percent_encode_path_segment;
 use crate::library::model::LIKED_SONGS_URI;
 
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
@@ -1230,7 +1231,7 @@ pub async fn send_transfer_command(
         .map_err(|e| map_librespot_error("Spotify Connect transfer failed", e))
 }
 
-pub async fn play_with_context_fallback(
+async fn play_with_context_fallback(
     session: &Session,
     target_device_id: &str,
     req: &PlayRequest,
@@ -1295,7 +1296,9 @@ pub async fn play(
 /// The player knows Liked Songs by whose they are, the library only as those of the account.
 fn playable_context(uri: &str, username: &str) -> String {
     match uri.trim() {
-        LIKED_SONGS_URI => format!("spotify:user:{username}:collection"),
+        LIKED_SONGS_URI => {
+            format!("spotify:user:{}:collection", percent_encode_path_segment(username))
+        }
         other => other.to_string(),
     }
 }
@@ -1454,6 +1457,7 @@ mod tests {
     #[test]
     fn liked_songs_play_as_those_of_the_account() {
         assert_eq!(playable_context(LIKED_SONGS_URI, "robin"), "spotify:user:robin:collection");
+        assert_eq!(playable_context(LIKED_SONGS_URI, "zoé"), "spotify:user:zo%C3%A9:collection");
         assert_eq!(playable_context("spotify:album:1", "robin"), "spotify:album:1");
     }
 
