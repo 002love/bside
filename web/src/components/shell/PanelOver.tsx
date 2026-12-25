@@ -1,11 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import type { PanelSide } from '@/components/shell/panelWidth';
 import { isTypingTarget } from '@/lib/nowPlaying';
+import { whatIsOnTop } from '@/lib/onTop';
 import { cn } from '@/lib/utils';
-
-/** The fullscreen player is a dialog as well, but lies below the panel. */
-const ON_TOP_OF_PANEL =
-  '[role="dialog"]:not(.lyrics-fullscreen), [role="menu"], .bside-popover:not(.panel-over)';
 
 /** A panel over the page. Escape and a press beside it put it away; the player bar stays free. */
 export function PanelOver({
@@ -26,7 +23,7 @@ export function PanelOver({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       // A field, a dialog or a popover on top of the panel takes this Esc for itself.
       if (isTypingTarget(event.target)) return;
-      if (document.querySelector(ON_TOP_OF_PANEL)) return;
+      if (whatIsOnTop()) return;
       event.preventDefault();
       // The panel is gone before the next one is asked, and that would then go away as well.
       event.stopImmediatePropagation();

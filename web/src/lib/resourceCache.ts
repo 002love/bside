@@ -158,6 +158,11 @@ export function cachedResource<T>(url: string, isValid: Validator<T>): T | null 
   return entry !== undefined && isValid(entry.data) ? entry.data : null;
 }
 
+/** Drops what `url` answered: there is no such thing any more. */
+export function forgetResource(url: string): void {
+  if (cache.delete(url)) notify();
+}
+
 /** Whether `url` has a cached value younger than `staleTimeMs`. */
 export function isResourceFresh(url: string, staleTimeMs = DEFAULT_STALE_TIME_MS): boolean {
   const entry = cache.get(url);
@@ -165,19 +170,17 @@ export function isResourceFresh(url: string, staleTimeMs = DEFAULT_STALE_TIME_MS
   return Date.now() - entry.storedAt < staleTimeMs;
 }
 
-/** Marks cached entries stale without discarding their data, and detaches matching in-flight fetches. */
+/**
+ * Marks cached entries stale without discarding their data. Whoever waits for an answer still gets
+ * it, but it is not kept.
+ */
 export function invalidateResourceCache(urlPrefix?: string): void {
   for (const [url, entry] of cache) {
     if (!urlPrefix || url.startsWith(urlPrefix)) {
       entry.storedAt = 0;
     }
   }
-  for (const [url, entry] of Array.from(inflight.entries())) {
-    if (!urlPrefix || url.startsWith(urlPrefix)) {
-      inflight.delete(url);
-      entry.controller.abort();
-    }
-  }
+  detach((url) => !urlPrefix || url.startsWith(urlPrefix));
 }
 
 /** Loads JSON without keeping it. Rejects on an error status and on an unexpected shape. */

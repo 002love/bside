@@ -7,6 +7,7 @@ import { LibraryProvider } from './LibraryNav';
 import { setLibraryOrder } from './LibraryOrder';
 import { question } from './edit/dialogs';
 import { LibraryPage, LibrarySort } from './LibraryPage';
+import { startAnew } from './LibraryVisit';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { LiveFriendItem } from '@/types/api';
@@ -159,6 +160,17 @@ describe('LibraryPage', () => {
     await press(labeled('Leave the folder'));
     expect(tiles()).toEqual(['drive', 'deep']);
     await press(labeled('Leave the folder'));
+    expect(tiles()).toHaveLength(4);
+  });
+
+  it('leaves the folder when the page is chosen once more', async () => {
+    await show('library');
+    await press(tile('night'));
+    await press(tile('deep'));
+    await act(async () => startAnew());
+    expect(tiles()).toHaveLength(4);
+    await act(async () => root.render(null));
+    await show('library');
     expect(tiles()).toHaveLength(4);
   });
 

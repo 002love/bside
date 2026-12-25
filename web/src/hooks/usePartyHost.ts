@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listenToServer } from '@/lib/appStream';
+import { wordsOf } from '@/lib/noAnswer';
 import {
   PartyApiError,
   blockPartyGuest as apiBlockGuest,
@@ -164,7 +165,7 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
             err instanceof PartyApiError
               ? err
               : new PartyApiError(
-                  err instanceof Error ? err.message : 'Request failed',
+                  wordsOf(err, 'Request failed'),
                   'unknown',
                 ),
           );

@@ -8,6 +8,7 @@ import {
   type AuthStatus,
   type SignInLink,
 } from '@/lib/authApi';
+import { NO_ANSWER, wordsOf } from '@/lib/noAnswer';
 import type { AccountProfile } from '@/types/api';
 
 const STATUS_POLL_MS = 1000;
@@ -57,7 +58,7 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
       setLink(next);
       setLinkError(null);
     } catch (err) {
-      setLinkError(err instanceof Error ? err.message : 'bside is not responding.');
+      setLinkError(wordsOf(err, NO_ANSWER));
     } finally {
       loadingLinkRef.current = false;
     }
@@ -121,7 +122,7 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
         await completeSignIn(value);
         markConnected();
       } catch (err) {
-        setSubmitError(err instanceof Error ? err.message : 'That did not work. Try again.');
+        setSubmitError(wordsOf(err, 'That did not work. Try again.'));
       } finally {
         setSubmitting(false);
       }

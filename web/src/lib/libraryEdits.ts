@@ -5,9 +5,10 @@ import {
   removeEntry,
   renameEntry,
 } from '@/lib/arrange';
-import { isLibrary, LIBRARY_URL, playlistUrl } from '@/lib/libraryApi';
+import { isLibrary, LIBRARY_URL, playlistSongsUrl, playlistUrl } from '@/lib/libraryApi';
 import {
   changeResource,
+  forgetResource,
   holdResource,
   putResource,
   sendChange,
@@ -145,12 +146,15 @@ export async function renamePlaylist(uri: string, name: string): Promise<void> {
 }
 
 /** Takes an own playlist out of the account. Spotify keeps it for a while, bside does not show it. */
-export const deletePlaylist = (uri: string): Promise<void> =>
-  change('/api/playlist/delete', { uri }, (library) => ({
+export async function deletePlaylist(uri: string): Promise<void> {
+  await change('/api/playlist/delete', { uri }, (library) => ({
     ...library,
     entries: removeEntry(library.entries, uri),
     pins: library.pins.filter((pin) => pin.uri !== uri),
   }));
+  forgetResource(playlistUrl(uri));
+  forgetResource(playlistSongsUrl(uri, 0));
+}
 
 /** Says how many were added: songs the playlist has are left out. */
 export async function addSongs(uri: string, songs: readonly string[]): Promise<number> {

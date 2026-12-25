@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useAsking } from '@/components/library/useAsking';
 import { libraryErrorOf } from '@/lib/libraryApi';
 import {
   cachedResource,
+  forgetResource,
   loadResource,
   subscribeResources,
   touchedTimes,
@@ -11,7 +13,10 @@ import {
 import type { LibraryErrorCode } from '@/types/library';
 
 export interface Answer<T> {
-  /** Stays while it is refreshed, also if that fails. Never that of another address or account. */
+  /**
+   * Stays while it is refreshed, also if that fails, unless it is gone. Never that of another
+   * address or account.
+   */
   data: T | null;
   /** Nothing to show yet, and none of it failed. */
   isLoading: boolean;
@@ -43,20 +48,28 @@ export function useAnswer<T>(url: string | null, isValid: Validator<T>): Answer<
     url === null ? 0 : touchedTimes(url),
   );
 
-  useEffect(() => {
-    if (url === null) return;
-    const controller = new AbortController();
-    loadResource(url, isValid, controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) setKnown({ key, data, error: null });
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        const error = libraryErrorOf(err);
-        setKnown((prev) => (prev?.key === key && prev.data ? prev : { key, data: null, error }));
-      });
-    return () => controller.abort();
-  }, [key, url, isValid, refreshTick, attempt, touched]);
+  const ask = useMemo(() => {
+    if (url === null) return null;
+    return (signal: AbortSignal) =>
+      loadResource(url, isValid, signal).then(
+        (data) => {
+          if (!signal.aborted) setKnown({ key, data, error: null });
+        },
+        (err: unknown) => {
+          if (signal.aborted) return;
+          const error = libraryErrorOf(err);
+          // What was deleted does not stay on the page.
+          const isGone = error === 'not_found';
+          if (isGone) forgetResource(url);
+          setKnown((prev) =>
+            prev?.key === key && prev.data && !isGone ? prev : { key, data: null, error },
+          );
+        },
+      );
+    // Another attempt and a touch ask the same anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, url, isValid, attempt, touched]);
+  useAsking(ask, refreshTick);
 
   const retry = useCallback(() => {
     setKnown((prev) => (prev?.data ? prev : null));

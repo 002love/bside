@@ -58,8 +58,10 @@ import type {
 import type { UseJamResult } from '@/hooks/useJam';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useSoloist } from '@/hooks/useSoloist';
+import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
 import { jamButtons } from '@/lib/jamApi';
+import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { canSave } from '@/lib/savedSongs';
@@ -158,6 +160,8 @@ function formatFriendlyError(code: string, message: string): string {
       return 'Connect your Spotify account to control playback.';
     case 'offline':
       return 'Playback controls are unavailable in offline mode.';
+    case 'network_error':
+      return NO_ANSWER;
     default:
       return message || 'Playback command failed.';
   }
@@ -290,7 +294,7 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
 
   const onPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canSeek || !trackUri) return;
+      if (!canSeek || !trackUri || e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       scrubTrackUriRef.current = trackUri;
@@ -572,38 +576,8 @@ export const PlayerBar = memo(function PlayerBar({
     }
   }, [player.volumePercent]);
 
-  // Spacebar toggles play/pause when not typing or focusing an interactive control
-  const hasTrackOrDevice = Boolean(track || activeDevice);
-  const togglePlay = player.togglePlay;
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName.toLowerCase();
-        if (
-          tag === 'input' ||
-          tag === 'textarea' ||
-          tag === 'select' ||
-          tag === 'button' ||
-          tag === 'a' ||
-          target.isContentEditable ||
-          target.getAttribute('role') === 'button' ||
-          target.getAttribute('role') === 'slider'
-        ) {
-          return;
-        }
-      }
-      if (!hasTrackOrDevice) return;
-      event.preventDefault();
-      void togglePlay();
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasTrackOrDevice, togglePlay]);
+  const { togglePlay } = player;
+  useSpaceKey(() => void togglePlay(), Boolean(track || activeDevice));
 
   const supportsVolume = Boolean(activeDevice?.supports_volume);
   const currentVolume = dragVolume ?? player.volumePercent ?? 0;
@@ -619,7 +593,7 @@ export const PlayerBar = memo(function PlayerBar({
 
   const handleVolumePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!supportsVolume) return;
+      if (!supportsVolume || e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       volumeDraggingRef.current = true;

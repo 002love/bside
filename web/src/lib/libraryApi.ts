@@ -14,6 +14,7 @@ import type {
   SearchResults,
   Song,
 } from '@/types/library';
+import { isNoAnswer } from '@/lib/noAnswer';
 import { ResourceError } from '@/lib/resourceCache';
 import { DJ_URI, LIKED_SONGS_URI } from '@/types/library';
 
@@ -95,8 +96,9 @@ const ERROR_CODES: readonly string[] = [
   'not_kept',
 ] satisfies LibraryErrorCode[];
 
-/** Why a request to the library failed. No answer at all counts as Spotify not answering. */
+/** Why a request to the library failed. */
 export function libraryErrorOf(err: unknown): LibraryErrorCode {
+  if (isNoAnswer(err)) return 'no_answer';
   const code = err instanceof ResourceError ? err.code : null;
   return code !== null && ERROR_CODES.includes(code) ? (code as LibraryErrorCode) : 'spotify_failed';
 }

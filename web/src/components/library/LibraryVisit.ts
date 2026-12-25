@@ -15,3 +15,18 @@ export function recallVisit(name: string): unknown {
 export function rememberVisit(name: string, value: unknown): void {
   window.history.replaceState({ ...visit(), [name]: value }, '');
 }
+
+const freshStarts = new Set<() => void>();
+
+/** Tells the page on the screen that it was chosen once more in the menu: it starts from the beginning. */
+export function startAnew(): void {
+  for (const start of [...freshStarts]) start();
+}
+
+/** Returns what ends it. */
+export function onStartAnew(start: () => void): () => void {
+  freshStarts.add(start);
+  return () => {
+    freshStarts.delete(start);
+  };
+}

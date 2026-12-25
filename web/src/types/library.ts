@@ -186,6 +186,8 @@ export type LibraryErrorCode =
   | 'busy'
   | 'outdated'
   | 'spotify_failed'
+  /** Not even bside answered. */
+  | 'no_answer'
   /** Spotify does not let the account change this. */
   | 'not_allowed'
   /** bside could not store it on the server. */

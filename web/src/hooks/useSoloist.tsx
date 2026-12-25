@@ -22,6 +22,7 @@ import {
   type SoloistSettingsPatch,
   type SoloistStateSnapshot,
 } from '@/lib/soloistApi';
+import { wordsOf } from '@/lib/noAnswer';
 
 export interface UseSoloistResult {
   status: SoloistStateSnapshot | null;
@@ -126,7 +127,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (seq === seqRef.current) {
         failedRef.current = work;
-        setActionError(err instanceof Error ? err.message : 'Something went wrong.');
+        setActionError(wordsOf(err, 'Something went wrong.'));
       }
       return false;
     } finally {

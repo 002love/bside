@@ -1,4 +1,5 @@
 import { reachOf, type Reach } from '@/lib/addresses';
+import { wordsOf } from '@/lib/noAnswer';
 import type {
   GuestsVia,
   PartyErrorCode,
@@ -34,7 +35,7 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
     response = await fetch(url, init);
   } catch (err) {
     throw new PartyApiError(
-      err instanceof Error ? err.message : 'Network request failed',
+      wordsOf(err, 'Network request failed'),
       'network_error',
       0,
     );

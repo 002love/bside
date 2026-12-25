@@ -72,9 +72,23 @@ function close() {
   isOpen = false;
 }
 
+/** Long enough for a glance at another tab. */
+const HIDDEN_MS = 5_000;
+let hiding: number | undefined;
+
 // A page one can go back to stays in memory, and its connection with it.
 const handleHide = () => close();
 const handleShow = () => open();
+
+/**
+ * A tab nobody looks at gives its connection back, or the sixth one leaves none for anything else.
+ * With the connection comes what is true now, so nothing is missing when it is looked at again.
+ */
+const handleVisibility = () => {
+  window.clearTimeout(hiding);
+  if (document.visibilityState === 'hidden') hiding = window.setTimeout(close, HIDDEN_MS);
+  else open();
+};
 
 /** Listens until the returned function is called. */
 export function listenToServer(listener: StreamListener): () => void {
@@ -85,15 +99,20 @@ export function listenToServer(listener: StreamListener): () => void {
   if (listeners.size === 0) {
     window.addEventListener('pagehide', handleHide);
     window.addEventListener('pageshow', handleShow);
+    document.addEventListener('visibilitychange', handleVisibility);
   }
   listeners.add(listener);
   if (isOpen) listener.onOpen?.();
   open();
+  // Opened behind the others.
+  if (document.visibilityState === 'hidden') handleVisibility();
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
     close();
     window.removeEventListener('pagehide', handleHide);
     window.removeEventListener('pageshow', handleShow);
+    document.removeEventListener('visibilitychange', handleVisibility);
+    window.clearTimeout(hiding);
   };
 }

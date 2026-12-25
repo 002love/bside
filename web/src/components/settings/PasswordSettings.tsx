@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { SettingsButton, SettingsHint, SettingsRow } from '@/components/settings/primitives';
 import { TEXT_INPUT_CLASS, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
 import { usePassword } from '@/hooks/usePassword';
+import { wordsOf } from '@/lib/noAnswer';
 import { changePassword, lockDashboard, MIN_PASSWORD_LENGTH } from '@/lib/passwordApi';
 
 type Form = 'closed' | 'change' | 'remove';
@@ -68,7 +69,7 @@ export function PasswordSettings() {
       await saved;
       openForm('closed');
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'That did not work. Try again.');
+      setProblem(wordsOf(err, 'That did not work. Try again.'));
     } finally {
       setBusy(false);
     }

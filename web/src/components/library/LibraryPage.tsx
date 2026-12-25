@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Plus } from 'lucide-react';
 import { askNewPlaylist } from '@/components/library/edit/dialogs';
 import { folderActions } from '@/components/library/edit/folderActions';
@@ -33,7 +33,7 @@ import {
   LikedTile,
   PlaylistTile,
 } from '@/components/library/LibraryTiles';
-import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
+import { onStartAnew, recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { useOpenFolders } from '@/components/library/openFolders';
 import { ThingArt } from '@/components/library/ThingArt';
 import { Tile } from '@/components/library/Tile';
@@ -93,6 +93,8 @@ function useFolderPath(): [readonly string[], (path: readonly string[]) => void]
     rememberVisit(PATH, next);
     setPath(next);
   }, []);
+  // "Library" and "All" lead to the top of it, also from inside a folder.
+  useEffect(() => onStartAnew(() => change([])), [change]);
   return [path, change];
 }
 

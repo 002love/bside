@@ -8,6 +8,7 @@ import {
   TEXT_BUTTON_CLASS,
 } from '@/components/onboarding/steps';
 import { PasswordInput } from '@/components/password/PasswordInput';
+import { wordsOf } from '@/lib/noAnswer';
 import { changePassword, MIN_PASSWORD_LENGTH } from '@/lib/passwordApi';
 
 /** The first step for people who open a new bside from another device. */
@@ -35,7 +36,7 @@ export function PasswordStep({
       await changePassword('', password);
       await onSet();
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'That did not work. Try again.');
+      setProblem(wordsOf(err, 'That did not work. Try again.'));
     } finally {
       setBusy(false);
     }

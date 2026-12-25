@@ -23,6 +23,7 @@ let container: HTMLDivElement;
 let root: Root;
 let authenticated: boolean;
 let inProgress: boolean;
+let signIns: number;
 let completeReply: { status: number; body: unknown };
 let requests: { url: string; body: unknown }[];
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
   authenticated = false;
   inProgress = false;
+  signIns = 0;
   completeReply = { status: 200, body: { ok: true, authenticated: true } };
   requests = [];
   vi.stubGlobal(
@@ -84,7 +86,12 @@ beforeEach(() => {
         return json({ auth_url: AUTH_URL, redirect_uri: 'http://127.0.0.1:8898/login' });
       }
       if (url === '/api/auth/status') {
-        return json({ authenticated, in_progress: inProgress, account_profile: authenticated ? ROBIN : null });
+        return json({
+          authenticated,
+          sign_ins: signIns,
+          in_progress: inProgress,
+          account_profile: authenticated ? ROBIN : null,
+        });
       }
       if (url === '/api/auth/complete') {
         authenticated = completeReply.status === 200;
@@ -148,8 +155,9 @@ describe('Onboarding', () => {
 
   it('lets people with a wide window choose how bside looks', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    authenticated = true;
     await render({ snapshot: live([]) });
+    await settle();
+    authenticated = true;
     await settle(2000);
     await click('Continue');
     expect(text()).toContain('How should bside look?');
@@ -184,9 +192,22 @@ describe('Onboarding', () => {
     expect(text()).toContain('Hi, robin');
   });
 
-  it('explains how friends appear when there are none', async () => {
+  it('waits for a new sign-in where somebody was signed in before', async () => {
     authenticated = true;
+    signIns = 1;
+    const onConnected = vi.fn();
+    await render({ onConnected });
+    await settle(3000);
+    expect(onConnected).not.toHaveBeenCalled();
+    signIns = 2;
+    await settle(2000);
+    expect(onConnected).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains how friends appear when there are none', async () => {
     await render({ snapshot: live([]) });
+    await settle();
+    authenticated = true;
     await settle(2000);
     expect(text()).toContain('Follow them on Spotify');
     expect(text()).toContain('Ask them to share what they play');

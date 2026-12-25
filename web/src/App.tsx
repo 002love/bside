@@ -32,7 +32,9 @@ import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SearchPage } from '@/components/library/SearchPage';
+import { startAnew } from '@/components/library/LibraryVisit';
 import { SidePanel } from '@/components/side/SidePanel';
+import { GoneStrip } from '@/components/shell/GoneStrip';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
 import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
@@ -99,9 +101,11 @@ import { countListeners, jamButtons } from '@/lib/jamApi';
 import { libraryUri } from '@/lib/libraryApi';
 import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
+import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
+import { useServerGone } from '@/lib/serverReach';
 import {
   currentSettingsShortcutLabel,
   isEditableTarget,
@@ -299,6 +303,13 @@ function AppShell() {
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
   });
+  const serverGone = useServerGone();
+  const wasGone = useRef(false);
+  useEffect(() => {
+    // What was missed in the meantime.
+    if (wasGone.current && !serverGone) setRefreshTick((t) => t + 1);
+    wasGone.current = serverGone;
+  }, [serverGone]);
   const partyHost = usePartyHost();
   const jam = useJam();
   /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
@@ -395,11 +406,12 @@ function AppShell() {
 
   const handleNavigateTab = useCallback(
     (tab: NavKey) => {
+      if (tab === activeTab) startAnew();
       startTransition(() => {
         navigateTab(tab);
       });
     },
-    [navigateTab],
+    [activeTab, navigateTab],
   );
 
   const [isSearchWanted, setIsSearchWanted] = useState(false);
@@ -485,7 +497,9 @@ function AppShell() {
         return;
       }
       if (isEditableTarget(event.target)) return;
-      if (settingsOpen || startScreenOpen) return;
+      // What is on top has the keys. Only the filters go away with the key that opened them.
+      const isCovered = settingsOpen || startScreenOpen || whatIsOnTop() !== null;
+      if (isCovered && !(filtersOpen && isFiltersShortcut(event))) return;
       if (isNowPlayingHotkey(event)) {
         event.preventDefault();
         toggleNowPlaying();
@@ -493,7 +507,7 @@ function AppShell() {
       }
       if (isLyricsHotkey(event)) {
         // The fullscreen view has the same key for its own lyrics.
-        if (nowPlayingOpen || document.querySelector('.bside-popover')) return;
+        if (nowPlayingOpen) return;
         event.preventDefault();
         setLyricsPageOpen((prev) => !prev);
         return;
@@ -515,6 +529,7 @@ function AppShell() {
     openSettings,
     settingsOpen,
     startScreenOpen,
+    filtersOpen,
     nowPlayingOpen,
     lyricsPageOpen,
     sectionKey,
@@ -1267,6 +1282,7 @@ function AppShell() {
             className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
           >
             {publicDemo && <DemoStrip onGet={handleGetBside} />}
+            {serverGone && <GoneStrip />}
             {isWide ? (
               <WideFrame
                 top={topRow()}

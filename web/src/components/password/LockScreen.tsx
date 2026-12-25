@@ -6,6 +6,7 @@ import { Lead, Problem, Step, TEXT_BUTTON_CLASS, WHITE_PILL_CLASS } from '@/comp
 import { PasswordInput } from '@/components/password/PasswordInput';
 import { useServerChoice } from '@/hooks/useServerChoice';
 import { bareAddress } from '@/lib/addresses';
+import { wordsOf } from '@/lib/noAnswer';
 import { unlockDashboard } from '@/lib/passwordApi';
 import { connectedServer } from '@/lib/server';
 import { cn } from '@/lib/utils';
@@ -26,7 +27,7 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => Promise<void> }) 
       await unlockDashboard(password);
       await onUnlocked();
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'That did not work. Try again.');
+      setProblem(wordsOf(err, 'That did not work. Try again.'));
     } finally {
       setBusy(false);
     }
