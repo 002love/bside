@@ -8,6 +8,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { Clock3, Ellipsis } from 'lucide-react';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { FaceStack } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { songFaces } from '@/components/library/peopleNow';
@@ -394,7 +395,11 @@ const SongRow = memo(function SongRow({
         </span>
       )}
 
-      <span className="flex justify-center">{song.is_saved && <SavedCheck />}</span>
+      <span className="flex justify-center">
+        {(canPlay || song.is_saved) && (
+          <SaveButton song={{ uri: song.uri, name }} isSaved={song.is_saved} plusClassName={PLUS} />
+        )}
+      </span>
 
       <span className="relative flex h-full items-center justify-end font-mono text-[13px] text-[var(--ink-secondary)]">
         <span className={cn(canPlay && [HIDDEN_BY_POINTER, '[@media(hover:none)]:opacity-0'])}>
@@ -421,6 +426,9 @@ const SongRow = memo(function SongRow({
 
 /** Numbers and lengths make room for the controls while the pointer or the focus is on the row. */
 const HIDDEN_BY_POINTER = 'group-has-[:focus-visible]/song:opacity-0 group-hover/song:opacity-0';
+/** Where nothing points, it is always there. */
+const PLUS =
+  'opacity-0 group-has-[:focus-visible]/song:opacity-100 group-hover/song:opacity-100 [@media(hover:none)]:opacity-100';
 const SHOWN_BY_POINTER =
   'flex cursor-pointer items-center opacity-0 group-has-[:focus-visible]/song:opacity-100 group-hover/song:opacity-100 focus-visible:outline-none';
 
@@ -450,22 +458,4 @@ function Artists({
 function SongFaces({ song }: { song: Song }) {
   const { liveFriends, avatarMap } = useLibraryPeople();
   return <FaceStack faces={songFaces(song.uri, song.listeners, liveFriends, avatarMap)} />;
-}
-
-/** In Liked Songs. */
-function SavedCheck() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      role="img"
-      aria-label="In Liked Songs"
-      className="h-[18px] w-[18px] shrink-0 text-[var(--accent-ember)]"
-      fill="none"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="12" cy="12" r="10.5" fill="currentColor" />
-      <path d="m7.6 12.4 3 3 5.8-6.4" stroke="#0b0b0e" strokeWidth="2.4" />
-    </svg>
-  );
 }

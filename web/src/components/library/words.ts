@@ -72,6 +72,10 @@ export function problemText(error: LibraryErrorCode, thing: string): string {
       return `Spotify has no such ${thing}.`;
     case 'unauthenticated':
       return 'Sign in to Spotify to see this.';
+    case 'not_allowed':
+      return 'Spotify does not allow this.';
+    case 'not_kept':
+      return 'bside could not store this on the server.';
     case 'spotify_failed':
       return 'Spotify did not answer.';
   }

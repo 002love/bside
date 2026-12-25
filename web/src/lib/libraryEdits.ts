@@ -1,0 +1,241 @@
+import {
+  changePlaylist,
+  moveEntry as moveInEntries,
+  pinCard,
+  removeEntry,
+  renameEntry,
+} from '@/lib/arrange';
+import { isLibrary, LIBRARY_URL, playlistUrl } from '@/lib/libraryApi';
+import { changeResource, putResource, sendChange, touchResources } from '@/lib/resourceCache';
+import { noteSaved, savedSong } from '@/lib/savedSongs';
+import { LIKED_SONGS_URI, type Library, type PlaylistCard } from '@/types/library';
+
+/*
+ * Every change of Liked Songs, playlists, folders and pins. All of them show in the whole app at
+ * once, and what the server refuses goes back to what is true. They reject then, so whoever calls
+ * one ends it with `.catch(tellProblem)` or says it in place.
+ */
+
+/** Songs one request can add. */
+export const MOST_SONGS_ADDED = 100;
+
+const HOLDING_URL = '/api/library/holding';
+
+/** The page of a playlist and all parts of its songs. */
+function touchPlaylist(uri: string): void {
+  const address = new URLSearchParams({ uri }).toString();
+  touchResources(playlistUrl(uri));
+  touchResources(`/api/playlist/songs?${address}`);
+}
+
+let line: Promise<unknown> = Promise.resolve();
+/** Changes that are running or waiting for their turn. */
+let pending = 0;
+let isLibraryDue = false;
+
+/** Runs changes one after another, in the order they were made. */
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  pending += 1;
+  const result = line.then(run).finally(() => {
+    pending -= 1;
+    if (pending === 0 && isLibraryDue) refreshLibrary();
+  });
+  line = result.catch(() => {});
+  return result;
+}
+
+/**
+ * Asks for the library again, after the last change that waits: an answer from before that lacks
+ * what is on the screen already.
+ */
+function refreshLibrary(): void {
+  isLibraryDue = pending > 0;
+  if (!isLibraryDue) touchResources(LIBRARY_URL);
+}
+
+const changeLibrary = (change: (library: Library) => Library): void =>
+  changeResource(LIBRARY_URL, isLibrary, change);
+
+/** A change that is answered with the whole library. `ahead` shows it before that. */
+async function arrange<T>(
+  path: string,
+  body: unknown,
+  libraryOf: (answer: T) => Library | null,
+  ahead?: (library: Library) => Library,
+): Promise<T> {
+  if (ahead) changeLibrary(ahead);
+  return inTurn(async () => {
+    try {
+      const answer = await sendChange<T>(path, body);
+      const library = libraryOf(answer);
+      if (library && pending === 1) putResource(LIBRARY_URL, library);
+      else refreshLibrary();
+      return answer;
+    } catch (err) {
+      refreshLibrary();
+      throw err;
+    }
+  });
+}
+
+const change = (path: string, body: unknown, ahead?: (library: Library) => Library) =>
+  arrange<Library>(path, body, (library) => library, ahead).then(() => {});
+
+/** Puts songs into Liked Songs or takes them out. */
+export async function saveSongs(uris: readonly string[], isSaved: boolean): Promise<void> {
+  const before = uris.map((uri) => [uri, savedSong(uri) ?? !isSaved] as const);
+  noteSaved(uris, isSaved);
+  const changed = before.filter(([, was]) => was !== isSaved).length;
+  changeLibrary((library) => ({
+    ...library,
+    liked_total:
+      library.liked_total === null
+        ? null
+        : Math.max(0, library.liked_total + (isSaved ? changed : -changed)),
+  }));
+  try {
+    await inTurn(() => sendChange('/api/library/liked', { uris, saved: isSaved }));
+  } catch (err) {
+    for (const [uri, was] of before) {
+      // Unless it was changed once more in the meantime.
+      if (savedSong(uri) === isSaved) noteSaved([uri], was);
+    }
+    throw err;
+  } finally {
+    touchPlaylist(LIKED_SONGS_URI);
+    refreshLibrary();
+  }
+}
+
+export const saveSong = (uri: string, isSaved: boolean): Promise<void> => saveSongs([uri], isSaved);
+
+/** Makes an empty playlist, in a folder or on top of the library. */
+export async function createPlaylist(
+  name: string,
+  folder: string | null = null,
+): Promise<PlaylistCard> {
+  const answer = await arrange<{ playlist: PlaylistCard; library: Library | null }>(
+    '/api/playlist/create',
+    { name, folder },
+    ({ library }) => library,
+  );
+  return answer.playlist;
+}
+
+export async function renamePlaylist(uri: string, name: string): Promise<void> {
+  try {
+    await change('/api/playlist/rename', { uri, name }, (library) =>
+      changePlaylist(library, uri, () => ({ name })),
+    );
+  } finally {
+    touchResources(playlistUrl(uri));
+  }
+}
+
+/** Takes an own playlist out of the account. Spotify keeps it for a while, bside does not show it. */
+export const deletePlaylist = (uri: string): Promise<void> =>
+  change('/api/playlist/delete', { uri }, (library) => ({
+    ...library,
+    entries: removeEntry(library.entries, uri),
+    pins: library.pins.filter((pin) => pin.uri !== uri),
+  }));
+
+/** Says how many were added: songs the playlist has are left out. */
+export async function addSongs(uri: string, songs: readonly string[]): Promise<number> {
+  try {
+    const { added, total_songs } = await inTurn(() =>
+      sendChange<{ added: number; total_songs: number }>('/api/playlist/songs/add', { uri, songs }),
+    );
+    changeLibrary((library) => changePlaylist(library, uri, () => ({ total_songs })));
+    return added;
+  } finally {
+    touchPlaylist(uri);
+    touchResources(HOLDING_URL);
+    refreshLibrary();
+  }
+}
+
+/** Takes a song out of a playlist: the row with `rowId`, or every copy of the song without one. */
+export async function removeSong(
+  uri: string,
+  songUri: string,
+  rowId: string | null = null,
+): Promise<void> {
+  try {
+    const { total_songs } = await inTurn(() =>
+      sendChange<{ total_songs: number }>('/api/playlist/songs/remove', {
+        uri,
+        song_uri: songUri,
+        row_id: rowId,
+      }),
+    );
+    changeLibrary((library) => changePlaylist(library, uri, () => ({ total_songs })));
+  } finally {
+    touchPlaylist(uri);
+    touchResources(HOLDING_URL);
+    refreshLibrary();
+  }
+}
+
+/** Moves a row of a playlist in front of another one, or to the end. */
+export async function moveSong(
+  uri: string,
+  rowId: string,
+  beforeRowId: string | null,
+): Promise<void> {
+  try {
+    await inTurn(() =>
+      sendChange('/api/playlist/songs/move', { uri, row_id: rowId, before_row_id: beforeRowId }),
+    );
+  } finally {
+    touchPlaylist(uri);
+  }
+}
+
+/** Makes an empty folder on top of the library, or in front of something. Its id is the answer. */
+export async function createFolder(name: string, before: string | null = null): Promise<string> {
+  const answer = await arrange<{ id: string; library: Library }>(
+    '/api/library/folders/create',
+    { name, before },
+    ({ library }) => library,
+  );
+  return answer.id;
+}
+
+export const renameFolder = (id: string, name: string): Promise<void> =>
+  change('/api/library/folders/rename', { id, name }, (library) => ({
+    ...library,
+    entries: renameEntry(library.entries, id, name),
+  }));
+
+/** What is in the folder stays, where the folder was. */
+export const deleteFolder = (id: string): Promise<void> =>
+  change('/api/library/folders/delete', { id }, (library) => ({
+    ...library,
+    entries: removeEntry(library.entries, id),
+  }));
+
+/** Puts a playlist or a folder into `folder`, null is the top level, before something or last. */
+export const moveEntry = (
+  item: string,
+  folder: string | null,
+  before: string | null,
+): Promise<void> =>
+  change('/api/library/move', { item, folder, before }, (library) => ({
+    ...library,
+    entries: moveInEntries(library.entries, item, folder, before),
+  }));
+
+/** Pins anyone's playlist to the panel on the left. One that is pinned moves in front of `before`. */
+export const pinPlaylist = (card: PlaylistCard, before: string | null = null): Promise<void> =>
+  change(
+    '/api/library/pin',
+    { uri: card.uri, before, name: card.name, image_url: card.image_url },
+    (library) => ({ ...library, pins: pinCard(library.pins, card, before) }),
+  );
+
+export const unpinPlaylist = (uri: string): Promise<void> =>
+  change('/api/library/unpin', { uri }, (library) => ({
+    ...library,
+    pins: library.pins.filter((pin) => pin.uri !== uri),
+  }));

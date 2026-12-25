@@ -14,6 +14,8 @@ export interface LibraryNav {
    * called from when going back, for playlists that Spotify does not show.
    */
   showRebuilt: (contextUri: string, options?: { instead: boolean }) => void;
+  /** Goes to the library if the page of `uri` is on the screen, because the thing is gone. */
+  leave?: (uri: string) => void;
 }
 
 /** Changes with every song somebody starts, so only what shows people asks for it. */

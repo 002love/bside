@@ -24,6 +24,7 @@ import { FiltersPopover } from '@/components/FiltersPopover';
 import { ListenerPicker } from '@/components/ListenerPicker';
 import { AlbumPage } from '@/components/library/AlbumPage';
 import { ArtistPage } from '@/components/library/ArtistPage';
+import { EditLayer } from '@/components/library/edit/EditLayer';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
@@ -91,6 +92,7 @@ import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
+import { clearSavedSongs } from '@/lib/savedSongs';
 import {
   currentSettingsShortcutLabel,
   isEditableTarget,
@@ -342,6 +344,7 @@ function AppShell() {
   const handleSpotifyConnected = useCallback(() => {
     setSignedOutLocally(false);
     clearResourceCache();
+    clearSavedSongs();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -350,6 +353,7 @@ function AppShell() {
     autoPromptedAuthRef.current = true;
     setSignedOutLocally(true);
     clearResourceCache();
+    clearSavedSongs();
     void live.pollNow();
   }, [live]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
@@ -755,9 +759,20 @@ function AppShell() {
     [replaceWithPlaylist, navigatePlaylist],
   );
 
+  const shownThing = useRef(thingUri);
+  useEffect(() => {
+    shownThing.current = thingUri;
+  }, [thingUri]);
+  const leaveThing = useCallback(
+    (uri: string) => {
+      if (shownThing.current === uri) startTransition(() => navigateTab('library'));
+    },
+    [navigateTab],
+  );
+
   const libraryNav = useMemo(
-    () => ({ selfUri, refreshTick, open: handleOpenUri, showRebuilt }),
-    [selfUri, refreshTick, handleOpenUri, showRebuilt],
+    () => ({ selfUri, refreshTick, open: handleOpenUri, showRebuilt, leave: leaveThing }),
+    [selfUri, refreshTick, handleOpenUri, showRebuilt, leaveThing],
   );
 
   const otherFriends = useMemo(
@@ -1203,6 +1218,7 @@ function AppShell() {
             />
 
             <AppAccent />
+            <EditLayer />
             {/* Persistent Full-Width Studio Player Dock */}
             <PlayerBar
               avatarMap={avatarMap}

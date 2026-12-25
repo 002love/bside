@@ -86,6 +86,7 @@ beforeEach(() => {
         playlist('golden'),
       ],
       liked_total: 1204,
+      pins: [],
       is_current: true,
     },
     '/api/library/saved': { albums: [album], artists: [] },
@@ -122,7 +123,7 @@ describe('LibraryPage', () => {
 
   it('plays the DJ, and shows it once if it was saved as a playlist', async () => {
     const saved = { ...playlist('dj'), uri: DJ_URI, name: 'DJ' };
-    answers['/api/library'] = { entries: [saved], liked_total: 1, is_current: true };
+    answers['/api/library'] = { entries: [saved], liked_total: 1, pins: [], is_current: true };
     await show('library');
     const all = [...host.querySelectorAll('.truncate')].map((node) => node.textContent);
     expect(all.filter((text) => text === 'DJ')).toHaveLength(1);

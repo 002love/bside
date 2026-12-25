@@ -16,19 +16,26 @@ export class ResourceError extends Error {
   readonly status: number;
   /** What it says went wrong, e.g. `not_found`. Not every address says so. */
   readonly code: string | null;
+  /** The same in a sentence. */
+  readonly detail: string | null;
 
-  constructor(status: number, code: string | null) {
+  constructor(status: number, code: string | null, detail: string | null = null) {
     super(`HTTP ${status}`);
     this.name = 'ResourceError';
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
 async function refusal(res: Response): Promise<ResourceError> {
   const body: unknown = await Promise.resolve(res.json?.()).catch(() => null);
-  const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : null;
-  return new ResourceError(res.status, typeof code === 'string' ? code : null);
+  const { code, error } = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  return new ResourceError(
+    res.status,
+    typeof code === 'string' ? code : null,
+    typeof error === 'string' ? error : null,
+  );
 }
 
 export interface LoadResourceOptions {
@@ -58,6 +65,21 @@ const inflight = new Map<string, InflightEntry>();
 let generation = 0;
 /** Monotonic request counter so an older slow response never overwrites a newer cache entry. */
 let nextSeq = 0;
+const listeners = new Set<() => void>();
+/** How often an address was touched. */
+const touches = new Map<string, number>();
+
+/** Tells when any answer is new, changed, touched or gone. */
+export function subscribeResources(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function notify(): void {
+  for (const listener of [...listeners]) listener();
+}
 
 function abortError(): Error {
   const err = new Error('The operation was aborted.');
@@ -73,6 +95,50 @@ function store(url: string, data: unknown, seq: number, rawText?: string): void 
   if (cache.size > RESOURCE_CACHE_LIMIT) {
     cache.delete(cache.keys().next().value as string);
   }
+  notify();
+}
+
+/** An answer that is on its way was given before a change, so it is not kept. */
+function detach(isMeant: (url: string) => boolean): void {
+  for (const url of [...inflight.keys()]) if (isMeant(url)) inflight.delete(url);
+}
+
+/** Takes `data` as what `url` answers from now on: a change came with the new state. */
+export function putResource(url: string, data: unknown): void {
+  detach((other) => other === url);
+  store(url, data, (nextSeq += 1));
+}
+
+/** Changes the known answer of `url` ahead of the server. Nothing happens if there is none. */
+export function changeResource<T>(
+  url: string,
+  isValid: Validator<T>,
+  change: (data: T) => T,
+): void {
+  const data = cachedResource(url, isValid);
+  if (data !== null) putResource(url, change(data));
+}
+
+/** Whether `url` is `address`, or `address` with more parameters. */
+const isAbout = (url: string, address: string): boolean =>
+  url.startsWith(address) && ['', '?', '&'].includes(url.charAt(address.length));
+
+/**
+ * Something behind `address` has changed, with whatever parameters follow it: whoever shows it asks
+ * again, and keeps what is there until the answer comes.
+ */
+export function touchResources(address: string): void {
+  detach((url) => isAbout(url, address));
+  for (const [url, entry] of cache) if (isAbout(url, address)) entry.storedAt = 0;
+  touches.set(address, (touches.get(address) ?? 0) + 1);
+  notify();
+}
+
+/** Another number means that `url` was touched. */
+export function touchedTimes(url: string): number {
+  let times = 0;
+  for (const [address, count] of touches) if (isAbout(url, address)) times += count;
+  return times;
 }
 
 /** What `url` answered last, or `null` if that is not known. Safe to call while rendering. */
@@ -288,12 +354,25 @@ export async function prefetchResource<T>(
   );
 }
 
+/** Sends a change. Rejects with a {@link ResourceError} if the server refuses it. */
+export async function sendChange<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await refusal(res);
+  return (await res.json()) as T;
+}
+
 /** Forgets everything, e.g. when another account signs in. */
 export function clearResourceCache(): void {
   generation += 1;
   cache.clear();
+  touches.clear();
   for (const entry of inflight.values()) {
     entry.controller.abort();
   }
   inflight.clear();
+  notify();
 }

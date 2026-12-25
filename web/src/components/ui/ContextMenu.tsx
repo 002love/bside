@@ -242,6 +242,10 @@ export interface TrackContextMenuTarget {
   album?: { uri: string; name: string } | null;
   /** How to play it, where something follows after it. Otherwise it is played alone. */
   onPlay?: () => void;
+  /** What the list says that the song comes from. Without it the menu looks it up. */
+  isSaved?: boolean | null;
+  /** Only in lists of a playlist the account may change. */
+  onRemoveFromPlaylist?: () => void;
   onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }
