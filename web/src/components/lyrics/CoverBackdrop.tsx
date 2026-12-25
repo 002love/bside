@@ -67,7 +67,8 @@ export function CoverBackdrop({
         <div ref={lightPart} className={cn('absolute inset-0', !isMoving && 'glow-still')}>
           <div ref={driftPart} className="glow-drift absolute inset-[-16%]">
             <CrossfadeImage src={glow} alt="" fallback={null} />
-            <div ref={flarePart} className="absolute inset-0 opacity-0">
+            {/* A layer of its own, or a flash would paint everything in here again for every frame. */}
+            <div ref={flarePart} className="absolute inset-0 opacity-0 will-change-[opacity]">
               <CrossfadeImage src={flare} alt="" fallback={null} />
             </div>
           </div>

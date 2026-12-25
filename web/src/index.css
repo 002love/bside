@@ -701,6 +701,9 @@
 .lyrics-record-sheen {
   opacity: 0.7;
   transition: transform 2400ms cubic-bezier(0.22, 1, 0.36, 1);
+  /* A layer of its own for good. If it only got one for the time it moves, the whole record would be
+     painted again at the start and at the end of every line, which takes WebKit 200 ms. */
+  will-change: transform;
 }
 
 .lyrics-record-face {

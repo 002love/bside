@@ -517,11 +517,13 @@ name = "bside-desktop"
 version = "0.31.0"
 dependencies = [
  "anyhow",
+ "block2",
  "bside",
  "gdkwayland-sys",
  "gtk",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "open",
  "rustix 1.1.6",
  "serde_json",
