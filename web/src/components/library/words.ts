@@ -3,7 +3,7 @@ import { formatDuration } from '@/lib/utils';
 import type { LibraryErrorCode } from '@/types/library';
 
 export const songCount = (count: number): string =>
-  `${count.toLocaleString('en-US')} ${count === 1 ? 'song' : 'songs'}`;
+  count === 0 ? 'No songs' : `${count.toLocaleString('en-US')} ${count === 1 ? 'song' : 'songs'}`;
 
 export const playCount = (count: number): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'play' : 'plays'}`;

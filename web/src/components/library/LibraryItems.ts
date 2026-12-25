@@ -33,6 +33,7 @@ const ALBUM_KINDS: Record<AlbumKind, string> = {
 };
 
 export function countOf(count: number, one: string): string {
+  if (count === 0) return `No ${one}s`;
   return `${count.toLocaleString()} ${count === 1 ? one : `${one}s`}`;
 }
 

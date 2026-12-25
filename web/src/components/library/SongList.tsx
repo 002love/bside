@@ -330,7 +330,8 @@ function HeaderLine({ kind }: { kind: RowKind }) {
       <span className={FRIENDS[kind]}>Friends</span>
       {kind === 'playlist' && <span className={ADDED}>Added</span>}
       <span />
-      <Clock3 className="ml-auto h-4 w-4" />
+      {/* Without a pointer there are dots below it instead of lengths. */}
+      <Clock3 className="ml-auto h-4 w-4 [@media(hover:none)]:hidden" />
     </div>
   );
 }

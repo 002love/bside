@@ -71,7 +71,10 @@ function useEntries(uri: string, playlist: PlaylistCard | undefined): ContextMen
   const playlistActions = usePlaylistActions();
   const isLiked = uri === LIKED_SONGS_URI;
   const url = isLiked ? LIKED_SONGS_URL : spotifyUriToUrl(uri);
-  const entries = playlist ? playlistActions(playlist) : [];
+  const actions = playlist
+    ? playlistActions(playlist).filter((entry) => entry.type === 'item')
+    : [];
+  const entries: ContextMenuEntry[] = actions.filter((entry) => !entry.destructive);
   if (entries.length > 0) entries.push({ type: 'divider', id: 'after-actions' });
   // Nobody else can play from one's own Liked Songs, and an artist has all plays on the page.
   if (!isLiked && !uri.startsWith('spotify:artist:')) {
@@ -101,5 +104,8 @@ function useEntries(uri: string, playlist: PlaylistCard | undefined): ContextMen
       onSelect: () => void copyText(url),
     });
   }
+  // Deleting comes last, also after what others have in their menus.
+  const deleting = actions.filter((entry) => entry.destructive);
+  if (deleting.length > 0) entries.push({ type: 'divider', id: 'before-delete' }, ...deleting);
   return entries;
 }
