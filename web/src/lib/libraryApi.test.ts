@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { LibraryEntry, LibraryPlaylist } from '@/types/library';
-import { allPlaylists, isArtistDetails, panelEntries, playlistSongsUrl, searchUrl } from './libraryApi';
+import { LIKED_SONGS_URI } from '@/types/library';
+import {
+  allPlaylists,
+  isArtistDetails,
+  libraryErrorOf,
+  panelEntries,
+  playlistSongsUrl,
+  samePlace,
+  searchUrl,
+} from './libraryApi';
+import { ResourceError } from './resourceCache';
 
 function playlist(name: string, over: Partial<LibraryPlaylist> = {}): LibraryPlaylist {
   return {
@@ -68,5 +78,18 @@ describe('libraryApi', () => {
         people: { friends: [], own: null },
       }),
     ).toBe(true);
+  });
+
+  it('knows own Liked Songs by the address the player has for them', () => {
+    const me = 'spotify:user:robin';
+    expect(samePlace(LIKED_SONGS_URI, 'spotify:user:robin:collection', me)).toBe(true);
+    expect(samePlace(LIKED_SONGS_URI, 'spotify:user:maya:collection', me)).toBe(false);
+    expect(samePlace('spotify:album:1', 'spotify:album:1', null)).toBe(true);
+  });
+
+  it('says why there is no answer', () => {
+    expect(libraryErrorOf(new ResourceError(404, 'not_found'))).toBe('not_found');
+    expect(libraryErrorOf(new ResourceError(500, 'something_new'))).toBe('spotify_failed');
+    expect(libraryErrorOf(new TypeError('Failed to fetch'))).toBe('spotify_failed');
   });
 });

@@ -427,6 +427,25 @@ async fn the_demo_has_a_library_and_pages_to_go_to() {
     assert_eq!(liked["total"], library["liked_total"]);
     assert_eq!(liked["items"][0]["is_saved"], true);
 
+    let private = rt.catalog.playlists.iter().find(|p| p.owner == 1 && !p.public).unwrap();
+    let (status, answer) = request(
+        &app,
+        Method::GET,
+        &format!("/api/playlist?uri={}", private.uri),
+        None,
+    )
+    .await;
+    assert_eq!((status, &answer["code"]), (StatusCode::NOT_FOUND, &json!("not_found")));
+
+    let (_, played) = post(
+        &app,
+        "/api/player/play",
+        json!({ "context_uri": "spotify:collection:tracks" }),
+    )
+    .await;
+    assert_eq!(played["player"]["context"]["context_type"], "liked_songs");
+    assert_eq!(played["player"]["queued"], 0);
+
     let results = get(&app, "/api/search?q=tame%20impala").await;
     assert_eq!(results["top"]["type"], "artist");
     let artist_uri = results["top"]["uri"].as_str().unwrap();

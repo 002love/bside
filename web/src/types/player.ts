@@ -89,6 +89,8 @@ export interface PlayerSnapshot {
   track: PlayerTrack | null;
   context: PlayerContext | null;
   queue_next: PlayerQueueItem[];
+  /** How many of `queue_next` somebody put into the queue. They come first. */
+  queued?: number;
   restrictions: PlayerRestrictions;
 }
 

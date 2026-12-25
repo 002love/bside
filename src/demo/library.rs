@@ -181,8 +181,19 @@ impl DemoLibrary {
         }
     }
 
-    fn read_playlist(&self, uri: &str) -> Result<PlaylistDetails, LibraryError> {
+    /// Private playlists of others stay closed, as on Spotify.
+    fn open_playlist(&self, uri: &str) -> Result<usize, LibraryError> {
         let index = Self::find(&self.cat.playlists, uri, |item| &item.uri)?;
+        let item = &self.cat.playlists[index];
+        if item.public || item.owner == OWNER {
+            Ok(index)
+        } else {
+            Err(ServiceError::NotFound.into())
+        }
+    }
+
+    fn read_playlist(&self, uri: &str) -> Result<PlaylistDetails, LibraryError> {
+        let index = self.open_playlist(uri)?;
         let item = &self.cat.playlists[index];
         Ok(PlaylistDetails {
             card: self.playlist_card(index),
@@ -211,7 +222,7 @@ impl DemoLibrary {
                 })
                 .collect());
         }
-        let playlist = &cat.playlists[Self::find(&cat.playlists, uri, |item| &item.uri)?];
+        let playlist = &cat.playlists[self.open_playlist(uri)?];
         let is_shared = playlist.name == SHARED_PLAYLIST;
         let songs = playlist.tracks.len() as i64;
         Ok(playlist

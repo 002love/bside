@@ -20,7 +20,11 @@ export const SECTIONS: readonly Section[] = [
     label: 'Library',
     icon: ListMusic,
     tabs: [
-      { value: 'playlists', label: 'Playlists' },
+      { value: 'library', label: 'All' },
+      { value: 'library-playlists', label: 'Playlists' },
+      { value: 'library-albums', label: 'Albums' },
+      { value: 'library-artists', label: 'Artists' },
+      { value: 'playlists', label: 'From friends' },
       { value: 'history', label: 'History' },
     ],
   },

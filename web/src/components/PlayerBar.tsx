@@ -137,6 +137,12 @@ export interface PlayerBarProps {
   immersiveHidden?: boolean;
   /** Where the fullscreen view wants Listen Along, queue and devices (its top-right corner). */
   immersiveTopSlot?: HTMLElement | null;
+  /** The queue shows in the panel on the right. */
+  queueOpen?: boolean;
+  /** Opens and closes it there. Left out where the page itself shows the queue. */
+  onToggleQueue?: () => void;
+  /** Goes to the page of an artist or an album. */
+  onOpenThing?: (uri: string) => void;
   /** Reports whether one of the bar's popovers is open, so the fullscreen chrome stays up. */
   onPopoverOpenChange?: (open: boolean) => void;
 }

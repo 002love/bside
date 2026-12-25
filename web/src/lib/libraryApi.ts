@@ -4,6 +4,7 @@ import type {
   ArtistDetails,
   Library,
   LibraryEntry,
+  LibraryErrorCode,
   ListPart,
   PlaylistDetails,
   LibraryPlaylist,
@@ -13,6 +14,8 @@ import type {
   SearchResults,
   Song,
 } from '@/types/library';
+import { ResourceError } from '@/lib/resourceCache';
+import { LIKED_SONGS_URI } from '@/types/library';
 
 /** Songs asked for at once. The server gives up to 500. */
 export const SONGS_PER_REQUEST = 200;
@@ -67,4 +70,33 @@ export function allPlaylists(entries: readonly LibraryEntry[]): LibraryPlaylist[
 /** What the panel on the left shows: folders with all they hold, and playlists one can change. */
 export function panelEntries(entries: readonly LibraryEntry[]): LibraryEntry[] {
   return entries.filter((entry) => entry.type === 'folder' || entry.is_own || entry.can_edit);
+}
+
+const ERROR_CODES: readonly string[] = [
+  'unauthenticated',
+  'invalid_input',
+  'not_found',
+  'busy',
+  'outdated',
+  'spotify_failed',
+] satisfies LibraryErrorCode[];
+
+/** Why a request to the library failed. No answer at all counts as Spotify not answering. */
+export function libraryErrorOf(err: unknown): LibraryErrorCode {
+  const code = err instanceof ResourceError ? err.code : null;
+  return code !== null && ERROR_CODES.includes(code) ? (code as LibraryErrorCode) : 'spotify_failed';
+}
+
+/**
+ * The address the library has for what a player or a friend plays from. Spotify's players have one
+ * for Liked Songs that says whose they are; only one's own have a page.
+ */
+export function libraryUri(contextUri: string, selfUri: string | null): string {
+  const isOwnLiked = selfUri !== null && contextUri === `${selfUri}:collection`;
+  return isOwnLiked || contextUri === 'spotify:collection' ? LIKED_SONGS_URI : contextUri;
+}
+
+/** Whether a page is about what the player plays from. */
+export function samePlace(uri: string, contextUri: string, selfUri: string | null): boolean {
+  return libraryUri(uri, selfUri) === libraryUri(contextUri, selfUri);
 }

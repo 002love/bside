@@ -21,6 +21,13 @@ import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
 import { ListenerPicker } from '@/components/ListenerPicker';
+import { AlbumPage } from '@/components/library/AlbumPage';
+import { ArtistPage } from '@/components/library/ArtistPage';
+import { LibraryProvider } from '@/components/library/LibraryNav';
+import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
+import { PlaylistPage } from '@/components/library/PlaylistPage';
+import { SearchPage } from '@/components/library/SearchPage';
+import { SidePanel } from '@/components/side/SidePanel';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { ScopeControl } from '@/components/shell/ScopeControl';
@@ -49,18 +56,26 @@ import { ProfilesTab } from '@/components/tabs/ProfilesTab';
 import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { AppAccent } from '@/components/shell/AppAccent';
 import { PlaybackProvider } from '@/headless';
-import { extractGuestPartyCode, useAppRouter, type NavKey } from '@/hooks/useAppRouter';
+import {
+  extractGuestPartyCode,
+  thingKeyOf,
+  useAppRouter,
+  type LibraryKey,
+  type NavKey,
+} from '@/hooks/useAppRouter';
 import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
+import { useSidePanel } from '@/hooks/useSidePanel';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isDownloadLink } from '@/lib/download';
 import { countListeners, jamButtons } from '@/lib/jamApi';
+import { libraryUri } from '@/lib/libraryApi';
 import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { directPartyGuest } from '@/lib/partyGuest';
@@ -84,6 +99,13 @@ const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 const NOBODY: string[] = [];
 /** How long a first visit waits to learn whether it needs the start screen. */
 const START_WAIT_MS = 1500;
+const LIBRARY_KEYS: readonly NavKey[] = [
+  'library',
+  'library-playlists',
+  'library-albums',
+  'library-artists',
+] satisfies LibraryKey[];
+const isLibraryKey = (tab: NavKey): tab is LibraryKey => LIBRARY_KEYS.includes(tab);
 /** Heavy core tabs kept mounted via React 19 <Activity> after first visit for instant switching. */
 const KEPT_ALIVE_TABS = new Set<NavKey>(['playlists', 'history', 'overview', 'overlap']);
 
@@ -93,9 +115,13 @@ function AppShell() {
     focusedContextUri,
     focusedFriendUri,
     jamLink,
+    thingUri,
+    searchText,
     navigateTab: routeToTab,
     navigatePlaylist: routeToPlaylist,
+    replaceWithPlaylist,
     navigateFriend: routeToFriend,
+    navigateThing: routeToThing,
     clearPlaylistContext,
     clearJamLink,
   } = useAppRouter();
@@ -161,10 +187,17 @@ function AppShell() {
     },
     [routeToFriend],
   );
-  // The back button and links from outside go around the three above.
+  const navigateThing = useCallback(
+    (uri: string) => {
+      setLyricsPageOpen(false);
+      routeToThing(uri);
+    },
+    [routeToThing],
+  );
+  // The back button and links from outside go around the ones above.
   useEffect(
     () => setLyricsPageOpen(false),
-    [activeTab, focusedContextUri, focusedFriendUri, jamLink],
+    [activeTab, focusedContextUri, focusedFriendUri, jamLink, thingUri],
   );
   // It stays under the fullscreen player until that one is there in full, and is back at once when it
   // leaves. Otherwise the page below both would flash up in between.
@@ -211,6 +244,8 @@ function AppShell() {
     invalidateResourceCache();
     setRefreshTick((t) => t + 1);
   }, []);
+
+  const sidePanel = useSidePanel();
 
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
@@ -322,7 +357,8 @@ function AppShell() {
     [handleNavigateTab],
   );
 
-  const handleSelectPlaylist = useCallback(
+  /** What friends played from a playlist or an album, whether Spotify shows it or not. */
+  const handleSelectRebuilt = useCallback(
     (contextUri: string) => {
       // People picked in the library earlier must not hide a playlist opened from elsewhere.
       if (sectionKey !== 'library') setSelectedUsers([]);
@@ -377,6 +413,7 @@ function AppShell() {
       // Only these two sections have filters, and the fullscreen view and the lyrics cover them.
       if (nowPlayingOpen || lyricsPageOpen) return;
       if (sectionKey !== 'library' && sectionKey !== 'you') return;
+      if (isLibraryKey(activeTab)) return;
       event.preventDefault();
       setFiltersOpen((prev) => !prev);
     };
@@ -390,6 +427,7 @@ function AppShell() {
     nowPlayingOpen,
     lyricsPageOpen,
     sectionKey,
+    activeTab,
     toggleNowPlaying,
   ]);
 
@@ -629,12 +667,49 @@ function AppShell() {
     return map;
   }, [friends, live.snapshot, accountProfile]);
 
+  /** Wherever something is played from: its page, or what friends played from it if it has none. */
+  const handleSelectPlaylist = useCallback(
+    (contextUri: string) => {
+      const uri = libraryUri(contextUri, selfUri);
+      if (thingKeyOf(uri)) startTransition(() => navigateThing(uri));
+      else handleSelectRebuilt(contextUri);
+    },
+    [selfUri, navigateThing, handleSelectRebuilt],
+  );
+
+  const handleOpenUri = useCallback(
+    (uri: string) => {
+      const isFriend = /^spotify:user:[^:]+$/.test(uri);
+      if (isFriend) handleOpenFriend(uri);
+      else handleSelectPlaylist(uri);
+    },
+    [handleOpenFriend, handleSelectPlaylist],
+  );
+
+  const showRebuilt = useCallback(
+    (contextUri: string) => {
+      setSelectedUsers([]);
+      startTransition(() => replaceWithPlaylist(contextUri));
+    },
+    [replaceWithPlaylist],
+  );
+
+  const libraryNav = useMemo(
+    () => ({ selfUri, refreshTick, open: handleOpenUri, showRebuilt }),
+    [selfUri, refreshTick, handleOpenUri, showRebuilt],
+  );
+
   const otherFriends = useMemo(
     () => (live.snapshot?.friends ?? []).filter((f) => !f.is_self && f.user_uri !== selfUri),
     [live.snapshot, selfUri],
   );
   const playingFriends = useMemo(() => otherFriends.filter((f) => f.playing), [otherFriends]);
   const liveFriends = useStableOrder(playingFriends, friendKey);
+
+  const libraryPeopleNow = useMemo(
+    () => ({ liveFriends, friends: otherFriends, avatarMap }),
+    [liveFriends, otherFriends, avatarMap],
+  );
 
   useWarmPages({ days, selfUri, avatarMap, snapshot: live.snapshot });
 
@@ -801,6 +876,7 @@ function AppShell() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <LibraryProvider nav={libraryNav} people={libraryPeopleNow}>
       <TooltipProvider delayDuration={180}>
         <div
           inert={startScreenOpen || !startSettled}
@@ -850,7 +926,9 @@ function AppShell() {
                   onTabChange={handleNavigateTab}
                   hiddenOnPhones={focusedContextUri != null}
                 >
-                  {section.key === 'library' ? (
+                  {isLibraryKey(activeTab) ? (
+                    <LibrarySort view={activeTab} />
+                  ) : section.key === 'library' ? (
                     <LibraryFilterButton
                       buttonRef={filtersButtonRef}
                       open={filtersOpen}
@@ -876,6 +954,19 @@ function AppShell() {
                 </SectionBar>
               )}
 
+              {(isLibraryKey(activeTab) || activeTab === 'search' || thingUri !== null) && (
+                <div
+                  key={thingUri ?? activeTab}
+                  className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]"
+                >
+                  {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
+                  {activeTab === 'search' && <SearchPage text={searchText} />}
+                  {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
+                  {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
+                  {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
+                </div>
+              )}
+
               {visitedTabs.has('playlists') && (
                 <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
                   <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
@@ -887,7 +978,7 @@ function AppShell() {
                       avatarMap={avatarMap}
                       focusedContextUri={focusedContextUri}
                       onClearFocusedContext={clearPlaylistContext}
-                      onSelectContextUri={handleSelectPlaylist}
+                      onSelectContextUri={handleSelectRebuilt}
                       onOpenFriend={handleOpenFriend}
                     />
                   </div>
@@ -1024,6 +1115,19 @@ function AppShell() {
               />
             )}
           </div>
+            {sidePanel.isOpen && (
+              <aside className="hidden w-[236px] shrink-0 border-l border-white/[0.07] lg:block">
+                <SidePanel
+                  tab={sidePanel.tab}
+                  onTabChange={sidePanel.open}
+                  onClose={sidePanel.close}
+                  jam={jam}
+                  party={partyActive ? partyHost.state : null}
+                  onOpenParty={openParty}
+                  onOpenJam={openJam}
+                />
+              </aside>
+            )}
           </div>
 
           <AppAccent />
@@ -1037,6 +1141,9 @@ function AppShell() {
             immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
             immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
             onPopoverOpenChange={setPlayerPopoverOpen}
+            queueOpen={sidePanel.isOpen}
+            onToggleQueue={sidePanel.toggle}
+            onOpenThing={handleOpenUri}
             liveFriends={liveFriends}
             onSelectPlaylist={handleSelectPlaylist}
             onOpenListenAlong={handleOpenListenAlong}
@@ -1142,6 +1249,7 @@ function AppShell() {
           onClose={() => setDownloadOpen(false)}
         />
       </TooltipProvider>
+      </LibraryProvider>
     </MotionConfig>
   );
 }

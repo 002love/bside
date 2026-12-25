@@ -12,9 +12,12 @@ export type NavKey =
   | 'playlists'
   | 'overlap'
   | 'profiles'
-  | 'library'
+  | LibraryKey
   | 'search'
   | ThingKey;
+
+/** The pages of the library with what the account keeps. "From friends" is `playlists`. */
+export type LibraryKey = 'library' | 'library-playlists' | 'library-albums' | 'library-artists';
 
 /** Pages about one thing. Which one is in `thingUri`. */
 export type ThingKey = 'artist' | 'album' | 'playlist';
@@ -48,7 +51,10 @@ export interface AppRouteState {
 
 export interface UseAppRouterResult extends AppRouteState {
   navigateTab: (tab: NavKey) => void;
+  /** Goes to what friends played from a playlist, for the ones Spotify does not show. */
   navigatePlaylist: (contextUri: string) => void;
+  /** The same instead of the page one is on, so that going back does not end up there again. */
+  replaceWithPlaylist: (contextUri: string) => void;
   navigateFriend: (friendUri: string | null) => void;
   /** Goes to the page of an artist, an album or a playlist. Any other address does nothing. */
   navigateThing: (uri: string) => void;
@@ -70,6 +76,9 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   overlap: '/overlap',
   profiles: '/friends',
   library: '/library',
+  'library-playlists': '/library/playlists',
+  'library-albums': '/library/albums',
+  'library-artists': '/library/artists',
   search: '/search',
   artist: '/artist',
   album: '/album',
@@ -83,10 +92,13 @@ const TAB_TITLES: Record<NavKey, string> = {
   jam: 'Jam — bside',
   overview: 'Your stats — bside',
   history: 'History — bside',
-  playlists: 'Playlists — bside',
+  playlists: 'From friends — bside',
   overlap: 'Taste match — bside',
   profiles: 'Friends — bside',
   library: 'Library — bside',
+  'library-playlists': 'Playlists — bside',
+  'library-albums': 'Albums — bside',
+  'library-artists': 'Artists — bside',
   search: 'Search — bside',
   artist: 'Artist — bside',
   album: 'Album — bside',
@@ -106,6 +118,9 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/friends': 'profiles',
   '/profiles': 'profiles',
   '/library': 'library',
+  '/library/playlists': 'library-playlists',
+  '/library/albums': 'library-albums',
+  '/library/artists': 'library-artists',
   '/search': 'search',
 };
 
@@ -278,6 +293,12 @@ export function useAppRouter(): UseAppRouterResult {
     });
   }, []);
 
+  const replaceWithPlaylist = useCallback(
+    (contextUri: string) =>
+      replaceRoute(() => ({ ...NO_DETAILS, activeTab: 'playlists', focusedContextUri: contextUri })),
+    [replaceRoute],
+  );
+
   const navigateThing = useCallback(
     (uri: string) => {
       const key = thingKeyOf(uri);
@@ -325,6 +346,7 @@ export function useAppRouter(): UseAppRouterResult {
     searchText: route.searchText,
     navigateTab,
     navigatePlaylist,
+    replaceWithPlaylist,
     navigateFriend,
     navigateThing,
     navigateSearch,

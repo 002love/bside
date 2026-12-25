@@ -24,6 +24,7 @@ use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
 use super::models::{
     NamedUri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
+use crate::library::model::LIKED_SONGS_URI;
 
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
 const MAX_QUEUE_NEXT_ITEMS: usize = 20;
@@ -169,7 +170,6 @@ pub struct PlayerSnapshot {
     pub context: Option<PlayerContext>,
     pub queue_next: Vec<PlayerQueueItem>,
     /// How many of `queue_next` somebody put into the queue. They come first.
-    #[serde(skip)]
     pub queued: usize,
     pub restrictions: PlayerRestrictions,
 }
@@ -1282,7 +1282,22 @@ pub async fn play(
     target_device_id: &str,
     req: &PlayRequest,
 ) -> Result<(), PlayerError> {
-    play_with_context_fallback(session, target_device_id, req).await
+    let req = PlayRequest {
+        context_uri: req
+            .context_uri
+            .as_deref()
+            .map(|uri| playable_context(uri, &session.username())),
+        ..req.clone()
+    };
+    play_with_context_fallback(session, target_device_id, &req).await
+}
+
+/// The player knows Liked Songs by whose they are, the library only as those of the account.
+fn playable_context(uri: &str, username: &str) -> String {
+    match uri.trim() {
+        LIKED_SONGS_URI => format!("spotify:user:{username}:collection"),
+        other => other.to_string(),
+    }
 }
 
 pub async fn pause(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
@@ -1434,6 +1449,12 @@ mod tests {
             metadata,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn liked_songs_play_as_those_of_the_account() {
+        assert_eq!(playable_context(LIKED_SONGS_URI, "robin"), "spotify:user:robin:collection");
+        assert_eq!(playable_context("spotify:album:1", "robin"), "spotify:album:1");
     }
 
     #[test]

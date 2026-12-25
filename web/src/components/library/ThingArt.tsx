@@ -1,0 +1,57 @@
+import { Disc3, Folder, FolderOpen, Heart, ListMusic, UserRound } from 'lucide-react';
+import { CrossfadeImage } from '@/components/CrossfadeImage';
+import { cn } from '@/lib/utils';
+
+export type ThingArtKind = 'liked' | 'folder' | 'folder-open' | 'playlist' | 'album' | 'artist';
+
+const ICONS = {
+  liked: Heart,
+  folder: Folder,
+  'folder-open': FolderOpen,
+  playlist: ListMusic,
+  album: Disc3,
+  artist: UserRound,
+} satisfies Record<ThingArtKind, typeof Heart>;
+
+/** The picture of something in the library, or its sign if it has none. Fills its box: give it a size. */
+export function ThingArt({
+  kind,
+  imageUrl = null,
+  className,
+}: {
+  kind: ThingArtKind;
+  imageUrl?: string | null;
+  className?: string;
+}) {
+  const Icon = ICONS[kind];
+  const isLiked = kind === 'liked';
+  const sign = (
+    <Icon
+      className={cn(
+        'absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2',
+        isLiked ? 'fill-white stroke-none' : 'text-[#c3c3cc]',
+      )}
+      strokeWidth={1.75}
+    />
+  );
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'relative block shrink-0 overflow-hidden rounded-[4px]',
+        isLiked ? 'bg-[#4a3a86]' : 'bg-[#1b1b21]',
+        kind === 'artist' && 'rounded-full',
+        className,
+      )}
+    >
+      {imageUrl && !isLiked ? (
+        <>
+          <CrossfadeImage src={imageUrl} alt="" fallback={sign} imgClassName="object-cover" />
+          <span className="absolute inset-0 rounded-[inherit] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]" />
+        </>
+      ) : (
+        sign
+      )}
+    </span>
+  );
+}

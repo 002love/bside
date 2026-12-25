@@ -205,6 +205,9 @@ export interface TrackContextMenuTarget {
   contextUri?: string | null;
   contextType?: string | null;
   contextLabel?: string | null;
+  /** Where "Go to" leads. Entries without an address are left out. */
+  artists?: readonly { uri: string; name: string }[];
+  album?: { uri: string; name: string } | null;
   onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }
