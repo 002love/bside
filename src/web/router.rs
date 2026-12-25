@@ -18,6 +18,10 @@ use super::api::jam::{
     api_jam_rejoin, api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings,
     api_jam_start, api_jam_state, api_jam_stream, player_commands_for_the_room,
 };
+use super::api::library::{
+    api_album, api_artist, api_artist_releases, api_library, api_library_saved, api_playlist,
+    api_playlist_songs, api_search,
+};
 use super::api::listen_along::{
     api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
     api_listen_along_state, api_listen_along_stop, api_listen_along_stream,
@@ -68,6 +72,7 @@ use super::relay;
 use super::remote::ServerChoice;
 use super::static_files::serve_static;
 use crate::jam::JamManager;
+use crate::library::{LibraryHub, LibrarySource, SpotifySource};
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::spotify::{LyricsCache, build_lrclib_client};
@@ -92,6 +97,7 @@ pub(super) struct AppState {
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
     pub(super) auth_in_progress: Arc<AtomicBool>,
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
+    pub(super) library: Arc<LibraryHub>,
     pub(super) lyrics_cache: Arc<LyricsCache>,
     pub(super) lrclib_client: reqwest::Client,
 }
@@ -174,6 +180,9 @@ pub struct RouterOptions {
     /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
     /// could lock out everyone else, and for the desktop app.
     pub password: Option<Arc<DashboardPassword>>,
+    /// Where playlists, artists and search come from. Without one it is the connected Spotify
+    /// account.
+    pub library: Option<Arc<dyn LibrarySource>>,
     /// Starts the tasks that send cards to a relay, keep a party open there and look after a Jam,
     /// until this turns `true`.
     pub relay_until: Option<watch::Receiver<bool>>,
@@ -254,6 +263,10 @@ pub fn build_router_with_options(
         party: Some(Arc::clone(&party)),
         password: options.password.clone(),
     };
+    let library_source = options
+        .library
+        .unwrap_or_else(|| Arc::new(SpotifySource::new(Arc::clone(&player))));
+    let library = LibraryHub::new(library_source, db_path.clone());
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
     let state = AppState {
@@ -276,6 +289,7 @@ pub fn build_router_with_options(
         account_profile,
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
+        library: Arc::new(library),
         lyrics_cache: Arc::new(LyricsCache::new()),
         lrclib_client: build_lrclib_client(),
     };
@@ -308,6 +322,14 @@ pub fn build_router_with_options(
         .route("/changes", get(api_changes))
         .route("/social", get(api_social))
         .route("/social/network", get(api_social_network))
+        .route("/library", get(api_library))
+        .route("/library/saved", get(api_library_saved))
+        .route("/playlist", get(api_playlist))
+        .route("/playlist/songs", get(api_playlist_songs))
+        .route("/artist", get(api_artist))
+        .route("/artist/releases", get(api_artist_releases))
+        .route("/album", get(api_album))
+        .route("/search", get(api_search))
         .route("/live", get(api_live))
         .route("/live/stream", get(api_live_stream))
         .route("/live/refresh", post(api_live_refresh))

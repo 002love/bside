@@ -337,6 +337,7 @@ fn parse_artist(data: &Value) -> Result<ArtistDetails, ServiceError> {
     Ok(ArtistDetails {
         card,
         monthly_listeners: at(artist, "/stats/monthlyListeners").as_i64(),
+        is_saved: at(artist, "/saved") == true,
         popular,
         albums,
         singles,
@@ -395,6 +396,7 @@ fn parse_album(data: &Value) -> Result<AlbumDetails, ServiceError> {
         )),
         total_songs: total(at(album, "/tracksV2"), songs.len()),
         songs,
+        is_saved: at(album, "/saved") == true,
         more_by_artist,
         card,
     })
@@ -405,6 +407,7 @@ fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, Servi
     let mut card = playlist_card(playlist, username).ok_or(ServiceError::NotFound)?;
     card.total_songs = at(playlist, "/content/totalCount").as_i64();
     Ok(PlaylistDetails {
+        is_saved: card.is_own || at(playlist, "/following") == true,
         card,
         description: text(playlist, "/description").map(plain_text),
         owner_image_url: largest_picture(at(playlist, "/ownerV2/data/avatar/sources")),
@@ -480,6 +483,7 @@ pub(super) fn song(track: &Value) -> Option<Song> {
         added_at_ms: None,
         added_by: None,
         row_id: None,
+        is_saved: false,
         listeners: Vec::new(),
     })
 }

@@ -390,6 +390,78 @@ async fn demo_api_endpoints_return_rich_wellformed_data() {
 }
 
 #[tokio::test]
+async fn the_demo_has_a_library_and_pages_to_go_to() {
+    let (dir, rt) = start_runtime("library").await;
+    let app = rt.router(AllowedHosts::default());
+
+    let library = get(&app, "/api/library").await;
+    let entries = library["entries"].as_array().unwrap();
+    assert_eq!(library["is_current"], true);
+    assert_eq!(entries[0]["type"], "folder");
+    assert_eq!(entries[0]["name"], "late night");
+    assert_eq!(entries[0]["entries"][0]["name"], "3am drive");
+    assert!(entries.iter().any(|entry| entry["is_own"] == false));
+
+    let party = entries.iter().find(|entry| entry["name"] == "party").unwrap();
+    let shared = party["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == crate::demo::dataset::SHARED_PLAYLIST)
+        .unwrap();
+    let uri = shared["uri"].as_str().unwrap();
+    let details = get(&app, &format!("/api/playlist?uri={uri}")).await;
+    assert_eq!(details["is_shared"], true);
+    let songs = get(&app, &format!("/api/playlist/songs?uri={uri}&limit=20&offset=10")).await;
+    assert_eq!(songs["total"], shared["total_songs"]);
+    assert_eq!(songs["items"].as_array().unwrap().len(), 20);
+    let adders: HashSet<&str> = songs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|song| song["added_by"]["name"].as_str().unwrap())
+        .collect();
+    assert!(adders.len() > 2);
+
+    let liked = get(&app, "/api/playlist/songs?uri=spotify:collection:tracks").await;
+    assert_eq!(liked["total"], library["liked_total"]);
+    assert_eq!(liked["items"][0]["is_saved"], true);
+
+    let results = get(&app, "/api/search?q=tame%20impala").await;
+    assert_eq!(results["top"]["type"], "artist");
+    let artist_uri = results["top"]["uri"].as_str().unwrap();
+    let artist = get(&app, &format!("/api/artist?uri={artist_uri}")).await;
+    assert_eq!(artist["name"], "Tame Impala");
+    assert!(artist["monthly_listeners"].as_i64().unwrap() > 1_000_000);
+    assert!(!artist["people"]["friends"].as_array().unwrap().is_empty());
+    assert!(artist["people"]["own"]["plays"].as_i64().unwrap() > 0);
+    let me = rt.catalog.owner().uri.as_str();
+    assert!(
+        artist["people"]["friends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|person| person["user_uri"] != me)
+    );
+    let popular = artist["popular"].as_array().unwrap();
+    assert!(popular.iter().any(|song| song["listeners"][0].is_string()));
+
+    let album_uri = artist["albums"]["items"][0]["uri"].as_str().unwrap();
+    let album = get(&app, &format!("/api/album?uri={album_uri}")).await;
+    assert_eq!(album["songs"].as_array().unwrap().len(), album["total_songs"]);
+    let songs = get(&app, "/api/search?q=let%20it&kind=songs&limit=5").await;
+    assert!(songs["artists"]["items"].as_array().unwrap().is_empty());
+    assert!(!songs["songs"]["items"].as_array().unwrap().is_empty());
+
+    let (status, body) = request(&app, Method::GET, "/api/album?uri=spotify:album:nothing", None).await;
+    assert_eq!((status, &body["code"]), (StatusCode::NOT_FOUND, &json!("not_found")));
+    let (status, _) = request(&app, Method::GET, "/api/artist?uri=nonsense", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn demo_player_listen_along_and_auth_are_simulated() {
     let (dir, rt) = start_runtime("interactive").await;
     let app = rt.router(AllowedHosts::default());

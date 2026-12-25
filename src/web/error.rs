@@ -2,9 +2,10 @@ use axum::Json;
 use axum::http::StatusCode;
 use serde::Serialize;
 
+use crate::library::LibraryError;
 use crate::listen_along::{ListenAlongError, ListenAlongErrorCode};
 use crate::party::{PartyError, PartyErrorCode};
-use crate::spotify::{PlayerError, PlayerErrorCode};
+use crate::spotify::{PlayerError, PlayerErrorCode, ServiceError};
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ApiError {
@@ -89,6 +90,29 @@ pub(super) fn party_error_response(err: PartyError) -> (StatusCode, Json<ApiErro
             error: err.message,
             code: Some(err.code.as_str().to_string()),
             retry_after_secs: err.retry_after_secs,
+        }),
+    )
+}
+
+pub(super) fn library_error_response(err: LibraryError) -> (StatusCode, Json<ApiError>) {
+    let (status, code) = match &err {
+        LibraryError::NotConnected => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+        LibraryError::InvalidInput(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
+        LibraryError::Spotify(ServiceError::NotFound) => (StatusCode::NOT_FOUND, "not_found"),
+        LibraryError::Spotify(ServiceError::Busy(_)) => (StatusCode::TOO_MANY_REQUESTS, "busy"),
+        LibraryError::Spotify(ServiceError::Outdated) => (StatusCode::BAD_GATEWAY, "outdated"),
+        LibraryError::Spotify(_) => (StatusCode::BAD_GATEWAY, "spotify_failed"),
+    };
+    let retry_after_secs = match &err {
+        LibraryError::Spotify(ServiceError::Busy(pause)) => Some(pause.as_secs().max(1)),
+        _ => None,
+    };
+    (
+        status,
+        Json(ApiError {
+            error: err.to_string(),
+            code: Some(code.to_string()),
+            retry_after_secs,
         }),
     )
 }

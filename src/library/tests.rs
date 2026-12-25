@@ -1,0 +1,304 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use super::model::{AlbumKind, ArtistCard};
+use super::*;
+
+/// Answers with little lists, counts the questions and fails when told to.
+#[derive(Default)]
+struct FakeSource {
+    account: Mutex<Option<String>>,
+    failure: Mutex<Option<ServiceError>>,
+    asked: AtomicUsize,
+    slow: AtomicBool,
+}
+
+impl FakeSource {
+    fn answer<T: Send + 'static>(&self, value: T) -> Answer<'_, T> {
+        Box::pin(async move {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if self.slow.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            match self.failure.lock().expect("failure").clone() {
+                Some(err) => Err(err.into()),
+                None => Ok(value),
+            }
+        })
+    }
+
+    fn fail(&self, err: impl Into<Option<ServiceError>>) {
+        *self.failure.lock().expect("failure") = err.into();
+    }
+
+    fn sign_in(&self, account: &str) {
+        *self.account.lock().expect("account") = Some(account.to_string());
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+fn song(uri: &str) -> Song {
+    let row = Row {
+        uri: uri.to_string(),
+        added_at_ms: None,
+        added_by: None,
+        row_id: None,
+    };
+    Song {
+        name: format!("Song {uri}"),
+        playable: true,
+        ..song_of_row(&row, None)
+    }
+}
+
+fn playlist(name: &str) -> PlaylistCard {
+    PlaylistCard {
+        uri: format!("spotify:playlist:{name}"),
+        name: name.to_string(),
+        image_url: None,
+        owner: None,
+        total_songs: Some(3),
+        is_own: true,
+        can_edit: true,
+        added_at_ms: None,
+    }
+}
+
+impl LibrarySource for FakeSource {
+    fn account(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(self.account.lock().expect("account").clone()))
+    }
+
+    fn library(&self) -> Answer<'_, Library> {
+        self.answer(Library {
+            entries: vec![LibraryEntry::Playlist(playlist("one"))],
+            liked_total: Some(2),
+        })
+    }
+
+    fn saved(&self) -> Answer<'_, Saved> {
+        self.answer(Saved::default())
+    }
+
+    fn playlist(&self, _uri: String) -> Answer<'_, PlaylistDetails> {
+        self.answer(PlaylistDetails {
+            card: playlist("one"),
+            ..liked_songs(3)
+        })
+    }
+
+    fn rows(&self, uri: String) -> Answer<'_, Vec<Row>> {
+        let row = |uri: &str, person: &str| Row {
+            uri: uri.to_string(),
+            added_at_ms: Some(1),
+            added_by: Some(person.to_string()),
+            row_id: Some(uri.to_string()),
+        };
+        self.answer(if uri.ends_with(":shared") {
+            vec![row("spotify:track:a", "sam"), row("spotify:track:gone", "ines")]
+        } else {
+            vec![
+                row("spotify:track:a", "sam"),
+                row("spotify:track:b", "sam"),
+                row("spotify:track:a", "sam"),
+            ]
+        })
+    }
+
+    fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>> {
+        self.answer(
+            uris.into_iter()
+                .filter(|uri| !uri.ends_with(":gone"))
+                .map(|uri| (uri.clone(), song(&uri)))
+                .collect(),
+        )
+    }
+
+    fn artist(&self, uri: String) -> Answer<'_, ArtistDetails> {
+        self.answer(ArtistDetails {
+            card: ArtistCard {
+                uri,
+                name: "Someone".to_string(),
+                image_url: None,
+            },
+            monthly_listeners: None,
+            is_saved: false,
+            popular: Vec::new(),
+            albums: Page::default(),
+            singles: Page::default(),
+            compilations: Page::default(),
+            related: Vec::new(),
+        })
+    }
+
+    fn releases(
+        &self,
+        _artist_uri: String,
+        _group: ReleaseGroup,
+        _offset: usize,
+        _limit: usize,
+    ) -> Answer<'_, Page<AlbumCard>> {
+        self.answer(Page::default())
+    }
+
+    fn album(&self, uri: String) -> Answer<'_, AlbumDetails> {
+        self.answer(AlbumDetails {
+            card: AlbumCard {
+                uri,
+                name: "Something".to_string(),
+                kind: AlbumKind::Album,
+                artists: Vec::new(),
+                cover_url: None,
+                year: None,
+            },
+            release_date: None,
+            label: None,
+            copyright: None,
+            artist_image_url: None,
+            songs: Vec::new(),
+            total_songs: 0,
+            is_saved: false,
+            more_by_artist: Vec::new(),
+        })
+    }
+
+    fn search(
+        &self,
+        _text: String,
+        _kind: SearchKind,
+        _offset: usize,
+        _limit: usize,
+    ) -> Answer<'_, SearchResults> {
+        self.answer(SearchResults::default())
+    }
+
+    fn person_name(&self, user_uri: String) -> BoxFuture<'_, Option<String>> {
+        let name = user_uri.rsplit(':').next().map(str::to_uppercase);
+        Box::pin(std::future::ready(name))
+    }
+}
+
+struct Setup {
+    source: Arc<FakeSource>,
+    dir: PathBuf,
+}
+
+impl Setup {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("bside_library_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let source = Arc::new(FakeSource::default());
+        source.sign_in("sam");
+        Self { source, dir }
+    }
+
+    /// A new one each time, like after a restart.
+    fn hub(&self) -> LibraryHub {
+        let source = Arc::clone(&self.source) as Arc<dyn LibrarySource>;
+        LibraryHub::new(source, self.dir.join("test.db"))
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[tokio::test]
+async fn the_library_outlives_a_silent_spotify_and_a_restart() {
+    let setup = Setup::new("silent");
+    let seen = setup.hub().library().await.expect("library");
+    assert!(seen.is_current);
+
+    setup.source.fail(ServiceError::NoAnswer("offline".to_string()));
+    let hub = setup.hub();
+    let known = hub.library().await.expect("last known library");
+    assert!(!known.is_current);
+    assert_eq!(known.library, seen.library);
+
+    // The same while bside is still connecting.
+    *setup.source.account.lock().expect("account") = None;
+    assert_eq!(setup.hub().library().await.expect("library").library, seen.library);
+
+    // Another account does not get to see it, and nobody does after signing out.
+    setup.source.sign_in("ines");
+    assert!(hub.library().await.is_err());
+    setup.source.sign_in("sam");
+    hub.forget_account().await;
+    assert!(setup.hub().library().await.is_err());
+}
+
+#[tokio::test]
+async fn an_answer_is_asked_for_once() {
+    let setup = Setup::new("once");
+    setup.source.slow.store(true, Ordering::SeqCst);
+    let hub = setup.hub();
+    let artist = "spotify:artist:one";
+    let (first, second) = tokio::join!(hub.artist(artist), hub.artist(artist));
+    assert_eq!(first.expect("artist"), second.expect("artist"));
+    hub.artist(artist).await.expect("artist");
+    assert_eq!(setup.source.asked(), 1);
+
+    setup.source.sign_in("ines");
+    hub.artist(artist).await.expect("artist");
+    assert_eq!(setup.source.asked(), 2);
+}
+
+#[tokio::test]
+async fn bside_leaves_spotify_alone_when_asked_to() {
+    let setup = Setup::new("busy");
+    let hub = setup.hub();
+    setup.source.fail(ServiceError::Busy(Duration::from_secs(30)));
+    assert!(hub.artist("spotify:artist:one").await.is_err());
+    setup.source.fail(None);
+
+    let refused = hub.album("spotify:album:one").await.expect_err("a pause");
+    assert!(matches!(refused, LibraryError::Spotify(ServiceError::Busy(left)) if left.as_secs() > 25));
+    assert_eq!(setup.source.asked(), 1);
+}
+
+#[tokio::test]
+async fn songs_come_in_parts_with_every_row_in_its_place() {
+    let setup = Setup::new("songs");
+    let hub = setup.hub();
+    let page = hub
+        .playlist_songs("spotify:playlist:one", 1, 2)
+        .await
+        .expect("songs");
+    assert_eq!((page.offset, page.total), (1, 3));
+    let uris: Vec<&str> = page.items.iter().map(|song| song.uri.as_str()).collect();
+    assert_eq!(uris, ["spotify:track:b", "spotify:track:a"]);
+    // Everything was added by one person, which is not worth a column.
+    assert!(page.items.iter().all(|song| song.added_by.is_none()));
+
+    let shared = hub
+        .playlist_songs("spotify:playlist:shared", 0, 10)
+        .await
+        .expect("songs");
+    let names: Vec<&str> = shared
+        .items
+        .iter()
+        .map(|song| song.added_by.as_ref().expect("a person").name.as_str())
+        .collect();
+    assert_eq!(names, ["SAM", "INES"]);
+    assert!(shared.items[0].playable && !shared.items[1].playable);
+}
+
+#[tokio::test]
+async fn only_addresses_of_the_right_kind_are_asked_about() {
+    let setup = Setup::new("addresses");
+    let hub = setup.hub();
+    for uri in ["", "spotify:artist:", "spotify:track:one", "spotify:artist:../x", "one"] {
+        assert!(
+            matches!(hub.artist(uri).await, Err(LibraryError::InvalidInput(_))),
+            "{uri}"
+        );
+    }
+    assert!(hub.search("  ", SearchKind::All, 0, 10).await.expect("nothing").top.is_none());
+    assert_eq!(setup.source.asked(), 0);
+    let liked = hub.playlist(LIKED_SONGS_URI).await.expect("liked songs");
+    assert_eq!(liked.card.total_songs, Some(3));
+}

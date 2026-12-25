@@ -179,6 +179,7 @@ fn empty_song(uri: &str) -> Song {
         added_at_ms: None,
         added_by: None,
         row_id: None,
+        is_saved: false,
         listeners: Vec::new(),
     }
 }

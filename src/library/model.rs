@@ -27,6 +27,9 @@ pub struct Song {
     pub added_by: Option<NamedUri>,
     /// Tells two copies of a song in one playlist apart.
     pub row_id: Option<String>,
+    /// In Liked Songs of the account.
+    #[serde(default)]
+    pub is_saved: bool,
     /// Friends who play it, the ones who play it most first.
     #[serde(default)]
     pub listeners: Vec<String>,
@@ -122,6 +125,8 @@ pub struct PlaylistDetails {
     pub is_public: bool,
     /// Several people may change it.
     pub is_shared: bool,
+    /// In the library of the account.
+    pub is_saved: bool,
     pub followers: Option<i64>,
 }
 
@@ -154,6 +159,8 @@ pub struct AlbumDetails {
     pub artist_image_url: Option<String>,
     pub songs: Vec<Song>,
     pub total_songs: usize,
+    /// In the library of the account.
+    pub is_saved: bool,
     pub more_by_artist: Vec<AlbumCard>,
 }
 
@@ -162,6 +169,8 @@ pub struct ArtistDetails {
     #[serde(flatten)]
     pub card: ArtistCard,
     pub monthly_listeners: Option<i64>,
+    /// The account follows them.
+    pub is_saved: bool,
     pub popular: Vec<Song>,
     /// The first ones of each kind. `releases` has all of them.
     pub albums: Page<AlbumCard>,

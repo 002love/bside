@@ -1,0 +1,109 @@
+//! Answers that stay good for a while.
+
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::LibraryError;
+use crate::spotify::ServiceError;
+
+struct Kept<V> {
+    value: Arc<V>,
+    since: Instant,
+}
+
+/// One place per question. Whoever asks holds it, so the others wait for the same answer instead
+/// of asking again.
+type Place<V> = Arc<tokio::sync::Mutex<Option<Kept<V>>>>;
+
+pub(super) struct Remembered<K, V> {
+    good_for: Duration,
+    max: usize,
+    places: Mutex<HashMap<K, (Place<V>, Instant)>>,
+}
+
+pub(super) struct Found<V> {
+    pub value: Arc<V>,
+    /// It was asked for just now.
+    pub is_new: bool,
+    /// It is past its time, but there was no newer answer.
+    pub is_old: bool,
+}
+
+impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
+    pub fn new(good_for: Duration, max: usize) -> Self {
+        Self {
+            good_for,
+            max,
+            places: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// An old answer is better than none, except if the thing is gone.
+    pub async fn get<F, A>(&self, key: K, ask: F) -> Result<Found<V>, LibraryError>
+    where
+        F: FnOnce() -> A,
+        A: Future<Output = Result<V, LibraryError>>,
+    {
+        let place = self.place(key);
+        let mut kept = place.lock().await;
+        if let Some(kept) = kept.as_ref().filter(|kept| kept.since.elapsed() < self.good_for) {
+            return Ok(Found {
+                value: Arc::clone(&kept.value),
+                is_new: false,
+                is_old: false,
+            });
+        }
+        match ask().await {
+            Ok(value) => {
+                let value = Arc::new(value);
+                *kept = Some(Kept {
+                    value: Arc::clone(&value),
+                    since: Instant::now(),
+                });
+                Ok(Found {
+                    value,
+                    is_new: true,
+                    is_old: false,
+                })
+            }
+            Err(LibraryError::Spotify(ServiceError::NotFound)) => {
+                *kept = None;
+                Err(ServiceError::NotFound.into())
+            }
+            Err(err) => kept
+                .as_ref()
+                .map(|kept| Found {
+                    value: Arc::clone(&kept.value),
+                    is_new: false,
+                    is_old: true,
+                })
+                .ok_or(err),
+        }
+    }
+
+    pub fn clear(&self) {
+        self.places.lock().expect("remembered answers").clear();
+    }
+
+    fn place(&self, key: K) -> Place<V> {
+        let now = Instant::now();
+        let mut places = self.places.lock().expect("remembered answers");
+        if let Some((place, used)) = places.get_mut(&key) {
+            *used = now;
+            return Arc::clone(place);
+        }
+        if places.len() >= self.max
+            && let Some(oldest) = places
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone())
+        {
+            places.remove(&oldest);
+        }
+        let place = Place::default();
+        places.insert(key, (Arc::clone(&place), now));
+        place
+    }
+}

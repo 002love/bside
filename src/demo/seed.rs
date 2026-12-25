@@ -1020,6 +1020,9 @@ pub fn write_dataset(db: &Database, cat: &Catalog, anchor_ms: i64) -> Result<See
     match result {
         Ok(report) => {
             db.conn.execute_batch("COMMIT")?;
+            let liked = cat.owner().liked.iter();
+            let liked: Vec<String> = liked.map(|&track| cat.tracks[track].uri.clone()).collect();
+            db.replace_liked_tracks(&liked, anchor_ms)?;
             Ok(report)
         }
         Err(err) => {
