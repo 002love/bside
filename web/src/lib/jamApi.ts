@@ -2,7 +2,6 @@ import { requestJson } from '@/lib/partyApi';
 import type { JamLook, JamPerson, JamState, JamSync } from '@/types/jam';
 import type { PartyTrackChoice } from '@/types/party';
 
-export const JAM_STREAM_URL = '/api/jam/stream';
 
 export function isJamState(value: unknown): value is JamState {
   if (!value || typeof value !== 'object') return false;

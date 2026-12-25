@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listenToServer } from '@/lib/appStream';
 import {
-  JAM_STREAM_URL,
   addSong,
   getJam,
   isJamState,
@@ -18,8 +18,6 @@ import type { JamState } from '@/types/jam';
 
 /** While the stream is down. */
 const POLL_MS = 6_000;
-/** While there is no Jam. */
-const IDLE_POLL_MS = 12_000;
 
 type AddedSong = Parameters<typeof addSong>[0];
 
@@ -62,8 +60,6 @@ export function useJam(): UseJamResult {
 
   const isOn = state !== null && state.role !== 'none';
 
-  // A browser has only a few connections for each server, so there is no stream without a Jam.
-  // Looking now and then is enough to notice one that was started in another window.
   useEffect(() => {
     let isDone = false;
     const look = async () => {
@@ -75,9 +71,6 @@ export function useJam(): UseJamResult {
       if (!isDone && next && isJamState(next) && isNews) commitState(next);
     };
     let timer: number | undefined;
-    const lookRegularly = (everyMs: number) => {
-      timer ??= window.setInterval(() => void look(), everyMs);
-    };
     const stopLooking = () => {
       window.clearInterval(timer);
       timer = undefined;
@@ -86,27 +79,27 @@ export function useJam(): UseJamResult {
     document.addEventListener('visibilitychange', handleVisibility);
 
     void look();
-    let source: EventSource | undefined;
-    if (isOn) {
-      source = new EventSource(JAM_STREAM_URL);
-      source.onopen = stopLooking;
-      source.onerror = () => lookRegularly(POLL_MS);
-      source.addEventListener('jam', (event) => {
-        const next: unknown = JSON.parse((event as MessageEvent<string>).data);
-        if (!isJamState(next)) return;
-        streamedRef.current += 1;
-        commitState(next);
-      });
-    } else {
-      lookRegularly(IDLE_POLL_MS);
-    }
+    const stopListening = listenToServer({
+      on: {
+        jam: (data) => {
+          const next: unknown = JSON.parse(data);
+          if (!isJamState(next)) return;
+          streamedRef.current += 1;
+          commitState(next);
+        },
+      },
+      onOpen: stopLooking,
+      onLost: () => {
+        timer ??= window.setInterval(() => void look(), POLL_MS);
+      },
+    });
     return () => {
       isDone = true;
       stopLooking();
       document.removeEventListener('visibilitychange', handleVisibility);
-      source?.close();
+      stopListening();
     };
-  }, [isOn, commitState]);
+  }, [commitState]);
 
   const run = useCallback(async (name: string, ask: () => Promise<JamState>) => {
     const asked = ++askedRef.current;

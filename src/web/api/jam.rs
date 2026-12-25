@@ -9,15 +9,15 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Query, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
-use futures_util::stream::{self, Stream};
+use futures_util::stream::{self, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use super::SSE_KEEP_ALIVE_SECS;
 use super::party::{resolve_host_display_name, resolve_host_image_url};
+use super::stream::{Events, answer};
 use crate::jam::{Effect, JamLook, JamManager, JamState};
 use crate::listen_along::StopListenAlongRequest;
 use crate::party::jam::JamAct;
@@ -72,17 +72,15 @@ impl Changes {
     }
 }
 
-pub(in crate::web) async fn api_jam_stream(
-    State(state): State<AppState>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+pub(super) fn events(state: &AppState) -> Events {
     let changes = Changes {
         jam: state.jam.subscribe(),
         party: state.party.subscribe_guest_updates(),
         player: state.player.subscribe(),
     };
     let shown: Option<JamState> = None;
-    let events = stream::unfold(
-        (state, changes, shown),
+    stream::unfold(
+        (state.clone(), changes, shown),
         |(state, mut changes, shown)| async move {
             let mut now = current(&state).await;
             while shown.as_ref() == Some(&now) {
@@ -95,12 +93,14 @@ pub(in crate::web) async fn api_jam_stream(
             let event = Event::default().event("jam").data(data);
             Some((Ok(event), (state, changes, Some(now))))
         },
-    );
-    Sse::new(events).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
-            .text("keep-alive"),
     )
+    .boxed()
+}
+
+pub(in crate::web) async fn api_jam_stream(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    answer(events(&state))
 }
 
 pub(in crate::web) async fn api_jam_start(State(state): State<AppState>) -> Answer {

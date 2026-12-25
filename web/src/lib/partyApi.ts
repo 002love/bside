@@ -8,7 +8,6 @@ import type {
   UpdatePartySettingsPayload,
 } from '@/types/party';
 
-export const PARTY_HOST_STREAM_URL = '/api/party/stream';
 
 export class PartyApiError extends Error {
   readonly code: PartyErrorCode;

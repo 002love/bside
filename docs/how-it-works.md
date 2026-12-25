@@ -49,6 +49,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /contexts`, `GET /rebuild?context=…` | Discovered contexts (`private_only`), rebuilt tracklists |
 | `GET /overlap` | Compatibility pairs, taste bridges, shared items, trendsetters |
 | `GET /profiles`, `/changes`, `/social`, `/social/network` | Profiles, changelog, followers and following, circle graph |
+| `GET /stream` (SSE) | Everything a page needs to hear about, over one connection: friends, player, Listen Along, party and Jam. A browser only opens six connections to a server for all of its tabs, so the dashboard uses this and none of the streams below |
 | `GET /live`, `GET /live/stream` (SSE), `POST /live/refresh` | Live friend snapshot |
 | `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |

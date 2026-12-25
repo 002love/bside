@@ -63,6 +63,7 @@ use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
     api_overview, api_profiles, api_rebuild,
 };
+use super::api::stream::api_stream;
 use super::api::update::{
     api_update_check, api_update_install, api_update_settings, api_update_status,
 };
@@ -380,6 +381,7 @@ pub fn build_router_with_options(
         .route("/artist/releases", get(api_artist_releases))
         .route("/album", get(api_album))
         .route("/search", get(api_search))
+        .route("/stream", get(api_stream))
         .route("/live", get(api_live))
         .route("/live/stream", get(api_live_stream))
         .route("/live/refresh", post(api_live_refresh))
