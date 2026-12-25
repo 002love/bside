@@ -13,11 +13,10 @@ use axum::response::{IntoResponse, Response};
 use futures_util::stream::{self, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use super::SSE_KEEP_ALIVE_SECS;
 use super::query::run_db;
+use super::stream::{Events, answer, now_and_changes};
 use crate::db::Database;
 use crate::party::{
     GuestQueueResponse, GuestTrackMetadataHint, GuestsVia, PartyGuestRoomSnapshot, PartyHostState,
@@ -229,30 +228,16 @@ pub(in crate::web) async fn api_party_state(State(state): State<AppState>) -> Js
     Json(state.party.host_state().await)
 }
 
+pub(super) async fn host_events(state: &AppState) -> Events {
+    let changes = state.party.subscribe_host();
+    let now = host_state_to_sse_event(&state.party.host_state().await);
+    now_and_changes(now, changes, host_state_to_sse_event)
+}
+
 pub(in crate::web) async fn api_party_stream(
     State(state): State<AppState>,
-) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
-    let rx = state.party.subscribe_host();
-    let initial = state.party.host_state().await;
-
-    let initial_stream = stream::once(async move {
-        Ok::<Event, Infallible>(host_state_to_sse_event(&initial))
-    });
-
-    let updates_stream = BroadcastStream::new(rx).filter_map(|item| async move {
-        match item {
-            Ok(host_state) => Some(Ok::<Event, Infallible>(host_state_to_sse_event(
-                &host_state,
-            ))),
-            Err(BroadcastStreamRecvError::Lagged(_)) => None,
-        }
-    });
-
-    Sse::new(initial_stream.chain(updates_stream)).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
-            .text("keep-alive"),
-    )
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    answer(host_events(&state).await)
 }
 
 pub(in crate::web) async fn api_party_start(

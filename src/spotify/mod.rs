@@ -20,7 +20,7 @@ mod premium;
 mod profile;
 mod realtime;
 pub mod search;
-mod server_clock;
+pub(crate) mod server_clock;
 mod service;
 
 pub(super) const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:8898/login";

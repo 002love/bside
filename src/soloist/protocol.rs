@@ -14,6 +14,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::quality::StreamInfo;
 use crate::spotify::RepeatMode;
+use crate::spotify::server_clock::ServerClock;
 
 pub type WsSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -212,7 +213,8 @@ impl SoloistPlaybackSnapshot {
             self.position_timestamp_ms = now_ms;
         }
         self.status = status.to_string();
-        self.is_playing = status == "playing";
+        // Like in Spotify's own state: a song that waits for data is still being played.
+        self.is_playing = matches!(status, "playing" | "buffering");
         self.is_paused = status == "paused";
         self.is_buffering = status == "buffering";
     }
@@ -270,19 +272,29 @@ impl SoloistPlaybackSnapshot {
         };
         let speed = pos["speed"].as_f64().unwrap_or(if self.is_playing { 1.0 } else { 0.0 });
         let ts_ms = pos["timestamp_ms"].as_i64().unwrap_or(0);
-        // Only extrapolate when Soloist's timestamp is positive and within 0..=10s of local time;
-        // zero or stale timestamps anchor directly at `now_ms` without jumping ahead.
-        let elapsed = now_ms.saturating_sub(ts_ms);
-        let adjusted_pos = if speed > 0.0 && ts_ms > 0 && (0..=10_000).contains(&elapsed) {
-            pos_ms.saturating_add((elapsed as f64 * speed) as i64)
-        } else {
-            pos_ms
-        };
-        self.position_ms = adjusted_pos.max(0);
+        // The position is the one at that time, however long ago it was: a song that plays without
+        // a pause or a seek keeps the anchor from its start.
+        let moves = speed > 0.0 && ts_ms > 0 && !self.is_paused && !self.is_buffering;
+        let elapsed = if moves { now_ms.saturating_sub(ts_ms).max(0) } else { 0 };
+        let at = pos_ms.saturating_add((elapsed as f64 * speed) as i64).max(0);
+        self.position_ms = if self.duration_ms > 0 { at.min(self.duration_ms) } else { at };
         self.position_timestamp_ms = now_ms;
         self.playback_speed = if speed > 0.0 { speed } else { 1.0 };
         true
     }
+}
+
+/// Puts the time of a position into our clock. Soloist gives it in the one of Spotify's servers.
+/// `roughly_ahead_ms` is how far ours is ahead by what Spotify said when we signed in.
+pub(crate) fn localize(ev: &mut Value, clock: &mut ServerClock, roughly_ahead_ms: i64, now_ms: i64) {
+    let Some(ts_ms) = ev["position"]["timestamp_ms"].as_i64() else {
+        return;
+    };
+    // Only this one is sent because the time is new. Others repeat one from long ago.
+    if ev["type"] == "position_sync" {
+        clock.learn(ts_ms, None, now_ms);
+    }
+    ev["position"]["timestamp_ms"] = json!(clock.to_local(ts_ms, roughly_ahead_ms));
 }
 
 fn parse_repeat(raw: &str) -> RepeatMode {
@@ -535,30 +547,76 @@ mod tests {
         assert_eq!(stream.label, "FLAC 24-bit / 44.1 kHz");
     }
 
-    #[test]
-    fn zero_or_stale_timestamp_does_not_jump_position_ahead() {
-        let mut snap = SoloistPlaybackSnapshot::default();
-        let zero_ts = json!({
-            "type": "position_sync",
-            "position": {
-                "position_ms": 5000,
-                "timestamp_ms": 0,
-                "speed": 1.0
-            }
-        });
-        assert!(snap.apply_event(&zero_ts, 1_700_000_000_000));
-        assert_eq!(snap.position_ms, 5000);
-        assert_eq!(snap.position_timestamp_ms, 1_700_000_000_000);
+    fn position(position_ms: i64, timestamp_ms: i64) -> Value {
+        json!({ "position_ms": position_ms, "timestamp_ms": timestamp_ms, "speed": 1.0 })
+    }
 
-        let stale_ts = json!({
-            "type": "position_sync",
-            "position": {
-                "position_ms": 8000,
-                "timestamp_ms": 1_700_000_000_000i64 - 60_000,
-                "speed": 1.0
-            }
+    #[test]
+    fn a_position_without_a_time_is_the_one_right_now() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        let ev = json!({ "type": "position_sync", "position": position(5_000, 0) });
+        assert!(snap.apply_event(&ev, 1_700_000_000_000));
+        assert_eq!(snap.position_ms, 5_000);
+        assert_eq!(snap.position_timestamp_ms, 1_700_000_000_000);
+    }
+
+    #[test]
+    fn a_song_goes_on_from_an_old_anchor() {
+        let start = 1_700_000_000_000;
+        let state = json!({
+            "type": "playback_state",
+            "status": "playing",
+            "item": {
+                "uri": "spotify:track:123",
+                "decorations": { "playback": { "duration_ms": 200_000 } }
+            },
+            "position": position(650, start)
         });
-        assert!(snap.apply_event(&stale_ts, 1_700_000_000_000));
-        assert_eq!(snap.position_ms, 8000);
+        let mut snap = SoloistPlaybackSnapshot::default();
+        snap.apply_event(&state, start + 45_000);
+        assert_eq!(snap.position_ms, 45_650);
+        // Nothing goes on after its end.
+        snap.apply_event(&state, start + 900_000);
+        assert_eq!(snap.position_ms, 200_000);
+        // Nor while it is paused, whatever the speed says.
+        let mut paused = state.clone();
+        paused["status"] = json!("paused");
+        snap.apply_event(&paused, start + 60_000);
+        assert_eq!(snap.position_ms, 650);
+    }
+
+    #[test]
+    fn a_song_that_waits_for_data_is_still_played() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        let status = |status: &str| json!({ "type": "playback_changed", "status": status });
+        snap.apply_event(&status("playing"), 1_000);
+        snap.apply_event(&json!({ "type": "position_sync", "position": position(0, 1_000) }), 1_000);
+        snap.apply_event(&status("buffering"), 3_000);
+        assert!(snap.is_playing && snap.is_buffering && !snap.is_paused);
+        assert_eq!(snap.position_ms, 2_000);
+        // It goes on where it stopped.
+        snap.apply_event(&status("playing"), 9_000);
+        assert!(snap.is_playing && !snap.is_buffering);
+        assert_eq!((snap.position_ms, snap.position_timestamp_ms), (2_000, 9_000));
+        snap.apply_event(&status("paused"), 10_000);
+        assert!(!snap.is_playing && snap.is_paused);
+        assert_eq!(snap.position_ms, 3_000);
+    }
+
+    #[test]
+    fn a_wrong_clock_does_not_move_the_song() {
+        // Ours is 2 minutes ahead of Spotify's.
+        let ahead = 120_000;
+        let anchor = 1_700_000_000_000;
+        let mut clock = ServerClock::default();
+        let mut snap = SoloistPlaybackSnapshot::default();
+        // The answer to `get_state` repeats the anchor from the start of the song.
+        for (kind, after) in [("position_sync", 50), ("playback_state", 45_000)] {
+            let mut ev = json!({ "type": kind, "position": position(0, anchor) });
+            let now = anchor + ahead + after;
+            localize(&mut ev, &mut clock, ahead + 400, now);
+            snap.apply_event(&ev, now);
+            assert!((snap.position_ms - after).abs() <= 50, "{} after {after}", snap.position_ms);
+        }
     }
 }

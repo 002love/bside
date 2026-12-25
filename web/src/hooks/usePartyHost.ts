@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listenToServer } from '@/lib/appStream';
 import {
-  PARTY_HOST_STREAM_URL,
   PartyApiError,
   blockPartyGuest as apiBlockGuest,
   dismissPartyRequest as apiDismissRequest,
@@ -100,7 +100,6 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
     }
 
     let active = true;
-    let source: EventSource | null = null;
     let pollTimer: number | null = null;
 
     const clearPoll = () => {
@@ -133,31 +132,16 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
       }
     };
 
-    if (typeof EventSource !== 'undefined') {
-      try {
-        source = new EventSource(PARTY_HOST_STREAM_URL);
-        source.onopen = () => clearPoll();
-        source.onmessage = (e) => handleRaw(e.data);
-        source.addEventListener('party', (e) => handleRaw((e as MessageEvent<string>).data));
-        source.onerror = () => {
-          if (!active) return;
-          if (source && source.readyState === EventSource.CLOSED) {
-            source.close();
-            source = null;
-          }
-          startPoll();
-        };
-      } catch {
-        startPoll();
-      }
-    } else {
-      startPoll();
-    }
+    const stopListening = listenToServer({
+      on: { party: handleRaw },
+      onOpen: clearPoll,
+      onLost: startPoll,
+    });
 
     return () => {
       active = false;
       clearPoll();
-      source?.close();
+      stopListening();
     };
   }, [enabled, fetchState, commitState]);
 

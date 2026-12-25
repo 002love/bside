@@ -1,16 +1,13 @@
 use std::convert::Infallible;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::sse::{Event, KeepAlive, Sse};
-use futures_util::stream::{self, Stream, StreamExt};
-use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+use axum::response::sse::{Event, Sse};
+use futures_util::stream::Stream;
 
-use super::SSE_KEEP_ALIVE_SECS;
 use super::auth::has_cached_credentials;
+use super::stream::{Events, answer, now_and_changes};
 use crate::listen_along::{
     ListenAlongState, ResyncListenAlongRequest, StartListenAlongRequest, StopListenAlongRequest,
     UpdateListenAlongSettingsRequest, normalize_target_user_uri,
@@ -29,30 +26,16 @@ pub(in crate::web) async fn api_listen_along_state(State(state): State<AppState>
     Json(state.listen_along.state().await)
 }
 
+pub(super) async fn events(state: &AppState) -> Events {
+    let changes = state.listen_along.subscribe();
+    let now = listen_along_to_sse_event(&state.listen_along.state().await);
+    now_and_changes(now, changes, listen_along_to_sse_event)
+}
+
 pub(in crate::web) async fn api_listen_along_stream(
     State(state): State<AppState>,
-) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
-    let rx = state.listen_along.subscribe();
-    let initial = state.listen_along.state().await;
-
-    let initial_stream = stream::once(async move {
-        Ok::<Event, Infallible>(listen_along_to_sse_event(&initial))
-    });
-
-    let updates_stream = BroadcastStream::new(rx).filter_map(|item| async move {
-        match item {
-            Ok(la_state) => Some(Ok::<Event, Infallible>(listen_along_to_sse_event(
-                &la_state,
-            ))),
-            Err(BroadcastStreamRecvError::Lagged(_)) => None,
-        }
-    });
-
-    Sse::new(initial_stream.chain(updates_stream)).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
-            .text("keep-alive"),
-    )
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    answer(events(&state).await)
 }
 
 pub(in crate::web) async fn api_listen_along_start(

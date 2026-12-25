@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listenToServer } from '@/lib/appStream';
 import { reportIfLocked } from '@/lib/passwordApi';
 import type { LiveSnapshot } from '@/types/api';
 
@@ -93,7 +94,6 @@ export function useLiveFeed({
 
   useEffect(() => {
     let active = true;
-    let source: EventSource | null = null;
 
     const clearFallback = () => {
       if (fallbackTimerRef.current != null) {
@@ -125,51 +125,23 @@ export function useLiveFeed({
       }
     };
 
-    if (typeof EventSource !== 'undefined') {
-      try {
-        source = new EventSource('/api/live/stream');
-
-        source.onopen = () => {
-          clearFallback();
-        };
-
-        source.onmessage = (event) => {
-          handleEventData(event.data);
-        };
-
-        source.addEventListener('snapshot', (event) => {
-          handleEventData((event as MessageEvent<string>).data);
-        });
-
-        source.addEventListener('live', (event) => {
-          handleEventData((event as MessageEvent<string>).data);
-        });
-
-        source.addEventListener('history_added', () => onHistoryAddedRef.current?.());
-
-        source.onerror = () => {
-          if (!active) return;
-          if (source && source.readyState === EventSource.CLOSED) {
-            source.close();
-            source = null;
-            // Refused, not just interrupted: find out why now and not at the next poll.
-            void fetchSnapshot();
-          }
-          startFallback();
-        };
-      } catch {
+    const stopListening = listenToServer({
+      on: {
+        snapshot: handleEventData,
+        history_added: () => onHistoryAddedRef.current?.(),
+      },
+      onOpen: clearFallback,
+      onLost: (isRefused) => {
+        // Refused, not just interrupted: find out why now and not at the next poll.
+        if (isRefused) void fetchSnapshot();
         startFallback();
-      }
-    } else {
-      startFallback();
-    }
+      },
+    });
 
     return () => {
       active = false;
       clearFallback();
-      if (source) {
-        source.close();
-      }
+      stopListening();
     };
   }, [commitSnapshot, fetchSnapshot]);
 

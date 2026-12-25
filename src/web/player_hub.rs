@@ -895,4 +895,27 @@ mod tests {
             Some("FLAC 24-bit / 44.1 kHz")
         );
     }
+
+    #[tokio::test]
+    async fn a_song_that_waits_for_data_in_soloist_is_still_played() {
+        use crate::soloist::SoloistStateSnapshot;
+
+        let hub = PlayerHub::new(false);
+        let mut base = fades_in(0);
+        base.active_device_id = Some("soloist-dev-1".to_string());
+        hub.publish(base).await;
+        let mut soloist = SoloistStateSnapshot::unavailable();
+        soloist.device_id = Some("soloist-dev-1".to_string());
+        for (kind, status) in [("device_changed", ""), ("playback_changed", "buffering")] {
+            soloist.playback.track_uri = Some("spotify:track:0".to_string());
+            soloist.playback.apply_event(
+                &serde_json::json!({ "type": kind, "is_active": true, "status": status }),
+                1_000,
+            );
+        }
+        hub.apply_soloist_snapshot(&soloist).await;
+        let shown = hub.snapshot().await;
+        // A Jam would take anything else for a pause.
+        assert!(shown.is_playing && shown.is_buffering && !shown.is_paused);
+    }
 }

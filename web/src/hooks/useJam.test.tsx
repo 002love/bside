@@ -49,19 +49,21 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('keeps a connection open only while there is a Jam', async () => {
+it('is on while the server says so', async () => {
   expect(jam().state?.role).toBe('none');
-  expect(FakeEventSource.open).toHaveLength(0);
 
   onServer = state('host', 'My Jam');
   await act(async () => void (await jam().start()));
   expect(jam().isOn).toBe(true);
-  expect(FakeEventSource.open).toHaveLength(1);
 
   onServer = state('none');
   await act(async () => void (await jam().leave()));
   expect(jam().isOn).toBe(false);
-  expect(FakeEventSource.open).toHaveLength(0);
+
+  // Another window started one.
+  const news = new MessageEvent('jam', { data: JSON.stringify(state('host', 'Theirs')) });
+  await act(async () => void FakeEventSource.open[0].dispatchEvent(news));
+  expect(jam().state?.name).toBe('Theirs');
 });
 
 it('does not go back to an older state when an answer comes after the news', async () => {

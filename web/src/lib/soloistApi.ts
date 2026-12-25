@@ -93,7 +93,6 @@ export interface AudioOutputDevice {
   is_default: boolean;
 }
 
-export const SOLOIST_STREAM_URL = '/api/soloist/stream';
 export const SOLOIST_DASHBOARD_URL = 'https://developer.spotify.com/dashboard/soloist';
 
 export interface QualityOption {

@@ -1,17 +1,14 @@
 use std::convert::Infallible;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
-use futures_util::stream::{self, Stream, StreamExt};
+use futures_util::stream::Stream;
 use serde::{Deserialize, Serialize};
-use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
-use super::SSE_KEEP_ALIVE_SECS;
+use super::stream::{Events, answer, now_and_changes};
 use crate::spotify::{
     LyricsQuery, PlayRequest, PlayerDevice, PlayerSnapshot, RepeatMode, TrackLyrics, TrackMood,
     fetch_track_lyrics, fetch_track_mood, track_id_from_uri,
@@ -110,30 +107,16 @@ pub(in crate::web) async fn api_player_clock() -> impl IntoResponse {
     )
 }
 
+pub(super) async fn events(state: &AppState) -> Events {
+    let changes = state.player.subscribe();
+    let now = player_snapshot_to_sse_event(&state.player.snapshot().await);
+    now_and_changes(now, changes, player_snapshot_to_sse_event)
+}
+
 pub(in crate::web) async fn api_player_stream(
     State(state): State<AppState>,
-) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
-    let rx = state.player.subscribe();
-    let initial = state.player.snapshot().await;
-
-    let initial_stream = stream::once(async move {
-        Ok::<Event, Infallible>(player_snapshot_to_sse_event(&initial))
-    });
-
-    let updates_stream = BroadcastStream::new(rx).filter_map(|item| async move {
-        match item {
-            Ok(snapshot) => Some(Ok::<Event, Infallible>(player_snapshot_to_sse_event(
-                &snapshot,
-            ))),
-            Err(BroadcastStreamRecvError::Lagged(_)) => None,
-        }
-    });
-
-    Sse::new(initial_stream.chain(updates_stream)).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
-            .text("keep-alive"),
-    )
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    answer(events(&state).await)
 }
 
 pub(in crate::web) async fn api_player_devices(State(state): State<AppState>) -> Json<PlayerDevicesResponse> {
