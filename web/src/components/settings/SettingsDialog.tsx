@@ -20,9 +20,11 @@ import { LinksSettings } from '@/components/settings/LinksSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
 import { LyricsSettings } from '@/components/settings/LyricsSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
+import { PlayerSettings } from '@/components/settings/PlayerSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
 import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui/motion';
 import { useListenAlongState } from '@/headless';
+import { useSoloist } from '@/hooks/useSoloist';
 import { useUpdates } from '@/hooks/useUpdates';
 import { useCoverAccent } from '@/lib/extractColor';
 import { SETTINGS_TABS, nextTabIndex, type SettingsTab } from '@/lib/settingsUi';
@@ -100,7 +102,13 @@ export function SettingsDialog({
   onSignedOut,
 }: SettingsDialogProps) {
   const listenAlong = useListenAlongState();
+  const soloist = useSoloist();
   const updates = useUpdates();
+  const playerTabVisible = Boolean(soloist.status?.available);
+  const visibleTabs = playerTabVisible
+    ? SETTINGS_TABS
+    : SETTINGS_TABS.filter((item) => item !== 'player');
+  const activeTab: SettingsTab = visibleTabs.includes(tab) ? tab : 'account';
   const hostPalette = useCoverAccent(
     listenAlong.target?.cover_url,
     listenAlong.target?.track_uri || listenAlong.target?.user_uri,
@@ -113,7 +121,7 @@ export function SettingsDialog({
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   const selectTab = (next: SettingsTab, focus = false) => {
-    if (next !== tab) {
+    if (next !== activeTab) {
       setScrolled(false);
       onTabChange(next);
     }
@@ -121,15 +129,15 @@ export function SettingsDialog({
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = nextTabIndex(SETTINGS_TABS.indexOf(tab), event.key, SETTINGS_TABS.length);
+    const next = nextTabIndex(visibleTabs.indexOf(activeTab), event.key, visibleTabs.length);
     if (next == null) return;
     event.preventDefault();
-    selectTab(SETTINGS_TABS[next], true);
+    selectTab(visibleTabs[next], true);
   };
 
   useEffect(() => {
-    if (open) tabRefs.current[tab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
-  }, [open, tab]);
+    if (open) tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [open, activeTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -145,7 +153,7 @@ export function SettingsDialog({
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [open, tab]);
+  }, [open, activeTab]);
 
   const name = profile?.display_name || profile?.username;
   const labels: Record<SettingsTab, ReactNode> = {
@@ -161,6 +169,18 @@ export function SettingsDialog({
       </>
     ) : (
       'Account'
+    ),
+    player: (
+      <>
+        Player
+        {soloist.status?.phase === 'ready' && soloist.status.playback.is_active && (
+          <PixelEq
+            active={soloist.status.playback.is_playing}
+            color="var(--accent-ember)"
+            className="h-2.5 shrink-0"
+          />
+        )}
+      </>
     ),
     'listen-along': (
       <>
@@ -191,7 +211,7 @@ export function SettingsDialog({
   };
 
   let page: ReactNode;
-  switch (tab) {
+  switch (activeTab) {
     case 'account':
       page = (
         <AccountSettings
@@ -201,6 +221,9 @@ export function SettingsDialog({
           onSignedOut={onSignedOut}
         />
       );
+      break;
+    case 'player':
+      page = <PlayerSettings />;
       break;
     case 'listen-along':
       page = <ListenAlongSettings profile={profile} liveFriends={liveFriends} />;
@@ -243,7 +266,7 @@ export function SettingsDialog({
                 returnFocusRef.current =
                   document.activeElement instanceof HTMLElement ? document.activeElement : null;
                 event.preventDefault();
-                tabRefs.current[tab]?.focus({ preventScroll: true });
+                tabRefs.current[activeTab]?.focus({ preventScroll: true });
               }}
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
@@ -290,8 +313,8 @@ export function SettingsDialog({
                       style={{ '--fade': '28px' } as CSSProperties}
                       className="isolate flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] max-lg:[mask-image:linear-gradient(90deg,transparent,#000_8px,#000_calc(100%-var(--fade)),transparent)] max-lg:px-2 max-lg:pr-7 [&::-webkit-scrollbar]:hidden"
                     >
-                      {SETTINGS_TABS.map((key) => {
-                        const active = key === tab;
+                      {visibleTabs.map((key) => {
+                        const active = key === activeTab;
                         return (
                           <button
                             key={key}
@@ -345,11 +368,11 @@ export function SettingsDialog({
 
                   <div
                     // A page starts at its top, wherever the last one was left.
-                    key={tab}
+                    key={activeTab}
                     ref={panelRef}
                     id="settings-panel"
                     role="tabpanel"
-                    aria-labelledby={`settings-tab-${tab}`}
+                    aria-labelledby={`settings-tab-${activeTab}`}
                     className="h-full animate-[bsideFadeIn_180ms_ease-out] overflow-x-hidden overflow-y-auto overscroll-contain pt-[var(--settings-bar)]"
                   >
                     {page}

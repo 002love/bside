@@ -43,6 +43,7 @@ use crate::db::Database;
 use crate::jam::JamManager;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::soloist::SoloistManager;
 use crate::update::Distribution;
 use crate::web::relay::party::run_own_relay;
 use crate::web::{
@@ -111,6 +112,7 @@ pub struct DemoRuntime {
     pub listen_along: Arc<ListenAlongManager>,
     pub party: Arc<PartyManager>,
     pub jam: Arc<JamManager>,
+    pub soloist: Arc<SoloistManager>,
     pub sim: Arc<LiveSim>,
     art: Arc<ArtState>,
     wake: Arc<Notify>,
@@ -186,6 +188,8 @@ impl DemoRuntime {
             now_ms,
         );
 
+        let soloist = SoloistManager::demo(db_path.clone());
+
         live.set_account_profile(Some(sim.account().clone())).await;
         player.publish().await;
         sim.step(now_ms).await;
@@ -201,6 +205,7 @@ impl DemoRuntime {
             listen_along,
             party,
             jam: Arc::new(jam),
+            soloist,
             sim,
             art: Arc::new(ArtState {
                 registry: dataset.art,
@@ -263,6 +268,7 @@ impl DemoRuntime {
                 updates: None,
                 server_choice: None,
                 autostart: None,
+                soloist: Some(Arc::clone(&self.soloist)),
                 password: None,
                 library: Some(Arc::new(DemoLibrary::new(
                     Arc::clone(&self.catalog),

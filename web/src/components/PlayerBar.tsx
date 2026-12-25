@@ -57,6 +57,7 @@ import type {
 } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
+import { useSoloist } from '@/hooks/useSoloist';
 import { useCoverAccent } from '@/lib/extractColor';
 import { jamButtons } from '@/lib/jamApi';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
@@ -145,6 +146,8 @@ export interface PlayerBarProps {
   onOpenThing?: (uri: string) => void;
   /** Reports whether one of the bar's popovers is open, so the fullscreen chrome stays up. */
   onPopoverOpenChange?: (open: boolean) => void;
+  /** Opens Settings directly on the built-in Player tab. */
+  onOpenPlayerSettings?: () => void;
 }
 
 function formatFriendlyError(code: string, message: string): string {
@@ -482,11 +485,13 @@ export const PlayerBar = memo(function PlayerBar({
   onToggleQueue,
   onOpenThing,
   onPopoverOpenChange,
+  onOpenPlayerSettings,
 }: PlayerBarProps) {
   const jamState = jam?.isOn ? jam.state : null;
   const { canMove, canChangeModes } = jamButtons(jamState);
   const player = usePlayerStateSafe();
   const listenAlong = useListenAlongStateSafe();
+  const soloist = useSoloist();
   const positionMsRef = useRef(0);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
@@ -1684,6 +1689,15 @@ export const PlayerBar = memo(function PlayerBar({
                     const isActive =
                       device.id === activeDevice?.id || device.is_active;
                     const unavailable = device.is_restricted || device.is_offline;
+                    const isBuiltIn =
+                      Boolean(soloist.status?.device_id) &&
+                      device.id === soloist.status?.device_id;
+                    const builtInSpec =
+                      isBuiltIn && isActive
+                        ? (player.snapshot?.audio_quality?.label ??
+                          soloist.status?.playback.stream?.label ??
+                          null)
+                        : null;
 
                     return (
                       <button
@@ -1718,7 +1732,8 @@ export const PlayerBar = memo(function PlayerBar({
                             {device.name}
                           </div>
                           <div className="truncate text-[12px] text-[var(--ink-muted)]">
-                            {formatDeviceTypeLabel(device.device_type)}
+                            {isBuiltIn ? 'This app' : formatDeviceTypeLabel(device.device_type)}
+                            {builtInSpec ? ` · ${builtInSpec}` : ''}
                             {device.is_private_session ? ' · Private session' : ''}
                             {device.is_restricted ? ' · Restricted' : ''}
                             {device.is_offline ? ' · Offline' : ''}
@@ -1740,6 +1755,27 @@ export const PlayerBar = memo(function PlayerBar({
                   })}
                 </div>
               )}
+              {soloist.status?.available &&
+                soloist.status.supported &&
+                onOpenPlayerSettings && (
+                  <div className="mt-1.5 border-t border-[var(--hairline)] pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDevicesOpen(false);
+                        onOpenPlayerSettings();
+                      }}
+                      className="tactile-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+                    >
+                      <span>
+                        {soloist.status.phase === 'ready'
+                          ? 'Built-in player settings'
+                          : 'Play right inside bside'}
+                      </span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    </button>
+                  </div>
+                )}
             </div>
           </>
         )}

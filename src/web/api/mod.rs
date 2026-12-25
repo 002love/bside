@@ -12,6 +12,7 @@ pub(super) mod player;
 pub(super) mod query;
 pub(super) mod server;
 pub(super) mod social;
+pub(super) mod soloist;
 pub(super) mod stats;
 pub(super) mod update;
 
