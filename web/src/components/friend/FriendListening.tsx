@@ -20,6 +20,7 @@ import {
 } from '@/components/friend/parts';
 import { sameUser, type FriendPerson } from '@/components/friend/people';
 import type { ResourceView } from '@/components/friend/useScopedResource';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { PixelEq } from '@/components/PixelEq';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
@@ -111,6 +112,8 @@ export function FriendListening({
                 openTrackMenu(event, {
                   trackUri: track.track_uri,
                   trackName: track.track_name,
+                  artistNames: track.artist_name,
+                  coverUrl: track.cover_url,
                   spotifyUrl: track.spotify_url,
                 })
               }
@@ -173,6 +176,8 @@ export function FriendListening({
                     openTrackMenu(event, {
                       trackUri: listen.track_uri,
                       trackName: listen.track_name,
+                      artistNames: listen.artist_name,
+                      coverUrl: listen.cover_url,
                       spotifyUrl: listen.spotify_url,
                       userUri: listen.user_uri,
                       userName: person.name,
@@ -325,7 +330,7 @@ function Rank({ value }: { value: number }) {
 
 function PlayCount({ plays }: { plays: number }) {
   return (
-    <span className="shrink-0 text-[13px] text-[var(--ink-secondary)] tabular-nums">
+    <span className="min-w-[56px] shrink-0 text-right text-[13px] text-[var(--ink-secondary)] tabular-nums">
       {plays.toLocaleString()} {plays === 1 ? 'play' : 'plays'}
     </span>
   );
@@ -397,6 +402,14 @@ function TopTrackRow({
       <TrackText name={track.track_name} url={track.spotify_url || null}>
         {track.artist_name}
       </TrackText>
+      <RowSaveButton
+        song={{
+          uri: track.track_uri,
+          name: track.track_name,
+          artistNames: track.artist_name,
+          coverUrl: track.cover_url,
+        }}
+      />
       <PlayCount plays={track.play_count} />
     </li>
   );
@@ -478,6 +491,15 @@ function RecentPlayRow({
       ) : (
         <span className={contextClass}>{contextContent}</span>
       )}
+
+      <RowSaveButton
+        song={{
+          uri: listen.track_uri,
+          name: listen.track_name,
+          artistNames: listen.artist_name,
+          coverUrl: listen.cover_url,
+        }}
+      />
 
       <span className="flex w-[62px] shrink-0 justify-end text-right text-[13px] text-[var(--ink-secondary)] tabular-nums">
         {playing ? (

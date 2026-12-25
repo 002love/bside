@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
@@ -525,9 +526,9 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
   );
 }
 
-/** Number, song, album, plays and length. Narrow pages leave out the album, phones the length too. */
+/** Number, song, album, the plus, plays and length. Narrow pages leave out the album, phones the length too. */
 const SONG_COLUMNS =
-  'grid grid-cols-[28px_minmax(0,1fr)_32px] items-center gap-3 @xl:grid-cols-[36px_minmax(0,1fr)_84px_48px] @3xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.5fr)_84px_48px]';
+  'grid grid-cols-[28px_minmax(0,1fr)_18px_32px] items-center gap-3 @xl:grid-cols-[36px_minmax(0,1fr)_18px_84px_48px] @3xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.5fr)_18px_84px_48px]';
 
 interface PlaylistTrackRowProps {
   track: RebuiltTrack;
@@ -580,6 +581,8 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
         openTrackMenu(e, {
           trackUri: track.track_uri,
           trackName: track.track_name,
+          artistNames: track.all_artists,
+          coverUrl: track.cover_url,
           spotifyUrl: trackUrl,
           contextUri: playableContextUri,
           contextType: headerContextType,
@@ -700,6 +703,15 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       <div className="hidden min-w-0 truncate text-[13px] text-[var(--ink-secondary)] @3xl:block">
         {track.album_name || '—'}
       </div>
+
+      <RowSaveButton
+        song={{
+          uri: track.track_uri,
+          name: track.track_name,
+          artistNames: track.all_artists,
+          coverUrl: track.cover_url,
+        }}
+      />
 
       {/* Plays, compared to the most played song */}
       <div className="flex items-center justify-end gap-2">
@@ -1421,6 +1433,7 @@ function Rebuilt({
                     <span className="text-center">#</span>
                     <span>Song</span>
                     <span className="hidden @3xl:block">Album</span>
+                    <span />
                     <span className="text-right">Plays</span>
                     <span className="hidden text-right @xl:block">Time</span>
                   </div>

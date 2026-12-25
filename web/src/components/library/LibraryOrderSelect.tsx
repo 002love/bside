@@ -8,12 +8,15 @@ export function LibraryOrderSelect<T extends string>({
   value,
   options,
   align = 'end',
+  isShort = false,
   onChange,
 }: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
   align?: 'start' | 'end';
+  /** Only the sign on phones. */
+  isShort?: boolean;
   onChange: (value: T) => void;
 }) {
   return (
@@ -22,8 +25,19 @@ export function LibraryOrderSelect<T extends string>({
         aria-label={label}
         className="tactile-press flex h-10 cursor-pointer items-center gap-2 rounded-[4px] text-[14px] text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none data-[state=open]:text-white"
       >
-        <ArrowDownUp aria-hidden="true" className="h-4 w-4" />
-        <SelectValue />
+        {isShort ? (
+          <span className="flex items-center gap-2 max-sm:h-11 max-sm:w-11 max-sm:justify-center">
+            <ArrowDownUp aria-hidden="true" className="h-4 w-4 max-sm:h-[21px] max-sm:w-[21px]" />
+            <span className="max-sm:sr-only">
+              <SelectValue />
+            </span>
+          </span>
+        ) : (
+          <>
+            <ArrowDownUp aria-hidden="true" className="h-4 w-4" />
+            <SelectValue />
+          </>
+        )}
       </RadixSelect.Trigger>
       <SelectContent align={align}>
         {options.map((option) => (

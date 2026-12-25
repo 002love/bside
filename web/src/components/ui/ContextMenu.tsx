@@ -12,20 +12,30 @@ import {
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  CircleMinus,
   Copy,
   Disc3,
   ExternalLink,
   UserRound,
   Headphones,
   ListMusic,
+  ListPlus,
   ListVideo,
   MicVocal,
   Pause,
   Play,
 } from 'lucide-react';
+import { tellProblem } from '@/components/library/edit/notice';
+import { openPicker } from '@/components/library/edit/picker';
+import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { ThingArt } from '@/components/library/ThingArt';
+import { MenuSheet, type SheetSubject } from '@/components/ui/MenuSheet';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
+import { useIsPhone } from '@/hooks/useIsPhone';
+import { saveSong } from '@/lib/libraryEdits';
+import { canSave, useSavedSong } from '@/lib/savedSongs';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
 
 export type ContextMenuEntry =
@@ -52,11 +62,29 @@ export interface ContextMenuProps {
   onClose: () => void;
   /** Opened with the keyboard: the first entry takes the focus and gives it back at the end. */
   takesFocus?: boolean;
+  /** What it is about, which phones show on top of it. */
+  subject?: SheetSubject | null;
 }
 
 const VIEWPORT_PADDING = 8;
 
-export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: ContextMenuProps) {
+/** A menu at the pointer. On phones it comes up from the bottom. */
+export function ContextMenu({ subject, ...menu }: ContextMenuProps) {
+  if (!useIsPhone()) return <FloatingMenu {...menu} />;
+  const { open, items, onClose } = menu;
+  return (
+    <MenuSheet open={open && items.length > 0} items={items} subject={subject} onClose={onClose} />
+  );
+}
+
+function FloatingMenu({
+  open,
+  x,
+  y,
+  items,
+  onClose,
+  takesFocus = false,
+}: Omit<ContextMenuProps, 'subject'>) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>({
     left: x,
@@ -68,9 +96,9 @@ export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: 
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const rect = menuRef.current?.getBoundingClientRect();
-    const width = rect?.width ?? 220;
-    const height = rect?.height ?? 240;
+    // Not the rectangle on the screen, which is smaller while it opens.
+    const width = menuRef.current?.offsetWidth ?? 220;
+    const height = menuRef.current?.offsetHeight ?? 240;
 
     const clampedLeft = Math.max(
       VIEWPORT_PADDING,
@@ -230,6 +258,9 @@ export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: 
 export interface TrackContextMenuTarget {
   trackUri?: string | null;
   trackName?: string | null;
+  /** For the top of the menu on phones. Without the names they come from `artists`. */
+  artistNames?: string | null;
+  coverUrl?: string | null;
   spotifyUrl?: string | null;
   userUri?: string | null;
   userName?: string | null;
@@ -242,6 +273,10 @@ export interface TrackContextMenuTarget {
   album?: { uri: string; name: string } | null;
   /** How to play it, where something follows after it. Otherwise it is played alone. */
   onPlay?: () => void;
+  /** What the list says that the song comes from. Without it the menu looks it up. */
+  isSaved?: boolean | null;
+  /** Only in lists of a playlist the account may change. */
+  onRemoveFromPlaylist?: () => void;
   onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }
@@ -277,10 +312,15 @@ export function TrackContextMenu({
   const openPage = useOpenPage();
   const player = usePlayerState();
   const listenAlong = useListenAlongState();
+  const isSaved = useSavedSong(target?.trackUri, target?.isSaved);
+  const { trackName, coverUrl } = target ?? {};
+  const artistNames =
+    target?.artistNames ?? target?.artists?.map((artist) => artist.name).join(', ');
 
   const items = useMemo<ContextMenuEntry[]>(() => {
     if (!target) return [];
 
+    const songItems: ContextMenuEntry[] = [];
     const primaryItems: ContextMenuEntry[] = [];
     const pageItems: ContextMenuEntry[] = [];
     const secondaryItems: ContextMenuEntry[] = [];
@@ -290,7 +330,7 @@ export function TrackContextMenu({
     const isThisPlaying = isThisTrack && player.isPlaying && !player.isPaused;
 
     if (trackUri) {
-      primaryItems.push({
+      songItems.push({
         type: 'item',
         id: 'play-pause',
         label: isThisPlaying ? 'Pause' : 'Play',
@@ -310,7 +350,7 @@ export function TrackContextMenu({
         },
       });
 
-      primaryItems.push({
+      songItems.push({
         type: 'item',
         id: 'add-to-queue',
         label: 'Add to queue',
@@ -318,6 +358,45 @@ export function TrackContextMenu({
         onSelect: () => {
           void player.addToQueue(trackUri);
         },
+      });
+    }
+
+    // Both belong to the library, so there is none of it without one.
+    if (openPage && canSave(trackUri)) {
+      songItems.push({
+        type: 'item',
+        id: 'add-to-playlist',
+        label: 'Add to playlist',
+        icon: <ListPlus />,
+        onSelect: () => {
+          openPicker({
+            songUri: trackUri,
+            songName: trackName ?? 'this song',
+            artistNames,
+            coverUrl,
+            anchor: { x, y },
+          });
+        },
+      });
+
+      songItems.push({
+        type: 'item',
+        id: 'save',
+        label: isSaved ? 'Remove from Liked Songs' : 'Save to Liked Songs',
+        icon: isSaved ? <CheckSign className="text-[var(--accent-ember)]" /> : <PlusSign />,
+        onSelect: () => {
+          saveSong(trackUri, !isSaved).catch(tellProblem);
+        },
+      });
+    }
+
+    if (target.onRemoveFromPlaylist) {
+      songItems.push({
+        type: 'item',
+        id: 'remove-from-playlist',
+        label: 'Remove from this playlist',
+        icon: <CircleMinus />,
+        onSelect: target.onRemoveFromPlaylist,
       });
     }
 
@@ -423,11 +502,13 @@ export function TrackContextMenu({
       });
     }
 
-    const groups = [primaryItems, pageItems, secondaryItems].filter((group) => group.length > 0);
+    const groups = [songItems, primaryItems, pageItems, secondaryItems].filter(
+      (group) => group.length > 0,
+    );
     return groups.flatMap((group, index): ContextMenuEntry[] =>
       index === 0 ? group : [{ type: 'divider', id: `divider-${index}` }, ...group],
     );
-  }, [target, player, listenAlong, openPage]);
+  }, [target, player, listenAlong, openPage, isSaved, x, y, trackName, artistNames, coverUrl]);
 
   return (
     <ContextMenu
@@ -437,6 +518,17 @@ export function TrackContextMenu({
       items={items}
       onClose={onClose}
       takesFocus={takesFocus}
+      subject={
+        trackName
+          ? {
+              name: trackName,
+              detail: artistNames,
+              art: coverUrl && (
+                <ThingArt kind="album" imageUrl={coverUrl} className="h-full w-full" />
+              ),
+            }
+          : null
+      }
     />
   );
 }
@@ -480,8 +572,10 @@ export function useTrackContextMenu() {
     [],
   );
 
+  // From the bottom it needs a moment to go out of sight.
+  const isPhone = useIsPhone();
   const contextMenu =
-    state.open && state.target ? (
+    state.target && (state.open || isPhone) ? (
       <TrackContextMenu
         open={state.open}
         x={state.x}

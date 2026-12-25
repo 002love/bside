@@ -1,5 +1,6 @@
 mod auth;
 pub mod catalog;
+pub mod changes;
 mod collection;
 mod crossfade;
 mod dj;

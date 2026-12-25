@@ -12,6 +12,7 @@ const thing = (name: string, addedAtMs: number | null = null): LibraryItem => ({
   detail: '',
   imageUrl: null,
   addedAtMs,
+  card: null,
 });
 const folder = (name: string, playlists: [string, number | null][]): LibraryItem => ({
   type: 'folder',
@@ -47,7 +48,7 @@ describe('inOrder', () => {
     null,
   );
 
-  it('puts what was played last first and leaves the rest in the order of Spotify', () => {
+  it('puts what was played last first and leaves the rest in their own order', () => {
     expect(names(inOrder(items, 'played', playedAt))).toEqual(['Night', 'a10', 'b', 'Älbum', 'a2']);
   });
 
@@ -55,15 +56,22 @@ describe('inOrder', () => {
     expect(names(inOrder(items, 'added', playedAt))).toEqual(['Night', 'a10', 'b', 'Älbum', 'a2']);
   });
 
+  it('has empty folders on top, where a new one is found', () => {
+    const withNew = [...items, folder('New', []), folder('Newer', [])];
+    expect(names(inOrder(withNew, 'played', playedAt)).slice(0, 2)).toEqual(['New', 'Newer']);
+    expect(names(inOrder(withNew, 'added', playedAt))[0]).toBe('New');
+    expect(names(inOrder(withNew, 'name', playedAt)).at(-3)).toBe('New');
+  });
+
   it('sorts names like a person would', () => {
     expect(names(inOrder(items, 'name', playedAt))).toEqual(['a2', 'a10', 'Älbum', 'b', 'Night']);
   });
 
-  it('leaves the order of Spotify alone, also in the list it was given', () => {
+  it('keeps the order of the library, also in the list it was given', () => {
     const given = names(items);
     inOrder(items, 'name', playedAt);
     expect(names(items)).toEqual(given);
-    expect(names(inOrder(items, 'spotify', playedAt))).toEqual(given);
+    expect(names(inOrder(items, 'own', playedAt))).toEqual(given);
   });
 });
 
@@ -86,6 +94,9 @@ describe('playedAtOf', () => {
 describe('readLibraryOrder', () => {
   it('falls back to what was played last', () => {
     expect(readLibraryOrder('name')).toBe('name');
+    expect(readLibraryOrder('own')).toBe('own');
+    // What it was called before folders and their order were bside's own.
+    expect(readLibraryOrder('spotify')).toBe('own');
     expect(readLibraryOrder('size')).toBe('played');
     expect(readLibraryOrder(null)).toBe('played');
   });

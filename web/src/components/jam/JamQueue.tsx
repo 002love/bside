@@ -3,6 +3,7 @@ import { GripVertical, X } from 'lucide-react';
 import { Reorder, useDragControls } from 'motion/react';
 import { CoverArt } from '@/components/CoverArt';
 import { AddSong } from '@/components/jam/AddSong';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { AddedBy } from '@/components/room/AddedBy';
 import type { UseJamResult } from '@/hooks/useJam';
 import { cn } from '@/lib/utils';
@@ -202,6 +203,14 @@ function SongRow({
           {song.artist_name}
         </div>
       </div>
+      <RowSaveButton
+        song={{
+          uri: song.uri,
+          name: song.name,
+          artistNames: song.artist_name,
+          coverUrl: song.cover_url,
+        }}
+      />
       <AddedBy
         name={song.added_by}
         imageUrl={faceUrl}

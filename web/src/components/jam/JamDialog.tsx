@@ -43,6 +43,8 @@ export function JamDialog({
               <Dialog.Content
                 forceMount
                 asChild
+                // The page behind it has keys of its own.
+                onKeyDown={(event) => event.stopPropagation()}
                 // A key that is still held down must not press the first button.
                 onOpenAutoFocus={(event) => {
                   event.preventDefault();

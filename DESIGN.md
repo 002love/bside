@@ -18,11 +18,21 @@
 - A new page never asks for the size of the window. Its place is a container: use `@container/page` steps like `@3xl/page:`. The one exception is the page of a party, whose big screen has to get out of it.
 - The left panel is the sections and, below a hairline, everything one has in the library, with folders that open in place. Shrunk it is a strip of covers with tooltips. Under 1100px it is always the strip, and opens over the page.
 - Spotify's DJ stands below Liked Songs, there and in the Library. It has no page, so pressing it plays or pauses it, and a play sign under the pointer says so.
+- Folders, their order and pins are bside's own, and Spotify never hears of them. Pinned playlists stand below Liked Songs and the DJ and are not shown again on the top level.
+- Whatever can be dragged can also be moved with Alt and the arrows, or with "Move to folder" in its menu. A thin line in the color of the cover shows where it lands.
 - The right panel stands next to the page from 1280px. Below that, and over the fullscreen player, it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
 - Both can be resized by their inner edge (`PanelEdge.tsx`), which shows nothing but a lighter hairline. The page keeps 480px, and the right panel gives way first. During a drag the width goes straight to the element, never through React.
 - What the panels look like is remembered on the computer. A narrow window changes what is shown, never what was chosen.
 - One search field for everything is above every page (`TopBar.tsx`), with back and forward next to it. No page gets a second one for finding music. Only a Jam and a party fill the whole place, without the field and the right panel.
 - Going back brings a page back to where it was scrolled to. Put a new page into `PagePlace`, which sees to that.
+
+### Changing the Library (`web/src/components/library/edit/`)
+- A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
+- Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
+- Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
+- Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).
+- Only what cannot be taken back asks first: deleting a playlist or a folder.
+- On phones the Library is a list, not tiles. Three dots open the menu there, and so does holding a finger on a row. Menus, the list of playlists and dialogs of that kind come up from the bottom as a `Sheet`, with what they are about on top.
 
 ### Hard Rules (Anti-Slop & Anti-Washed-Out)
 1. **True Deep Dark, NEVER muddy gray**:

@@ -9,6 +9,8 @@ export interface SectionBarProps {
   onTabChange: (tab: NavKey) => void;
   /** A detail page has taken over the screen on phones and brings its own way back. */
   hiddenOnPhones?: boolean;
+  /** The controls fit next to the title on phones, and the words have a line of their own there. */
+  hasShortControls?: boolean;
   /** What the pages below are limited to, e.g. people and period. */
   children?: ReactNode;
 }
@@ -22,6 +24,7 @@ export const SectionBar = memo(function SectionBar({
   activeTab,
   onTabChange,
   hiddenOnPhones,
+  hasShortControls = false,
   children,
 }: SectionBarProps) {
   const wordsRef = useRef<HTMLElement>(null);
@@ -41,17 +44,33 @@ export const SectionBar = memo(function SectionBar({
     <header
       className={cn(
         'flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 pt-3 pb-4 lg:px-8 lg:pt-1 lg:pb-5',
+        hasShortControls && 'max-sm:gap-y-0 max-sm:px-5 max-sm:pb-2',
         hiddenOnPhones && 'max-md:hidden',
       )}
     >
-      <div className="flex min-w-0 flex-auto items-center gap-8 max-sm:basis-full max-sm:gap-6">
-        <h1 className="font-display text-[34px] leading-none font-bold tracking-[-0.03em] text-white max-sm:text-[28px]">
+      <div
+        className={cn(
+          'flex min-w-0 flex-auto items-center gap-8',
+          hasShortControls ? 'max-sm:contents' : 'max-sm:basis-full max-sm:gap-6',
+        )}
+      >
+        <h1
+          className={cn(
+            'font-display text-[34px] leading-none font-bold tracking-[-0.03em] text-white',
+            hasShortControls
+              ? 'max-sm:-order-1 max-sm:flex max-sm:h-11 max-sm:items-center max-sm:text-[30px]'
+              : 'max-sm:text-[28px]',
+          )}
+        >
           {section.label}
         </h1>
         <nav
           ref={wordsRef}
           aria-label={`Pages in ${section.label}`}
-          className="flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={cn(
+            'flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+            hasShortControls && 'max-sm:order-1 max-sm:basis-full',
+          )}
         >
           {section.tabs.map(({ value, label }) => (
             <button

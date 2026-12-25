@@ -11,6 +11,8 @@ use crate::spotify::ServiceError;
 struct Kept<V> {
     value: Arc<V>,
     until: Instant,
+    /// bside changed it here after a change at Spotify, and does not know every detail.
+    is_guess: bool,
 }
 
 /// One place per question. Whoever asks holds it, so the others wait for the same answer instead
@@ -46,9 +48,34 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
         F: FnOnce() -> A,
         A: Future<Output = Result<V, LibraryError>>,
     {
+        self.get_with(key, false, ask).await
+    }
+
+    /// The same, for whom a guess will do.
+    pub async fn get_or_guess<F, A>(&self, key: K, ask: F) -> Result<Found<V>, LibraryError>
+    where
+        F: FnOnce() -> A,
+        A: Future<Output = Result<V, LibraryError>>,
+    {
+        self.get_with(key, true, ask).await
+    }
+
+    async fn get_with<F, A>(
+        &self,
+        key: K,
+        guess_will_do: bool,
+        ask: F,
+    ) -> Result<Found<V>, LibraryError>
+    where
+        F: FnOnce() -> A,
+        A: Future<Output = Result<V, LibraryError>>,
+    {
         let place = self.place(key);
         let mut kept = place.lock().await;
-        if let Some(kept) = kept.as_ref().filter(|kept| Instant::now() < kept.until) {
+        if let Some(kept) = kept
+            .as_ref()
+            .filter(|kept| Instant::now() < kept.until && (guess_will_do || !kept.is_guess))
+        {
             return Ok(Found {
                 value: Arc::clone(&kept.value),
                 is_new: false,
@@ -62,6 +89,7 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
                 *kept = Some(Kept {
                     value: Arc::clone(&value),
                     until,
+                    is_guess: false,
                 });
                 Ok(Found {
                     value,
@@ -82,6 +110,28 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
                 })
                 .ok_or(err),
         }
+    }
+
+    /// Takes over a change that was just made at Spotify, if the thing is remembered. A guess is
+    /// asked for again the next time.
+    pub async fn change(
+        &self,
+        key: &K,
+        is_guess: bool,
+        change: impl FnOnce(&mut V),
+    ) -> Option<Arc<V>>
+    where
+        V: Clone,
+    {
+        let place = {
+            let places = self.places.lock().expect("remembered answers");
+            Arc::clone(&places.get(key)?.0)
+        };
+        let mut kept = place.lock().await;
+        let kept = kept.as_mut()?;
+        change(Arc::make_mut(&mut kept.value));
+        kept.is_guess |= is_guess;
+        Some(Arc::clone(&kept.value))
     }
 
     pub fn forget(&self, key: &K) {

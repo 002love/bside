@@ -47,6 +47,26 @@ impl Database {
         Ok(())
     }
 
+    /// Notes songs that were saved or taken out here. Says how many of them that changed.
+    pub fn change_liked_tracks(&self, uris: &[String], saved: bool, now_ms: i64) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut changed = 0;
+        for uri in uris {
+            changed += match saved {
+                true => tx.execute(
+                    "INSERT OR IGNORE INTO own_liked_tracks (track_uri, synced_at_ms) VALUES (?1, ?2)",
+                    params![uri, now_ms],
+                )?,
+                false => tx.execute(
+                    "DELETE FROM own_liked_tracks WHERE track_uri = ?1",
+                    params![uri],
+                )?,
+            };
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     pub fn liked_track_uris(&self) -> Result<HashSet<String>> {
         let mut stmt = self
             .conn

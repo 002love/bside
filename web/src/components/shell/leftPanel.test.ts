@@ -2,17 +2,17 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { LibraryEntry, LibraryFolder, LibraryPlaylist } from '@/types/library';
+import type { Library, LibraryEntry, LibraryFolder, LibraryPlaylist } from '@/types/library';
 import { LIKED_SONGS_URI } from '@/types/library';
 import {
   countSongs,
   panelRows,
-  readOpenFolders,
   stepInTree,
   stripRows,
   useLeftPanel,
   type LeftPanelResult,
 } from './leftPanel';
+import { readOpenFolders } from '@/components/library/openFolders';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -41,11 +41,19 @@ const ENTRIES = [
   playlist('golden'),
   playlist('not mine', maya),
 ];
-const brief = (rows: ReturnType<typeof panelRows>) => rows.map((r) => `${'  '.repeat(r.depth)}${r.name}: ${r.detail}`);
+const library = (entries: LibraryEntry[], more: Partial<Library> = {}): Library => ({
+  entries,
+  liked_total: null,
+  pins: [],
+  is_current: true,
+  ...more,
+});
+const brief = (rows: ReturnType<typeof panelRows>) =>
+  rows.map((r) => `${'  '.repeat(r.depth)}${r.name}: ${r.detail}${r.isPinned ? ', pinned' : ''}`);
 
 describe('panelRows', () => {
   it('shows own playlists and closed folders below Liked Songs and the DJ', () => {
-    expect(brief(panelRows(ENTRIES, 1204, new Set()))).toEqual([
+    expect(brief(panelRows(library(ENTRIES, { liked_total: 1204 }), new Set()))).toEqual([
       'Liked Songs: 1,204 songs',
       'DJ: Picks songs for you',
       'Folder night: 2 playlists',
@@ -54,7 +62,7 @@ describe('panelRows', () => {
   });
 
   it('shows what an open folder holds in place, also what others made', () => {
-    expect(brief(panelRows(ENTRIES, 1, new Set(['night', 'deep'])))).toEqual([
+    expect(brief(panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['night', 'deep'])))).toEqual([
       'Liked Songs: 1 song',
       'DJ: Picks songs for you',
       'Folder night: 2 playlists',
@@ -66,17 +74,46 @@ describe('panelRows', () => {
   });
 
   it('keeps an open folder in a closed one out of sight', () => {
-    expect(panelRows(ENTRIES, 1, new Set(['deep']))).toHaveLength(4);
+    expect(panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['deep']))).toHaveLength(4);
   });
 
   it('has a different key for the same playlist in two folders', () => {
     const twice = [folder('a', [playlist('x')]), folder('b', [playlist('x')]), playlist('x')];
-    const keys = panelRows(twice, null, new Set(['a', 'b'])).map((row) => row.key);
+    const keys = panelRows(library(twice), new Set(['a', 'b'])).map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  it('shows pins of anyone below the DJ, and not again further down', () => {
+    const pins = [playlist('theirs', maya), playlist('golden'), playlist('walk')];
+    const rows = panelRows(library(ENTRIES, { pins }), new Set(['night', 'deep']));
+    expect(brief(rows)).toEqual([
+      'Liked Songs: ',
+      'DJ: Picks songs for you',
+      'theirs: by maya, pinned',
+      'golden: 28 songs, pinned',
+      'walk: 28 songs, pinned',
+      'Folder night: 2 playlists',
+      '  drive: by maya',
+      '  Folder deep: 1 playlist',
+      // In a folder it stays as well.
+      '    walk: 28 songs',
+    ]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+  });
+
+  it('knows the folder something is in', () => {
+    const rows = panelRows(library(ENTRIES), new Set(['night', 'deep']));
+    expect(rows.slice(2).map((row) => row.parentId)).toEqual([null, 'night', 'night', 'deep', null]);
+  });
+
+  it('says that a folder has nothing in it', () => {
+    expect(brief(panelRows(library([folder('new', [])]), new Set(['new'])))[2]).toBe(
+      'Folder new: No playlists',
+    );
+  });
+
   it('says nothing about a number nobody knows', () => {
-    const rows = panelRows([playlist('new', { total_songs: null })], null, new Set());
+    const rows = panelRows(library([playlist('new', { total_songs: null })]), new Set());
     expect([rows[0].detail, rows[2].detail]).toEqual(['', '']);
     expect(countSongs(0)).toBe('No songs');
   });
@@ -84,14 +121,26 @@ describe('panelRows', () => {
 
 describe('stripRows', () => {
   it('leaves out what is in folders', () => {
-    const rows = stripRows(panelRows(ENTRIES, 1, new Set(['night'])));
+    const rows = stripRows(panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['night'])));
     expect(rows.map((row) => row.name)).toEqual(['Liked Songs', 'DJ', 'Folder night', 'golden']);
     expect(rows[0].uri).toBe(LIKED_SONGS_URI);
+  });
+
+  it('has the pins', () => {
+    const pins = [playlist('theirs', maya)];
+    const rows = stripRows(panelRows(library(ENTRIES, { pins }), new Set()));
+    expect(rows.map((row) => row.name)).toEqual([
+      'Liked Songs',
+      'DJ',
+      'theirs',
+      'Folder night',
+      'golden',
+    ]);
   });
 });
 
 describe('stepInTree', () => {
-  const rows = panelRows(ENTRIES, 1, new Set(['night']));
+  const rows = panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['night']));
   // Liked Songs, DJ, night (open), drive, deep (closed), golden
 
   it('walks up and down and stops at the ends', () => {

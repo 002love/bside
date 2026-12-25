@@ -13,6 +13,11 @@ struct FakeSource {
     /// Spotify wants a pause when it is asked for the covers of the playlists.
     plain: AtomicBool,
     nameless: AtomicBool,
+    /// What Spotify has. Without lists of its own it is the little one of the other tests.
+    lists: Mutex<Vec<(PlaylistCard, Vec<Row>)>>,
+    /// Every change that was sent, in words.
+    sent: Mutex<Vec<String>>,
+    refusal: Mutex<Option<ServiceError>>,
 }
 
 impl FakeSource {
@@ -35,6 +40,50 @@ impl FakeSource {
 
     fn sign_in(&self, account: &str) {
         *self.account.lock().expect("account") = Some(account.to_string());
+    }
+
+    /// Takes a change, unless it is to be refused.
+    fn take(
+        &self,
+        what: String,
+        change: impl FnOnce(&mut Vec<(PlaylistCard, Vec<Row>)>),
+    ) -> Answer<'_, ()> {
+        self.sent.lock().expect("sent").push(what);
+        let refusal = self.refusal.lock().expect("refusal").clone();
+        if refusal.is_none() {
+            change(&mut self.lists.lock().expect("lists"));
+        }
+        Box::pin(std::future::ready(match refusal {
+            Some(err) => Err(err.into()),
+            None => Ok(()),
+        }))
+    }
+
+    fn sent(&self) -> Vec<String> {
+        std::mem::take(&mut *self.sent.lock().expect("sent"))
+    }
+
+    fn refuse(&self, err: impl Into<Option<ServiceError>>) {
+        *self.refusal.lock().expect("refusal") = err.into();
+    }
+
+    /// Puts playlists with these songs into the library: `[("one", "a b c")]`.
+    fn fill(&self, lists: &[(&str, &str)]) {
+        *self.lists.lock().expect("lists") = lists
+            .iter()
+            .map(|(name, songs)| {
+                let rows = songs.split_whitespace().enumerate();
+                let rows: Vec<Row> = rows
+                    .map(|(place, song)| Row {
+                        uri: format!("spotify:track:{song}"),
+                        added_at_ms: Some(1),
+                        added_by: Some("sam".to_string()),
+                        row_id: Some(format!("{name}{place}")),
+                    })
+                    .collect();
+                (playlist(name), rows)
+            })
+            .collect();
     }
 
     fn asked(&self) -> usize {
@@ -77,7 +126,20 @@ impl LibrarySource for FakeSource {
     }
 
     fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {
-        self.answer(vec![LibraryEntry::Playlist(playlist("one"))])
+        let lists = self.lists.lock().expect("lists");
+        if lists.is_empty() {
+            drop(lists);
+            return self.answer(vec![LibraryEntry::Playlist(playlist("one"))]);
+        }
+        let entries = lists.iter().map(|(card, rows)| {
+            LibraryEntry::Playlist(PlaylistCard {
+                total_songs: i64::try_from(rows.len()).ok(),
+                ..card.clone()
+            })
+        });
+        let entries = entries.collect();
+        drop(lists);
+        self.answer(entries)
     }
 
     fn looks(&self) -> Answer<'_, PlaylistLooks> {
@@ -106,6 +168,14 @@ impl LibrarySource for FakeSource {
     }
 
     fn rows(&self, uri: String) -> Answer<'_, Vec<Row>> {
+        let filled = {
+            let lists = self.lists.lock().expect("lists");
+            let list = lists.iter().find(|(card, _)| card.uri == uri);
+            list.map(|(_, rows)| rows.clone())
+        };
+        if let Some(rows) = filled {
+            return self.answer(rows);
+        }
         let row = |uri: &str, person: &str| Row {
             uri: uri.to_string(),
             added_at_ms: Some(1),
@@ -198,6 +268,84 @@ impl LibrarySource for FakeSource {
         let name = name.filter(|_| !self.nameless.load(Ordering::SeqCst));
         Box::pin(std::future::ready(name))
     }
+
+    fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()> {
+        self.take(format!("save {} {saved}", uris.join(" ")), |_| {})
+    }
+
+    fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>> {
+        // As slow to notice as Spotify: it only knows the first playlist.
+        let held = format!("spotify:playlist:{}", "one");
+        self.answer(if song_uri.ends_with(":a") {
+            vec![held]
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard> {
+        let card = playlist(&name.replace(' ', ""));
+        let new = PlaylistCard {
+            name: name.clone(),
+            total_songs: Some(0),
+            ..card
+        };
+        let made = new.clone();
+        let taken = self.take(format!("create {name}"), |lists| {
+            lists.insert(0, (made, Vec::new()));
+        });
+        Box::pin(async move { taken.await.map(|()| new) })
+    }
+
+    fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()> {
+        self.take(format!("rename {uri} {name}"), |lists| {
+            if let Some((card, _)) = lists.iter_mut().find(|(card, _)| card.uri == uri) {
+                card.name = name;
+            }
+        })
+    }
+
+    fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {
+        self.take(format!("delete {uri}"), |lists| {
+            lists.retain(|(card, _)| card.uri != uri);
+        })
+    }
+
+    fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()> {
+        self.take(format!("add {uri} {}", songs.join(" ")), |lists| {
+            let (_, rows) = lists
+                .iter_mut()
+                .find(|(card, _)| card.uri == uri)
+                .expect("the playlist");
+            for song in songs {
+                let place = rows.len();
+                rows.push(Row {
+                    uri: song,
+                    added_at_ms: Some(2),
+                    added_by: Some("sam".to_string()),
+                    row_id: Some(format!("new{place}")),
+                });
+            }
+        })
+    }
+
+    fn remove_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        let ids: Vec<String> = rows
+            .into_iter()
+            .map(|row| row.row_id.expect("an id"))
+            .collect();
+        self.take(format!("remove {uri} {}", ids.join(" ")), |lists| {
+            for (_, rows) in lists.iter_mut().filter(|(card, _)| card.uri == uri) {
+                rows.retain(|row| !row.row_id.as_ref().is_some_and(|id| ids.contains(id)));
+            }
+        })
+    }
+
+    fn move_row(&self, uri: String, row: Row, before: Option<Row>) -> Answer<'_, ()> {
+        let id = row.row_id.expect("an id");
+        let before = before.map_or("the end".to_string(), |row| row.row_id.expect("an id"));
+        self.take(format!("move {uri} {id} before {before}"), |_| {})
+    }
 }
 
 struct Setup {
@@ -283,8 +431,8 @@ async fn nothing_is_kept_after_signing_out() {
     let library = hub.library().await.expect("library").library;
     hub.forget_account().await;
     // An answer that was still on its way.
-    hub.keep_library("sam".to_string(), &library).await;
-    assert_eq!(hub.last_library(None).await, None);
+    hub.keep_library("sam", &library).await;
+    assert!(hub.last_library(None).await.is_none());
 }
 
 #[tokio::test]
@@ -418,4 +566,374 @@ async fn only_addresses_of_the_right_kind_are_asked_about() {
     assert_eq!(setup.source.asked(), 0);
     let liked = hub.playlist(LIKED_SONGS_URI).await.expect("liked songs");
     assert_eq!(liked.card.total_songs, Some(3));
+}
+
+/// The names of the songs in a playlist, as a page would show them.
+async fn songs_in(hub: &LibraryHub, name: &str) -> String {
+    let page = hub
+        .playlist_songs(&format!("spotify:playlist:{name}"), 0, 100)
+        .await;
+    let songs = page.expect("songs").items;
+    let names: Vec<&str> = songs
+        .iter()
+        .filter_map(|song| song.uri.rsplit(':').next())
+        .collect();
+    names.join(" ")
+}
+
+fn songs(names: &str) -> Vec<String> {
+    let names = names.split_whitespace();
+    names.map(|name| format!("spotify:track:{name}")).collect()
+}
+
+fn sizes(view: &LibraryView) -> Vec<(String, Option<i64>)> {
+    let mut playlists = Vec::new();
+    LibraryEntry::playlists(&view.library.entries, &mut playlists);
+    let playlists = playlists.into_iter();
+    playlists
+        .map(|card| (card.name.clone(), card.total_songs))
+        .collect()
+}
+
+#[tokio::test]
+async fn songs_are_added_once_and_seen_at_once() {
+    let setup = Setup::new("add");
+    setup.source.fill(&[("one", "a b"), ("two", "")]);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    hub.library().await.expect("library");
+    let asked = setup.source.asked();
+
+    let added = hub.add_songs(one, songs("b c c d")).await.expect("added");
+    assert_eq!((added.added, added.total_songs), (2, 4));
+    assert_eq!(
+        setup.source.sent(),
+        ["add spotify:playlist:one spotify:track:c spotify:track:d"]
+    );
+    // One question for the rows, and none for the library, which knows the new number.
+    let view = hub.library().await.expect("library");
+    assert_eq!(setup.source.asked(), asked + 1);
+    assert_eq!(
+        sizes(&view),
+        [("one".to_string(), Some(4)), ("two".to_string(), Some(0))]
+    );
+
+    // A second one goes without reading the playlist again, a page reads the ids of the new rows.
+    let again = hub
+        .add_songs(one, songs("d"))
+        .await
+        .expect("nothing to add");
+    assert_eq!((again.added, again.total_songs), (0, 4));
+    assert!(setup.source.sent().is_empty());
+    assert_eq!(setup.source.asked(), asked + 1);
+    assert_eq!(songs_in(&hub, "one").await, "a b c d");
+
+    // Spotify does not know yet, but bside does.
+    let held = hub.holding("spotify:track:c").await.expect("playlists");
+    assert_eq!(held, [one]);
+    hub.remove_song(one, "spotify:track:a", None)
+        .await
+        .expect("removed");
+    assert!(
+        hub.holding("spotify:track:a")
+            .await
+            .expect("playlists")
+            .is_empty()
+    );
+
+    for wrong in [
+        Vec::new(),
+        vec!["spotify:local:x".to_string()],
+        songs(&"a ".repeat(101)),
+    ] {
+        assert!(hub.add_songs(one, wrong).await.is_err());
+    }
+    assert!(hub.add_songs(LIKED_SONGS_URI, songs("a")).await.is_err());
+}
+
+#[tokio::test]
+async fn a_row_or_every_copy_of_a_song_is_removed() {
+    let setup = Setup::new("remove");
+    setup.source.fill(&[("one", "a b a c a")]);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    let left = hub.remove_song(one, "spotify:track:a", Some("one2")).await;
+    assert_eq!(left.expect("removed"), 4);
+    assert_eq!(songs_in(&hub, "one").await, "a b c a");
+    let left = hub.remove_song(one, "spotify:track:a", None).await;
+    assert_eq!(left.expect("removed"), 2);
+    assert_eq!(songs_in(&hub, "one").await, "b c");
+    assert_eq!(
+        setup.source.sent(),
+        [
+            "remove spotify:playlist:one one2",
+            "remove spotify:playlist:one one0 one4"
+        ]
+    );
+    // It is what they wanted, so it is no error.
+    let left = hub.remove_song(one, "spotify:track:a", None).await;
+    assert_eq!(left.expect("nothing to do"), 2);
+    assert!(setup.source.sent().is_empty());
+
+    // Somebody added one on the phone after bside read the playlist.
+    setup.source.fill(&[("one", "b c z")]);
+    hub.remove_song(one, "spotify:track:z", None)
+        .await
+        .expect("removed");
+    assert_eq!(songs_in(&hub, "one").await, "b c");
+}
+
+#[tokio::test]
+async fn a_song_moves_in_front_of_another_one() {
+    let setup = Setup::new("move");
+    setup.source.fill(&[("one", "a b c d")]);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    hub.move_song(one, "one3", Some("one1"))
+        .await
+        .expect("moved");
+    assert_eq!(songs_in(&hub, "one").await, "a d b c");
+    hub.move_song(one, "one0", None).await.expect("moved");
+    assert_eq!(songs_in(&hub, "one").await, "d b c a");
+    assert_eq!(
+        setup.source.sent(),
+        [
+            "move spotify:playlist:one one3 before one1",
+            "move spotify:playlist:one one0 before the end"
+        ]
+    );
+    // Where it already is.
+    hub.move_song(one, "one3", Some("one1"))
+        .await
+        .expect("nothing");
+    hub.move_song(one, "one0", None).await.expect("nothing");
+    hub.move_song(one, "one0", Some("one0"))
+        .await
+        .expect("nothing");
+    assert!(setup.source.sent().is_empty());
+    assert!(hub.move_song(one, "gone", None).await.is_err());
+}
+
+#[tokio::test]
+async fn after_a_refused_change_everything_is_as_spotify_has_it() {
+    let setup = Setup::new("refused");
+    setup.source.fill(&[("one", "a b c")]);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    assert_eq!(songs_in(&hub, "one").await, "a b c");
+    hub.library().await.expect("library");
+
+    setup.source.refuse(ServiceError::NotAllowed);
+    let refused = LibraryError::Spotify(ServiceError::NotAllowed);
+    assert_eq!(hub.add_songs(one, songs("z")).await, Err(refused.clone()));
+    assert_eq!(hub.move_song(one, "one2", None).await, Ok(()));
+    assert_eq!(hub.move_song(one, "one0", None).await, Err(refused.clone()));
+    assert_eq!(hub.rename_playlist(one, "New").await, Err(refused.clone()));
+    assert_eq!(hub.delete_playlist(one).await, Err(refused.clone()));
+    assert_eq!(hub.save_songs(songs("a"), true).await, Err(refused));
+    // Each of them was sent once.
+    assert_eq!(setup.source.sent().len(), 5);
+
+    // An answer that did not come may have been a yes.
+    setup.source.fill(&[("one", "a b c z")]);
+    assert_eq!(songs_in(&hub, "one").await, "a b c z");
+    let view = hub.library().await.expect("library");
+    assert_eq!(sizes(&view), [("one".to_string(), Some(4))]);
+}
+
+#[tokio::test]
+async fn playlists_are_made_renamed_and_deleted() {
+    let setup = Setup::new("playlists");
+    setup.source.fill(&[("one", "a"), ("two", "b")]);
+    let hub = setup.hub();
+    hub.library().await.expect("library");
+    let asked = setup.source.asked();
+    let (folder, _) = hub.create_folder("Night", None).await.expect("folder");
+    let made = hub
+        .create_playlist(" Late  night ", Some(&folder))
+        .await
+        .expect("playlist");
+    assert_eq!(made.playlist.name, "Late night");
+    let entries = made.library.expect("library").library.entries;
+    assert!(
+        matches!(&entries[0], LibraryEntry::Folder { entries, .. } if entries.len() == 1),
+        "{entries:?}"
+    );
+    // A folder that is gone is no reason to lose the playlist.
+    let made = hub
+        .create_playlist("Another", Some("gone"))
+        .await
+        .expect("playlist");
+    assert_eq!(sizes(&made.library.expect("library")).len(), 4);
+
+    let view = hub
+        .rename_playlist("spotify:playlist:one", "First")
+        .await
+        .expect("renamed");
+    assert!(sizes(&view).contains(&("First".to_string(), Some(1))));
+    let pinned = hub
+        .pin("spotify:playlist:one", None, None)
+        .await
+        .expect("pinned");
+    assert_eq!(pinned.pins[0].name, "First");
+    let view = hub
+        .delete_playlist("spotify:playlist:one")
+        .await
+        .expect("deleted");
+    assert_eq!((sizes(&view).len(), view.pins.len()), (3, 0));
+    // All of that without reading the library again.
+    assert_eq!(setup.source.asked(), asked);
+    assert!(hub.create_playlist("  ", None).await.is_err());
+    assert!(
+        hub.delete_playlist("spotify:playlist:theirs")
+            .await
+            .is_err()
+    );
+    assert_eq!(setup.source.sent().len(), 4);
+
+    // The next answer of Spotify says the same.
+    hub.library.clear();
+    assert_eq!(
+        hub.library().await.expect("library").library.entries,
+        view.library.entries
+    );
+}
+
+#[tokio::test]
+async fn the_arrangement_outlives_silence_restarts_and_signing_out() {
+    let setup = Setup::new("arrangement");
+    setup.source.fill(&[("one", "a"), ("two", "b")]);
+    let hub = setup.hub();
+    let (folder, _) = hub.create_folder("Night", None).await.expect("folder");
+    let two = "spotify:playlist:two";
+    let arranged = hub
+        .move_entry(two, Some(&folder), None)
+        .await
+        .expect("moved");
+    hub.pin(two, None, None).await.expect("pinned");
+    assert!(matches!(&arranged.library.entries[..], [
+        LibraryEntry::Folder { entries, .. }, LibraryEntry::Playlist(_)
+    ] if entries.len() == 1));
+
+    setup
+        .source
+        .fail(ServiceError::NoAnswer("offline".to_string()));
+    let silent = setup.hub().library().await.expect("last known library");
+    assert!(!silent.is_current);
+    assert_eq!(silent.library.entries, arranged.library.entries);
+    assert_eq!(silent.pins.len(), 1);
+    // It can be arranged as well, and before bside is connected too.
+    *setup.source.account.lock().expect("account") = None;
+    let hub = setup.hub();
+    let renamed = hub.rename_folder(&folder, "Day").await.expect("renamed");
+    assert!(
+        matches!(&renamed.library.entries[0], LibraryEntry::Folder { name, .. } if name == "Day")
+    );
+
+    setup.source.fail(None);
+    setup.source.sign_in("sam");
+    hub.forget_account().await;
+    setup.source.sign_in("ines");
+    let other = hub.library().await.expect("library");
+    assert_eq!((other.library.entries.len(), other.pins.len()), (2, 0));
+    setup.source.sign_in("sam");
+    let back = setup.hub().library().await.expect("library");
+    assert_eq!(back.library.entries, renamed.library.entries);
+}
+
+#[tokio::test]
+async fn liked_songs_follow_the_plus() {
+    let setup = Setup::new("liked");
+    let hub = setup.hub();
+    let db = Database::open(&setup.dir.join("test.db")).expect("database");
+    db.replace_liked_tracks(&songs("b a"), 1).expect("liked");
+    hub.playlist_songs(LIKED_SONGS_URI, 0, 10)
+        .await
+        .expect("songs");
+    assert_eq!(
+        hub.library().await.expect("library").library.liked_total,
+        Some(2)
+    );
+
+    hub.save_songs(songs("new a"), true).await.expect("saved");
+    let page = hub
+        .playlist_songs(LIKED_SONGS_URI, 0, 10)
+        .await
+        .expect("songs");
+    assert_eq!(page.items[0].uri, "spotify:track:new");
+    assert_eq!(
+        hub.library().await.expect("library").library.liked_total,
+        Some(3)
+    );
+    hub.save_songs(songs("new"), false)
+        .await
+        .expect("taken out");
+    let page = hub
+        .playlist_songs(LIKED_SONGS_URI, 0, 10)
+        .await
+        .expect("songs");
+    assert!(
+        page.items
+            .iter()
+            .all(|song| song.uri != "spotify:track:new")
+    );
+    assert_eq!(
+        hub.library().await.expect("library").library.liked_total,
+        Some(2)
+    );
+    assert_eq!(db.liked_track_uris().expect("liked").len(), 2);
+}
+
+#[tokio::test]
+async fn a_playlist_that_spotify_does_not_show_is_pinned_as_it_is_known() {
+    let setup = Setup::new("pin");
+    let hub = setup.hub();
+    hub.library().await.expect("library");
+    setup.source.fail(ServiceError::NotFound);
+    let uri = "spotify:playlist:theirs";
+    assert!(hub.pin(uri, None, None).await.is_err());
+    let known = PlaylistCard {
+        is_own: false,
+        ..playlist("theirs")
+    };
+    let view = hub
+        .pin(uri, Some(known.clone()), None)
+        .await
+        .expect("pinned");
+    assert_eq!(view.pins[0].uri, uri);
+
+    // What the page says is not taken at its word: others see it as well.
+    let long = "a very long name ".repeat(1_000);
+    let shown = |picture: &str| {
+        let card = PlaylistCard {
+            name: long.clone(),
+            image_url: Some(picture.to_string()),
+            ..known.clone()
+        };
+        let hub = &hub;
+        async move {
+            let view = hub.pin(uri, Some(card), None).await.expect("pinned");
+            assert!(view.pins[0].name.chars().count() <= 100);
+            view.pins[0].image_url.clone()
+        }
+    };
+    for picture in [
+        "https://i.scdn.co/image/ab67616d00004851",
+        "https://image-cdn-ak.spotifycdn.com/image/ab67706c",
+        "/api/demo/images/night.jpg",
+    ] {
+        assert_eq!(shown(picture).await.as_deref(), Some(picture));
+    }
+    for picture in [
+        "https://example.com/a.jpg",
+        "https://i.scdn.co.example.com/a.jpg",
+        "https://i.scdn.co@example.com/a.jpg",
+        "http://i.scdn.co/image/a",
+        "//example.com/a.jpg",
+        "/\\example.com/a.jpg",
+        "data:image/png;base64,AAAA",
+    ] {
+        assert_eq!(shown(picture).await, None, "{picture}");
+    }
+    assert!(hub.unpin(uri).await.expect("unpinned").pins.is_empty());
 }

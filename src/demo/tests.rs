@@ -489,6 +489,97 @@ async fn the_demo_has_a_library_and_pages_to_go_to() {
 }
 
 #[tokio::test]
+async fn the_library_of_the_demo_can_be_changed() {
+    let (dir, rt) = start_runtime("library-edits").await;
+    let app = rt.router(AllowedHosts::default());
+    let ok = async |uri: &str, body: Value| {
+        let (status, answer) = post(&app, uri, body).await;
+        assert_eq!(status, StatusCode::OK, "POST {uri} -> {answer}");
+        answer
+    };
+    let songs: Vec<&str> = rt.catalog.tracks.iter().take(3).map(|t| t.uri.as_str()).collect();
+
+    let folder = ok("/api/library/folders/create", json!({ "name": "Trips" })).await;
+    let folder_id = folder["id"].as_str().unwrap();
+    let new = json!({ "name": "Night train", "folder": folder_id });
+    let new = ok("/api/playlist/create", new).await;
+    let uri = new["playlist"]["uri"].as_str().unwrap();
+    assert_eq!(new["library"]["entries"][0]["entries"][0]["name"], "Night train");
+
+    let added = ok("/api/playlist/songs/add", json!({ "uri": uri, "songs": songs })).await;
+    assert_eq!(added, json!({ "added": 3, "total_songs": 3 }));
+    let holding = get(&app, &format!("/api/library/holding?uri={}", songs[0])).await;
+    assert!(holding["playlists"].as_array().unwrap().contains(&json!(uri)));
+    let listed = async || {
+        let answer = get(&app, &format!("/api/playlist/songs?uri={uri}")).await;
+        answer["items"].as_array().unwrap().clone()
+    };
+    let rows = listed().await;
+    let moved = json!({
+        "uri": uri,
+        "row_id": rows[2]["row_id"],
+        "before_row_id": rows[0]["row_id"],
+    });
+    ok("/api/playlist/songs/move", moved).await;
+    assert_eq!(listed().await[0]["uri"], songs[2]);
+
+    // It can be played like any other, under the name it has now.
+    ok("/api/playlist/rename", json!({ "uri": uri, "name": "Day train" })).await;
+    let played = ok("/api/player/play", json!({ "context_uri": uri })).await;
+    assert_eq!(played["player"]["context"]["name"], "Day train");
+    assert_eq!(played["player"]["track"]["uri"], songs[2]);
+
+    let gone = json!({ "uri": uri, "song_uri": songs[2], "row_id": rows[2]["row_id"] });
+    assert_eq!(ok("/api/playlist/songs/remove", gone).await["total_songs"], 2);
+
+    let liked = "/api/playlist/songs?uri=spotify:collection:tracks";
+    let before = get(&app, liked).await["total"].as_i64().unwrap();
+    let is_liked = async |song: &str| {
+        let answer = get(&app, &format!("/api/library/liked?uris={song},spotify:track:x")).await;
+        answer["saved"] == json!([song])
+    };
+    let song = rt.catalog.tracks.iter().enumerate();
+    let mut song = song.filter(|(track, _)| !rt.catalog.owner().liked.contains(track));
+    let song = song.next().unwrap().1.uri.as_str();
+    assert!(!is_liked(song).await);
+    ok("/api/library/liked", json!({ "uris": [song], "saved": true })).await;
+    assert!(is_liked(song).await);
+    assert_eq!(get(&app, liked).await["items"][0]["uri"], song);
+    ok("/api/library/liked", json!({ "uris": [song], "saved": false })).await;
+    assert_eq!(get(&app, liked).await["total"], before);
+
+    let theirs = rt.catalog.playlists.iter().find(|p| p.owner != 0 && p.public).unwrap();
+    let pinned = ok("/api/library/pin", json!({ "uri": theirs.uri })).await;
+    assert_eq!(pinned["pins"][0]["name"], theirs.name.as_str());
+    let refused = json!({ "uri": theirs.uri, "songs": [song] });
+    let (status, refused) = post(&app, "/api/playlist/songs/add", refused).await;
+    assert_eq!((status, &refused["code"]), (StatusCode::FORBIDDEN, &json!("not_allowed")));
+    assert_eq!(refused["error"], "Spotify does not let you change this");
+
+    ok("/api/library/folders/delete", json!({ "id": folder_id })).await;
+    let left = ok("/api/playlist/delete", json!({ "uri": uri })).await;
+    assert!(!left.to_string().contains(uri));
+    let (status, _) = request(&app, Method::GET, &format!("/api/playlist?uri={uri}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn folders_of_a_visitor_go_when_the_demo_starts_over() {
+    let (dir, rt) = start_runtime("library-starts-over").await;
+    let app = rt.router(AllowedHosts::default());
+    let new = json!({ "name": "Not for everyone" });
+    let (status, _) = post(&app, "/api/library/folders/create", new).await;
+    assert_eq!(status, StatusCode::OK);
+    let has_it = async || get(&app, "/api/library").await.to_string().contains("Not for everyone");
+    assert!(has_it().await);
+    assert!(rt.lists.make_old());
+    assert!(!has_it().await);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn demo_player_listen_along_and_auth_are_simulated() {
     let (dir, rt) = start_runtime("interactive").await;
     let app = rt.router(AllowedHosts::default());

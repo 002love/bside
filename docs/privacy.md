@@ -13,7 +13,7 @@ Everything bside records lives in one directory on your machine:
 | File | Contents |
 | --- | --- |
 | `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
-| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph |
+| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph, your last known library with its folders and pins |
 | `bside.log` | Output of the background service |
 | `relay.db` | Only if you run `bside relay`: the latest state of every card on it, and the key it signs party codes with |
 
@@ -27,6 +27,10 @@ There is no telemetry and no analytics. bside talks to Spotify (OAuth, the acces
 ### Your Spotify history
 
 After you sign in, bside asks Spotify once for the play history of your account, the same list Spotify's own apps show as recently played. It asks for the title, artist, album and cover of those songs too, and stores all of it in `history.db`. This goes over your existing sign-in and needs no extra permission. It is only ever your own history, never a friend's, and nobody but Spotify is contacted for it.
+
+### Your library
+
+When you open the library, search or a page of an artist, album or playlist, bside asks Spotify for it over your existing sign-in. It changes your account only when you do something that changes it: saving a song, or making, renaming, deleting or editing a playlist. Folders, their order and pins stay in `history.db` and are not sent anywhere.
 
 ### Your Crossfade setting
 

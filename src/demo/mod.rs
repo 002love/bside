@@ -8,6 +8,7 @@
 //!   pictures, served same-origin under `/demo-art/`.
 //! * [`live`] — simulated On Air feed driving `LiveHub`, `ListenAlongManager` and `PlayTracker`.
 //! * [`library`] — invented playlists and folders, and search over the catalog.
+//! * [`lists`] — own playlists and Liked Songs, which can be changed.
 //! * [`player`] — simulated Spotify Connect player plus a demo-only middleware answering the
 //!   endpoints that would otherwise call Spotify.
 //!
@@ -18,6 +19,7 @@ pub mod art;
 pub mod dataset;
 mod friends;
 mod library;
+mod lists;
 pub mod live;
 pub mod player;
 pub mod rng;
@@ -52,6 +54,7 @@ use crate::web::{
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
 use dataset::Catalog;
 use library::DemoLibrary;
+use lists::OwnLists;
 use live::LiveSim;
 use player::{
     DemoListenAlongAdapter, DemoPartyAdapter, DemoPlayer, InterceptState, intercept_spotify_calls,
@@ -99,6 +102,7 @@ pub fn generate_dataset(db_path: &Path, seed: u64, anchor_ms: i64) -> Result<Dem
 
 pub struct DemoRuntime {
     pub catalog: Arc<Catalog>,
+    lists: Arc<OwnLists>,
     pub db_path: PathBuf,
     pub cache_dir: PathBuf,
     pub live: Arc<LiveHub>,
@@ -143,7 +147,13 @@ impl DemoRuntime {
         let catalog = dataset.catalog;
         let live = Arc::new(LiveHub::new(15, false));
         let player_hub = Arc::new(PlayerHub::new(false));
-        let player = DemoPlayer::new(Arc::clone(&catalog), Arc::clone(&player_hub), now_ms);
+        let lists = OwnLists::new(Arc::clone(&catalog));
+        let player = DemoPlayer::new(
+            Arc::clone(&catalog),
+            Arc::clone(&lists),
+            Arc::clone(&player_hub),
+            now_ms,
+        );
         let listen_along = Arc::new(ListenAlongManager::new(Arc::new(
             DemoListenAlongAdapter::new(Arc::clone(&player)),
         )));
@@ -182,6 +192,7 @@ impl DemoRuntime {
 
         Self {
             catalog,
+            lists,
             db_path,
             cache_dir,
             live,
@@ -253,7 +264,11 @@ impl DemoRuntime {
                 server_choice: None,
                 autostart: None,
                 password: None,
-                library: Some(Arc::new(DemoLibrary::new(Arc::clone(&self.catalog)))),
+                library: Some(Arc::new(DemoLibrary::new(
+                    Arc::clone(&self.catalog),
+                    Arc::clone(&self.lists),
+                    self.db_path.clone(),
+                ))),
                 relay_until,
             },
         );

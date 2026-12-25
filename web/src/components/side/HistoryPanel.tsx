@@ -53,6 +53,8 @@ function OwnHistory({ selfUri }: { selfUri: string }) {
       openTrackMenu(event, {
         trackUri: record.track_uri,
         trackName: record.track_name,
+        artistNames: record.artist_name,
+        coverUrl: record.cover_url,
         spotifyUrl: record.spotify_url,
         artists: record.artist_uri ? [{ uri: record.artist_uri, name: record.artist_name }] : [],
         album: record.album_uri ? { uri: record.album_uri, name: record.album_name ?? '' } : null,
@@ -143,12 +145,13 @@ const HistorySong = memo(function HistorySong({
 }) {
   return (
     <SongRow
+      uri={record.track_uri}
       name={record.track_name}
       artist={record.all_artists || record.artist_name}
       coverUrl={record.cover_url}
       onPlay={() => onPlay(record.track_uri)}
       onMenu={(event) => onMenu(event, record)}
-      end={<Ago ms={record.played_at_ms} />}
+      time={<Ago ms={record.played_at_ms} />}
     />
   );
 });
@@ -156,5 +159,10 @@ const HistorySong = memo(function HistorySong({
 /** On its own, so that a minute that passes draws only this. */
 function Ago({ ms }: { ms: number }) {
   const ago = useAgo(ms);
-  return <span className="shrink-0 text-[13px] text-[var(--ink-muted)] tabular-nums">{ago}</span>;
+  return (
+    // As wide for "now" as for "59 min", so the checks stand under each other.
+    <span className="min-w-[44px] shrink-0 text-right text-[13px] text-[var(--ink-muted)] tabular-nums">
+      {ago}
+    </span>
+  );
 }

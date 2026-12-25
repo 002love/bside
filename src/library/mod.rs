@@ -5,8 +5,10 @@
 //! there while Spotify does not answer. Where the answers come from is up to a
 //! [`LibrarySource`]: Spotify, or the invented catalog of the demo.
 
+mod edits;
 pub mod model;
 mod remembered;
+mod shelf;
 mod spotify_source;
 #[cfg(test)]
 mod tests;
@@ -26,11 +28,13 @@ use crate::spotify::ServiceError;
 use crate::spotify::catalog::PlaylistLooks;
 use crate::spotify::playlists::{Row, song_of_row};
 
+pub use edits::{Added, NewPlaylist};
 use model::{
     AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Library, LibraryEntry, Page,
     PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
 use remembered::Remembered;
+use shelf::Shelf;
 pub use spotify_source::SpotifySource;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -40,6 +44,8 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const ROWS_AT_ONCE: usize = 300;
 const MAX_ROWS_MINUTES: usize = 15;
 const LAST_LIBRARY_KEY: &str = "library_last_known";
+/// Followed by the account: the arrangement stays when somebody signs out and comes back.
+const SHELF_KEY: &str = "library_shelf:";
 /// Songs are remembered until there are this many of them.
 const MAX_SONGS: usize = 20_000;
 /// Names of people who added songs are only looked up while there are few of them.
@@ -51,6 +57,8 @@ pub enum LibraryError {
     NotConnected,
     InvalidInput(&'static str),
     Spotify(ServiceError),
+    /// The own database did not take it.
+    NotKept,
 }
 
 impl fmt::Display for LibraryError {
@@ -59,6 +67,7 @@ impl fmt::Display for LibraryError {
             Self::NotConnected => f.write_str("Connect your Spotify account to see this"),
             Self::InvalidInput(problem) => f.write_str(problem),
             Self::Spotify(err) => err.fmt(f),
+            Self::NotKept => f.write_str("bside could not save this. Try again"),
         }
     }
 }
@@ -102,6 +111,25 @@ pub trait LibrarySource: Send + Sync {
         limit: usize,
     ) -> Answer<'_, SearchResults>;
     fn person_name(&self, user_uri: String) -> BoxFuture<'_, Option<String>>;
+
+    // What follows changes the account. None of it may be sent twice.
+
+    /// Puts songs into Liked Songs, or takes them out.
+    fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()>;
+    /// The playlists one can change that have the song in them. Changes nothing itself.
+    fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>>;
+    fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard>;
+    fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()>;
+    fn delete_playlist(&self, uri: String) -> Answer<'_, ()>;
+    /// To the end of the playlist.
+    fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()>;
+    fn remove_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()>;
+    /// In front of another row, or to the end.
+    fn move_row(&self, uri: String, row: Row, before: Option<Row>) -> Answer<'_, ()>;
+
+    /// Folders, their order or pins are different now. They are bside's own, so Spotify never
+    /// hears of it.
+    fn arranged(&self) {}
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,11 +138,13 @@ struct LastLibrary {
     library: Library,
 }
 
-/// The library, and whether it is the one Spotify has right now.
+/// The library in bside's own arrangement, and whether it is the one Spotify has right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryView {
     #[serde(flatten)]
     pub library: Library,
+    /// Playlists of anyone, the first one on top. They keep their place in the library as well.
+    pub pins: Vec<PlaylistCard>,
     /// `false` if Spotify did not answer and this is the last known one.
     pub is_current: bool,
 }
@@ -123,8 +153,13 @@ pub struct LibraryHub {
     source: Arc<dyn LibrarySource>,
     db_path: PathBuf,
     account: Mutex<Option<String>>,
-    /// Held while the last known library is written, so that nothing is written after signing out.
+    /// Held while something is written to the database, so that nothing is written after signing
+    /// out and no two changes of the arrangement get in each other's way.
     disk: tokio::sync::Mutex<()>,
+    /// Held while something changes at Spotify: one change after the other, in their order.
+    changing: tokio::sync::Mutex<()>,
+    /// Songs that just went into a playlist or out of it. Spotify takes a moment to say so.
+    moved_songs: Mutex<Vec<edits::MovedSong>>,
     /// How many songs the lists had when the library was read last.
     sizes: Mutex<HashMap<String, i64>>,
     /// Spotify asked for a pause until then.
@@ -148,6 +183,8 @@ impl LibraryHub {
             db_path,
             account: Mutex::new(None),
             disk: tokio::sync::Mutex::new(()),
+            changing: tokio::sync::Mutex::new(()),
+            moved_songs: Mutex::new(Vec::new()),
             sizes: Mutex::new(HashMap::new()),
             pause_until: Mutex::new(None),
             library: Remembered::new(|_| 2 * MINUTE, 1),
@@ -175,12 +212,23 @@ impl LibraryHub {
 
     /// The last known one is shown until Spotify is connected, and whenever it does not answer.
     pub async fn library(&self) -> Result<LibraryView, LibraryError> {
+        let known = self.known_library().await?;
+        let shelf = self.shelf(&known.account).await.unwrap_or_else(|err| {
+            log::warn!("Could not read the arrangement of the library: {err}");
+            Shelf::default()
+        });
+        Ok(known.arranged(&shelf))
+    }
+
+    /// The library as it is in Spotify.
+    async fn known_library(&self) -> Result<KnownLibrary, LibraryError> {
         let account = match self.connected().await {
             Ok(account) => account,
             Err(err) => {
                 let last = self.last_library(None).await.ok_or(err)?;
-                return Ok(LibraryView {
-                    library: last,
+                return Ok(KnownLibrary {
+                    account: last.account,
+                    library: last.library,
                     is_current: false,
                 });
             }
@@ -207,16 +255,18 @@ impl LibraryHub {
             Ok(fresh) => {
                 if fresh.is_new {
                     self.notice_changes(&fresh.value);
-                    self.keep_library(account, &fresh.value).await;
+                    self.keep_library(&account, &fresh.value).await;
                 }
-                Ok(LibraryView {
+                Ok(KnownLibrary {
+                    account,
                     library: (*fresh.value).clone(),
                     is_current: !fresh.is_old,
                 })
             }
             Err(err) => match self.last_library(Some(&account)).await {
-                Some(library) => Ok(LibraryView {
-                    library,
+                Some(last) => Ok(KnownLibrary {
+                    account,
+                    library: last.library,
                     is_current: false,
                 }),
                 None => Err(err),
@@ -236,13 +286,16 @@ impl LibraryHub {
             return Ok(liked_songs(total));
         }
         check_uri(uri, "playlist")?;
-        self.connected().await?;
+        let account = self.connected().await?;
         let playlist = self
             .playlists
             .get(uri.to_string(), || {
                 self.ask(self.source.playlist(uri.to_string()))
             })
             .await?;
+        if playlist.is_new {
+            self.update_pin(&account, &playlist.value.card).await;
+        }
         Ok((*playlist.value).clone())
     }
 
@@ -360,6 +413,7 @@ impl LibraryHub {
         self.searches.clear();
         self.names.clear();
         self.sizes.lock().expect("library sizes").clear();
+        self.moved_songs.lock().expect("moved songs").clear();
         self.songs.lock().expect("library songs").clear();
     }
 
@@ -482,7 +536,8 @@ impl LibraryHub {
 
     /// The last known covers and names of owners are better than none.
     async fn known_looks(&self, account: &str) -> PlaylistLooks {
-        let last = self.last_library(Some(account)).await.unwrap_or_default();
+        let last = self.last_library(Some(account)).await;
+        let last = last.map(|last| last.library).unwrap_or_default();
         let mut playlists = Vec::new();
         LibraryEntry::playlists(&last.entries, &mut playlists);
         PlaylistLooks {
@@ -493,15 +548,7 @@ impl LibraryHub {
 
     /// Lists with another number of songs than before are read again when they are asked for.
     fn notice_changes(&self, library: &Library) {
-        let mut playlists = Vec::new();
-        LibraryEntry::playlists(&library.entries, &mut playlists);
-        let playlists = playlists
-            .into_iter()
-            .filter_map(|playlist| Some((playlist.uri.clone(), playlist.total_songs?)));
-        let liked = library
-            .liked_total
-            .map(|total| (LIKED_SONGS_URI.to_string(), total));
-        let sizes: HashMap<String, i64> = playlists.chain(liked).collect();
+        let sizes = sizes_of(library);
         let mut known = self.sizes.lock().expect("library sizes");
         for (uri, size) in &sizes {
             if known.get(uri).is_some_and(|known| known != size) {
@@ -511,17 +558,13 @@ impl LibraryHub {
         *known = sizes;
     }
 
-    async fn keep_library(&self, account: String, library: &Library) {
+    async fn keep_library(&self, account: &str, library: &Library) {
         let _writing = self.disk.lock().await;
-        let is_ours = {
-            let known = self.account.lock().expect("library account");
-            known.as_ref() == Some(&account)
-        };
-        if !is_ours {
+        if !self.is_for(account) {
             return;
         }
         let last = LastLibrary {
-            account,
+            account: account.to_string(),
             library: library.clone(),
         };
         let db_path = self.db_path.clone();
@@ -534,7 +577,12 @@ impl LibraryHub {
         }
     }
 
-    async fn last_library(&self, account: Option<&str>) -> Option<Library> {
+    /// Whether this is still the account that is signed in.
+    fn is_for(&self, account: &str) -> bool {
+        self.account.lock().expect("library account").as_deref() == Some(account)
+    }
+
+    async fn last_library(&self, account: Option<&str>) -> Option<LastLibrary> {
         let db_path = self.db_path.clone();
         let last: Option<LastLibrary> = tokio::task::spawn_blocking(move || {
             Database::open(&db_path)?.get_setting_json::<Option<LastLibrary>>(LAST_LIBRARY_KEY)
@@ -544,8 +592,51 @@ impl LibraryHub {
         .ok()?
         .flatten();
         last.filter(|last| account.is_none_or(|account| last.account == account))
-            .map(|last| last.library)
     }
+
+    async fn shelf(&self, account: &str) -> anyhow::Result<Shelf> {
+        let db_path = self.db_path.clone();
+        let key = format!("{SHELF_KEY}{account}");
+        let shelf = tokio::task::spawn_blocking(move || {
+            Database::open(&db_path)?.get_setting_json::<Shelf>(&key)
+        })
+        .await??;
+        Ok(shelf.unwrap_or_default())
+    }
+}
+
+/// What Spotify has, before bside puts it in its own order.
+struct KnownLibrary {
+    account: String,
+    library: Library,
+    is_current: bool,
+}
+
+impl KnownLibrary {
+    fn arranged(self, shelf: &Shelf) -> LibraryView {
+        LibraryView {
+            pins: shelf.pinned(&self.library.entries, self.is_current),
+            library: Library {
+                entries: shelf.arrange(self.library.entries),
+                liked_total: self.library.liked_total,
+            },
+            is_current: self.is_current,
+        }
+    }
+}
+
+/// How many songs each list has, as far as that is known.
+fn sizes_of(library: &Library) -> HashMap<String, i64> {
+    let mut playlists = Vec::new();
+    LibraryEntry::playlists(&library.entries, &mut playlists);
+    let liked = library
+        .liked_total
+        .map(|total| (LIKED_SONGS_URI.to_string(), total));
+    playlists
+        .into_iter()
+        .filter_map(|playlist| Some((playlist.uri.clone(), playlist.total_songs?)))
+        .chain(liked)
+        .collect()
 }
 
 fn check_uri(uri: &str, kind: &str) -> Result<(), LibraryError> {

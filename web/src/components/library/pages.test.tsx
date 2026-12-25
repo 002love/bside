@@ -8,6 +8,7 @@ import { SongList } from '@/components/library/SongList';
 import { testSong } from '@/components/library/testSongs';
 import { useReleases } from '@/components/library/useReleases';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
+import type { TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { AlbumCard, PlaylistDetails, Song } from '@/types/library';
 
@@ -24,6 +25,30 @@ vi.mock('@/headless', () => ({
   usePlayerState: () => player,
   useListenAlongState: () => ({ isFollowing: () => false, toggle: vi.fn() }),
 }));
+
+const askRename = vi.hoisted(() => vi.fn());
+vi.mock('@/components/library/edit/playlistActions', () => ({
+  usePlaylistActions: () => () => [
+    { type: 'item', id: 'rename', label: 'Rename', onSelect: askRename },
+  ],
+}));
+
+/** What the menu of a song was opened with last. */
+const menu = vi.hoisted(() => ({ target: null as TrackContextMenuTarget | null }));
+vi.mock('@/components/ui/ContextMenu', async (load) => {
+  const real = await load<typeof import('@/components/ui/ContextMenu')>();
+  return {
+    ...real,
+    useTrackContextMenu: () => {
+      const own = real.useTrackContextMenu();
+      const openTrackMenu: typeof own.openTrackMenu = (event, target) => {
+        menu.target = target;
+        own.openTrackMenu(event, target);
+      };
+      return { ...own, openTrackMenu };
+    },
+  };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -138,6 +163,8 @@ describe('SongList', () => {
     expect(menuLabels()).toEqual([
       'Play',
       'Add to queue',
+      'Add to playlist',
+      'Save to Liked Songs',
       'Go to Artist A',
       'Open in Spotify',
       'Copy Spotify link',
@@ -150,6 +177,116 @@ describe('SongList', () => {
     )!;
     await fire(go, 'click');
     expect(open.mock.calls).toEqual([['spotify:album:a']]);
+  });
+});
+
+describe('a SongList that can be changed', () => {
+  const onMove = vi.fn();
+  const onRemove = vi.fn();
+  const songs = ['a', 'b', 'c', 'd'].map((id) => testSong(id));
+  const list = (shown: (Song | null)[] = songs) =>
+    show(
+      <SongList
+        songs={shown}
+        contextUri="spotify:playlist:p"
+        layout="playlist"
+        onMove={onMove}
+        onRemove={onRemove}
+      />,
+    );
+  /** Rows are 56 pixels high, and the list begins at the top of the window. */
+  const pointer = (target: EventTarget, type: string, y: number, more: PointerEventInit = {}) =>
+    act(async () => {
+      const init = { bubbles: true, clientX: 50, clientY: y, buttons: 1, pointerId: 1, ...more };
+      target.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse', ...init }));
+    });
+  const isDragging = () => box.querySelector('.cursor-grabbing') !== null;
+
+  beforeEach(() => {
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    HTMLElement.prototype.hasPointerCapture = () => false;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 800, 900),
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    const { prototype } = HTMLElement as { prototype: Partial<HTMLElement> };
+    delete prototype.setPointerCapture;
+    delete prototype.hasPointerCapture;
+    delete prototype.scrollIntoView;
+  });
+
+  it('puts a row where it is let go of', async () => {
+    await list();
+    await pointer(rows()[0], 'pointerdown', 20);
+    await pointer(window, 'pointermove', 22);
+    expect(isDragging()).toBe(false);
+    await pointer(window, 'pointermove', 60);
+    expect(isDragging()).toBe(true);
+    await pointer(window, 'pointerup', 56 * 2 + 5, { buttons: 0 });
+    expect(isDragging()).toBe(false);
+    expect(onMove.mock.calls).toEqual([['a', 'c', false]]);
+  });
+
+  it('moves nothing on Escape, or where the next song is not loaded', async () => {
+    await list([...songs, null, null]);
+    await pointer(rows()[0], 'pointerdown', 20);
+    await pointer(window, 'pointermove', 150);
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(isDragging()).toBe(false);
+    await pointer(window, 'pointerup', 150, { buttons: 0 });
+    await pointer(rows()[0], 'pointerdown', 20);
+    await pointer(window, 'pointermove', 150);
+    await pointer(window, 'pointerup', 56 * 5, { buttons: 0 });
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('leaves links and fingers alone', async () => {
+    await list();
+    await pointer(rows()[0].querySelector('a')!, 'pointerdown', 20);
+    await pointer(window, 'pointermove', 150);
+    expect(isDragging()).toBe(false);
+    await pointer(rows()[0], 'pointerdown', 20, { pointerType: 'touch' });
+    await pointer(window, 'pointermove', 150);
+    expect(isDragging()).toBe(false);
+  });
+
+  it('moves the row with the focus with Alt and an arrow, and says where it is', async () => {
+    await list();
+    const dots = button('More about Song b');
+    dots.focus();
+    const key = (name: string, altKey = true) =>
+      act(async () => {
+        const init = { key: name, altKey, bubbles: true, cancelable: true };
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', init));
+      });
+    await key('ArrowDown', false);
+    expect(onMove).not.toHaveBeenCalled();
+    await key('ArrowDown');
+    expect(box.querySelector('[role="status"]')?.textContent).toBe('Song b, now 3 of 4');
+    dots.focus();
+    await key('ArrowUp');
+    expect(onMove.mock.calls).toEqual([
+      ['b', 'd', true],
+      ['b', 'a', true],
+    ]);
+    button('More about Song a').focus();
+    await key('ArrowUp');
+    expect(onMove).toHaveBeenCalledTimes(2);
+  });
+
+  it('has a menu for a song that is gone, but nothing that plays it', async () => {
+    const gone = testSong('a', { name: '', playable: false });
+    await list([gone, songs[1]]);
+    expect(rows()[0].querySelectorAll('button')).toHaveLength(1);
+    await fire(button('More about This song is gone'), 'click', { detail: 1 });
+    expect(menu.target?.trackUri).toBeNull();
+    menu.target?.onRemoveFromPlaylist?.();
+    expect(onRemove.mock.calls).toEqual([[gone]]);
+    await fire(rows()[1], 'contextmenu');
+    expect(menu.target).toMatchObject({ trackUri: 'spotify:track:b', isSaved: false });
   });
 });
 
@@ -179,7 +316,8 @@ describe('the menu of a song', () => {
   it('works without a library around it', async () => {
     await act(async () => root.render(<Anywhere />));
     await fire(box.querySelector('button')!, 'contextmenu');
-    expect(menuLabels()).toEqual(['Play', 'Add to queue', 'Open in Spotify', 'Copy Spotify link']);
+    expect(menuLabels()).toEqual(expect.arrayContaining(['Play', 'Add to queue']));
+    expect(menuLabels().filter((label) => label?.startsWith('Go to'))).toEqual([]);
   });
 });
 
@@ -245,7 +383,40 @@ describe('PlaylistPage', () => {
     refreshTick += 1;
     await show(<PlaylistPage uri={uri} />);
     expect(rows()).toHaveLength(0);
-    expect(box.textContent).toContain('There are no songs in it yet.');
+    expect(box.textContent).toContain('Nothing here yet. Press the plus next to a song');
+  });
+
+  it('can be changed only by those who may, and not in another order', async () => {
+    let shown = details;
+    const items = [testSong('1'), testSong('2')];
+    answers({
+      '/api/playlist': () => ({ body: shown }),
+      '/api/playlist/songs': () => ({ body: { items, offset: 0, total: items.length } }),
+    });
+    await show(<PlaylistPage uri={uri} />);
+    expect(rows()[0].getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+    await fire(button('More about 3am drive'), 'click');
+    const rename = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent === 'Rename',
+    )!;
+    await fire(rename, 'click');
+    expect(askRename).toHaveBeenCalledOnce();
+
+    shown = { ...details, can_edit: false, is_own: false };
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(rows()[0].getAttribute('aria-keyshortcuts')).toBeNull();
+    await fire(rows()[0], 'contextmenu');
+    expect(menu.target?.onRemoveFromPlaylist).toBeUndefined();
+  });
+
+  it('just says that a playlist of somebody else is empty', async () => {
+    answers({
+      '/api/playlist': () => ({ body: { ...details, can_edit: false, is_own: false } }),
+      '/api/playlist/songs': () => ({ body: { items: [], offset: 0, total: 0 } }),
+    });
+    await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).toContain('This playlist is empty.');
   });
 });
 

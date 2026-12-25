@@ -52,11 +52,21 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - **Settings → Lyrics** has all of this, and the size (also **+** and **−**), the alignment, whether the other lines show, and whether the text comes earlier or later. Bluetooth speakers often need it a little later. The **Aa** button next to the lyrics has what you change most. Every device keeps its own settings.
 - The screen stays on while they are open and music plays, if the browser allows it.
 
+## Library
+
+- **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
+- **The plus** next to a song saves it to Liked Songs and turns into a check. Pressing the check opens a list of your playlists where you put the song in or take it out.
+- **Your own playlists**: create, rename and delete them, add and remove songs, and drag songs into another order. These changes are made in your Spotify account, so you see them in Spotify's apps too. New playlists are private.
+- **Folders, order and pins** are bside's own. They start out as they are in Spotify. Once you change something, bside keeps its own arrangement and leaves the one in Spotify alone. It is stored on the computer that runs bside, so the desktop app, the browser and your phone show the same. You can pin anyone's playlist to the panel on the left.
+- Playlists you make in Spotify show up by themselves, and deleted ones disappear. While Spotify doesn't answer, the last known library stays.
+- If Spotify refuses a change, bside says so and shows what is really there. It never sends a change twice.
+- Only the dashboard's owner can change anything. Party and Jam guests can't.
+
 ## Hidden playlist rebuild and exports
 
 - Each logged play stores its context URI, type, owner and a private flag. Liked Songs appear as `spotify:user:<id>:collection`. A private playlist appears as a URI whose name and tracklist Spotify won't give you.
 - `bside contexts --private-only` lists them. `bside rebuild` turns one into a deduplicated tracklist with play counts and first and last seen times.
-- Formats: `table`, `urls` (one paste-ready `open.spotify.com` link per line), `m3u8`, `csv` and `json`. The Playlists view does the same with copy-links, copy-URI, M3U8 and CSV buttons, and can play the context.
+- Formats: `table`, `urls` (one paste-ready `open.spotify.com` link per line), `m3u8`, `csv` and `json`. **Library: From friends** does the same with copy-links, copy-URI, M3U8 and CSV buttons, and can play the context.
 
 ## Sessions, skips and repeats
 
@@ -92,14 +102,15 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | --- | --- |
 | **Now** | A card for every friend playing right now, with track, context (private and Liked Songs included), progress and Listen along. Below: streaks, repeats, new favorites and shared tracks, and what the others played last. Updates arrive over SSE. |
 | **Friends** | A page per friend: what they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
-| **Library: Playlists** | Every discovered playlist, album, Liked Songs and private context, as a list or cover gallery, with rebuilt tracklists and exports |
+| **Library** | Your own playlists, folders, albums and artists, see [Library](#library) |
+| **Library: From friends** | Every playlist, album, Liked Songs and private context your friends played from, as a list or cover gallery, with rebuilt tracklists and exports |
 | **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
 | **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
 Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Now or the player's queue).
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
 ## Desktop app
 

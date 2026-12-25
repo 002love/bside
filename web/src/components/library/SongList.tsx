@@ -2,16 +2,24 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
+  type RefObject,
 } from 'react';
 import { Clock3, Ellipsis } from 'lucide-react';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { FaceStack } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { songFaces } from '@/components/library/peopleNow';
 import { PageLink } from '@/components/library/PageLink';
+import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
+import { useSongDrag } from '@/components/library/songDrag';
+import { landing } from '@/components/library/songEdits';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
 import { addedAgo, songLength } from '@/components/library/words';
@@ -38,6 +46,13 @@ export interface SongListProps {
   hasArtists?: boolean;
   /** Rows from `start` up to `end` came near the screen, and some of them are not loaded. */
   onNeed?: (start: number, end: number) => void;
+  /** Takes the row of a song out. Only in a playlist the account may change. */
+  onRemove?: (song: Song) => void;
+  /**
+   * Puts a row in front of another one, or to the end. Only in a playlist the account may change,
+   * and in its own order. `mayGoOn` says that another key may follow.
+   */
+  onMove?: (rowId: string, beforeRowId: string | null, mayGoOn: boolean) => void;
 }
 
 /** What search shows is no order, so its rows have no numbers. */
@@ -122,17 +137,90 @@ function useWaitingRows(onNeed: SongListProps['onNeed']): (index: number) => () 
   }, []);
 }
 
+const canPlaySong = (song: Song) => song.playable && song.uri !== '';
+const nameOf = (song: Song) => song.name || 'This song is gone';
+
+const CONTROLS = 'button, a';
+
+const rowOf = (target: EventTarget) =>
+  target instanceof Element ? target.closest<HTMLElement>('[data-row]') : null;
+
+/** Puts the focus into a row after the list has changed, for those who use the keyboard. */
+function useFocusNext(
+  rowsRef: RefObject<HTMLDivElement | null>,
+): (row: number, control: number) => void {
+  const next = useRef<{ row: number; control: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!next.current) return;
+    const { row, control } = next.current;
+    next.current = null;
+    const element = rowsRef.current?.querySelector<HTMLElement>(`[data-row="${row}"]`);
+    const controls = [...(element?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])];
+    controls.at(control)?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block: 'nearest' });
+  });
+  return useCallback((row, control) => {
+    next.current = { row, control };
+  }, []);
+}
+
+/** Alt and an arrow move the row the focus is in, and the focus goes along. */
+function useMoveKeys(
+  songs: SongListProps['songs'],
+  onMove: SongListProps['onMove'],
+  focusNext: (row: number, control: number) => void,
+): { onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void; said: string } {
+  const [said, setSaid] = useState('');
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!onMove || !by || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = rowOf(event.target);
+    if (!row) return;
+    event.preventDefault();
+    const from = Number(row.dataset.row);
+    const song = songs[from];
+    const place = song?.row_id && landing(songs, song.row_id, by < 0 ? from - 1 : from + 2);
+    if (!song?.row_id || !place) return;
+    onMove(song.row_id, place.before, true);
+    setSaid(`${nameOf(song)}, now ${from + by + 1} of ${songs.length}`);
+    const controls = [...row.querySelectorAll(CONTROLS)];
+    focusNext(from + by, controls.findIndex((control) => control === document.activeElement));
+  };
+  return { onKeyDown, said };
+}
+
 /** Songs to play. Holds thousands of them, and scrolls with the page it is on. */
-export function SongList({ songs, contextUri, layout, hasArtists = false, onNeed }: SongListProps) {
+export function SongList({
+  songs,
+  contextUri,
+  layout,
+  hasArtists = false,
+  onNeed,
+  onRemove,
+  onMove,
+}: SongListProps) {
   const { open, selfUri } = useLibraryNav();
   const { isPlaying, isSong, playSong } = usePlay();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const onWait = useWaitingRows(onNeed);
   const [now] = useState(Date.now);
   const kind: RowKind = layout !== 'short' ? layout : hasArtists ? 'found' : 'ranked';
+  const rowHeight = ROW_HEIGHT[layout];
+  const { dragged, rowsRef, onPointerDown, lineRef, labelRef } = useSongDrag({
+    songs,
+    rowHeight,
+    onMove: useMemo(
+      () => onMove && ((rowId, beforeRowId) => onMove(rowId, beforeRowId, false)),
+      [onMove],
+    ),
+  });
+  const focusNext = useFocusNext(rowsRef);
+  const { onKeyDown, said } = useMoveKeys(songs, onMove, focusNext);
+  const hintId = useId();
 
   const count = songs.length;
-  // The same song can be in a playlist twice, so a row is known by its place.
+  // The same song can be in a playlist twice, so a row is known by its own id or by its place.
   const places = useMemo(() => Array.from({ length: count }, (_, index) => index), [count]);
 
   const handlePlay = useCallback(
@@ -140,47 +228,89 @@ export function SongList({ songs, contextUri, layout, hasArtists = false, onNeed
     [playSong, contextUri],
   );
   const handleMenu = useCallback(
-    (event: MouseEvent, song: Song) =>
+    (event: MouseEvent, song: Song) => {
+      const row = Number(rowOf(event.currentTarget)?.dataset.row);
+      const isByKey = event.type === 'click' && event.detail === 0;
+      const remove = () => {
+        onRemove?.(song);
+        // The next song has come up to this place, and its dots are where the focus was.
+        if (isByKey) focusNext(Math.min(row, count - 2), -1);
+      };
       openTrackMenu(event, {
-        trackUri: song.uri,
+        trackUri: canPlaySong(song) ? song.uri : null,
         trackName: song.name,
+        coverUrl: song.cover_url,
         // Nobody has to be led to the page they are on.
         artists: song.artists.filter((artist) => artist.uri !== contextUri),
         album: song.album?.uri === contextUri ? null : song.album,
         onPlay: () => playSong(song.uri, contextUri),
-      }),
-    [openTrackMenu, playSong, contextUri],
+        isSaved: song.is_saved,
+        onRemoveFromPlaylist: onRemove && remove,
+      });
+    },
+    [openTrackMenu, playSong, contextUri, onRemove, focusNext, count],
   );
 
   return (
     <div className="@container/songs">
       {layout !== 'short' && <HeaderLine kind={kind} />}
-      <div role="list" className={cn(layout !== 'short' && 'pt-1.5')}>
-        <VirtualList
-          items={places}
-          rowHeight={ROW_HEIGHT[layout]}
-          getKey={(index) => index}
-          renderRow={(index) => {
-            const song = songs[index] ?? null;
-            if (!song) return <WaitingRow kind={kind} index={index} onWait={onWait} />;
-            const isCurrent = isSong(song.uri);
-            return (
-              <SongRow
-                song={song}
-                index={index}
-                kind={kind}
-                now={now}
-                isCurrent={isCurrent}
-                isOn={isCurrent && isPlaying}
-                onPlay={handlePlay}
-                onMenu={handleMenu}
-                onOpen={open}
-                selfUri={selfUri}
-              />
-            );
-          }}
-        />
+      <div
+        role="list"
+        aria-describedby={onMove && hintId}
+        className={cn(layout !== 'short' && 'pt-1.5')}
+      >
+        <div
+          ref={rowsRef}
+          onPointerDown={onMove && onPointerDown}
+          onKeyDown={onMove && onKeyDown}
+          // The browser would start to drag the cover as a picture.
+          onDragStart={onMove && ((event) => event.preventDefault())}
+          className={cn('relative', dragged && 'cursor-grabbing')}
+        >
+          <VirtualList
+            items={places}
+            rowHeight={rowHeight}
+            getKey={(index) => {
+              const rowId = songs[index]?.row_id;
+              return rowId ? `row ${rowId}` : index;
+            }}
+            renderRow={(index) => {
+              const song = songs[index] ?? null;
+              if (!song) return <WaitingRow kind={kind} index={index} onWait={onWait} />;
+              const isCurrent = isSong(song.uri);
+              return (
+                <SongRow
+                  song={song}
+                  index={index}
+                  kind={kind}
+                  now={now}
+                  isCurrent={isCurrent}
+                  isOn={isCurrent && isPlaying}
+                  canRemove={onRemove !== undefined}
+                  canMove={onMove !== undefined && song.row_id !== null}
+                  isDragged={dragged !== null && song.row_id === dragged.rowId}
+                  onPlay={handlePlay}
+                  onMenu={handleMenu}
+                  onOpen={open}
+                  selfUri={selfUri}
+                />
+              );
+            }}
+          />
+          {dragged && <SongDragLine lineRef={lineRef} />}
+        </div>
       </div>
+      {onMove && (
+        <>
+          <p id={hintId} hidden>
+            Alt and the up or down arrow move a song.
+          </p>
+          <p role="status" className="sr-only">
+            {said}
+          </p>
+        </>
+      )}
+      {dragged && <SongDragLabel name={dragged.name} labelRef={labelRef} />}
       {contextMenu}
     </div>
   );
@@ -201,7 +331,8 @@ function HeaderLine({ kind }: { kind: RowKind }) {
       <span className={FRIENDS[kind]}>Friends</span>
       {kind === 'playlist' && <span className={ADDED}>Added</span>}
       <span />
-      <Clock3 className="ml-auto h-4 w-4" />
+      {/* Without a pointer there are dots below it instead of lengths. */}
+      <Clock3 className="ml-auto h-4 w-4 [@media(hover:none)]:hidden" />
     </div>
   );
 }
@@ -245,6 +376,10 @@ interface SongRowProps {
   /** In the player, playing or not. */
   isCurrent: boolean;
   isOn: boolean;
+  /** It can be taken out of the playlist, so there is a menu even if it cannot be played. */
+  canRemove: boolean;
+  canMove: boolean;
+  isDragged: boolean;
   onPlay: (song: Song) => void;
   onMenu: (event: MouseEvent, song: Song) => void;
   onOpen: (uri: string) => void;
@@ -258,21 +393,27 @@ const SongRow = memo(function SongRow({
   now,
   isCurrent,
   isOn,
+  canRemove,
+  canMove,
+  isDragged,
   onPlay,
   onMenu,
   onOpen,
   selfUri,
 }: SongRowProps) {
-  const canPlay = song.playable && song.uri !== '';
-  const name = song.name || 'This song is gone';
+  const canPlay = canPlaySong(song);
+  const hasMenu = canPlay || canRemove;
+  const name = nameOf(song);
   const isOwnControl = (event: MouseEvent) =>
-    event.target instanceof Element && event.target.closest('button, a') !== null;
+    event.target instanceof Element && event.target.closest(CONTROLS) !== null;
   const sign = isOn ? <PauseIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4" />;
   const playLabel = `${isOn ? 'Pause' : 'Play'} ${name}`;
 
   return (
     <div
       role="listitem"
+      data-row={index}
+      aria-keyshortcuts={canMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
       aria-current={isCurrent || undefined}
       title={canPlay ? undefined : 'Spotify does not play this song'}
       onDoubleClick={canPlay ? (event) => !isOwnControl(event) && onPlay(song) : undefined}
@@ -285,13 +426,17 @@ const SongRow = memo(function SongRow({
             }
           : undefined
       }
-      onContextMenu={canPlay ? (event) => onMenu(event, song) : undefined}
+      onContextMenu={hasMenu ? (event) => onMenu(event, song) : undefined}
       className={cn(
         'group/song grid h-full items-center rounded-[8px] text-[14px] select-none',
         COLUMNS[kind],
-        canPlay
+        hasMenu
           ? 'has-[:focus-visible]:bg-white/[0.07] hover:bg-white/[0.07]'
           : 'cursor-default opacity-40',
+        // The way to its menu stays as clear as everywhere else.
+        hasMenu && !canPlay && '[&>:not(:last-child)]:opacity-40',
+        canMove && 'scroll-my-3',
+        isDragged && 'opacity-40',
       )}
     >
       <span
@@ -394,13 +539,31 @@ const SongRow = memo(function SongRow({
         </span>
       )}
 
-      <span className="flex justify-center">{song.is_saved && <SavedCheck />}</span>
+      <span className="flex justify-center">
+        {(canPlay || song.is_saved) && (
+          <SaveButton
+            song={{
+              uri: song.uri,
+              name,
+              artistNames: song.artists.map((artist) => artist.name).join(', '),
+              coverUrl: song.cover_url,
+            }}
+            isSaved={song.is_saved}
+            plusClassName={PLUS}
+          />
+        )}
+      </span>
 
       <span className="relative flex h-full items-center justify-end font-mono text-[13px] text-[var(--ink-secondary)]">
-        <span className={cn(canPlay && [HIDDEN_BY_POINTER, '[@media(hover:none)]:opacity-0'])}>
+        <span
+          className={cn(
+            hasMenu && !canPlay && 'opacity-40',
+            hasMenu && [HIDDEN_BY_POINTER, '[@media(hover:none)]:opacity-0'],
+          )}
+        >
           {song.duration_ms > 0 && songLength(song.duration_ms)}
         </span>
-        {canPlay && (
+        {hasMenu && (
           <button
             type="button"
             aria-label={`More about ${name}`}
@@ -421,6 +584,9 @@ const SongRow = memo(function SongRow({
 
 /** Numbers and lengths make room for the controls while the pointer or the focus is on the row. */
 const HIDDEN_BY_POINTER = 'group-has-[:focus-visible]/song:opacity-0 group-hover/song:opacity-0';
+/** Where nothing points, it is always there. */
+const PLUS =
+  'opacity-0 group-has-[:focus-visible]/song:opacity-100 group-hover/song:opacity-100 [@media(hover:none)]:opacity-100';
 const SHOWN_BY_POINTER =
   'flex cursor-pointer items-center opacity-0 group-has-[:focus-visible]/song:opacity-100 group-hover/song:opacity-100 focus-visible:outline-none';
 
@@ -450,22 +616,4 @@ function Artists({
 function SongFaces({ song }: { song: Song }) {
   const { liveFriends, avatarMap } = useLibraryPeople();
   return <FaceStack faces={songFaces(song.uri, song.listeners, liveFriends, avatarMap)} />;
-}
-
-/** In Liked Songs. */
-function SavedCheck() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      role="img"
-      aria-label="In Liked Songs"
-      className="h-[18px] w-[18px] shrink-0 text-[var(--accent-ember)]"
-      fill="none"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="12" cy="12" r="10.5" fill="currentColor" />
-      <path d="m7.6 12.4 3 3 5.8-6.4" stroke="#0b0b0e" strokeWidth="2.4" />
-    </svg>
-  );
 }

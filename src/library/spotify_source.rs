@@ -6,14 +6,14 @@ use std::sync::Arc;
 use librespot_core::session::Session;
 
 use super::model::{
-    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, LibraryEntry, Page, PlaylistDetails,
-    ReleaseGroup, Saved, SearchKind, SearchResults, Song,
+    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, LibraryEntry, Page, PlaylistCard,
+    PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
 use super::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
 use crate::spotify::catalog::{self, PlaylistLooks};
-use crate::spotify::fetch_user_profile;
 use crate::spotify::playlists::{self, Row};
+use crate::spotify::{changes, fetch_user_profile};
 use crate::web::PlayerHub;
 
 pub struct SpotifySource {
@@ -112,6 +112,47 @@ impl LibrarySource for SpotifySource {
             let session = self.player.active_session().await?;
             let profile = fetch_user_profile(&session, &user_uri).await.ok()?;
             Some(profile.user_name)
+        })
+    }
+
+    fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()> {
+        Box::pin(
+            async move { Ok(changes::save_songs(&self.session().await?, &uris, saved).await?) },
+        )
+    }
+
+    fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>> {
+        Box::pin(async move { Ok(catalog::holding(&self.session().await?, &song_uri).await?) })
+    }
+
+    fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard> {
+        Box::pin(async move { Ok(changes::create_playlist(&self.session().await?, &name).await?) })
+    }
+
+    fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()> {
+        Box::pin(
+            async move { Ok(changes::rename_playlist(&self.session().await?, &uri, &name).await?) },
+        )
+    }
+
+    fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {
+        Box::pin(async move { Ok(changes::delete_playlist(&self.session().await?, &uri).await?) })
+    }
+
+    fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()> {
+        Box::pin(async move { Ok(changes::add_songs(&self.session().await?, &uri, &songs).await?) })
+    }
+
+    fn remove_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        Box::pin(
+            async move { Ok(changes::remove_rows(&self.session().await?, &uri, &rows).await?) },
+        )
+    }
+
+    fn move_row(&self, uri: String, row: Row, before: Option<Row>) -> Answer<'_, ()> {
+        Box::pin(async move {
+            let session = self.session().await?;
+            Ok(changes::move_row(&session, &uri, &row, before.as_ref()).await?)
         })
     }
 }

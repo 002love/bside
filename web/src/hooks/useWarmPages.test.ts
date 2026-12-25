@@ -51,7 +51,7 @@ beforeEach(() => {
     const body = url.startsWith('/api/contexts')
       ? contexts
       : url === LIBRARY_URL
-        ? { entries: [], liked_total: 0, is_current: true }
+        ? { entries: [], liked_total: 0, pins: [], is_current: true }
         : [];
     return { ok: !failing, status: failing ? 500 : 200, json: async () => body };
   });

@@ -1,0 +1,149 @@
+import { memo, useState, type MouseEvent, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { PinSign } from '@/components/library/LibraryTileParts';
+import { ThingArt } from '@/components/library/ThingArt';
+import { PauseIcon, PlayIcon } from '@/components/playerIcons';
+import { PixelEq } from '@/components/PixelEq';
+import type { PanelRow } from '@/components/shell/leftPanel';
+import { treeIndent } from '@/components/shell/treeMoves';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
+
+export interface TreeRowProps {
+  row: PanelRow;
+  id: string;
+  /** Only the cover. */
+  isStrip: boolean;
+  /** The page on the screen is about it. */
+  isOnScreen: boolean;
+  /** The keys are on it. */
+  isMarked: boolean;
+  hasMenu: boolean;
+  /** The player plays from it. */
+  isSource: boolean;
+  isPlaying: boolean;
+  /** It is in the hand, or in the folder that is. */
+  isHeld: boolean;
+  /** Something held over it goes into this folder. */
+  takesIn: boolean;
+  onPress: (row: PanelRow) => void;
+  onMenu: (event: MouseEvent, row: PanelRow) => void;
+}
+
+export const TreeRow = memo(function TreeRow({
+  row,
+  id,
+  isStrip,
+  isOnScreen,
+  isMarked,
+  hasMenu,
+  isSource,
+  isPlaying,
+  isHeld,
+  takesIn,
+  onPress,
+  onMenu,
+}: TreeRowProps) {
+  const isDj = row.kind === 'dj';
+  const isOn = isSource && isPlaying;
+  const label = isDj ? `${isOn ? 'Pause' : 'Play'} DJ` : isStrip ? row.name : null;
+  const pinned = row.isPinned ? ', pinned' : '';
+  const item = {
+    id,
+    role: 'treeitem',
+    'aria-level': row.depth + 1,
+    'aria-selected': isOnScreen,
+    'aria-expanded': row.folderId ? row.kind === 'folder-open' : undefined,
+    'aria-label': label === null ? undefined : `${label}${pinned}`,
+    onClick: () => onPress(row),
+    onContextMenu: (event: MouseEvent) => onMenu(event, row),
+  } as const;
+  const plate = cn(
+    'transition-colors duration-150',
+    isOnScreen
+      ? 'bg-[var(--surface-raised)]'
+      : hasMenu
+        ? 'bg-white/[0.055]'
+        : 'group-hover/row:bg-white/[0.055]',
+    isMarked && 'ring-2 ring-[var(--border-focus)] ring-inset',
+    takesIn && 'ring-2 ring-[var(--accent-ember)] ring-inset',
+  );
+
+  if (isStrip) {
+    return (
+      <StripRow row={row} isMarked={isMarked}>
+        <div
+          {...item}
+          className="group/row relative flex h-full cursor-pointer items-center justify-center"
+        >
+          <span className={cn('rounded-[9px] p-1', plate)}>
+            <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className="h-[42px] w-[42px]" />
+          </span>
+          {isSource && <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />}
+        </div>
+      </StripRow>
+    );
+  }
+  return (
+    <div
+      {...item}
+      data-takes-in={takesIn || undefined}
+      style={{ marginLeft: treeIndent(row.depth) }}
+      className={cn(
+        'group/row flex h-[50px] cursor-pointer items-center gap-3 rounded-[8px] px-2.5 select-none',
+        plate,
+        isHeld && 'opacity-40',
+      )}
+    >
+      <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className="h-[38px] w-[38px]" />
+      <span className="min-w-0 flex-1 leading-[1.4]">
+        <span className="block truncate text-[14px] text-white">{row.name}</span>
+        {row.detail && (
+          <span className="block truncate text-[13px] text-[var(--ink-body)]">{row.detail}</span>
+        )}
+      </span>
+      {isSource && <PixelEq active={isPlaying} className="h-3 shrink-0" />}
+      {isDj && <PlaySign isOn={isOn} />}
+      {row.isPinned && <PinSign />}
+      {row.folderId && <FolderSign isOpen={row.kind === 'folder-open'} />}
+    </div>
+  );
+});
+
+/** Tells under the pointer that the row plays instead of opening a page. */
+function PlaySign({ isOn }: { isOn: boolean }) {
+  const Icon = isOn ? PauseIcon : PlayIcon;
+  return (
+    <Icon
+      aria-hidden="true"
+      className="hidden h-4 w-4 shrink-0 text-white group-hover/row:block"
+    />
+  );
+}
+
+function FolderSign({ isOpen }: { isOpen: boolean }) {
+  const Icon = isOpen ? ChevronDown : ChevronRight;
+  return <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-body)]" />;
+}
+
+/** A cover with its name beside it, under the pointer and where the keys are. */
+function StripRow({
+  row,
+  isMarked,
+  children,
+}: {
+  row: PanelRow;
+  isMarked: boolean;
+  children: ReactNode;
+}) {
+  const [isHovered, setIsHovered] = useState(false);
+  return (
+    <Tooltip open={isHovered || isMarked} onOpenChange={setIsHovered}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right" sideOffset={0} className="text-[13px]">
+        {row.name}
+        {row.detail && <span className="block text-[var(--ink-secondary)]">{row.detail}</span>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}

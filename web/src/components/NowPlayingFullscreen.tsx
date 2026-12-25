@@ -233,6 +233,8 @@ function useRecentActivity(idleMs: number): boolean {
   return active;
 }
 
+const ON_TOP = '.bside-popover, [role="dialog"]:not(.lyrics-fullscreen)';
+
 function NowPlayingView({
   onClose,
   avatarMap,
@@ -313,9 +315,9 @@ function NowPlayingView({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        // An open popover (devices, text…) takes this Esc for itself. Listening in the capture
+        // An open popover (devices, text…) or a question takes this Esc for itself. Listening in the capture
         // phase lets us see the popover before its own handler closes and unmounts it.
-        if (document.querySelector('.bside-popover')) return;
+        if (document.querySelector(ON_TOP)) return;
         event.preventDefault();
         close();
         return;
@@ -327,7 +329,7 @@ function NowPlayingView({
         updateLyricsPrefs({ size: stepSize(getLyricsPrefs().size, sizeStep) });
         return;
       }
-      if (!onToggleLyrics || document.querySelector('.bside-popover')) return;
+      if (!onToggleLyrics || document.querySelector(ON_TOP)) return;
       if (isLyricsHotkey(event)) {
         event.preventDefault();
         onToggleLyrics();
