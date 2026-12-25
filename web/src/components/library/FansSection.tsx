@@ -1,12 +1,13 @@
-import { useState } from 'react';
-import { Face } from '@/components/library/Faces';
-import { useLibraryNav } from '@/components/library/LibraryNav';
-import type { Fan } from '@/components/library/peopleNow';
+import { useMemo, useState } from 'react';
+import { Face, FaceStack } from '@/components/library/Faces';
+import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { songFans, type Fan } from '@/components/library/peopleNow';
 import { Section, TextButton } from '@/components/library/Section';
 import { useLiveColor } from '@/components/library/useLiveColor';
-import { playCount } from '@/components/library/words';
+import { knowSongs, playCount } from '@/components/library/words';
+import { cn } from '@/lib/utils';
+import type { Song } from '@/types/library';
 
-const FEW = 5;
 
 function FanRow({ fan, onOpen }: { fan: Fan; onOpen: (uri: string) => void }) {
   const color = useLiveColor(fan.live);
@@ -43,10 +44,22 @@ function FanRow({ fan, onOpen }: { fan: Fan; onOpen: (uri: string) => void }) {
 }
 
 /** Friends who listen to an artist or an album, and what they play most of it. */
-export function FansSection({ fans, className }: { fans: readonly Fan[]; className?: string }) {
+export function FansSection({
+  fans,
+  few = 5,
+  isWide = false,
+  className,
+}: {
+  fans: readonly Fan[];
+  /** So many are there before one asks for all of them. */
+  few?: number;
+  /** It has the whole width of a page. */
+  isWide?: boolean;
+  className?: string;
+}) {
   const { open } = useLibraryNav();
   const [isOpen, setIsOpen] = useState(false);
-  const hasMore = fans.length > FEW;
+  const hasMore = fans.length > few;
   return (
     <Section
       title="Your friends"
@@ -59,11 +72,29 @@ export function FansSection({ fans, className }: { fans: readonly Fan[]; classNa
         )
       }
     >
-      <ul>
-        {(isOpen ? fans : fans.slice(0, FEW)).map((fan) => (
+      <ul
+        className={cn(
+          isWide &&
+            'grid grid-cols-2 gap-x-12 @min-[1200px]/page:grid-cols-3 @min-[2100px]/page:grid-cols-6',
+        )}
+      >
+        {(isOpen ? fans : fans.slice(0, few)).map((fan) => (
           <FanRow key={fan.uri} fan={fan} onOpen={open} />
         ))}
       </ul>
     </Section>
+  );
+}
+
+/** For a playlist nobody plays as a whole: friends who play some of its songs, in one line. */
+export function SongFansLine({ songs }: { songs: readonly (Song | null)[] }) {
+  const { avatarMap } = useLibraryPeople();
+  const fans = useMemo(() => songFans(songs, avatarMap), [songs, avatarMap]);
+  if (fans.length === 0) return null;
+  return (
+    <div className="flex items-center gap-3 text-[14px] text-[var(--ink-secondary)]">
+      <FaceStack faces={fans} limit={4} faceClassName="h-7 w-7" />
+      <span className="min-w-0 truncate">{knowSongs(fans.map((fan) => fan.name))}</span>
+    </div>
   );
 }

@@ -61,7 +61,7 @@ export function SearchField({ text, onSearch, isWanted, onFocused, className }: 
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        className="h-full w-full min-w-0 rounded-full bg-transparent pr-14 pl-[46px] text-white outline-none placeholder:text-[var(--ink-body)]"
+        className="h-full w-full min-w-0 rounded-full bg-transparent pr-14 pl-[46px] text-ellipsis text-white outline-none placeholder:text-[var(--ink-body)]"
       />
       {text ? (
         <button

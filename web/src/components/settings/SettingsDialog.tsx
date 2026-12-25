@@ -11,6 +11,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import type { FriendOption } from '@/components/FriendMultiSelect';
+import { useMatches } from '@/components/jam/useMatches';
 import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar } from '@/components/UserAvatar';
 import { AboutSettings } from '@/components/settings/AboutSettings';
@@ -18,6 +19,7 @@ import { AccountSettings } from '@/components/settings/AccountSettings';
 import { EmbedSettings } from '@/components/settings/EmbedSettings';
 import { LinksSettings } from '@/components/settings/LinksSettings';
 import { ListenAlongSettings } from '@/components/settings/ListenAlongSettings';
+import { LookSettings } from '@/components/settings/LookSettings';
 import { LyricsSettings } from '@/components/settings/LyricsSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { PlayerSettings } from '@/components/settings/PlayerSettings';
@@ -26,6 +28,7 @@ import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui
 import { useListenAlongState } from '@/headless';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useUpdates } from '@/hooks/useUpdates';
+import { DESKTOP } from '@/lib/appLook';
 import { useCoverAccent } from '@/lib/extractColor';
 import { SETTINGS_TABS, nextTabIndex, type SettingsTab } from '@/lib/settingsUi';
 import { cn } from '@/lib/utils';
@@ -104,10 +107,12 @@ export function SettingsDialog({
   const listenAlong = useListenAlongState();
   const soloist = useSoloist(open);
   const updates = useUpdates();
-  const playerTabVisible = Boolean(soloist.status?.available);
-  const visibleTabs = playerTabVisible
-    ? SETTINGS_TABS
-    : SETTINGS_TABS.filter((item) => item !== 'player');
+  const hidden = {
+    player: !soloist.status?.available,
+    // A phone, and a window as narrow as one, has a layout of its own.
+    look: !useMatches(DESKTOP),
+  } as Partial<Record<SettingsTab, boolean>>;
+  const visibleTabs = SETTINGS_TABS.filter((item) => !hidden[item]);
   const activeTab: SettingsTab = visibleTabs.includes(tab) ? tab : 'account';
   const hostPalette = useCoverAccent(
     listenAlong.target?.cover_url,
@@ -194,6 +199,7 @@ export function SettingsDialog({
         )}
       </>
     ),
+    look: 'Look',
     lyrics: 'Lyrics',
     notifications: 'Notifications',
     embeds: 'Cards',
@@ -227,6 +233,9 @@ export function SettingsDialog({
       break;
     case 'listen-along':
       page = <ListenAlongSettings profile={profile} liveFriends={liveFriends} />;
+      break;
+    case 'look':
+      page = <LookSettings profile={profile} liveFriends={liveFriends} />;
       break;
     case 'lyrics':
       page = <LyricsSettings profile={profile} />;

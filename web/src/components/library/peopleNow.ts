@@ -1,5 +1,5 @@
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
-import type { Listener, NamedUri } from '@/types/library';
+import type { Listener, NamedUri, Song } from '@/types/library';
 
 /** Somebody who listens to what a page is about. */
 export interface Fan {
@@ -104,6 +104,25 @@ export function songFaces(
     faces.push({ uri, name: person.name, imageUrl: person.imageUrl, live: null });
   }
   return faces;
+}
+
+/** Friends who play some of the songs, the ones who play most of them first. */
+export function songFans(
+  songs: readonly (Pick<Song, 'listeners'> | null)[],
+  avatarMap: AvatarMap,
+): SongFace[] {
+  const known = new Map<string, number>();
+  for (const song of songs) {
+    for (const uri of song?.listeners ?? []) known.set(uri, (known.get(uri) ?? 0) + 1);
+  }
+  return [...known.entries()]
+    .sort(([, a], [, b]) => b - a)
+    .flatMap(([uri]) => {
+      const person = avatarMap[uri];
+      if (!person || person.isSelf) return [];
+      // A ring would say that they play it from here.
+      return [{ uri, name: person.name, imageUrl: person.imageUrl, live: null }];
+    });
 }
 
 /** Degrees between two faces on the rim. */

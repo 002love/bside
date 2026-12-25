@@ -53,7 +53,16 @@ function SpotifyLogo() {
 }
 
 /** One screen of text: a headline that takes focus, then its content in a short cascade. */
-export function Step({ title, children }: { title: string; children: ReactNode[] }) {
+export function Step({
+  title,
+  isWide = false,
+  children,
+}: {
+  title: string;
+  /** With pictures that need the room more than the headline does. */
+  isWide?: boolean;
+  children: ReactNode[];
+}) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   return (
@@ -71,7 +80,12 @@ export function Step({ title, children }: { title: string; children: ReactNode[]
           key="title"
           ref={headingRef}
           tabIndex={-1}
-          className="font-display text-[clamp(2.375rem,min(5.4vw,9vh),4.75rem)] leading-[1.02] font-bold tracking-[-0.045em] text-balance text-white outline-none max-[859px]:text-[clamp(2.125rem,9.5vw,3.25rem)]"
+          className={cn(
+            'font-display leading-[1.02] font-bold tracking-[-0.045em] text-balance text-white outline-none',
+            isWide
+              ? 'text-[clamp(2.125rem,min(3.9vw,6.4vh),3.75rem)]'
+              : 'text-[clamp(2.375rem,min(5.4vw,9vh),4.75rem)] max-[859px]:text-[clamp(2.125rem,9.5vw,3.25rem)]',
+          )}
         >
           {title}
         </h1>,

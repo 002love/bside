@@ -8,12 +8,8 @@ import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { ThingArt } from '@/components/library/ThingArt';
-import {
-  RowsSkeleton,
-  ThingHeader,
-  ThingHeaderSkeleton,
-  ThingPage,
-} from '@/components/library/ThingHeader';
+import { useStage } from '@/components/library/stage';
+import { ThingPage, ThingTop, ThingTopSkeleton } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
 import {
   playCount,
@@ -35,10 +31,7 @@ export function AlbumPage({ uri }: { uri: string }) {
       {error ? (
         <Problem error={error} thing="album" onRetry={retry} className="pt-6" />
       ) : (
-        <>
-          <ThingHeaderSkeleton />
-          <RowsSkeleton count={8} className="mt-16" />
-        </>
+        <ThingTopSkeleton songs={8} />
       )}
     </ThingPage>
   );
@@ -47,6 +40,7 @@ export function AlbumPage({ uri }: { uri: string }) {
 function Album({ album }: { album: AlbumDetails }) {
   const { open } = useLibraryNav();
   const { liveFriends } = useLibraryPeople();
+  const isStage = useStage();
   const { uri, name, artists, people, songs } = album;
   const fans = useMemo(
     () => fansOf({ kind: 'album', uri, name, artists }, people.friends, liveFriends),
@@ -70,7 +64,7 @@ function Album({ album }: { album: AlbumDetails }) {
 
   return (
     <ThingPage>
-      <ThingHeader
+      <ThingTop
         uri={uri}
         name={name}
         front={<ThingArt kind="album" imageUrl={album.cover_url} className="h-full w-full" />}
@@ -92,19 +86,14 @@ function Album({ album }: { album: AlbumDetails }) {
             {facts.filter(Boolean).join(', ')}. {sentences.filter(Boolean).join(' ')}
           </>
         }
-      />
-      <div
-        className={cn(
-          'mt-7 grid gap-x-12 gap-y-9',
-          fans.length > 0 && '@min-[860px]/page:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]',
-        )}
+        people={fans.length > 0 && <FansSection fans={fans} few={isStage ? 3 : undefined} />}
       >
-        <div className="min-w-0">
+        {/* The numbers of the rows go to the left of the name, and the titles below it. */}
+        <div className={cn('min-w-0', isStage && '-mx-3')}>
           <SongList songs={songs} contextUri={uri} layout="album" />
           <SmallPrint album={album} />
         </div>
-        {fans.length > 0 && <FansSection fans={fans} />}
-      </div>
+      </ThingTop>
       <AlbumRow
         title={artists[0] ? `More by ${artists[0].name}` : 'More'}
         albums={album.more_by_artist}

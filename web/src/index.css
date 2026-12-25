@@ -503,7 +503,10 @@
   --record: clamp(520px, 74vh, 760px);
   left: 50%;
   top: 14%;
-  transition: top 700ms var(--motion-ease);
+  transition:
+    top 700ms var(--motion-ease),
+    translate 800ms var(--motion-ease),
+    visibility 0s;
   width: var(--record);
   height: var(--record);
   translate: -50% -50%;
@@ -516,6 +519,19 @@
     left: 82%;
     top: 51%;
   }
+}
+
+/* A step that needs the whole window: the record rolls out of it, and back in after. */
+[data-wide] > .record-stage {
+  translate: 60% -50%;
+  visibility: hidden;
+  transition:
+    translate 800ms var(--motion-ease),
+    visibility 0s 800ms;
+}
+
+[data-wide] > .record-scrim {
+  opacity: 0;
 }
 
 @media (max-width: 859px) {

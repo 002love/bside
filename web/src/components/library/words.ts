@@ -51,13 +51,21 @@ const WHAT = { artist: 'them', album: 'it', playlist: 'from it' } satisfies Reco
   string
 >;
 
+function peopleInWords(names: readonly string[]): string {
+  const more = names.length - 2;
+  return more > 0 ? `${names[0]}, ${names[1]} and ${more} more` : names.slice(0, 2).join(' and ');
+}
+
 /** Who plays it right now, in a sentence. `null` if nobody does. */
 export function playingNow(names: readonly string[], kind: Playable['kind']): string | null {
   if (names.length === 0) return null;
-  const more = names.length - 2;
-  const who =
-    more > 0 ? `${names[0]}, ${names[1]} and ${more} more` : names.slice(0, 2).join(' and ');
-  return `${who} ${names.length === 1 ? 'is' : 'are'} playing ${WHAT[kind]} right now.`;
+  const verb = names.length === 1 ? 'is' : 'are';
+  return `${peopleInWords(names)} ${verb} playing ${WHAT[kind]} right now.`;
+}
+
+/** Who plays some of the songs, in a sentence. */
+export function knowSongs(names: readonly string[]): string {
+  return `${peopleInWords(names)} ${names.length === 1 ? 'plays' : 'play'} songs from here`;
 }
 
 /** Why a page has nothing to show. `thing` is what was not found. */

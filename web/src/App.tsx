@@ -40,6 +40,8 @@ import { SectionBar } from '@/components/shell/SectionBar';
 import { isSearchShortcut } from '@/components/shell/searchShortcut';
 import { Sidebar, type SidebarLayout } from '@/components/shell/Sidebar';
 import { TopBar } from '@/components/shell/TopBar';
+import { TopRow } from '@/components/shell/TopRow';
+import { WideFrame } from '@/components/shell/WideFrame';
 import { UpdateNotice } from '@/components/shell/UpdateNotice';
 import {
   isRoomPage,
@@ -85,6 +87,7 @@ import { useSidePanel } from '@/hooks/useSidePanel';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { UpdatesProvider } from '@/hooks/useUpdates';
 import { useWarmPages } from '@/hooks/useWarmPages';
+import { DESKTOP, useAppLook } from '@/lib/appLook';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isDownloadLink } from '@/lib/download';
 import { countListeners, jamButtons } from '@/lib/jamApi';
@@ -119,8 +122,6 @@ const LIBRARY_KEYS: readonly NavKey[] = [
   'library-albums',
   'library-artists',
 ] satisfies LibraryKey[];
-/** From here on there is a panel on the left. Below that bside looks like on a phone. */
-const DESKTOP = '(min-width: 1024px)';
 /** Room for the whole left panel, and for the right one, next to a page. */
 const LEFT_ROOM = '(min-width: 1100px)';
 const RIGHT_ROOM = '(min-width: 1280px)';
@@ -190,10 +191,13 @@ function AppShell() {
   const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
 
   const isDesktop = useMatches(DESKTOP);
+  /** No side panels: everything in them is above the page or lies over it. */
+  const isWide = useAppLook() === 'record' && isDesktop;
   const isRoom = isRoomPage(activeTab);
   const hasLeftRoom = useMatches(LEFT_ROOM);
   const leftPanel = useLeftPanel(hasLeftRoom);
-  const sidePanel = useSidePanel(useMatches(RIGHT_ROOM), nowPlayingOpen, isRoom);
+  const hasRightRoom = useMatches(RIGHT_ROOM) && !isWide;
+  const sidePanel = useSidePanel(hasRightRoom, nowPlayingOpen, isRoom);
   const { closeOver: closeLeftOver } = leftPanel;
   const { closeOver: closeRightOver } = sidePanel;
 
@@ -386,9 +390,10 @@ function AppShell() {
     uncoverPage();
     setSettingsOpen(false);
     setFiltersOpen(false);
-    if (isRoom || !isDesktop) navigateSearch(searchText);
+    const hasField = isWide || (isDesktop && !isRoom);
+    if (!hasField) navigateSearch(searchText);
     setIsSearchWanted(true);
-  }, [uncoverPage, isRoom, isDesktop, navigateSearch, searchText]);
+  }, [uncoverPage, isWide, isRoom, isDesktop, navigateSearch, searchText]);
   // Typing comes first, the page follows when there is time.
   const shownSearch = useDeferredValue(searchText);
 
@@ -895,25 +900,19 @@ function AppShell() {
     }
   }, [jamLink, closeJamDoor, handleNavigateTab]);
 
-  const sidebarFoot = useCallback(
+  const accountBadge = useCallback(
     (layout: SidebarLayout) => (
-      <>
-        <UpdateNotice layout={layout} onOpenAbout={handleOpenAboutSettings} />
-        <div className={layout === 'sidebar' ? 'border-t border-white/[0.07] p-2.5' : undefined}>
-          <AccountBadge
-            profile={visibleAccountProfile}
-            liveItem={selfLiveItem}
-            onOpenStats={handleOpenStatsFromAccount}
-            onConnectSpotify={handleOpenConnectSpotify}
-            onSignedOut={handleSignedOut}
-            onOpenSettings={handleOpenAccountSettings}
-            layout={layout}
-          />
-        </div>
-      </>
+      <AccountBadge
+        profile={visibleAccountProfile}
+        liveItem={selfLiveItem}
+        onOpenStats={handleOpenStatsFromAccount}
+        onConnectSpotify={handleOpenConnectSpotify}
+        onSignedOut={handleSignedOut}
+        onOpenSettings={handleOpenAccountSettings}
+        layout={layout}
+      />
     ),
     [
-      handleOpenAboutSettings,
       visibleAccountProfile,
       selfLiveItem,
       handleOpenStatsFromAccount,
@@ -921,6 +920,17 @@ function AppShell() {
       handleSignedOut,
       handleOpenAccountSettings,
     ],
+  );
+  const sidebarFoot = useCallback(
+    (layout: SidebarLayout) => (
+      <>
+        <UpdateNotice layout={layout} onOpenAbout={handleOpenAboutSettings} />
+        <div className={layout === 'sidebar' ? 'border-t border-white/[0.07] p-2.5' : undefined}>
+          {accountBadge(layout)}
+        </div>
+      </>
+    ),
+    [handleOpenAboutSettings, accountBadge],
   );
 
   const mobileUpdateNotice = useMemo(
@@ -967,7 +977,31 @@ function AppShell() {
     />
   );
 
-  const top = (
+  const arrows = { canGoBack, canGoForward, onBack: goBack, onForward: goForward };
+  const search = {
+    text: searchText,
+    onSearch: navigateSearch,
+    isWanted: isSearchWanted,
+    onFocused: handleSearchFocused,
+  };
+  const topRow = () => (
+    <TopRow
+      activeTab={activeTab}
+      activeSection={tabBarSection(activeTab)}
+      party={party}
+      jamListeners={jamListeners}
+      arrows={arrows}
+      search={search}
+      settingsOpen={settingsOpen}
+      settingsShortcut={settingsShortcut}
+      updateNotice={<UpdateNotice layout="row" onOpenAbout={handleOpenAboutSettings} />}
+      account={accountBadge('strip')}
+      onSelectSection={handleSelectSection}
+      onNavigate={handleNavigateTab}
+      onOpenSettings={handleOpenSettings}
+    />
+  );
+  const topBars = () => (
     <>
       {!isDesktop && (
         <MobileTopBar
@@ -979,18 +1013,7 @@ function AppShell() {
           onOpenSettings={handleOpenSettings}
         />
       )}
-      {(isDesktop ? !isRoom : activeTab === 'search') && (
-        <TopBar
-          canGoBack={canGoBack}
-          canGoForward={canGoForward}
-          onBack={goBack}
-          onForward={goForward}
-          text={searchText}
-          onSearch={navigateSearch}
-          isWanted={isSearchWanted}
-          onFocused={handleSearchFocused}
-        />
-      )}
+      {(isDesktop ? !isRoom : activeTab === 'search') && <TopBar {...arrows} {...search} />}
     </>
   );
 
@@ -1184,6 +1207,17 @@ function AppShell() {
     </>
   );
 
+  const cover = lyricsPageShown && (
+    <LyricsPage
+      onClose={closeLyricsPage}
+      profile={visibleAccountProfile}
+      avatarMap={avatarMap}
+      isCovered={nowPlayingOpen}
+      fadesIn={!nowPlayingCovers}
+      canMove={canMoveInSong}
+    />
+  );
+
   return (
     <MotionConfig reducedMotion="user">
       <LibraryProvider nav={libraryNav} people={libraryPeopleNow}>
@@ -1193,31 +1227,31 @@ function AppShell() {
             className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
           >
             {publicDemo && <DemoStrip onGet={handleGetBside} />}
-            <PanelFrame
-              left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
-              isLeftStrip={leftPanel.isStrip}
-              onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
-              leftOver={leftPanel.isOver && leftSide('sidebar')}
-              onCloseLeft={closeLeftOver}
-              right={sidePanel.isBeside && rightSide}
-              rightOver={sidePanel.isOver && rightSide}
-              onCloseRight={closeRightOver}
-              top={top}
-              page={page}
-              isContainer={activeTab !== 'party'}
-              cover={
-                lyricsPageShown && (
-                  <LyricsPage
-                    onClose={closeLyricsPage}
-                    profile={visibleAccountProfile}
-                    avatarMap={avatarMap}
-                    isCovered={nowPlayingOpen}
-                    fadesIn={!nowPlayingCovers}
-                    canMove={canMoveInSong}
-                  />
-                )
-              }
-            />
+            {isWide ? (
+              <WideFrame
+                top={topRow()}
+                page={page}
+                isContainer={activeTab !== 'party'}
+                over={sidePanel.isOver && rightSide}
+                onCloseOver={closeRightOver}
+                cover={cover}
+              />
+            ) : (
+              <PanelFrame
+                left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
+                isLeftStrip={leftPanel.isStrip}
+                onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
+                leftOver={leftPanel.isOver && leftSide('sidebar')}
+                onCloseLeft={closeLeftOver}
+                right={sidePanel.isBeside && rightSide}
+                rightOver={sidePanel.isOver && rightSide}
+                onCloseRight={closeRightOver}
+                top={topBars()}
+                page={page}
+                isContainer={activeTab !== 'party'}
+                cover={cover}
+              />
+            )}
 
             <AppAccent />
             <EditLayer />
