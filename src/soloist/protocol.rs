@@ -12,7 +12,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use super::quality::StreamInfo;
+use super::quality::{LogStream, StreamInfo};
 use crate::spotify::RepeatMode;
 use crate::spotify::server_clock::ServerClock;
 
@@ -48,6 +48,31 @@ pub async fn send_reconnecting(socket: &mut WsSocket, port: u16, body: Value) ->
     send_command(socket, body).await?;
     Ok(true)
 }
+
+/// Tells Spotify that nothing plays here any more, before Soloist ends.
+pub async fn let_go(socket: &mut WsSocket) -> Result<()> {
+    send_command(socket, json!({"command": "deactivate"})).await?;
+    loop {
+        let ev = receive(socket).await?;
+        let is_answer = ev["type"] == "command_result" && ev["command"] == "deactivate";
+        if is_answer || ev["type"] == "error" || ev["is_active"] == false {
+            return Ok(());
+        }
+    }
+}
+
+/// Soloist got a command, but did not say what came of it. Sending it once more could skip two
+/// songs.
+#[derive(Debug)]
+pub struct NoAnswer;
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Soloist did not answer in time")
+    }
+}
+
+impl std::error::Error for NoAnswer {}
 
 /// Receives the next JSON text frame. Non-JSON text frames are ignored instead
 /// of tearing down the connection. Cancellation-safe when used inside `tokio::select!`.
@@ -90,6 +115,23 @@ pub struct SoloistPlaybackSnapshot {
 }
 
 impl SoloistPlaybackSnapshot {
+    /// Nobody would notice if the player started again now. A paused song has a place in a queue.
+    pub fn is_idle(&self) -> bool {
+        !self.is_active || matches!(self.status.as_str(), "" | "idle")
+    }
+
+    /// `true` for no address at all, too: then nothing says that it is another song.
+    pub(super) fn is_playing_uri(&self, uri: &str) -> bool {
+        uri.is_empty() || self.track_uri.as_deref() == Some(uri)
+    }
+
+    /// Adds what the log says about the sound of this song.
+    pub(super) fn hear(&mut self, log: &LogStream) {
+        let mut info = self.stream.take().unwrap_or_default();
+        info.merge_log_stream(log);
+        self.stream = info.codec.is_some().then_some(info);
+    }
+
     pub fn apply_event(&mut self, ev: &Value, now_ms: i64) -> bool {
         let kind = ev["type"].as_str().unwrap_or_default();
         match kind {
@@ -466,11 +508,13 @@ impl LocalClient {
         body: Value,
         response_type: Option<&str>,
     ) -> Result<Value> {
+        let mut socket = tokio::time::timeout(Duration::from_secs(2), connect(port))
+            .await
+            .context("Soloist did not open a connection in time")??;
+        send_command(&mut socket, body.clone()).await?;
         tokio::time::timeout(Duration::from_secs(4), async {
-            let mut socket = connect(port).await?;
-            send_command(&mut socket, body.clone()).await?;
             loop {
-                let response = receive(&mut socket).await?;
+                let response = receive(&mut socket).await.map_err(|_| NoAnswer)?;
                 let kind = response["type"].as_str().unwrap_or_default();
                 if kind == "error" {
                     let msg = response["message"]
@@ -488,7 +532,7 @@ impl LocalClient {
             }
         })
         .await
-        .context("Soloist did not answer in time")?
+        .map_err(|_| NoAnswer)?
     }
 }
 
@@ -499,6 +543,51 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paused_song_is_not_idle() {
+        let mut snap = SoloistPlaybackSnapshot { is_active: true, ..Default::default() };
+        for (status, is_idle) in [("idle", true), ("paused", false), ("playing", false)] {
+            snap.apply_event(&json!({"type": "playback_changed", "status": status}), 1);
+            assert_eq!(snap.is_idle(), is_idle, "{status}");
+        }
+        snap.is_active = false;
+        assert!(snap.is_idle());
+    }
+
+    #[test]
+    fn what_the_log_says_belongs_to_one_song() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        snap.apply_event(&json!({"type": "track_changed", "item": {"uri": "spotify:track:a"}}), 1);
+        let next = LogStream {
+            uri: "spotify:track:b".to_string(),
+            codec: "flac".to_string(),
+            sample_rate: 44_100,
+            ..LogStream::default()
+        };
+        assert!(!snap.is_playing_uri(&next.uri));
+        snap.apply_event(&json!({"type": "track_changed", "item": {"uri": "spotify:track:b"}}), 1);
+        assert!(snap.is_playing_uri(&next.uri));
+        snap.hear(&next);
+        assert_eq!(snap.stream.unwrap().label, "FLAC 44.1 kHz");
+    }
+
+    #[tokio::test]
+    async fn a_command_without_an_answer_is_told_from_one_that_never_arrived() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = LocalClient::default();
+        client.set_port(Some(port));
+        let deaf = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // Takes the command and is gone.
+            socket.next().await.unwrap().unwrap();
+        });
+        assert!(client.skip_next().await.unwrap_err().is::<NoAnswer>());
+        deaf.await.unwrap();
+        assert!(!client.skip_next().await.unwrap_err().is::<NoAnswer>());
+    }
 
     #[test]
     fn playback_state_parses_audio_quality_and_position() {

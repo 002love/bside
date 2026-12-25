@@ -32,8 +32,13 @@ const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 /// How often the loop looks at the clock. A laptop that slept for days notices within this time.
 const TICK: Duration = Duration::from_secs(30 * 60);
 const CHECK_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
+/// While somebody looks at the page. There can be several releases in a day, and the page has to
+/// name the newest one, because that is the one the button installs.
+const CHECK_IN_USE_EVERY_MS: i64 = 15 * 60 * 1000;
+/// How long the page waits for that check before it gets the last result.
+const PAGE_WAITS: Duration = Duration::from_secs(3);
 /// Short, because bside often starts together with the computer, before there is a network.
-const RETRY_AFTER_FAILURE_MS: i64 = 60 * 60 * 1000;
+const RETRY_AFTER_FAILURE_MS: i64 = 5 * 60 * 1000;
 
 /// Where the manifest is. Debug builds can be pointed at another one to try an update out.
 pub fn manifest_url() -> String {
@@ -316,9 +321,28 @@ impl UpdateHub {
         .await?
     }
 
+    /// [`Self::status`] for somebody who looks at the page, after another check if the last one is
+    /// no longer fresh.
+    pub async fn fresh_status(&self) -> UpdateStatus {
+        let is_installing = matches!(
+            self.inner().install,
+            InstallState::Downloading { .. } | InstallState::Installing
+        );
+        if !self.check_locked
+            && !is_installing
+            && self.check_is_due(Utc::now().timestamp_millis(), CHECK_IN_USE_EVERY_MS)
+        {
+            let _ = tokio::time::timeout(PAGE_WAITS, self.check_now()).await;
+        }
+        self.status()
+    }
+
     /// Asks GitHub now. The person pressed a button, so this ignores the setting, not the lock.
     pub async fn check_now(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.check_locked, "This bside does not look for updates");
+        // Before the answer is there, so that a check that hangs or is given up counts as failed,
+        // and two pages do not ask at the same time.
+        self.inner().retry_at_ms = Utc::now().timestamp_millis() + RETRY_AFTER_FAILURE_MS;
         match fetch_latest(&self.manifest_url).await {
             Ok(latest) => {
                 let stored = {
@@ -331,21 +355,18 @@ impl UpdateHub {
                 };
                 self.save(stored).await
             }
-            Err(err) => {
-                self.inner().retry_at_ms = Utc::now().timestamp_millis() + RETRY_AFTER_FAILURE_MS;
-                Err(err)
-            }
+            Err(err) => Err(err),
         }
     }
 
-    fn check_is_due(&self, now_ms: i64) -> bool {
+    fn check_is_due(&self, now_ms: i64, every_ms: i64) -> bool {
         let inner = self.inner();
         inner.stored.check_enabled
             && now_ms >= inner.retry_at_ms
             && (!inner.checked_since_start
                 || inner.stored.checked_at_ms.is_none_or(|at| {
                     // A clock that was set back must not switch the check off.
-                    now_ms < at || now_ms - at >= CHECK_EVERY_MS
+                    now_ms < at || now_ms - at >= every_ms
                 }))
     }
 
@@ -367,7 +388,7 @@ impl UpdateHub {
                     continue;
                 }
             }
-            if self.check_is_due(Utc::now().timestamp_millis()) {
+            if self.check_is_due(Utc::now().timestamp_millis(), CHECK_EVERY_MS) {
                 let _ = self.check_now().await;
             }
             wait = TICK;
@@ -399,6 +420,14 @@ impl UpdateHub {
     /// Resolves each time an install was requested. For the desktop app.
     pub async fn install_requested(&self) {
         self.install_requested.notified().await;
+    }
+
+    /// The desktop app reports which version it is about to install. It asks GitHub itself, so this
+    /// can be newer than the last check here.
+    pub fn set_latest(&self, version: &str) {
+        if let Some(version) = Version::parse(version) {
+            self.inner().stored.latest = Some(version.to_string());
+        }
     }
 
     /// The desktop app reports how far it is.

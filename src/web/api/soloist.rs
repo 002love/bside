@@ -55,6 +55,14 @@ fn not_the_app() -> (StatusCode, Json<ApiError>) {
     )
 }
 
+/// Runs to the end, also when the page goes away in the middle. Otherwise a player that was stopped
+/// for a new setting would not start again.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::spawn(work).await?
+}
+
 pub(in crate::web) async fn api_soloist_status(
     State(soloist): AppSoloist,
 ) -> ApiResult<SoloistStateSnapshot> {
@@ -85,8 +93,7 @@ pub(in crate::web) async fn api_soloist_settings(
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
-    let snap = soloist
-        .update_settings(patch)
+    let snap = to_the_end(async move { soloist.update_settings(patch).await })
         .await
         .map_err(internal_error)?;
     Ok(Json(snap))
@@ -99,8 +106,7 @@ pub(in crate::web) async fn api_soloist_save_key(
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
-    let snap = soloist
-        .save_key(req.api_key, req.enable)
+    let snap = to_the_end(async move { soloist.save_key(req.api_key, req.enable).await })
         .await
         .map_err(|err| {
             (
@@ -121,7 +127,7 @@ pub(in crate::web) async fn api_soloist_remove_key(
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
-    let snap = soloist.remove_key().await.map_err(internal_error)?;
+    let snap = to_the_end(async move { soloist.remove_key().await }).await.map_err(internal_error)?;
     Ok(Json(snap))
 }
 
@@ -141,7 +147,7 @@ pub(in crate::web) async fn api_soloist_repair(
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
-    let snap = soloist.re_pair().await.map_err(internal_error)?;
+    let snap = to_the_end(async move { soloist.re_pair().await }).await.map_err(internal_error)?;
     Ok(Json(snap))
 }
 
@@ -151,7 +157,7 @@ pub(in crate::web) async fn api_soloist_update(
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
-    let snap = soloist.check_update().await.map_err(internal_error)?;
+    let snap = to_the_end(async move { soloist.check_update().await }).await.map_err(internal_error)?;
     Ok(Json(snap))
 }
 

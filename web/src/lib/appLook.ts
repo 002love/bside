@@ -15,25 +15,37 @@ export function parseAppLook(saved: string | null): AppLook {
   return saved === 'record' ? 'record' : 'panels';
 }
 
-function read(): AppLook {
+interface Choice {
+  look: AppLook;
+  /** Somebody has seen both looks on this device and kept one. */
+  isMade: boolean;
+}
+
+function read(): Choice {
   try {
-    return parseAppLook(window.localStorage.getItem(STORAGE_KEY));
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    return { look: parseAppLook(saved), isMade: saved !== null };
   } catch {
-    // Storage can be blocked: everything works, but only until bside is closed.
-    return 'panels';
+    // Storage can be blocked: everything works, but only until bside is closed. Nobody wants to be
+    // asked again each time.
+    return { look: 'panels', isMade: true };
   }
 }
 
-let look: AppLook | null = null;
+let choice: Choice | null = null;
 const listeners = new Set<() => void>();
 
+function getChoice(): Choice {
+  choice ??= read();
+  return choice;
+}
+
 function getAppLook(): AppLook {
-  look ??= read();
-  return look;
+  return getChoice().look;
 }
 
 export function setAppLook(next: AppLook) {
-  look = next;
+  choice = { look: next, isMade: true };
   try {
     window.localStorage.setItem(STORAGE_KEY, next);
   } catch {
@@ -42,12 +54,34 @@ export function setAppLook(next: AppLook) {
   listeners.forEach((listener) => listener());
 }
 
+/** The look that is there now is the one to keep. */
+export function keepAppLook() {
+  setAppLook(getAppLook());
+}
+
+/** Chosen in another tab. */
+function handleStorage(event: StorageEvent) {
+  // The key is missing when everything was cleared.
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  choice = read();
+  listeners.forEach((listener) => listener());
+}
+
 function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0) window.addEventListener('storage', handleStorage);
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) window.removeEventListener('storage', handleStorage);
+  };
 }
 
 /** How bside looks on this computer. */
 export function useAppLook(): AppLook {
   return useSyncExternalStore(subscribe, getAppLook);
+}
+
+/** Whether anybody has chosen a look on this computer, or was never asked. */
+export function useIsLookChosen(): boolean {
+  return useSyncExternalStore(subscribe, () => getChoice().isMade);
 }

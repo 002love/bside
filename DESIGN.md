@@ -92,7 +92,7 @@
 
 10. **First Run and Empty Pages**:
    - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones. Only the choice of the look rolls it out of the window, because the two pictures need the room.
-   - The look is chosen from two large pictures side by side (`web/src/components/look/LookPicker.tsx`), at the first start and under Settings → Look. They are the app itself, drawn small with the songs of your friends, never a screenshot. Each has who it is for, two good things and one that is less good. The chosen one has a white ring; its record turns.
+   - The look is chosen from two large pictures side by side (`web/src/components/look/LookPicker.tsx`), at the first start, once after an update for everybody who never chose (`LookQuestion.tsx`), and under Settings → Look. They are the app itself, drawn small with the songs of your friends, never a screenshot. Each has who it is for, two good things and one that is less good. The chosen one has a white ring; its record turns.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.
    - The desktop app turns on starting with the computer by itself, once, after the first sign-in. The last step of the first run says so in one line, Settings → About has the switch. It then starts without a window; only a person opens one.

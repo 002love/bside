@@ -110,7 +110,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Now or the player's queue).
 
-**Two looks.** You choose one when you connect bside for the first time, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
+**Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
@@ -119,6 +119,15 @@ Across all views: a Spotify Connect **player bar** (play/pause, previous/next, s
 A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. Once you have signed in to Spotify, the app starts together with your computer: as an icon in the tray, without a window, so it does not miss what your friends play. Turn that off in the menu of the icon or under **Settings → bside**; bside does not turn it on again. It leaves this alone if you use `bside service` or connected the app to your server. The app is single-instance, opens external links in your browser, and answers to `bside://` links, which invite to a [Jam](jam.md). It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
 
 If bside already runs on a server, the app can show that one instead of running its own: see [One history for the server and the app](docker.md#one-history-for-the-server-and-the-app).
+
+### Music from bside itself
+
+The desktop app can play music by itself, without Spotify open. It uses Soloist, a player that Spotify publishes for Macs with an Apple chip, for Windows and for Linux. **Settings → Player** says where to get the key for it, which everybody with Premium can have. bside downloads the player from Spotify, signs it in with your account and keeps it up to date.
+
+- You choose the quality, up to lossless, whether all songs are about as loud, and the speakers.
+- The player has to start again for some settings and for a new version. The song then goes on where it was, with your queue. If the player stops by itself, bside starts it again, three times at most.
+- An update waits until nothing is loaded in the player, so a paused song keeps its place.
+- The key and the sign-in are in the folder `soloist` next to your archive, and only you can read them. Signing out of Spotify also signs the player out. When another account signs in, the key is removed, because it belongs to a person. `player.log` in that folder says what happened to the player.
 
 ## Limits
 
