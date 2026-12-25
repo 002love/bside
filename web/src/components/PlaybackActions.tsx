@@ -282,9 +282,11 @@ export const ListenAlongButton = memo(function ListenAlongButton({
           ? 'Out of sync'
           : listenAlong.status === 'host_paused'
             ? 'Host paused'
-            : listenAlong.status === 'error'
-              ? 'Sync error'
-              : 'Listening along'
+            : listenAlong.status === 'paused'
+              ? 'You paused'
+              : listenAlong.status === 'error'
+                ? 'Sync error'
+                : 'Listening along'
     : isIdleTarget
       ? 'Wait & listen'
       : 'Listen along';

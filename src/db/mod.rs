@@ -34,7 +34,7 @@ pub use genres::{
 };
 pub use listeners::{FriendsSong, ListenedSong, ListenedTo, Listener};
 #[allow(unused_imports)]
-pub use listens::{FriendSummary, LatestUserListen, ListenRecord, PaginatedHistory, RepairReport};
+pub use listens::{FriendSummary, LatestUserListen, ListenKind, ListenRecord, PaginatedHistory, RepairReport};
 #[allow(unused_imports)]
 pub use overlap::{
     BridgeArtistRecommendation, BridgeTrackRecommendation, FriendPairOverlap, OverlapOptions,

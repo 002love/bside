@@ -18,6 +18,7 @@ const VALID_STATUSES: ReadonlySet<ListenAlongStatus> = new Set([
   'syncing',
   'synced',
   'host_paused',
+  'paused',
   'diverged',
   'error',
 ]);

@@ -3,7 +3,7 @@ mod liked_sync;
 mod poll;
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -119,6 +119,8 @@ pub struct LiveHub {
     history_tx: broadcast::Sender<()>,
     refresh_notify: Arc<Notify>,
     auth_notify: Arc<Notify>,
+    /// How many sign-ins were finished since bside runs.
+    sign_ins: AtomicU64,
     auth_in_progress: Arc<AtomicBool>,
     last_manual_refresh: Mutex<Option<Instant>>,
     offline: bool,
@@ -165,6 +167,7 @@ impl LiveHub {
             history_tx,
             refresh_notify: Arc::new(Notify::new()),
             auth_notify: Arc::new(Notify::new()),
+            sign_ins: AtomicU64::new(0),
             auth_in_progress: Arc::new(AtomicBool::new(false)),
             last_manual_refresh: Mutex::new(None),
             offline,
@@ -181,8 +184,18 @@ impl LiveHub {
         Arc::clone(&self.notifications)
     }
 
-    pub fn notify_auth_changed(&self) {
+    pub fn notify_signed_out(&self) {
         self.auth_notify.notify_waiters();
+    }
+
+    /// There is a new sign-in, also if there was an account before.
+    pub fn notify_signed_in(&self) {
+        self.sign_ins.fetch_add(1, Ordering::SeqCst);
+        self.auth_notify.notify_waiters();
+    }
+
+    pub fn sign_ins(&self) -> u64 {
+        self.sign_ins.load(Ordering::SeqCst)
     }
 
     pub fn auth_in_progress_handle(&self) -> Arc<AtomicBool> {

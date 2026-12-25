@@ -38,17 +38,25 @@ export function overlapUrl(users: string | null, days: number | null): string {
   return buildApiUrl('/api/overlap', { users, days });
 }
 
+export type ListenKind = 'all' | 'completed' | 'skipped' | 'repeats';
+
 export function historyUrl(
   users: string | null,
   days: number | null,
-  { offset = 0, query = '' }: { offset?: number; query?: string } = {},
+  {
+    offset = 0,
+    query = '',
+    kind = 'all',
+    limit = HISTORY_PAGE_SIZE,
+  }: { offset?: number; query?: string; kind?: ListenKind; limit?: number } = {},
 ): string {
   return buildApiUrl('/api/history', {
-    limit: HISTORY_PAGE_SIZE,
+    limit,
     offset,
     users,
     days,
     q: query,
+    kind: kind === 'all' ? null : kind,
   });
 }
 

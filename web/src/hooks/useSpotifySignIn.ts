@@ -5,6 +5,7 @@ import {
   DEFAULT_REDIRECT_URI,
   fetchAuthStatus,
   startSignIn,
+  type AuthStatus,
   type SignInLink,
 } from '@/lib/authApi';
 import type { AccountProfile } from '@/types/api';
@@ -77,6 +78,8 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
 
   const finished = connected && profile != null;
   const hasLink = link != null;
+  /** What there was before this sign-in: only what comes after it counts. */
+  const beforeRef = useRef<Pick<AuthStatus, 'authenticated' | 'signIns'> | null>(null);
   useEffect(() => {
     if (finished) return;
     let active = true;
@@ -84,7 +87,12 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
       try {
         const status = await fetchAuthStatus();
         if (!active) return;
-        if (status.authenticated) {
+        beforeRef.current ??= status;
+        const before = beforeRef.current;
+        const isSignedIn =
+          connectedRef.current ||
+          (status.authenticated && (!before.authenticated || status.signIns > before.signIns));
+        if (isSignedIn) {
           setProfile(status.profile);
           markConnected();
         } else if (hasLink && !status.inProgress && !loadingLinkRef.current) {
@@ -95,6 +103,7 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
         // The next check may get through.
       }
     };
+    if (beforeRef.current === null) void check();
     const timer = window.setInterval(() => void check(), STATUS_POLL_MS);
     return () => {
       active = false;
