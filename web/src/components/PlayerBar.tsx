@@ -19,6 +19,7 @@ import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
+import { useOpenedPicker } from '@/components/library/edit/picker';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
@@ -810,7 +811,18 @@ export const PlayerBar = memo(function PlayerBar({
     </div>
   );
 
-  const anyPopoverOpen = devicesOpen || laPopoverOpen || volumeOpen || textOpen;
+  const savedSong = track &&
+    canSave(track.uri) && {
+      uri: track.uri,
+      name: track.name,
+      artistNames: track.artists.map((artist) => artist.name).join(', '),
+      coverUrl: track.cover_url,
+    };
+
+  // The one of the plus is in here as well, so that the fullscreen view keeps its bar under it.
+  const isPickerOpen = useOpenedPicker() !== null;
+  const anyPopoverOpen =
+    devicesOpen || laPopoverOpen || volumeOpen || textOpen || (immersive && isPickerOpen);
   useEffect(() => {
     onPopoverOpenChange?.(anyPopoverOpen);
   }, [anyPopoverOpen, onPopoverOpenChange]);
@@ -1274,10 +1286,18 @@ export const PlayerBar = memo(function PlayerBar({
             : cn('grid h-16 grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 @dock/bar:h-20', BAR_COLUMNS),
         )}
       >
-        {/* LEFT: what plays. The fullscreen view already shows it big, so there it is only an
-            empty column that keeps the transport centered. */}
+        {/* LEFT: what plays. The fullscreen view already shows it big, so there it is only the plus,
+            in a column that keeps the transport centered. */}
         {immersive ? (
-          <div aria-hidden="true" className="max-sm:hidden" />
+          <div className="flex h-11 items-center max-sm:justify-end sm:pl-2">
+            {savedSong && (
+              <SaveButton
+                song={savedSong}
+                className="[&_svg]:h-6 [&_svg]:w-6 sm:[&_svg]:h-[22px] sm:[&_svg]:w-[22px]"
+                plusClassName="text-white/70"
+              />
+            )}
+          </div>
         ) : (
           <div
             className="relative flex min-w-0 items-center gap-3 @wide/bar:gap-3.5 @wide/bar:pr-5"
@@ -1350,18 +1370,10 @@ export const PlayerBar = memo(function PlayerBar({
                   </div>
                 </div>
 
-                {canSave(track.uri) && (
+                {savedSong && (
                   // Above the button of the mini player, which lies over everything else.
                   <span className="relative z-20 flex w-5 shrink-0">
-                    <SaveButton
-                      song={{
-                        uri: track.uri,
-                        name: track.name,
-                        artistNames: track.artists.map((artist) => artist.name).join(', '),
-                        coverUrl: track.cover_url,
-                      }}
-                      className="[&_svg]:h-5 [&_svg]:w-5"
-                    />
+                    <SaveButton song={savedSong} className="[&_svg]:h-5 [&_svg]:w-5" />
                   </span>
                 )}
               </>

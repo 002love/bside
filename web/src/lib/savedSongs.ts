@@ -81,6 +81,10 @@ export function noteSaved(uris: readonly string[], isSaved: boolean): void {
   notify();
 }
 
+/** Asks the server about songs on the screen, whatever is known about them. */
+export const lookAgain = (uris: readonly string[]): void =>
+  ask(uris.filter((uri) => watched.has(uri)));
+
 /** Forgets everything, e.g. when another account signs in, and asks again for what is shown. */
 export function clearSavedSongs(): void {
   generation += 1;

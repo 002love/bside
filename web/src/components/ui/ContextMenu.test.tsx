@@ -145,4 +145,16 @@ describe('the menu of a song', () => {
     await open({ trackUri: 'spotify:episode:1' });
     expect(labels()).toEqual(['Play', 'Add to queue', 'Open in Spotify', 'Copy Spotify link']);
   });
+
+  it('comes up from the bottom on phones, with the song on top', async () => {
+    const phone = { matches: true, addEventListener: () => {}, removeEventListener: () => {} };
+    vi.stubGlobal('matchMedia', () => phone);
+    const song = { trackUri: SONG, trackName: 'Nights', artistNames: 'Frank Ocean' };
+    await open({ ...song, isSaved: false });
+    const sheet = document.querySelector('[role="dialog"]')!;
+    expect(sheet.textContent).toContain('NightsFrank Ocean');
+    expect(sheet.querySelectorAll('[role="menuitem"]')).toHaveLength(6);
+    await choose('Add to playlist');
+    expect(box.querySelector('#picker')).not.toBeNull();
+  });
 });

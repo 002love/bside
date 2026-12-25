@@ -146,6 +146,7 @@ describe('changes of the library', () => {
     expect(shown()).toBe('a b c 6 true');
     expect(sent[0].body).toEqual({ uris: [SONG], saved: true });
     now = { ...library('a', 'b', 'c'), liked_total: 6 };
+    liked = [SONG];
     await sent[0].answer({ saved: [SONG] });
     expect(shown()).toBe('a b c 6 true');
 
@@ -156,6 +157,34 @@ describe('changes of the library', () => {
     expect(shown()).toBe('a b c 6 true');
     expect(failed).toBeInstanceOf(ResourceError);
     expect(changeProblem(failed)).toBe('Spotify asks for a moment. Try again soon.');
+  });
+
+  it('goes by the last of several quick presses, whatever became of the ones before', async () => {
+    await show(false);
+    await settle();
+    const press = (isSaved: boolean) =>
+      act(async () => void saveSong(SONG, isSaved).catch(() => {}));
+    const refuse = (index: number) =>
+      sent[index].answer({ error: 'No', code: 'not_allowed' }, 403);
+    await press(true);
+    await press(false);
+    await press(true);
+    await refuse(0);
+    expect(shown()).toContain('true');
+    await sent[1].answer({ saved: [] });
+    liked = [SONG];
+    await sent[2].answer({ saved: [SONG] });
+    await settle();
+    expect(shown()).toContain('true');
+
+    // What was there before the last press never came about: only the server knows.
+    await press(false);
+    await press(true);
+    liked = [];
+    await sent[3].answer({ saved: [] });
+    await refuse(4);
+    await settle();
+    expect(shown()).toContain('false');
   });
 
   it('looks up songs that come from the player, and sees later what Spotify changed', async () => {

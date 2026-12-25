@@ -342,3 +342,21 @@ describe('the keyboard', () => {
     expect(document.activeElement).toBe(field());
   });
 });
+
+describe('the picker on phones', () => {
+  const PHONE = { matches: true, addEventListener: () => {}, removeEventListener: () => {} };
+
+  it('comes up from the bottom, and leaves the keyboard away until the field is pressed', async () => {
+    vi.stubGlobal('matchMedia', () => PHONE);
+    await open();
+    expect(picker()!.textContent).toContain('Nights');
+    expect(document.activeElement).not.toBe(field());
+    await click(row('golden hour'));
+    await settle();
+    expect(checked('golden hour')).toBe('true');
+    expect(sent.at(-1)).toEqual([
+      '/api/playlist/songs/add',
+      { uri: 'spotify:playlist:golden hour', songs: [song] },
+    ]);
+  });
+});

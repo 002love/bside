@@ -28,6 +28,8 @@
 
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
+- Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
+- Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
 - Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).
 - Only what cannot be taken back asks first: deleting a playlist or a folder.
 - On phones the Library is a list, not tiles. Three dots open the menu there, and so does holding a finger on a row. Menus, the list of playlists and dialogs of that kind come up from the bottom as a `Sheet`, with what they are about on top.

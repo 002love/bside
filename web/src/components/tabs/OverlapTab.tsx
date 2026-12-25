@@ -22,6 +22,7 @@ import { GenreTasteMap } from '@/components/GenreTasteMap';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { TasteBridgeDialog } from '@/components/TasteBridgeDialog';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { Input } from '@/components/ui/input';
 import { PopoverSurface } from '@/components/ui/popover';
 import {
@@ -1620,6 +1621,13 @@ const OverlapResults = memo(function OverlapResults({
                               </span>
                             </span>
 
+                            <RowSaveButton
+                              song={{
+                                uri: t.track_uri,
+                                name: t.track_name,
+                                artistNames: t.artist_name,
+                              }}
+                            />
                             {url && (
                               <a
                                 href={url}
