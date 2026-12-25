@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -12,14 +13,17 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Copy,
+  Disc3,
   ExternalLink,
   UserRound,
   Headphones,
   ListMusic,
-  ListPlus,
+  ListVideo,
+  MicVocal,
   Pause,
   Play,
 } from 'lucide-react';
+import { useLibraryNav } from '@/components/library/LibraryNav';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
@@ -46,11 +50,13 @@ export interface ContextMenuProps {
   y: number;
   items: ContextMenuEntry[];
   onClose: () => void;
+  /** Opened with the keyboard: the first entry takes the focus and gives it back at the end. */
+  takesFocus?: boolean;
 }
 
 const VIEWPORT_PADDING = 8;
 
-export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
+export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>({
     left: x,
@@ -118,6 +124,26 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
     };
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open || !takesFocus) return;
+    const before = document.activeElement;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    return () => {
+      if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
+  }, [open, takesFocus]);
+
+  const handleArrows = (event: ReactKeyboardEvent) => {
+    const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const entries = [
+      ...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:enabled') ?? []),
+    ];
+    const from = entries.indexOf(document.activeElement as HTMLElement);
+    entries[(from + by + entries.length) % entries.length]?.focus();
+  };
+
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -145,7 +171,8 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
             transformOrigin: 'top left',
           }}
           onContextMenu={(e) => e.preventDefault()}
-          className="z-[100] min-w-[200px] max-w-[272px] rounded-[11px] bg-[#121216]/95 p-1.5 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85)] ring-1 ring-white/[0.09]"
+          onKeyDown={handleArrows}
+          className="z-[100] max-w-[300px] min-w-[232px] rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--bg-popover)] p-1.5 shadow-[var(--shadow-popover)]"
         >
           {items.map((entry) => {
             if (entry.type === 'divider') {
@@ -153,7 +180,7 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
                 <div
                   key={entry.id}
                   role="separator"
-                  className="my-1 h-px bg-white/[0.07]"
+                  className="my-1 h-px bg-white/[0.08]"
                 />
               );
             }
@@ -171,16 +198,21 @@ export function ContextMenu({ open, x, y, items, onClose }: ContextMenuProps) {
                   onClose();
                 }}
                 className={cn(
-                  'flex w-full cursor-pointer items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] font-medium focus-visible:bg-white/[0.08] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                  'flex h-9 w-full cursor-pointer items-center gap-3 rounded-[6px] px-2.5 text-left text-[14px] focus-visible:bg-white/[0.08] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
                   entry.destructive
                     ? 'text-[var(--danger)] hover:bg-[var(--danger)]/12'
                     : entry.accent
                       ? 'text-[var(--accent-ember)] hover:bg-white/[0.07]'
-                      : 'text-white/90 hover:bg-white/[0.08] hover:text-white',
+                      : 'text-white hover:bg-white/[0.08]',
                 )}
               >
                 {entry.icon && (
-                  <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-current opacity-75">
+                  <span
+                    className={cn(
+                      'flex shrink-0 items-center justify-center [&_svg]:h-[17px] [&_svg]:w-[17px]',
+                      !entry.destructive && !entry.accent && 'text-[var(--ink-secondary)]',
+                    )}
+                  >
                     {entry.icon}
                   </span>
                 )}
@@ -205,6 +237,11 @@ export interface TrackContextMenuTarget {
   contextUri?: string | null;
   contextType?: string | null;
   contextLabel?: string | null;
+  /** Where "Go to" leads. Entries without an address are left out. */
+  artists?: readonly { uri: string; name: string }[];
+  album?: { uri: string; name: string } | null;
+  /** How to play it, where something follows after it. Otherwise it is played alone. */
+  onPlay?: () => void;
   onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }
@@ -215,6 +252,18 @@ export interface TrackContextMenuProps {
   y: number;
   target: TrackContextMenuTarget | null;
   onClose: () => void;
+  takesFocus?: boolean;
+}
+
+const MOST_ARTISTS = 3;
+
+/** The way to the pages of the library. `null` where a list is shown without the app around it. */
+function useOpenPage(): ((uri: string) => void) | null {
+  try {
+    return useLibraryNav().open;
+  } catch {
+    return null;
+  }
 }
 
 export function TrackContextMenu({
@@ -223,7 +272,9 @@ export function TrackContextMenu({
   y,
   target,
   onClose,
+  takesFocus,
 }: TrackContextMenuProps) {
+  const openPage = useOpenPage();
   const player = usePlayerState();
   const listenAlong = useListenAlongState();
 
@@ -231,6 +282,7 @@ export function TrackContextMenu({
     if (!target) return [];
 
     const primaryItems: ContextMenuEntry[] = [];
+    const pageItems: ContextMenuEntry[] = [];
     const secondaryItems: ContextMenuEntry[] = [];
 
     const trackUri = target.trackUri?.trim() || null;
@@ -250,6 +302,8 @@ export function TrackContextMenu({
         onSelect: () => {
           if (isThisTrack) {
             void player.togglePlay();
+          } else if (target.onPlay) {
+            target.onPlay();
           } else {
             void player.play({ track_uri: trackUri });
           }
@@ -260,7 +314,7 @@ export function TrackContextMenu({
         type: 'item',
         id: 'add-to-queue',
         label: 'Add to queue',
-        icon: <ListPlus className="h-3.5 w-3.5" />,
+        icon: <ListVideo className="h-3.5 w-3.5" />,
         onSelect: () => {
           void player.addToQueue(trackUri);
         },
@@ -317,6 +371,29 @@ export function TrackContextMenu({
       });
     }
 
+    if (openPage) {
+      const artists = (target.artists ?? []).filter((artist) => artist.uri && artist.name);
+      for (const artist of artists.slice(0, MOST_ARTISTS)) {
+        pageItems.push({
+          type: 'item',
+          id: `open-${artist.uri}`,
+          label: `Go to ${artist.name}`,
+          icon: <MicVocal />,
+          onSelect: () => openPage(artist.uri),
+        });
+      }
+      const album = target.album;
+      if (album?.uri && album.name) {
+        pageItems.push({
+          type: 'item',
+          id: `open-${album.uri}`,
+          label: `Go to ${album.name}`,
+          icon: <Disc3 />,
+          onSelect: () => openPage(album.uri),
+        });
+      }
+    }
+
     const resolvedSpotifyUrl =
       (target.spotifyUrl && target.spotifyUrl.startsWith('https://')
         ? target.spotifyUrl
@@ -346,16 +423,11 @@ export function TrackContextMenu({
       });
     }
 
-    if (primaryItems.length > 0 && secondaryItems.length > 0) {
-      return [
-        ...primaryItems,
-        { type: 'divider', id: 'divider-spotify' },
-        ...secondaryItems,
-      ];
-    }
-
-    return [...primaryItems, ...secondaryItems];
-  }, [target, player, listenAlong]);
+    const groups = [primaryItems, pageItems, secondaryItems].filter((group) => group.length > 0);
+    return groups.flatMap((group, index): ContextMenuEntry[] =>
+      index === 0 ? group : [{ type: 'divider', id: `divider-${index}` }, ...group],
+    );
+  }, [target, player, listenAlong, openPage]);
 
   return (
     <ContextMenu
@@ -364,6 +436,7 @@ export function TrackContextMenu({
       y={y}
       items={items}
       onClose={onClose}
+      takesFocus={takesFocus}
     />
   );
 }
@@ -373,6 +446,7 @@ interface TrackMenuState {
   x: number;
   y: number;
   target: TrackContextMenuTarget | null;
+  isFromKeyboard: boolean;
 }
 
 export function useTrackContextMenu() {
@@ -381,6 +455,7 @@ export function useTrackContextMenu() {
     x: 0,
     y: 0,
     target: null,
+    isFromKeyboard: false,
   });
 
   const closeMenu = useCallback(() => {
@@ -391,11 +466,15 @@ export function useTrackContextMenu() {
     (event: ReactMouseEvent, target: TrackContextMenuTarget) => {
       event.preventDefault();
       event.stopPropagation();
+      // Enter on a button is a click without a place: the menu opens at the button then.
+      const isFromKeyboard = event.type === 'click' && event.detail === 0;
+      const rect = isFromKeyboard ? event.currentTarget.getBoundingClientRect() : null;
       setState({
         open: true,
-        x: event.clientX,
-        y: event.clientY,
+        x: rect ? rect.left : event.clientX,
+        y: rect ? rect.bottom : event.clientY,
         target,
+        isFromKeyboard,
       });
     },
     [],
@@ -409,6 +488,7 @@ export function useTrackContextMenu() {
         y={state.y}
         target={state.target}
         onClose={closeMenu}
+        takesFocus={state.isFromKeyboard}
       />
     ) : null;
 

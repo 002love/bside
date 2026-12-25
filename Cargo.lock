@@ -485,6 +485,7 @@ dependencies = [
  "gethostname",
  "hmac",
  "http",
+ "http-body-util",
  "image",
  "librespot-core",
  "librespot-oauth",

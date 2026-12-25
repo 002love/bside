@@ -1,0 +1,617 @@
+//! The account's playlists and folders, the rows of a playlist and Liked Songs.
+//!
+//! Rows are bare: the address of a song, and who added it when. Everything else about the songs
+//! is asked for separately, only for the part that is shown.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use http::Method;
+use librespot_core::session::Session;
+use librespot_protocol::metadata::{Restriction, Track as ProtoTrack};
+use serde_json::{Value, json};
+
+use super::metadata::{
+    ItemMetadata, build_episode_from_proto, build_track_from_proto, fetch_items_metadata,
+};
+use super::models::{FriendTrack, NamedUri, playlist_id_from_uri};
+use super::realtime::percent_encode_path_segment;
+use super::service::{Payload, ServiceError, send_to_path};
+use crate::library::model::{LibraryEntry, PlaylistCard, Song};
+
+const LIST_PAGE: usize = 500;
+const LIKED_PAGE: usize = 300;
+/// Ends a list that never gets to its own total.
+const MAX_PAGES: usize = 200;
+/// Songs asked about in one request.
+const SONG_BATCH: usize = 250;
+const SONGS_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A line of a playlist or of Liked Songs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub uri: String,
+    pub added_at_ms: Option<i64>,
+    /// User id, not a name.
+    pub added_by: Option<String>,
+    pub row_id: Option<String>,
+}
+
+/// Playlists and folders in the order of Spotify.
+pub async fn fetch_library(session: &Session) -> Result<Vec<LibraryEntry>, ServiceError> {
+    let username = session.username();
+    let user = percent_encode_path_segment(&username);
+    let mut lines = Vec::new();
+    for _ in 0..MAX_PAGES {
+        let path = format!(
+            "/playlist/v2/user/{user}/rootlist?decorate=revision,attributes,length,owner,\
+             capabilities,status_code&from={}&length={LIST_PAGE}",
+            lines.len()
+        );
+        let answer = get_json(session, &path).await?;
+        let (page, total) = parse_library_page(&answer, &username);
+        let done = page.is_empty();
+        lines.extend(page);
+        if done || lines.len() >= total {
+            break;
+        }
+    }
+    Ok(fold(lines))
+}
+
+pub async fn fetch_rows(session: &Session, uri: &str) -> Result<Vec<Row>, ServiceError> {
+    let id = playlist_id_from_uri(uri)
+        .filter(|id| id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .ok_or(ServiceError::NotFound)?;
+    let mut rows = Vec::new();
+    for _ in 0..MAX_PAGES {
+        let from = if rows.is_empty() {
+            String::new()
+        } else {
+            format!("&from={}&length={LIST_PAGE}", rows.len())
+        };
+        let path = format!("/playlist/v2/playlist/{id}?decorate=revision,length{from}");
+        let answer = get_json(session, &path).await?;
+        let page = parse_rows(&answer);
+        let total = number(&answer["length"]).unwrap_or(0);
+        let done = page.is_empty();
+        rows.extend(page);
+        if done || rows.len() as i64 >= total {
+            break;
+        }
+    }
+    Ok(rows)
+}
+
+/// Liked Songs, the latest first.
+pub async fn fetch_liked_rows(session: &Session) -> Result<Vec<Row>, ServiceError> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut next = String::new();
+    for _ in 0..MAX_PAGES {
+        let body = json!({
+            "username": session.username(),
+            "set": "collection",
+            "limit": LIKED_PAGE,
+            "pagination_token": next,
+        });
+        let answer = read_json(
+            &send_to_path(
+                session,
+                Method::POST,
+                "/collection/v2/paging",
+                Payload::Json(body.to_string().into_bytes()),
+            )
+            .await?,
+        )?;
+        rows.extend(parse_liked_rows(&answer));
+        match answer["next_page_token"].as_str() {
+            Some(token) if !token.is_empty() && token != next => next = token.to_string(),
+            _ => break,
+        }
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.added_at_ms));
+    Ok(rows)
+}
+
+/// What is known about songs and episodes. The ones Spotify no longer has are missing.
+pub async fn fetch_songs(
+    session: &Session,
+    uris: &[String],
+) -> Result<HashMap<String, Song>, ServiceError> {
+    let country = session.country();
+    let asked: Vec<String> = uris
+        .iter()
+        .filter(|uri| uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:"))
+        .cloned()
+        .collect();
+    let mut songs = HashMap::with_capacity(asked.len());
+    for batch in asked.chunks(SONG_BATCH) {
+        let items = tokio::time::timeout(SONGS_TIMEOUT, fetch_items_metadata(session, batch))
+            .await
+            .map_err(|_| ServiceError::NoAnswer("it took too long".to_string()))?
+            .map_err(|err| ServiceError::NoAnswer(err.to_string()))?;
+        for (uri, item) in items {
+            let song = match item {
+                ItemMetadata::Track(track) => {
+                    let playable = plays_in(&track, &country);
+                    song_from(build_track_from_proto(&uri, &track), playable)
+                }
+                ItemMetadata::Episode(episode) => {
+                    song_from(build_episode_from_proto(&uri, &episode), true)
+                }
+            };
+            songs.insert(uri, song);
+        }
+    }
+    Ok(songs)
+}
+
+/// The song of a row: the known one, the one a local file names itself, or an empty shell, so
+/// that every row keeps its place.
+pub fn song_of_row(row: &Row, known: Option<&Song>) -> Song {
+    let mut song = known
+        .cloned()
+        .or_else(|| local_song(&row.uri))
+        .unwrap_or_else(|| Song {
+            playable: false,
+            ..empty_song(&row.uri)
+        });
+    song.added_at_ms = row.added_at_ms;
+    song.row_id.clone_from(&row.row_id);
+    song.added_by = row.added_by.as_ref().map(|id| NamedUri {
+        uri: format!("spotify:user:{id}"),
+        name: String::new(),
+    });
+    song
+}
+
+fn empty_song(uri: &str) -> Song {
+    Song {
+        uri: uri.to_string(),
+        name: String::new(),
+        artists: Vec::new(),
+        album: None,
+        cover_url: None,
+        duration_ms: 0,
+        explicit: false,
+        playable: true,
+        spotify_plays: None,
+        added_at_ms: None,
+        added_by: None,
+        row_id: None,
+        is_saved: false,
+        listeners: Vec::new(),
+    }
+}
+
+fn song_from(track: FriendTrack, playable: bool) -> Song {
+    Song {
+        name: track.name,
+        artists: track.artists,
+        album: track.album,
+        cover_url: track.cover_url,
+        duration_ms: track.duration_ms.unwrap_or(0),
+        explicit: track.explicit.unwrap_or(false),
+        playable,
+        ..empty_song(&track.uri)
+    }
+}
+
+/// `spotify:local:<artist>:<album>:<title>:<seconds>`. Only the app that has the file plays it.
+fn local_song(uri: &str) -> Option<Song> {
+    let mut parts = uri.strip_prefix("spotify:local:")?.split(':').map(decode);
+    let (artist, album, name) = (parts.next()?, parts.next()?, parts.next()?);
+    let seconds: i64 = parts.next().and_then(|text| text.parse().ok()).unwrap_or(0);
+    let named = |name: String| {
+        Some(NamedUri {
+            uri: String::new(),
+            name,
+        })
+        .filter(|named| !named.name.is_empty())
+    };
+    Some(Song {
+        name,
+        artists: named(artist).into_iter().collect(),
+        album: named(album),
+        duration_ms: seconds * 1000,
+        playable: false,
+        ..empty_song(uri)
+    })
+}
+
+/// Whether a paying account in `country` hears the song. A withheld one with another release of
+/// the same recording is played from that.
+fn plays_in(track: &ProtoTrack, country: &str) -> bool {
+    if country.is_empty() || !track.alternative.is_empty() {
+        return true;
+    }
+    let applies = |rule: &&Restriction| {
+        rule.catalogue_str.is_empty() || rule.catalogue_str.iter().any(|name| name == "premium")
+    };
+    let lists = |countries: &str| {
+        countries
+            .as_bytes()
+            .chunks(2)
+            .any(|code| code == country.as_bytes())
+    };
+    track
+        .restriction
+        .iter()
+        .filter(applies)
+        .find_map(|rule| {
+            if rule.has_countries_allowed() {
+                Some(lists(rule.countries_allowed()))
+            } else if rule.has_countries_forbidden() {
+                Some(!lists(rule.countries_forbidden()))
+            } else {
+                None
+            }
+        })
+        .unwrap_or(true)
+}
+
+/// The library as Spotify keeps it: one flat list with marks where a folder starts and ends.
+#[derive(Debug)]
+enum Line {
+    Playlist(PlaylistCard),
+    FolderStart { id: String, name: String },
+    FolderEnd,
+    /// Something bside does not show. It counts for the paging all the same.
+    Other,
+}
+
+fn parse_library_page(answer: &Value, username: &str) -> (Vec<Line>, usize) {
+    let contents = &answer["contents"];
+    let details = contents["metaItems"].as_array();
+    let lines: Vec<Line> = contents["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, item)| {
+            let detail = details.and_then(|details| details.get(index));
+            library_line(item, detail.unwrap_or(&Value::Null), username)
+        })
+        .collect();
+    let total = number(&answer["length"])
+        .and_then(|length| usize::try_from(length).ok())
+        .unwrap_or(lines.len());
+    (lines, total)
+}
+
+fn library_line(item: &Value, detail: &Value, username: &str) -> Line {
+    let uri = item["uri"].as_str().unwrap_or_default();
+    if let Some(folder) = uri.strip_prefix("spotify:start-group:") {
+        let (id, name) = folder.split_once(':').unwrap_or((folder, ""));
+        return Line::FolderStart {
+            id: id.to_string(),
+            name: decode(name),
+        };
+    }
+    if uri.starts_with("spotify:end-group:") {
+        return Line::FolderEnd;
+    }
+    // Deleted playlists stay in the list of everyone who kept them.
+    let gone = number(&detail["statusCode"]).is_some_and(|status| status != 200)
+        || detail["attributes"]["deletedByOwner"] == true;
+    let Some(id) = playlist_id_from_uri(uri).filter(|_| !gone) else {
+        return Line::Other;
+    };
+    let attributes = &detail["attributes"];
+    let owner = detail["ownerUsername"].as_str().filter(|id| !id.is_empty());
+    let is_own = owner == Some(username);
+    Line::Playlist(PlaylistCard {
+        uri: format!("spotify:playlist:{id}"),
+        name: attributes["name"].as_str().unwrap_or_default().to_string(),
+        image_url: picture(attributes),
+        owner: owner.map(|id| NamedUri {
+            uri: format!("spotify:user:{id}"),
+            name: id.to_string(),
+        }),
+        total_songs: number(&detail["length"]),
+        is_own,
+        can_edit: detail["capabilities"]["canEditItems"]
+            .as_bool()
+            .unwrap_or(is_own),
+        added_at_ms: number(&item["attributes"]["timestamp"]).filter(|&ms| ms > 0),
+    })
+}
+
+fn picture(attributes: &Value) -> Option<String> {
+    let sizes = attributes["pictureSize"].as_array()?;
+    ["large", "default", "small"].iter().find_map(|size| {
+        sizes
+            .iter()
+            .find(|picture| picture["targetName"] == *size)
+            .and_then(|picture| picture["url"].as_str())
+            .filter(|url| url.starts_with("https://"))
+            .map(str::to_string)
+    })
+}
+
+/// Puts what stands between the marks into folders. A folder without an end goes to the end of
+/// the list, an end without a start is passed over.
+fn fold(lines: Vec<Line>) -> Vec<LibraryEntry> {
+    let mut root = Vec::new();
+    let mut open: Vec<(String, String, Vec<LibraryEntry>)> = Vec::new();
+    let close = |open: &mut Vec<(String, String, Vec<LibraryEntry>)>,
+                 root: &mut Vec<LibraryEntry>| {
+        if let Some((id, name, entries)) = open.pop() {
+            let folder = LibraryEntry::Folder { id, name, entries };
+            open.last_mut()
+                .map_or(&mut *root, |(_, _, entries)| entries)
+                .push(folder);
+        }
+    };
+    for line in lines {
+        match line {
+            Line::Playlist(playlist) => open
+                .last_mut()
+                .map_or(&mut root, |(_, _, entries)| entries)
+                .push(LibraryEntry::Playlist(playlist)),
+            Line::FolderStart { id, name } => open.push((id, name, Vec::new())),
+            Line::FolderEnd => close(&mut open, &mut root),
+            Line::Other => {}
+        }
+    }
+    while !open.is_empty() {
+        close(&mut open, &mut root);
+    }
+    root
+}
+
+fn parse_rows(answer: &Value) -> Vec<Row> {
+    answer["contents"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let attributes = &item["attributes"];
+            let text = |key: &str| {
+                attributes[key]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string)
+            };
+            Some(Row {
+                uri: item["uri"].as_str()?.to_string(),
+                added_at_ms: number(&attributes["timestamp"]).filter(|&ms| ms > 0),
+                added_by: text("addedBy"),
+                row_id: text("itemId"),
+            })
+        })
+        .collect()
+}
+
+fn parse_liked_rows(answer: &Value) -> Vec<Row> {
+    answer["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["is_removed"] != true)
+        .filter_map(|item| {
+            let uri = item["uri"]
+                .as_str()
+                .filter(|uri| uri.starts_with("spotify:track:"))?;
+            Some(Row {
+                uri: uri.to_string(),
+                added_at_ms: moment_ms(&item["added_at"]),
+                added_by: None,
+                row_id: None,
+            })
+        })
+        .collect()
+}
+
+/// 64 bit numbers are written as text in these answers.
+fn number(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+}
+
+/// Liked Songs give their moments in seconds, or written out as a date.
+fn moment_ms(value: &Value) -> Option<i64> {
+    const FIRST_MS: i64 = 100_000_000_000;
+    match number(value) {
+        Some(moment) if moment >= FIRST_MS => Some(moment),
+        Some(moment) => Some(moment * 1000).filter(|&ms| ms > 0),
+        None => chrono::DateTime::parse_from_rfc3339(value.as_str()?)
+            .ok()
+            .map(|date| date.timestamp_millis()),
+    }
+}
+
+/// Names inside an address are escaped like the fields of a web form.
+fn decode(text: &str) -> String {
+    let field = format!("n={}", text.replace('&', "%26"));
+    url::form_urlencoded::parse(field.as_bytes())
+        .next()
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default()
+}
+
+async fn get_json(session: &Session, path: &str) -> Result<Value, ServiceError> {
+    read_json(&send_to_path(session, Method::GET, path, Payload::None).await?)
+}
+
+fn read_json(body: &[u8]) -> Result<Value, ServiceError> {
+    serde_json::from_slice(body).map_err(|err| ServiceError::Unreadable(err.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library(items: Value, details: Value) -> Vec<LibraryEntry> {
+        let length = items.as_array().map_or(0, Vec::len);
+        let answer = json!({
+            "length": length,
+            "contents": { "items": items, "metaItems": details },
+        });
+        let (lines, total) = parse_library_page(&answer, "sam");
+        assert_eq!(total, length);
+        assert_eq!(lines.len(), length);
+        fold(lines)
+    }
+
+    fn detail(name: &str, owner: &str) -> Value {
+        json!({
+            "attributes": {
+                "name": name,
+                "pictureSize": [
+                    { "targetName": "default", "url": "https://i.scdn.co/image/300" },
+                    { "targetName": "large", "url": "https://i.scdn.co/image/640" },
+                ],
+            },
+            "length": 12,
+            "ownerUsername": owner,
+            "capabilities": { "canEditItems": owner == "sam" },
+            "statusCode": 200,
+        })
+    }
+
+    #[test]
+    fn folders_hold_what_stands_between_their_marks() {
+        let entries = library(
+            json!([
+                { "uri": "spotify:playlist:one", "attributes": { "timestamp": "1700000000000" } },
+                { "uri": "spotify:start-group:aa:Late+night+%26+rain%3A+more" },
+                { "uri": "spotify:playlist:two" },
+                { "uri": "spotify:start-group:bb:Inner" },
+                { "uri": "spotify:playlist:three" },
+                { "uri": "spotify:end-group:bb" },
+                { "uri": "spotify:end-group:aa" },
+                { "uri": "spotify:playlist:four" },
+            ]),
+            json!([
+                detail("One", "sam"),
+                {},
+                detail("Two", "ines"),
+                {},
+                detail("Three", "sam"),
+                {},
+                {},
+                detail("Four", "sam"),
+            ]),
+        );
+
+        let [
+            LibraryEntry::Playlist(one),
+            LibraryEntry::Folder { id, name, entries: inside },
+            LibraryEntry::Playlist(four),
+        ] = entries.as_slice()
+        else {
+            panic!("unexpected order: {entries:?}");
+        };
+        assert_eq!(one.uri, "spotify:playlist:one");
+        assert_eq!(one.added_at_ms, Some(1_700_000_000_000));
+        assert_eq!(one.image_url.as_deref(), Some("https://i.scdn.co/image/640"));
+        assert_eq!(one.total_songs, Some(12));
+        assert!(one.is_own && one.can_edit);
+        assert_eq!((id.as_str(), name.as_str()), ("aa", "Late night & rain: more"));
+        assert_eq!(four.name, "Four");
+
+        let [LibraryEntry::Playlist(two), LibraryEntry::Folder { name, entries: inner, .. }] =
+            inside.as_slice()
+        else {
+            panic!("unexpected folder: {inside:?}");
+        };
+        assert!(!two.is_own && !two.can_edit);
+        assert_eq!((name.as_str(), inner.len()), ("Inner", 1));
+
+        let mut all = Vec::new();
+        LibraryEntry::playlists(&entries, &mut all);
+        let names: Vec<&str> = all.iter().map(|playlist| playlist.name.as_str()).collect();
+        assert_eq!(names, ["One", "Two", "Three", "Four"]);
+    }
+
+    #[test]
+    fn deleted_playlists_and_unfinished_folders_do_no_harm() {
+        let mut gone = detail("Gone", "ines");
+        gone["statusCode"] = json!(404);
+        let entries = library(
+            json!([
+                { "uri": "spotify:end-group:zz" },
+                { "uri": "spotify:playlist:gone" },
+                { "uri": "spotify:start-group:aa:Open" },
+                { "uri": "spotify:playlist:one" },
+            ]),
+            json!([{}, gone, {}, detail("One", "sam")]),
+        );
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(&entries[0], LibraryEntry::Folder { entries, .. } if entries.len() == 1));
+    }
+
+    #[test]
+    fn rows_tell_who_added_what_and_when() {
+        let rows = parse_rows(&json!({ "contents": { "items": [
+            {
+                "uri": "spotify:track:a",
+                "attributes": { "addedBy": "ines", "timestamp": "1700000000000", "itemId": "q80=" },
+            },
+            { "uri": "spotify:track:b" },
+        ] } }));
+        assert_eq!(rows[0].added_by.as_deref(), Some("ines"));
+        assert_eq!(rows[0].added_at_ms, Some(1_700_000_000_000));
+        assert_eq!(rows[0].row_id.as_deref(), Some("q80="));
+        assert_eq!((&rows[1].added_by, rows[1].added_at_ms), (&None, None));
+
+        let liked = parse_liked_rows(&json!({ "items": [
+            { "uri": "spotify:track:a", "added_at": "1700000000" },
+            { "uri": "spotify:track:b", "added_at": 1_600_000_000, "is_removed": true },
+            { "uri": "spotify:album:c", "added_at": 1_600_000_000 },
+            { "uri": "spotify:track:d", "added_at": "2023-11-14T22:13:20Z" },
+        ] }));
+        assert_eq!(liked.len(), 2);
+        assert_eq!(liked[0].added_at_ms, Some(1_700_000_000_000));
+        assert_eq!(liked[1].added_at_ms, Some(1_700_000_000_000));
+    }
+
+    #[test]
+    fn a_row_keeps_its_place_whatever_is_known_about_it() {
+        let row = |uri: &str| Row {
+            uri: uri.to_string(),
+            added_at_ms: Some(5),
+            added_by: Some("ines".to_string()),
+            row_id: None,
+        };
+        let gone = song_of_row(&row("spotify:track:gone"), None);
+        assert!(!gone.playable && gone.name.is_empty());
+        assert_eq!(gone.added_at_ms, Some(5));
+        assert_eq!(gone.added_by.expect("someone").uri, "spotify:user:ines");
+
+        let file = song_of_row(&row("spotify:local:Some+Band::Demo%3A+one:187"), None);
+        assert_eq!(file.name, "Demo: one");
+        assert_eq!(file.artists[0].name, "Some Band");
+        assert_eq!((file.album, file.duration_ms), (None, 187_000));
+    }
+
+    #[test]
+    fn a_song_can_be_withheld_from_a_country() {
+        let rule = |allowed: Option<&str>, forbidden: Option<&str>| {
+            let mut rule = Restriction::new();
+            rule.catalogue_str.push("premium".to_string());
+            if let Some(countries) = allowed {
+                rule.set_countries_allowed(countries.to_string());
+            }
+            if let Some(countries) = forbidden {
+                rule.set_countries_forbidden(countries.to_string());
+            }
+            ProtoTrack {
+                restriction: vec![rule],
+                ..Default::default()
+            }
+        };
+        assert!(plays_in(&ProtoTrack::new(), "NL"));
+        assert!(plays_in(&rule(Some("DENLFR"), None), "NL"));
+        // "EN" only shows up across two codes.
+        assert!(!plays_in(&rule(Some("DENLFR"), None), "EN"));
+        assert!(!plays_in(&rule(None, Some("USNL")), "NL"));
+        assert!(plays_in(&rule(None, Some("USNL")), "DE"));
+
+        let mut other_release = rule(Some(""), None);
+        other_release.alternative.push(ProtoTrack::new());
+        assert!(plays_in(&other_release, "NL"));
+    }
+}

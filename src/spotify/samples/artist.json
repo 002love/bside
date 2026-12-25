@@ -1,0 +1,636 @@
+{
+ "data": {
+  "artistUnion": {
+   "__typename": "Artist",
+   "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi",
+   "saved": false,
+   "profile": {
+    "name": "Daft Punk"
+   },
+   "visuals": {
+    "avatarImage": {
+     "sources": [
+      {
+       "height": 640,
+       "url": "https://i.scdn.co/image/ab6761610000e5ebd3aa7cc0e419b6c459b08e8e",
+       "width": 640
+      },
+      {
+       "height": 160,
+       "url": "https://i.scdn.co/image/ab6761610000f178d3aa7cc0e419b6c459b08e8e",
+       "width": 160
+      },
+      {
+       "height": 320,
+       "url": "https://i.scdn.co/image/ab67616100005174d3aa7cc0e419b6c459b08e8e",
+       "width": 320
+      }
+     ]
+    }
+   },
+   "stats": {
+    "followers": 12071690,
+    "monthlyListeners": 28544257,
+    "worldRank": 283
+   },
+   "discography": {
+    "topTracks": {
+     "items": [
+      {
+       "track": {
+        "albumOfTrack": {
+         "coverArt": {
+          "sources": [
+           {
+            "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade"
+           },
+           {
+            "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade"
+           },
+           {
+            "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade"
+           }
+          ]
+         },
+         "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+        },
+        "artists": {
+         "items": [
+          {
+           "profile": {
+            "name": "Daft Punk"
+           },
+           "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+          }
+         ]
+        },
+        "contentRating": {
+         "label": "NONE"
+        },
+        "discNumber": 1,
+        "duration": {
+         "totalMilliseconds": 320357
+        },
+        "id": "0DiWol3AO6WpXZgp0goxAV",
+        "name": "One More Time",
+        "playability": {
+         "playable": true
+        },
+        "playcount": "1026996905",
+        "uri": "spotify:track:0DiWol3AO6WpXZgp0goxAV"
+       }
+      },
+      {
+       "track": {
+        "albumOfTrack": {
+         "coverArt": {
+          "sources": [
+           {
+            "url": "https://i.scdn.co/image/ab67616d00001e024d22198f946d9b32f25fc263"
+           },
+           {
+            "url": "https://i.scdn.co/image/ab67616d000048514d22198f946d9b32f25fc263"
+           },
+           {
+            "url": "https://i.scdn.co/image/ab67616d0000b2734d22198f946d9b32f25fc263"
+           }
+          ]
+         },
+         "uri": "spotify:album:2bhYZTFBsnB3IXItHQBmUV"
+        },
+        "artists": {
+         "items": [
+          {
+           "profile": {
+            "name": "Daft Punk"
+           },
+           "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+          },
+          {
+           "profile": {
+            "name": "Julian Casablancas"
+           },
+           "uri": "spotify:artist:1rAv1GhTQ2rmG94p9lU3rB"
+          }
+         ]
+        },
+        "contentRating": {
+         "label": "NONE"
+        },
+        "discNumber": 1,
+        "duration": {
+         "totalMilliseconds": 337547
+        },
+        "id": "5o126gjHW5VqsPQb7Rf2IM",
+        "name": "Instant Crush (feat. Julian Casablancas)",
+        "playability": {
+         "playable": true
+        },
+        "playcount": "925894703",
+        "uri": "spotify:track:5o126gjHW5VqsPQb7Rf2IM"
+       }
+      }
+     ]
+    },
+    "albums": {
+     "items": [
+      {
+       "releases": {
+        "items": [
+         {
+          "copyright": {
+           "items": [
+            {
+             "text": "(P) 2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+             "type": "P"
+            }
+           ]
+          },
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e02d1ec82bc061a90006584aa9b",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d00004851d1ec82bc061a90006584aa9b",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b273d1ec82bc061a90006584aa9b",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "day": 17,
+           "month": 11,
+           "precision": "DAY",
+           "year": 2023
+          },
+          "id": "5AFf68gtvNgGLZarsyEEL8",
+          "label": "Legacy Recordings",
+          "name": "Random Access Memories (Drumless Edition)",
+          "playability": {
+           "playable": true
+          },
+          "tracks": {
+           "totalCount": 13
+          },
+          "type": "ALBUM",
+          "uri": "spotify:album:5AFf68gtvNgGLZarsyEEL8"
+         }
+        ]
+       }
+      },
+      {
+       "releases": {
+        "items": [
+         {
+          "copyright": {
+           "items": [
+            {
+             "text": "(P) 2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+             "type": "P"
+            }
+           ]
+          },
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e027a311579a8814f7683f25a17",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d000048517a311579a8814f7683f25a17",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b2737a311579a8814f7683f25a17",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "day": 12,
+           "month": 5,
+           "precision": "DAY",
+           "year": 2023
+          },
+          "id": "4mAhdh996uW5SnnFKXUmC0",
+          "label": "Columbia/Legacy",
+          "name": "Random Access Memories (10th Anniversary Edition)",
+          "playability": {
+           "playable": true
+          },
+          "tracks": {
+           "totalCount": 22
+          },
+          "type": "ALBUM",
+          "uri": "spotify:album:4mAhdh996uW5SnnFKXUmC0"
+         }
+        ]
+       }
+      }
+     ],
+     "totalCount": 14
+    },
+    "singles": {
+     "items": [
+      {
+       "releases": {
+        "items": [
+         {
+          "copyright": {
+           "items": [
+            {
+             "text": "(P) 2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+             "type": "P"
+            }
+           ]
+          },
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e0234c0c8afee6e2f73ac464df9",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d0000485134c0c8afee6e2f73ac464df9",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b27334c0c8afee6e2f73ac464df9",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "day": 11,
+           "month": 5,
+           "precision": "DAY",
+           "year": 2023
+          },
+          "id": "3YcIVKVDqiVvPobsotuhgx",
+          "label": "Columbia/Legacy",
+          "name": "Infinity Repeating (2013 Demo) [feat. Julian Casablancas+The Voidz]",
+          "playability": {
+           "playable": true
+          },
+          "tracks": {
+           "totalCount": 1
+          },
+          "type": "SINGLE",
+          "uri": "spotify:album:3YcIVKVDqiVvPobsotuhgx"
+         }
+        ]
+       }
+      },
+      {
+       "releases": {
+        "items": [
+         {
+          "copyright": {
+           "items": [
+            {
+             "text": "(P) 2023 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+             "type": "P"
+            }
+           ]
+          },
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e020aefda3a92b9c84e47d3f808",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d000048510aefda3a92b9c84e47d3f808",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b2730aefda3a92b9c84e47d3f808",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "day": 20,
+           "month": 4,
+           "precision": "DAY",
+           "year": 2023
+          },
+          "id": "1gDbMxDY14mf9OZzpQfON0",
+          "label": "Columbia/Legacy",
+          "name": "GLBTM (Studio Outtakes)",
+          "playability": {
+           "playable": true
+          },
+          "tracks": {
+           "totalCount": 3
+          },
+          "type": "SINGLE",
+          "uri": "spotify:album:1gDbMxDY14mf9OZzpQfON0"
+         }
+        ]
+       }
+      }
+     ],
+     "totalCount": 21
+    },
+    "compilations": {
+     "items": [
+      {
+       "releases": {
+        "items": [
+         {
+          "copyright": {
+           "items": [
+            {
+             "text": "© 2007 Daft Life Limited",
+             "type": "C"
+            },
+            {
+             "text": "℗ 2007 Daft Life Limited",
+             "type": "P"
+            }
+           ]
+          },
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e02673288fb985e5c194536ae27",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d00004851673288fb985e5c194536ae27",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b273673288fb985e5c194536ae27",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "day": 19,
+           "month": 11,
+           "precision": "DAY",
+           "year": 2007
+          },
+          "id": "7u6zL7kqpgLPISZYXNTgYk",
+          "label": "Daft Life Ltd./ADA France",
+          "name": "Alive 2007",
+          "playability": {
+           "playable": true
+          },
+          "tracks": {
+           "totalCount": 13
+          },
+          "type": "COMPILATION",
+          "uri": "spotify:album:7u6zL7kqpgLPISZYXNTgYk"
+         }
+        ]
+       }
+      },
+      {
+       "releases": {
+        "items": [
+         {
+          "copyright": {
+           "items": [
+            {
+             "text": "© 2006 Daft Life Limited",
+             "type": "C"
+            },
+            {
+             "text": "℗ 2006 Daft Life Limited",
+             "type": "P"
+            }
+           ]
+          },
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e0254a277d652eba4cd35a2e78a",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d0000485154a277d652eba4cd35a2e78a",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b27354a277d652eba4cd35a2e78a",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "day": 29,
+           "month": 3,
+           "precision": "DAY",
+           "year": 2006
+          },
+          "id": "4a0p1M12f7VaZWdoNSdEK4",
+          "label": "Daft Life Ltd./ADA France",
+          "name": "Musique, Vol. 1",
+          "playability": {
+           "playable": true
+          },
+          "tracks": {
+           "totalCount": 15
+          },
+          "type": "COMPILATION",
+          "uri": "spotify:album:4a0p1M12f7VaZWdoNSdEK4"
+         }
+        ]
+       }
+      }
+     ],
+     "totalCount": 2
+    },
+    "popularReleasesAlbums": {
+     "items": [
+      {
+       "copyright": {
+        "items": [
+         {
+          "text": "© 2001 Daft Life Limited",
+          "type": "C"
+         },
+         {
+          "text": "℗ 2001 Daft Life Limited",
+          "type": "P"
+         }
+        ]
+       },
+       "coverArt": {
+        "sources": [
+         {
+          "height": 300,
+          "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade",
+          "width": 300
+         },
+         {
+          "height": 64,
+          "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade",
+          "width": 64
+         },
+         {
+          "height": 640,
+          "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade",
+          "width": 640
+         }
+        ]
+       },
+       "date": {
+        "day": 12,
+        "month": 3,
+        "precision": "DAY",
+        "year": 2001
+       },
+       "id": "2noRn2Aes5aoNVsU6iWThc",
+       "label": "Daft Life Ltd./ADA France",
+       "name": "Discovery",
+       "playability": {
+        "playable": true
+       },
+       "tracks": {
+        "totalCount": 14
+       },
+       "type": "ALBUM",
+       "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+      },
+      {
+       "copyright": {
+        "items": [
+         {
+          "text": "(P) 2013 Daft Life Limited under exclusive license to Columbia Records, a Division of Sony Music Entertainment",
+          "type": "P"
+         }
+        ]
+       },
+       "coverArt": {
+        "sources": [
+         {
+          "height": 300,
+          "url": "https://i.scdn.co/image/ab67616d00001e029b9b36b0e22870b9f542d937",
+          "width": 300
+         },
+         {
+          "height": 64,
+          "url": "https://i.scdn.co/image/ab67616d000048519b9b36b0e22870b9f542d937",
+          "width": 64
+         },
+         {
+          "height": 640,
+          "url": "https://i.scdn.co/image/ab67616d0000b2739b9b36b0e22870b9f542d937",
+          "width": 640
+         }
+        ]
+       },
+       "date": {
+        "day": 20,
+        "month": 5,
+        "precision": "DAY",
+        "year": 2013
+       },
+       "id": "4m2880jivSbbyEGAKfITCa",
+       "label": "Columbia",
+       "name": "Random Access Memories",
+       "playability": {
+        "playable": true
+       },
+       "tracks": {
+        "totalCount": 13
+       },
+       "type": "ALBUM",
+       "uri": "spotify:album:4m2880jivSbbyEGAKfITCa"
+      }
+     ],
+     "totalCount": 20
+    }
+   },
+   "relatedContent": {
+    "relatedArtists": {
+     "items": [
+      {
+       "id": "3yDIp0kaq9EFKe07X1X2rz",
+       "profile": {
+        "name": "Nile Rodgers"
+       },
+       "uri": "spotify:artist:3yDIp0kaq9EFKe07X1X2rz",
+       "visuals": {
+        "avatarImage": {
+         "sources": [
+          {
+           "height": 640,
+           "url": "https://i.scdn.co/image/ab6761610000e5ebede7b4f5a5316f0cf586ec7e",
+           "width": 640
+          },
+          {
+           "height": 160,
+           "url": "https://i.scdn.co/image/ab6761610000f178ede7b4f5a5316f0cf586ec7e",
+           "width": 160
+          },
+          {
+           "height": 320,
+           "url": "https://i.scdn.co/image/ab67616100005174ede7b4f5a5316f0cf586ec7e",
+           "width": 320
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "1rAv1GhTQ2rmG94p9lU3rB",
+       "profile": {
+        "name": "Julian Casablancas"
+       },
+       "uri": "spotify:artist:1rAv1GhTQ2rmG94p9lU3rB",
+       "visuals": {
+        "avatarImage": {
+         "sources": [
+          {
+           "height": 640,
+           "url": "https://i.scdn.co/image/ab6761610000e5eb97357a72fc531a2c2d3ee47a",
+           "width": 640
+          },
+          {
+           "height": 160,
+           "url": "https://i.scdn.co/image/ab6761610000f17897357a72fc531a2c2d3ee47a",
+           "width": 160
+          },
+          {
+           "height": 320,
+           "url": "https://i.scdn.co/image/ab6761610000517497357a72fc531a2c2d3ee47a",
+           "width": 320
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

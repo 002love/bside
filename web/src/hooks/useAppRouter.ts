@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJamLink } from '@/lib/jamLink';
+import { LIKED_SONGS_URI } from '@/types/library';
 
 export type NavKey =
   | 'live'
@@ -10,7 +11,16 @@ export type NavKey =
   | 'history'
   | 'playlists'
   | 'overlap'
-  | 'profiles';
+  | 'profiles'
+  | LibraryKey
+  | 'search'
+  | ThingKey;
+
+/** The pages of the library with what the account keeps. "From friends" is `playlists`. */
+export type LibraryKey = 'library' | 'library-playlists' | 'library-albums' | 'library-artists';
+
+/** Pages about one thing. Which one is in `thingUri`. */
+export type ThingKey = 'artist' | 'album' | 'playlist';
 
 /**
  * Extracts a guest Party Queue room code from `/party/:code` (returns null for `/party` or other routes).
@@ -33,15 +43,32 @@ export interface AppRouteState {
   focusedFriendUri: string | null;
   /** The Jam somebody was invited to: `/jam?link=…`. The page behind the question is Now. */
   jamLink: string | null;
+  /** The artist, album or playlist on the page: `/artist/<id>`, `/playlist/liked`. */
+  thingUri: string | null;
+  /** What was searched for: `/search?q=…`. */
+  searchText: string;
 }
 
 export interface UseAppRouterResult extends AppRouteState {
   navigateTab: (tab: NavKey) => void;
+  /** Goes to what friends played from a playlist, for the ones Spotify does not show. */
   navigatePlaylist: (contextUri: string) => void;
+  /** The same instead of the page one is on, so that going back does not end up there again. */
+  replaceWithPlaylist: (contextUri: string) => void;
   navigateFriend: (friendUri: string | null) => void;
+  /** Goes to the page of an artist, an album or a playlist. Any other address does nothing. */
+  navigateThing: (uri: string) => void;
+  /** Every word typed changes the address, but going back leaves the search at once. */
+  navigateSearch: (text: string) => void;
   clearPlaylistContext: () => void;
   /** Goes on without the link: on the page behind it, or on `tab`. */
   clearJamLink: (tab?: NavKey) => void;
+  /** Names the visit to a page. It is the same one again after going back to it. */
+  stepKey: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  goBack: () => void;
+  goForward: () => void;
 }
 
 const TAB_TO_PATH: Record<NavKey, string> = {
@@ -54,6 +81,14 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   playlists: '/playlists',
   overlap: '/overlap',
   profiles: '/friends',
+  library: '/library',
+  'library-playlists': '/library/playlists',
+  'library-albums': '/library/albums',
+  'library-artists': '/library/artists',
+  search: '/search',
+  artist: '/artist',
+  album: '/album',
+  playlist: '/playlist',
 };
 
 const TAB_TITLES: Record<NavKey, string> = {
@@ -63,9 +98,17 @@ const TAB_TITLES: Record<NavKey, string> = {
   jam: 'Jam — bside',
   overview: 'Your stats — bside',
   history: 'History — bside',
-  playlists: 'Playlists — bside',
+  playlists: 'From friends — bside',
   overlap: 'Taste match — bside',
   profiles: 'Friends — bside',
+  library: 'Library — bside',
+  'library-playlists': 'Playlists — bside',
+  'library-albums': 'Albums — bside',
+  'library-artists': 'Artists — bside',
+  search: 'Search — bside',
+  artist: 'Artist — bside',
+  album: 'Album — bside',
+  playlist: 'Playlist — bside',
 };
 
 const PATH_TO_TAB: Record<string, NavKey> = {
@@ -80,7 +123,45 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/overlap': 'overlap',
   '/friends': 'profiles',
   '/profiles': 'profiles',
+  '/library': 'library',
+  '/library/playlists': 'library-playlists',
+  '/library/albums': 'library-albums',
+  '/library/artists': 'library-artists',
+  '/search': 'search',
 };
+
+const THING_PATH = /^\/(artist|album|playlist)\/([A-Za-z0-9]+)$/;
+const THING_URI = /^spotify:(artist|album|playlist):([A-Za-z0-9]+)$/;
+const LIKED_SONGS_ID = 'liked';
+
+/** `/album/<id>` to its page and Spotify address. */
+function thingFromPath(rawPathname: string): { key: ThingKey; uri: string } | null {
+  const match = THING_PATH.exec(rawPathname.replace(/\/+$/, ''));
+  if (!match) return null;
+  const key = match[1] as ThingKey;
+  const isLiked = key === 'playlist' && match[2] === LIKED_SONGS_ID;
+  return { key, uri: isLiked ? LIKED_SONGS_URI : `spotify:${key}:${match[2]}` };
+}
+
+/** Which page shows `uri`, if there is one. */
+export function thingKeyOf(uri: string): ThingKey | null {
+  if (uri === LIKED_SONGS_URI) return 'playlist';
+  return (THING_URI.exec(uri)?.[1] as ThingKey | undefined) ?? null;
+}
+
+function thingPath(uri: string): string | null {
+  if (uri === LIKED_SONGS_URI) return `/playlist/${LIKED_SONGS_ID}`;
+  const match = THING_URI.exec(uri);
+  return match ? `/${match[1]}/${match[2]}` : null;
+}
+
+const NO_DETAILS = {
+  focusedContextUri: null,
+  focusedFriendUri: null,
+  jamLink: null,
+  thingUri: null,
+  searchText: '',
+} satisfies Omit<AppRouteState, 'activeTab'>;
 
 export function normalizePathname(rawPathname: string): string {
   const trimmed = rawPathname.replace(/\/+$/, '');
@@ -88,6 +169,10 @@ export function normalizePathname(rawPathname: string): string {
 }
 
 export function parseLocation(pathname: string, search: string): AppRouteState {
+  // Ids know upper and lower case, so this comes before the path is made lower case.
+  const thing = thingFromPath(pathname);
+  if (thing) return { ...NO_DETAILS, activeTab: thing.key, thingUri: thing.uri };
+
   const normalized = normalizePathname(pathname);
   const params = new URLSearchParams(search);
   const rawJamLink = normalized === TAB_TO_PATH.jam ? params.get('link') : null;
@@ -102,6 +187,8 @@ export function parseLocation(pathname: string, search: string): AppRouteState {
     focusedContextUri: rawContext && rawContext.trim() !== '' ? rawContext : null,
     focusedFriendUri: rawFriend && rawFriend.trim() !== '' ? rawFriend : null,
     jamLink,
+    thingUri: null,
+    searchText: activeTab === 'search' ? (params.get('q') ?? '') : '',
   };
 }
 
@@ -109,6 +196,8 @@ export function buildUrl(route: AppRouteState): string {
   if (route.jamLink) {
     return `${TAB_TO_PATH.jam}?${new URLSearchParams({ link: route.jamLink })}`;
   }
+  const ownPath = route.thingUri === null ? null : thingPath(route.thingUri);
+  if (ownPath) return ownPath;
   const path = TAB_TO_PATH[route.activeTab];
   const params = new URLSearchParams();
 
@@ -116,6 +205,8 @@ export function buildUrl(route: AppRouteState): string {
     params.set('context', route.focusedContextUri);
   } else if (route.activeTab === 'profiles' && route.focusedFriendUri) {
     params.set('friend', route.focusedFriendUri);
+  } else if (route.activeTab === 'search' && route.searchText) {
+    params.set('q', route.searchText);
   }
 
   const query = params.toString();
@@ -127,39 +218,105 @@ function getCurrentUrl(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
+/** Puts another address on the page one is on. It stays the same step. */
+function replaceUrl(route: AppRouteState): void {
+  const nextUrl = buildUrl(route);
+  if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
+
+/** A visit to a page. The browser keeps it with the entry in its history, also over a reload. */
+interface Step {
+  /** How many pages of bside one can go back from here. */
+  index: number;
+  key: string;
+}
+
+interface Steps extends Step {
+  /** The index of the last step one can go forward to. The browser does not tell. */
+  last: number;
+}
+
+const LAST_STEP_KEY = 'bside:last-step';
+
+function newStep(index: number): Step {
+  return { index, key: Math.random().toString(36).slice(2) };
+}
+
+function stepOf(state: unknown): Step | null {
+  const { index, key } = (state ?? {}) as Partial<Step>;
+  return typeof index === 'number' && typeof key === 'string' ? { index, key } : null;
+}
+
+function readLastStep(): number {
+  try {
+    return Number(window.sessionStorage.getItem(LAST_STEP_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readSteps(): Steps {
+  const step = typeof window === 'undefined' ? null : stepOf(window.history.state);
+  // Opened from outside: whatever lies behind and ahead of it is not bside.
+  if (!step) return { ...newStep(0), last: 0 };
+  return { ...step, last: Math.max(step.index, readLastStep()) };
+}
+
 export function useAppRouter(): UseAppRouterResult {
   const [route, setRoute] = useState<AppRouteState>(() => {
     if (typeof window === 'undefined') {
-      return {
-        activeTab: 'live',
-        focusedContextUri: null,
-        focusedFriendUri: null,
-        jamLink: null,
-      };
+      return { ...NO_DETAILS, activeTab: 'live' };
     }
     return parseLocation(window.location.pathname, window.location.search);
   });
+  const [steps, setSteps] = useState(readSteps);
+  const stepsRef = useRef(steps);
+  const goToStep = useCallback((next: Steps) => {
+    stepsRef.current = next;
+    setSteps(next);
+    try {
+      window.sessionStorage.setItem(LAST_STEP_KEY, String(next.last));
+    } catch {
+      // Without storage only the way forward after a reload is lost.
+    }
+  }, []);
 
   // Normalize aliases (e.g. "/" -> "/live", "/profiles" -> "/friends") on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const parsed = parseLocation(window.location.pathname, window.location.search);
     const canonicalUrl = buildUrl(parsed);
+    const { index, key } = stepsRef.current;
     if (getCurrentUrl() !== canonicalUrl) {
-      window.history.replaceState(null, '', canonicalUrl);
+      window.history.replaceState({ index, key }, '', canonicalUrl);
+    } else if (stepOf(window.history.state)?.key !== key) {
+      window.history.replaceState({ index, key }, '');
     }
-  }, []);
+    goToStep(stepsRef.current);
+  }, [goToStep]);
 
   // Sync browser / mouse Back & Forward navigation
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
+      const { index, last } = stepsRef.current;
+      const known = stepOf(window.history.state);
+      if (known) {
+        goToStep({ ...known, last: Math.max(last, known.index) });
+      } else {
+        // An anchor typed into the address: the browser went a step on by itself.
+        const step = newStep(index + 1);
+        window.history.replaceState(step, '');
+        goToStep({ ...step, last: step.index });
+      }
       setRoute(parseLocation(window.location.pathname, window.location.search));
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [goToStep]);
 
   // Keep document.title synchronized with the active route
   useEffect(() => {
@@ -170,31 +327,23 @@ export function useAppRouter(): UseAppRouterResult {
   const pushRoute = useCallback((next: AppRouteState) => {
     const nextUrl = buildUrl(next);
     if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
-      window.history.pushState(null, '', nextUrl);
+      const step = newStep(stepsRef.current.index + 1);
+      window.history.pushState(step, '', nextUrl);
+      goToStep({ ...step, last: step.index });
     }
     setRoute(next);
-  }, []);
+  }, [goToStep]);
 
   const navigateTab = useCallback(
     (tab: NavKey) => {
-      pushRoute({
-        activeTab: tab,
-        focusedContextUri: null,
-        focusedFriendUri: null,
-        jamLink: null,
-      });
+      pushRoute({ ...NO_DETAILS, activeTab: tab });
     },
     [pushRoute],
   );
 
   const navigatePlaylist = useCallback(
     (contextUri: string) => {
-      pushRoute({
-        activeTab: 'playlists',
-        focusedContextUri: contextUri,
-        focusedFriendUri: null,
-        jamLink: null,
-      });
+      pushRoute({ ...NO_DETAILS, activeTab: 'playlists', focusedContextUri: contextUri });
     },
     [pushRoute],
   );
@@ -202,10 +351,9 @@ export function useAppRouter(): UseAppRouterResult {
   const navigateFriend = useCallback(
     (friendUri: string | null) => {
       pushRoute({
+        ...NO_DETAILS,
         activeTab: 'profiles',
-        focusedContextUri: null,
         focusedFriendUri: friendUri && friendUri.trim() !== '' ? friendUri : null,
-        jamLink: null,
       });
     },
     [pushRoute],
@@ -216,13 +364,41 @@ export function useAppRouter(): UseAppRouterResult {
     setRoute((prev) => {
       const next = change(prev);
       if (next === prev) return prev;
-      const nextUrl = buildUrl(next);
-      if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
-        window.history.replaceState(null, '', nextUrl);
-      }
+      replaceUrl(next);
       return next;
     });
   }, []);
+
+  const replaceWithPlaylist = useCallback(
+    (contextUri: string) =>
+      replaceRoute(() => ({ ...NO_DETAILS, activeTab: 'playlists', focusedContextUri: contextUri })),
+    [replaceRoute],
+  );
+
+  const navigateThing = useCallback(
+    (uri: string) => {
+      const key = thingKeyOf(uri);
+      if (key) pushRoute({ ...NO_DETAILS, activeTab: key, thingUri: uri });
+    },
+    [pushRoute],
+  );
+
+  const navigateSearch = useCallback(
+    (text: string) => {
+      const next: AppRouteState = { ...NO_DETAILS, activeTab: 'search', searchText: text };
+      // The address knows before React does, so fast typing does not make a step for each letter.
+      if (normalizePathname(window.location.pathname) !== TAB_TO_PATH.search) {
+        pushRoute(next);
+        return;
+      }
+      replaceUrl(next);
+      setRoute(next);
+    },
+    [pushRoute],
+  );
+
+  const goBack = useCallback(() => window.history.back(), []);
+  const goForward = useCallback(() => window.history.forward(), []);
 
   const clearPlaylistContext = useCallback(
     () =>
@@ -249,10 +425,20 @@ export function useAppRouter(): UseAppRouterResult {
     focusedContextUri: route.focusedContextUri,
     focusedFriendUri: route.focusedFriendUri,
     jamLink: route.jamLink,
+    thingUri: route.thingUri,
+    searchText: route.searchText,
     navigateTab,
     navigatePlaylist,
+    replaceWithPlaylist,
     navigateFriend,
+    navigateThing,
+    navigateSearch,
     clearPlaylistContext,
     clearJamLink,
+    stepKey: steps.key,
+    canGoBack: steps.index > 0,
+    canGoForward: steps.index < steps.last,
+    goBack,
+    goForward,
   };
 }

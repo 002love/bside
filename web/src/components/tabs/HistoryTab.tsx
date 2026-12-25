@@ -2,17 +2,15 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   History as HistoryIcon,
-  Loader2,
   Lock,
   Repeat,
-  Search,
   SearchX,
   SkipForward,
-  X,
 } from 'lucide-react';
+import { RebuiltField } from '@/components/library/LibraryRebuiltParts';
+import { EmptySongs } from '@/components/library/SearchParts';
 import { Button } from '@/components/ui/button';
 import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
-import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/EmptyState';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
@@ -69,7 +67,7 @@ const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
 ];
 
 const HISTORY_GRID_COLS =
-  'grid grid-cols-[minmax(0,1fr)_76px] sm:grid-cols-[minmax(0,1fr)_140px_48px_76px] md:grid-cols-[minmax(0,1fr)_140px_200px_48px_76px] lg:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px] items-center gap-3';
+  'grid grid-cols-[minmax(0,1fr)_76px] @xl:grid-cols-[minmax(0,1fr)_140px_48px_76px] @3xl:grid-cols-[minmax(0,1fr)_140px_200px_48px_76px] @4xl:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px] items-center gap-3';
 
 function shouldShowPrivateLock(
   isPrivate?: boolean | null,
@@ -93,7 +91,6 @@ type VirtualHistoryRow =
       kind: 'listen';
       key: number;
       item: ListenRecord;
-      isLastInGroup: boolean;
       height: number;
     };
 
@@ -116,7 +113,6 @@ function initialHistory(url: string) {
 
 interface HistoryListenRowProps {
   item: ListenRecord;
-  isLastInGroup: boolean;
   userAvatarUrl: string | null;
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenFriend?: (userUri: string) => void;
@@ -125,7 +121,6 @@ interface HistoryListenRowProps {
 
 const HistoryListenRow = memo(function HistoryListenRow({
   item,
-  isLastInGroup,
   userAvatarUrl,
   onSelectPlaylist,
   onOpenFriend,
@@ -143,7 +138,10 @@ const HistoryListenRow = memo(function HistoryListenRow({
   const hasClickableContext = Boolean(
     onSelectPlaylist && isInspectableContext(item.context_type, item.context_uri),
   );
-  const showPrivateLock = shouldShowPrivateLock(item.context_is_private, item.context_type);
+  // Without a picture, the cover itself is a lock.
+  const showPrivateLock =
+    Boolean(item.context_image_url) &&
+    shouldShowPrivateLock(item.context_is_private, item.context_type);
 
   return (
     <div
@@ -157,14 +155,18 @@ const HistoryListenRow = memo(function HistoryListenRow({
           contextUri: item.context_uri,
           contextType: item.context_type,
           contextLabel,
+          artists: item.artist_uri ? [{ uri: item.artist_uri, name: item.artist_name }] : [],
+          album:
+            item.album_uri && item.album_name
+              ? { uri: item.album_uri, name: item.album_name }
+              : null,
           onOpenFriend,
           onSelectPlaylist,
         })
       }
       className={cn(
         HISTORY_GRID_COLS,
-        'group -mx-2.5 h-[56px] rounded-[8px] px-2.5 hover:bg-white/[0.055]',
-        !isLastInGroup && 'border-b border-white/[0.055]',
+        'group -mx-2.5 h-[56px] rounded-[6px] px-2.5 hover:bg-white/[0.04]',
       )}
     >
       {/* 1. Cover + Track / Artist */}
@@ -196,7 +198,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
             {item.explicit && (
               <span
                 title="Explicit content"
-                className="shrink-0 cursor-default rounded bg-white/[0.08] px-1 py-px text-[9.5px] font-medium leading-tight text-[var(--ink-secondary)]"
+                className="shrink-0 cursor-default text-[12px] text-[var(--ink-muted)]"
               >
                 E
               </span>
@@ -208,14 +210,14 @@ const HistoryListenRow = memo(function HistoryListenRow({
               type="button"
               disabled={!onOpenFriend}
               onClick={() => onOpenFriend?.(item.user_uri)}
-              className="font-medium text-white/90 sm:hidden"
+              className="font-medium text-white/90 @xl:hidden"
             >
               {item.user_name}
             </button>
-            <span className="sm:hidden"> &middot; </span>
+            <span className="@xl:hidden"> &middot; </span>
             {artists}
             {item.album_name && (
-              <span className="hidden text-[var(--ink-muted)] xl:inline">
+              <span className="hidden text-[var(--ink-muted)] @5xl:inline">
                 {' '}
                 &middot; {item.album_name}
               </span>
@@ -225,7 +227,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 2. Listener */}
-      <div className="hidden min-w-0 sm:flex sm:items-center">
+      <div className="hidden min-w-0 @xl:flex @xl:items-center">
         <button
           type="button"
           disabled={!onOpenFriend}
@@ -244,14 +246,14 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 3. Context */}
-      <div className="hidden min-w-0 md:flex md:items-center">
+      <div className="hidden min-w-0 @3xl:flex @3xl:items-center">
         {contextLabel ? (
           hasClickableContext && item.context_uri ? (
             <button
               type="button"
               onClick={() => onSelectPlaylist?.(item.context_uri!)}
-              className="tactile-press -ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-left text-xs text-[var(--ink-muted)] hover:bg-white/[0.07] hover:text-white"
-              title={`Inspect ${contextLabel}`}
+              className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[4px] text-left text-xs text-[var(--ink-secondary)] hover:text-white"
+              title={`Open ${contextLabel}`}
             >
               <PlaylistCover
                 size="xs"
@@ -263,7 +265,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
                 disableCrossfade
               />
               {showPrivateLock && (
-                <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/80" />
+                <Lock className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
               )}
               <span className="truncate">{contextLabel}</span>
             </button>
@@ -279,7 +281,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
                 disableCrossfade
               />
               {showPrivateLock && (
-                <Lock className="h-3 w-3 shrink-0 text-[var(--warning)]/80" />
+                <Lock className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
               )}
               <span className="truncate">{contextLabel}</span>
             </div>
@@ -297,7 +299,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 4. Status (Skip / Repeat) */}
-      <div className="hidden items-center justify-end gap-1.5 sm:flex">
+      <div className="hidden items-center justify-end gap-1.5 @xl:flex">
         {item.was_skipped && (
           <span
             title="Switched to another track before finishing"
@@ -317,7 +319,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 5. Duration */}
-      <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] lg:block">
+      <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] @4xl:block">
         {formatDuration(item.duration_ms)}
       </div>
 
@@ -418,7 +420,6 @@ const HistoryVirtualList = memo(function HistoryVirtualList({
           <div key={row.key} style={rowStyle}>
             <HistoryListenRow
               item={row.item}
-              isLastInGroup={row.isLastInGroup}
               userAvatarUrl={userAvatarUrl}
               onSelectPlaylist={onSelectPlaylist}
               onOpenFriend={onOpenFriend}
@@ -577,13 +578,11 @@ export const HistoryTab = memo(function HistoryTab({
         isFirst,
         height: isFirst ? DAY_HEADER_FIRST_PX : DAY_HEADER_NEXT_PX,
       });
-      const lastIdx = group.items.length - 1;
       for (let i = 0; i < group.items.length; i += 1) {
         rows.push({
           kind: 'listen',
           key: group.items[i].id,
           item: group.items[i],
-          isLastInGroup: i === lastIdx,
           height: LISTEN_ROW_HEIGHT_PX,
         });
       }
@@ -673,161 +672,136 @@ export const HistoryTab = memo(function HistoryTab({
       : `${items.length.toLocaleString()} ${items.length === 1 ? 'listen' : 'listens'}`;
 
   return (
-    <div className="w-full bg-[#09090b] px-6 pt-1 pb-6 lg:px-8">
-      {/* Inline Search + Segmented Filter */}
-      <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
-          {/* Search Input */}
-          <div className="relative w-full sm:w-80">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <Input
+    <div className="@container w-full">
+      <div className="px-6 pt-1 pb-6 @xl:px-8">
+        <div className="flex flex-col gap-x-6 gap-y-1.5 @3xl:flex-row @3xl:items-center @3xl:justify-between">
+          <div className="flex flex-1 flex-wrap items-center gap-x-6 gap-y-1.5">
+            <RebuiltField
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search tracks, artists, albums..."
-              className="pl-8 pr-7"
+              label="Search songs, artists, albums"
+              clearLabel="Clear search"
+              onChange={setQuery}
+              className="w-full @xl:w-72"
             />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                className="tactile-press absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[var(--ink-muted)] transition-colors hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+            <div role="radiogroup" aria-label="Filter listens" className="flex gap-x-[18px]">
+              {FILTER_OPTIONS.map((opt) => {
+                const active = playbackFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setPlaybackFilter(opt.value)}
+                    className={cn(
+                      'h-10 cursor-pointer rounded-[4px] text-[14px] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none',
+                      active ? 'text-white' : 'text-[var(--ink-secondary)]',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
+              {!loading && <RollingNumber value={countLabel} />}
+            </span>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={handleExportCsv}
+              disabled={loading || filteredItems.length === 0}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </Button>
+          </div>
+        </div>
 
-          {/* Segmented Playback Filter */}
-          <div
-            role="radiogroup"
-            aria-label="Filter listens"
-            className="isolate inline-flex items-center rounded-[var(--radius-control)] border border-white/[0.08] bg-white/[0.03] p-0.5"
-          >
-            {FILTER_OPTIONS.map((opt) => {
-              const active = playbackFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setPlaybackFilter(opt.value)}
-                  className={cn(
-                    'tactile-press relative cursor-pointer rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors',
-                    active
-                      ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.08]'
-                      : 'z-10 text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
-                  )}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+        {/* Main Content */}
+        {loading && items.length === 0 ? (
+          <div className="mt-6">
+            <EmptySongs count={10} />
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
-            {loading ? 'Loading...' : <RollingNumber value={countLabel} />}
-          </span>
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={handleExportCsv}
-            disabled={loading || filteredItems.length === 0}
+        ) : !loading && filteredItems.length === 0 ? (
+          <div className="py-10">
+            <EmptyState
+              icon={debouncedQuery || hasActiveLocalFilter ? SearchX : HistoryIcon}
+              title={
+                debouncedQuery || hasActiveLocalFilter
+                  ? 'No matching listens'
+                  : 'No songs here yet'
+              }
+              description={
+                debouncedQuery
+                  ? `No listens matched "${debouncedQuery}" in the current view.`
+                  : hasActiveLocalFilter
+                    ? `No ${playbackFilter} listens found in the currently loaded history.`
+                    : 'Every song you and your friends play while bside is running lands in this list.'
+              }
+            />
+          </div>
+        ) : (
+          <div className="mt-4">
+            <div
+              className={cn(
+                HISTORY_GRID_COLS,
+                'pb-2 text-[12px] text-[var(--ink-muted)]',
+              )}
+            >
+              <div>Track</div>
+              <div className="hidden @xl:block">Listener</div>
+              <div className="hidden @3xl:block">Context</div>
+              <div className="hidden text-right @xl:block">Status</div>
+              <div className="hidden text-right @4xl:block">Duration</div>
+              <div className="text-right">When</div>
+            </div>
+
+            {/* Virtualized Day Groups & Track Rows */}
+            <HistoryVirtualList
+              flatRows={flatRows}
+              offsets={offsets}
+              totalHeight={totalHeight}
+              avatarMap={avatarMap}
+              canAutoLoad={canAutoLoad}
+              onNearEnd={handleNearEnd}
+              onSelectPlaylist={onSelectPlaylist}
+              onOpenFriend={onOpenFriend}
+              onOpenContextMenu={openTrackMenu}
+            />
+          </div>
+        )}
+
+        {/* Clean Pagination & Infinite Scroll Footer */}
+        {(filteredItems.length > 0 || hasMore) && (
+          <div
+            ref={sentinelRef}
+            className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-2"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export CSV</span>
-          </Button>
-        </div>
+            <span className="text-xs text-[var(--ink-muted)] tabular-nums">
+              {total > 0
+                ? `Showing ${items.length.toLocaleString()} of ${total.toLocaleString()} listens`
+                : `Showing ${items.length.toLocaleString()} listens`}
+              {hasActiveLocalFilter ? ` · ${filteredItems.length} matching filter` : ''}
+            </span>
+
+            <div className="flex items-center gap-2">
+              {loadingMore && (
+                <span className="text-xs text-[var(--ink-secondary)]">Loading more</span>
+              )}
+              {hasMore && !loadingMore && (
+                <Button variant="secondary" size="sm" onClick={() => void handleLoadMore(true)}>
+                  {moreFailed ? 'Retry loading more' : 'Load more'}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {contextMenu}
       </div>
-
-      {/* Main Content */}
-      {loading && items.length === 0 ? (
-        <div className="flex items-center justify-center gap-2 py-20 text-xs text-[var(--ink-muted)]">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Loading listening history...</span>
-        </div>
-      ) : !loading && filteredItems.length === 0 ? (
-        <div className="py-10">
-          <EmptyState
-            icon={debouncedQuery || hasActiveLocalFilter ? SearchX : HistoryIcon}
-            title={
-              debouncedQuery || hasActiveLocalFilter
-                ? 'No matching listens'
-                : 'No songs here yet'
-            }
-            description={
-              debouncedQuery
-                ? `No listens matched "${debouncedQuery}" in the current view.`
-                : hasActiveLocalFilter
-                  ? `No ${playbackFilter} listens found in the currently loaded history.`
-                  : 'Every song you and your friends play while bside is running lands in this list.'
-            }
-          />
-        </div>
-      ) : (
-        <div className="mt-4">
-          {/* Razor-Sharp Column Header Bar */}
-          <div
-            className={cn(
-              HISTORY_GRID_COLS,
-              'border-b border-white/[0.06] pb-2 text-[12px] font-medium text-[var(--ink-muted)]',
-            )}
-          >
-            <div>Track</div>
-            <div className="hidden sm:block">Listener</div>
-            <div className="hidden md:block">Context</div>
-            <div className="hidden text-right sm:block">Status</div>
-            <div className="hidden text-right lg:block">Duration</div>
-            <div className="text-right">When</div>
-          </div>
-
-          {/* Virtualized Day Groups & Track Rows */}
-          <HistoryVirtualList
-            flatRows={flatRows}
-            offsets={offsets}
-            totalHeight={totalHeight}
-            avatarMap={avatarMap}
-            canAutoLoad={canAutoLoad}
-            onNearEnd={handleNearEnd}
-            onSelectPlaylist={onSelectPlaylist}
-            onOpenFriend={onOpenFriend}
-            onOpenContextMenu={openTrackMenu}
-          />
-        </div>
-      )}
-
-      {/* Clean Pagination & Infinite Scroll Footer */}
-      {(filteredItems.length > 0 || hasMore) && (
-        <div
-          ref={sentinelRef}
-          className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4"
-        >
-          <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            {total > 0
-              ? `Showing ${items.length.toLocaleString()} of ${total.toLocaleString()} listens`
-              : `Showing ${items.length.toLocaleString()} listens`}
-            {hasActiveLocalFilter ? ` · ${filteredItems.length} matching filter` : ''}
-          </span>
-
-          <div className="flex items-center gap-2">
-            {loadingMore && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Loading more...</span>
-              </span>
-            )}
-            {hasMore && !loadingMore && (
-              <Button variant="secondary" size="sm" onClick={() => void handleLoadMore(true)}>
-                {moreFailed ? 'Retry loading more' : 'Load more'}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {contextMenu}
     </div>
   );
 });

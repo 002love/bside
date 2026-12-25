@@ -1,0 +1,259 @@
+{
+ "data": {
+  "albumUnion": {
+   "__typename": "Album",
+   "copyright": {
+    "items": [
+     {
+      "text": "© 2001 Daft Life Limited",
+      "type": "C"
+     },
+     {
+      "text": "℗ 2001 Daft Life Limited",
+      "type": "P"
+     }
+    ],
+    "totalCount": 2
+   },
+   "date": {
+    "isoString": "2001-03-12T00:00:00Z",
+    "precision": "DAY"
+   },
+   "label": "Daft Life Ltd./ADA France",
+   "name": "Discovery",
+   "playability": {
+    "playable": true
+   },
+   "saved": false,
+   "tracksV2": {
+    "items": [
+     {
+      "track": {
+       "artists": {
+        "items": [
+         {
+          "profile": {
+           "name": "Daft Punk"
+          },
+          "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+         }
+        ]
+       },
+       "contentRating": {
+        "label": "NONE"
+       },
+       "discNumber": 1,
+       "duration": {
+        "totalMilliseconds": 320357
+       },
+       "name": "One More Time",
+       "playability": {
+        "playable": true
+       },
+       "playcount": "1026996905",
+       "saved": false,
+       "trackNumber": 1,
+       "uri": "spotify:track:0DiWol3AO6WpXZgp0goxAV"
+      }
+     },
+     {
+      "track": {
+       "artists": {
+        "items": [
+         {
+          "profile": {
+           "name": "Daft Punk"
+          },
+          "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+         }
+        ]
+       },
+       "contentRating": {
+        "label": "NONE"
+       },
+       "discNumber": 1,
+       "duration": {
+        "totalMilliseconds": 212546
+       },
+       "name": "Aerodynamic",
+       "playability": {
+        "playable": true
+       },
+       "playcount": "114930509",
+       "saved": false,
+       "trackNumber": 2,
+       "uri": "spotify:track:3H3cOQ6LBLSvmcaV7QkZEu"
+      }
+     }
+    ],
+    "totalCount": 14
+   },
+   "type": "ALBUM",
+   "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc",
+   "artists": {
+    "items": [
+     {
+      "id": "4tZwfgrHOc3mvqYlEYSvVi",
+      "profile": {
+       "name": "Daft Punk"
+      },
+      "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi",
+      "visuals": {
+       "avatarImage": {
+        "sources": [
+         {
+          "height": 640,
+          "url": "https://i.scdn.co/image/ab6761610000e5ebd3aa7cc0e419b6c459b08e8e",
+          "width": 640
+         },
+         {
+          "height": 160,
+          "url": "https://i.scdn.co/image/ab6761610000f178d3aa7cc0e419b6c459b08e8e",
+          "width": 160
+         },
+         {
+          "height": 320,
+          "url": "https://i.scdn.co/image/ab67616100005174d3aa7cc0e419b6c459b08e8e",
+          "width": 320
+         }
+        ]
+       }
+      }
+     }
+    ],
+    "totalCount": 1
+   },
+   "coverArt": {
+    "sources": [
+     {
+      "height": 300,
+      "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade",
+      "width": 300
+     },
+     {
+      "height": 64,
+      "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade",
+      "width": 64
+     },
+     {
+      "height": 640,
+      "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade",
+      "width": 640
+     }
+    ]
+   },
+   "releases": {
+    "items": [],
+    "totalCount": 0
+   },
+   "moreAlbumsByArtist": {
+    "items": [
+     {
+      "discography": {
+       "popularReleasesAlbums": {
+        "items": [
+         {
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "year": 2001
+          },
+          "id": "2noRn2Aes5aoNVsU6iWThc",
+          "name": "Discovery",
+          "playability": {
+           "playable": true
+          },
+          "type": "ALBUM",
+          "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+         },
+         {
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e029b9b36b0e22870b9f542d937",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d000048519b9b36b0e22870b9f542d937",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b2739b9b36b0e22870b9f542d937",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "year": 2013
+          },
+          "id": "4m2880jivSbbyEGAKfITCa",
+          "name": "Random Access Memories",
+          "playability": {
+           "playable": true
+          },
+          "type": "ALBUM",
+          "uri": "spotify:album:4m2880jivSbbyEGAKfITCa"
+         },
+         {
+          "coverArt": {
+           "sources": [
+            {
+             "height": 300,
+             "url": "https://i.scdn.co/image/ab67616d00001e0219a88dd5c7118e87d7b1619e",
+             "width": 300
+            },
+            {
+             "height": 64,
+             "url": "https://i.scdn.co/image/ab67616d0000485119a88dd5c7118e87d7b1619e",
+             "width": 64
+            },
+            {
+             "height": 640,
+             "url": "https://i.scdn.co/image/ab67616d0000b27319a88dd5c7118e87d7b1619e",
+             "width": 640
+            }
+           ]
+          },
+          "date": {
+           "year": 2013
+          },
+          "id": "2ePFIvZKMe8zefATp9ofFA",
+          "name": "Get Lucky (Radio Edit) [feat. Pharrell Williams and Nile Rodgers]",
+          "playability": {
+           "playable": true
+          },
+          "type": "SINGLE",
+          "uri": "spotify:album:2ePFIvZKMe8zefATp9ofFA"
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  "meV2": {
+   "ianaTimezoneId": "Europe/Warsaw"
+  }
+ }
+}

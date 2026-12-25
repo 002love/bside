@@ -1,0 +1,114 @@
+import type { CSSProperties, ReactNode } from 'react';
+import { StageRecord } from '@/components/settings/StageRecord';
+import { UserAvatar } from '@/components/UserAvatar';
+import { rimAngles, rimPlace, type Fan } from '@/components/library/peopleNow';
+import { useLiveColor } from '@/components/library/useLiveColor';
+
+/** So many friends fit on the part of the rim that shows. */
+const SEATS = 4;
+
+/** Everything is measured in `--sleeve`, the size of the sleeve, which the page sets. */
+const of = (factor: number) => `calc(var(--sleeve) * ${factor})`;
+const RECORD = 1.065;
+const RECORD_LEFT = 0.495;
+const FACE = 0.178;
+
+/** The whole of it, with room for the faces even when there are none. The page leaves this much. */
+export const SLEEVE_WIDTH = RECORD_LEFT + RECORD + FACE / 2;
+
+function RimFace({ fan, degrees, onOpen }: { fan: Fan; degrees: number; onOpen: () => void }) {
+  const color = useLiveColor(fan.live);
+  const { x, y } = rimPlace(degrees);
+  const left = RECORD_LEFT + x * RECORD - FACE / 2;
+  const top = (y - 0.5) * RECORD + 0.5 - FACE / 2;
+  return (
+    <li
+      className="absolute top-0 left-0 transition-transform duration-500 ease-out motion-reduce:transition-none"
+      style={{
+        width: of(FACE),
+        height: of(FACE),
+        transform: `translate(${of(left)}, ${of(top)})`,
+      }}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={fan.live ? `Open ${fan.name}, playing now` : `Open ${fan.name}`}
+        className="block h-full w-full cursor-pointer rounded-full bg-[var(--bg-canvas)] focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-[5px] focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none"
+      >
+        <span
+          className="block h-full w-full rounded-full"
+          style={{
+            boxShadow: color
+              ? `0 0 0 2.5px var(--bg-canvas), 0 0 0 4.5px ${color}`
+              : '0 0 0 4px var(--bg-canvas)',
+          }}
+        >
+          <UserAvatar
+            name={fan.name}
+            imageUrl={fan.imageUrl}
+            size="lg"
+            className="h-full w-full"
+          />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** The sleeve with the record coming out of it. Friends who listen sit on the rim. */
+export function Sleeve({
+  front,
+  label,
+  isTurning,
+  fans,
+  onOpenFan,
+}: {
+  front: ReactNode;
+  label: ReactNode;
+  isTurning: boolean;
+  fans: readonly Fan[];
+  onOpenFan: (uri: string) => void;
+}) {
+  const seated = fans.slice(0, SEATS);
+  const angles = rimAngles(seated.length);
+  const recordStyle: CSSProperties = {
+    left: of(RECORD_LEFT),
+    top: of((1 - RECORD) / 2),
+    width: of(RECORD),
+  };
+  return (
+    <div className="relative shrink-0" style={{ width: of(SLEEVE_WIDTH), height: of(1) }}>
+      <div className="absolute" style={recordStyle}>
+        <StageRecord
+          label={
+            <div
+              className="record-label-spin relative h-full w-full"
+              style={{ animationPlayState: isTurning ? 'running' : 'paused' }}
+            >
+              {label}
+            </div>
+          }
+        />
+      </div>
+      <div
+        className="absolute top-0 left-0 rounded-[4px] shadow-[14px_0_40px_rgba(0,0,0,0.6)]"
+        style={{ width: of(1), height: of(1) }}
+      >
+        {front}
+      </div>
+      {seated.length > 0 && (
+        <ul aria-label="Friends who listen">
+          {seated.map((fan, index) => (
+            <RimFace
+              key={fan.uri}
+              fan={fan}
+              degrees={angles[index]}
+              onOpen={() => onOpenFan(fan.uri)}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

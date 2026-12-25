@@ -11,6 +11,26 @@ export const RESOURCE_CACHE_LIMIT = 40;
 /** Default freshness window for warm tab switches before revalidating in the background. */
 export const DEFAULT_STALE_TIME_MS = 20_000;
 
+/** The server answered, but not with what was asked for. */
+export class ResourceError extends Error {
+  readonly status: number;
+  /** What it says went wrong, e.g. `not_found`. Not every address says so. */
+  readonly code: string | null;
+
+  constructor(status: number, code: string | null) {
+    super(`HTTP ${status}`);
+    this.name = 'ResourceError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function refusal(res: Response): Promise<ResourceError> {
+  const body: unknown = await Promise.resolve(res.json?.()).catch(() => null);
+  const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : null;
+  return new ResourceError(res.status, typeof code === 'string' ? code : null);
+}
+
 export interface LoadResourceOptions {
   /** Return cached data immediately when younger than this many milliseconds. */
   staleTimeMs?: number;
@@ -90,7 +110,7 @@ export async function fetchResource<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw await refusal(res);
   const data: unknown = await res.json();
   if (!isValid(data)) throw new Error('Unexpected response');
   return data;
@@ -103,7 +123,7 @@ async function fetchForCache<T>(
   startedIn: number,
 ): Promise<{ data: T; rawText?: string }> {
   const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw await refusal(res);
 
   if (typeof res.text === 'function') {
     const rawText = await res.text();

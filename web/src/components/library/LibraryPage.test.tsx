@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryProvider } from './LibraryNav';
+import { setLibraryOrder } from './LibraryOrder';
+import { LibraryPage } from './LibraryPage';
+import type { LibraryKey } from '@/hooks/useAppRouter';
+import { clearResourceCache } from '@/lib/resourceCache';
+import type { LiveFriendItem } from '@/types/api';
+
+const player = vi.hoisted(() => ({
+  isPlaying: true,
+  isPaused: false,
+  track: null,
+  context: { uri: 'spotify:playlist:golden' },
+  play: vi.fn(),
+  togglePlay: vi.fn(),
+  addToQueue: vi.fn(),
+}));
+vi.mock('@/headless', () => ({ usePlayerState: () => player }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const SELF = 'spotify:user:me';
+const playlist = (id: string) => ({
+  type: 'playlist',
+  uri: `spotify:playlist:${id}`,
+  name: id,
+  image_url: null,
+  owner: null,
+  total_songs: 3,
+  is_own: true,
+  can_edit: true,
+  added_at_ms: null,
+});
+const folder = (id: string, entries: unknown[]) => ({ type: 'folder', id, name: id, entries });
+const album = {
+  uri: 'spotify:album:rainbows',
+  name: 'In Rainbows',
+  kind: 'album',
+  artists: [{ uri: 'spotify:artist:r', name: 'Radiohead' }],
+  cover_url: null,
+  year: 2007,
+};
+
+let root: Root;
+let host: HTMLDivElement;
+let answers: Record<string, unknown>;
+const open = vi.fn();
+
+const show = (view: LibraryKey, liveFriends: LiveFriendItem[] = []) =>
+  act(async () =>
+    root.render(
+      <LibraryProvider
+        nav={{ selfUri: SELF, refreshTick: 0, open, showRebuilt: () => {} }}
+        people={{ liveFriends, friends: liveFriends, avatarMap: {} }}
+      >
+        <LibraryPage view={view} />
+      </LibraryProvider>,
+    ),
+  );
+const buttons = () => [...host.querySelectorAll('button')];
+/** The names on the tiles, in the order they are on the page. */
+const tiles = () =>
+  buttons()
+    .filter((button) => !button.getAttribute('aria-label'))
+    .map((button) => button.querySelector('.truncate')?.textContent);
+const press = (find: (button: HTMLButtonElement) => boolean) =>
+  act(async () => buttons().find(find)!.click());
+const tile = (name: string) => (button: HTMLButtonElement) =>
+  button.querySelector('.truncate')?.textContent === name;
+const labeled = (label: string) => (button: HTMLButtonElement) =>
+  button.getAttribute('aria-label') === label;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Element.prototype.scrollIntoView = vi.fn();
+  window.history.replaceState(null, '');
+  setLibraryOrder('played');
+  answers = {
+    '/api/library': {
+      entries: [
+        folder('night', [playlist('drive'), folder('deep', [playlist('sleep')])]),
+        playlist('golden'),
+      ],
+      liked_total: 1204,
+      is_current: true,
+    },
+    '/api/library/saved': { albums: [album], artists: [] },
+    '/api/contexts': [{ context_uri: album.uri, last_seen_ms: 5 }],
+    '/api/playlist/songs': {
+      items: [{ name: 'Nights', artists: [{ uri: 'spotify:artist:f', name: 'Frank Ocean' }] }],
+      offset: 0,
+      total: 1204,
+    },
+  };
+  vi.stubGlobal('fetch', async (path: string) => {
+    const answer = answers[path.split('?')[0]];
+    return answer ? Response.json(answer) : Response.json({ code: 'busy' }, { status: 429 });
+  });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  clearResourceCache();
+});
+
+describe('LibraryPage', () => {
+  it('shows Liked Songs and then everything else in the chosen order', async () => {
+    await show('library');
+    expect(host.textContent).toContain('Last added: Nights, Frank Ocean');
+    expect(tiles()).toEqual(['Liked Songs', 'In Rainbows', 'night', 'golden']);
+    await act(async () => setLibraryOrder('name'));
+    expect(tiles()).toEqual(['Liked Songs', 'golden', 'In Rainbows', 'night']);
+  });
+
+  it('opens folders in place, and finds the open one again when one comes back', async () => {
+    await show('library');
+    await press(tile('night'));
+    await press(tile('deep'));
+    expect(host.querySelector('h2')?.textContent).toBe('deep');
+    expect(tiles()).toEqual(['sleep']);
+
+    await act(async () => root.render(null));
+    await show('library');
+    expect(tiles()).toEqual(['sleep']);
+    await press(labeled('Leave the folder'));
+    expect(tiles()).toEqual(['drive', 'deep']);
+    await press(labeled('Leave the folder'));
+    expect(tiles()).toHaveLength(4);
+  });
+
+  it('plays with the sign on the cover and opens with everything else', async () => {
+    await show('library-playlists');
+    await press(labeled('Pause golden'));
+    expect(player.togglePlay).toHaveBeenCalledOnce();
+    await press(tile('golden'));
+    expect(open).toHaveBeenCalledExactlyOnceWith('spotify:playlist:golden');
+    // No button is inside another one.
+    expect(host.querySelector('button button')).toBeNull();
+
+    await show('library-albums');
+    await press(labeled('Play In Rainbows'));
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({ context_uri: album.uri });
+  });
+
+  it('shows the friends who play from something', async () => {
+    const live = (name: string, context_uri: string) =>
+      ({ user_uri: `spotify:user:${name}`, user_name: name, context_uri, playing: true }) as LiveFriendItem;
+    await show('library', [
+      live('maya', album.uri),
+      live('kiki', album.uri),
+      live('lou', 'spotify:user:lou:collection'),
+    ]);
+    const faces = [...host.querySelectorAll('[title*="playing this now"]')];
+    expect(faces.map((face) => face.getAttribute('title'))).toEqual([
+      'maya, kiki are playing this now',
+    ]);
+  });
+
+  it('says in one line that nothing came, and tries again', async () => {
+    const kept = answers;
+    answers = {};
+    await show('library');
+    expect(host.textContent?.trim()).toBe('Spotify asks for a moment.Try again');
+    answers = kept;
+    await press((button) => button.textContent === 'Try again');
+    expect(tiles()).toHaveLength(4);
+  });
+
+  it('shows what there is when only the albums are missing', async () => {
+    delete answers['/api/library/saved'];
+    await show('library');
+    expect(tiles()).toContain('golden');
+    expect(host.textContent).toContain('Your albums are missing. Spotify asks for a moment.');
+  });
+});

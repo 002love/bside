@@ -455,6 +455,48 @@ pub const PERSONAS: [PersonaDef; 10] = [
     },
 ];
 
+/// Playlists that only fill the owner's library: nobody listens from them, so that the history of
+/// a seed stays the same.
+const LIBRARY_PLAYLISTS: &[(&str, &[usize], usize)] = &[
+    ("before we go out", &[POP, ELECTRONIC], 31),
+    ("last song before home", &[RNB, INDIE_ROCK], 18),
+    ("everyone knows this one", &[POP, THROWBACKS], 44),
+    ("birthday, add your songs", &[POP, HIP_HOP, ELECTRONIC], 57),
+    ("no words", &[ELECTRONIC, BEDROOM], 46),
+    ("emails", &[INDIE_ROCK, THROWBACKS], 25),
+    ("deadline", &[ELECTRONIC, ALT_ROCK], 19),
+    ("sunday kitchen", &[RNB, THROWBACKS], 26),
+];
+
+/// The library of the owner, in this order. A name with playlists is a folder.
+pub enum Shelf {
+    Playlist(&'static str),
+    Folder(&'static str, &'static [&'static str]),
+}
+
+pub const LIBRARY: &[Shelf] = &[
+    Shelf::Folder("late night", &["3am drive", "walk home"]),
+    Shelf::Folder(
+        "party",
+        &[
+            "before we go out",
+            "everyone knows this one",
+            "birthday, add your songs",
+            "last song before home",
+        ],
+    ),
+    Shelf::Folder("work", &["no words", "emails", "deadline"]),
+    Shelf::Playlist("golden hour"),
+    Shelf::Playlist("guilty pleasures"),
+    Shelf::Playlist("sunday kitchen"),
+    Shelf::Playlist("brat summer forever"),
+    Shelf::Playlist("vinyl sundays"),
+    Shelf::Playlist("shoegaze for sunsets"),
+];
+
+/// Where friends add songs too.
+pub const SHARED_PLAYLIST: &str = "birthday, add your songs";
+
 pub struct PlaylistDef {
     pub owner: usize,
     pub name: &'static str,
@@ -1222,6 +1264,36 @@ impl Catalog {
                 .collect();
             let n = prng.range(2, 4) as usize;
             person.followed_playlists = weighted_sample(&weights, n, &mut prng);
+        }
+
+        let mut library_ids = Rng::derive(seed, "library ids");
+        for (name, genres, size) in LIBRARY_PLAYLISTS {
+            let mut prng = Rng::derive(seed, &format!("playlist:{name}"));
+            let weights: Vec<f64> = tracks
+                .iter()
+                .enumerate()
+                .map(|(index, track)| {
+                    if genres.contains(&artists[track.artist].genre) {
+                        0.2 + people[OWNER].affinity[index]
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            let id = library_ids.base62_id(22);
+            playlists.push(Playlist {
+                uri: format!("spotify:playlist:{id}"),
+                art_key: format!("playlist/{id}"),
+                id,
+                name: name.to_string(),
+                owner: OWNER,
+                public: false,
+                followers: 0,
+                tracks: weighted_sample(&weights, *size, &mut prng),
+                custom_art: false,
+                added_day: None,
+                removed_day: None,
+            });
         }
 
         Catalog {

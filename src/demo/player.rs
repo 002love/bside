@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
 use crate::db::spotify_uri_to_url;
+use crate::library::model::LIKED_SONGS_URI;
 use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongManager, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, OwnPlayerObservation,
@@ -368,6 +369,9 @@ impl DemoPlayer {
     fn context_from_uri(&self, uri: &str) -> Option<PlayContext> {
         let cat = &self.cat;
         let lower = uri.trim().to_ascii_lowercase();
+        if lower == LIKED_SONGS_URI {
+            return Some(PlayContext::Liked(OWNER));
+        }
         if lower.ends_with(":collection") {
             let person = cat
                 .people

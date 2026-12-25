@@ -1,0 +1,102 @@
+import type {
+  AlbumDetails,
+  AlbumCard,
+  ArtistDetails,
+  Library,
+  LibraryEntry,
+  LibraryErrorCode,
+  ListPart,
+  PlaylistDetails,
+  LibraryPlaylist,
+  ReleaseGroup,
+  Saved,
+  SearchKind,
+  SearchResults,
+  Song,
+} from '@/types/library';
+import { ResourceError } from '@/lib/resourceCache';
+import { LIKED_SONGS_URI } from '@/types/library';
+
+/** Songs asked for at once. The server gives up to 500. */
+export const SONGS_PER_REQUEST = 200;
+
+export const LIBRARY_URL = '/api/library';
+export const SAVED_URL = '/api/library/saved';
+
+type Params = Record<string, string | number>;
+
+function url(path: string, params: Params): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) query.set(key, String(value));
+  return `${path}?${query}`;
+}
+
+export const playlistUrl = (uri: string) => url('/api/playlist', { uri });
+export const playlistSongsUrl = (uri: string, offset: number, limit = SONGS_PER_REQUEST) =>
+  url('/api/playlist/songs', { uri, offset, limit });
+export const artistUrl = (uri: string) => url('/api/artist', { uri });
+export const albumUrl = (uri: string) => url('/api/album', { uri });
+export const releasesUrl = (uri: string, group: ReleaseGroup, offset = 0) =>
+  url('/api/artist/releases', { uri, group, offset });
+export const searchUrl = (text: string, kind: SearchKind = 'all', offset = 0, limit = 10) =>
+  url('/api/search', { q: text, kind, offset, limit });
+
+function has(value: unknown, ...lists: string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  return lists.every((key) => Array.isArray((value as Record<string, unknown>)[key]));
+}
+
+export const isLibrary = (value: unknown): value is Library => has(value, 'entries');
+export const isSaved = (value: unknown): value is Saved => has(value, 'albums', 'artists');
+const hasPeople = (value: Record<string, unknown>) => has(value.people, 'friends');
+export const isPlaylistDetails = (value: unknown): value is PlaylistDetails =>
+  has(value) && typeof value.uri === 'string' && hasPeople(value);
+export const isAlbumDetails = (value: unknown): value is AlbumDetails =>
+  has(value, 'songs', 'more_by_artist') && hasPeople(value);
+export const isArtistDetails = (value: unknown): value is ArtistDetails =>
+  has(value, 'popular', 'related') && has(value.albums, 'items') && hasPeople(value);
+export const isSongList = (value: unknown): value is ListPart<Song> => has(value, 'items');
+export const isAlbumList = (value: unknown): value is ListPart<AlbumCard> => has(value, 'items');
+export const isSearchResults = (value: unknown): value is SearchResults =>
+  has(value) && ['songs', 'artists', 'albums', 'playlists'].every((key) => has(value[key], 'items'));
+
+/** Every playlist of `entries`, the ones in folders as well. */
+export function allPlaylists(entries: readonly LibraryEntry[]): LibraryPlaylist[] {
+  return entries.flatMap((entry) =>
+    entry.type === 'playlist' ? [entry] : allPlaylists(entry.entries),
+  );
+}
+
+/** What the panel on the left shows: folders with all they hold, and playlists one can change. */
+export function panelEntries(entries: readonly LibraryEntry[]): LibraryEntry[] {
+  return entries.filter((entry) => entry.type === 'folder' || entry.is_own || entry.can_edit);
+}
+
+const ERROR_CODES: readonly string[] = [
+  'unauthenticated',
+  'invalid_input',
+  'not_found',
+  'busy',
+  'outdated',
+  'spotify_failed',
+] satisfies LibraryErrorCode[];
+
+/** Why a request to the library failed. No answer at all counts as Spotify not answering. */
+export function libraryErrorOf(err: unknown): LibraryErrorCode {
+  const code = err instanceof ResourceError ? err.code : null;
+  return code !== null && ERROR_CODES.includes(code) ? (code as LibraryErrorCode) : 'spotify_failed';
+}
+
+/**
+ * The address the library has for what a player or a friend plays from. Spotify's players have one
+ * for Liked Songs that says whose they are; only one's own have a page.
+ */
+export function libraryUri(contextUri: string, selfUri: string | null): string {
+  const isOwnLiked = selfUri !== null && contextUri === `${selfUri}:collection`;
+  return isOwnLiked || contextUri === 'spotify:collection' ? LIKED_SONGS_URI : contextUri;
+}
+
+/** Whether a page is about what the player plays from. */
+export function samePlace(uri: string, contextUri: string, selfUri: string | null): boolean {
+  return libraryUri(uri, selfUri) === libraryUri(contextUri, selfUri);
+}

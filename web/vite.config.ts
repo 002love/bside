@@ -4,7 +4,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-const API_TARGET = 'http://127.0.0.1:8787';
+/** Where bside runs, e.g. a demo on another port. */
+const API_TARGET = process.env.BSIDE_API ?? 'http://127.0.0.1:8787';
 
 const { version: APP_VERSION } = JSON.parse(
   readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
@@ -24,6 +25,10 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/embed': {
+        target: API_TARGET,
+        changeOrigin: true,
+      },
+      '/demo-art': {
         target: API_TARGET,
         changeOrigin: true,
       },

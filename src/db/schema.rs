@@ -35,7 +35,7 @@ const REPAIR_V4_KEY: &str = "repair_v4_per_user_dj";
 const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
 const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
 const REPAIR_V7_KEY: &str = "repair_v7_voice_clips_and_verdicts";
-const READ_INDEXES_KEY: &str = "dashboard_read_indexes_v1";
+const READ_INDEXES_KEY: &str = "dashboard_read_indexes_v2";
 const IMPORTED_COLUMN_KEY: &str = "listen_events_imported";
 
 const LISTENS_VIEW_SQL: &str = "
@@ -146,6 +146,8 @@ fn ensure_read_indexes(conn: &Connection) -> Result<()> {
             ON friend_public_playlists(playlist_uri COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS idx_tracks_artist_name
             ON tracks(artist_name);
+        CREATE INDEX IF NOT EXISTS idx_tracks_album_uri
+            ON tracks(album_uri) WHERE album_uri IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_contexts_uri_nocase
             ON contexts(context_uri COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS idx_sessions_user_nocase_time
