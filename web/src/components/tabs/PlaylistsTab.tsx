@@ -1,34 +1,33 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ListMusic, Lock, Pause, Play } from 'lucide-react';
 import {
-  ArrowUpDown,
-  Check,
-  Copy,
-  Download,
-  ExternalLink,
-  FileSpreadsheet,
-  LayoutGrid,
-  Link2,
-  ListMusic,
-  ChevronLeft,
-  Lock,
-  PanelLeft,
-  Pause,
-  Play,
-  Search,
-  X,
-} from 'lucide-react';
+  playsText,
+  songsText,
+  type RebuiltKind,
+  type RebuiltOrder,
+  type RebuiltView,
+} from '@/components/library/LibraryRebuilt';
+import {
+  OpenThing,
+  RebuiltField,
+  RebuiltMenu,
+  RebuiltTools,
+} from '@/components/library/LibraryRebuiltParts';
+import { gridSize } from '@/components/library/LibraryRows';
+import { COVER_FOCUS } from '@/components/library/LibraryTileParts';
+import { EmptyTile } from '@/components/library/LibraryTiles';
+import { EmptySongs } from '@/components/library/SearchParts';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { AmbientArtGlow } from '@/components/ui/motion';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { CoverArt } from '@/components/CoverArt';
 import { EmptyState } from '@/components/EmptyState';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { usePlayerState } from '@/headless';
-import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
+import { thingKeyOf } from '@/hooks/useAppRouter';
 import {
   canonicalLiveContextUri,
   contextsUrl,
@@ -45,8 +44,6 @@ import {
 } from '@/lib/resourceCache';
 import {
   cn,
-  downloadTextFile,
-  escapeCsvCell,
   formatContextLabel,
   formatDuration,
   formatRelativeTime,
@@ -80,28 +77,10 @@ export interface PlaylistsTabProps {
   onOpenFriend?: (userUri: string) => void;
 }
 
-type TypeFilter = 'all' | 'playlist' | 'album' | 'private';
-type SortOption = 'plays' | 'recent' | 'tracks' | 'name';
-type ViewMode = 'library' | 'gallery';
-
 /** Heights of the rows in the two virtualized lists, each with a 2px gap below. */
 const RAIL_ROW_PX = 62;
 const RAIL_PADDING_PX = 8;
 const TRACK_ROW_PX = 58;
-
-const TYPE_FILTERS: { id: TypeFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'playlist', label: 'Playlists' },
-  { id: 'album', label: 'Albums' },
-  { id: 'private', label: 'Private' },
-];
-
-const SORT_OPTIONS: { id: SortOption; label: string }[] = [
-  { id: 'plays', label: 'Most played' },
-  { id: 'recent', label: 'Recently played' },
-  { id: 'tracks', label: 'Most tracks' },
-  { id: 'name', label: 'Name A–Z' },
-];
 
 function contextTypeLabel(type?: string | null, uri?: string | null): string {
   if (isLikedSongsContext(type, uri)) return 'Liked Songs';
@@ -222,19 +201,28 @@ function useLibraryResource<T>(url: string | null, validate: Validator<T[]>, ref
   return result.url === url ? result.data : initial.data;
 }
 
+/** From this width on the list stays beside the open playlist, like the title of the app above it. */
+const SPLIT_PX = 768;
+
 function useSplitView() {
-  const [query] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia?.('(min-width: 768px)') : undefined,
+  const ref = useRef<HTMLDivElement>(null);
+  const [split, setSplit] = useState(
+    () => window.matchMedia?.(`(min-width: ${SPLIT_PX}px)`).matches ?? true,
   );
-  const [split, setSplit] = useState(() => query?.matches ?? true);
   useLayoutEffect(() => {
-    if (!query) return;
-    const update = () => setSplit(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, [query]);
-  return split;
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => {
+      // A hidden tab has no width.
+      if (node.clientWidth > 0) setSplit(node.clientWidth >= SPLIT_PX);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, split] as const;
 }
 
 function indexContext(ctx: ContextSummary) {
@@ -249,7 +237,7 @@ function indexContext(ctx: ContextSummary) {
 }
 
 type LibraryEntry = ReturnType<typeof indexContext>;
-type SelectContext = (entry: LibraryEntry, switchToLibrary?: boolean) => void;
+type SelectContext = (entry: LibraryEntry, switchToList?: boolean) => void;
 
 interface PlaylistRailItemProps {
   entry: LibraryEntry;
@@ -264,64 +252,46 @@ const PlaylistRailItem = memo(function PlaylistRailItem({
   isLive,
   onSelect,
 }: PlaylistRailItemProps) {
-  const { ctx, key: itemKey, displayName } = entry;
+  const { ctx, displayName } = entry;
   const isPersonalPrivate = isPersonalPrivateContext(ctx.context_type, ctx.context_uri, displayName);
   const isPrivate = ctx.is_private || isPersonalPrivate;
   const showPrivateLock = isPrivate && !isPersonalPrivate;
   const typeLabel = contextTypeLabel(ctx.context_type, ctx.context_uri);
-  const itemPalette = useCoverAccent(isLive ? ctx.image_url : null, isLive ? itemKey : null);
 
   return (
     <button
       type="button"
       onClick={() => onSelect(entry)}
+      aria-current={isSelected || undefined}
       className={cn(
-        'group tactile-press relative flex h-[60px] w-full items-center gap-3 rounded-[8px] px-2.5 text-left transition-colors duration-150 cursor-pointer',
-        isSelected ? 'z-0 bg-white/[0.1]' : 'z-10 hover:bg-white/[0.055]',
+        'tactile-press flex h-[60px] w-full cursor-pointer items-center gap-3 rounded-[6px] px-2 text-left focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none focus-visible:ring-inset',
+        isSelected ? 'bg-[#1b1b21]' : 'hover:bg-white/[0.04]',
       )}
     >
-      <div className="relative z-10 shrink-0">
-        <PlaylistCover
-          imageUrl={ctx.image_url}
-          name={displayName}
-          contextType={ctx.context_type}
-          contextUri={ctx.context_uri}
-          isPrivate={isPrivate}
-          size="md"
-          disableCrossfade
-          hoverZoom
-          className="h-11 w-11 rounded-[7px]"
-        />
-      </div>
-
-      <div className="relative z-10 min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span
-              className={cn(
-                'truncate text-[13px] font-medium leading-snug tracking-[-0.01em]',
-                isSelected ? 'text-white' : 'text-[var(--ink-primary)]',
-              )}
-            >
-              {displayName}
-            </span>
-            {showPrivateLock && (
-              <Lock
-                aria-label="Private"
-                className="h-3 w-3 shrink-0 text-[var(--ink-muted)]"
-              />
-            )}
-          </div>
-          {isLive && <PixelEq active color={itemPalette.accent} className="h-3 shrink-0" />}
-        </div>
-
-        <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)] tabular-nums">
-          <span className="text-[var(--ink-secondary)]">{ctx.user_name}</span>
-          {typeLabel === displayName ? '' : ` · ${typeLabel}`}
-          {' · '}
-          {ctx.unique_tracks} {ctx.unique_tracks === 1 ? 'track' : 'tracks'}
-        </p>
-      </div>
+      <PlaylistCover
+        imageUrl={ctx.image_url}
+        name={displayName}
+        contextType={ctx.context_type}
+        contextUri={ctx.context_uri}
+        isPrivate={isPrivate}
+        size="md"
+        disableCrossfade
+        className="h-11 w-11 rounded-[4px]"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-[14px] leading-5 text-white">{displayName}</span>
+          {showPrivateLock && (
+            <Lock aria-label="Private" className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
+          )}
+        </span>
+        <span className="block truncate text-[13px] leading-5 text-[var(--ink-secondary)] tabular-nums">
+          {[ctx.user_name, typeLabel !== displayName && typeLabel, songsText(ctx.unique_tracks)]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      </span>
+      {isLive && <PixelEq className="h-3 shrink-0" />}
     </button>
   );
 });
@@ -334,6 +304,8 @@ interface GalleryTileProps {
   avatarMap: AvatarMap;
   onSelect: SelectContext;
 }
+
+const FACES = 3;
 
 const GalleryTile = memo(function GalleryTile({
   entry,
@@ -352,7 +324,11 @@ const GalleryTile = memo(function GalleryTile({
   const listeners = resolveContextListeners(ctx).filter((l) =>
     matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
   );
-  const tilePalette = useCoverAccent(isLive ? ctx.image_url : null, isLive ? itemKey : null);
+  const people = isLive
+    ? liveHere.map((person) => person.user_name).join(', ')
+    : listeners.length > 1
+      ? `${listeners.length} listeners`
+      : listeners[0]?.user_name;
 
   return (
     <button
@@ -360,9 +336,9 @@ const GalleryTile = memo(function GalleryTile({
       data-gallery-key={itemKey}
       type="button"
       onClick={() => onSelect(entry, true)}
-      className="group tactile-press flex min-w-0 w-full flex-col rounded-[10px] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ember)] focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090b]"
+      className="group/open block w-full min-w-0 cursor-pointer rounded-[4px] text-left focus-visible:outline-none"
     >
-      <div className="relative w-full">
+      <span className={cn('relative block rounded-[4px]', COVER_FOCUS)}>
         <PlaylistCover
           imageUrl={ctx.image_url}
           name={displayName}
@@ -370,87 +346,94 @@ const GalleryTile = memo(function GalleryTile({
           contextUri={ctx.context_uri}
           isPrivate={isPrivate}
           size="fluid"
-          hoverZoom
+          className="rounded-[4px]"
           disableCrossfade
         />
-
         {isLive && (
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/80 px-2.5 py-1 text-[12px] font-medium text-white ring-1 ring-white/15">
-            <PixelEq active color={tilePalette.accent} className="h-2.5" />
-            <span>Live</span>
-          </div>
+          <span className="absolute right-2.5 bottom-2.5 flex -space-x-2">
+            {liveHere.slice(0, FACES).map((person) => (
+              <UserAvatar
+                key={person.user_uri}
+                name={person.user_name}
+                imageUrl={
+                  person.user_image_url ?? lookupAvatar(avatarMap, person.user_uri, person.user_name)
+                }
+                isLive
+                ringColor="var(--accent-ember)"
+                className="h-[34px] w-[34px]"
+                disableCrossfade
+              />
+            ))}
+          </span>
         )}
+      </span>
 
-        {showPrivateLock && !isLive && (
-          <div
-            title="Private collection"
-            className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-[var(--ink-secondary)] ring-1 ring-white/12"
-          >
-            <Lock className="h-3 w-3" />
-          </div>
-        )}
-      </div>
-
-      <div className="mt-2.5 w-full space-y-1 px-0.5">
-        <h3 className="line-clamp-1 text-[13.5px] font-medium leading-snug tracking-[-0.01em] text-white transition-colors group-hover:text-white">
+      <span className="mt-3 flex items-center gap-1.5">
+        <h3 className="truncate text-[14px] leading-5 font-normal tracking-normal text-white">
           {displayName}
         </h3>
-        <p className="truncate text-xs text-[var(--ink-secondary)] tabular-nums">
-          {ownerName || contextTypeLabel(ctx.context_type, ctx.context_uri)}
-          {' · '}
-          {ctx.unique_tracks} {ctx.unique_tracks === 1 ? 'track' : 'tracks'}
-          {' · '}
-          {ctx.total_plays} {ctx.total_plays === 1 ? 'play' : 'plays'}
-        </p>
-        {listeners.length > 0 && (
-          <div className="flex items-center gap-1.5 pt-0.5">
-            <div className="flex items-center -space-x-1.5">
-              {(isLive ? liveHere : listeners).slice(0, 3).map((person) => {
-                const uri = person.user_uri;
-                const name = person.user_name;
-                const img =
-                  ('user_image_url' in person ? person.user_image_url : person.image_url) ??
-                  lookupAvatar(avatarMap, uri, name);
-                return (
-                  <UserAvatar
-                    disableCrossfade
-                    key={uri}
-                    name={name}
-                    imageUrl={img}
-                    size="xs"
-                    isLive={isLive}
-                    ringColor={isLive ? tilePalette.accent : undefined}
-                  />
-                );
-              })}
-            </div>
-            <span className="truncate text-[12px] text-[var(--ink-muted)]">
-              {isLive
-                ? liveHere.map((l) => l.user_name).join(', ')
-                : listeners.length > 1
-                  ? `${listeners.length} listeners`
-                  : listeners[0]?.user_name}
-            </span>
-          </div>
+        {showPrivateLock && (
+          <Lock aria-label="Private" className="h-3 w-3 shrink-0 text-[var(--ink-muted)]" />
         )}
-      </div>
+      </span>
+      <span className="block truncate text-[13px] leading-5 text-[var(--ink-secondary)] tabular-nums">
+        {[
+          // Whoever stands alone below does not need to be named twice.
+          ownerName !== people && ownerName,
+          songsText(ctx.unique_tracks),
+          playsText(ctx.total_plays),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+      <span className="mt-1 flex h-5 items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
+        {isLive ? (
+          <>
+            <PixelEq className="h-3 shrink-0" />
+            <span className="truncate text-white">{people}</span>
+          </>
+        ) : (
+          listeners.length > 0 && (
+            <>
+              <span className="flex shrink-0 items-center -space-x-1.5">
+                {listeners.slice(0, FACES).map((person) => (
+                  <UserAvatar
+                    key={person.user_uri}
+                    name={person.user_name}
+                    imageUrl={
+                      person.image_url ?? lookupAvatar(avatarMap, person.user_uri, person.user_name)
+                    }
+                    size="xs"
+                    disableCrossfade
+                  />
+                ))}
+              </span>
+              <span className="truncate">{people}</span>
+            </>
+          )
+        )}
+      </span>
     </button>
   );
 });
 
-const GALLERY_GAP = 24;
-const TILE_DETAILS_HEIGHT = 76;
+/** The three lines below a cover, and the space to the next row. */
+const TILE_DETAILS_PX = 76 + 28;
 
 function galleryLayout(width: number) {
-  const viewport = window.innerWidth;
-  let columns = viewport >= 1280 ? 5 : viewport >= 768 ? 4 : viewport >= 640 ? 3 : 2;
-  const rowHeight = () => (width + GALLERY_GAP) / columns + TILE_DETAILS_HEIGHT;
+  const { gap, columns: most } = gridSize(width);
+  let columns = most;
+  const rowHeight = () => (width - gap * (columns - 1)) / columns + TILE_DETAILS_PX;
   // Leave room for partial rows and one overscan row on either side on tall displays.
   while (columns > 2 && (Math.ceil(window.innerHeight / rowHeight()) + 3) * columns >= 48) {
     columns--;
   }
   const visibleRows = Math.floor(47 / columns) - 3;
-  return { columns, height: Math.max(rowHeight(), Math.ceil(window.innerHeight / visibleRows)) };
+  return {
+    columns,
+    gap,
+    height: Math.max(rowHeight(), Math.ceil(window.innerHeight / visibleRows)),
+  };
 }
 
 interface GalleryProps extends Omit<GalleryTileProps, 'entry' | 'liveHere' | 'tileRef'> {
@@ -466,7 +449,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
     pendingFocus.current = null;
     if (document.activeElement === document.body) tile.focus();
   }, []);
-  const [{ columns, height }, setLayout] = useState(() => galleryLayout(window.innerWidth));
+  const [{ columns, gap, height }, setLayout] = useState(() => galleryLayout(window.innerWidth));
   useLayoutEffect(() => {
     const node = container.current;
     if (!node) return;
@@ -476,7 +459,11 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
       if (next.columns !== columns && focused instanceof HTMLButtonElement && node.contains(focused)) {
         pendingFocus.current = focused.dataset.galleryKey ?? null;
       }
-      setLayout((prev) => prev.columns === next.columns && prev.height === next.height ? prev : next);
+      setLayout((prev) =>
+        prev.columns === next.columns && prev.gap === next.gap && prev.height === next.height
+          ? prev
+          : next,
+      );
     };
     measure();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
@@ -518,7 +505,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
         renderRow={(row) => (
           <div
             className="grid"
-            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: GALLERY_GAP }}
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap }}
           >
             {row.map((entry) => (
               <GalleryTile
@@ -538,6 +525,10 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
   );
 }
 
+/** Number, song, album, plays and length. Narrow pages leave out the album, phones the length too. */
+const SONG_COLUMNS =
+  'grid grid-cols-[28px_minmax(0,1fr)_32px] items-center gap-3 @xl:grid-cols-[36px_minmax(0,1fr)_84px_48px] @3xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.5fr)_84px_48px]';
+
 interface PlaylistTrackRowProps {
   track: RebuiltTrack;
   idx: number;
@@ -548,7 +539,6 @@ interface PlaylistTrackRowProps {
   playableContextUri: string | null;
   headerContextType: string;
   headerTitle: string;
-  selectedPalette: AccentPalette;
   avatarMap: AvatarMap;
   openTrackMenu: ReturnType<typeof useTrackContextMenu>['openTrackMenu'];
   play: ReturnType<typeof usePlayerState>['play'];
@@ -557,7 +547,7 @@ interface PlaylistTrackRowProps {
 
 const PlaylistTrackRow = memo(function PlaylistTrackRow({
   track, idx, spinningNow, isPlayerTrack, isPlayerTrackPlaying, maxTrackPlays,
-  playableContextUri, headerContextType, headerTitle, selectedPalette, avatarMap,
+  playableContextUri, headerContextType, headerTitle, avatarMap,
   openTrackMenu, play, togglePlay,
 }: PlaylistTrackRowProps) {
   const trackUrl =
@@ -594,16 +584,15 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
           contextUri: playableContextUri,
           contextType: headerContextType,
           contextLabel: headerTitle,
+          album:
+            playableContextUri && thingKeyOf(playableContextUri) === 'album'
+              ? { uri: playableContextUri, name: headerTitle }
+              : null,
         })
       }
-      style={
-        isHighlighted
-          ? { backgroundColor: `rgba(${selectedPalette.rgb}, 0.12)` }
-          : undefined
-      }
       className={cn(
-        'group grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] h-14 items-center gap-3 rounded-[7px] px-2 -mx-2 transition-colors duration-150',
-        !isHighlighted && 'hover:bg-white/[0.06]',
+        SONG_COLUMNS,
+        'group -mx-2 h-14 rounded-[6px] px-2 transition-colors duration-150 hover:bg-white/[0.04]',
       )}
     >
       {/* # Index / Play Toggle / Live EQ */}
@@ -621,25 +610,25 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
               ? `Pause ${track.track_name}`
               : `Play ${track.track_name}`
           }
-          className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-white transition-colors hover:bg-white/[0.1]"
+          className="tactile-press-icon inline-flex h-10 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
         >
           {isPlayerTrackPlaying ? (
             <>
               <span className="flex items-center justify-center group-hover:hidden">
-                <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+                <PixelEq className="h-3.5" />
               </span>
               <Pause className="hidden h-3.5 w-3.5 fill-current group-hover:block" />
             </>
           ) : isSpinning ? (
             <>
               <span className="flex items-center justify-center group-hover:hidden">
-                <PixelEq active color={selectedPalette.accent} className="h-3.5" />
+                <PixelEq className="h-3.5" />
               </span>
               <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
             </>
           ) : (
             <>
-              <span className="text-xs text-[var(--ink-muted)] tabular-nums group-hover:hidden">
+              <span className="text-[14px] text-[var(--ink-secondary)] tabular-nums group-hover:hidden">
                 {idx + 1}
               </span>
               <Play className="hidden h-3.5 w-3.5 translate-x-[0.5px] fill-current group-hover:block" />
@@ -655,9 +644,8 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
           alt={track.track_name}
           size="sm"
           kind="track"
-          hoverZoom
           disableCrossfade
-          className="h-10 w-10 rounded-[6px]"
+          className="h-10 w-10 rounded-[4px]"
         />
         <div className="min-w-0 flex-1">
           {trackUrl ? (
@@ -665,27 +653,25 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
               href={trackUrl}
               target="_blank"
               rel="noreferrer"
-              style={isHighlighted ? { color: selectedPalette.accent } : undefined}
               className={cn(
-                'block truncate text-[13.5px] font-medium leading-snug transition-colors hover:underline',
-                !isHighlighted && 'text-white',
+                'block truncate text-[14px] leading-5 hover:underline',
+                isHighlighted ? 'text-[var(--accent-ember)]' : 'text-white',
               )}
             >
               {track.track_name}
             </a>
           ) : (
             <div
-              style={isHighlighted ? { color: selectedPalette.accent } : undefined}
               className={cn(
-                'truncate text-[13.5px] font-medium leading-snug',
-                !isHighlighted && 'text-white',
+                'truncate text-[14px] leading-5',
+                isHighlighted ? 'text-[var(--accent-ember)]' : 'text-white',
               )}
             >
               {track.track_name}
             </div>
           )}
-          <div className="mt-0.5 flex items-center gap-1.5">
-            <span className="truncate text-xs text-[var(--ink-secondary)]">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] leading-5 text-[var(--ink-secondary)]">
               {track.all_artists}
             </span>
             {isSpinning && (
@@ -701,7 +687,7 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
                     }
                     size="xs"
                     isLive
-                    ringColor={selectedPalette.accent}
+                    ringColor="var(--accent-ember)"
                   />
                 ))}
               </span>
@@ -711,26 +697,25 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       </div>
 
       {/* Album */}
-      <div className="hidden xl:block min-w-0 truncate text-xs text-[var(--ink-secondary)]">
+      <div className="hidden min-w-0 truncate text-[13px] text-[var(--ink-secondary)] @3xl:block">
         {track.album_name || '—'}
       </div>
 
-      {/* Proportional Accent Play Bar + Count */}
+      {/* Plays, compared to the most played song */}
       <div className="flex items-center justify-end gap-2">
-        <div className="h-1 w-12 overflow-hidden rounded-full bg-white/[0.08] max-sm:hidden">
+        <div className="hidden h-[3px] w-12 overflow-hidden rounded-full bg-white/[0.08] @xl:block">
           <div
-            className="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-300"
-            style={{
-              transform: `scaleX(${playBarPct / 100})`,
-              backgroundColor: selectedPalette.accent,
-            }}
+            className={cn(
+              'h-full w-full origin-left rounded-full transition-transform duration-300',
+              isHighlighted ? 'bg-[var(--accent-ember)]' : 'bg-white/40',
+            )}
+            style={{ transform: `scaleX(${playBarPct / 100})` }}
           />
         </div>
         <span
-          style={isHighlighted ? { color: selectedPalette.accent } : undefined}
           className={cn(
-            'min-w-[22px] text-right text-xs font-medium tabular-nums',
-            !isHighlighted && 'text-[var(--ink-primary)]',
+            'min-w-[22px] text-right text-[13px] tabular-nums',
+            isHighlighted ? 'text-[var(--accent-ember)]' : 'text-[var(--ink-secondary)]',
           )}
         >
           {track.play_count}
@@ -738,14 +723,27 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       </div>
 
       {/* Duration */}
-      <div className="hidden text-right font-mono text-xs text-[var(--ink-muted)] tabular-nums sm:block">
+      <div className="hidden text-right font-mono text-[13px] text-[var(--ink-secondary)] tabular-nums @xl:block">
         {formatDuration(track.duration_ms)}
       </div>
     </div>
   );
 });
 
-export const PlaylistsTab = memo(function PlaylistsTab({
+/**
+ * What friends played from their playlists, albums and Liked Songs, song by song. Also the only
+ * place that shows playlists Spotify keeps private.
+ */
+export const PlaylistsTab = memo(function PlaylistsTab(props: PlaylistsTabProps) {
+  const [root, split] = useSplitView();
+  return (
+    <div ref={root} className="@container h-full w-full">
+      <Rebuilt {...props} split={split} />
+    </div>
+  );
+});
+
+function Rebuilt({
   selectedUsers,
   days,
   refreshTick,
@@ -755,11 +753,12 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   onClearFocusedContext,
   onSelectContextUri,
   onOpenFriend,
-}: PlaylistsTabProps) {
+  split,
+}: PlaylistsTabProps & { split: boolean }) {
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [sortBy, setSortBy] = useState<SortOption>('plays');
-  const [viewMode, setViewMode] = useState<ViewMode>('library');
+  const [typeFilter, setTypeFilter] = useState<RebuiltKind>('all');
+  const [sortBy, setSortBy] = useState<RebuiltOrder>('plays');
+  const [viewMode, setViewMode] = useState<RebuiltView>('list');
   const [playlistQuery, setPlaylistQuery] = useState('');
   const deferredPlaylistQuery = useDeferredValue(playlistQuery);
   const [trackQuery, setTrackQuery] = useState('');
@@ -767,11 +766,8 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   // Phones show the list or one playlist. The route says which, except for contexts without a URI.
   const [openWithoutUri, setOpenWithoutUri] = useState(false);
   const detailOpen = Boolean(focusedContextUri) || openWithoutUri;
-  const split = useSplitView();
-  const showInspector = viewMode === 'library' && (split || detailOpen);
+  const showInspector = viewMode === 'list' && (split || detailOpen);
   const [pickedKey, setPickedKey] = useState<string | null>(null);
-  const [copiedUrls, setCopiedUrls] = useState(false);
-  const [copiedUri, setCopiedUri] = useState(false);
 
   const railRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
@@ -785,7 +781,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
       setTypeFilter('all');
       setPlaylistQuery('');
       setTrackQuery('');
-      setViewMode('library');
+      setViewMode('list');
     }
   }
 
@@ -892,6 +888,29 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     });
   }, []);
 
+  // Somebody asked for this one, so it is shown as well if it is not private like the others in the
+  // list, or if it was only played before the chosen days.
+  const isLeftOut =
+    Boolean(focusedContextUri) &&
+    !openWithoutUri &&
+    !loadingContexts &&
+    !contexts.some((context) => context.context_uri === focusedContextUri);
+  const publicData = useLibraryResource(
+    isLeftOut && privateOnly ? contextsUrl(usersParam, days) : null, isContextList, refreshTick,
+  );
+  const publicContext = publicData?.find((c) => c.context_uri === focusedContextUri);
+  const isOlder = isLeftOut && !publicContext && (!privateOnly || publicData !== null);
+  const allTimeData = useLibraryResource(
+    isOlder ? contextsUrl(usersParam, null) : null, isContextList, refreshTick,
+  );
+  const leftOutContext =
+    publicContext ?? allTimeData?.find((c) => c.context_uri === focusedContextUri) ?? null;
+  const leftOutEntry = useMemo(
+    () => (leftOutContext ? indexContext(leftOutContext) : null),
+    [leftOutContext],
+  );
+  const isLookingBack = isLeftOut && !leftOutEntry && (!isOlder || allTimeData === null);
+
   // Resolve the route before building the track URL. A URI can appear once per listener.
   const selectedEntry = useMemo(() => {
     if (focusedContextUri && !openWithoutUri) {
@@ -901,17 +920,18 @@ export const PlaylistsTab = memo(function PlaylistsTab({
         if (entry.key === pickedKey) return entry;
         first ??= entry;
       }
-      return first;
+      return first ?? leftOutEntry;
     }
     const picked = pickedKey && (openWithoutUri || !onSelectContextUri)
       ? sortedAndFilteredContexts.find((entry) => entry.key === pickedKey)
       : null;
     return picked ?? sortedAndFilteredContexts[0] ?? null;
-  }, [focusedContextUri, entries, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
+  }, [focusedContextUri, entries, leftOutEntry, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
 
   const effectiveSelectedKey = selectedEntry?.key ?? null;
   const selectedContext = selectedEntry?.ctx ?? null;
-  const externalContextUri = !loadingContexts && !selectedContext ? focusedContextUri ?? null : null;
+  const externalContextUri =
+    !loadingContexts && !isLookingBack && !selectedContext ? focusedContextUri ?? null : null;
   const activeContextUri = selectedContext?.context_uri || externalContextUri || null;
   const activeLiveListeners = (activeContextUri && listenersByContext.get(activeContextUri)) || NO_LISTENERS;
 
@@ -935,7 +955,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   }, [activeLiveListeners]);
 
   const tracksUrl = showInspector && !loadingContexts
-    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, days)
+    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, isOlder ? null : days)
     : null;
   const trackData = useLibraryResource(tracksUrl, isTrackList, refreshTick);
   const tracks = trackData ?? NO_TRACKS;
@@ -973,17 +993,19 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   );
 
   // Resolve header details (works for both selectedContext and externalContextUri)
+  const headerContextType =
+    selectedContext?.context_type ??
+    activeLiveListeners[0]?.context_type ??
+    (externalContextUri?.startsWith('spotify:album:') ? 'album' : 'playlist');
+  const headerTypeLabel = contextTypeLabel(headerContextType, activeContextUri);
   const headerTitle = useMemo(() => {
     if (selectedEntry) return selectedEntry.displayName;
     if (activeLiveListeners[0]?.context_name) return activeLiveListeners[0].context_name;
-    if (externalContextUri) return externalContextUri;
-    return 'Select a playlist';
-  }, [selectedEntry, activeLiveListeners, externalContextUri]);
+    return externalContextUri ? headerTypeLabel : 'Select a playlist';
+  }, [selectedEntry, activeLiveListeners, externalContextUri, headerTypeLabel]);
 
   const headerImageUrl =
     selectedContext?.image_url ?? activeLiveListeners[0]?.context_image_url ?? null;
-  const headerContextType =
-    selectedContext?.context_type ?? activeLiveListeners[0]?.context_type ?? 'playlist';
   const headerIsLikedSongs = isLikedSongsContext(headerContextType, activeContextUri);
   const headerIsDj = isDjContext(headerContextType, activeContextUri);
   const headerIsPersonalPrivate = headerIsLikedSongs || headerIsDj;
@@ -1008,10 +1030,6 @@ export const PlaylistsTab = memo(function PlaylistsTab({
   const exportBaseName =
     headerIsPersonalPrivate && headerOwnerName ? `${headerTitle}-${headerOwnerName}` : headerTitle;
 
-  const selectedPalette = useCoverAccent(
-    showInspector ? headerImageUrl : null,
-    selectedContext?.context_uri || activeContextUri || headerTitle,
-  );
   const player = usePlayerState();
   const playableContextUri = !headerIsPersonalPrivate && activeContextUri ? activeContextUri : null;
   const isContextActiveInPlayer = Boolean(
@@ -1039,9 +1057,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     prevInspectorKeyRef.current = inspectorKey;
   }, [inspectorKey]);
 
-  const heroTypeEyebrow = headerIsPrivate
-    ? `Private · ${contextTypeLabel(headerContextType, activeContextUri)}`
-    : contextTypeLabel(headerContextType, activeContextUri);
+  const heroTypeEyebrow = headerIsPrivate ? `Private · ${headerTypeLabel}` : headerTypeLabel;
 
   // Combine live listeners first, then remaining historical listeners (deduped by user_uri)
   const mergedHeroListeners = useMemo(() => {
@@ -1080,7 +1096,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     return result;
   }, [activeLiveListeners, headerListeners, avatarMap]);
 
-  const handleSelectContext = useCallback<SelectContext>(({ ctx, key }, switchToLibrary) => {
+  const handleSelectContext = useCallback<SelectContext>(({ ctx, key }, switchToList) => {
     setPickedKey(key);
     setTrackQuery('');
     setOpenWithoutUri(!ctx.context_uri);
@@ -1089,84 +1105,18 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     } else {
       onClearFocusedContext?.();
     }
-    if (switchToLibrary) {
-      setViewMode('library');
+    if (switchToList) {
+      setViewMode('list');
       scrollRailTo(key);
     }
   }, [onSelectContextUri, onClearFocusedContext, scrollRailTo]);
 
-  const handleCopyUrls = async () => {
-    const urls = filteredTracks.map((t) => t.spotify_url).filter(Boolean).join('\n');
-    if (!urls) return;
-    try {
-      await navigator.clipboard.writeText(urls);
-      setCopiedUrls(true);
-      window.setTimeout(() => setCopiedUrls(false), 1800);
-    } catch {
-      // Clipboard blocked
-    }
-  };
-
-  const handleCopyUri = async () => {
-    if (!activeContextUri) return;
-    try {
-      await navigator.clipboard.writeText(activeContextUri);
-      setCopiedUri(true);
-      window.setTimeout(() => setCopiedUri(false), 1800);
-    } catch {
-      // Clipboard blocked
-    }
-  };
-
-  const safeSlug = (name: string) =>
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'playlist';
-
-  const handleExportM3u8 = () => {
-    if (tracks.length === 0) return;
-    const lines = ['#EXTM3U', `#PLAYLIST:${headerTitle}`];
-    for (const t of tracks) {
-      const secs = t.duration_ms ? Math.round(t.duration_ms / 1000) : -1;
-      lines.push(`#EXTINF:${secs},${t.all_artists} - ${t.track_name}`);
-      lines.push(t.spotify_url);
-    }
-    downloadTextFile(`${safeSlug(exportBaseName)}.m3u8`, `${lines.join('\n')}\n`, 'audio/x-mpegurl');
-  };
-
-  const handleExportCsv = () => {
-    if (tracks.length === 0) return;
-    const header = [
-      'track_name',
-      'artists',
-      'album',
-      'play_count',
-      'duration_ms',
-      'release_date',
-      'popularity',
-      'spotify_url',
-    ].join(',');
-    const rows = tracks.map((t) =>
-      [
-        escapeCsvCell(t.track_name),
-        escapeCsvCell(t.all_artists),
-        escapeCsvCell(t.album_name ?? ''),
-        String(t.play_count),
-        t.duration_ms != null ? String(t.duration_ms) : '',
-        escapeCsvCell(t.release_date ?? ''),
-        t.popularity != null ? String(t.popularity) : '',
-        escapeCsvCell(t.spotify_url),
-      ].join(','),
-    );
-    downloadTextFile(`${safeSlug(exportBaseName)}.csv`, `${[header, ...rows].join('\n')}\n`, 'text/csv');
-  };
-
-  const showGlobalEmpty = !loadingContexts && !privateOnly && contexts.length === 0 && !externalContextUri;
+  const showGlobalEmpty =
+    !loadingContexts && !isLookingBack && !privateOnly && contexts.length === 0 && !activeContextUri;
 
   if (showGlobalEmpty) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[#09090b] p-8">
+      <div className="flex h-full w-full items-center justify-center p-8">
         <EmptyState
           icon={ListMusic}
           title="No playlists yet"
@@ -1176,153 +1126,47 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     );
   }
 
-  /* Mode 2: Full-bleed Gallery Cover Grid */
+  const tools = (
+    <RebuiltTools
+      query={playlistQuery}
+      kind={typeFilter}
+      order={sortBy}
+      view={viewMode}
+      onQuery={setPlaylistQuery}
+      onKind={setTypeFilter}
+      onOrder={setSortBy}
+      onView={setViewMode}
+    />
+  );
+
+  /* Mode 2: covers only */
   if (viewMode === 'gallery') {
     return (
-      <div className="h-full w-full overflow-y-auto bg-[#09090b] px-6 lg:px-8 py-6">
-        {/* Clean single top bar */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
-          <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-[240px]">
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-              <Input
-                value={playlistQuery}
-                onChange={(e) => setPlaylistQuery(e.target.value)}
-                placeholder="Search playlists, albums, owners..."
-                className="h-8 bg-white/[0.04] border-white/[0.08] pl-8 pr-7 text-xs"
-              />
-              {playlistQuery && (
-                <button
-                  type="button"
-                  onClick={() => setPlaylistQuery('')}
-                  aria-label="Clear playlist search"
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--ink-muted)] transition-colors hover:text-white cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            <div
-              role="tablist"
-              aria-label="Filter collection type"
-              className="inline-flex h-8 items-center rounded-[8px] border border-white/[0.08] bg-white/[0.03] p-0.5"
-            >
-              {TYPE_FILTERS.map((item) => {
-                const active = typeFilter === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTypeFilter(item.id)}
-                    className={cn(
-                      'relative inline-flex h-full items-center gap-1 rounded-[6px] px-2.5 text-xs font-medium transition-colors cursor-pointer select-none',
-                      active ? 'bg-white/[0.12] text-white' : 'text-[var(--ink-secondary)] hover:text-white',
-                    )}
-                  >
-                    <span className="relative z-10 inline-flex items-center gap-1">
-                      {item.id === 'private' && <Lock className="h-3 w-3 opacity-75" />}
-                      {item.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="relative inline-flex items-center">
-              <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <select
-                aria-label="Sort playlists"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="h-8 appearance-none rounded-[8px] border border-white/[0.08] bg-white/[0.03] pl-8 pr-7 text-xs font-medium text-white transition-colors hover:border-white/[0.16] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id} className="bg-[#121216] text-white">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 12 12"
-                className="pointer-events-none absolute right-2 h-3 w-3 text-[var(--ink-muted)]"
-                fill="none"
-              >
-                <path
-                  d="M3 4.5L6 7.5L9 4.5"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-
-            <div
-              role="group"
-              aria-label="View mode"
-              className="inline-flex h-8 items-center rounded-[8px] border border-white/[0.08] bg-white/[0.03] p-0.5"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode('library')}
-                aria-pressed={false}
-                title="Split library view"
-                className="relative inline-flex h-full items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:text-white cursor-pointer select-none"
-              >
-                <PanelLeft className="relative z-10 h-3.5 w-3.5" />
-                <span className="relative z-10 hidden sm:inline">Library</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('gallery')}
-                aria-pressed={true}
-                title="Artwork gallery grid"
-                className="bg-white/[0.12] relative inline-flex h-full items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium text-white transition-colors cursor-pointer select-none"
-              >
-                <LayoutGrid className="relative z-10 h-3.5 w-3.5" />
-                <span className="relative z-10 hidden sm:inline">Gallery</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Summary strip */}
-        <div className="mb-5 flex items-center justify-between text-xs text-[var(--ink-muted)] tabular-nums">
+      <div className="h-full w-full overflow-y-auto px-6 pt-1 pb-6 @xl:px-8">
+        {tools}
+        <div className="mt-3 mb-5 flex flex-wrap items-center gap-x-5 text-[13px] text-[var(--ink-secondary)] tabular-nums">
           <span>
             {sortedAndFilteredContexts.length}{' '}
             {sortedAndFilteredContexts.length === 1 ? 'collection' : 'collections'}
-            {deferredPlaylistQuery.trim() ? ` matching "${deferredPlaylistQuery.trim()}"` : ''}
+            {deferredPlaylistQuery.trim() ? ` with "${deferredPlaylistQuery.trim()}"` : ''}
           </span>
           {liveCollectionCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
-              <PixelEq active color={selectedPalette.accent} className="h-2.5" />
-              <span>{liveCollectionCount} playing now</span>
+            <span className="inline-flex items-center gap-2">
+              <PixelEq className="h-3" />
+              {liveCollectionCount} playing now
             </span>
           )}
         </div>
 
         {loadingContexts && contexts.length === 0 ? (
-          <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-            {Array.from({ length: 12 }).map((_, idx) => (
-              <div key={idx} className="space-y-2.5">
-                <div className="aspect-square w-full rounded-[10px] bg-white/[0.04]" />
-                <div className="h-3.5 w-3/4 rounded bg-white/[0.05]" />
-                <div className="h-3 w-1/2 rounded bg-white/[0.03]" />
-              </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-x-6 gap-y-14">
+            {Array.from({ length: 12 }, (_, idx) => (
+              <EmptyTile key={idx} />
             ))}
           </div>
         ) : sortedAndFilteredContexts.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-center">
-            <p className="text-sm font-medium text-white">No matching collections</p>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              Try adjusting your search or type filter.
-            </p>
+            <p className="text-[15px] text-[var(--ink-secondary)]">Nothing matches here.</p>
             <Button
               variant="secondary"
               size="sm"
@@ -1332,7 +1176,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                 setTypeFilter('all');
               }}
             >
-              Reset filters
+              Show all
             </Button>
           </div>
         ) : (
@@ -1348,149 +1192,35 @@ export const PlaylistsTab = memo(function PlaylistsTab({
     );
   }
 
-  /* Mode 1: Split Library Mode */
+  /* Mode 1: the list, and one playlist beside it */
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[#09090b]">
-      {/* Left Library Rail */}
+    <div className="flex h-full w-full overflow-hidden">
       {(split || !detailOpen) && <aside
-        className="flex h-full w-full shrink-0 flex-col border-white/[0.07] bg-[#060608] md:w-[290px] md:border-r xl:w-[320px]"
+        className={cn(
+          'flex h-full shrink-0 flex-col',
+          split ? 'w-[312px] @5xl:w-[336px]' : 'w-full',
+        )}
       >
-        {/* Sticky top compact header */}
-        <div className="shrink-0 space-y-2.5 border-b border-white/[0.06] p-3.5">
-          {/* Search input */}
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-            <Input
-              value={playlistQuery}
-              onChange={(e) => setPlaylistQuery(e.target.value)}
-              placeholder="Search library..."
-              className="h-8 bg-white/[0.04] border-white/[0.07] pl-8 pr-7 text-xs"
-            />
-            {playlistQuery && (
-              <button
-                type="button"
-                onClick={() => setPlaylistQuery('')}
-                aria-label="Clear playlist search"
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--ink-muted)] transition-colors hover:text-white cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Collection type filters */}
-          <div
-            role="tablist"
-            aria-label="Filter collection type"
-            className="grid grid-cols-4 h-7 items-center rounded-[7px] bg-white/[0.04] p-0.5"
-          >
-            {TYPE_FILTERS.map((item) => {
-              const active = typeFilter === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTypeFilter(item.id)}
-                  className={cn(
-                    'relative inline-flex h-full items-center justify-center rounded-[5px] px-1 text-[12px] font-medium transition-colors cursor-pointer select-none',
-                    active ? 'bg-white/[0.12] text-white' : 'text-[var(--ink-secondary)] hover:text-white',
-                  )}
-                >
-                  <span className="relative z-10 truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Sort select + Library/Gallery toggle */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 min-w-0">
-              <ArrowUpDown className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-              <select
-                aria-label="Sort playlists"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                className="h-7 w-full appearance-none rounded-[7px] border border-white/[0.07] bg-white/[0.03] pl-8 pr-6 text-[12px] font-medium text-[var(--ink-primary)] transition-colors hover:border-white/[0.15] focus-visible:border-white/30 focus-visible:outline-none cursor-pointer"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id} className="bg-[#121216] text-white">
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 12 12"
-                className="pointer-events-none absolute top-1/2 right-2 h-3 w-3 -translate-y-1/2 text-[var(--ink-muted)]"
-                fill="none"
-              >
-                <path
-                  d="M3 4.5L6 7.5L9 4.5"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-
-            <div
-              role="group"
-              aria-label="View mode"
-              className="inline-flex h-7 shrink-0 items-center rounded-[7px] border border-white/[0.07] bg-white/[0.03] p-0.5"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode('library')}
-                aria-pressed={true}
-                title="Split library view"
-                className="bg-white/[0.12] relative inline-flex h-full w-7 items-center justify-center rounded-[5px] text-white cursor-pointer"
-              >
-                <PanelLeft className="relative z-10 h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('gallery')}
-                aria-pressed={false}
-                title="Switch to gallery cover grid"
-                className="relative inline-flex h-full w-7 items-center justify-center rounded-[5px] text-[var(--ink-secondary)] transition-colors hover:text-white cursor-pointer"
-              >
-                <LayoutGrid className="relative z-10 h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
+        <div className={cn('shrink-0 pt-1 pr-6 pb-2 pl-6 @xl:pl-8', split && 'pr-3')}>{tools}</div>
 
         {/* Independently scrollable playlist list */}
-        <div ref={railRef} className="isolate flex-1 min-h-0 overflow-y-auto p-2">
+        <div ref={railRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-2 @xl:pl-6">
           {loadingContexts && contexts.length === 0 ? (
-            <div className="space-y-1 p-1">
-              {Array.from({ length: 8 }).map((_, idx) => (
-                <div key={idx} className="flex items-center gap-3 rounded-[8px] px-2 py-2">
-                  <div className="h-11 w-11 shrink-0 rounded-[7px] bg-white/[0.05]" />
-                  <div className="flex-1 space-y-1.5">
-                    <div className="h-3.5 w-3/4 rounded bg-white/[0.06]" />
-                    <div className="h-3 w-1/2 rounded bg-white/[0.035]" />
-                  </div>
-                </div>
-              ))}
+            <div className="px-2">
+              <EmptySongs count={10} />
             </div>
           ) : sortedAndFilteredContexts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
-              <p className="text-xs font-medium text-[var(--ink-secondary)]">
-                No matching playlists
-              </p>
+            <div className="px-2 py-3 text-[14px]">
+              <p className="text-[var(--ink-secondary)]">Nothing matches here.</p>
               <button
                 type="button"
                 onClick={() => {
                   setPlaylistQuery('');
                   setTypeFilter('all');
                 }}
-                className="mt-2 text-xs text-white/80 hover:text-white hover:underline cursor-pointer"
+                className="min-h-10 cursor-pointer rounded-[4px] font-medium text-white hover:underline focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
               >
-                Clear filters
+                Show all
               </button>
             </div>
           ) : (
@@ -1501,7 +1231,7 @@ export const PlaylistsTab = memo(function PlaylistsTab({
               renderRow={(entry) => (
                 <PlaylistRailItem
                   entry={entry}
-                  isSelected={entry.key === effectiveSelectedKey}
+                  isSelected={split && entry.key === effectiveSelectedKey}
                   isLive={liveByContext.has(entry.ctx.context_uri)}
                   onSelect={handleSelectContext}
                 />
@@ -1511,350 +1241,188 @@ export const PlaylistsTab = memo(function PlaylistsTab({
         </div>
       </aside>}
 
-      {/* Right Full-Bleed Playlist Stage */}
       {showInspector && <section
         ref={stageRef}
-        className="h-full min-w-0 flex-1 overflow-y-auto bg-[#09090b]"
+        className="@container h-full min-w-0 flex-1 overflow-y-auto"
       >
-        <button
-          type="button"
-          onClick={() => {
-            setOpenWithoutUri(false);
-            onClearFocusedContext?.();
-          }}
-          className="tactile-press flex h-11 w-full cursor-pointer items-center gap-1.5 px-5 text-left text-[14px] font-medium text-white md:hidden"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          Library
-        </button>
-        {loadingContexts && contexts.length === 0 && !externalContextUri ? (
-          <div className="min-h-full">
-            <div className="relative w-full px-6 lg:px-8 pt-8 pb-7">
-              <div className="flex flex-col gap-6 sm:flex-row sm:items-end">
-                <div className="h-44 w-44 shrink-0 rounded-[10px] bg-white/[0.05] ring-1 ring-inset ring-white/[0.06]" />
-                <div className="min-w-0 flex-1 space-y-3 pb-1">
-                  <div className="h-3 w-20 rounded bg-white/[0.05]" />
-                  <div className="h-9 w-64 max-w-[80%] rounded-md bg-white/[0.07]" />
-                  <div className="flex items-center gap-2.5 pt-1">
-                    <div className="h-4 w-24 rounded bg-white/[0.05]" />
-                    <div className="h-4 w-16 rounded bg-white/[0.04]" />
-                    <div className="h-4 w-20 rounded bg-white/[0.04]" />
-                  </div>
-                </div>
-              </div>
-              <div className="mt-6 flex items-center gap-2">
-                <div className="h-8 w-20 rounded-full bg-white/[0.08]" />
-                <div className="h-8 w-32 rounded-full bg-white/[0.05]" />
-                <div className="h-8 w-16 rounded-[7px] bg-white/[0.04]" />
-                <div className="h-8 w-16 rounded-[7px] bg-white/[0.04]" />
+        {!split && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenWithoutUri(false);
+              onClearFocusedContext?.();
+            }}
+            className="tactile-press flex h-11 cursor-pointer items-center gap-1 px-4 text-[14px] font-medium text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none focus-visible:ring-inset"
+          >
+            <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+            From friends
+          </button>
+        )}
+        {(loadingContexts && contexts.length === 0 && !externalContextUri) || isLookingBack ? (
+          <div aria-hidden="true" className="px-6 pt-2 pb-10 @2xl:px-8">
+            <div className="flex flex-col gap-6 @lg:flex-row @lg:items-end">
+              <div className="h-44 w-44 shrink-0 rounded-[4px] bg-[#1b1b21]" />
+              <div className="min-w-0 flex-1 pb-1">
+                <div className="h-2.5 w-20 rounded-full bg-[#131317]" />
+                <div className="mt-5 h-7 w-64 max-w-[80%] rounded-full bg-[#1b1b21]" />
+                <div className="mt-5 h-2.5 w-52 max-w-[60%] rounded-full bg-[#131317]" />
               </div>
             </div>
-            <div className="px-6 lg:px-8 pb-10 space-y-2.5">
-              <div className="h-7 w-full border-b border-white/[0.06]" />
-              {Array.from({ length: 8 }).map((_, idx) => (
-                <div key={idx} className="flex items-center gap-3 py-1.5">
-                  <div className="h-4 w-6 rounded bg-white/[0.04]" />
-                  <div className="h-10 w-10 shrink-0 rounded-[6px] bg-white/[0.05]" />
-                  <div className="flex-1 space-y-1.5">
-                    <div className="h-3.5 w-48 max-w-[60%] rounded bg-white/[0.06]" />
-                    <div className="h-3 w-32 max-w-[40%] rounded bg-white/[0.035]" />
-                  </div>
-                  <div className="h-3 w-12 rounded bg-white/[0.04]" />
-                </div>
-              ))}
+            <div className="mt-6 h-10 w-24 rounded-full bg-[#1b1b21]" />
+            <div className="mt-12">
+              <EmptySongs count={8} />
             </div>
           </div>
         ) : (
-          <div className="min-h-full">
-            {/* Full-Bleed Spotify-Grade Hero */}
-            <div className="relative w-full overflow-hidden px-6 lg:px-8 pt-8 pb-7">
-              <AmbientArtGlow palette={selectedPalette} intensity="vivid" />
+          <div className="px-6 pt-2 pb-10 @2xl:px-8">
+            <div className="flex flex-col gap-6 @lg:flex-row @lg:items-end">
+              <PlaylistCover
+                imageUrl={headerImageUrl}
+                name={headerTitle}
+                contextType={headerContextType}
+                contextUri={activeContextUri}
+                isPrivate={headerIsPrivate}
+                size="fluid"
+                className="h-44 w-44 rounded-[4px]"
+              />
 
-              <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-end">
-                <PlaylistCover
-                  imageUrl={headerImageUrl}
-                  name={headerTitle}
-                  contextType={headerContextType}
-                  contextUri={activeContextUri}
-                  isPrivate={headerIsPrivate}
-                  size="fluid"
-                  className="h-44 w-44 rounded-[10px] shadow-[var(--shadow-art)]"
-                />
+              <div className="min-w-0 flex-1">
+                {heroTypeEyebrow !== headerTitle && (
+                  <p className="flex items-center gap-1.5 text-[13px] text-[var(--ink-secondary)]">
+                    {headerIsPrivate && <Lock aria-hidden="true" className="h-3 w-3" />}
+                    {heroTypeEyebrow}
+                  </p>
+                )}
+                <h2 className="mt-1 line-clamp-2 text-[30px] leading-[1.15] font-bold tracking-[-0.03em] break-words text-white @3xl:text-[36px]">
+                  {headerTitle}
+                </h2>
 
-                <div className="min-w-0 flex-1 pb-0.5">
-                  {/* Quiet type label */}
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-white/75">
-                    {headerIsPrivate && <Lock className="h-3 w-3 opacity-80" />}
-                    <span>{heroTypeEyebrow}</span>
-                  </div>
-
-                  {/* Hero Title */}
-                  <div className="mt-1.5">
-                    {headerSpotifyUrl ? (
-                      <a
-                        href={headerSpotifyUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="group inline-flex max-w-full items-center gap-2.5 text-3xl xl:text-4xl font-bold tracking-[-0.03em] text-white leading-tight hover:underline decoration-white/30 underline-offset-4"
-                      >
-                        <span className="truncate">{headerTitle}</span>
-                        <ExternalLink className="h-4 w-4 shrink-0 text-white/50 opacity-0 transition-opacity group-hover:opacity-100" />
-                      </a>
-                    ) : (
-                      <h1 className="truncate text-3xl xl:text-4xl font-bold tracking-[-0.03em] text-white leading-tight">
-                        {headerTitle}
-                      </h1>
-                    )}
-                  </div>
-
-                  {/* Listeners + clean dot-separated stats */}
-                  <div className="mt-3.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] text-[var(--ink-secondary)] tabular-nums">
-                    {mergedHeroListeners.length > 0 && (
-                      <div className="flex items-center -space-x-1.5 mr-0.5">
-                        {mergedHeroListeners.slice(0, 6).map((person) => (
-                          <button
-                            key={person.user_uri}
-                            type="button"
-                            onClick={() => onOpenFriend?.(person.user_uri)}
-                            title={
-                              person.isLive && person.trackName
-                                ? `Listening now: ${person.user_name} — ${person.trackName}`
-                                : `Open ${person.user_name}`
-                            }
-                            className="tactile-press relative inline-flex rounded-full transition-transform hover:z-10 hover:scale-110 cursor-pointer focus-visible:outline-none"
-                          >
-                            <UserAvatar
-                              disableCrossfade
-                              name={person.user_name}
-                              imageUrl={person.image_url}
-                              size="xs"
-                              isLive={person.isLive}
-                              ringColor={person.isLive ? selectedPalette.accent : undefined}
-                            />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {headerOwnerName && (
-                      <>
-                        <span className="font-medium text-white">{headerOwnerName}</span>
-                        <span className="text-white/35">·</span>
-                      </>
-                    )}
-
-                    <span>
-                      {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-                    </span>
-
-                    {selectedContext && (
-                      <>
-                        <span className="text-white/35">·</span>
-                        <span>
-                          {selectedContext.total_plays}{' '}
-                          {selectedContext.total_plays === 1 ? 'play' : 'plays'}
-                        </span>
-                      </>
-                    )}
-
-                    {totalDurationMs > 0 && (
-                      <>
-                        <span className="text-white/35">·</span>
-                        <span>{formatTotalTime(totalDurationMs)}</span>
-                      </>
-                    )}
-
-                    {selectedContext?.last_seen_ms ? (
-                      <>
-                        <span className="text-white/35">·</span>
-                        <span>Last played {formatRelativeTime(selectedContext.last_seen_ms)}</span>
-                      </>
-                    ) : null}
-                  </div>
-
-                  {/* Subtle inline live-spinning line when active */}
-                  {activeLiveListeners.length > 0 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-white/85">
-                      <PixelEq active color={selectedPalette.accent} className="h-3" />
-                      {activeLiveListeners.map((lf, idx) => (
+                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[14px] text-[var(--ink-secondary)] tabular-nums">
+                  {mergedHeroListeners.length > 0 && (
+                    <div className="flex items-center -space-x-1.5">
+                      {mergedHeroListeners.slice(0, 6).map((person) => (
                         <button
-                          key={lf.user_uri}
+                          key={person.user_uri}
                           type="button"
-                          onClick={() => onOpenFriend?.(lf.user_uri)}
-                          className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                          onClick={() => onOpenFriend?.(person.user_uri)}
+                          title={
+                            person.isLive && person.trackName
+                              ? `${person.user_name} is playing ${person.trackName}`
+                              : `Open ${person.user_name}`
+                          }
+                          className="tactile-press relative inline-flex cursor-pointer rounded-full hover:z-10 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
                         >
-                          <span className="font-medium text-white">{lf.user_name}</span>
-                          <span className="text-white/50">listening to</span>
-                          <span
-                            className="max-w-[220px] truncate font-medium"
-                            style={{ color: selectedPalette.accent }}
-                          >
-                            {lf.track_name}
-                          </span>
-                          {idx < activeLiveListeners.length - 1 && (
-                            <span className="text-white/35">·</span>
-                          )}
+                          <UserAvatar
+                            disableCrossfade
+                            name={person.user_name}
+                            imageUrl={person.image_url}
+                            size="sm"
+                            isLive={person.isLive}
+                            ringColor={person.isLive ? 'var(--accent-ember)' : undefined}
+                          />
                         </button>
                       ))}
                     </div>
                   )}
-                </div>
-              </div>
-
-              {/* Clean Action Row & Right-Aligned Inline Track Filter */}
-              <div className="relative z-10 mt-6 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!canPlayCollection}
-                    onClick={handlePlayCollection}
-                    className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold tracking-[-0.01em] text-[#09090b] shadow-[0_4px_16px_rgba(0,0,0,0.35)] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    {isContextPlayingInPlayer ? (
-                      <>
-                        <Pause className="h-3.5 w-3.5 fill-current" />
-                        <span>Pause</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
-                        <span>Play</span>
-                      </>
-                    )}
-                  </button>
-
-                  {headerIsPersonalPrivate ? (
-                    <span
-                      title={
-                        headerIsDj
-                          ? 'Private DJ sessions cannot be opened directly on Spotify'
-                          : 'Private Liked Songs cannot be opened directly on Spotify'
-                      }
-                      className="inline-flex"
-                    >
-                      <button
-                        type="button"
-                        disabled
-                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-medium text-white/45 cursor-not-allowed"
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        Open in Spotify
-                      </button>
-                    </span>
-                  ) : headerSpotifyUrl ? (
-                    <a
-                      href={headerSpotifyUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3.5 text-xs font-medium tracking-[-0.01em] text-white transition-colors hover:border-white/30 hover:bg-black/50"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Open in Spotify
-                    </a>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    disabled={tracks.length === 0}
-                    onClick={handleExportM3u8}
-                    className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    .m3u8
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={tracks.length === 0}
-                    onClick={handleExportCsv}
-                    className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="h-3.5 w-3.5" />
-                    .csv
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={filteredTracks.length === 0}
-                    onClick={handleCopyUrls}
-                    className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
-                  >
-                    {copiedUrls ? (
-                      <Check className="h-3.5 w-3.5" style={{ color: selectedPalette.accent }} />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    {copiedUrls ? 'Copied URLs' : 'Copy URLs'}
-                  </button>
-
-                  {activeContextUri && (
-                    <button
-                      type="button"
-                      onClick={handleCopyUri}
-                      className="tactile-press inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
-                    >
-                      {copiedUri ? (
-                        <Check className="h-3.5 w-3.5" style={{ color: selectedPalette.accent }} />
-                      ) : (
-                        <Link2 className="h-3.5 w-3.5" />
-                      )}
-                      {copiedUri ? 'Copied URI' : 'Copy URI'}
-                    </button>
-                  )}
+                  <p>
+                    {[
+                      headerOwnerName,
+                      trackData && songsText(tracks.length),
+                      selectedContext && playsText(selectedContext.total_plays),
+                      totalDurationMs > 0 && formatTotalTime(totalDurationMs),
+                      selectedContext?.last_seen_ms &&
+                        `last played ${formatRelativeTime(selectedContext.last_seen_ms)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
                 </div>
 
-                {/* Right-aligned inline track filter */}
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <div className="relative flex-1 sm:w-56">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]" />
-                    <Input
-                      value={trackQuery}
-                      onChange={(e) => setTrackQuery(e.target.value)}
-                      placeholder="Filter tracks..."
-                      className="h-8 bg-black/35 border-white/[0.08] pl-8 pr-7 text-xs"
-                    />
-                    {trackQuery && (
+                {activeLiveListeners.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px]">
+                    {activeLiveListeners.map((lf) => (
                       <button
+                        key={lf.user_uri}
                         type="button"
-                        onClick={() => setTrackQuery('')}
-                        aria-label="Clear track search"
-                        className="absolute top-1/2 right-2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-white cursor-pointer"
+                        onClick={() => onOpenFriend?.(lf.user_uri)}
+                        className="flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-[4px] text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <PixelEq className="h-3 shrink-0" />
+                        <span className="truncate">
+                          <span className="text-white">{lf.user_name}</span> is playing {lf.track_name}
+                        </span>
                       </button>
-                    )}
+                    ))}
                   </div>
-                  {trackQuery.trim() && (
-                    <span className="shrink-0 text-xs text-[var(--ink-muted)] tabular-nums">
-                      {filteredTracks.length} / {tracks.length}
-                    </span>
-                  )}
-                </div>
+                )}
               </div>
             </div>
 
-            {/* Full-Width Aligned Spotify Tracklist */}
-            <div className="px-6 lg:px-8 pb-10">
+            <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-3">
+              <button
+                type="button"
+                disabled={!canPlayCollection}
+                onClick={handlePlayCollection}
+                className="tactile-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white pr-5 pl-4 text-[14px] font-semibold text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+              >
+                {isContextPlayingInPlayer ? (
+                  <PauseIcon className="h-[18px] w-[18px]" />
+                ) : (
+                  <PlayIcon className="h-[18px] w-[18px]" />
+                )}
+                {isContextPlayingInPlayer ? 'Pause' : 'Play'}
+              </button>
+              {/* Only the app has pages to open. */}
+              {onSelectContextUri && activeContextUri && (
+                <OpenThing uri={activeContextUri} isPrivate={headerIsPrivate} />
+              )}
+              <RebuiltMenu
+                key={inspectorKey}
+                title={headerTitle}
+                fileName={exportBaseName}
+                contextUri={activeContextUri}
+                spotifyUrl={headerSpotifyUrl}
+                tracks={tracks}
+                shownTracks={filteredTracks}
+              />
+              <div className="flex w-full items-center gap-3 @3xl:ml-auto @3xl:w-auto">
+                {trackQuery.trim() && (
+                  <span className="order-last shrink-0 text-[13px] text-[var(--ink-secondary)] tabular-nums @3xl:order-first">
+                    {filteredTracks.length} of {tracks.length}
+                  </span>
+                )}
+                <RebuiltField
+                  value={trackQuery}
+                  label="Search in it"
+                  clearLabel="Clear song search"
+                  onChange={setTrackQuery}
+                  className="w-full max-w-sm @3xl:w-56"
+                />
+              </div>
+            </div>
+
+            <div className="mt-6">
               {loadingTracks ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-24 text-xs text-[var(--ink-muted)]">
-                  <ListMusic className="h-5 w-5 text-[var(--ink-muted)]" />
-                  <span>Loading tracklist…</span>
-                </div>
+                <EmptySongs count={8} />
               ) : filteredTracks.length === 0 ? (
-                <div className="py-24 text-center text-xs text-[var(--ink-muted)]">
+                <p className="py-3 text-[15px] text-[var(--ink-secondary)]">
                   {deferredTrackQuery.trim()
-                    ? `No tracks matched "${deferredTrackQuery.trim()}".`
-                    : 'No tracks captured for this collection yet.'}
-                </div>
+                    ? `No song with "${deferredTrackQuery.trim()}" in it.`
+                    : 'Nobody played a song from it yet.'}
+                </p>
               ) : (
                 <div>
-                  {/* Sticky subtle column header */}
-                  <div className="sticky top-0 z-20 mb-1 grid grid-cols-[24px_minmax(0,1fr)_40px] sm:grid-cols-[36px_minmax(0,1fr)_96px_64px] xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.45fr)_96px_64px] items-center gap-3 border-b border-white/[0.07] bg-[#09090b] py-2 text-xs text-[var(--ink-muted)]">
+                  <div
+                    className={cn(
+                      SONG_COLUMNS,
+                      'sticky top-0 z-20 h-10 bg-[var(--bg-canvas)] text-[13px] text-[var(--ink-muted)]',
+                    )}
+                  >
                     <span className="text-center">#</span>
-                    <span>Title</span>
-                    <span className="hidden xl:block">Album</span>
+                    <span>Song</span>
+                    <span className="hidden @3xl:block">Album</span>
                     <span className="text-right">Plays</span>
-                    <span className="hidden text-right sm:block">Time</span>
+                    <span className="hidden text-right @xl:block">Time</span>
                   </div>
 
                   {/* Track rows */}
@@ -1877,7 +1445,6 @@ export const PlaylistsTab = memo(function PlaylistsTab({
                           playableContextUri={playableContextUri}
                           headerContextType={headerContextType}
                           headerTitle={headerTitle}
-                          selectedPalette={selectedPalette}
                           avatarMap={avatarMap}
                           openTrackMenu={openTrackMenu}
                           play={player.play}
@@ -1895,4 +1462,4 @@ export const PlaylistsTab = memo(function PlaylistsTab({
       {contextMenu}
     </div>
   );
-});
+}

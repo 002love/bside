@@ -645,7 +645,7 @@ impl JamManager {
         if !is_member && !self.party.is_jam() {
             return None;
         }
-        let track_uri = body["track_uri"].as_str();
+        let track_uri = song_of_command(name, body);
         let name = match name {
             "toggle" if self.is_heard().await => "pause",
             "toggle" => "resume",
@@ -1224,5 +1224,30 @@ fn own(snapshot: &PlayerSnapshot) -> Own {
         next: snapshot.queue_next.first().map(|track| track.uri.clone()),
         position_ms: snapshot.position_ms,
         at_ms: snapshot.position_timestamp_ms,
+    }
+}
+
+/// The one song a command is about. One picked from an album or a playlist comes as the place to
+/// start in it, but the room only takes the song.
+fn song_of_command<'a>(name: &str, body: &'a Value) -> Option<&'a str> {
+    let picked = || body["skip_to_uri"].as_str().filter(|_| name == "play");
+    body["track_uri"].as_str().or_else(picked)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_song_picked_from_a_playlist_is_a_song() {
+        let picked = json!({ "context_uri": "spotify:album:a", "skip_to_uri": "spotify:track:b" });
+        assert_eq!(song_of_command("play", &picked), Some("spotify:track:b"));
+        assert_eq!(song_of_command("queue", &picked), None);
+        let alone = json!({ "track_uri": "spotify:track:a" });
+        assert_eq!(song_of_command("play", &alone), Some("spotify:track:a"));
+        let whole = json!({ "context_uri": "spotify:album:a" });
+        assert_eq!(song_of_command("play", &whole), None);
     }
 }

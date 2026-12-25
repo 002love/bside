@@ -1,0 +1,623 @@
+//! The library: own playlists and folders, search, and the pages of artists, albums and playlists.
+//!
+//! [`LibraryHub`] is what the web API asks. It remembers answers for a while, asks for the same
+//! thing only once at a time, and keeps the last known library in the database so that it is
+//! there while Spotify does not answer. Where the answers come from is up to a
+//! [`LibrarySource`]: Spotify, or the invented catalog of the demo.
+
+pub mod model;
+mod remembered;
+mod spotify_source;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures_util::future::join_all;
+use serde::{Deserialize, Serialize};
+
+use crate::db::Database;
+use crate::listen_along::BoxFuture;
+use crate::spotify::ServiceError;
+use crate::spotify::catalog::PlaylistLooks;
+use crate::spotify::playlists::{Row, song_of_row};
+
+use model::{
+    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Library, LibraryEntry, Page,
+    PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
+};
+use remembered::Remembered;
+pub use spotify_source::SpotifySource;
+
+const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+/// About as many rows as Spotify gives at once. Long lists cost many questions, so they are kept
+/// longer, and asked for again as soon as the library shows another number of songs.
+const ROWS_AT_ONCE: usize = 300;
+const MAX_ROWS_MINUTES: usize = 15;
+const LAST_LIBRARY_KEY: &str = "library_last_known";
+/// Songs are remembered until there are this many of them.
+const MAX_SONGS: usize = 20_000;
+/// Names of people who added songs are only looked up while there are few of them.
+const MAX_NAMES: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LibraryError {
+    /// No Spotify account is connected.
+    NotConnected,
+    InvalidInput(&'static str),
+    Spotify(ServiceError),
+}
+
+impl fmt::Display for LibraryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotConnected => f.write_str("Connect your Spotify account to see this"),
+            Self::InvalidInput(problem) => f.write_str(problem),
+            Self::Spotify(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LibraryError {}
+
+impl From<ServiceError> for LibraryError {
+    fn from(err: ServiceError) -> Self {
+        Self::Spotify(err)
+    }
+}
+
+pub type Answer<'a, T> = BoxFuture<'a, Result<T, LibraryError>>;
+
+pub trait LibrarySource: Send + Sync {
+    /// The connected account. Nothing that is remembered for one is shown to another.
+    fn account(&self) -> BoxFuture<'_, Option<String>>;
+    /// Own playlists and folders.
+    fn entries(&self) -> Answer<'_, Vec<LibraryEntry>>;
+    /// What `entries` do not know. The library is shown without it if it does not come.
+    fn looks(&self) -> Answer<'_, PlaylistLooks>;
+    fn saved(&self) -> Answer<'_, Saved>;
+    fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails>;
+    /// All rows of a playlist, or of Liked Songs with the latest first.
+    fn rows(&self, uri: String) -> Answer<'_, Vec<Row>>;
+    fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>>;
+    fn artist(&self, uri: String) -> Answer<'_, ArtistDetails>;
+    fn releases(
+        &self,
+        artist_uri: String,
+        group: ReleaseGroup,
+        offset: usize,
+        limit: usize,
+    ) -> Answer<'_, Page<AlbumCard>>;
+    fn album(&self, uri: String) -> Answer<'_, AlbumDetails>;
+    fn search(
+        &self,
+        text: String,
+        kind: SearchKind,
+        offset: usize,
+        limit: usize,
+    ) -> Answer<'_, SearchResults>;
+    fn person_name(&self, user_uri: String) -> BoxFuture<'_, Option<String>>;
+}
+
+#[derive(Serialize, Deserialize)]
+struct LastLibrary {
+    account: String,
+    library: Library,
+}
+
+/// The library, and whether it is the one Spotify has right now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LibraryView {
+    #[serde(flatten)]
+    pub library: Library,
+    /// `false` if Spotify did not answer and this is the last known one.
+    pub is_current: bool,
+}
+
+pub struct LibraryHub {
+    source: Arc<dyn LibrarySource>,
+    db_path: PathBuf,
+    account: Mutex<Option<String>>,
+    /// Held while the last known library is written, so that nothing is written after signing out.
+    disk: tokio::sync::Mutex<()>,
+    /// How many songs the lists had when the library was read last.
+    sizes: Mutex<HashMap<String, i64>>,
+    /// Spotify asked for a pause until then.
+    pause_until: Mutex<Option<Instant>>,
+    library: Remembered<(), Library>,
+    saved: Remembered<(), Saved>,
+    playlists: Remembered<String, PlaylistDetails>,
+    rows: Remembered<String, Vec<Row>>,
+    artists: Remembered<String, ArtistDetails>,
+    releases: Remembered<(String, ReleaseGroup, usize, usize), Page<AlbumCard>>,
+    albums: Remembered<String, AlbumDetails>,
+    searches: Remembered<(String, SearchKind, usize, usize), SearchResults>,
+    names: Remembered<String, Option<String>>,
+    songs: Mutex<HashMap<String, Song>>,
+}
+
+impl LibraryHub {
+    pub fn new(source: Arc<dyn LibrarySource>, db_path: PathBuf) -> Self {
+        Self {
+            source,
+            db_path,
+            account: Mutex::new(None),
+            disk: tokio::sync::Mutex::new(()),
+            sizes: Mutex::new(HashMap::new()),
+            pause_until: Mutex::new(None),
+            library: Remembered::new(|_| 2 * MINUTE, 1),
+            saved: Remembered::new(|_| 5 * MINUTE, 1),
+            playlists: Remembered::new(|_| 5 * MINUTE, 200),
+            rows: Remembered::new(|rows| rows_are_good_for(rows.len()), 20),
+            artists: Remembered::new(|_| HOUR, 200),
+            releases: Remembered::new(|_| HOUR, 200),
+            albums: Remembered::new(|_| 6 * HOUR, 200),
+            searches: Remembered::new(|_| 10 * MINUTE, 200),
+            // Whoever could not be looked up gets another chance soon.
+            names: Remembered::new(
+                |name| {
+                    if name.is_some() {
+                        6 * HOUR
+                    } else {
+                        10 * MINUTE
+                    }
+                },
+                1000,
+            ),
+            songs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The last known one is shown until Spotify is connected, and whenever it does not answer.
+    pub async fn library(&self) -> Result<LibraryView, LibraryError> {
+        let account = match self.connected().await {
+            Ok(account) => account,
+            Err(err) => {
+                let last = self.last_library(None).await.ok_or(err)?;
+                return Ok(LibraryView {
+                    library: last,
+                    is_current: false,
+                });
+            }
+        };
+        let answer = self
+            .library
+            .get((), || async {
+                let (entries, looks) = tokio::join!(
+                    self.ask(self.source.entries()),
+                    self.ask(self.source.looks())
+                );
+                let entries = entries?;
+                let looks = match looks {
+                    Ok(looks) => looks,
+                    Err(err) => {
+                        log::warn!("Could not read the covers of the playlists: {err}");
+                        self.known_looks(&account).await
+                    }
+                };
+                Ok(complete_library(entries, looks))
+            })
+            .await;
+        match answer {
+            Ok(fresh) => {
+                if fresh.is_new {
+                    self.notice_changes(&fresh.value);
+                    self.keep_library(account, &fresh.value).await;
+                }
+                Ok(LibraryView {
+                    library: (*fresh.value).clone(),
+                    is_current: !fresh.is_old,
+                })
+            }
+            Err(err) => match self.last_library(Some(&account)).await {
+                Some(library) => Ok(LibraryView {
+                    library,
+                    is_current: false,
+                }),
+                None => Err(err),
+            },
+        }
+    }
+
+    pub async fn saved(&self) -> Result<Arc<Saved>, LibraryError> {
+        self.connected().await?;
+        let saved = self.saved.get((), || self.ask(self.source.saved())).await?;
+        Ok(saved.value)
+    }
+
+    pub async fn playlist(&self, uri: &str) -> Result<PlaylistDetails, LibraryError> {
+        if uri == LIKED_SONGS_URI {
+            let total = self.all_rows(uri).await?.len();
+            return Ok(liked_songs(total));
+        }
+        check_uri(uri, "playlist")?;
+        self.connected().await?;
+        let playlist = self
+            .playlists
+            .get(uri.to_string(), || {
+                self.ask(self.source.playlist(uri.to_string()))
+            })
+            .await?;
+        Ok((*playlist.value).clone())
+    }
+
+    /// A part of a playlist or of Liked Songs.
+    pub async fn playlist_songs(
+        &self,
+        uri: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Page<Song>, LibraryError> {
+        if uri != LIKED_SONGS_URI {
+            check_uri(uri, "playlist")?;
+        }
+        let rows = self.all_rows(uri).await?;
+        let shown: Vec<&Row> = rows.iter().skip(offset).take(limit).collect();
+        let songs = self.songs(shown.iter().map(|row| row.uri.clone())).await?;
+        let mut items: Vec<Song> = shown
+            .iter()
+            .map(|row| song_of_row(row, songs.get(&row.uri)))
+            .collect();
+        self.name_the_people(&rows, &mut items).await;
+        Ok(Page {
+            items,
+            offset,
+            total: rows.len(),
+        })
+    }
+
+    pub async fn artist(&self, uri: &str) -> Result<ArtistDetails, LibraryError> {
+        check_uri(uri, "artist")?;
+        self.connected().await?;
+        let artist = self
+            .artists
+            .get(uri.to_string(), || {
+                self.ask(self.source.artist(uri.to_string()))
+            })
+            .await?;
+        Ok((*artist.value).clone())
+    }
+
+    pub async fn releases(
+        &self,
+        artist_uri: &str,
+        group: ReleaseGroup,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Page<AlbumCard>, LibraryError> {
+        check_uri(artist_uri, "artist")?;
+        self.connected().await?;
+        let page = self
+            .releases
+            .get((artist_uri.to_string(), group, offset, limit), || {
+                self.ask(
+                    self.source
+                        .releases(artist_uri.to_string(), group, offset, limit),
+                )
+            })
+            .await?;
+        Ok((*page.value).clone())
+    }
+
+    pub async fn album(&self, uri: &str) -> Result<AlbumDetails, LibraryError> {
+        check_uri(uri, "album")?;
+        self.connected().await?;
+        let album = self
+            .albums
+            .get(uri.to_string(), || {
+                self.ask(self.source.album(uri.to_string()))
+            })
+            .await?;
+        Ok((*album.value).clone())
+    }
+
+    pub async fn search(
+        &self,
+        text: &str,
+        kind: SearchKind,
+        offset: usize,
+        limit: usize,
+    ) -> Result<SearchResults, LibraryError> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return Ok(SearchResults::default());
+        }
+        self.connected().await?;
+        let results = self
+            .searches
+            .get((text.to_lowercase(), kind, offset, limit), || {
+                self.ask(self.source.search(text.clone(), kind, offset, limit))
+            })
+            .await?;
+        Ok((*results.value).clone())
+    }
+
+    /// Forgets everything about the account, on the disk as well.
+    pub async fn forget_account(&self) {
+        self.forget();
+        *self.account.lock().expect("library account") = None;
+        let _writing = self.disk.lock().await;
+        let db_path = self.db_path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            Database::open(&db_path)?.set_setting_json(LAST_LIBRARY_KEY, &None::<LastLibrary>)
+        })
+        .await;
+    }
+
+    fn forget(&self) {
+        self.library.clear();
+        self.saved.clear();
+        self.playlists.clear();
+        self.rows.clear();
+        self.artists.clear();
+        self.releases.clear();
+        self.albums.clear();
+        self.searches.clear();
+        self.names.clear();
+        self.sizes.lock().expect("library sizes").clear();
+        self.songs.lock().expect("library songs").clear();
+    }
+
+    /// The account to answer for. What was remembered for another one is dropped.
+    async fn connected(&self) -> Result<String, LibraryError> {
+        let account = self
+            .source
+            .account()
+            .await
+            .ok_or(LibraryError::NotConnected)?;
+        let changed = {
+            let mut known = self.account.lock().expect("library account");
+            let changed = known.as_ref().is_some_and(|known| *known != account);
+            *known = Some(account.clone());
+            changed
+        };
+        if changed {
+            self.forget();
+        }
+        Ok(account)
+    }
+
+    /// Waits for an answer, unless Spotify asked to be left alone for a while.
+    async fn ask<T>(&self, question: Answer<'_, T>) -> Result<T, LibraryError> {
+        self.check_pause()?;
+        let answer = question.await;
+        if let Err(LibraryError::Spotify(ServiceError::Busy(pause))) = &answer {
+            *self.pause_until.lock().expect("library pause") = Some(Instant::now() + *pause);
+        }
+        answer
+    }
+
+    fn check_pause(&self) -> Result<(), LibraryError> {
+        let until = *self.pause_until.lock().expect("library pause");
+        match until.and_then(|until| until.checked_duration_since(Instant::now())) {
+            Some(left) => Err(ServiceError::Busy(left).into()),
+            None => Ok(()),
+        }
+    }
+
+    async fn all_rows(&self, uri: &str) -> Result<Arc<Vec<Row>>, LibraryError> {
+        self.connected().await?;
+        let rows = self
+            .rows
+            .get(uri.to_string(), || {
+                self.ask(self.source.rows(uri.to_string()))
+            })
+            .await?;
+        Ok(rows.value)
+    }
+
+    async fn songs(
+        &self,
+        uris: impl Iterator<Item = String>,
+    ) -> Result<HashMap<String, Song>, LibraryError> {
+        let mut found = HashMap::new();
+        let mut missing = BTreeSet::new();
+        {
+            let known = self.songs.lock().expect("library songs");
+            for uri in uris {
+                match known.get(&uri) {
+                    Some(song) => {
+                        found.insert(uri, song.clone());
+                    }
+                    None => {
+                        missing.insert(uri);
+                    }
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let fetched = self
+                .ask(self.source.songs(missing.into_iter().collect()))
+                .await?;
+            let mut known = self.songs.lock().expect("library songs");
+            if known.len() + fetched.len() > MAX_SONGS {
+                known.clear();
+            }
+            known.extend(
+                fetched
+                    .iter()
+                    .map(|(uri, song)| (uri.clone(), song.clone())),
+            );
+            found.extend(fetched);
+        }
+        Ok(found)
+    }
+
+    /// Says who added a song, but only where that differs from song to song.
+    async fn name_the_people(&self, rows: &[Row], songs: &mut [Song]) {
+        let people: BTreeSet<&str> = rows
+            .iter()
+            .filter_map(|row| row.added_by.as_deref())
+            .collect();
+        if people.len() < 2 {
+            for song in songs {
+                song.added_by = None;
+            }
+            return;
+        }
+        let shown: BTreeSet<String> = songs
+            .iter()
+            .filter_map(|song| Some(song.added_by.as_ref()?.uri.clone()))
+            .collect();
+        let names = join_all(shown.into_iter().take(MAX_NAMES).map(|uri| async move {
+            let ask = || async {
+                self.check_pause()?;
+                Ok(self.source.person_name(uri.clone()).await)
+            };
+            let name = self.names.get(uri.clone(), ask).await.ok()?;
+            Some((uri, (*name.value).clone()?))
+        }));
+        let names: HashMap<String, String> = names.await.into_iter().flatten().collect();
+        for person in songs.iter_mut().filter_map(|song| song.added_by.as_mut()) {
+            if let Some(name) = names.get(&person.uri) {
+                person.name.clone_from(name);
+            }
+        }
+    }
+
+    /// The last known covers and names of owners are better than none.
+    async fn known_looks(&self, account: &str) -> PlaylistLooks {
+        let last = self.last_library(Some(account)).await.unwrap_or_default();
+        let mut playlists = Vec::new();
+        LibraryEntry::playlists(&last.entries, &mut playlists);
+        PlaylistLooks {
+            playlists: playlists.into_iter().cloned().collect(),
+            liked_total: last.liked_total,
+        }
+    }
+
+    /// Lists with another number of songs than before are read again when they are asked for.
+    fn notice_changes(&self, library: &Library) {
+        let mut playlists = Vec::new();
+        LibraryEntry::playlists(&library.entries, &mut playlists);
+        let playlists = playlists
+            .into_iter()
+            .filter_map(|playlist| Some((playlist.uri.clone(), playlist.total_songs?)));
+        let liked = library
+            .liked_total
+            .map(|total| (LIKED_SONGS_URI.to_string(), total));
+        let sizes: HashMap<String, i64> = playlists.chain(liked).collect();
+        let mut known = self.sizes.lock().expect("library sizes");
+        for (uri, size) in &sizes {
+            if known.get(uri).is_some_and(|known| known != size) {
+                self.rows.forget(uri);
+            }
+        }
+        *known = sizes;
+    }
+
+    async fn keep_library(&self, account: String, library: &Library) {
+        let _writing = self.disk.lock().await;
+        let is_ours = {
+            let known = self.account.lock().expect("library account");
+            known.as_ref() == Some(&account)
+        };
+        if !is_ours {
+            return;
+        }
+        let last = LastLibrary {
+            account,
+            library: library.clone(),
+        };
+        let db_path = self.db_path.clone();
+        let kept = tokio::task::spawn_blocking(move || {
+            Database::open(&db_path)?.set_setting_json(LAST_LIBRARY_KEY, &last)
+        })
+        .await;
+        if !matches!(kept, Ok(Ok(()))) {
+            log::warn!("Could not keep the library in the database");
+        }
+    }
+
+    async fn last_library(&self, account: Option<&str>) -> Option<Library> {
+        let db_path = self.db_path.clone();
+        let last: Option<LastLibrary> = tokio::task::spawn_blocking(move || {
+            Database::open(&db_path)?.get_setting_json::<Option<LastLibrary>>(LAST_LIBRARY_KEY)
+        })
+        .await
+        .ok()?
+        .ok()?
+        .flatten();
+        last.filter(|last| account.is_none_or(|account| last.account == account))
+            .map(|last| last.library)
+    }
+}
+
+fn check_uri(uri: &str, kind: &str) -> Result<(), LibraryError> {
+    let id = uri
+        .strip_prefix("spotify:")
+        .and_then(|rest| rest.strip_prefix(kind))
+        .and_then(|rest| rest.strip_prefix(':'));
+    match id {
+        Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) => Ok(()),
+        _ => Err(LibraryError::InvalidInput("This is not a Spotify address")),
+    }
+}
+
+fn rows_are_good_for(rows: usize) -> Duration {
+    let questions = rows.div_ceil(ROWS_AT_ONCE).clamp(1, MAX_ROWS_MINUTES);
+    MINUTE * u32::try_from(questions).unwrap_or(1)
+}
+
+fn liked_songs(total: usize) -> PlaylistDetails {
+    PlaylistDetails {
+        card: PlaylistCard {
+            uri: LIKED_SONGS_URI.to_string(),
+            name: "Liked Songs".to_string(),
+            image_url: None,
+            owner: None,
+            total_songs: i64::try_from(total).ok(),
+            is_own: true,
+            can_edit: false,
+            added_at_ms: None,
+        },
+        description: None,
+        owner_image_url: None,
+        is_public: false,
+        is_shared: false,
+        is_saved: true,
+        followers: None,
+    }
+}
+
+/// Adds what the list of playlists does not know itself.
+fn complete_library(mut entries: Vec<LibraryEntry>, looks: PlaylistLooks) -> Library {
+    let by_uri: HashMap<&str, &PlaylistCard> = looks
+        .playlists
+        .iter()
+        .map(|playlist| (playlist.uri.as_str(), playlist))
+        .collect();
+    fn walk(entries: &mut [LibraryEntry], by_uri: &HashMap<&str, &PlaylistCard>) {
+        for entry in entries {
+            match entry {
+                LibraryEntry::Folder { entries, .. } => walk(entries, by_uri),
+                LibraryEntry::Playlist(playlist) => {
+                    let Some(look) = by_uri.get(playlist.uri.as_str()) else {
+                        continue;
+                    };
+                    if playlist.image_url.is_none() {
+                        playlist.image_url.clone_from(&look.image_url);
+                    }
+                    if playlist.name.is_empty() {
+                        playlist.name.clone_from(&look.name);
+                    }
+                    if let (Some(owner), Some(named)) = (&mut playlist.owner, &look.owner)
+                        && owner.uri == named.uri
+                    {
+                        owner.name.clone_from(&named.name);
+                    }
+                }
+            }
+        }
+    }
+    walk(&mut entries, &by_uri);
+    Library {
+        entries,
+        liked_total: looks.liked_total,
+    }
+}

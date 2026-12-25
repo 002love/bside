@@ -6,6 +6,7 @@ pub mod format;
 pub mod genre_sync;
 pub mod history_import;
 pub mod jam;
+pub mod library;
 pub mod listen_along;
 pub mod notify;
 pub mod party;

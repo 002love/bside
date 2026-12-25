@@ -3,9 +3,11 @@ import {
   buildUrl,
   extractGuestPartyCode,
   parseLocation,
+  thingKeyOf,
   type AppRouteState,
   type NavKey,
 } from './useAppRouter';
+import { LIKED_SONGS_URI } from '@/types/library';
 
 const ALL_TABS: NavKey[] = [
   'live',
@@ -17,7 +19,17 @@ const ALL_TABS: NavKey[] = [
   'playlists',
   'overlap',
   'profiles',
+  'library',
+  'search',
 ];
+
+const NOWHERE = {
+  focusedContextUri: null,
+  focusedFriendUri: null,
+  jamLink: null,
+  thingUri: null,
+  searchText: '',
+};
 
 function reload(route: AppRouteState): AppRouteState {
   const url = new URL(buildUrl(route), 'http://localhost');
@@ -27,33 +39,50 @@ function reload(route: AppRouteState): AppRouteState {
 describe('app routes', () => {
   it('come back unchanged after a reload', () => {
     for (const activeTab of ALL_TABS) {
-      const route = { activeTab, focusedContextUri: null, focusedFriendUri: null, jamLink: null };
+      const route = { ...NOWHERE, activeTab };
       expect(reload(route)).toEqual(route);
     }
     for (const uri of ['spotify:user:some user:collection', 'a&b=c?d#e', 'ünïcødé/✓']) {
       const playlist: AppRouteState = {
+        ...NOWHERE,
         activeTab: 'playlists',
         focusedContextUri: uri,
-        focusedFriendUri: null,
-        jamLink: null,
       };
       expect(reload(playlist)).toEqual(playlist);
       const friend: AppRouteState = {
+        ...NOWHERE,
         activeTab: 'profiles',
-        focusedContextUri: null,
         focusedFriendUri: uri,
-        jamLink: null,
       };
       expect(reload(friend)).toEqual(friend);
     }
     // Behind the question whether to join is Now, where people land who do not want to.
     const invitation: AppRouteState = {
+      ...NOWHERE,
       activeTab: 'live',
-      focusedContextUri: null,
-      focusedFriendUri: null,
       jamLink: 'https://relay.example/p/ABCD2345',
     };
     expect(reload(invitation)).toEqual(invitation);
+    const search: AppRouteState = { ...NOWHERE, activeTab: 'search', searchText: 'rock & röll?' };
+    expect(reload(search)).toEqual(search);
+  });
+
+  it.each([
+    ['spotify:artist:5INjqkS1o8h1imAzPqGZBb', 'artist', '/artist/5INjqkS1o8h1imAzPqGZBb'],
+    ['spotify:album:79dL7FLiJFOO0EoehUHQBv', 'album', '/album/79dL7FLiJFOO0EoehUHQBv'],
+    ['spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'playlist', '/playlist/37i9dQZF1DXcBWIGoYBM5M'],
+    [LIKED_SONGS_URI, 'playlist', '/playlist/liked'],
+  ] as const)('%s has a page of its own', (thingUri, activeTab, path) => {
+    const route: AppRouteState = { ...NOWHERE, activeTab, thingUri };
+    expect(thingKeyOf(thingUri)).toBe(activeTab);
+    expect(buildUrl(route)).toBe(path);
+    expect(reload(route)).toEqual(route);
+  });
+
+  it('does not take other addresses for pages', () => {
+    expect(thingKeyOf('spotify:user:sam:collection')).toBeNull();
+    expect(thingKeyOf('spotify:track:1')).toBeNull();
+    expect(parseLocation('/artist/../x', '').activeTab).toBe('live');
   });
 
   it.each([

@@ -3,6 +3,7 @@ mod app_settings;
 mod contexts;
 mod feed;
 mod genres;
+mod listeners;
 mod listens;
 mod overlap;
 mod play_history;
@@ -30,6 +31,7 @@ pub use feed::{FeedItem, FeedKind};
 pub use genres::{
     ArtistGenreState, GENRE_MISSING_RETRY_AFTER_MS, GENRE_REFRESH_AFTER_MS, PendingGenreArtist,
 };
+pub use listeners::{ListenedSong, ListenedTo, Listener};
 #[allow(unused_imports)]
 pub use listens::{FriendSummary, LatestUserListen, ListenRecord, PaginatedHistory, RepairReport};
 #[allow(unused_imports)]

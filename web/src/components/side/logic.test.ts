@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import type { AvatarMap, LiveFriendItem } from '@/types/api';
+import type { JamSong, JamState } from '@/types/jam';
+import type { PartyQueueEntry } from '@/types/party';
+import type { PlayerContext, PlayerQueueItem } from '@/types/player';
+import { agoText } from './ago';
+import { earlierFriends } from './friendGroups';
+import { canOpenContext, playsFrom } from './playsFrom';
+import { queueParts, type QueuedSong } from './queueParts';
+
+const SELF = 'spotify:user:robin';
+
+const item = (id: string) =>
+  ({ uri: `spotify:track:${id}`, name: id, artist_name: 'Artist', cover_url: null }) as PlayerQueueItem;
+
+const request = (id: number, song: string, guest: string, more: Partial<PartyQueueEntry> = {}) =>
+  ({
+    id,
+    track_uri: `spotify:track:${song}`,
+    guest_name: guest,
+    queued_at_ms: id,
+    status: 'pending',
+    ...more,
+  }) as PartyQueueEntry;
+
+const jamSong = (id: number, addedBy: string, isMine = false) =>
+  ({ ...item(`jam${id}`), id, added_by: addedBy, is_mine: isMine }) as unknown as JamSong;
+
+const JAM = {
+  role: 'member',
+  sync: 'in_sync',
+  on_a_break: false,
+  can_control: false,
+  people: [
+    { id: 0, name: 'Maya', image_url: 'maya.jpg', sync: 'in_sync', is_host: true, is_you: false },
+    { id: 1, name: 'Robin', image_url: null, sync: 'in_sync', is_host: false, is_you: true },
+    { id: null, name: 'Sam', sync: null, is_host: false, is_you: false },
+  ],
+  queue: [jamSong(1, 'Maya'), jamSong(2, 'Robin', true), jamSong(3, 'Sam'), jamSong(4, 'Gone')],
+} as unknown as JamState;
+
+const NOTHING = {
+  jam: null,
+  queueNext: [item('a'), item('b'), item('c')],
+  queued: 0,
+  requests: [],
+  avatarMap: {} as AvatarMap,
+  selfUri: SELF,
+};
+const names = (songs: QueuedSong[]) => songs.map((song) => song.name);
+const adders = (songs: QueuedSong[]) => songs.map((song) => song.addedBy?.name ?? null);
+
+describe('the queue', () => {
+  it('keeps what somebody added apart from what follows by itself', () => {
+    const none = queueParts(NOTHING);
+    expect(names(none.added)).toEqual([]);
+    expect(names(none.next)).toEqual(['a', 'b', 'c']);
+
+    const two = queueParts({ ...NOTHING, queued: 2 });
+    expect(names(two.added)).toEqual(['a', 'b']);
+    expect(names(two.next)).toEqual(['c']);
+    expect(two.isShared).toBe(false);
+  });
+
+  it('knows which guest of the party added a song', () => {
+    const { added, next } = queueParts({
+      ...NOTHING,
+      queueNext: [item('a'), item('b'), item('a'), item('c'), item('d')],
+      queued: 4,
+      requests: [
+        request(5, 'a', 'Second'),
+        request(2, 'a', 'First'),
+        request(1, 'b', 'Too early', { status: 'played' }),
+        request(3, 'd', 'Not in the queue'),
+      ],
+      avatarMap: { first: { imageUrl: 'friend.jpg' } } as unknown as AvatarMap,
+    });
+    expect(adders(added)).toEqual(['First', null, 'Second', null]);
+    expect(added[0].addedBy!.imageUrl).toBeNull();
+    // It comes from the playlist too, which nobody added.
+    expect(adders(next)).toEqual([null]);
+  });
+
+  it('gives every song a key that stays when the ones before it are gone', () => {
+    const keys = (queue: string[]) =>
+      queueParts({ ...NOTHING, queueNext: queue.map(item) }).next.map((song) => song.key);
+    const [, second, third] = keys(['x', 'a', 'b', 'a']);
+    expect(keys(['a', 'b', 'a']).slice(0, 2)).toEqual([second, third]);
+    expect(new Set(keys(['a', 'b', 'a'])).size).toBe(3);
+  });
+
+  it('is the one of the Jam while the buttons are for everyone', () => {
+    const avatarMap = { [SELF]: { imageUrl: 'me.jpg' } } as unknown as AvatarMap;
+    const shared = queueParts({ ...NOTHING, jam: JAM, avatarMap });
+    expect(shared.isShared).toBe(true);
+    expect(names(shared.added)).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
+    expect(shared.next).toEqual([]);
+    expect(shared.added.map((song) => song.addedBy)).toEqual([
+      { name: 'Maya', imageUrl: 'maya.jpg' },
+      { name: 'Robin', imageUrl: 'me.jpg' },
+      { name: 'Sam', imageUrl: null },
+      { name: 'Gone', imageUrl: null },
+    ]);
+
+    const left = queueParts({ ...NOTHING, jam: { ...JAM, sync: 'stepped_out' } });
+    expect(left.isShared).toBe(false);
+    expect(names(left.next)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('what the next songs come from', () => {
+  const context = (uri: string, type: string, name: string | null): PlayerContext => ({
+    uri,
+    name,
+    context_type: type,
+    image_url: null,
+  });
+
+  it('is called by its name and leads there if it has a page', () => {
+    const playlist = context('spotify:playlist:abc', 'playlist', 'golden hour');
+    expect(playsFrom(playlist)).toEqual({ name: 'golden hour', uri: 'spotify:playlist:abc' });
+    const liked = context('spotify:user:robin:collection', 'liked_songs', null);
+    expect(playsFrom(liked)).toEqual({ name: 'Liked Songs', uri: liked.uri });
+    const radio = context('spotify:station:track:abc', 'station', 'Nights Radio');
+    expect(playsFrom(radio)).toEqual({ name: 'Nights Radio', uri: null });
+  });
+
+  it('is nothing for a song on its own, and without a name', () => {
+    expect(playsFrom(null)).toBeNull();
+    expect(playsFrom(context('spotify:track:abc', 'track', 'Nights'))).toBeNull();
+    expect(playsFrom(context('spotify:album:abc', 'album', null))).toBeNull();
+    expect(canOpenContext(context('spotify:track:abc', 'track', 'Nights'))).toBe(false);
+  });
+});
+
+describe('friends who do not play', () => {
+  const friend = (name: string, timestamp_ms: number, playing = false) =>
+    ({ user_uri: `spotify:user:${name}`, user_name: name, timestamp_ms, playing }) as LiveFriendItem;
+
+  it('are sorted by when they did, whatever order they come in', () => {
+    const [a, b, c] = [friend('a', 30), friend('b', 20), friend('c', 20)];
+    const names = (friends: LiveFriendItem[]) => earlierFriends(friends).map((f) => f.user_name);
+    expect(names([c, friend('live', 40, true), b, a])).toEqual(['a', 'b', 'c']);
+    expect(names([a, b, c])).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('how long ago', () => {
+  const now = new Date(2026, 11, 25, 12).getTime();
+  const MIN = 60_000;
+
+  it.each([
+    [0, 'now', 'just now'],
+    [4 * MIN + 59_000, '4 min', '4 min ago'],
+    [60 * MIN, '1 h', '1 h ago'],
+    [47 * 60 * MIN, '1 d', '1 d ago'],
+  ])('says it in few letters: %d ms', (before, short, sentence) => {
+    expect(agoText(now - before, now)).toBe(short);
+    expect(agoText(now - before, now, true)).toBe(sentence);
+  });
+
+  it('says the day after a week, and the year after that', () => {
+    expect(agoText(new Date(2026, 10, 3).getTime(), now, true)).toMatch(/3/);
+    expect(agoText(new Date(2025, 10, 3).getTime(), now)).toMatch(/2025/);
+  });
+
+  it('does not count from the future when the clocks differ', () => {
+    expect(agoText(now + 5_000, now)).toBe('now');
+  });
+});

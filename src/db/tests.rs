@@ -3543,7 +3543,7 @@ fn existing_database_rebuild_uses_context_and_time_indexes() {
         .execute_batch(
             "DROP INDEX idx_listen_events_context_time;
          DROP INDEX idx_contexts_uri_nocase;
-         DELETE FROM schema_meta WHERE key = 'dashboard_read_indexes_v1';",
+         DELETE FROM schema_meta WHERE key = 'dashboard_read_indexes_v2';",
         )
         .unwrap();
     drop(db);
@@ -3651,6 +3651,70 @@ fn pair_bridge_uses_the_selected_circles_recording_versions() {
             serde_json::to_value(&full.bridge_for_a).unwrap()
         );
     }
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn listeners_are_counted_per_person_without_skips() {
+    let (dir, db_path) = temp_db_path("listeners");
+    let db = Database::open(&db_path).expect("open");
+    let play = |name: &str, minutes_ago: i64, track: &str, playlist: &str| {
+        let at = local_noon(1) - minutes_ago * 60_000;
+        let mut activity = sample_activity(at, track, &format!("Song {track}"));
+        activity.user.uri = format!("spotify:user:{name}");
+        activity.user.name = name.to_string();
+        activity.track.context.as_mut().expect("context").uri = playlist.to_string();
+        db.insert_listen(&activity).expect("insert");
+        at
+    };
+    play("ines", 90, "spotify:track:a", "spotify:playlist:1");
+    play("ines", 60, "spotify:track:b", "spotify:playlist:1");
+    let last = play("ines", 30, "spotify:track:b", "spotify:playlist:2");
+    play("noah", 20, "spotify:track:a", "spotify:playlist:2");
+    let skipped = play("noah", 10, "spotify:track:b", "spotify:playlist:2");
+    db.conn
+        .execute(
+            "UPDATE listen_events SET was_skipped = 1 WHERE played_at_ms = ?1",
+            params![skipped],
+        )
+        .expect("skip");
+
+    let artist = db
+        .query_listeners(ListenedTo::Artist, "spotify:artist:1")
+        .expect("artist");
+    let counted: Vec<(&str, i64)> = artist
+        .iter()
+        .map(|listener| (listener.user_name.as_str(), listener.plays))
+        .collect();
+    assert_eq!(counted, [("ines", 3), ("noah", 1)]);
+    assert_eq!(artist[0].last_played_ms, last);
+    assert_eq!(
+        artist[0].top_song.as_ref().expect("song").uri,
+        "spotify:track:b"
+    );
+    assert_eq!(
+        db.query_listeners(ListenedTo::Album, "spotify:album:1")
+            .expect("album"),
+        artist
+    );
+
+    let playlist = db
+        .query_listeners(ListenedTo::Playlist, "spotify:playlist:1")
+        .expect("playlist");
+    assert_eq!((playlist.len(), playlist[0].plays), (1, 2));
+
+    let songs = db
+        .query_song_listeners(&[
+            "spotify:track:a".to_string(),
+            "spotify:track:b".to_string(),
+            "spotify:track:nobody".to_string(),
+        ])
+        .expect("songs");
+    assert_eq!(songs["spotify:track:a"].len(), 2);
+    assert_eq!(songs["spotify:track:b"], ["spotify:user:ines"]);
+    assert_eq!(songs.len(), 2);
+
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }

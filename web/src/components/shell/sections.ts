@@ -20,7 +20,11 @@ export const SECTIONS: readonly Section[] = [
     label: 'Library',
     icon: ListMusic,
     tabs: [
-      { value: 'playlists', label: 'Playlists' },
+      { value: 'library', label: 'All' },
+      { value: 'library-playlists', label: 'Playlists' },
+      { value: 'library-albums', label: 'Albums' },
+      { value: 'library-artists', label: 'Artists' },
+      { value: 'playlists', label: 'From friends' },
       { value: 'history', label: 'History' },
     ],
   },
@@ -37,4 +41,15 @@ export const SECTIONS: readonly Section[] = [
 
 export function sectionOf(tab: NavKey): Section | null {
   return SECTIONS.find((section) => section.tabs.some((t) => t.value === tab)) ?? null;
+}
+
+/** The tab of a phone that a page belongs to. In the panel on the left a playlist has its own row. */
+export function tabBarSection(tab: NavKey): SectionKey | null {
+  if (tab === 'artist' || tab === 'album' || tab === 'playlist') return 'library';
+  return sectionOf(tab)?.key ?? null;
+}
+
+/** Jam and party fill the whole place of the page: no search above them, no panel beside them. */
+export function isRoomPage(tab: NavKey): boolean {
+  return tab === 'jam' || tab === 'party';
 }

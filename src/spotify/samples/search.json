@@ -1,0 +1,453 @@
+{
+ "data": {
+  "searchV2": {
+   "topResultsV2": {
+    "itemsV2": [
+     {
+      "item": {
+       "__typename": "ArtistResponseWrapper",
+       "data": {
+        "__typename": "Artist",
+        "profile": {
+         "name": "Daft Punk"
+        },
+        "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi",
+        "visuals": {
+         "avatarImage": {
+          "sources": [
+           {
+            "height": 640,
+            "url": "https://i.scdn.co/image/ab6761610000e5ebd3aa7cc0e419b6c459b08e8e",
+            "width": 640
+           },
+           {
+            "height": 160,
+            "url": "https://i.scdn.co/image/ab6761610000f178d3aa7cc0e419b6c459b08e8e",
+            "width": 160
+           },
+           {
+            "height": 320,
+            "url": "https://i.scdn.co/image/ab67616100005174d3aa7cc0e419b6c459b08e8e",
+            "width": 320
+           }
+          ]
+         }
+        }
+       }
+      }
+     },
+     {
+      "item": {
+       "__typename": "SearchSectionEntity"
+      }
+     },
+     {
+      "item": {
+       "__typename": "TrackResponseWrapper",
+       "data": {
+        "__typename": "Track",
+        "albumOfTrack": {
+         "coverArt": {
+          "sources": [
+           {
+            "height": 300,
+            "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade",
+            "width": 300
+           },
+           {
+            "height": 64,
+            "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade",
+            "width": 64
+           },
+           {
+            "height": 640,
+            "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade",
+            "width": 640
+           }
+          ]
+         },
+         "id": "2noRn2Aes5aoNVsU6iWThc",
+         "name": "Discovery",
+         "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+        },
+        "artists": {
+         "items": [
+          {
+           "profile": {
+            "name": "Daft Punk"
+           },
+           "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+          }
+         ]
+        },
+        "contentRating": {
+         "label": "NONE"
+        },
+        "duration": {
+         "totalMilliseconds": 345186
+        },
+        "id": "2LD2gT7gwAurzdQDQtILds",
+        "name": "Veridis Quo",
+        "playability": {
+         "playable": true
+        },
+        "uri": "spotify:track:2LD2gT7gwAurzdQDQtILds"
+       }
+      }
+     }
+    ]
+   },
+   "tracksV2": {
+    "items": [
+     {
+      "item": {
+       "__typename": "TrackResponseWrapper",
+       "data": {
+        "__typename": "Track",
+        "albumOfTrack": {
+         "coverArt": {
+          "sources": [
+           {
+            "height": 300,
+            "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade",
+            "width": 300
+           },
+           {
+            "height": 64,
+            "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade",
+            "width": 64
+           },
+           {
+            "height": 640,
+            "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade",
+            "width": 640
+           }
+          ]
+         },
+         "id": "2noRn2Aes5aoNVsU6iWThc",
+         "name": "Discovery",
+         "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+        },
+        "artists": {
+         "items": [
+          {
+           "profile": {
+            "name": "Daft Punk"
+           },
+           "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+          }
+         ]
+        },
+        "contentRating": {
+         "label": "NONE"
+        },
+        "duration": {
+         "totalMilliseconds": 345186
+        },
+        "id": "2LD2gT7gwAurzdQDQtILds",
+        "name": "Veridis Quo",
+        "playability": {
+         "playable": true
+        },
+        "uri": "spotify:track:2LD2gT7gwAurzdQDQtILds"
+       }
+      }
+     },
+     {
+      "item": {
+       "__typename": "TrackResponseWrapper",
+       "data": {
+        "__typename": "Track",
+        "albumOfTrack": {
+         "coverArt": {
+          "sources": [
+           {
+            "height": 300,
+            "url": "https://i.scdn.co/image/ab67616d00001e029b9b36b0e22870b9f542d937",
+            "width": 300
+           },
+           {
+            "height": 64,
+            "url": "https://i.scdn.co/image/ab67616d000048519b9b36b0e22870b9f542d937",
+            "width": 64
+           },
+           {
+            "height": 640,
+            "url": "https://i.scdn.co/image/ab67616d0000b2739b9b36b0e22870b9f542d937",
+            "width": 640
+           }
+          ]
+         },
+         "id": "4m2880jivSbbyEGAKfITCa",
+         "name": "Random Access Memories",
+         "uri": "spotify:album:4m2880jivSbbyEGAKfITCa"
+        },
+        "artists": {
+         "items": [
+          {
+           "profile": {
+            "name": "Daft Punk"
+           },
+           "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+          },
+          {
+           "profile": {
+            "name": "Julian Casablancas"
+           },
+           "uri": "spotify:artist:1rAv1GhTQ2rmG94p9lU3rB"
+          }
+         ]
+        },
+        "contentRating": {
+         "label": "NONE"
+        },
+        "duration": {
+         "totalMilliseconds": 337560
+        },
+        "id": "2cGxRwrMyEAp8dEbuZaVv6",
+        "name": "Instant Crush (feat. Julian Casablancas)",
+        "playability": {
+         "playable": true
+        },
+        "uri": "spotify:track:2cGxRwrMyEAp8dEbuZaVv6"
+       }
+      }
+     }
+    ],
+    "totalCount": 440
+   },
+   "albumsV2": {
+    "__typename": "AlbumOrPrereleasePage",
+    "items": [
+     {
+      "__typename": "AlbumResponseWrapper",
+      "data": {
+       "__typename": "Album",
+       "artists": {
+        "items": [
+         {
+          "profile": {
+           "name": "Daft Punk"
+          },
+          "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+         }
+        ]
+       },
+       "coverArt": {
+        "sources": [
+         {
+          "height": 300,
+          "url": "https://i.scdn.co/image/ab67616d00001e029b9b36b0e22870b9f542d937",
+          "width": 300
+         },
+         {
+          "height": 64,
+          "url": "https://i.scdn.co/image/ab67616d000048519b9b36b0e22870b9f542d937",
+          "width": 64
+         },
+         {
+          "height": 640,
+          "url": "https://i.scdn.co/image/ab67616d0000b2739b9b36b0e22870b9f542d937",
+          "width": 640
+         }
+        ]
+       },
+       "date": {
+        "year": 2013
+       },
+       "name": "Random Access Memories",
+       "playability": {
+        "playable": true
+       },
+       "type": "ALBUM",
+       "uri": "spotify:album:4m2880jivSbbyEGAKfITCa"
+      }
+     },
+     {
+      "__typename": "AlbumResponseWrapper",
+      "data": {
+       "__typename": "Album",
+       "artists": {
+        "items": [
+         {
+          "profile": {
+           "name": "Daft Punk"
+          },
+          "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi"
+         }
+        ]
+       },
+       "coverArt": {
+        "sources": [
+         {
+          "height": 300,
+          "url": "https://i.scdn.co/image/ab67616d00001e021e81bff9807a9e629fce5ade",
+          "width": 300
+         },
+         {
+          "height": 64,
+          "url": "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade",
+          "width": 64
+         },
+         {
+          "height": 640,
+          "url": "https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade",
+          "width": 640
+         }
+        ]
+       },
+       "date": {
+        "year": 2001
+       },
+       "name": "Discovery",
+       "playability": {
+        "playable": true
+       },
+       "type": "ALBUM",
+       "uri": "spotify:album:2noRn2Aes5aoNVsU6iWThc"
+      }
+     }
+    ],
+    "totalCount": 197
+   },
+   "artists": {
+    "items": [
+     {
+      "__typename": "ArtistResponseWrapper",
+      "data": {
+       "__typename": "Artist",
+       "profile": {
+        "name": "Daft Punk"
+       },
+       "uri": "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi",
+       "visuals": {
+        "avatarImage": {
+         "sources": [
+          {
+           "height": 640,
+           "url": "https://i.scdn.co/image/ab6761610000e5ebd3aa7cc0e419b6c459b08e8e",
+           "width": 640
+          },
+          {
+           "height": 160,
+           "url": "https://i.scdn.co/image/ab6761610000f178d3aa7cc0e419b6c459b08e8e",
+           "width": 160
+          },
+          {
+           "height": 320,
+           "url": "https://i.scdn.co/image/ab67616100005174d3aa7cc0e419b6c459b08e8e",
+           "width": 320
+          }
+         ]
+        }
+       }
+      }
+     },
+     {
+      "__typename": "ArtistResponseWrapper",
+      "data": {
+       "__typename": "Artist",
+       "profile": {
+        "name": "Gorillaz"
+       },
+       "uri": "spotify:artist:3AA28KZvwAUcZuOKwyblJQ",
+       "visuals": {
+        "avatarImage": {
+         "sources": [
+          {
+           "height": 640,
+           "url": "https://i.scdn.co/image/ab6761610000e5ebdd5b57b40cf2aaeccd07835e",
+           "width": 640
+          },
+          {
+           "height": 160,
+           "url": "https://i.scdn.co/image/ab6761610000f178dd5b57b40cf2aaeccd07835e",
+           "width": 160
+          },
+          {
+           "height": 320,
+           "url": "https://i.scdn.co/image/ab67616100005174dd5b57b40cf2aaeccd07835e",
+           "width": 320
+          }
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "totalCount": 115
+   },
+   "playlists": {
+    "items": [
+     {
+      "__typename": "PlaylistResponseWrapper",
+      "data": {
+       "__typename": "Playlist",
+       "description": "",
+       "format": "",
+       "images": {
+        "items": [
+         {
+          "sources": [
+           {
+            "height": null,
+            "url": "https://image-cdn-fa.spotifycdn.com/image/ab67706c0000da84bb071380835cf25eafa2f681",
+            "width": null
+           }
+          ]
+         }
+        ]
+       },
+       "name": "Playlist 1",
+       "ownerV2": {
+        "__typename": "UserResponseWrapper",
+        "data": {
+         "__typename": "User",
+         "name": "Sam",
+         "socialHandle": null,
+         "uri": "spotify:user:sam",
+         "username": "sam"
+        }
+       },
+       "uri": "spotify:playlist:1111111111111111111111"
+      }
+     },
+     {
+      "__typename": "PlaylistResponseWrapper",
+      "data": {
+       "__typename": "Playlist",
+       "description": "",
+       "format": "",
+       "images": {
+        "items": [
+         {
+          "sources": [
+           {
+            "height": null,
+            "url": "https://image-cdn-fa.spotifycdn.com/image/ab67706c0000da84659d99501ba086df5c748704",
+            "width": null
+           }
+          ]
+         }
+        ]
+       },
+       "name": "Playlist 2",
+       "ownerV2": {
+        "__typename": "UserResponseWrapper",
+        "data": {
+         "__typename": "User",
+         "name": "Sam",
+         "socialHandle": null,
+         "uri": "spotify:user:sam",
+         "username": "sam"
+        }
+       },
+       "uri": "spotify:playlist:2222222222222222222222"
+      }
+     }
+    ],
+    "totalCount": 203
+   }
+  }
+ }
+}

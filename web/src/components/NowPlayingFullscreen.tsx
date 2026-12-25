@@ -6,6 +6,9 @@ import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { canOpenContext } from '@/components/side/playsFrom';
+import { ArtistLinks, SongTitleLink, ThingLink } from '@/components/side/ThingLink';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import {
@@ -291,6 +294,15 @@ function NowPlayingView({
   useEffect(() => () => onChromeVisibleChange?.(true), [onChromeVisibleChange]);
 
   const close = useCallback(() => onClose(), [onClose]);
+  const { open } = useLibraryNav();
+  /** The page is under this view. */
+  const openThing = useCallback(
+    (uri: string) => {
+      close();
+      open(uri);
+    },
+    [close, open],
+  );
   useDocumentFullscreen(close);
 
   // Focus the view itself (not a button) so Space keeps toggling playback.
@@ -301,7 +313,7 @@ function NowPlayingView({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        // An open popover (queue, devices…) takes this Esc for itself. Listening in the capture
+        // An open popover (devices, text…) takes this Esc for itself. Listening in the capture
         // phase lets us see the popover before its own handler closes and unmounts it.
         if (document.querySelector('.bside-popover')) return;
         event.preventDefault();
@@ -476,8 +488,12 @@ function NowPlayingView({
               <CoverArt src={track.cover_url} alt="" size="fluid" className="rounded-none" />
             </motion.div>
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-white">{track.name}</div>
-              <div className="truncate text-[13px] text-white/65">{track.all_artists}</div>
+              <div className="truncate text-sm font-semibold text-white">
+                <SongTitleLink track={track} onOpen={openThing} />
+              </div>
+              <div className="truncate text-[13px] text-white/65">
+                <ArtistLinks track={track} onOpen={openThing} />
+              </div>
             </div>
           </div>
         ) : (
@@ -486,7 +502,14 @@ function NowPlayingView({
             {contextLabel && (
               <>
                 <div className="text-[12px] text-white/60">Playing from</div>
-                <div className="truncate text-sm font-semibold text-white">{contextLabel}</div>
+                <div className="truncate text-sm font-semibold text-white">
+                  <ThingLink
+                    uri={canOpenContext(player.context) ? player.context?.uri : null}
+                    onOpen={openThing}
+                  >
+                    {contextLabel}
+                  </ThingLink>
+                </div>
               </>
             )}
           </div>
@@ -496,7 +519,10 @@ function NowPlayingView({
       </header>
       {track && arrangement === 'text' && (
         <p className="relative z-10 truncate px-6 pt-1 text-sm text-white/65 sm:hidden">
-          <span className="font-semibold text-white">{track.name}</span> {track.all_artists}
+          <span className="font-semibold text-white">
+            <SongTitleLink track={track} onOpen={openThing} />
+          </span>{' '}
+          <ArtistLinks track={track} onOpen={openThing} />
         </p>
       )}
 
@@ -580,7 +606,7 @@ function NowPlayingView({
                             : 'line-clamp-2 text-2xl leading-tight break-words sm:text-[max(34px,min(3.4vw,5.4vh))]',
                         )}
                       >
-                        {track.name}
+                        <SongTitleLink track={track} onOpen={openThing} />
                       </h2>
                       <p
                         className={cn(
@@ -590,7 +616,7 @@ function NowPlayingView({
                             : 'mt-2 text-base sm:text-[max(18px,min(1.5vw,2.4vh))]',
                         )}
                       >
-                        {track.all_artists}
+                        <ArtistLinks track={track} onOpen={openThing} />
                       </p>
 
                       {hostChip}

@@ -363,6 +363,7 @@ fn start_own_bside(
             updates: Some(Arc::clone(&updates)),
             server_choice: server_choice.clone(),
             autostart: config.autostart,
+            library: None,
             relay_until: Some(shutdown_rx.clone()),
         },
     );

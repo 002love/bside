@@ -7,6 +7,7 @@
 //! * [`art`] — real covers and artist photos (downloaded and cached), embedded profile
 //!   pictures, served same-origin under `/demo-art/`.
 //! * [`live`] — simulated On Air feed driving `LiveHub`, `ListenAlongManager` and `PlayTracker`.
+//! * [`library`] — invented playlists and folders, and search over the catalog.
 //! * [`player`] — simulated Spotify Connect player plus a demo-only middleware answering the
 //!   endpoints that would otherwise call Spotify.
 //!
@@ -16,6 +17,7 @@
 pub mod art;
 pub mod dataset;
 mod friends;
+mod library;
 pub mod live;
 pub mod player;
 pub mod rng;
@@ -49,6 +51,7 @@ use crate::web::{
 
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
 use dataset::Catalog;
+use library::DemoLibrary;
 use live::LiveSim;
 use player::{
     DemoListenAlongAdapter, DemoPartyAdapter, DemoPlayer, InterceptState, intercept_spotify_calls,
@@ -250,6 +253,7 @@ impl DemoRuntime {
                 server_choice: None,
                 autostart: None,
                 password: None,
+                library: Some(Arc::new(DemoLibrary::new(Arc::clone(&self.catalog)))),
                 relay_until,
             },
         );

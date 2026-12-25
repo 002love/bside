@@ -25,8 +25,8 @@ export interface AccountBadgeProps {
   onConnectSpotify?: () => void;
   onSignedOut?: () => void;
   onOpenSettings?: () => void;
-  layout?: 'compact' | 'sidebar';
-  className?: string;
+  /** `strip` is the picture alone. */
+  layout?: 'strip' | 'sidebar';
 }
 
 export function AccountBadge({
@@ -37,8 +37,8 @@ export function AccountBadge({
   onSignedOut,
   onOpenSettings,
   layout = 'sidebar',
-  className,
 }: AccountBadgeProps) {
+  const isStrip = layout === 'strip';
   const [open, setOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -74,20 +74,20 @@ export function AccountBadge({
 
   if (!profile || signedOut) {
     return (
-      <div className={cn('relative', layout === 'sidebar' ? 'w-full' : 'inline-block', className)}>
-        <Button
-          type="button"
-          size="md"
-          onClick={handleConnectSpotify}
-          className={cn(
-            'border-transparent bg-[#1db954] text-[#051209] hover:bg-[#22cc5e]',
-            layout === 'sidebar' && 'w-full justify-center',
-          )}
-        >
-          <LogIn className="h-3.5 w-3.5" />
-          <span>Connect Spotify</span>
-        </Button>
-      </div>
+      <Button
+        type="button"
+        size="md"
+        onClick={handleConnectSpotify}
+        aria-label="Connect Spotify"
+        title={isStrip ? 'Connect Spotify' : undefined}
+        className={cn(
+          'justify-center border-transparent bg-[#1db954] text-[#051209] hover:bg-[#22cc5e]',
+          isStrip ? 'h-10 w-10 px-0' : 'w-full',
+        )}
+      >
+        <LogIn className="h-3.5 w-3.5" />
+        {!isStrip && <span>Connect Spotify</span>}
+      </Button>
     );
   }
 
@@ -96,50 +96,41 @@ export function AccountBadge({
   const profileUrl = spotifyProfileUrl(profile.username);
 
   return (
-    <div
-      ref={containerRef}
-      className={cn('relative', layout === 'sidebar' ? 'w-full' : 'inline-block', className)}
-    >
+    <div ref={containerRef} className={cn('relative', !isStrip && 'w-full')}>
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="dialog"
+        aria-label={isStrip ? `Your account, ${displayName}` : undefined}
+        title={isStrip ? displayName : undefined}
         className={cn(
-          'tactile-press flex items-center gap-2.5 rounded-[9px] text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] cursor-pointer',
-          layout === 'sidebar'
-            ? 'w-full px-2 py-2 hover:bg-[var(--bg-hover)]'
-            : 'h-8 border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-1 pr-2.5 pl-1.5 hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]',
-          open && 'bg-[var(--bg-active)]',
+          'tactile-press flex cursor-pointer items-center text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+          isStrip
+            ? 'justify-center rounded-full p-1'
+            : 'w-full gap-3 rounded-[9px] px-2 py-2 hover:bg-[var(--bg-hover)]',
+          open && !isStrip && 'bg-[var(--bg-active)]',
         )}
       >
         <UserAvatar
           name={displayName}
           imageUrl={profile.image_url}
-          size={layout === 'sidebar' ? 'md' : 'sm'}
+          size="md"
           isSelf
           isLive={isListening}
           ringColor={isListening ? livePalette.accent : undefined}
+          className="h-[34px] w-[34px]"
         />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-medium text-[var(--ink-primary)]">
-            {displayName}
-          </div>
-          {layout === 'sidebar' && (
-            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] text-[var(--ink-muted)]">
-              {isListening ? (
-                <>
-                  <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
-                  <span className="truncate text-[var(--ink-secondary)]">{liveItem?.track_name}</span>
-                </>
-              ) : (
-                <span className="truncate">@{profile.username}</span>
-              )}
-            </div>
-          )}
-        </div>
-        {layout === 'sidebar' && (
-          <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+        {!isStrip && (
+          <>
+            <span className="min-w-0 flex-1 leading-[1.4]">
+              <span className="block truncate text-[14px] text-white">{displayName}</span>
+              <span className="block truncate text-[13px] text-[var(--ink-body)]">
+                {isListening ? liveItem?.track_name : `@${profile.username}`}
+              </span>
+            </span>
+            <ChevronsUpDown className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+          </>
         )}
       </button>
 
@@ -147,7 +138,7 @@ export function AccountBadge({
         open={open}
         onClose={closePopover}
         anchorRef={containerRef}
-        align={layout === 'sidebar' ? 'start' : 'end'}
+        align="start"
         preferredWidth={264}
         role="dialog"
         aria-label="Connected Spotify account"

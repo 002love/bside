@@ -1,6 +1,7 @@
 pub(super) mod auth;
 pub(super) mod autostart;
 pub(super) mod jam;
+pub(super) mod library;
 pub(super) mod listen_along;
 pub(super) mod live;
 pub(super) mod notifications;
