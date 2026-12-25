@@ -25,6 +25,7 @@ use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::pictures::PictureStore;
 use crate::soloist::SoloistManager;
 use crate::spotify::TransportPreference;
 use crate::update::{Distribution, UpdateHub};
@@ -267,6 +268,7 @@ async fn show_bside_of(
         Arc::clone(&updates),
         config.autostart.clone(),
         Some(Arc::clone(&soloist)),
+        PictureStore::beside(&config.db_path),
     );
     let task = serve(listener, app, shutdown_rx, Some(notices));
     Ok(EmbeddedServerHandle {
@@ -389,6 +391,7 @@ async fn start_own_bside(
             server_choice: server_choice.clone(),
             autostart: config.autostart,
             soloist: soloist.clone(),
+            pictures: None,
             library: None,
             relay_until: Some(shutdown_rx.clone()),
         },

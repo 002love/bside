@@ -1342,7 +1342,8 @@ function Rebuilt({
                       trackData && songsText(tracks.length),
                       selectedContext && playsText(selectedContext.total_plays),
                       totalDurationMs > 0 && formatTotalTime(totalDurationMs),
-                      selectedContext?.last_seen_ms &&
+                      activeLiveListeners.length === 0 &&
+                        selectedContext?.last_seen_ms &&
                         `last played ${formatRelativeTime(selectedContext.last_seen_ms)}`,
                     ]
                       .filter(Boolean)

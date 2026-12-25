@@ -5,8 +5,10 @@ import {
   DEFAULT_REDIRECT_URI,
   fetchAuthStatus,
   startSignIn,
+  type AuthStatus,
   type SignInLink,
 } from '@/lib/authApi';
+import { NO_ANSWER, wordsOf } from '@/lib/noAnswer';
 import type { AccountProfile } from '@/types/api';
 
 const STATUS_POLL_MS = 1000;
@@ -56,7 +58,7 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
       setLink(next);
       setLinkError(null);
     } catch (err) {
-      setLinkError(err instanceof Error ? err.message : 'bside is not responding.');
+      setLinkError(wordsOf(err, NO_ANSWER));
     } finally {
       loadingLinkRef.current = false;
     }
@@ -77,6 +79,8 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
 
   const finished = connected && profile != null;
   const hasLink = link != null;
+  /** What there was before this sign-in: only what comes after it counts. */
+  const beforeRef = useRef<Pick<AuthStatus, 'authenticated' | 'signIns'> | null>(null);
   useEffect(() => {
     if (finished) return;
     let active = true;
@@ -84,7 +88,12 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
       try {
         const status = await fetchAuthStatus();
         if (!active) return;
-        if (status.authenticated) {
+        beforeRef.current ??= status;
+        const before = beforeRef.current;
+        const isSignedIn =
+          connectedRef.current ||
+          (status.authenticated && (!before.authenticated || status.signIns > before.signIns));
+        if (isSignedIn) {
           setProfile(status.profile);
           markConnected();
         } else if (hasLink && !status.inProgress && !loadingLinkRef.current) {
@@ -95,6 +104,7 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
         // The next check may get through.
       }
     };
+    if (beforeRef.current === null) void check();
     const timer = window.setInterval(() => void check(), STATUS_POLL_MS);
     return () => {
       active = false;
@@ -112,7 +122,7 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
         await completeSignIn(value);
         markConnected();
       } catch (err) {
-        setSubmitError(err instanceof Error ? err.message : 'That did not work. Try again.');
+        setSubmitError(wordsOf(err, 'That did not work. Try again.'));
       } finally {
         setSubmitting(false);
       }

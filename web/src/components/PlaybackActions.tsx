@@ -282,9 +282,11 @@ export const ListenAlongButton = memo(function ListenAlongButton({
           ? 'Out of sync'
           : listenAlong.status === 'host_paused'
             ? 'Host paused'
-            : listenAlong.status === 'error'
-              ? 'Sync error'
-              : 'Listening along'
+            : listenAlong.status === 'paused'
+              ? 'You paused'
+              : listenAlong.status === 'error'
+                ? 'Sync error'
+                : 'Listening along'
     : isIdleTarget
       ? 'Wait & listen'
       : 'Listen along';
@@ -352,7 +354,7 @@ export const ListenAlongButton = memo(function ListenAlongButton({
               : undefined
           }
           className={cn(
-            'tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-medium transition-colors',
+            'tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors',
             following
               ? 'border-[var(--accent-ember)]/60 bg-[var(--accent-ember-soft)] text-[var(--accent-ember)]'
               : 'border-white/[0.08] bg-white/[0.04] text-[var(--ink-secondary)] hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white',
@@ -387,7 +389,7 @@ export const ListenAlongButton = memo(function ListenAlongButton({
             : undefined
         }
         className={cn(
-          'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium backdrop-blur-md transition-colors',
+          'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors',
           following
             ? 'border-[var(--accent-ember)] bg-black/45 text-[var(--accent-ember)]'
             : 'border-white/15 bg-black/30 text-white hover:border-white/30 hover:bg-black/50',

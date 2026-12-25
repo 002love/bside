@@ -33,6 +33,7 @@ pub use server::{
 pub(crate) use api::jam::{JamCommands, player_commands_for_the_room};
 pub(crate) use error::player_error_response;
 pub(crate) use live::sort_live_friends;
+pub(crate) use relay::read_capped;
 pub(crate) use player_hub::{
     live_friend_to_observation, player_error_to_listen_along_error, player_snapshot_to_observation,
 };

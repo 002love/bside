@@ -4,11 +4,16 @@
 `bside` is a **true-dark, full-bleed desktop music studio** (Spotify Desktop × Apple Music macOS × Linear). Content paints directly across the full width of the canvas with **vivid, unmistakable dynamic accent colors extracted from real track/playlist/profile artwork**.
 
 ### Structure
-- Four sections, defined in `web/src/components/shell/sections.ts`: **Now**, **Friends**, **Library** (All, Playlists, Albums, Artists, From friends, History), **You** (Stats, Taste match). They are in the left panel on a computer and in the bottom tabs on phones. New features go into one of them, not next to them. Artists, albums and playlists have pages of their own, which belong to Library.
-- Listen along, Jam and Party queue are actions. They start from a friend, from Now or from the player, and appear in the left panel only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
+- Four sections, defined in `web/src/components/shell/sections.ts`: **Home**, **Friends** (Everyone, Activity), **Library** (All, Playlists, Albums, Artists, From friends, History), **You** (Stats, Taste match). They are in the left panel on a computer and in the bottom tabs on phones. New features go into one of them, not next to them. Artists, albums and playlists have pages of their own, which belong to Library.
+- **Home** is one's own music to go on with, one row of friends who play, and what they all play this week. It has no numbers and no feed: those are in Friends and You.
+- **Friends** is everyone at once, those who play as records on top. A person has a page like an artist, with their picture on the record (`friend/FriendTop.tsx`).
+- Listen along, Jam and Party queue are actions. They start from a friend, from Home or from the player, and appear in the left panel only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
 - A room shows people and music. Everything that can be set about it, and its end, waits behind three dots (`room/RoomMenu.tsx`). Its start page has no settings either.
 - A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button over the page. Any website can open such a link, so it never does anything by itself, asks no server that this bside does not use anyway, and ignores a click in its first moments.
 - Clicking a person always opens their page. It never filters the current view.
+- Pressing the open section or page once more starts it from the beginning, also from inside a folder.
+- When bside itself does not answer, one line above everything says so (`GoneStrip`), and nobody is shown as playing. Everything that fails says who did not answer, bside or Spotify, and never the words of the browser.
+- Space pauses, also after a click on a button. Whatever lies on top of the page has the keys until it is gone (`lib/onTop.ts`).
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
 - A new version of bside is one quiet line of text above the account in the left panel (`UpdateNotice`), an icon with a tooltip when that is shrunk or when there is no panel, or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
@@ -29,7 +34,7 @@
 ### The Second Look (`web/src/components/shell/WideFrame.tsx`)
 - **Settings → Look** switches between the panels and a big record (`lib/appLook.ts`, kept on each device). The panels are the default. Phones and windows under 1024px have a layout of their own and no such choice.
 - There are no side panels. One row above the pages has what is otherwise in them (`TopRow.tsx`): the sections as words, what is running, back and forward, the search, the faces of friends who play right now with a ring in the color of the cover, a new version as an icon, the settings and the account. The row is the same on every page, also in a Jam and at a party.
-- Playlists, folders and pins are in Library. The queue button opens the right panel over the page, the lyrics cover everything but the player.
+- Playlists, folders and pins are in Library, where the pins come first. The queue button opens the right panel over the page, the lyrics cover everything but the player.
 - A page never asks which look it is in. It may ask whether it is on a stage (`useStage()`), which means that the frame gives it the whole window. Then sleeve and record take half of the page, the songs scroll next to them and the record stays in place (`ThingTop.tsx`). In that frame `cqh` is the height of the page.
 - Something new in the left panel needs a place in the row or in Library as well. Something that runs comes from `useRunning`, which both show.
 
@@ -56,7 +61,7 @@
 4. **Cardless by Default**:
    - Do NOT wrap lists, tables, charts, or directories in `.bside-card` boxes!
    - Paint lists, tracklists, history streams, and charts directly on the deep dark `#09090b` canvas using clean spacing, subtle `1px solid rgba(255,255,255,0.075)` hairlines, and crisp `hover:bg-white/[0.055]` row feedback.
-   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends on Now have no box: the cover and the record coming out of it, with the friend on its label, are the card (`now/LiveCard.tsx`). The rooms are records too: in a Jam everyone sits on the rim, with a ring in the color of the cover when they hear the same (`jam/JamRecord.tsx`), and at a party the sleeve is the QR code (`party/PartyStage.tsx`). They have no gradient. The paper of a QR code takes the color of the cover and stays light enough to scan (`lib/tintedPaper.ts`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
+   - Reserve enclosed surfaces strictly for floating popovers, inputs, or compact interactive spotlights where separation truly helps. Friends who play have no box: the cover and the record coming out of it, with the friend on its label, are the card (`friends/LiveCard.tsx`). The rooms are records too: in a Jam everyone sits on the rim, with a ring in the color of the cover when they hear the same (`jam/JamRecord.tsx`), and at a party the sleeve is the QR code (`party/PartyStage.tsx`). They have no gradient. The paper of a QR code takes the color of the cover and stays light enough to scan (`lib/tintedPaper.ts`). A control that repeats on every card is quiet (`#1b1b21`) and turns white under the pointer.
 5. **Real Dynamic Accent Colors Everywhere (`web/src/lib/extractColor.ts`)**:
    - Use `useCoverAccent(imageUrl, seed, spotifyColorInt)` on tracks, playlists, and friend profiles!
    - Spread the extracted `palette.accent` color directly to:
@@ -118,7 +123,7 @@
 - One view for all places: over the page in the window, next to the cover or alone in the fullscreen player, and small in the settings. Its text is sized by its own width (`LyricsRoom`), never by the window's breakpoints, and everything inside is in `em` so that it grows along.
 - How lyrics look is kept in `useLyricsPrefs`, per device. `LyricsOptions` is the only place with the controls. The settings and the popover next to the lyrics both show it.
 - In the window they lie over the page that is open, and going anywhere puts them away. They are not a fifth section.
-- There are two looks, and both have to work everywhere: `LyricsView` with all lines, which is the default, and `RecordLyrics` with one line on a record as large as the room. The record is the one from the Now page, with you on its label, or whoever you listen along with. Its sizes are all in `--u` (index.css).
+- There are two looks, and both have to work everywhere: `LyricsView` with all lines, which is the default, and `RecordLyrics` with one line on a record as large as the room. The record is the one from the Friends page, with you on its label, or whoever you listen along with. Its sizes are all in `--u` (index.css).
 - The one line being sung is white and larger. The others get darker with every line. No glow, and nothing behind the text.
 - The background is `CoverBackdrop`: the light of the cover, its one color, or black, as the listener chooses. Its colors come from `lib/coverColors.ts` and are never made up, so a grey cover stays grey. `accent` is only for small things, as it is brighter than the cover.
 - The light of the cover is a 64 px picture, blurred once in JavaScript and moved with transforms. Never blur a cover with a CSS filter behind something that moves.

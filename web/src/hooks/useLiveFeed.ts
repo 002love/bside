@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listenToServer } from '@/lib/appStream';
 import { reportIfLocked } from '@/lib/passwordApi';
+import { useServerGone } from '@/lib/serverReach';
 import type { LiveSnapshot } from '@/types/api';
 
 const FALLBACK_POLL_MS = 15_000;
@@ -145,9 +146,19 @@ export function useLiveFeed({
     };
   }, [commitSnapshot, fetchSnapshot]);
 
+  // Who still plays is not known without bside.
+  const isGone = useServerGone();
+  const known = useMemo(
+    () =>
+      isGone && snapshot
+        ? { ...snapshot, friends: snapshot.friends.map((friend) => ({ ...friend, playing: false })) }
+        : snapshot,
+    [isGone, snapshot],
+  );
+
   return useMemo(
-    () => ({ snapshot, loading, polling, now, pollNow }),
-    [snapshot, loading, polling, now, pollNow],
+    () => ({ snapshot: known, loading, polling, now, pollNow }),
+    [known, loading, polling, now, pollNow],
   );
 }
 

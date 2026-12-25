@@ -97,3 +97,26 @@ it('gives the connection back while the page is only kept to go back to', () => 
   FakeEventSource.open[0].say('player', 'again');
   expect(player).toHaveBeenCalledWith('again');
 });
+
+it('gives the connection back while nobody looks at the tab', () => {
+  const look = (state: DocumentVisibilityState) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const player = vi.fn();
+  listen({ on: { player } });
+  look('hidden');
+  vi.advanceTimersByTime(3_000);
+  look('visible');
+  vi.advanceTimersByTime(10_000);
+  expect(FakeEventSource.open).toHaveLength(1);
+
+  look('hidden');
+  vi.advanceTimersByTime(5_000);
+  expect(FakeEventSource.open).toHaveLength(0);
+  look('visible');
+  expect(FakeEventSource.open).toHaveLength(1);
+  FakeEventSource.open[0].say('player', 'again');
+  expect(player).toHaveBeenCalledWith('again');
+  vi.restoreAllMocks();
+});

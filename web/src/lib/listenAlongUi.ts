@@ -85,6 +85,13 @@ export function formatListenAlongStatus(
         tone: 'default',
         description: 'Waiting for the host to resume or start a new track.',
       };
+    case 'paused':
+      return {
+        label: 'You paused',
+        shortLabel: 'You paused',
+        tone: 'default',
+        description: 'It stays paused until you press play. Then you are back with them.',
+      };
     case 'diverged': {
       if (driftMs != null && Math.abs(driftMs) >= 500) {
         const secs = (Math.abs(driftMs) / 1000).toFixed(1);

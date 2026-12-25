@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::soloist::audio_devices::AudioOutputDevice;
 use crate::soloist::{
     SOLOIST_DASHBOARD_URL, SoloistManager, SoloistSettingsPatch, SoloistStateSnapshot,
+    validate_api_key,
 };
 use crate::web::error::{ApiError, internal_error};
 
@@ -106,18 +107,19 @@ pub(in crate::web) async fn api_soloist_save_key(
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
+    if let Err(err) = validate_api_key(&req.api_key) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: err.to_string(),
+                code: Some("invalid_api_key".to_string()),
+                retry_after_secs: None,
+            }),
+        ));
+    }
     let snap = to_the_end(async move { soloist.save_key(req.api_key, req.enable).await })
         .await
-        .map_err(|err| {
-            (
-                StatusCode::BAD_REQUEST,
-                Json(ApiError {
-                    error: err.to_string(),
-                    code: Some("invalid_api_key".to_string()),
-                    retry_after_secs: None,
-                }),
-            )
-        })?;
+        .map_err(internal_error)?;
     Ok(Json(snap))
 }
 

@@ -36,7 +36,7 @@ const arrows = () => [router.canGoBack, router.canGoForward];
 
 beforeEach(async () => {
   window.sessionStorage.clear();
-  window.history.pushState(null, '', '/live');
+  window.history.pushState(null, '', '/');
   await open();
 });
 
@@ -90,7 +90,7 @@ describe('the steps in the history', () => {
     expect(arrows()).toEqual([true, false]);
 
     await travel(router.goBack);
-    expect(router.activeTab).toBe('live');
+    expect(router.activeTab).toBe('home');
     expect(arrows()).toEqual([false, true]);
   });
 

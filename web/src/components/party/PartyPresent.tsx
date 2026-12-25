@@ -7,6 +7,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { PixelEq } from '@/components/PixelEq';
 import { QrCode } from '@/components/QrCode';
 import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { SPACE_PLAYS } from '@/hooks/useSpaceKey';
 import type { AccentPalette } from '@/lib/extractColor';
 import { tintedPaper } from '@/lib/tintedPaper';
 
@@ -46,11 +47,11 @@ function PresentSurface({
   isPaused,
   latest,
 }: PartyPresentProps) {
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeRef.current?.focus({ preventScroll: true });
+    surfaceRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -68,6 +69,9 @@ function PresentSurface({
 
   return (
     <motion.div
+      ref={surfaceRef}
+      tabIndex={-1}
+      {...{ [SPACE_PLAYS]: '' }}
       role="dialog"
       aria-modal="true"
       aria-label={`Join ${roomName}`}
@@ -80,7 +84,7 @@ function PresentSurface({
         opacity: 0,
         transition: { duration: MOTION_DURATION.overlayExit, ease: EASE_SMOOTH_OUT },
       }}
-      className="edge-x edge-b fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-white"
+      className="edge-x edge-b fixed inset-0 z-[90] flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-white outline-none"
     >
       <AmbientArtGlow palette={palette} intensity="vivid" />
 
@@ -90,7 +94,6 @@ function PresentSurface({
           <span>bside</span>
         </div>
         <button
-          ref={closeRef}
           type="button"
           onClick={onClose}
           className="tactile-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-[10px] px-3 text-[13px] font-medium text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"

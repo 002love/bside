@@ -75,6 +75,10 @@ export function entryItems(entries: readonly LibraryEntry[]): LibraryItem[] {
   );
 }
 
+/** Playlists that are pinned, in the order they were given. */
+export const pinItems = (pins: readonly PlaylistCard[]): LibraryItem[] =>
+  entryItems(pins.map((card) => ({ ...card, type: 'playlist' })));
+
 export function albumItems(
   albums: readonly AlbumCard[],
   { isMixed }: { isMixed: boolean },

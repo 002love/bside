@@ -16,7 +16,7 @@ export interface SectionBarProps {
 }
 
 /**
- * Title of a section with several pages, those pages as words beside it, and the controls they share.
+ * Title of a section, its pages as words beside it if there are several, and the controls they share.
  * The words scroll sideways where there is no room; the controls go below them before that is needed.
  */
 export const SectionBar = memo(function SectionBar({
@@ -31,9 +31,9 @@ export const SectionBar = memo(function SectionBar({
 
   // The open page has to be among the words one sees, also when it was opened from elsewhere.
   useLayoutEffect(() => {
-    const words = wordsRef.current!;
-    const active = words.querySelector<HTMLElement>('[aria-current]');
-    if (!active) return;
+    const words = wordsRef.current;
+    const active = words?.querySelector<HTMLElement>('[aria-current]');
+    if (!words || !active) return;
     const box = words.getBoundingClientRect();
     const word = active.getBoundingClientRect();
     if (word.left >= box.left && word.right <= box.right) return;
@@ -64,29 +64,33 @@ export const SectionBar = memo(function SectionBar({
         >
           {section.label}
         </h1>
-        <nav
-          ref={wordsRef}
-          aria-label={`Pages in ${section.label}`}
-          className={cn(
-            'flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-            hasShortControls && 'max-sm:order-1 max-sm:basis-full',
-          )}
-        >
-          {section.tabs.map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              aria-current={value === activeTab ? 'page' : undefined}
-              onClick={() => onTabChange(value)}
-              className={cn(
-                'h-10 shrink-0 cursor-pointer rounded-[6px] text-[14px] whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-inset',
-                value === activeTab ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+        {section.tabs.length > 1 && (
+          <nav
+            ref={wordsRef}
+            aria-label={`Pages in ${section.label}`}
+            className={cn(
+              'flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+              // On to the edge of the screen, where the next word looks in if there are too many.
+              hasShortControls &&
+                'max-sm:order-1 max-sm:-mx-5 max-sm:basis-[calc(100%+2.5rem)] max-sm:gap-[18px] max-sm:px-5',
+            )}
+          >
+            {section.tabs.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                aria-current={value === activeTab ? 'page' : undefined}
+                onClick={() => onTabChange(value)}
+                className={cn(
+                  'h-10 shrink-0 cursor-pointer rounded-[6px] text-[14px] whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-inset',
+                  value === activeTab ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
       {children}
     </header>

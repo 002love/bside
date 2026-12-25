@@ -2,7 +2,7 @@
 
 You and your friends hear the same song at the same time, and share one queue. Everyone listens in their own Spotify, with their own bside and Spotify Premium. You do not have to follow each other.
 
-1. Press **Start a Jam** on the Now page. The room opens at once. **Invite** copies the link for your friends.
+1. Press **Start a Jam** on Home. The room opens at once. **Invite** copies the link for your friends.
 2. They open the link and press **Listen in bside**. Their bside comes up, shows who is there and what plays, and asks whether to join. Opening a link never joins by itself.
 3. Play something. The Spotify of the person who started the Jam leads, the others follow.
 

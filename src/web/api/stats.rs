@@ -13,8 +13,8 @@ use super::query::{
     parse_opt_usize, parse_users_filter, run_db_read,
 };
 use crate::db::{
-    Database, FeedItem, FriendSummary, ListenRecord, OverlapOptions, PreviousPeriodSummary,
-    ProfileEvent, RebuiltTrack, StatsSummary, StoredProfile, spotify_uri_to_url,
+    Database, FeedItem, FriendSummary, ListenKind, ListenRecord, OverlapOptions,
+    PreviousPeriodSummary, ProfileEvent, RebuiltTrack, StatsSummary, StoredProfile, spotify_uri_to_url,
 };
 use crate::web::error::ApiError;
 use crate::web::live::AccountProfile;
@@ -73,6 +73,9 @@ pub(in crate::web) struct FeedQuery {
     limit: Option<String>,
 }
 
+/// The page asks for 50 at a time, an export for as many as this.
+const MAX_HISTORY_PAGE: usize = 1_000;
+
 #[derive(Debug, Deserialize)]
 pub(in crate::web) struct HistoryQuery {
     users: Option<String>,
@@ -81,6 +84,7 @@ pub(in crate::web) struct HistoryQuery {
     limit: Option<String>,
     offset: Option<String>,
     q: Option<String>,
+    kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -337,12 +341,18 @@ pub(in crate::web) async fn api_history(
 ) -> Result<Json<ApiHistoryResponse>, (StatusCode, Json<ApiError>)> {
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
-    let limit = parse_opt_usize(query.limit).unwrap_or(50).min(200);
+    let limit = parse_opt_usize(query.limit).unwrap_or(50).min(MAX_HISTORY_PAGE);
     let offset = parse_offset_usize(query.offset);
     let q = clean_opt_str(query.q);
+    let kind = match query.kind.as_deref() {
+        Some("completed") => ListenKind::Completed,
+        Some("skipped") => ListenKind::Skipped,
+        Some("repeats") => ListenKind::Repeats,
+        _ => ListenKind::All,
+    };
 
     let response = run_db_read(state.readers, move |db| {
-        let page = db.query_history_paginated(&users, days, q.as_deref(), limit, offset)?;
+        let page = db.query_history_paginated(&users, days, q.as_deref(), kind, limit, offset)?;
         let items = enrich_listen_records(db, page.items)?;
         Ok(ApiHistoryResponse {
             items,

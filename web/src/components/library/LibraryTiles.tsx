@@ -98,15 +98,18 @@ export function DjTile() {
   );
 }
 
-/** Like any other tile, with a sign that pins it to the panel on the left. */
+/** Like any other tile, with a sign that pins it. */
 export function PlaylistTile({
   card,
   isPinned,
+  pinLabel,
   onPin,
   menu,
 }: {
   card: PlaylistCard;
   isPinned: boolean;
+  /** Where it goes then. */
+  pinLabel: string;
   onPin: () => void;
   menu: MenuHandlers;
 }) {
@@ -140,8 +143,8 @@ export function PlaylistTile({
           type="button"
           // The menu of the tile has it for the keyboard.
           tabIndex={-1}
-          aria-label={isPinned ? `Unpin ${name}` : `Pin ${name} to the panel`}
-          title={isPinned ? 'Unpin' : 'Pin to the panel'}
+          aria-label={isPinned ? `Unpin ${name}` : `Pin ${name} ${pinLabel}`}
+          title={isPinned ? 'Unpin' : `Pin ${pinLabel}`}
           onClick={onPin}
           className="absolute top-0 right-0 flex h-11 w-11 cursor-pointer items-center justify-center text-white opacity-0 transition-opacity duration-150 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100"
         >

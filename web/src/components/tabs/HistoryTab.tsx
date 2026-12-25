@@ -1,9 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Download,
   History as HistoryIcon,
   Lock,
   Repeat,
+  Search,
   SearchX,
   SkipForward,
 } from 'lucide-react';
@@ -19,7 +20,8 @@ import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useVirtualWindow } from '@/hooks/useVirtualWindow';
 import { appendHistoryPage, groupHistoryDays, mergeHistoryRefresh } from '@/lib/historyPages';
-import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage } from '@/lib/pageRequests';
+import { fetchWholeHistory, historyCsv } from '@/lib/historyExport';
+import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage, type ListenKind } from '@/lib/pageRequests';
 import {
   cachedResource,
   DEFAULT_STALE_TIME_MS,
@@ -31,7 +33,6 @@ import { SPOTIFY_HISTORY_LABEL } from '@/lib/spotifyHistory';
 import {
   cn,
   downloadTextFile,
-  escapeCsvCell,
   formatContextLabel,
   formatDuration,
   formatRelativeTime,
@@ -54,18 +55,23 @@ export interface HistoryTabProps {
   onOpenFriend?: (userUri: string) => void;
 }
 
-type PlaybackFilter = 'all' | 'completed' | 'skipped' | 'repeats';
-
 const DAY_HEADER_FIRST_PX = 34;
 const DAY_HEADER_NEXT_PX = 56;
 const LISTEN_ROW_HEIGHT_PX = 56;
 
-const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
+const FILTER_OPTIONS: { value: ListenKind; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'completed', label: 'Completed' },
   { value: 'skipped', label: 'Skipped' },
   { value: 'repeats', label: 'Repeats' },
 ];
+
+const KIND_IS_EMPTY: Record<ListenKind, string> = {
+  all: '',
+  completed: 'No song was heard to the end in this time.',
+  skipped: 'No song was skipped in this time.',
+  repeats: 'No song was on repeat in this time.',
+};
 
 const HISTORY_GRID_COLS =
   'grid grid-cols-[minmax(0,1fr)_18px_76px] @xl:grid-cols-[minmax(0,1fr)_140px_48px_18px_76px] @3xl:grid-cols-[minmax(0,1fr)_140px_200px_48px_18px_76px] @4xl:grid-cols-[minmax(0,1fr)_150px_220px_48px_18px_56px_76px] items-center gap-3';
@@ -84,7 +90,8 @@ type VirtualHistoryRow =
       kind: 'day';
       key: string;
       label: string;
-      count: number;
+      /** Null while the rest of the day is not loaded yet. */
+      count: number | null;
       isFirst: boolean;
       height: number;
     }
@@ -416,9 +423,11 @@ const HistoryVirtualList = memo(function HistoryVirtualList({
                 {row.label}
               </h2>
               <div className="h-px flex-1 bg-white/[0.07]" />
-              <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
-                {row.count} {row.count === 1 ? 'listen' : 'listens'}
-              </span>
+              {row.count !== null && (
+                <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
+                  {row.count} {row.count === 1 ? 'listen' : 'listens'}
+                </span>
+              )}
             </div>
           );
         }
@@ -453,9 +462,14 @@ export const HistoryTab = memo(function HistoryTab({
 }: HistoryTabProps) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [playbackFilter, setPlaybackFilter] = useState<PlaybackFilter>('all');
+  const [kind, setKind] = useState<ListenKind>('all');
+  /** On phones the search and the filters stay out of the way until they are wanted. */
+  const [showsTools, setShowsTools] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
+  const toolsId = useId();
   const usersParam = useMemo(() => buildUsersParam(selectedUsers), [selectedUsers]);
-  const firstPageUrl = historyUrl(usersParam, days, { query: debouncedQuery });
+  const firstPageUrl = historyUrl(usersParam, days, { query: debouncedQuery, kind });
   const [history, setHistory] = useState(() => initialHistory(firstPageUrl));
   const { items, total, hasMore, loading, moreFailed } = history;
   const [loadingMore, setLoadingMore] = useState(false);
@@ -533,6 +547,7 @@ export const HistoryTab = memo(function HistoryTab({
     const url = historyUrl(usersParam, days, {
       offset: current.offset + HISTORY_PAGE_SIZE,
       query: debouncedQuery,
+      kind,
     });
     try {
       const page = await fetchResource(url, isHistoryPage, controller.signal);
@@ -557,23 +572,9 @@ export const HistoryTab = memo(function HistoryTab({
         setLoadingMore(false);
       }
     }
-  }, [firstPageUrl, usersParam, days, debouncedQuery]);
+  }, [firstPageUrl, usersParam, days, debouncedQuery, kind]);
 
-  const filteredItems = useMemo(() => {
-    switch (playbackFilter) {
-      case 'completed':
-        // The Spotify history doesn't say whether a song was heard to the end.
-        return items.filter((item) => !item.was_skipped && !(item.imported && item.was_skipped == null));
-      case 'skipped':
-        return items.filter((item) => Boolean(item.was_skipped));
-      case 'repeats':
-        return items.filter((item) => Boolean(item.inferred_repeat));
-      default:
-        return items;
-    }
-  }, [items, playbackFilter]);
-
-  const dayGroups = useMemo(() => groupHistoryDays(filteredItems), [filteredItems]);
+  const dayGroups = useMemo(() => groupHistoryDays(items), [items]);
 
   // Flatten day headers and listens into a single variable-height list.
   const { flatRows, offsets, totalHeight } = useMemo(() => {
@@ -585,7 +586,7 @@ export const HistoryTab = memo(function HistoryTab({
         kind: 'day',
         key: `day-${group.key}`,
         label: group.label,
-        count: group.items.length,
+        count: hasMore && gIdx === dayGroups.length - 1 ? null : group.items.length,
         isFirst,
         height: isFirst ? DAY_HEADER_FIRST_PX : DAY_HEADER_NEXT_PX,
       });
@@ -608,7 +609,7 @@ export const HistoryTab = memo(function HistoryTab({
     }
 
     return { flatRows: rows, offsets: nextOffsets, totalHeight: y };
-  }, [dayGroups]);
+  }, [dayGroups, hasMore]);
 
   const canAutoLoad = history.url === firstPageUrl && hasMore && !loading && !loadingMore && !moreFailed;
   const handleNearEnd = useCallback(() => {
@@ -629,64 +630,59 @@ export const HistoryTab = memo(function HistoryTab({
     return () => observer.disconnect();
   }, [canAutoLoad, flatRows.length, handleLoadMore]);
 
-  const handleExportCsv = useCallback(() => {
-    if (filteredItems.length === 0) return;
-    const headers = [
-      'Played At',
-      'Track',
-      'Artists',
-      'Album',
-      'Listener',
-      'Context',
-      'Duration',
-      'Skipped',
-      'Repeat',
-      'Spotify URL',
-    ];
-    const rows = filteredItems.map((item) => {
-      const artists = item.all_artists || item.artist_name;
-      const context = isSingleTrackContext(item.context_type, item.context_uri)
-        ? 'Single track'
-        : item.context_name ||
-          (item.context_type ? formatContextLabel(item.context_type) : '') ||
-          (item.imported ? SPOTIFY_HISTORY_LABEL : '');
-      const url =
-        (item.spotify_url && item.spotify_url.startsWith('https://')
-          ? item.spotify_url
-          : spotifyUriToUrl(item.track_uri)) ?? '';
-      return [
-        item.played_at_local,
-        item.track_name,
-        artists,
-        item.album_name ?? '',
-        item.user_name,
-        context,
-        formatDuration(item.duration_ms),
-        item.was_skipped ? 'Yes' : item.imported ? '' : 'No',
-        item.inferred_repeat ? 'Yes' : 'No',
-        url,
-      ]
-        .map((cell) => escapeCsvCell(String(cell)))
-        .join(',');
-    });
-    const csv = [headers.join(','), ...rows].join('\n');
-    const stamp = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`bside-history-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
-  }, [filteredItems]);
+  const exportRef = useRef<AbortController | null>(null);
+  useEffect(() => () => exportRef.current?.abort(), []);
+  const handleExport = async () => {
+    const controller = new AbortController();
+    exportRef.current = controller;
+    setExporting(true);
+    setExportFailed(false);
+    try {
+      const selection = { users: usersParam, days, query: debouncedQuery, kind };
+      const listens = await fetchWholeHistory(selection, controller.signal);
+      if (controller.signal.aborted) return;
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadTextFile(`bside-history-${stamp}.csv`, historyCsv(listens), 'text/csv;charset=utf-8');
+    } catch {
+      if (!controller.signal.aborted) setExportFailed(true);
+    } finally {
+      if (!controller.signal.aborted) setExporting(false);
+    }
+  };
 
-  const hasActiveLocalFilter = playbackFilter !== 'all';
-
-  const countLabel = hasActiveLocalFilter
-    ? `${filteredItems.length.toLocaleString()} of ${items.length.toLocaleString()} loaded`
-    : total > 0
-      ? `${total.toLocaleString()} ${total === 1 ? 'listen' : 'listens'}`
-      : `${items.length.toLocaleString()} ${items.length === 1 ? 'listen' : 'listens'}`;
+  const isFiltered = kind !== 'all';
+  const count = total || items.length;
+  const countLabel = `${count.toLocaleString()} ${count === 1 ? 'listen' : 'listens'}`;
 
   return (
     <div className="@container w-full">
       <div className="px-6 pt-1 pb-6 @xl:px-8">
         <div className="flex flex-col gap-x-6 gap-y-1.5 @3xl:flex-row @3xl:items-center @3xl:justify-between">
-          <div className="flex flex-1 flex-wrap items-center gap-x-6 gap-y-1.5">
+          <div className="flex h-10 items-center justify-between gap-3 @xl:hidden">
+            <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
+              {!loading && countLabel}
+            </span>
+            <button
+              type="button"
+              aria-expanded={showsTools}
+              aria-controls={toolsId}
+              onClick={() => setShowsTools((shows) => !shows)}
+              className={cn(
+                '-mr-1 flex h-10 cursor-pointer items-center gap-2 rounded-[4px] px-1 text-[14px] focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none',
+                showsTools || isFiltered || query ? 'text-white' : 'text-[var(--ink-secondary)]',
+              )}
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
+              {isFiltered ? FILTER_OPTIONS.find((it) => it.value === kind)?.label : query || 'Search and filter'}
+            </button>
+          </div>
+          <div
+            id={toolsId}
+            className={cn(
+              'flex-1 flex-wrap items-center gap-x-6 gap-y-1.5 @xl:flex',
+              showsTools ? 'flex' : 'hidden',
+            )}
+          >
             <RebuiltField
               value={query}
               label="Search songs, artists, albums"
@@ -696,14 +692,14 @@ export const HistoryTab = memo(function HistoryTab({
             />
             <div role="radiogroup" aria-label="Filter listens" className="flex gap-x-[18px]">
               {FILTER_OPTIONS.map((opt) => {
-                const active = playbackFilter === opt.value;
+                const active = kind === opt.value;
                 return (
                   <button
                     key={opt.value}
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => setPlaybackFilter(opt.value)}
+                    onClick={() => setKind(opt.value)}
                     className={cn(
                       'h-10 cursor-pointer rounded-[4px] text-[14px] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none',
                       active ? 'text-white' : 'text-[var(--ink-secondary)]',
@@ -715,18 +711,31 @@ export const HistoryTab = memo(function HistoryTab({
               })}
             </div>
           </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] text-[var(--ink-secondary)] tabular-nums">
-              {!loading && <RollingNumber value={countLabel} />}
+          <div
+            className={cn(
+              'items-center justify-between gap-3 @xl:flex',
+              showsTools ? 'flex' : 'hidden',
+            )}
+          >
+            <span
+              role={exportFailed ? 'alert' : undefined}
+              className={cn(
+                'text-[13px] tabular-nums',
+                exportFailed ? 'text-[#ff9ea2]' : 'text-[var(--ink-secondary)] @max-xl:hidden',
+              )}
+            >
+              {exportFailed
+                ? 'The export did not work. Try again.'
+                : !loading && <RollingNumber value={countLabel} />}
             </span>
             <Button
               variant="secondary"
               size="md"
-              onClick={handleExportCsv}
-              disabled={loading || filteredItems.length === 0}
+              onClick={() => void handleExport()}
+              disabled={loading || exporting || items.length === 0}
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Export CSV</span>
+              <span>{exporting ? 'Exporting' : 'Export CSV'}</span>
             </Button>
           </div>
         </div>
@@ -736,20 +745,20 @@ export const HistoryTab = memo(function HistoryTab({
           <div className="mt-6">
             <EmptySongs count={10} />
           </div>
-        ) : !loading && filteredItems.length === 0 ? (
+        ) : !loading && items.length === 0 ? (
           <div className="py-10">
             <EmptyState
-              icon={debouncedQuery || hasActiveLocalFilter ? SearchX : HistoryIcon}
+              icon={debouncedQuery || isFiltered ? SearchX : HistoryIcon}
               title={
-                debouncedQuery || hasActiveLocalFilter
+                debouncedQuery || isFiltered
                   ? 'No matching listens'
                   : 'No songs here yet'
               }
               description={
                 debouncedQuery
                   ? `No listens matched "${debouncedQuery}" in the current view.`
-                  : hasActiveLocalFilter
-                    ? `No ${playbackFilter} listens found in the currently loaded history.`
+                  : isFiltered
+                    ? KIND_IS_EMPTY[kind]
                     : 'Every song you and your friends play while bside is running lands in this list.'
               }
             />
@@ -759,7 +768,7 @@ export const HistoryTab = memo(function HistoryTab({
             <div
               className={cn(
                 HISTORY_GRID_COLS,
-                'pb-2 text-[12px] text-[var(--ink-muted)]',
+                'pb-2 text-[12px] text-[var(--ink-muted)] @max-xl:hidden',
               )}
             >
               <div>Track</div>
@@ -787,7 +796,7 @@ export const HistoryTab = memo(function HistoryTab({
         )}
 
         {/* Clean Pagination & Infinite Scroll Footer */}
-        {(filteredItems.length > 0 || hasMore) && (
+        {items.length > 0 && (
           <div
             ref={sentinelRef}
             className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-2"
@@ -796,7 +805,6 @@ export const HistoryTab = memo(function HistoryTab({
               {total > 0
                 ? `Showing ${items.length.toLocaleString()} of ${total.toLocaleString()} listens`
                 : `Showing ${items.length.toLocaleString()} listens`}
-              {hasActiveLocalFilter ? ` · ${filteredItems.length} matching filter` : ''}
             </span>
 
             <div className="flex items-center gap-2">

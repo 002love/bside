@@ -10,6 +10,8 @@ export interface SignInLink {
 
 export interface AuthStatus {
   authenticated: boolean;
+  /** Goes up with each finished sign-in. Tells a new one from the account that was there before. */
+  signIns: number;
   /** The server still waits for the last sign-in link to be used. */
   inProgress: boolean;
   profile: AccountProfile | null;
@@ -50,11 +52,13 @@ export async function fetchAuthStatus(): Promise<AuthStatus> {
   if (!res.ok) throw new Error(`Sign-in status failed (${res.status})`);
   const data = (await res.json()) as {
     authenticated?: boolean;
+    sign_ins?: number;
     in_progress?: boolean;
     account_profile?: AccountProfile | null;
   };
   return {
     authenticated: Boolean(data.authenticated),
+    signIns: data.sign_ins ?? 0,
     inProgress: Boolean(data.in_progress),
     profile: data.account_profile ?? null,
   };

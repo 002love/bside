@@ -14,6 +14,7 @@ import type {
   SearchResults,
   Song,
 } from '@/types/library';
+import { isNoAnswer } from '@/lib/noAnswer';
 import { ResourceError } from '@/lib/resourceCache';
 import { DJ_URI, LIKED_SONGS_URI } from '@/types/library';
 
@@ -42,6 +43,8 @@ export const artistUrl = (uri: string) => url('/api/artist', { uri });
 export const albumUrl = (uri: string) => url('/api/album', { uri });
 export const releasesUrl = (uri: string, group: ReleaseGroup, offset = 0) =>
   url('/api/artist/releases', { uri, group, offset });
+/** What friends played in the last seven days, and the account did not. */
+export const friendsSongsUrl = (limit: number) => url('/api/friends/songs', { limit });
 export const searchUrl = (text: string, kind: SearchKind = 'all', offset = 0, limit = 10) =>
   url('/api/search', { q: text, kind, offset, limit });
 
@@ -93,8 +96,9 @@ const ERROR_CODES: readonly string[] = [
   'not_kept',
 ] satisfies LibraryErrorCode[];
 
-/** Why a request to the library failed. No answer at all counts as Spotify not answering. */
+/** Why a request to the library failed. */
 export function libraryErrorOf(err: unknown): LibraryErrorCode {
+  if (isNoAnswer(err)) return 'no_answer';
   const code = err instanceof ResourceError ? err.code : null;
   return code !== null && ERROR_CODES.includes(code) ? (code as LibraryErrorCode) : 'spotify_failed';
 }

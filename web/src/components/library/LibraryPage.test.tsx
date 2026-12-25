@@ -7,6 +7,8 @@ import { LibraryProvider } from './LibraryNav';
 import { setLibraryOrder } from './LibraryOrder';
 import { question } from './edit/dialogs';
 import { LibraryPage, LibrarySort } from './LibraryPage';
+import { startAnew } from './LibraryVisit';
+import { StageContext } from './stage';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { LiveFriendItem } from '@/types/api';
@@ -162,6 +164,17 @@ describe('LibraryPage', () => {
     expect(tiles()).toHaveLength(4);
   });
 
+  it('leaves the folder when the page is chosen once more', async () => {
+    await show('library');
+    await press(tile('night'));
+    await press(tile('deep'));
+    await act(async () => startAnew());
+    expect(tiles()).toHaveLength(4);
+    await act(async () => root.render(null));
+    await show('library');
+    expect(tiles()).toHaveLength(4);
+  });
+
   it('plays with the sign on the cover and opens with everything else', async () => {
     await show('library-playlists');
     await press(labeled('Pause golden'));
@@ -240,7 +253,27 @@ describe('LibraryPage', () => {
     await choose('Delete folder');
 
     await onTile('In Rainbows', rightClick());
-    expect(menu()).toEqual([]);
+    expect(menu()).toEqual(['What friends played from it', 'Open in Spotify', 'Copy link']);
+  });
+
+  it('has the pins first in the big record, which has no panel for them', async () => {
+    answers['/api/library'] = {
+      ...(answers['/api/library'] as object),
+      pins: [playlist('sleep'), playlist('golden')],
+    };
+    await act(async () =>
+      root.render(
+        <LibraryProvider
+          nav={{ selfUri: SELF, refreshTick: 0, open, showRebuilt: () => {} }}
+          people={{ liveFriends: [], friends: [], avatarMap: {} }}
+        >
+          <StageContext value={true}>
+            <LibraryPage view="library" />
+          </StageContext>
+        </LibraryProvider>,
+      ),
+    );
+    expect(tiles()).toEqual(['Liked Songs', 'sleep', 'golden', 'In Rainbows', 'night']);
   });
 
   it('shows what is pinned, and pins with the sign on the cover', async () => {

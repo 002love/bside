@@ -1,4 +1,5 @@
 import type { Playable } from '@/components/library/peopleNow';
+import { NO_ANSWER } from '@/lib/noAnswer';
 import { formatDuration } from '@/lib/utils';
 import type { LibraryErrorCode } from '@/types/library';
 
@@ -86,6 +87,8 @@ export function problemText(error: LibraryErrorCode, thing: string): string {
       return 'bside could not store this on the server.';
     case 'spotify_failed':
       return 'Spotify did not answer.';
+    case 'no_answer':
+      return NO_ANSWER;
   }
 }
 

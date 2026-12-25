@@ -6,6 +6,7 @@ import { UserAvatar } from '@/components/UserAvatar';
 import { SAMPLE_FRIENDS } from '@/components/onboarding/art';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { accentFadeVars } from '@/lib/extractColor';
+import { pictureUrl } from '@/lib/pictures';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
 
 /**
@@ -58,7 +59,7 @@ function ridersFromFriends(friends: LiveFriendItem[]): Rider[] {
     name: friend.user_name,
     track: friend.track_name,
     cover: friend.cover_url ? (
-      <img src={friend.cover_url} alt="" className="h-full w-full object-cover" />
+      <img src={pictureUrl(friend.cover_url)} alt="" className="h-full w-full object-cover" />
     ) : null,
     avatar: (
       <UserAvatar name={friend.user_name} imageUrl={friend.user_image_url} className="h-full w-full" />
@@ -143,7 +144,7 @@ function SideBLabel({ profile }: { profile: AccountProfile | null }) {
     <div className="relative h-full w-full overflow-hidden rounded-full bg-[#15151a]">
       <div ref={clock} className="record-upright h-full w-full">
         {profile?.image_url ? (
-          <img src={profile.image_url} alt="" className="h-full w-full object-cover" />
+          <img src={pictureUrl(profile.image_url)} alt="" className="h-full w-full object-cover" />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-[conic-gradient(from_30deg,#ffb8c9,#c8b6ff,#9be7ff,#b8f2e6,#ffb8c9)]">
             <div className="flex h-[58%] w-[58%] items-center justify-center rounded-full bg-[#0c0c0f]">

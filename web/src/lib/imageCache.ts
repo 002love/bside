@@ -15,6 +15,8 @@
  * the bytes).
  */
 
+import { pictureUrl } from '@/lib/pictures';
+
 export type ImageStatus = 'loading' | 'ready' | 'error';
 
 interface Entry {
@@ -96,7 +98,7 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
 
   entries.set(url, entry);
   trim();
-  img.src = url;
+  img.src = pictureUrl(url);
   return entry.promise;
 }
 
@@ -122,7 +124,7 @@ export function loadCorsImage(url: string): Promise<HTMLImageElement> {
     img.decoding = 'async';
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(`failed to load image: ${url}`));
-    img.src = url;
+    img.src = pictureUrl(url);
   });
   promise.catch(() => undefined);
 

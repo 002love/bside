@@ -1,4 +1,4 @@
-import { entryItems, type LibraryItem } from '@/components/library/LibraryItems';
+import { entryItems, pinItems, type LibraryItem } from '@/components/library/LibraryItems';
 import type { PlaylistCard } from '@/types/library';
 
 /** Something in the library as a row of the list on phones. */
@@ -40,7 +40,6 @@ export function listRows({
       return isOpen ? [row, ...rowsOf(entryItems(item.folder.entries), key, depth + 1)] : [row];
     });
   const onTop = new Set(pins.map(({ uri }) => uri));
-  const pinned = entryItems(pins.map((card) => ({ ...card, type: 'playlist' })));
   return [
     ...(hasLiked
       ? (['liked', 'dj'] as const).map((type) => ({
@@ -50,7 +49,7 @@ export function listRows({
           isPinned: false,
         }))
       : []),
-    ...pinned.map((item) => ({ key: `pin/${item.key}`, item, depth: 0, isPinned: true })),
+    ...pinItems(pins).map((item) => ({ key: `pin/${item.key}`, item, depth: 0, isPinned: true })),
     ...rowsOf(
       items.filter(({ key }) => !onTop.has(key)),
       '',

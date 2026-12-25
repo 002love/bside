@@ -20,6 +20,8 @@ const RECORD_CLASS = 'relative aspect-[1.66] self-center [grid-area:record]';
 export interface LiveCardProps {
   friend: LiveFriendItem;
   avatarUrl: string | null;
+  /** One of a row on a page about other things: its button is only a sign. */
+  isShort?: boolean;
   /** Optional clock override (primarily for deterministic unit tests). */
   now?: number;
   onOpenFriend: (userUri: string) => void;
@@ -59,6 +61,7 @@ const LiveProgressRing = memo(function LiveProgressRing({
 export const LiveCard = memo(function LiveCard({
   friend,
   avatarUrl,
+  isShort = false,
   now,
   onOpenFriend,
   onContextMenu,
@@ -130,17 +133,31 @@ export const LiveCard = memo(function LiveCard({
         </p>
       </div>
 
-      <div className="mt-2.5 [grid-area:action] sm:mt-3.5 sm:self-center">
+      <div
+        className={cn(
+          '[grid-area:action] sm:mt-3.5 sm:self-center',
+          isShort ? 'max-sm:mt-0.5' : 'max-sm:mt-2.5',
+        )}
+      >
         <ListenAlongButton
           userUri={friend.user_uri}
           userName={friend.user_name}
           accentColor={palette.accent}
-          className={cn(
-            'relative z-10 h-10 px-4 text-[13px] backdrop-blur-none max-sm:px-3.5',
-            // Quiet until the pointer is on it: there is one on every card.
-            !following &&
-              'border-transparent bg-[#1b1b21] hover:border-transparent hover:bg-white hover:text-[#09090b]',
-          )}
+          {...(isShort
+            ? {
+                variant: 'icon',
+                alwaysVisible: true,
+                className:
+                  'relative z-10 h-10 w-10 rounded-full text-[var(--ink-secondary)] hover:text-white max-sm:-ml-3',
+              }
+            : {
+                className: cn(
+                  'relative z-10 h-10 px-4 text-[13px] backdrop-blur-none max-sm:px-3.5',
+                  // Quiet until the pointer is on it: there is one on every card.
+                  !following &&
+                    'border-transparent bg-[#1b1b21] hover:border-transparent hover:bg-white hover:text-[#09090b]',
+                ),
+              })}
         />
       </div>
     </article>

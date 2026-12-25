@@ -21,11 +21,13 @@ import {
   type Readings,
 } from '@/components/library/songReadings';
 import type { Answer } from '@/components/library/useAnswer';
+import { useAsking } from '@/components/library/useAsking';
 import { isSongList, libraryErrorOf, playlistSongsUrl } from '@/lib/libraryApi';
 import { moveSong, removeSong } from '@/lib/libraryEdits';
 import {
   cachedResource,
   fetchResource,
+  forgetResource,
   loadResource,
   subscribeResources,
   touchedTimes,
@@ -99,19 +101,29 @@ export function useSongs(uri: string): Songs {
     [owner],
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    loadResource(url, isSongList, controller.signal)
-      .then((first) => {
-        if (controller.signal.aborted) return;
-        update((state) => ({ ...readFirst(state, first, touched), error: null }));
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        update((state) => ({ error: state.shown ? null : libraryErrorOf(err) }));
-      });
-    return () => controller.abort();
-  }, [url, update, touched, refreshTick, attempt]);
+  const ask = useCallback(
+    (signal: AbortSignal) =>
+      loadResource(url, isSongList, signal).then(
+        (first) => {
+          if (signal.aborted) return;
+          update((state) => ({ ...readFirst(state, first, touched), error: null }));
+        },
+        (err: unknown) => {
+          if (signal.aborted) return;
+          const error = libraryErrorOf(err);
+          // What was deleted does not stay on the page.
+          const isGone = error === 'not_found';
+          if (isGone) forgetResource(url);
+          update((state) =>
+            isGone ? { ...NO_READINGS, error } : { error: state.shown ? null : error },
+          );
+        },
+      ),
+    // Another attempt asks the same anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [url, update, touched, attempt],
+  );
+  useAsking(ask, refreshTick);
 
   // Where the parts start that somebody wanted to see, the last wish at the end.
   const wanted = useRef<{ owner: string; offsets: Set<number> }>({ owner, offsets: new Set() });

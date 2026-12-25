@@ -3,7 +3,7 @@ import { isJamLink } from '@/lib/jamLink';
 import { LIKED_SONGS_URI } from '@/types/library';
 
 export type NavKey =
-  | 'live'
+  | 'home'
   | 'listen-along'
   | 'party'
   | 'jam'
@@ -12,6 +12,7 @@ export type NavKey =
   | 'playlists'
   | 'overlap'
   | 'profiles'
+  | 'activity'
   | LibraryKey
   | 'search'
   | ThingKey;
@@ -41,7 +42,7 @@ export interface AppRouteState {
   activeTab: NavKey;
   focusedContextUri: string | null;
   focusedFriendUri: string | null;
-  /** The Jam somebody was invited to: `/jam?link=…`. The page behind the question is Now. */
+  /** The Jam somebody was invited to: `/jam?link=…`. The page behind the question is Home. */
   jamLink: string | null;
   /** The artist, album or playlist on the page: `/artist/<id>`, `/playlist/liked`. */
   thingUri: string | null;
@@ -72,7 +73,7 @@ export interface UseAppRouterResult extends AppRouteState {
 }
 
 const TAB_TO_PATH: Record<NavKey, string> = {
-  live: '/live',
+  home: '/',
   'listen-along': '/listen-along',
   party: '/party',
   jam: '/jam',
@@ -81,6 +82,7 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   playlists: '/playlists',
   overlap: '/overlap',
   profiles: '/friends',
+  activity: '/friends/activity',
   library: '/library',
   'library-playlists': '/library/playlists',
   'library-albums': '/library/albums',
@@ -92,7 +94,7 @@ const TAB_TO_PATH: Record<NavKey, string> = {
 };
 
 const TAB_TITLES: Record<NavKey, string> = {
-  live: 'Now — bside',
+  home: 'bside',
   'listen-along': 'Listen along — bside',
   party: 'Party queue — bside',
   jam: 'Jam — bside',
@@ -101,6 +103,7 @@ const TAB_TITLES: Record<NavKey, string> = {
   playlists: 'From friends — bside',
   overlap: 'Taste match — bside',
   profiles: 'Friends — bside',
+  activity: 'Activity — bside',
   library: 'Library — bside',
   'library-playlists': 'Playlists — bside',
   'library-albums': 'Albums — bside',
@@ -112,8 +115,7 @@ const TAB_TITLES: Record<NavKey, string> = {
 };
 
 const PATH_TO_TAB: Record<string, NavKey> = {
-  '/': 'live',
-  '/live': 'live',
+  '/': 'home',
   '/listen-along': 'listen-along',
   '/party': 'party',
   '/jam': 'jam',
@@ -122,6 +124,9 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/playlists': 'playlists',
   '/overlap': 'overlap',
   '/friends': 'profiles',
+  '/friends/activity': 'activity',
+  // Addresses from before Home, when who is playing had a page of its own.
+  '/live': 'profiles',
   '/profiles': 'profiles',
   '/library': 'library',
   '/library/playlists': 'library-playlists',
@@ -177,7 +182,7 @@ export function parseLocation(pathname: string, search: string): AppRouteState {
   const params = new URLSearchParams(search);
   const rawJamLink = normalized === TAB_TO_PATH.jam ? params.get('link') : null;
   const jamLink = rawJamLink && isJamLink(rawJamLink) ? rawJamLink.trim() : null;
-  const activeTab = jamLink ? 'live' : (PATH_TO_TAB[normalized] ?? 'live');
+  const activeTab = jamLink ? 'home' : (PATH_TO_TAB[normalized] ?? 'home');
 
   const rawContext = activeTab === 'playlists' ? params.get('context') : null;
   const rawFriend = activeTab === 'profiles' ? params.get('friend') : null;
@@ -214,7 +219,7 @@ export function buildUrl(route: AppRouteState): string {
 }
 
 function getCurrentUrl(): string {
-  if (typeof window === 'undefined') return '/live';
+  if (typeof window === 'undefined') return TAB_TO_PATH.home;
   return `${window.location.pathname}${window.location.search}`;
 }
 
@@ -267,7 +272,7 @@ function readSteps(): Steps {
 export function useAppRouter(): UseAppRouterResult {
   const [route, setRoute] = useState<AppRouteState>(() => {
     if (typeof window === 'undefined') {
-      return { ...NO_DETAILS, activeTab: 'live' };
+      return { ...NO_DETAILS, activeTab: 'home' };
     }
     return parseLocation(window.location.pathname, window.location.search);
   });
@@ -283,7 +288,7 @@ export function useAppRouter(): UseAppRouterResult {
     }
   }, []);
 
-  // Normalize aliases (e.g. "/" -> "/live", "/profiles" -> "/friends") on mount
+  // Normalize aliases (e.g. "/live" or "/profiles" -> "/friends") on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const parsed = parseLocation(window.location.pathname, window.location.search);
