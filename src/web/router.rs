@@ -54,6 +54,11 @@ use super::api::player::{
 use super::api::query::ReadPool;
 use super::api::server::{api_server_connect, api_server_disconnect, api_server_status};
 use super::api::social::{api_social, api_social_network};
+use super::api::soloist::{
+    api_soloist_activate, api_soloist_devices, api_soloist_open_dashboard, api_soloist_remove_key,
+    api_soloist_repair, api_soloist_save_key, api_soloist_settings, api_soloist_status,
+    api_soloist_stream, api_soloist_update,
+};
 use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
     api_overview, api_profiles, api_rebuild,
@@ -80,6 +85,7 @@ use crate::jam::JamManager;
 use crate::library::{LibraryHub, LibrarySource, SpotifySource};
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::soloist::SoloistManager;
 use crate::spotify::{LyricsCache, build_lrclib_client};
 use crate::update::UpdateHub;
 
@@ -97,6 +103,7 @@ pub(super) struct AppState {
     pub(super) updates: Arc<UpdateHub>,
     pub(super) server_choice: Option<Arc<ServerChoice>>,
     pub(super) autostart: Option<Arc<Autostart>>,
+    pub(super) soloist: Option<Arc<SoloistManager>>,
     pub(super) api_token: ApiToken,
     pub(super) password: Option<Arc<DashboardPassword>>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
@@ -125,6 +132,12 @@ impl FromRef<AppState> for Option<Arc<Autostart>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<SoloistManager>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.soloist.clone()
+    }
+}
+
 /// What the desktop app answers itself, whichever bside it shows.
 pub(super) fn app_routes<S>() -> Router<S>
 where
@@ -132,6 +145,7 @@ where
     Arc<UpdateHub>: FromRef<S>,
     Option<Arc<ServerChoice>>: FromRef<S>,
     Option<Arc<Autostart>>: FromRef<S>,
+    Option<Arc<SoloistManager>>: FromRef<S>,
 {
     Router::new()
         .route(
@@ -144,6 +158,21 @@ where
             "/autostart",
             get(api_autostart_status).put(api_autostart_change),
         )
+        .route("/soloist", get(api_soloist_status))
+        .route("/soloist/stream", get(api_soloist_stream))
+        .route("/soloist/devices", get(api_soloist_devices))
+        .route(
+            "/soloist/settings",
+            patch(api_soloist_settings).put(api_soloist_settings),
+        )
+        .route(
+            "/soloist/key",
+            post(api_soloist_save_key).delete(api_soloist_remove_key),
+        )
+        .route("/soloist/activate", post(api_soloist_activate))
+        .route("/soloist/repair", post(api_soloist_repair))
+        .route("/soloist/update", post(api_soloist_update))
+        .route("/soloist/open-dashboard", post(api_soloist_open_dashboard))
         .route("/update", get(api_update_status))
         .route("/update/settings", patch(api_update_settings))
         .route("/update/check", post(api_update_check))
@@ -182,6 +211,8 @@ pub struct RouterOptions {
     pub server_choice: Option<Arc<ServerChoice>>,
     /// Lets the desktop app start with the computer. `None` for every other bside.
     pub autostart: Option<Arc<Autostart>>,
+    /// Built-in Spotify Soloist player for the desktop app (and demo simulation).
+    pub soloist: Option<Arc<SoloistManager>>,
     /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
     /// could lock out everyone else, and for the desktop app.
     pub password: Option<Arc<DashboardPassword>>,
@@ -289,6 +320,7 @@ pub fn build_router_with_options(
             .unwrap_or_else(|| Arc::new(UpdateHub::disabled())),
         server_choice: options.server_choice,
         autostart: options.autostart,
+        soloist: options.soloist,
         api_token,
         password: options.password,
         account_profile,

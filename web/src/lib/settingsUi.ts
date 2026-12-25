@@ -1,5 +1,6 @@
 export type SettingsTab =
   | 'account'
+  | 'player'
   | 'listen-along'
   | 'lyrics'
   | 'notifications'
@@ -9,6 +10,7 @@ export type SettingsTab =
 
 export const SETTINGS_TABS: readonly SettingsTab[] = [
   'account',
+  'player',
   'listen-along',
   'lyrics',
   'notifications',

@@ -25,6 +25,7 @@ use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::soloist::SoloistManager;
 use crate::spotify::TransportPreference;
 use crate::update::{Distribution, UpdateHub};
 
@@ -96,12 +97,16 @@ pub struct EmbeddedServerHandle {
     pub updates: Arc<UpdateHub>,
     /// Which bside the desktop app shows. `None` if this is not the desktop app.
     pub server_choice: Option<Arc<ServerChoice>>,
+    soloist: Option<Arc<SoloistManager>>,
     shutdown_tx: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 
 impl EmbeddedServerHandle {
     pub async fn shutdown(self) {
+        if let Some(soloist) = &self.soloist {
+            soloist.shutdown().await;
+        }
         let _ = self.shutdown_tx.send(true);
         let _ = self.task.await;
         // The tasks drop their receivers when they are done. One of them still has to tell the
@@ -128,7 +133,7 @@ pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
 
 pub async fn start_embedded_server(config: UiConfig) -> Result<EmbeddedServerHandle> {
     let listener = open_port(&config).await?;
-    start_own_bside(config, listener, None)
+    start_own_bside(config, listener, None, None).await
 }
 
 /// Starts what the desktop app shows: the bside of the server the person connected it to, or one
@@ -140,11 +145,17 @@ pub async fn start_desktop_server(config: UiConfig) -> Result<EmbeddedServerHand
     {
         eprintln!("[warn] What starts bside with the computer may be out of date: {err:#}");
     }
+    let data_dir = config
+        .db_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let soloist = SoloistManager::new(data_dir, config.db_path.clone());
     let own_port = listener.local_addr()?.port();
     let choice = Arc::new(ServerChoice::load(config.db_path.clone(), own_port)?);
     match choice.server() {
-        Some(server) => show_bside_of(server, &config, listener, choice),
-        None => start_own_bside(config, listener, Some(choice)),
+        Some(server) => show_bside_of(server, &config, listener, choice, soloist).await,
+        None => start_own_bside(config, listener, Some(choice), Some(soloist)).await,
     }
 }
 
@@ -233,38 +244,47 @@ fn serve(
 }
 
 /// Shows the bside of another computer. Nothing is recorded here meanwhile.
-fn show_bside_of(
+async fn show_bside_of(
     server: Url,
     config: &UiConfig,
     listener: TcpListener,
     choice: Arc<ServerChoice>,
+    soloist: Arc<SoloistManager>,
 ) -> Result<EmbeddedServerHandle> {
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let notifications = Arc::new(NotificationHub::default());
     let updates = look_for_updates(config, &shutdown_rx);
+    soloist.start_if_enabled().await;
     let proxy = Proxy::new(server, Arc::clone(&choice))?;
     let notices = tokio::spawn(pass_on_notices(
         proxy.clone(),
         Arc::clone(&notifications),
         shutdown_rx.clone(),
     ));
-    let app = build_proxy_router(proxy, Arc::clone(&updates), config.autostart.clone());
+    let app = build_proxy_router(
+        proxy,
+        Arc::clone(&updates),
+        config.autostart.clone(),
+        Some(Arc::clone(&soloist)),
+    );
     let task = serve(listener, app, shutdown_rx, Some(notices));
     Ok(EmbeddedServerHandle {
         addr,
         notifications,
         updates,
         server_choice: Some(choice),
+        soloist: Some(soloist),
         shutdown_tx,
         task,
     })
 }
 
-fn start_own_bside(
+async fn start_own_bside(
     config: UiConfig,
     listener: TcpListener,
     server_choice: Option<Arc<ServerChoice>>,
+    soloist: Option<Arc<SoloistManager>>,
 ) -> Result<EmbeddedServerHandle> {
     let addr = listener.local_addr()?;
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
@@ -274,6 +294,11 @@ fn start_own_bside(
             .with_notifications(Arc::clone(&notifications)),
     );
     let player = Arc::new(PlayerHub::new(config.offline));
+    if let Some(soloist) = &soloist {
+        soloist.attach_player_hub(Arc::clone(&player)).await;
+        player.attach_soloist(Arc::clone(soloist)).await;
+        soloist.start_if_enabled().await;
+    }
     let listen_along = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
         Arc::clone(&player),
     ))));
@@ -363,6 +388,7 @@ fn start_own_bside(
             updates: Some(Arc::clone(&updates)),
             server_choice: server_choice.clone(),
             autostart: config.autostart,
+            soloist: soloist.clone(),
             library: None,
             relay_until: Some(shutdown_rx.clone()),
         },
@@ -374,6 +400,7 @@ fn start_own_bside(
         notifications,
         updates,
         server_choice,
+        soloist,
         shutdown_tx,
         task,
     })

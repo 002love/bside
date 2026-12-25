@@ -349,6 +349,7 @@ struct AppState {
     proxy: Proxy,
     updates: Arc<UpdateHub>,
     autostart: Option<Arc<Autostart>>,
+    soloist: Option<Arc<crate::soloist::SoloistManager>>,
 }
 
 impl FromRef<AppState> for Proxy {
@@ -375,12 +376,19 @@ impl FromRef<AppState> for Option<Arc<Autostart>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<crate::soloist::SoloistManager>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.soloist.clone()
+    }
+}
+
 /// The dashboard of the server for the window on this computer. It carries the session, so it
 /// keeps other websites out the same way as a dashboard of its own.
 pub fn build_proxy_router(
     proxy: Proxy,
     updates: Arc<UpdateHub>,
     autostart: Option<Arc<Autostart>>,
+    soloist: Option<Arc<crate::soloist::SoloistManager>>,
 ) -> Router {
     Router::new()
         .nest("/api", app_routes().fallback(forward))
@@ -393,5 +401,6 @@ pub fn build_proxy_router(
             proxy,
             updates,
             autostart,
+            soloist,
         })
 }

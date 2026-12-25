@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Check,
   Copy,
+  Disc3,
   Headphones,
   Loader2,
   QrCode,
@@ -24,6 +25,7 @@ import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { PixelEq } from '@/components/PixelEq';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { useAutostart } from '@/hooks/useAutostart';
+import { useSoloist } from '@/hooks/useSoloist';
 import type { SpotifySignIn } from '@/hooks/useSpotifySignIn';
 import { friendsSentence, greetingName, isFinishedPaste, type FriendsFound } from '@/lib/onboarding';
 import { cn } from '@/lib/utils';
@@ -443,9 +445,29 @@ const RUNS_BY_ITSELF = {
   text: 'It starts with your computer and remembers songs in the background. You can turn that off in Settings. Your stats, history and taste match fill in over the next few days.',
 };
 
-export function StartStep({ onDone }: { onDone: () => void }) {
+const BUILT_IN_PLAYER = {
+  icon: Disc3,
+  title: 'Play right inside bside',
+  text: 'Listen in bside — up to Lossless FLAC — without keeping Spotify open. Turn it on anytime in Settings → Player.',
+};
+
+export function StartStep({
+  onDone,
+  onSetupPlayer,
+}: {
+  onDone: () => void;
+  onSetupPlayer?: () => void;
+}) {
   const { status } = useAutostart();
-  const ideas = [...IDEAS, status?.enabled ? RUNS_BY_ITSELF : KEEP_RUNNING];
+  const soloist = useSoloist();
+  const canSetUpPlayer = Boolean(
+    soloist.status?.available && soloist.status.supported && !soloist.status.has_key,
+  );
+  const ideas = [
+    ...IDEAS,
+    ...(canSetUpPlayer ? [BUILT_IN_PLAYER] : []),
+    status?.enabled ? RUNS_BY_ITSELF : KEEP_RUNNING,
+  ];
   return (
     <Step title="Good to know">
       {[
@@ -460,8 +482,11 @@ export function StartStep({ onDone }: { onDone: () => void }) {
             </div>
           </div>
         )),
-        <div key="action" className="mt-10">
+        <div key="action" className="mt-10 flex flex-wrap items-center gap-3">
           <PrimaryButton onClick={onDone}>Open bside</PrimaryButton>
+          {canSetUpPlayer && onSetupPlayer && (
+            <SecondaryButton onClick={onSetupPlayer}>Set up player</SecondaryButton>
+          )}
         </div>,
       ]}
     </Step>
