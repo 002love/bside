@@ -932,6 +932,11 @@ async fn browsers_can_add_songs_to_a_jam_and_nothing_else() {
     let host = Bside::start(&relay.url, 41);
     host.spotify.play(1);
     let link = host.start_jam().await;
+    // Until bside knows that something plays, the first song that is added starts right away.
+    host.sees("that a song plays", |jam| {
+        jam["track"]["uri"] == uri(1) && jam["is_playing"] == true
+    })
+    .await;
     let guest = TestGuest::join(&link, "203.0.113.9", "Phone").await;
     let mut events = guest.watch().await;
     let room = events.next("party_room", |_| true).await;
