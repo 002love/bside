@@ -1,6 +1,18 @@
-import type { ReactNode } from 'react';
-import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
+import { Children, isValidElement, type ReactNode } from 'react';
+import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import {
+  COVER_FOCUS,
+  TILE,
+  TILE_OPEN,
+  TileCaption,
+  TileFaces,
+  TilePlay,
+  TileShade,
+} from '@/components/library/LibraryTileParts';
+import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
+import { usePlay } from '@/components/library/usePlay';
+import { cn } from '@/lib/utils';
 
 export interface TileProps {
   uri: string;
@@ -14,22 +26,37 @@ export interface TileProps {
 /** Something to open or play in a grid: a cover with its name below. */
 export function Tile({ uri, kind, name, detail, imageUrl }: TileProps) {
   const { open } = useLibraryNav();
+  const { isFrom, isPlaying, playThing } = usePlay();
+  const isPlayingThis = isPlaying && isFrom(uri);
+  const isRound = kind === 'artist';
   return (
-    <button type="button" onClick={() => open(uri)} className="block min-w-0 cursor-pointer text-left">
-      <ThingArt kind={kind} imageUrl={imageUrl} className="aspect-square w-full" />
-      <span className="mt-3 block truncate text-[14px] text-white">{name}</span>
-      {detail && (
-        <span className="block truncate text-[13px] text-[var(--ink-secondary)]">{detail}</span>
-      )}
-    </button>
+    <div className={TILE}>
+      <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
+        <span className={cn('relative block rounded-[4px]', isRound && 'rounded-full', COVER_FOCUS)}>
+          <ThingArt kind={kind} imageUrl={imageUrl} isStill className="aspect-square w-full" />
+          <TileShade className={isRound ? 'rounded-full' : undefined} />
+          <TileFaces uri={uri} />
+        </span>
+        <TileCaption name={name} detail={detail} isPlaying={isPlayingThis} />
+      </button>
+      <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
+        <TilePlay name={name} isPlaying={isPlayingThis} onPlay={() => playThing(uri)} />
+      </span>
+    </div>
   );
 }
 
+const keyOf = (tile: ReactNode) => (isValidElement(tile) ? tile.key : null) ?? '';
+const asItIs = (tile: ReactNode) => tile;
+
 /** Tiles side by side, as many as fit. `rows` hides what does not fit into that many. */
-export function TileGrid({ children }: { rows?: 1 | 2; children: ReactNode }) {
+export function TileGrid({ rows, children }: { rows?: 1 | 2; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-x-6 gap-y-7">
-      {children}
-    </div>
+    <LibraryGrid
+      items={Children.toArray(children)}
+      getKey={keyOf}
+      renderTile={asItIs}
+      rows={rows}
+    />
   );
 }
