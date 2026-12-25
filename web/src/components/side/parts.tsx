@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { CoverArt } from '@/components/CoverArt';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { cn } from '@/lib/utils';
 
 export const SONG_ROW_PX = 50;
@@ -54,20 +55,25 @@ export function EmptyLine({ children }: { children: ReactNode }) {
 }
 
 export function SongRow({
+  uri,
   name,
   artist,
   coverUrl,
   onPlay,
   onMenu,
-  end,
+  extra,
+  time,
 }: {
+  uri: string;
   name: string;
   artist: string;
   coverUrl: string | null;
   /** Without it the row only shows the song. */
   onPlay?: () => void;
   onMenu?: (event: MouseEvent) => void;
-  end?: ReactNode;
+  /** Before the plus and after it. */
+  extra?: ReactNode;
+  time?: ReactNode;
 }) {
   const content = (
     <>
@@ -82,27 +88,33 @@ export function SongRow({
         <span className="block truncate text-white">{name}</span>
         <span className="block truncate text-[13px] text-[var(--ink-body)]">{artist}</span>
       </span>
-      {end}
     </>
   );
-  // The whole name, which the column often has no room for.
-  const title = `${name}, ${artist}`;
-  if (!onPlay) {
-    return (
-      <div title={title} className="flex h-[50px] items-center gap-3 px-2">
-        {content}
-      </div>
-    );
-  }
   return (
-    <button
-      type="button"
-      title={title}
-      onClick={onPlay}
-      onContextMenu={onMenu}
-      className={cn(ROW, 'h-[50px]')}
+    <div
+      // The whole name, which the column often has no room for.
+      title={`${name}, ${artist}`}
+      onContextMenu={onPlay && onMenu}
+      className={cn(
+        'group relative flex h-[50px] items-center gap-2 rounded-[8px] px-2',
+        onPlay && 'hover:bg-white/[0.055]',
+      )}
     >
-      {content}
-    </button>
+      {onPlay ? (
+        // Its edge is the one of the row, so pressing anywhere but the plus plays.
+        <button
+          type="button"
+          onClick={onPlay}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left outline-none after:absolute after:inset-0 after:rounded-[8px] focus-visible:after:ring-2 focus-visible:after:ring-[var(--border-focus)] focus-visible:after:ring-inset"
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-center gap-3">{content}</div>
+      )}
+      {extra}
+      <RowSaveButton song={{ uri, name }} />
+      {time}
+    </div>
   );
 }

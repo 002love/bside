@@ -12,20 +12,27 @@ import {
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  CircleMinus,
   Copy,
   Disc3,
   ExternalLink,
   UserRound,
   Headphones,
   ListMusic,
+  ListPlus,
   ListVideo,
   MicVocal,
   Pause,
   Play,
 } from 'lucide-react';
+import { tellProblem } from '@/components/library/edit/notice';
+import { openPicker } from '@/components/library/edit/picker';
+import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
+import { saveSong } from '@/lib/libraryEdits';
+import { canSave, useSavedSong } from '@/lib/savedSongs';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
 
 export type ContextMenuEntry =
@@ -68,9 +75,9 @@ export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: 
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const rect = menuRef.current?.getBoundingClientRect();
-    const width = rect?.width ?? 220;
-    const height = rect?.height ?? 240;
+    // Not the rectangle on the screen, which is smaller while it opens.
+    const width = menuRef.current?.offsetWidth ?? 220;
+    const height = menuRef.current?.offsetHeight ?? 240;
 
     const clampedLeft = Math.max(
       VIEWPORT_PADDING,
@@ -281,10 +288,12 @@ export function TrackContextMenu({
   const openPage = useOpenPage();
   const player = usePlayerState();
   const listenAlong = useListenAlongState();
+  const isSaved = useSavedSong(target?.trackUri, target?.isSaved);
 
   const items = useMemo<ContextMenuEntry[]>(() => {
     if (!target) return [];
 
+    const songItems: ContextMenuEntry[] = [];
     const primaryItems: ContextMenuEntry[] = [];
     const pageItems: ContextMenuEntry[] = [];
     const secondaryItems: ContextMenuEntry[] = [];
@@ -294,7 +303,7 @@ export function TrackContextMenu({
     const isThisPlaying = isThisTrack && player.isPlaying && !player.isPaused;
 
     if (trackUri) {
-      primaryItems.push({
+      songItems.push({
         type: 'item',
         id: 'play-pause',
         label: isThisPlaying ? 'Pause' : 'Play',
@@ -314,7 +323,7 @@ export function TrackContextMenu({
         },
       });
 
-      primaryItems.push({
+      songItems.push({
         type: 'item',
         id: 'add-to-queue',
         label: 'Add to queue',
@@ -322,6 +331,39 @@ export function TrackContextMenu({
         onSelect: () => {
           void player.addToQueue(trackUri);
         },
+      });
+    }
+
+    // Both belong to the library, so there is none of it without one.
+    if (openPage && canSave(trackUri)) {
+      songItems.push({
+        type: 'item',
+        id: 'add-to-playlist',
+        label: 'Add to playlist',
+        icon: <ListPlus />,
+        onSelect: () => {
+          openPicker({ songUri: trackUri, songName: target.trackName ?? 'this song', anchor: { x, y } });
+        },
+      });
+
+      songItems.push({
+        type: 'item',
+        id: 'save',
+        label: isSaved ? 'Remove from Liked Songs' : 'Save to Liked Songs',
+        icon: isSaved ? <CheckSign className="text-[var(--accent-ember)]" /> : <PlusSign />,
+        onSelect: () => {
+          saveSong(trackUri, !isSaved).catch(tellProblem);
+        },
+      });
+    }
+
+    if (target.onRemoveFromPlaylist) {
+      songItems.push({
+        type: 'item',
+        id: 'remove-from-playlist',
+        label: 'Remove from this playlist',
+        icon: <CircleMinus />,
+        onSelect: target.onRemoveFromPlaylist,
       });
     }
 
@@ -427,11 +469,13 @@ export function TrackContextMenu({
       });
     }
 
-    const groups = [primaryItems, pageItems, secondaryItems].filter((group) => group.length > 0);
+    const groups = [songItems, primaryItems, pageItems, secondaryItems].filter(
+      (group) => group.length > 0,
+    );
     return groups.flatMap((group, index): ContextMenuEntry[] =>
       index === 0 ? group : [{ type: 'divider', id: `divider-${index}` }, ...group],
     );
-  }, [target, player, listenAlong, openPage]);
+  }, [target, player, listenAlong, openPage, isSaved, x, y]);
 
   return (
     <ContextMenu

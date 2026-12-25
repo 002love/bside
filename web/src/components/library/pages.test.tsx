@@ -160,8 +160,15 @@ describe('SongList', () => {
     const here = { uri: ALBUM, name: 'Here' };
     await list([testSong('1', { album: here }), testSong('2')]);
     await fire(rows()[0], 'contextmenu');
-    expect(menuLabels()).toContain('Play');
-    expect(menuLabels().filter((label) => label?.startsWith('Go to'))).toEqual(['Go to Artist A']);
+    expect(menuLabels()).toEqual([
+      'Play',
+      'Add to queue',
+      'Add to playlist',
+      'Save to Liked Songs',
+      'Go to Artist A',
+      'Open in Spotify',
+      'Copy Spotify link',
+    ]);
     // Enter on the three dots: a click without a place.
     await fire(button('More about Song 2'), 'click', { detail: 0 });
     expect(document.activeElement?.textContent).toBe('Play');

@@ -53,6 +53,21 @@ export function SaveButton({ song, isSaved = null, className, plusClassName }: S
   );
 }
 
+/**
+ * The same in a row, which needs the class `group`: the plus is there under the pointer and with
+ * the focus. It keeps its place, so nothing moves when it comes.
+ */
+export function RowSaveButton({ song }: Pick<SaveButtonProps, 'song'>) {
+  return (
+    <span className="flex w-[18px] shrink-0">
+      <SaveButton
+        song={song}
+        plusClassName="opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
+      />
+    </span>
+  );
+}
+
 const SIGN = 'h-[18px] w-[18px]';
 
 /** In Liked Songs or in a playlist. Takes the color of its text. */
