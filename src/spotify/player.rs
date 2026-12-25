@@ -23,7 +23,8 @@ use serde_json::{Map, Value, json};
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
 use super::dj::{dj_uri, fetch_session_url};
 use super::models::{
-    NamedUri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
+    NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
+    normalize_context_uri,
 };
 use super::realtime::percent_encode_path_segment;
 use super::service::ServiceError;
@@ -661,12 +662,18 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         .get("title")
         .map(String::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(uri)
-        .to_string();
-
+        .filter(|s| !s.is_empty());
     let artists = extract_artists(track);
-    let artist_name = format_all_artists(&artists);
+    let mut artist_name = format_all_artists(&artists);
+    let name = match name {
+        Some(name) => name.to_string(),
+        // Only the clip that comes first has its name already.
+        None if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) => {
+            artist_name = "DJ X".to_string();
+            "Up next".to_string()
+        }
+        None => uri.to_string(),
+    };
     let album_name = meta
         .get("album_title")
         .map(String::as_str)
@@ -1626,6 +1633,16 @@ mod tests {
         assert_eq!(snap.devices[2].volume_percent, 50);
         assert!(!snap.devices[2].supports_volume);
         assert_eq!(snap.devices[2].volume_steps, 16);
+    }
+
+    #[test]
+    fn a_voice_clip_without_a_name_does_not_show_its_address() {
+        let clip = ProvidedTrack {
+            uri: "spotify:media:4WF".to_string(),
+            ..Default::default()
+        };
+        let item = parse_queue_item(&clip).expect("clip");
+        assert_eq!((item.name.as_str(), item.artist_name.as_str()), ("Up next", "DJ X"));
     }
 
     #[test]
