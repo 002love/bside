@@ -70,7 +70,9 @@ export const SectionBar = memo(function SectionBar({
             aria-label={`Pages in ${section.label}`}
             className={cn(
               'flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-              hasShortControls && 'max-sm:order-1 max-sm:basis-full',
+              // On to the edge of the screen, where the next word looks in if there are too many.
+              hasShortControls &&
+                'max-sm:order-1 max-sm:-mx-5 max-sm:basis-[calc(100%+2.5rem)] max-sm:gap-[18px] max-sm:px-5',
             )}
           >
             {section.tabs.map(({ value, label }) => (

@@ -65,6 +65,7 @@ import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { canSave } from '@/lib/savedSongs';
+import { useServerGone } from '@/lib/serverReach';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -648,6 +649,21 @@ export const PlayerBar = memo(function PlayerBar({
   }, [supportsVolume, currentVolume, player]);
 
   const volumeLevel = !supportsVolume || currentVolume === 0 ? 0 : currentVolume < 50 ? 1 : 2;
+
+  // What failed because bside was gone is over once it is back.
+  const isServerGone = useServerGone();
+  const clearErrorsRef = useRef(() => {});
+  useEffect(() => {
+    clearErrorsRef.current = () => {
+      if (player.error?.code === 'network_error') player.clearError();
+      if (listenAlong.error?.code === 'network_error') listenAlong.clearError();
+    };
+  });
+  const wasServerGone = useRef(false);
+  useEffect(() => {
+    if (wasServerGone.current && !isServerGone) clearErrorsRef.current();
+    wasServerGone.current = isServerGone;
+  }, [isServerGone]);
 
   const activeError = useMemo(() => {
     if (player.error) {

@@ -16,6 +16,7 @@ import { lookupAvatar } from '@/components/UserAvatar';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { getLiveNotice } from '@/lib/liveStatus';
 import { isProfileList, PROFILES_URL } from '@/lib/pageRequests';
+import { useServerGone } from '@/lib/serverReach';
 import { cn } from '@/lib/utils';
 import type { FriendSummary, StoredProfile } from '@/types/api';
 
@@ -57,7 +58,9 @@ export function FriendsTab({ live, summaries, onConnectSpotify }: FriendsTabProp
     snapshot?.transport === 'http_polling' && snapshot.poll_interval_secs > 0
       ? `Updates every ${snapshot.poll_interval_secs} seconds.`
       : null;
-  const isQuiet = !isWaiting && liveFriends.length === 0 && hasFriends;
+  // Without bside nobody knows who plays.
+  const isServerGone = useServerGone();
+  const isQuiet = !isWaiting && !isServerGone && liveFriends.length === 0 && hasFriends;
   const line = [isQuiet && 'Nobody is playing right now.', slowUpdates].filter(Boolean).join(' ');
 
   return (
