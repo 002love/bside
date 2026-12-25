@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
+import { LookStep } from '@/components/onboarding/LookStep';
 import { RecordStage } from '@/components/onboarding/RecordStage';
 import { ServerStep } from '@/components/onboarding/ServerStep';
 import { StartScreen } from '@/components/onboarding/StartScreen';
@@ -12,10 +13,12 @@ import {
   WaitingStep,
   WelcomeStep,
 } from '@/components/onboarding/steps';
+import { useMatches } from '@/components/jam/useMatches';
 import { PasswordStep } from '@/components/password/PasswordStep';
 import { usePassword } from '@/hooks/usePassword';
 import { useServerChoice } from '@/hooks/useServerChoice';
 import { useSpotifySignIn } from '@/hooks/useSpotifySignIn';
+import { DESKTOP } from '@/lib/appLook';
 import { useCoverAccent } from '@/lib/extractColor';
 import { friendsFound, isSameMachine } from '@/lib/onboarding';
 import { bsideHostname } from '@/lib/server';
@@ -33,7 +36,7 @@ export interface OnboardingProps {
   onSetupPlayer?: () => void;
 }
 
-/** The first thing people see: sign in to Spotify, meet your friends, open the app. */
+/** The first thing people see: sign in to Spotify, meet your friends, choose a look, open the app. */
 export function Onboarding({ open, ...props }: OnboardingProps) {
   if (typeof document === 'undefined') return null;
   return createPortal(
@@ -50,7 +53,9 @@ function OnboardingScreen({
   onSetupPlayer,
 }: Omit<OnboardingProps, 'open'>) {
   const [signInStep, setSignInStep] = useState<SignInStep>('welcome');
-  const [showIdeas, setShowIdeas] = useState(false);
+  const [connectedStep, setConnectedStep] = useState<'friends' | 'look' | 'ideas'>('friends');
+  // Phones have a layout of their own.
+  const canChooseLook = useMatches(DESKTOP);
   // Signing in starts filling the archive, so what it was before that is what counts.
   const [archiveBefore, setArchiveBefore] = useState<boolean | null>(null);
   const returning = archiveBefore ?? hasArchive;
@@ -93,9 +98,9 @@ function OnboardingScreen({
   const glow = lead ? palette.rgb : '146, 122, 255';
 
   const step = connected
-    ? showIdeas
+    ? connectedStep === 'look' && !canChooseLook
       ? 'ideas'
-      : 'friends'
+      : connectedStep
     : askForPassword
       ? 'password'
       : signInStep;
@@ -106,6 +111,7 @@ function OnboardingScreen({
       label={returning ? 'Sign in to Spotify' : 'Welcome to bside'}
       fadeIn={returning}
       long={long}
+      wide={step === 'look'}
       stage={
         <RecordStage
           side={connected ? 'b' : 'a'}
@@ -164,7 +170,15 @@ function OnboardingScreen({
             signIn={signIn}
             found={found}
             returning={returning}
-            onNext={returning ? onClose : () => setShowIdeas(true)}
+            onNext={returning ? onClose : () => setConnectedStep('look')}
+          />
+        )}
+        {step === 'look' && (
+          <LookStep
+            key="look"
+            profile={signIn.profile}
+            friends={friends}
+            onNext={() => setConnectedStep('ideas')}
           />
         )}
         {step === 'ideas' && (

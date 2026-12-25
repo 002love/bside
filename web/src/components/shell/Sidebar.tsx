@@ -1,30 +1,14 @@
 import { memo, type ReactNode } from 'react';
-import {
-  AudioLines,
-  Headphones,
-  Maximize2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  QrCode,
-  Settings,
-} from 'lucide-react';
+import { Maximize2, PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
-import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
 import { NewButton } from '@/components/library/edit/FolderNew';
 import { LibraryTree } from '@/components/shell/LibraryTree';
+import { useRunning, type Running, type RunningParty } from '@/components/shell/running';
 import { SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useListenAlongState } from '@/headless';
 import type { NavKey } from '@/hooks/useAppRouter';
-import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
-
-export interface SidebarParty {
-  paused: boolean;
-  guests: number;
-}
 
 export type SidebarLayout = 'sidebar' | 'strip';
 
@@ -37,7 +21,7 @@ export interface SidebarProps {
   thingUri: string | null;
   /** Friends playing right now, without you. */
   liveCount: number;
-  party: SidebarParty | null;
+  party: RunningParty | null;
   /** People in the running Jam who hear the music, or null when there is none. */
   jamListeners: number | null;
   settingsOpen: boolean;
@@ -84,13 +68,7 @@ export const Sidebar = memo(function Sidebar({
   onToggleFolder,
 }: SidebarProps) {
   const isStrip = layout === 'strip';
-  const listenAlong = useListenAlongState();
-  const host = listenAlong.active ? listenAlong.target : null;
-  const hostAccent = useCoverAccent(host?.cover_url, host?.track_uri || host?.user_uri).accent;
-
-  const showListenAlong = listenAlong.active || activeTab === 'listen-along';
-  const showParty = party != null || activeTab === 'party';
-  const showJam = jamListeners != null || activeTab === 'jam';
+  const running = useRunning({ activeTab, party, jamListeners, isShort: isStrip });
   const Item = isStrip ? StripButton : NavButton;
 
   const tree = (
@@ -177,60 +155,18 @@ export const Sidebar = memo(function Sidebar({
           </Item>
         ))}
 
-        {showJam && (
+        {running.map(({ tab, icon, label, title, note }) => (
           <Item
-            icon={AudioLines}
-            label="Jam"
-            active={activeTab === 'jam'}
-            onClick={() => onNavigate('jam')}
+            key={tab}
+            icon={icon}
+            label={label}
+            title={title}
+            active={tab === activeTab}
+            onClick={() => onNavigate(tab)}
           >
-            {jamListeners != null && (
-              <Count
-                n={jamListeners}
-                unit={jamListeners === 1 ? 'person' : 'people'}
-                isShort={isStrip}
-              />
-            )}
+            {note}
           </Item>
-        )}
-        {showListenAlong && (
-          <Item
-            icon={Headphones}
-            label={host ? `With ${host.user_name}` : 'Listen along'}
-            title={host ? `Listening along with ${host.user_name}` : undefined}
-            active={activeTab === 'listen-along'}
-            onClick={() => onNavigate('listen-along')}
-          >
-            {host && (
-              <PixelEq
-                active={listenAlong.status === 'synced' && host.playing}
-                color={hostAccent}
-                className="h-2.5 shrink-0"
-              />
-            )}
-          </Item>
-        )}
-        {showParty && (
-          <Item
-            icon={QrCode}
-            label="Party queue"
-            title={party?.paused ? 'Party queue, paused' : undefined}
-            active={activeTab === 'party'}
-            onClick={() => onNavigate('party')}
-          >
-            {party &&
-              (party.paused && !isStrip ? (
-                <span className="font-medium text-[var(--warning)]">Paused</span>
-              ) : (
-                <Count
-                  n={party.guests}
-                  unit={party.guests === 1 ? 'guest' : 'guests'}
-                  isShort={isStrip}
-                  className={party.paused ? 'text-[var(--warning)]' : undefined}
-                />
-              ))}
-          </Item>
-        )}
+        ))}
       </nav>
 
       <div
@@ -287,27 +223,8 @@ export const Sidebar = memo(function Sidebar({
   );
 });
 
-function Count({
-  n,
-  unit,
-  isShort,
-  className,
-}: {
-  n: number;
-  unit: string;
-  isShort: boolean;
-  className?: string;
-}) {
-  return (
-    <span className={cn('text-[var(--ink-secondary)] tabular-nums', className)}>
-      {n}
-      <span className={isShort ? 'sr-only' : undefined}> {unit}</span>
-    </span>
-  );
-}
-
 interface ItemProps {
-  icon: typeof Headphones;
+  icon: Running['icon'];
   label: string;
   title?: string;
   active: boolean;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addedAgo,
+  knowSongs,
   nameWidth,
   playingNow,
   releaseDay,
@@ -19,6 +20,14 @@ describe('words of the library', () => {
     expect(totalLength(20_000)).toBe('1 min');
     expect(totalLength(7_680_000)).toBe('2 h 8 min');
     expect(totalLength(7_200_000)).toBe('2 h');
+  });
+
+  it('says who plays songs of a playlist', () => {
+    expect(knowSongs(['kiki'])).toBe('kiki plays songs from here');
+    expect(knowSongs(['kiki', 'maya'])).toBe('kiki and maya play songs from here');
+    expect(knowSongs(['kiki', 'maya', 'lou', 'ren'])).toBe(
+      'kiki, maya and 2 more play songs from here',
+    );
   });
 
   it('says when a song was added by the days of the calendar', () => {

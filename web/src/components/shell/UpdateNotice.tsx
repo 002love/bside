@@ -22,12 +22,15 @@ function noticeText({ latest, install }: UpdateStatus): string {
   }
 }
 
-/** One quiet line about a new version, until it is installed or hidden. In the strip it is an icon. */
+/**
+ * One quiet line about a new version, until it is installed or hidden. In the strip and in the row
+ * above the pages it is an icon.
+ */
 export function UpdateNotice({
   layout,
   onOpenAbout,
 }: {
-  layout: 'sidebar' | 'strip' | 'bar';
+  layout: 'sidebar' | 'strip' | 'row' | 'bar';
   /** Opens the page in settings with the command to run. */
   onOpenAbout: () => void;
 }) {
@@ -37,8 +40,9 @@ export function UpdateNotice({
   const isInstalling = phase === 'downloading' || phase === 'installing';
   const error = shown?.install.phase === 'failed' ? shown.install.error : null;
 
-  if (layout === 'strip') {
-    return shown && <StripNotice status={shown} onOpenAbout={onOpenAbout} />;
+  if (layout === 'strip' || layout === 'row') {
+    const side = layout === 'strip' ? 'right' : 'bottom';
+    return shown && <IconNotice status={shown} side={side} onOpenAbout={onOpenAbout} />;
   }
 
   const isSidebar = layout === 'sidebar';
@@ -132,7 +136,15 @@ export function UpdateNotice({
 }
 
 /** The settings it opens say what to do. */
-function StripNotice({ status, onOpenAbout }: { status: UpdateStatus; onOpenAbout: () => void }) {
+function IconNotice({
+  status,
+  side,
+  onOpenAbout,
+}: {
+  status: UpdateStatus;
+  side: 'right' | 'bottom';
+  onOpenAbout: () => void;
+}) {
   const text = status.install.phase === 'idle' ? `bside ${noticeText(status)}` : noticeText(status);
   const percent = installPercent(status.install);
   return (
@@ -152,7 +164,7 @@ function StripNotice({ status, onOpenAbout }: { status: UpdateStatus; onOpenAbou
           )}
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right" className="text-[13px]">
+      <TooltipContent side={side} className="text-[13px]">
         {text}
       </TooltipContent>
     </Tooltip>

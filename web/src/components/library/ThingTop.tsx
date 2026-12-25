@@ -1,0 +1,232 @@
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { PauseIcon, PlayIcon } from '@/components/playerIcons';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import type { Fan } from '@/components/library/peopleNow';
+import { Sleeve, SLEEVE_WIDTH } from '@/components/library/Sleeve';
+import { useStage } from '@/components/library/stage';
+import { ThingMenu } from '@/components/library/ThingMenu';
+import { usePlay } from '@/components/library/usePlay';
+import { nameWidth } from '@/components/library/words';
+import { cn } from '@/lib/utils';
+import type { PlaylistCard } from '@/types/library';
+
+/** Next to each other, or under each other where the page is narrow. */
+const HEADER =
+  'flex flex-col items-start gap-x-7 gap-y-6 [--gutter:40px] [--most:44px] [--sleeve:min(236px,calc((100cqw-40px)/1.66))] [--taken:var(--gutter)] @min-[600px]/page:flex-row @min-[600px]/page:items-center @min-[600px]/page:[--gutter:64px] @min-[600px]/page:[--most:60px] @min-[600px]/page:[--sleeve:clamp(150px,26cqw,236px)] @min-[600px]/page:[--taken:calc(var(--sleeve)*var(--with-record)+28px+var(--gutter))]';
+
+/**
+ * With the whole window for it, sleeve and record take half of the page, and as much of its height as
+ * leaves room for what is below them.
+ */
+const STAGE =
+  'grid grid-cols-[auto_minmax(0,1fr)] gap-x-8 [--sleeve:clamp(220px,min(34cqw-58px,100cqh-190px),640px)]';
+/** The names there have a container of their own. */
+const STAGE_NAME = '[--most:64px] [--taken:0px] @min-[1700px]/page:[--most:80px]';
+
+/** The root of a page. Everything on it follows the width of the page, never that of the window. */
+export function ThingPage({ children }: { children: ReactNode }) {
+  const isStage = useStage();
+  return (
+    <div className="@container/page">
+      <div
+        className={
+          isStage ? 'pr-10 pb-12 pl-14' : 'px-5 pt-3 pb-12 @min-[600px]/page:px-8'
+        }
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export interface ThingTopProps {
+  uri: string;
+  name: string;
+  /** If it is one, for what can be done with it. */
+  playlist?: PlaylistCard;
+  front: ReactNode;
+  label: ReactNode;
+  fans: readonly Fan[];
+  line: ReactNode;
+  canPlay?: boolean;
+  /** At the right end, next to the buttons. */
+  end?: ReactNode;
+  /** The friends who listen, next to the songs, or below the sleeve where that is large. */
+  people?: ReactNode;
+  /** Around the songs and people, where they are below the rest. */
+  className?: string;
+  /** The songs. */
+  children: ReactNode;
+}
+
+/** What a page is about: sleeve and record, its name, one line in plain words, playing it, its songs. */
+export function ThingTop(props: ThingTopProps) {
+  const { uri, name, front, label, fans, people, className, children } = props;
+  const { open } = useLibraryNav();
+  const { isPlaying, isFrom } = usePlay();
+  const isStage = useStage();
+  const isOn = isPlaying && isFrom(uri);
+  const sizes = { '--with-record': SLEEVE_WIDTH, '--em': nameWidth(name) } as CSSProperties;
+  const sleeve = (
+    <Sleeve front={front} label={label} isTurning={isOn} fans={fans} onOpenFan={open} />
+  );
+
+  if (isStage) {
+    return (
+      <div className={STAGE} style={sizes}>
+        <Standing>
+          {sleeve}
+          {people && <div className="mt-12 w-[var(--sleeve)]">{people}</div>}
+        </Standing>
+        <div className={cn('@container min-w-0 pt-[22px]', STAGE_NAME)}>
+          <About {...props} isOn={isOn} />
+          <div className="mt-6">{children}</div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <header className={HEADER} style={sizes}>
+        {sleeve}
+        <div className="w-full min-w-0 @min-[600px]/page:w-auto @min-[600px]/page:flex-1">
+          <About {...props} isOn={isOn} />
+        </div>
+      </header>
+      <div
+        className={cn(
+          'mt-7 grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-9',
+          people && children && '@min-[860px]/page:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]',
+          className,
+        )}
+      >
+        {children}
+        {people}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Stays in place while the songs next to it scroll by. If it is higher than the page, it goes along
+ * until its end is there.
+ */
+function Standing({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    const measure = () => node.style.setProperty('--height', `${node.offsetHeight}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="sticky top-[min(0px,calc(100cqh-var(--height,0px)))] self-start pt-[26px] pb-8"
+    >
+      {children}
+    </div>
+  );
+}
+
+function About({
+  uri,
+  name,
+  playlist,
+  front,
+  line,
+  canPlay = true,
+  end,
+  isOn,
+}: ThingTopProps & { isOn: boolean }) {
+  const { playThing } = usePlay();
+  const Icon = isOn ? PauseIcon : PlayIcon;
+  return (
+    <>
+      <h1
+        title={name}
+        className="line-clamp-3 font-display text-[length:clamp(28px,calc((100cqw-var(--taken))/var(--em)),var(--most))] leading-[1.15] font-bold [overflow-wrap:anywhere] text-white"
+      >
+        {name}
+      </h1>
+      <p className="mt-2 text-[14px] leading-[21px] text-pretty text-[var(--ink-secondary)]">{line}</p>
+      <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+        {canPlay && (
+          <button
+            type="button"
+            onClick={() => playThing(uri)}
+            className="tactile-press inline-flex h-10 min-w-[107px] cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 text-[14px] font-semibold text-black hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none"
+          >
+            <Icon className="h-4 w-4" />
+            {isOn ? 'Pause' : 'Play'}
+          </button>
+        )}
+        <ThingMenu uri={uri} name={name} playlist={playlist} art={front} />
+        {end && <div className="ml-auto">{end}</div>}
+      </div>
+    </>
+  );
+}
+
+const Block = ({ className }: { className: string }) => (
+  <div className={cn('rounded-[4px] bg-white/[0.05]', className)} />
+);
+
+/** The shape of all that while the page is loading. */
+export function ThingTopSkeleton({ songs, className }: { songs: number; className?: string }) {
+  const isStage = useStage();
+  const sizes = { '--with-record': SLEEVE_WIDTH } as CSSProperties;
+  const sleeve = (
+    <div
+      className="relative h-[var(--sleeve)] shrink-0"
+      style={{ width: `calc(var(--sleeve) * ${SLEEVE_WIDTH})` }}
+    >
+      <div className="absolute top-[-3.25%] left-[calc(var(--sleeve)*0.495)] aspect-square h-[106.5%] rounded-full bg-white/[0.03]" />
+      <div className="absolute top-0 left-0 aspect-square h-full rounded-[4px] bg-[#151519]" />
+    </div>
+  );
+  const about = (
+    <>
+      <Block className={cn('w-[min(320px,80%)]', isStage ? 'h-16' : 'h-12')} />
+      <Block className="mt-5 h-4 w-[min(260px,65%)]" />
+      <div className="mt-6 h-10 w-[107px] rounded-full bg-white/[0.05]" />
+    </>
+  );
+  if (isStage) {
+    return (
+      <div aria-hidden="true" className={STAGE} style={sizes}>
+        <div className="pt-[26px]">{sleeve}</div>
+        <div className="min-w-0 pt-[26px]">
+          {about}
+          <RowsSkeleton count={songs} className="mt-8" />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div aria-hidden="true" className={HEADER} style={sizes}>
+        {sleeve}
+        <div className="w-full min-w-0 flex-1">{about}</div>
+      </div>
+      <RowsSkeleton count={songs} className={cn('mt-16', className)} />
+    </>
+  );
+}
+
+/** The shape of rows while songs or people are loading. */
+export function RowsSkeleton({ count, className }: { count: number; className?: string }) {
+  return (
+    <div aria-hidden="true" className={className}>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} className="flex h-14 items-center gap-3">
+          <div className="h-10 w-10 shrink-0 rounded-[4px] bg-white/[0.05]" />
+          <Block className={cn('h-3.5', index % 2 === 0 ? 'w-40' : 'w-28')} />
+        </div>
+      ))}
+    </div>
+  );
+}

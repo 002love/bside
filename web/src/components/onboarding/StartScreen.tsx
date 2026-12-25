@@ -8,6 +8,7 @@ export function StartScreen({
   label,
   fadeIn = false,
   long = false,
+  wide = false,
   stage,
   action,
   children,
@@ -17,6 +18,8 @@ export function StartScreen({
   fadeIn?: boolean;
   /** Screens with more to read push the record up on phones. */
   long?: boolean;
+  /** Needs the whole window. The record rolls out of it meanwhile. */
+  wide?: boolean;
   stage: ReactNode;
   /** The button in the top right corner. */
   action?: ReactNode;
@@ -31,6 +34,7 @@ export function StartScreen({
       animate={{ opacity: 1, transition: { duration: 0.3, ease: EASE_SMOOTH_OUT } }}
       exit={{ opacity: 0, transition: { duration: 0.5, ease: EASE_SMOOTH_OUT } }}
       data-long={long || undefined}
+      data-wide={wide || undefined}
       className="group/start fixed inset-0 z-[95] overflow-hidden bg-[#09090b] text-white"
     >
       {stage}

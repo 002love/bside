@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CoverArt } from '@/components/CoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
+import { useFitScale } from '@/components/settings/useFitScale';
 import {
   computeInterpolatedPositionMs,
   usePlayerClockSnapshot,
@@ -110,18 +111,7 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
     onLine: breathe,
   };
 
-  const frameRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0);
-  useLayoutEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    const measure = () => setScale(frame.clientWidth / SCREEN.width);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, []);
+  const [frameRef, scale] = useFitScale(SCREEN.width);
 
   return (
     <div className="grid place-items-center px-5 pb-6 sm:px-8 lg:px-10 lg:pb-[var(--settings-bar)]">
