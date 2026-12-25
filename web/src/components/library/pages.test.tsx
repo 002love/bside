@@ -138,6 +138,8 @@ describe('SongList', () => {
     expect(menuLabels()).toEqual([
       'Play',
       'Add to queue',
+      'Add to playlist',
+      'Save to Liked Songs',
       'Go to Artist A',
       'Open in Spotify',
       'Copy Spotify link',

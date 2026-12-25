@@ -4,6 +4,7 @@ import { Lock, Pause, Play, RefreshCw } from 'lucide-react';
 import { playedFrom, showsPrivateLock, trackProgress } from '@/components/friend/friendStats';
 import type { FriendPerson, HeroTrack } from '@/components/friend/people';
 import { CoverArt } from '@/components/CoverArt';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { ListenAlongButton, QueueButton } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
@@ -213,6 +214,11 @@ export function FriendNowPlaying({
                 trackName={track.trackName}
                 alwaysVisible
                 className="h-10 w-10 rounded-full bg-white/[0.1] text-white hover:bg-white/[0.16] sm:h-9 sm:w-9"
+              />
+              <SaveButton
+                song={{ uri: track.trackUri, name: track.trackName }}
+                className="ml-2 [&_svg]:h-[22px] [&_svg]:w-[22px]"
+                plusClassName="text-white/85"
               />
             </>
           )}

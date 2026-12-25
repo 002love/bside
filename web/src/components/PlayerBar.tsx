@@ -19,6 +19,7 @@ import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { PixelEq } from '@/components/PixelEq';
@@ -59,6 +60,7 @@ import { useCoverAccent } from '@/lib/extractColor';
 import { jamButtons } from '@/lib/jamApi';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
+import { canSave } from '@/lib/savedSongs';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -1264,6 +1266,7 @@ export const PlayerBar = memo(function PlayerBar({
 
       {/* Track, transport and tools */}
       <div
+        data-picker-edge=""
         className={cn(
           'relative items-center',
           immersive
@@ -1315,7 +1318,7 @@ export const PlayerBar = memo(function PlayerBar({
                   className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
                 />
 
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0">
                   <div
                     className="w-fit max-w-full truncate text-[14px] leading-5 font-semibold text-white"
                     title={track.name}
@@ -1331,20 +1334,27 @@ export const PlayerBar = memo(function PlayerBar({
                       <button
                         type="button"
                         onClick={() => onSelectPlaylist(player.context!.uri)}
-                        className="hidden max-w-[45%] shrink-0 cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
+                        className="hidden min-w-0 shrink-[3] cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
                         title={`Open ${contextLabel}`}
                       >
                         from {contextLabel}
                       </button>
                     ) : (
                       player.context?.name && (
-                        <span className="hidden max-w-[45%] shrink-0 truncate text-[var(--ink-muted)] @min-[80rem]/bar:inline">
+                        <span className="hidden min-w-0 shrink-[3] truncate text-[var(--ink-muted)] @min-[80rem]/bar:inline">
                           from {player.context.name}
                         </span>
                       )
                     )}
                   </div>
                 </div>
+
+                {canSave(track.uri) && (
+                  // Above the button of the mini player, which lies over everything else.
+                  <span className="relative z-20 flex w-5 shrink-0">
+                    <SaveButton song={track} className="[&_svg]:h-5 [&_svg]:w-5" />
+                  </span>
+                )}
               </>
             ) : (
               <>

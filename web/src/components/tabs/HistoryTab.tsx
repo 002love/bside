@@ -12,6 +12,7 @@ import { EmptySongs } from '@/components/library/SearchParts';
 import { Button } from '@/components/ui/button';
 import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { EmptyState } from '@/components/EmptyState';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { RollingNumber } from '@/components/RollingNumber';
@@ -67,7 +68,7 @@ const FILTER_OPTIONS: { value: PlaybackFilter; label: string }[] = [
 ];
 
 const HISTORY_GRID_COLS =
-  'grid grid-cols-[minmax(0,1fr)_76px] @xl:grid-cols-[minmax(0,1fr)_140px_48px_76px] @3xl:grid-cols-[minmax(0,1fr)_140px_200px_48px_76px] @4xl:grid-cols-[minmax(0,1fr)_150px_220px_48px_56px_76px] items-center gap-3';
+  'grid grid-cols-[minmax(0,1fr)_18px_76px] @xl:grid-cols-[minmax(0,1fr)_140px_48px_18px_76px] @3xl:grid-cols-[minmax(0,1fr)_140px_200px_48px_18px_76px] @4xl:grid-cols-[minmax(0,1fr)_150px_220px_48px_18px_56px_76px] items-center gap-3';
 
 function shouldShowPrivateLock(
   isPrivate?: boolean | null,
@@ -318,12 +319,15 @@ const HistoryListenRow = memo(function HistoryListenRow({
         )}
       </div>
 
-      {/* 5. Duration */}
+      {/* 5. Liked Songs and playlists */}
+      <RowSaveButton song={{ uri: item.track_uri, name: item.track_name }} />
+
+      {/* 6. Duration */}
       <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] @4xl:block">
         {formatDuration(item.duration_ms)}
       </div>
 
-      {/* 6. When */}
+      {/* 7. When */}
       <div
         title={item.played_at_local}
         className="text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]"
@@ -755,6 +759,7 @@ export const HistoryTab = memo(function HistoryTab({
               <div className="hidden @xl:block">Listener</div>
               <div className="hidden @3xl:block">Context</div>
               <div className="hidden text-right @xl:block">Status</div>
+              <div />
               <div className="hidden text-right @4xl:block">Duration</div>
               <div className="text-right">When</div>
             </div>

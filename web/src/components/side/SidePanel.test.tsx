@@ -6,6 +6,7 @@ import { LibraryProvider, type LibraryPeople } from '@/components/library/Librar
 import type { UseJamResult } from '@/hooks/useJam';
 import type { SideTab } from '@/hooks/useSidePanel';
 import { clearResourceCache } from '@/lib/resourceCache';
+import { clearSavedSongs } from '@/lib/savedSongs';
 import type { ListenRecord, LiveFriendItem } from '@/types/api';
 import type { JamState } from '@/types/jam';
 import type { PartyHostState } from '@/types/party';
@@ -76,6 +77,8 @@ let root: Root;
 let people: LibraryPeople;
 let history: ListenRecord[];
 let asked: URL[];
+let liked: string[];
+let saved: unknown[];
 let reachEnd: () => void;
 const open = vi.fn();
 const onOpenJam = vi.fn();
@@ -112,6 +115,9 @@ const shown = () =>
 const text = () => shown().textContent!;
 const button = (words: string) =>
   [...shown().querySelectorAll('button')].find((el) => el.textContent!.includes(words));
+const named = (words: string) => shown().querySelector(`[aria-label="${words}"]`);
+/** Until it is known which songs are saved, there is no plus. */
+const lookUp = () => act(async () => new Promise((done) => setTimeout(done, 40)));
 const click = (el: Element | undefined | null) => act(async () => (el as HTMLElement).click());
 const rightClick = (el: Element | undefined) =>
   act(async () => void el!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
@@ -121,6 +127,7 @@ const menu = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   clearResourceCache();
+  clearSavedSongs();
   player = {
     snapshot: { queued: 1 },
     queueNext: [song('Nights'), song('Myth'), song('Alison')],
@@ -132,8 +139,14 @@ beforeEach(() => {
   people = { liveFriends: [], friends: [], avatarMap: {} };
   history = [record(2, 4), record(1, 90)];
   asked = [];
-  vi.stubGlobal('fetch', async (input: string) => {
+  liked = [];
+  saved = [];
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://bside');
+    if (url.pathname === '/api/library/liked') {
+      if (init?.body) saved.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ saved: liked }));
+    }
     asked.push(url);
     const offset = Number(url.searchParams.get('offset'));
     const limit = Number(url.searchParams.get('limit'));
@@ -186,6 +199,18 @@ describe('the queue', () => {
     expect(open).toHaveBeenCalledWith('spotify:playlist:gold');
   });
 
+  it('has the plus next to every song that Spotify can keep, and plays nothing with it', async () => {
+    const talk = { ...song('Talk'), uri: 'spotify:episode:1' };
+    player = { ...player, queueNext: [song('Nights'), talk] };
+    await render('queue');
+    await lookUp();
+    expect(named('Save Talk to Liked Songs')).toBeNull();
+    await click(named('Save Nights to Liked Songs'));
+    expect(saved).toEqual([{ uris: ['spotify:track:Nights'], saved: true }]);
+    expect(named('Choose playlists for Nights')).not.toBeNull();
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it('looks for news whenever it is shown', async () => {
     await render('friends');
     expect(refresh).not.toHaveBeenCalled();
@@ -209,7 +234,7 @@ describe('the queue', () => {
       queued_at_ms: 1,
     };
     await render('queue', { party: party(1, [request]) });
-    expect(button('Nights')!.textContent).toContain('Added by Jordan');
+    expect(button('Nights')!.closest('li')!.textContent).toContain('Added by Jordan');
     expect(button('Party queue')!.textContent).toContain('1 guest');
     expect(button('Jam')).toBeUndefined();
     await click(button('Party queue'));
@@ -240,6 +265,10 @@ describe('the queue', () => {
     expect(text()).toContain('Added by Maya');
     expect(text()).not.toContain('Nights');
     expect(button('For everyone')).toBeUndefined();
+    await rightClick(shown().querySelector('[title^="For everyone"]')!);
+    expect(menu()).toEqual([]);
+    await lookUp();
+    expect(named('Save For everyone to Liked Songs')).not.toBeNull();
     expect(button('Let guests')).toBeUndefined();
     await click(button('Open the Jam'));
     expect(onOpenJam).toHaveBeenCalledOnce();
@@ -281,9 +310,11 @@ describe('friends', () => {
     await click(button('kiki'));
     expect(open).toHaveBeenCalledWith('spotify:user:kiki');
     await rightClick(button('kiki'));
-    expect(menu().slice(0, 4)).toEqual([
+    expect(menu().slice(0, 6)).toEqual([
       'Play',
       'Add to queue',
+      'Add to playlist',
+      'Save to Liked Songs',
       'Listen along with kiki',
       'Open kiki',
     ]);
@@ -307,6 +338,14 @@ describe('the history', () => {
     expect(play).toHaveBeenCalledWith({ track_uri: 'spotify:track:1' });
     await rightClick(button('Song 1'));
     expect(menu().slice(0, 2)).toEqual(['Play', 'Add to queue']);
+  });
+
+  it('shows which songs are saved', async () => {
+    liked = ['spotify:track:2'];
+    await render('history');
+    await lookUp();
+    expect(named('Choose playlists for Song 2')).not.toBeNull();
+    expect(named('Save Song 1 to Liked Songs')).not.toBeNull();
   });
 
   it('puts a song that comes in on top, and leaves those who have scrolled where they are', async () => {
