@@ -16,6 +16,7 @@ import { changeProblem, tell } from '@/components/library/edit/notice';
 import { closePicker, isPickerOpen, type OpenedPicker } from '@/components/library/edit/picker';
 import { markOf, pickSong, usePicked } from '@/components/library/edit/pickerMarks';
 import {
+  BIG_PICKER_ROW,
   foldersWith,
   foundRows,
   NOTE_LINE,
@@ -42,6 +43,7 @@ const MOST_ROWS = 7.5;
 /** Everything around the list: the field, "New playlist" and the line below it. */
 const AROUND = 113;
 const INDENT = 18;
+const BIG_INDENT = 22;
 /** Deeper folders do not move further in: names need the room. */
 const MAX_INDENTS = 3;
 
@@ -58,14 +60,21 @@ interface ListedRow extends PickerRow {
 
 const keyOf = (row: ListedRow) => row.key;
 const heightOf = (row: ListedRow) => PICKER_ROW + noteHeight(row.note);
+const bigHeightOf = (row: ListedRow) => BIG_PICKER_ROW + noteHeight(row.note);
 
 /** Everything in the picker. The focus stays in the field, and the arrow keys move a mark. */
 export function PickerList({
   request,
   ref,
+  isBig = false,
 }: {
   request: OpenedPicker;
-  ref: Ref<HTMLDivElement>;
+  ref?: Ref<HTMLDivElement>;
+  /**
+   * On phones: rows for fingers, as high as the place it is in, and the keyboard only comes when the
+   * field is pressed.
+   */
+  isBig?: boolean;
 }) {
   const { id: requestId, songUri, songName } = request;
   const id = useId();
@@ -119,9 +128,10 @@ export function PickerList({
 
   // In the next frame: until then it is not visible, and a menu may still give the focus back.
   useEffect(() => {
+    if (isBig) return;
     const frame = requestAnimationFrame(() => fieldRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [isBig]);
 
   const setNote = (uri: string, note: string | null) =>
     setNotes((all) => {
@@ -184,12 +194,14 @@ export function PickerList({
   const newId = `${id}-new`;
   const listId = `${id}-list`;
 
+  const rowHeight = isBig ? bigHeightOf : heightOf;
+
   const moveTo = (index: number) => {
     setMarkedKey(index < 0 ? NEW : rows[index].key);
     const scroller = scrollerRef.current;
     if (index < 0 || !scroller) return;
-    const top = rows.slice(0, index).reduce((sum, row) => sum + heightOf(row), 0);
-    const lowest = top + heightOf(rows[index]) - scroller.clientHeight;
+    const top = rows.slice(0, index).reduce((sum, row) => sum + rowHeight(row), 0);
+    const lowest = top + rowHeight(rows[index]) - scroller.clientHeight;
     if (scroller.scrollTop > top) scroller.scrollTop = top;
     else if (scroller.scrollTop < lowest) scroller.scrollTop = lowest;
   };
@@ -266,11 +278,25 @@ export function PickerList({
         const isOwn = event.target === fieldRef.current || event.target === scrollerRef.current;
         if (!isOwn) event.preventDefault();
       }}
-      style={{ height: AROUND + Math.min(MOST_ROWS, data ? rowsAtMost(entries) : 4) * PICKER_ROW }}
-      className="flex min-h-0 flex-col px-2 pt-2 text-[14px]"
+      style={
+        isBig
+          ? undefined
+          : { height: AROUND + Math.min(MOST_ROWS, data ? rowsAtMost(entries) : 4) * PICKER_ROW }
+      }
+      className={cn(
+        'flex min-h-0 flex-col',
+        isBig ? 'flex-1 px-5 text-[16px]' : 'px-2 pt-2 text-[14px]',
+      )}
     >
-      <label className="flex h-10 shrink-0 items-center gap-2.5 rounded-[8px] bg-[var(--surface-overlay)] px-3 text-[var(--ink-body)]">
-        <Search aria-hidden="true" className="h-4 w-4 shrink-0" />
+      <label
+        className={cn(
+          'flex shrink-0 items-center rounded-[8px] text-[var(--ink-body)]',
+          isBig
+            ? 'h-11.5 gap-3 bg-[var(--bg-canvas)] px-4 [&_svg]:h-[18px] [&_svg]:w-[18px]'
+            : 'h-10 gap-2.5 bg-[var(--surface-overlay)] px-3 [&_svg]:h-4 [&_svg]:w-4',
+        )}
+      >
+        <Search aria-hidden="true" className="shrink-0" />
         <input
           ref={fieldRef}
           type="text"
@@ -300,10 +326,20 @@ export function PickerList({
         type="button"
         id={newId}
         onClick={askForNew}
-        className={cn(ROW, 'mt-1 h-11 shrink-0 items-center gap-3 px-2', isNewMarked && MARKED)}
+        className={cn(
+          ROW,
+          'mt-1 shrink-0 items-center',
+          isBig ? 'mt-2 h-14.5 gap-3.5' : 'h-11 gap-3 px-2',
+          isNewMarked && MARKED,
+        )}
       >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] bg-[#24242b]">
-          <Plus aria-hidden="true" className="h-4 w-4" />
+        <span
+          className={cn(
+            'flex shrink-0 items-center justify-center rounded-[4px] bg-[#24242b] [&_svg]:h-1/2 [&_svg]:w-1/2',
+            isBig ? 'h-11 w-11' : 'h-8 w-8',
+          )}
+        >
+          <Plus aria-hidden="true" />
         </span>
         New playlist
       </button>
@@ -317,11 +353,14 @@ export function PickerList({
         aria-busy={holding.isLoading}
         onPointerMove={begin}
         onWheel={begin}
-        className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2"
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2',
+          isBig ? '-mx-5 px-5' : '-mx-2 px-2',
+        )}
       >
         <VirtualList
           items={rows}
-          rowHeight={heightOf}
+          rowHeight={rowHeight}
           getKey={keyOf}
           renderRow={(row, index) => (
             <Row
@@ -331,6 +370,7 @@ export function PickerList({
               isDim={row.uri !== LIKED_SONGS_URI && holding.isLoading}
               isMarked={index === markedIndex}
               isByKeys={index === keyIndex}
+              isBig={isBig}
               onPress={pressRow}
             />
           )}
@@ -381,6 +421,7 @@ const Row = memo(function Row({
   isDim,
   isMarked,
   isByKeys,
+  isBig,
   onPress,
 }: {
   id: string;
@@ -391,6 +432,7 @@ const Row = memo(function Row({
   isDim: boolean;
   isMarked: boolean;
   isByKeys: boolean;
+  isBig: boolean;
   onPress: (row: PickerRow) => void;
 }) {
   const isFolder = row.uri === null;
@@ -405,7 +447,7 @@ const Row = memo(function Row({
       aria-expanded={isFolder ? isOpen : undefined}
       aria-checked={isFolder ? undefined : (isIn ?? undefined)}
       onClick={() => onPress(row)}
-      style={{ marginLeft: Math.min(row.depth, MAX_INDENTS) * INDENT }}
+      style={{ marginLeft: Math.min(row.depth, MAX_INDENTS) * (isBig ? BIG_INDENT : INDENT) }}
       className={cn(
         ROW,
         'group/row h-full w-auto flex-col select-none',
@@ -413,8 +455,19 @@ const Row = memo(function Row({
         isByKeys && MARKED,
       )}
     >
-      <span className="flex h-11 shrink-0 items-center gap-3 px-2">
-        <ThingArt kind={row.kind} imageUrl={row.imageUrl} isStill isSmall className="h-8 w-8" />
+      <span
+        className={cn(
+          'flex shrink-0 items-center',
+          isBig ? 'h-14.5 gap-3.5 [&>svg]:h-[22px] [&>svg]:w-[22px]' : 'h-11 gap-3 px-2',
+        )}
+      >
+        <ThingArt
+          kind={row.kind}
+          imageUrl={row.imageUrl}
+          isStill
+          isSmall
+          className={isBig ? 'h-11 w-11' : 'h-8 w-8'}
+        />
         <span className="min-w-0 flex-1 leading-[1.3]">
           <span className="block truncate">{row.name}</span>
           {detail && (
@@ -432,7 +485,10 @@ const Row = memo(function Row({
       {row.note && (
         <span
           style={{ lineHeight: `${NOTE_LINE}px` }}
-          className="block pr-2 pl-[52px] text-[13px] text-[var(--ink-secondary)]"
+          className={cn(
+            'block pr-2 text-[13px] text-[var(--ink-secondary)]',
+            isBig ? 'pl-[58px]' : 'pl-[52px]',
+          )}
         >
           {row.note}
         </span>

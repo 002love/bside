@@ -6,7 +6,7 @@ import { useSavedSong } from '@/lib/savedSongs';
 import { cn } from '@/lib/utils';
 
 export interface SaveButtonProps {
-  song: { uri: string; name: string };
+  song: { uri: string; name: string; artistNames?: string | null; coverUrl?: string | null };
   /** What the list says that the song comes from. Null where nothing says so: it is looked up then. */
   isSaved?: boolean | null;
   className?: string;
@@ -26,7 +26,13 @@ export function SaveButton({ song, isSaved = null, className, plusClassName }: S
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (isIn) {
-      openPicker({ songUri: song.uri, songName: song.name, anchor: event.currentTarget });
+      openPicker({
+        songUri: song.uri,
+        songName: song.name,
+        artistNames: song.artistNames,
+        coverUrl: song.coverUrl,
+        anchor: event.currentTarget,
+      });
     } else {
       saveSong(song.uri, true).catch(tellProblem);
     }

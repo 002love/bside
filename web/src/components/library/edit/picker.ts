@@ -3,6 +3,9 @@ import { createOpened } from '@/components/library/edit/opened';
 export interface PickerRequest {
   songUri: string;
   songName: string;
+  /** For the top of the list on phones, as far as the place it was opened from knows them. */
+  artistNames?: string | null;
+  coverUrl?: string | null;
   /** What it opens next to: a button, or the place in the window where a menu was. */
   anchor: HTMLElement | { x: number; y: number };
 }

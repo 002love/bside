@@ -581,6 +581,8 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
         openTrackMenu(e, {
           trackUri: track.track_uri,
           trackName: track.track_name,
+          artistNames: track.all_artists,
+          coverUrl: track.cover_url,
           spotifyUrl: trackUrl,
           contextUri: playableContextUri,
           contextType: headerContextType,
@@ -702,7 +704,14 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
         {track.album_name || '—'}
       </div>
 
-      <RowSaveButton song={{ uri: track.track_uri, name: track.track_name }} />
+      <RowSaveButton
+        song={{
+          uri: track.track_uri,
+          name: track.track_name,
+          artistNames: track.all_artists,
+          coverUrl: track.cover_url,
+        }}
+      />
 
       {/* Plays, compared to the most played song */}
       <div className="flex items-center justify-end gap-2">

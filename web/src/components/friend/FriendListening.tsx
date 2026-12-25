@@ -112,6 +112,8 @@ export function FriendListening({
                 openTrackMenu(event, {
                   trackUri: track.track_uri,
                   trackName: track.track_name,
+                  artistNames: track.artist_name,
+                  coverUrl: track.cover_url,
                   spotifyUrl: track.spotify_url,
                 })
               }
@@ -174,6 +176,8 @@ export function FriendListening({
                     openTrackMenu(event, {
                       trackUri: listen.track_uri,
                       trackName: listen.track_name,
+                      artistNames: listen.artist_name,
+                      coverUrl: listen.cover_url,
                       spotifyUrl: listen.spotify_url,
                       userUri: listen.user_uri,
                       userName: person.name,
@@ -398,7 +402,14 @@ function TopTrackRow({
       <TrackText name={track.track_name} url={track.spotify_url || null}>
         {track.artist_name}
       </TrackText>
-      <RowSaveButton song={{ uri: track.track_uri, name: track.track_name }} />
+      <RowSaveButton
+        song={{
+          uri: track.track_uri,
+          name: track.track_name,
+          artistNames: track.artist_name,
+          coverUrl: track.cover_url,
+        }}
+      />
       <PlayCount plays={track.play_count} />
     </li>
   );
@@ -481,7 +492,14 @@ function RecentPlayRow({
         <span className={contextClass}>{contextContent}</span>
       )}
 
-      <RowSaveButton song={{ uri: listen.track_uri, name: listen.track_name }} />
+      <RowSaveButton
+        song={{
+          uri: listen.track_uri,
+          name: listen.track_name,
+          artistNames: listen.artist_name,
+          coverUrl: listen.cover_url,
+        }}
+      />
 
       <span className="flex w-[62px] shrink-0 justify-end text-right text-[13px] text-[var(--ink-secondary)] tabular-nums">
         {playing ? (

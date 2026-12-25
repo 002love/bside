@@ -122,6 +122,8 @@ export function rowsAtMost(entries: readonly LibraryEntry[]): number {
 }
 
 export const PICKER_ROW = 44;
+/** For fingers. */
+export const BIG_PICKER_ROW = 58;
 export const NOTE_LINE = 18;
 /** Letters that surely fit into one line of a note, also in a folder. */
 const NOTE_LETTERS = 30;

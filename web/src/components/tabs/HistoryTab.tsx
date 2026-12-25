@@ -320,7 +320,14 @@ const HistoryListenRow = memo(function HistoryListenRow({
       </div>
 
       {/* 5. Liked Songs and playlists */}
-      <RowSaveButton song={{ uri: item.track_uri, name: item.track_name }} />
+      <RowSaveButton
+        song={{
+          uri: item.track_uri,
+          name: item.track_name,
+          artistNames: item.artist_name,
+          coverUrl: item.cover_url,
+        }}
+      />
 
       {/* 6. Duration */}
       <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] @4xl:block">

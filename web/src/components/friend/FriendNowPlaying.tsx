@@ -60,6 +60,8 @@ export function FriendNowPlaying({
     openTrackMenu(event, {
       trackUri: track.trackUri,
       trackName: track.trackName,
+      artistNames: track.artists,
+      coverUrl: track.coverUrl,
       spotifyUrl: track.spotifyUrl,
       userUri: person.uri,
       userName: person.name,
@@ -216,7 +218,12 @@ export function FriendNowPlaying({
                 className="h-10 w-10 rounded-full bg-white/[0.1] text-white hover:bg-white/[0.16] sm:h-9 sm:w-9"
               />
               <SaveButton
-                song={{ uri: track.trackUri, name: track.trackName }}
+                song={{
+                  uri: track.trackUri,
+                  name: track.trackName,
+                  artistNames: track.artists,
+                  coverUrl: track.coverUrl,
+                }}
                 className="ml-2 [&_svg]:h-[22px] [&_svg]:w-[22px]"
                 plusClassName="text-white/85"
               />

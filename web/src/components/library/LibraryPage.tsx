@@ -14,7 +14,7 @@ import {
   foldersAt,
   type LibraryItem,
 } from '@/components/library/LibraryItems';
-import { EmptyRows, LibraryList } from '@/components/library/LibraryList';
+import { EmptyRows, LibraryList, rowWords } from '@/components/library/LibraryList';
 import { listRows } from '@/components/library/LibraryListRows';
 import { LibraryNotice } from '@/components/library/LibraryNotice';
 import {
@@ -35,6 +35,7 @@ import {
 } from '@/components/library/LibraryTiles';
 import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { useOpenFolders } from '@/components/library/openFolders';
+import { ThingArt } from '@/components/library/ThingArt';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
 import type { LibraryKey } from '@/hooks/useAppRouter';
@@ -198,8 +199,14 @@ function Kept({ view }: { view: LibraryKey }) {
           likedTotal={library.data?.liked_total ?? null}
           onMenu={(row, place) => {
             const { item } = row;
-            if (item.type === 'folder') openAt(place, folderActions(item.folder));
-            else if (item.type === 'thing' && item.card) openAt(place, playlistActions(item.card));
+            const { kind, name, detail, imageUrl } = rowWords(row, null);
+            const art = <ThingArt kind={kind} imageUrl={imageUrl} className="h-full w-full" />;
+            const subject = { name, detail, art };
+            if (item.type === 'folder') {
+              openAt(place, folderActions(item.folder), subject);
+            } else if (item.type === 'thing' && item.card) {
+              openAt(place, playlistActions(item.card), subject);
+            }
           }}
         />
       ) : (

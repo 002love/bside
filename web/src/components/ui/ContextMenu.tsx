@@ -29,8 +29,11 @@ import { tellProblem } from '@/components/library/edit/notice';
 import { openPicker } from '@/components/library/edit/picker';
 import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { ThingArt } from '@/components/library/ThingArt';
+import { MenuSheet, type SheetSubject } from '@/components/ui/MenuSheet';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { saveSong } from '@/lib/libraryEdits';
 import { canSave, useSavedSong } from '@/lib/savedSongs';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
@@ -59,11 +62,29 @@ export interface ContextMenuProps {
   onClose: () => void;
   /** Opened with the keyboard: the first entry takes the focus and gives it back at the end. */
   takesFocus?: boolean;
+  /** What it is about, which phones show on top of it. */
+  subject?: SheetSubject | null;
 }
 
 const VIEWPORT_PADDING = 8;
 
-export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: ContextMenuProps) {
+/** A menu at the pointer. On phones it comes up from the bottom. */
+export function ContextMenu({ subject, ...menu }: ContextMenuProps) {
+  if (!useIsPhone()) return <FloatingMenu {...menu} />;
+  const { open, items, onClose } = menu;
+  return (
+    <MenuSheet open={open && items.length > 0} items={items} subject={subject} onClose={onClose} />
+  );
+}
+
+function FloatingMenu({
+  open,
+  x,
+  y,
+  items,
+  onClose,
+  takesFocus = false,
+}: Omit<ContextMenuProps, 'subject'>) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>({
     left: x,
@@ -237,6 +258,9 @@ export function ContextMenu({ open, x, y, items, onClose, takesFocus = false }: 
 export interface TrackContextMenuTarget {
   trackUri?: string | null;
   trackName?: string | null;
+  /** For the top of the menu on phones. Without the names they come from `artists`. */
+  artistNames?: string | null;
+  coverUrl?: string | null;
   spotifyUrl?: string | null;
   userUri?: string | null;
   userName?: string | null;
@@ -289,6 +313,9 @@ export function TrackContextMenu({
   const player = usePlayerState();
   const listenAlong = useListenAlongState();
   const isSaved = useSavedSong(target?.trackUri, target?.isSaved);
+  const { trackName, coverUrl } = target ?? {};
+  const artistNames =
+    target?.artistNames ?? target?.artists?.map((artist) => artist.name).join(', ');
 
   const items = useMemo<ContextMenuEntry[]>(() => {
     if (!target) return [];
@@ -342,7 +369,13 @@ export function TrackContextMenu({
         label: 'Add to playlist',
         icon: <ListPlus />,
         onSelect: () => {
-          openPicker({ songUri: trackUri, songName: target.trackName ?? 'this song', anchor: { x, y } });
+          openPicker({
+            songUri: trackUri,
+            songName: trackName ?? 'this song',
+            artistNames,
+            coverUrl,
+            anchor: { x, y },
+          });
         },
       });
 
@@ -475,7 +508,7 @@ export function TrackContextMenu({
     return groups.flatMap((group, index): ContextMenuEntry[] =>
       index === 0 ? group : [{ type: 'divider', id: `divider-${index}` }, ...group],
     );
-  }, [target, player, listenAlong, openPage, isSaved, x, y]);
+  }, [target, player, listenAlong, openPage, isSaved, x, y, trackName, artistNames, coverUrl]);
 
   return (
     <ContextMenu
@@ -485,6 +518,17 @@ export function TrackContextMenu({
       items={items}
       onClose={onClose}
       takesFocus={takesFocus}
+      subject={
+        trackName
+          ? {
+              name: trackName,
+              detail: artistNames,
+              art: coverUrl && (
+                <ThingArt kind="album" imageUrl={coverUrl} className="h-full w-full" />
+              ),
+            }
+          : null
+      }
     />
   );
 }
@@ -528,8 +572,10 @@ export function useTrackContextMenu() {
     [],
   );
 
+  // From the bottom it needs a moment to go out of sight.
+  const isPhone = useIsPhone();
   const contextMenu =
-    state.open && state.target ? (
+    state.target && (state.open || isPhone) ? (
       <TrackContextMenu
         open={state.open}
         x={state.x}

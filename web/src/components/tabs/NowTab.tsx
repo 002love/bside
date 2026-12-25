@@ -71,6 +71,8 @@ export function NowTab({
       openTrackMenu(event, {
         trackUri: friend.track_uri,
         trackName: friend.track_name,
+        artistNames: friend.all_artists,
+        coverUrl: friend.cover_url,
         spotifyUrl: friend.spotify_url,
         userUri: friend.user_uri,
         userName: friend.user_name,

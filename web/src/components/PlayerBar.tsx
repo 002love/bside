@@ -1286,6 +1286,7 @@ export const PlayerBar = memo(function PlayerBar({
               openTrackMenu(event, {
                 trackUri: track.uri,
                 trackName: track.name,
+                coverUrl: track.cover_url,
                 spotifyUrl: track.spotify_url,
                 artists: track.artists,
                 album: track.album,
@@ -1352,7 +1353,15 @@ export const PlayerBar = memo(function PlayerBar({
                 {canSave(track.uri) && (
                   // Above the button of the mini player, which lies over everything else.
                   <span className="relative z-20 flex w-5 shrink-0">
-                    <SaveButton song={track} className="[&_svg]:h-5 [&_svg]:w-5" />
+                    <SaveButton
+                      song={{
+                        uri: track.uri,
+                        name: track.name,
+                        artistNames: track.artists.map((artist) => artist.name).join(', '),
+                        coverUrl: track.cover_url,
+                      }}
+                      className="[&_svg]:h-5 [&_svg]:w-5"
+                    />
                   </span>
                 )}
               </>

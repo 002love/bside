@@ -53,6 +53,8 @@ function OwnHistory({ selfUri }: { selfUri: string }) {
       openTrackMenu(event, {
         trackUri: record.track_uri,
         trackName: record.track_name,
+        artistNames: record.artist_name,
+        coverUrl: record.cover_url,
         spotifyUrl: record.spotify_url,
         artists: record.artist_uri ? [{ uri: record.artist_uri, name: record.artist_name }] : [],
         album: record.album_uri ? { uri: record.album_uri, name: record.album_name ?? '' } : null,

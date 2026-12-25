@@ -657,6 +657,8 @@ function OverviewContent({
                       openTrackMenu(e, {
                         trackUri: track.track_uri || undefined,
                         trackName: track.track_name,
+                        artistNames: track.artist_name,
+                        coverUrl: track.cover_url,
                         spotifyUrl: track.spotify_url || undefined,
                       })
                     }
@@ -698,7 +700,14 @@ function OverviewContent({
 
                       <div className="flex shrink-0 items-center gap-3">
                         {track.track_uri && (
-                          <RowSaveButton song={{ uri: track.track_uri, name: track.track_name }} />
+                          <RowSaveButton
+        song={{
+          uri: track.track_uri,
+          name: track.track_name,
+          artistNames: track.artist_name,
+          coverUrl: track.cover_url,
+        }}
+      />
                         )}
                         <span className="min-w-7 text-right text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
                           {track.play_count.toLocaleString()}
@@ -971,6 +980,8 @@ function OverviewContent({
                         openTrackMenu(e, {
                           trackUri: listen.track_uri,
                           trackName: listen.track_name,
+                          artistNames: listen.artist_name,
+                          coverUrl: listen.cover_url,
                           spotifyUrl: listen.spotify_url,
                           userUri: listen.user_uri,
                           userName: listen.user_name,
@@ -1046,7 +1057,14 @@ function OverviewContent({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-3">
-                        <RowSaveButton song={{ uri: listen.track_uri, name: listen.track_name }} />
+                        <RowSaveButton
+        song={{
+          uri: listen.track_uri,
+          name: listen.track_name,
+          artistNames: listen.artist_name,
+          coverUrl: listen.cover_url,
+        }}
+      />
                         <span className="min-w-[60px] text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
                           {formatRelativeTime(listen.played_at_ms)}
                         </span>

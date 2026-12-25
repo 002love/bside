@@ -239,6 +239,7 @@ export function SongList({
       openTrackMenu(event, {
         trackUri: canPlaySong(song) ? song.uri : null,
         trackName: song.name,
+        coverUrl: song.cover_url,
         // Nobody has to be led to the page they are on.
         artists: song.artists.filter((artist) => artist.uri !== contextUri),
         album: song.album?.uri === contextUri ? null : song.album,
@@ -540,7 +541,16 @@ const SongRow = memo(function SongRow({
 
       <span className="flex justify-center">
         {(canPlay || song.is_saved) && (
-          <SaveButton song={{ uri: song.uri, name }} isSaved={song.is_saved} plusClassName={PLUS} />
+          <SaveButton
+            song={{
+              uri: song.uri,
+              name,
+              artistNames: song.artists.map((artist) => artist.name).join(', '),
+              coverUrl: song.cover_url,
+            }}
+            isSaved={song.is_saved}
+            plusClassName={PLUS}
+          />
         )}
       </span>
 

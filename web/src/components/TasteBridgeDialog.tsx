@@ -526,7 +526,13 @@ function TrackRecRow({
         )}
         <div className="truncate text-[12px] text-[var(--ink-muted)]">{rec.artist_name}</div>
       </div>
-      <RowSaveButton song={{ uri: rec.track_uri, name: rec.track_name }} />
+      <RowSaveButton
+        song={{
+          uri: rec.track_uri,
+          name: rec.track_name,
+          artistNames: rec.artist_name,
+        }}
+      />
       <PlaysMeter plays={rec.target_plays} maxPlays={maxPlays} />
     </li>
   );

@@ -113,7 +113,7 @@ export function SongRow({
         <div className="flex min-w-0 flex-1 items-center gap-3">{content}</div>
       )}
       {extra}
-      <RowSaveButton song={{ uri, name }} />
+      <RowSaveButton song={{ uri, name, artistNames: artist, coverUrl }} />
       {time}
     </div>
   );

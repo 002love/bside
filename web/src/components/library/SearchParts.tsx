@@ -102,7 +102,12 @@ export function SearchBest({ hit }: { hit: SearchHit }) {
           </button>
           {isASong && (
             <SaveButton
-              song={hit}
+              song={{
+                uri: hit.uri,
+                name: hit.name,
+                artistNames: hit.artists.map((artist) => artist.name).join(', '),
+                coverUrl: hit.cover_url,
+              }}
               isSaved={hit.is_saved}
               className="[&_svg]:h-6 [&_svg]:w-6"
             />
