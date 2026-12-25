@@ -21,7 +21,7 @@ fn refused(status: StatusCode, code: &str, message: &str) -> (StatusCode, Json<A
 }
 
 pub(in crate::web) async fn api_update_status(State(updates): State<Arc<UpdateHub>>) -> Json<UpdateStatus> {
-    Json(updates.status())
+    Json(updates.fresh_status().await)
 }
 
 pub(in crate::web) async fn api_update_settings(

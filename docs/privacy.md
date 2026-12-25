@@ -38,7 +38,7 @@ To show where a song really ends, bside asks Spotify for the Crossfade setting o
 
 ### Update check
 
-bside asks GitHub for the number of the newest version when it starts and then every 6 hours. If GitHub cannot be reached, it tries again after about an hour. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → bside**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.
+bside asks GitHub for the number of the newest version when it starts and then every 6 hours. While you have bside open it asks more often, at most every 15 minutes, so that it can name the newest one. If GitHub cannot be reached, it tries again a few minutes later. GitHub sees your IP address and which version of bside you have. Nothing about your listening is sent. Only the dashboard (`bside ui`) and the desktop app do this; `bside demo`, `bside ui --offline` and `bside watch` never ask. Turn it off under **Settings → bside**, or start the dashboard with `--no-update-check` or `BSIDE_NO_UPDATE_CHECK=1`.
 
 ### Desktop app connected to your server
 
