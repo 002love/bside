@@ -7,7 +7,32 @@ export interface PickerRequest {
   anchor: HTMLElement | { x: number; y: number };
 }
 
-export const picker = createOpened<PickerRequest>();
+export interface OpenedPicker extends PickerRequest {
+  /** Another one each time it opens. */
+  id: number;
+}
 
-/** Opens the list of playlists to put a song into or take it out of. */
-export const openPicker = picker.open;
+const picker = createOpened<OpenedPicker>();
+let current: OpenedPicker | null = null;
+let lastId = 0;
+
+/**
+ * Opens the list of playlists to put a song into or take it out of. A second press on the same
+ * button closes it.
+ */
+export function openPicker(request: PickerRequest): void {
+  if (current?.anchor === request.anchor && current.songUri === request.songUri) {
+    closePicker();
+    return;
+  }
+  current = { ...request, id: (lastId += 1) };
+  picker.open(current);
+}
+
+export function closePicker(): void {
+  current = null;
+  picker.close();
+}
+
+export const isPickerOpen = (id: number): boolean => current?.id === id;
+export const useOpenedPicker = picker.use;
