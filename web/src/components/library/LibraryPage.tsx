@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import * as RadixSelect from '@radix-ui/react-select';
-import { ArrowDownUp, ChevronLeft } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import {
   albumItems,
@@ -15,8 +14,8 @@ import {
   LIBRARY_ORDERS,
   setLibraryOrder,
   useLibraryOrder,
-  type LibraryOrder,
 } from '@/components/library/LibraryOrder';
+import { LibraryOrderSelect } from '@/components/library/LibraryOrderSelect';
 import { usePlayedAt } from '@/components/library/LibraryPlayed';
 import {
   EmptyLikedTile,
@@ -27,7 +26,6 @@ import {
 import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
-import { Select, SelectContent, SelectItem, SelectValue } from '@/components/ui/select';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import type { Library, LibraryFolder, Saved } from '@/types/library';
 
@@ -204,21 +202,11 @@ function FolderHead({ folder, onBack }: { folder: LibraryFolder; onBack: () => v
 export function LibrarySort({ view }: { view: LibraryKey }) {
   const order = useLibraryOrder();
   return (
-    <Select value={order} onValueChange={(value) => setLibraryOrder(value as LibraryOrder)}>
-      <RadixSelect.Trigger
-        aria-label={`Order of ${ORDERED[view]}`}
-        className="tactile-press flex h-10 cursor-pointer items-center gap-2 rounded-[4px] text-[14px] text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none data-[state=open]:text-white"
-      >
-        <ArrowDownUp aria-hidden="true" className="h-4 w-4" />
-        <SelectValue />
-      </RadixSelect.Trigger>
-      <SelectContent align="end">
-        {LIBRARY_ORDERS.map(({ value, label }) => (
-          <SelectItem key={value} value={value} className="min-h-10 pl-3 text-[14px]">
-            {label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <LibraryOrderSelect
+      label={`Order of ${ORDERED[view]}`}
+      value={order}
+      options={LIBRARY_ORDERS}
+      onChange={setLibraryOrder}
+    />
   );
 }
