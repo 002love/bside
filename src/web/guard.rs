@@ -1388,6 +1388,37 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
 
+        // None of them gets to the library of the owner.
+        let library = [
+            "/api/library/liked",
+            "/api/library/folders/create",
+            "/api/library/folders/rename",
+            "/api/library/folders/delete",
+            "/api/library/move",
+            "/api/library/pin",
+            "/api/library/unpin",
+            "/api/playlist/create",
+            "/api/playlist/rename",
+            "/api/playlist/delete",
+            "/api/playlist/songs/add",
+            "/api/playlist/songs/remove",
+            "/api/playlist/songs/move",
+        ];
+        for uri in library {
+            let origin = format!("https://{tunnel_host}");
+            let from_tunnel = [
+                ("host", tunnel_host),
+                ("origin", origin.as_str()),
+                ("x-forwarded-proto", "https"),
+            ];
+            let from_funnel = [("host", "127.0.0.1:8787"), (TAILSCALE_FUNNEL_HEADER, "?1")];
+            let from_website = [("host", "127.0.0.1:8787"), ("origin", "https://example.com")];
+            for headers in [&from_tunnel[..], &from_funnel[..], &from_website[..]] {
+                let (status, _) = guarded_send(&app, Method::POST, uri, headers).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "POST {uri} {headers:?}");
+            }
+        }
+
         // Tailscale Funnel lets guests in too, and nobody further, whatever `Host` they send.
         for host in ["bside.tail1234.ts.net", "127.0.0.1:8787"] {
             let headers = [("host", host), (TAILSCALE_FUNNEL_HEADER, "?1")];

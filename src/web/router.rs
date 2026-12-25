@@ -22,6 +22,11 @@ use super::api::library::{
     api_album, api_artist, api_artist_releases, api_library, api_library_saved, api_playlist,
     api_playlist_songs, api_search,
 };
+use super::api::library_edits::{
+    api_add_songs, api_create_folder, api_create_playlist, api_delete_folder, api_delete_playlist,
+    api_holding, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
+    api_rename_folder, api_rename_playlist, api_save_songs, api_unpin,
+};
 use super::api::listen_along::{
     api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
     api_listen_along_state, api_listen_along_stop, api_listen_along_stream,
@@ -324,8 +329,22 @@ pub fn build_router_with_options(
         .route("/social/network", get(api_social_network))
         .route("/library", get(api_library))
         .route("/library/saved", get(api_library_saved))
+        .route("/library/liked", get(api_liked).post(api_save_songs))
+        .route("/library/holding", get(api_holding))
+        .route("/library/folders/create", post(api_create_folder))
+        .route("/library/folders/rename", post(api_rename_folder))
+        .route("/library/folders/delete", post(api_delete_folder))
+        .route("/library/move", post(api_move_entry))
+        .route("/library/pin", post(api_pin))
+        .route("/library/unpin", post(api_unpin))
         .route("/playlist", get(api_playlist))
+        .route("/playlist/create", post(api_create_playlist))
+        .route("/playlist/rename", post(api_rename_playlist))
+        .route("/playlist/delete", post(api_delete_playlist))
         .route("/playlist/songs", get(api_playlist_songs))
+        .route("/playlist/songs/add", post(api_add_songs))
+        .route("/playlist/songs/remove", post(api_remove_song))
+        .route("/playlist/songs/move", post(api_move_song))
         .route("/artist", get(api_artist))
         .route("/artist/releases", get(api_artist_releases))
         .route("/album", get(api_album))

@@ -99,9 +99,11 @@ pub(super) fn library_error_response(err: LibraryError) -> (StatusCode, Json<Api
         LibraryError::NotConnected => (StatusCode::UNAUTHORIZED, "unauthenticated"),
         LibraryError::InvalidInput(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
         LibraryError::Spotify(ServiceError::NotFound) => (StatusCode::NOT_FOUND, "not_found"),
+        LibraryError::Spotify(ServiceError::NotAllowed) => (StatusCode::FORBIDDEN, "not_allowed"),
         LibraryError::Spotify(ServiceError::Busy(_)) => (StatusCode::TOO_MANY_REQUESTS, "busy"),
         LibraryError::Spotify(ServiceError::Outdated) => (StatusCode::BAD_GATEWAY, "outdated"),
         LibraryError::Spotify(_) => (StatusCode::BAD_GATEWAY, "spotify_failed"),
+        LibraryError::NotKept => (StatusCode::INTERNAL_SERVER_ERROR, "not_kept"),
     };
     let retry_after_secs = match &err {
         LibraryError::Spotify(ServiceError::Busy(pause)) => Some(pause.as_secs().max(1)),

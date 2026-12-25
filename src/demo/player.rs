@@ -39,16 +39,25 @@ use crate::web::{
 };
 
 use super::dataset::{Catalog, HISTORY_DAYS, OWNER, weighted_sample};
+use super::lists::OwnLists;
 use super::rng::{Rng, fnv1a};
 use super::seed::PlayContext;
 
 const QUEUE_PREVIEW: usize = 12;
 
+/// What the songs come from.
+#[derive(Clone)]
+enum PlaysFrom {
+    Catalog(PlayContext),
+    /// A playlist somebody made in the demo, by its address.
+    New(String),
+}
+
 struct PlayerState {
     devices: Vec<PlayerDevice>,
     active_device: Option<String>,
     track: Option<usize>,
-    context: Option<PlayContext>,
+    context: Option<PlaysFrom>,
     context_queue: VecDeque<usize>,
     user_queue: VecDeque<usize>,
     history: Vec<usize>,
@@ -62,6 +71,7 @@ struct PlayerState {
 
 pub struct DemoPlayer {
     cat: Arc<Catalog>,
+    lists: Arc<OwnLists>,
     hub: Arc<PlayerHub>,
     state: Mutex<PlayerState>,
 }
@@ -83,7 +93,12 @@ fn device(id: &str, name: &str, device_type: &str, volume: u8, active: bool) -> 
 }
 
 impl DemoPlayer {
-    pub fn new(cat: Arc<Catalog>, hub: Arc<PlayerHub>, now_ms: i64) -> Arc<Self> {
+    pub fn new(
+        cat: Arc<Catalog>,
+        lists: Arc<OwnLists>,
+        hub: Arc<PlayerHub>,
+        now_ms: i64,
+    ) -> Arc<Self> {
         let mut rng = Rng::derive(cat.seed, "player");
         let owner = &cat.people[OWNER];
         let day = HISTORY_DAYS - 1;
@@ -111,7 +126,7 @@ impl DemoPlayer {
             ],
             active_device: Some("demo-dev-macbook".to_string()),
             track: first,
-            context: Some(ctx),
+            context: Some(PlaysFrom::Catalog(ctx)),
             context_queue: queue,
             user_queue: VecDeque::new(),
             history: Vec::new(),
@@ -124,6 +139,7 @@ impl DemoPlayer {
         };
         Arc::new(Self {
             cat,
+            lists,
             hub,
             state: Mutex::new(state),
         })
@@ -266,15 +282,7 @@ impl DemoPlayer {
                 spotify_url: spotify_uri_to_url(&tr.uri),
             }
         });
-        let context = st.context.as_ref().map(|ctx| {
-            let tc = cat.context_for(ctx);
-            PlayerContext {
-                uri: tc.uri,
-                name: Some(tc.name),
-                context_type: tc.context_type,
-                image_url: tc.image_url,
-            }
-        });
+        let context = st.context.as_ref().map(|from| self.describe(from));
         let queue_next = st
             .user_queue
             .iter()
@@ -337,6 +345,32 @@ impl DemoPlayer {
         snap
     }
 
+    /// Own playlists have the name they were given last.
+    fn describe(&self, from: &PlaysFrom) -> PlayerContext {
+        let name_now = |uri: &str| {
+            let lists = self.lists.read();
+            let list = lists.lists.iter().find(|list| list.uri == uri)?;
+            Some(list.name.clone())
+        };
+        match from {
+            PlaysFrom::Catalog(ctx) => {
+                let context = self.cat.context_for(ctx);
+                PlayerContext {
+                    name: name_now(&context.uri).or(Some(context.name)),
+                    uri: context.uri,
+                    context_type: context.context_type,
+                    image_url: context.image_url,
+                }
+            }
+            PlaysFrom::New(uri) => PlayerContext {
+                name: name_now(uri),
+                uri: uri.clone(),
+                context_type: "playlist".to_string(),
+                image_url: None,
+            },
+        }
+    }
+
     fn resolve_device(st: &PlayerState, requested: Option<&str>) -> Result<String, PlayerError> {
         match requested.map(str::trim).filter(|s| !s.is_empty()) {
             Some(id) if st.devices.iter().any(|d| d.id == id) => Ok(id.to_string()),
@@ -349,7 +383,8 @@ impl DemoPlayer {
         }
     }
 
-    /// Owner's current playback as (track, context, started_at_ms, playing).
+    /// Owner's current playback as (track, context, started_at_ms, playing). A playlist that was
+    /// made in the demo is private, so nobody learns about it.
     pub async fn owner_playback(
         &self,
         now_ms: i64,
@@ -363,10 +398,23 @@ impl DemoPlayer {
         } else {
             st.position_ts - st.position_ms
         };
-        Some((track, st.context.clone(), started, st.is_playing))
+        let context = match &st.context {
+            Some(PlaysFrom::Catalog(ctx)) => Some(ctx.clone()),
+            Some(PlaysFrom::New(_)) | None => None,
+        };
+        Some((track, context, started, st.is_playing))
     }
 
-    fn context_from_uri(&self, uri: &str) -> Option<PlayContext> {
+    fn context_from_uri(&self, uri: &str) -> Option<PlaysFrom> {
+        let uri = uri.trim();
+        if let Some(ctx) = self.catalog_context(uri) {
+            return Some(PlaysFrom::Catalog(ctx));
+        }
+        self.lists.tracks(uri)?;
+        Some(PlaysFrom::New(uri.to_string()))
+    }
+
+    fn catalog_context(&self, uri: &str) -> Option<PlayContext> {
         let cat = &self.cat;
         let lower = uri.trim().to_ascii_lowercase();
         if lower == LIKED_SONGS_URI {
@@ -407,11 +455,20 @@ impl DemoPlayer {
         None
     }
 
-    fn context_track_list(&self, ctx: &PlayContext) -> Vec<usize> {
+    fn context_track_list(&self, from: &PlaysFrom) -> Vec<usize> {
         let cat = &self.cat;
+        let ctx = match from {
+            PlaysFrom::New(uri) => return self.lists.tracks(uri).unwrap_or_default(),
+            PlaysFrom::Catalog(ctx) => ctx,
+        };
         match ctx {
             PlayContext::Album(a) => cat.albums[*a].tracks.clone(),
+            PlayContext::Playlist(p) if cat.playlists[*p].owner == OWNER => {
+                let tracks = self.lists.tracks(&cat.playlists[*p].uri);
+                tracks.unwrap_or_default()
+            }
             PlayContext::Playlist(p) => cat.playlists[*p].tracks.clone(),
+            PlayContext::Liked(OWNER) => self.lists.liked(),
             PlayContext::Liked(p) => cat.people[*p].liked.clone(),
             PlayContext::Artist(a) => (0..cat.tracks.len())
                 .filter(|t| cat.tracks[*t].artist == *a)
@@ -426,8 +483,16 @@ impl DemoPlayer {
         }
         let day = HISTORY_DAYS - 1;
         let mut next: Vec<usize> = match st.context.clone() {
-            Some(ctx @ PlayContext::Album(_)) if !st.shuffle => self.context_track_list(&ctx),
-            Some(ctx) => self.cat.pick_sequence(OWNER, &ctx, 30, day, &mut st.rng),
+            Some(PlaysFrom::Catalog(ctx @ (PlayContext::Dj(_) | PlayContext::Artist(_)))) => {
+                self.cat.pick_sequence(OWNER, &ctx, 30, day, &mut st.rng)
+            }
+            Some(from) => {
+                let mut list = self.context_track_list(&from);
+                if st.shuffle {
+                    st.rng.shuffle(&mut list);
+                }
+                list
+            }
             None => Vec::new(),
         };
         if next.is_empty() {
@@ -506,7 +571,7 @@ impl DemoPlayer {
 
             let list = match &ctx {
                 // The DJ has no list of songs, it makes one up each time.
-                Some(c @ PlayContext::Dj(_)) => {
+                Some(PlaysFrom::Catalog(c @ PlayContext::Dj(_))) => {
                     self.cat.pick_sequence(OWNER, c, 30, HISTORY_DAYS - 1, &mut st.rng)
                 }
                 Some(c) => self.context_track_list(c),

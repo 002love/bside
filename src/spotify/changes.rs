@@ -1,0 +1,346 @@
+//! Changes in the account's library: Liked Songs, and playlists of its own.
+//!
+//! Nothing here is ever sent twice. A change that got lost and one whose answer got lost look the
+//! same from here, so whoever asked has to look at what Spotify has afterwards.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use librespot_core::session::Session;
+use librespot_protocol::playlist4_external::{
+    Add, ChangeInfo, Delta, Item, ItemAttributes, ListAttributes, ListAttributesPartialState,
+    ListChanges, Mov, Op, Rem, SourceInfo, UpdateListAttributes, op, source_info,
+};
+use protobuf::{Message, MessageField};
+use serde_json::{Value, json};
+
+use super::models::{NamedUri, playlist_id_from_uri};
+use super::playlists::Row;
+use super::realtime::percent_encode_path_segment;
+use super::service::{Payload, ServiceError, send_change};
+use crate::library::model::PlaylistCard;
+
+pub async fn save_songs(
+    session: &Session,
+    uris: &[String],
+    saved: bool,
+) -> Result<(), ServiceError> {
+    let body = saving(&session.username(), uris, saved).to_string();
+    send_change(
+        session,
+        "/collection/v2/write",
+        Payload::Json(body.into_bytes()),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Spotify makes a playlist without a name and leaves it out of the library, so that takes three
+/// steps. One that was left halfway is in nobody's library.
+pub async fn create_playlist(session: &Session, name: &str) -> Result<PlaylistCard, ServiceError> {
+    let new = Delta {
+        info: from_web_player(),
+        ..Default::default()
+    };
+    let answer = send_change(
+        session,
+        "/playlist/v2/playlist?base-permission=BLOCKED",
+        protobuf(&new)?,
+    )
+    .await?;
+    let answer: Value =
+        serde_json::from_slice(&answer).map_err(|err| ServiceError::Unreadable(err.to_string()))?;
+    let uri = answer["uri"]
+        .as_str()
+        .filter(|uri| playlist_id_from_uri(uri).is_some())
+        .ok_or_else(|| ServiceError::Unreadable("the playlist has no address".to_string()))?;
+    rename_playlist(session, uri, name).await?;
+    change_library(session, added_to_library(uri)).await?;
+    let username = session.username();
+    Ok(PlaylistCard {
+        uri: uri.to_string(),
+        name: name.to_string(),
+        image_url: None,
+        owner: Some(NamedUri {
+            uri: format!("spotify:user:{username}"),
+            name: username,
+        }),
+        total_songs: Some(0),
+        is_own: true,
+        can_edit: true,
+        added_at_ms: Some(now_ms()),
+    })
+}
+
+pub async fn rename_playlist(session: &Session, uri: &str, name: &str) -> Result<(), ServiceError> {
+    change_playlist(session, uri, renamed(name)).await
+}
+
+/// What Spotify's own apps do to delete one. It can be brought back on spotify.com for 90 days.
+pub async fn delete_playlist(session: &Session, uri: &str) -> Result<(), ServiceError> {
+    change_library(session, removed(vec![item(uri)])).await
+}
+
+pub async fn add_songs(session: &Session, uri: &str, songs: &[String]) -> Result<(), ServiceError> {
+    change_playlist(session, uri, added_last(songs)).await
+}
+
+/// Every row needs its `row_id`.
+pub async fn remove_rows(session: &Session, uri: &str, rows: &[Row]) -> Result<(), ServiceError> {
+    let rows = rows.iter().map(row_key).collect::<Result<_, _>>()?;
+    change_playlist(session, uri, removed(rows)).await
+}
+
+/// To the end if there is no row to go before. Both rows need their `row_id`.
+pub async fn move_row(
+    session: &Session,
+    uri: &str,
+    row: &Row,
+    before: Option<&Row>,
+) -> Result<(), ServiceError> {
+    change_playlist(session, uri, moved(row, before)?).await
+}
+
+async fn change_playlist(session: &Session, uri: &str, op: Op) -> Result<(), ServiceError> {
+    let id = playlist_id_from_uri(uri)
+        .filter(|id| id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .ok_or(ServiceError::NotFound)?;
+    let path = format!("/playlist/v2/playlist/{id}/changes");
+    send_change(session, &path, protobuf(&changes(op))?).await?;
+    Ok(())
+}
+
+async fn change_library(session: &Session, op: Op) -> Result<(), ServiceError> {
+    let user = percent_encode_path_segment(&session.username());
+    let path = format!("/playlist/v2/user/{user}/rootlist/changes");
+    send_change(session, &path, protobuf(&changes(op))?).await?;
+    Ok(())
+}
+
+fn saving(username: &str, uris: &[String], saved: bool) -> Value {
+    let items: Vec<Value> = uris
+        .iter()
+        .map(|uri| match saved {
+            true => json!({ "uri": uri }),
+            false => json!({ "uri": uri, "is_removed": true }),
+        })
+        .collect();
+    json!({ "username": username, "set": "collection", "items": items })
+}
+
+fn protobuf(message: &impl Message) -> Result<Payload, ServiceError> {
+    message
+        .write_to_bytes()
+        .map(Payload::Protobuf)
+        .map_err(|err| ServiceError::Unreadable(err.to_string()))
+}
+
+fn changes(op: Op) -> ListChanges {
+    ListChanges {
+        deltas: vec![Delta {
+            ops: vec![op],
+            info: from_web_player(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn from_web_player() -> MessageField<ChangeInfo> {
+    let mut source = SourceInfo::new();
+    source.set_client(source_info::Client::WEBPLAYER);
+    MessageField::some(ChangeInfo {
+        source: MessageField::some(source),
+        ..Default::default()
+    })
+}
+
+fn renamed(name: &str) -> Op {
+    let mut op = op_of(op::Kind::UPDATE_LIST_ATTRIBUTES);
+    op.update_list_attributes = MessageField::some(UpdateListAttributes {
+        new_attributes: MessageField::some(ListAttributesPartialState {
+            values: MessageField::some(ListAttributes {
+                name: Some(name.to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    op
+}
+
+/// Not shown on the profile, as one that Spotify's apps make for a private account.
+fn added_to_library(uri: &str) -> Op {
+    let mut playlist = new_item(uri);
+    playlist
+        .attributes
+        .mut_or_insert_default()
+        .set_public(false);
+    let mut op = op_of(op::Kind::ADD);
+    op.add = MessageField::some(Add {
+        items: vec![playlist],
+        add_first: Some(true),
+        ..Default::default()
+    });
+    op
+}
+
+fn added_last(songs: &[String]) -> Op {
+    let mut op = op_of(op::Kind::ADD);
+    op.add = MessageField::some(Add {
+        items: songs.iter().map(|uri| new_item(uri)).collect(),
+        add_last: Some(true),
+        ..Default::default()
+    });
+    op
+}
+
+/// By what the items are, not by where they stand: the list may have changed since it was read.
+fn removed(items: Vec<Item>) -> Op {
+    let mut op = op_of(op::Kind::REM);
+    op.rem = MessageField::some(Rem {
+        items,
+        items_as_key: Some(true),
+        ..Default::default()
+    });
+    op
+}
+
+fn moved(row: &Row, before: Option<&Row>) -> Result<Op, ServiceError> {
+    let mut op = op_of(op::Kind::MOV);
+    op.mov = MessageField::some(Mov {
+        items: vec![row_key(row)?],
+        add_before_item: before.map(row_key).transpose()?.into(),
+        add_last: before.is_none().then_some(true),
+        ..Default::default()
+    });
+    Ok(op)
+}
+
+fn op_of(kind: op::Kind) -> Op {
+    let mut op = Op::new();
+    op.set_kind(kind);
+    op
+}
+
+fn item(uri: &str) -> Item {
+    let mut item = Item::new();
+    item.set_uri(uri.to_string());
+    item
+}
+
+fn new_item(uri: &str) -> Item {
+    let mut item = item(uri);
+    item.attributes = MessageField::some(ItemAttributes {
+        timestamp: Some(now_ms()),
+        ..Default::default()
+    });
+    item
+}
+
+/// This very row. The address alone would mean every copy of the song.
+fn row_key(row: &Row) -> Result<Item, ServiceError> {
+    let id = row.row_id.as_deref().and_then(|id| BASE64.decode(id).ok());
+    let id = id
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| ServiceError::Unreadable("the song has no place of its own".to_string()))?;
+    let mut item = item(&row.uri);
+    item.attributes = MessageField::some(ItemAttributes {
+        item_id: Some(id),
+        ..Default::default()
+    });
+    Ok(item)
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(uri: &str, row_id: Option<&str>) -> Row {
+        Row {
+            uri: uri.to_string(),
+            added_at_ms: None,
+            added_by: None,
+            row_id: row_id.map(str::to_string),
+        }
+    }
+
+    /// Spotify only sees the bytes, so what they say is what counts.
+    fn sent(op: Op) -> Op {
+        let bytes = changes(op).write_to_bytes().expect("bytes");
+        let sent = ListChanges::parse_from_bytes(&bytes).expect("changes");
+        assert_eq!(sent.deltas.len(), 1);
+        let delta = &sent.deltas[0];
+        assert_eq!(delta.info.source.client(), source_info::Client::WEBPLAYER);
+        assert_eq!(delta.ops.len(), 1);
+        delta.ops[0].clone()
+    }
+
+    #[test]
+    fn a_name_is_all_that_changes_when_renaming() {
+        let op = sent(renamed("Late night"));
+        assert_eq!(op.kind(), op::Kind::UPDATE_LIST_ATTRIBUTES);
+        let new = &op.update_list_attributes.new_attributes;
+        assert_eq!(new.values.name(), "Late night");
+        assert!(!new.values.has_description() && new.no_value.is_empty());
+    }
+
+    #[test]
+    fn a_new_playlist_goes_first_and_stays_off_the_profile() {
+        let op = sent(added_to_library("spotify:playlist:one"));
+        assert_eq!(op.kind(), op::Kind::ADD);
+        assert!(op.add.add_first() && !op.add.has_from_index());
+        assert_eq!(op.add.items[0].uri(), "spotify:playlist:one");
+        assert!(op.add.items[0].attributes.has_public() && !op.add.items[0].attributes.public());
+    }
+
+    #[test]
+    fn songs_go_to_the_end_in_their_order() {
+        let songs = ["spotify:track:a", "spotify:track:b"].map(str::to_string);
+        let op = sent(added_last(&songs));
+        assert!(op.add.add_last());
+        let uris: Vec<&str> = op.add.items.iter().map(Item::uri).collect();
+        assert_eq!(uris, ["spotify:track:a", "spotify:track:b"]);
+    }
+
+    #[test]
+    fn a_row_is_named_by_its_own_id() {
+        let first = row("spotify:track:a", Some("zlMzIDnsjWc="));
+        let second = row("spotify:track:b", Some("yNufH3ot+lk="));
+        let op = sent(removed(vec![row_key(&first).expect("key")]));
+        assert_eq!(op.kind(), op::Kind::REM);
+        assert!(op.rem.items_as_key() && !op.rem.has_from_index());
+        let id = op.rem.items[0].attributes.item_id();
+        assert_eq!(BASE64.encode(id), "zlMzIDnsjWc=");
+
+        let op = sent(moved(&first, Some(&second)).expect("move"));
+        assert_eq!(op.kind(), op::Kind::MOV);
+        assert_eq!(op.mov.items[0].uri(), "spotify:track:a");
+        assert_eq!(op.mov.add_before_item.uri(), "spotify:track:b");
+        assert!(!op.mov.has_add_last());
+        let op = sent(moved(&first, None).expect("move"));
+        assert!(op.mov.add_last() && op.mov.add_before_item.is_none());
+
+        // Without an id it would be every copy of the song.
+        assert!(row_key(&row("spotify:track:a", None)).is_err());
+        assert!(row_key(&row("spotify:track:a", Some("?"))).is_err());
+    }
+
+    #[test]
+    fn songs_are_saved_and_taken_out_again() {
+        let songs = ["spotify:track:a".to_string()];
+        assert_eq!(
+            saving("sam", &songs, true),
+            json!({
+                "username": "sam",
+                "set": "collection",
+                "items": [{ "uri": "spotify:track:a" }],
+            })
+        );
+        assert_eq!(saving("sam", &songs, false)["items"][0]["is_removed"], true);
+    }
+}
