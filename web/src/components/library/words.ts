@@ -1,0 +1,100 @@
+import type { Playable } from '@/components/library/peopleNow';
+import { formatDuration } from '@/lib/utils';
+import type { LibraryErrorCode } from '@/types/library';
+
+export const songCount = (count: number): string =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'song' : 'songs'}`;
+
+export const playCount = (count: number): string =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'play' : 'plays'}`;
+
+/** Length of one song, as in `3:42`. */
+export const songLength = (ms: number): string => formatDuration(ms).replace(/^0(?=\d:)/, '');
+
+/** Length of many songs, as in `2 h 8 min`. */
+export function totalLength(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes} min`;
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+const DAY = 86_400_000;
+const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
+/** When a song was added, as in `2 days ago` or `last month`. */
+export function addedAgo(ms: number, now: number): string {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  const days = Math.max(0, Math.round((midnight(now) - midnight(ms)) / DAY));
+  if (days < 7) return ago.format(-days, 'day');
+  if (days < 30) return ago.format(-Math.floor(days / 7), 'week');
+  if (days < 365) return ago.format(-Math.floor(days / 30), 'month');
+  return ago.format(-Math.floor(days / 365), 'year');
+}
+
+/** `2001-03-12`, or as much of it as is known, in words. */
+export function releaseDay(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  if (!year) return '';
+  if (!month) return String(year);
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: day ? 'numeric' : undefined,
+    timeZone: 'UTC',
+  }).format(Date.UTC(year, month - 1, day || 1));
+}
+
+const WHAT = { artist: 'them', album: 'it', playlist: 'from it' } satisfies Record<
+  Playable['kind'],
+  string
+>;
+
+/** Who plays it right now, in a sentence. `null` if nobody does. */
+export function playingNow(names: readonly string[], kind: Playable['kind']): string | null {
+  if (names.length === 0) return null;
+  const more = names.length - 2;
+  const who =
+    more > 0 ? `${names[0]}, ${names[1]} and ${more} more` : names.slice(0, 2).join(' and ');
+  return `${who} ${names.length === 1 ? 'is' : 'are'} playing ${WHAT[kind]} right now.`;
+}
+
+/** Why a page has nothing to show. `thing` is what was not found. */
+export function problemText(error: LibraryErrorCode, thing: string): string {
+  switch (error) {
+    case 'busy':
+      return 'Spotify asks for a moment.';
+    case 'outdated':
+      return 'Spotify changed something. A new version of bside will fix this.';
+    case 'not_found':
+    case 'invalid_input':
+      return `Spotify has no such ${thing}.`;
+    case 'unauthenticated':
+      return 'Sign in to Spotify to see this.';
+    case 'spotify_failed':
+      return 'Spotify did not answer.';
+  }
+}
+
+/** Letters that are as wide as they are high in most fonts: Chinese, Japanese, Korean, emoji. */
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60]|\p{Extended_Pictographic}/u;
+const NARROW = /[\s.,:;!'’|iIljtfr()[\]-]/;
+
+/** Roughly how wide a bold text is, in `em`. */
+function emWidth(text: string): number {
+  let width = 0;
+  for (const letter of text) width += WIDE.test(letter) ? 1.05 : NARROW.test(letter) ? 0.36 : 0.64;
+  return width;
+}
+
+/** From here on a name stands on two lines instead of getting smaller still. */
+const LONGEST_LINE = 11;
+
+/** How many `em` have to fit next to each other for a name to look right. */
+export function nameWidth(name: string): number {
+  const whole = emWidth(name);
+  const longestWord = Math.max(...name.split(/\s+/).map(emWidth));
+  // Lines do not break in the middle, so one of the two is longer.
+  return Math.max(whole > LONGEST_LINE ? whole * 0.58 : whole, longestWord, 1);
+}
