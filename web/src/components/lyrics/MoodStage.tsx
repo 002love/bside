@@ -101,6 +101,9 @@ function drawRings(
         style.visibility = 'hidden';
         style.opacity = '0';
         style.willChange = 'auto';
+        // Without a layer of its own it counts for the size of the record, and WebKit paints that
+        // anew whenever its size changes.
+        style.transform = 'translate(-50%, -50%) scale(0)';
       }
       continue;
     }
@@ -203,7 +206,7 @@ class StageGeometryCache {
     if (lampsSet && lampsSet.size > 0) {
       // Measured without its transform, so that a hit does not move the light behind it.
       const moved = cover?.style.transform;
-      if (cover && moved) cover.style.transform = '';
+      if (cover && moved) cover.style.transform = 'translate3d(0, 0, 0)';
       const box = cover?.getBoundingClientRect();
       if (cover && moved) cover.style.transform = moved;
 

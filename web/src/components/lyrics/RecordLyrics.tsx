@@ -1,8 +1,9 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { UserAvatar } from '@/components/UserAvatar';
+import { LeaveInPlace } from '@/components/lyrics/LeaveInPlace';
 import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
 import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
@@ -182,7 +183,7 @@ export function RecordLyrics({
                 className="absolute inset-0 flex flex-col justify-center text-start"
                 style={{ fontSize: `calc(var(--hero) * ${size})` }}
               >
-                <AnimatePresence mode="popLayout" initial={false}>
+                <AnimatePresence initial={false}>
                   <Hero
                     key={`${trackUri}-${activeIndex}`}
                     line={line}
@@ -220,15 +221,12 @@ const FIRST_WORD_MS = 130;
 const NEXT_WORD_MS = 34;
 
 function Hero({
-  ref,
   line,
   startMs,
   endMs,
   getPositionMs,
   isRtl,
 }: {
-  /** From AnimatePresence, which has to know where the line was to let it leave from there. */
-  ref?: Ref<HTMLDivElement>;
   line: LyricLine | undefined;
   startMs: number;
   endMs: number | null;
@@ -238,6 +236,8 @@ function Hero({
   const { size } = useLyricsPrefs();
   const text = line?.text ?? '';
   const textRef = useRef<HTMLParagraphElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const isPresent = useIsPresent();
 
   useLayoutEffect(() => {
     const el = textRef.current;
@@ -277,48 +277,50 @@ function Hero({
   }, [text, size]);
 
   return (
-    <motion.div
-      ref={ref}
-      exit={{ opacity: 0, y: '-0.28em', transition: { duration: 0.17, ease: 'easeIn' } }}
-      className="w-full"
-    >
-      {line && isInstrumentalLine(line) ? (
-        <LyricsBreak startMs={startMs} endMs={endMs} isActive getPositionMs={getPositionMs} />
-      ) : (
-        <p
-          ref={textRef}
-          aria-live="off"
-          className={cn(
-            'font-[780] text-balance',
-            // Arabic letters hold on to each other, and closer together they would overlap.
-            isRtl ? 'leading-[1.3]' : 'leading-[1.04] tracking-[-0.042em]',
-          )}
-        >
-          {line?.syllables?.length ? (
-            <span
-              className="lyrics-record-word inline-block leading-[1.12]"
-              style={{ animationDelay: `${FIRST_WORD_MS}ms` }}
-            >
-              <SungText
-                syllables={line.syllables}
-                getPositionMs={getPositionMs}
-                isRtl={isRtl}
-              />
-            </span>
-          ) : (
-            (text.match(/\S+\s*/g) ?? []).map((word, index) => (
+    <LeaveInPlace isLeaving={!isPresent} elRef={boxRef}>
+      <motion.div
+        ref={boxRef}
+        exit={{ opacity: 0, y: '-0.28em', transition: { duration: 0.17, ease: 'easeIn' } }}
+        className="w-full"
+      >
+        {line && isInstrumentalLine(line) ? (
+          <LyricsBreak startMs={startMs} endMs={endMs} isActive getPositionMs={getPositionMs} />
+        ) : (
+          <p
+            ref={textRef}
+            aria-live="off"
+            className={cn(
+              'font-[780] text-balance',
+              // Arabic letters hold on to each other, and closer together they would overlap.
+              isRtl ? 'leading-[1.3]' : 'leading-[1.04] tracking-[-0.042em]',
+            )}
+          >
+            {line?.syllables?.length ? (
               <span
-                key={index}
-                className="lyrics-record-word inline-block whitespace-pre"
-                style={{ animationDelay: `${FIRST_WORD_MS + index * NEXT_WORD_MS}ms` }}
+                className="lyrics-record-word inline-block leading-[1.12]"
+                style={{ animationDelay: `${FIRST_WORD_MS}ms` }}
               >
-                {word}
+                <SungText
+                  syllables={line.syllables}
+                  getPositionMs={getPositionMs}
+                  isRtl={isRtl}
+                />
               </span>
-            ))
-          )}
-        </p>
-      )}
-    </motion.div>
+            ) : (
+              (text.match(/\S+\s*/g) ?? []).map((word, index) => (
+                <span
+                  key={index}
+                  className="lyrics-record-word inline-block whitespace-pre"
+                  style={{ animationDelay: `${FIRST_WORD_MS + index * NEXT_WORD_MS}ms` }}
+                >
+                  {word}
+                </span>
+              ))
+            )}
+          </p>
+        )}
+      </motion.div>
+    </LeaveInPlace>
   );
 }
 
