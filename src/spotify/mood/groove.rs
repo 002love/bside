@@ -99,8 +99,6 @@ struct Step {
 
 pub struct Groove {
     steps: Vec<Step>,
-    /// Between two beats, in seconds.
-    pub gap: f32,
 }
 
 /// Needs the beats of [`super::hits::find_beats`] and everything the analysis can say. Without
@@ -139,7 +137,7 @@ pub fn find_groove(song: &Song, beats: &[f32]) -> Option<Groove> {
             loud: asked[index][LOUD],
         })
         .collect();
-    Some(Groove { steps, gap })
+    Some(Groove { steps })
 }
 
 impl Groove {
@@ -162,17 +160,6 @@ impl Groove {
                 (step.at, sure * (0.5 + 0.5 * step.loud.clamp(0.15, 1.0)))
             })
             .collect()
-    }
-
-    /// The beats something is probably hit on, with the exact time of it, and whether it is more
-    /// likely than not.
-    pub fn hit_beats(&self) -> impl Iterator<Item = (f32, bool)> {
-        self.steps
-            .iter()
-            .step_by(STEPS)
-            .map(|step| (step.at, step.kick.max(step.snare)))
-            .filter(|(_, score)| *score > KICK_LIMIT)
-            .map(|(at, score)| (at, score > 0.0))
     }
 
     /// Whether the drums play for a good part of the song.
@@ -348,7 +335,6 @@ mod tests {
             });
         Groove {
             steps: steps.collect(),
-            gap: 0.5,
         }
     }
 
@@ -399,8 +385,6 @@ mod tests {
         assert!(snares[0].1 < 0.6 && snares[1].1 == 1.0, "{snares:?}");
         // The floor may follow what is only likely, the sides may not.
         assert_eq!(groove.kicks().len(), 1);
-        let beats: Vec<(f32, bool)> = groove.hit_beats().collect();
-        assert_eq!(beats, [(0.5, true), (1.0, false), (1.5, true)]);
     }
 
     #[test]
