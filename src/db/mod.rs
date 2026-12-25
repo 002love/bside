@@ -3,6 +3,7 @@ mod app_settings;
 mod contexts;
 mod feed;
 mod genres;
+mod library_pages;
 mod listeners;
 mod listens;
 mod overlap;

@@ -363,9 +363,9 @@ impl Setup {
     }
 
     /// A new one each time, like after a restart.
-    fn hub(&self) -> LibraryHub {
+    fn hub(&self) -> Arc<LibraryHub> {
         let source = Arc::clone(&self.source) as Arc<dyn LibrarySource>;
-        LibraryHub::new(source, self.dir.join("test.db"))
+        Arc::new(LibraryHub::new(source, self.dir.join("test.db")))
     }
 }
 
@@ -494,6 +494,53 @@ async fn an_answer_is_asked_for_once() {
     setup.source.sign_in("ines");
     hub.artist(artist).await.expect("artist");
     assert_eq!(setup.source.asked(), 2);
+}
+
+#[tokio::test]
+async fn an_artist_is_there_at_once_after_a_restart() {
+    let setup = Setup::new("kept");
+    let artist = "spotify:artist:one";
+    let seen = setup.hub().artist(artist).await.expect("artist");
+    assert_eq!(setup.source.asked(), 1);
+
+    // While bside is still connecting, and while Spotify does not answer.
+    *setup.source.account.lock().expect("account") = None;
+    assert_eq!(setup.hub().artist(artist).await.expect("artist"), seen);
+    setup.source.sign_in("sam");
+    setup.source.fail(ServiceError::NoAnswer("offline".to_string()));
+    assert_eq!(setup.hub().artist(artist).await.expect("artist"), seen);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    setup.source.fail(None);
+
+    // The news are asked for meanwhile, and only once.
+    let hub = setup.hub();
+    let before = setup.source.asked();
+    assert_eq!(hub.artist(artist).await.expect("artist"), seen);
+    hub.artist(artist).await.expect("artist");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    hub.artist(artist).await.expect("artist");
+    assert_eq!(setup.source.asked(), before + 1);
+
+    // Nobody else gets to see it, and nobody does after signing out.
+    setup.source.fail(ServiceError::NoAnswer("offline".to_string()));
+    setup.source.sign_in("ines");
+    assert!(setup.hub().artist(artist).await.is_err());
+    setup.source.sign_in("sam");
+    hub.forget_account().await;
+    assert!(setup.hub().artist(artist).await.is_err());
+}
+
+#[tokio::test]
+async fn an_artist_that_is_gone_is_not_kept() {
+    let setup = Setup::new("gone");
+    let artist = "spotify:artist:one";
+    setup.hub().artist(artist).await.expect("artist");
+    setup.source.fail(ServiceError::NotFound);
+    let hub = setup.hub();
+    hub.artist(artist).await.expect("the last known one");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(hub.artist(artist).await.is_err());
+    assert!(setup.hub().artist(artist).await.is_err());
 }
 
 #[tokio::test]

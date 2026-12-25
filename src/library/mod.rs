@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
@@ -33,7 +34,7 @@ use model::{
     AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Library, LibraryEntry, Page,
     PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
-use remembered::Remembered;
+use remembered::{Found, Remembered};
 use shelf::Shelf;
 pub use spotify_source::SpotifySource;
 
@@ -324,16 +325,25 @@ impl LibraryHub {
         })
     }
 
-    pub async fn artist(&self, uri: &str) -> Result<ArtistDetails, LibraryError> {
+    /// After a start, or after a while, this is what Spotify said last, so that it is there at
+    /// once. The next time it is the news.
+    pub async fn artist(self: &Arc<Self>, uri: &str) -> Result<ArtistDetails, LibraryError> {
         check_uri(uri, "artist")?;
-        self.connected().await?;
-        let artist = self
-            .artists
-            .get(uri.to_string(), || {
-                self.ask(self.source.artist(uri.to_string()))
-            })
-            .await?;
-        Ok((*artist.value).clone())
+        if !self.artists.knows(&uri.to_string())
+            && let Some(kept) = self.kept_page(uri).await
+        {
+            let (hub, uri) = (Arc::clone(self), uri.to_string());
+            tokio::spawn(async move { hub.fresh_artist(&uri).await });
+            return Ok(kept);
+        }
+        self.fresh_artist(uri).await
+    }
+
+    async fn fresh_artist(&self, uri: &str) -> Result<ArtistDetails, LibraryError> {
+        let account = self.connected().await?;
+        let ask = || self.ask(self.source.artist(uri.to_string()));
+        let artist = self.artists.get(uri.to_string(), ask).await;
+        self.keep_page(&account, uri, artist).await
     }
 
     pub async fn releases(
@@ -357,16 +367,24 @@ impl LibraryHub {
         Ok((*page.value).clone())
     }
 
-    pub async fn album(&self, uri: &str) -> Result<AlbumDetails, LibraryError> {
+    /// Like [`artist`](Self::artist).
+    pub async fn album(self: &Arc<Self>, uri: &str) -> Result<AlbumDetails, LibraryError> {
         check_uri(uri, "album")?;
-        self.connected().await?;
-        let album = self
-            .albums
-            .get(uri.to_string(), || {
-                self.ask(self.source.album(uri.to_string()))
-            })
-            .await?;
-        Ok((*album.value).clone())
+        if !self.albums.knows(&uri.to_string())
+            && let Some(kept) = self.kept_page(uri).await
+        {
+            let (hub, uri) = (Arc::clone(self), uri.to_string());
+            tokio::spawn(async move { hub.fresh_album(&uri).await });
+            return Ok(kept);
+        }
+        self.fresh_album(uri).await
+    }
+
+    async fn fresh_album(&self, uri: &str) -> Result<AlbumDetails, LibraryError> {
+        let account = self.connected().await?;
+        let ask = || self.ask(self.source.album(uri.to_string()));
+        let album = self.albums.get(uri.to_string(), ask).await;
+        self.keep_page(&account, uri, album).await
     }
 
     pub async fn search(
@@ -397,7 +415,9 @@ impl LibraryHub {
         let _writing = self.disk.lock().await;
         let db_path = self.db_path.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            Database::open(&db_path)?.set_setting_json(LAST_LIBRARY_KEY, &None::<LastLibrary>)
+            let db = Database::open(&db_path)?;
+            db.forget_library_pages()?;
+            db.set_setting_json(LAST_LIBRARY_KEY, &None::<LastLibrary>)
         })
         .await;
     }
@@ -582,6 +602,49 @@ impl LibraryHub {
         self.account.lock().expect("library account").as_deref() == Some(account)
     }
 
+    /// What the disk has about an artist or album. bside may not be connected yet.
+    async fn kept_page<T: DeserializeOwned + Send + 'static>(&self, uri: &str) -> Option<T> {
+        let account = self.connected().await.ok();
+        let (db_path, uri) = (self.db_path.clone(), uri.to_string());
+        tokio::task::spawn_blocking(move || {
+            Database::open(&db_path)?.library_page(account.as_deref(), &uri, now_ms())
+        })
+        .await
+        .ok()?
+        .ok()?
+    }
+
+    /// Passes the answer on, and puts it on the disk if it is a new one.
+    async fn keep_page<T: Serialize + Clone + Send + Sync + 'static>(
+        &self,
+        account: &str,
+        uri: &str,
+        answer: Result<Found<T>, LibraryError>,
+    ) -> Result<T, LibraryError> {
+        let is_gone = matches!(answer, Err(LibraryError::Spotify(ServiceError::NotFound)));
+        let news = answer.as_ref().ok().filter(|found| found.is_new);
+        let page = news.map(|found| Arc::clone(&found.value));
+        if page.is_some() || is_gone {
+            let _writing = self.disk.lock().await;
+            if self.is_for(account) {
+                let (db_path, account) = (self.db_path.clone(), account.to_string());
+                let uri = uri.to_string();
+                let kept = tokio::task::spawn_blocking(move || {
+                    let db = Database::open(&db_path)?;
+                    match page {
+                        Some(page) => db.keep_library_page(&account, &uri, &*page, now_ms()),
+                        None => db.forget_library_page(&uri),
+                    }
+                })
+                .await;
+                if !matches!(kept, Ok(Ok(()))) {
+                    log::warn!("Could not keep a page of the library in the database");
+                }
+            }
+        }
+        answer.map(|found| (*found.value).clone())
+    }
+
     async fn last_library(&self, account: Option<&str>) -> Option<LastLibrary> {
         let db_path = self.db_path.clone();
         let last: Option<LastLibrary> = tokio::task::spawn_blocking(move || {
@@ -637,6 +700,10 @@ fn sizes_of(library: &Library) -> HashMap<String, i64> {
         .filter_map(|playlist| Some((playlist.uri.clone(), playlist.total_songs?)))
         .chain(liked)
         .collect()
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 fn check_uri(uri: &str, kind: &str) -> Result<(), LibraryError> {

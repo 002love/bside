@@ -19,6 +19,7 @@ import {
   showSource,
   type LayerState,
 } from '@/lib/imageLayers';
+import { pictureUrl } from '@/lib/pictures';
 import { cn } from '@/lib/utils';
 
 /** Matches `.animate-cover-in` in index.css. */
@@ -151,7 +152,7 @@ function StaticImage({
   return (
     <img
       ref={probeRef as RefObject<HTMLImageElement | null>}
-      src={target}
+      src={pictureUrl(target)}
       alt={alt}
       loading="lazy"
       decoding="async"
@@ -305,7 +306,7 @@ function AnimatedCrossfadeImage({
           <img
             key={layer.id}
             ref={index === 0 ? (probeRef as RefObject<HTMLImageElement | null>) : undefined}
-            src={layer.src}
+            src={pictureUrl(layer.src)}
             alt={isFront ? alt : ''}
             aria-hidden={isFront ? undefined : true}
             loading="lazy"

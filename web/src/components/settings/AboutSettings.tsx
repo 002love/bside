@@ -15,6 +15,7 @@ import {
   useSettingsSave,
 } from '@/components/settings/shared';
 import { StageRecord } from '@/components/settings/StageRecord';
+import { StorageRows } from '@/components/settings/StorageRows';
 import { useAutostart } from '@/hooks/useAutostart';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
 import { useUpdates } from '@/hooks/useUpdates';
@@ -120,6 +121,7 @@ export function AboutSettings() {
           />
         </div>
       </SettingsGroup>
+      <StorageRows />
       <div className="mt-5 flex flex-wrap gap-x-7 gap-y-4">
         <ExternalTextLink href={`${REPO_URL}/issues`}>Report a problem</ExternalTextLink>
         <ExternalTextLink href={REPO_URL}>Source code</ExternalTextLink>

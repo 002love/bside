@@ -11,6 +11,9 @@ import {
 } from './extractColor';
 import { clearImageCache } from './imageCache';
 
+// Pictures come straight from their source here, like on any other computer.
+vi.mock('@/lib/pictures', () => ({ pictureUrl: (url: string) => url }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** `Image` stand-in: records requests; the test decides when each one loads. */

@@ -299,6 +299,14 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             value TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS library_pages (
+            account TEXT NOT NULL,
+            uri TEXT NOT NULL,
+            value TEXT NOT NULL,
+            saved_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (account, uri)
+        );
+
         CREATE TABLE IF NOT EXISTS own_liked_tracks (
             track_uri TEXT PRIMARY KEY,
             synced_at_ms INTEGER NOT NULL

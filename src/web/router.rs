@@ -63,6 +63,7 @@ use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
     api_overview, api_profiles, api_rebuild,
 };
+use super::api::storage::{api_picture, api_storage, api_storage_clear, api_storage_limits};
 use super::api::stream::api_stream;
 use super::api::update::{
     api_update_check, api_update_install, api_update_settings, api_update_status,
@@ -86,6 +87,7 @@ use crate::jam::JamManager;
 use crate::library::{LibraryHub, LibrarySource, SpotifySource};
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::pictures::PictureStore;
 use crate::soloist::SoloistManager;
 use crate::spotify::{LyricsCache, build_lrclib_client};
 use crate::update::UpdateHub;
@@ -105,6 +107,7 @@ pub(super) struct AppState {
     pub(super) server_choice: Option<Arc<ServerChoice>>,
     pub(super) autostart: Option<Arc<Autostart>>,
     pub(super) soloist: Option<Arc<SoloistManager>>,
+    pub(super) pictures: Arc<PictureStore>,
     pub(super) api_token: ApiToken,
     pub(super) password: Option<Arc<DashboardPassword>>,
     pub(super) account_profile: Arc<RwLock<Option<AccountProfile>>>,
@@ -139,6 +142,12 @@ impl FromRef<AppState> for Option<Arc<SoloistManager>> {
     }
 }
 
+impl FromRef<AppState> for Arc<PictureStore> {
+    fn from_ref(state: &AppState) -> Self {
+        Arc::clone(&state.pictures)
+    }
+}
+
 /// What the desktop app answers itself, whichever bside it shows.
 pub(super) fn app_routes<S>() -> Router<S>
 where
@@ -147,8 +156,12 @@ where
     Option<Arc<ServerChoice>>: FromRef<S>,
     Option<Arc<Autostart>>: FromRef<S>,
     Option<Arc<SoloistManager>>: FromRef<S>,
+    Arc<PictureStore>: FromRef<S>,
 {
     Router::new()
+        .route("/picture", get(api_picture))
+        .route("/storage", get(api_storage).patch(api_storage_limits))
+        .route("/storage/clear", post(api_storage_clear))
         .route(
             "/server",
             get(api_server_status)
@@ -213,6 +226,8 @@ pub struct RouterOptions {
     pub autostart: Option<Arc<Autostart>>,
     /// Built-in Spotify Soloist player for the desktop app (and demo simulation).
     pub soloist: Option<Arc<SoloistManager>>,
+    /// Without one, the pictures are kept next to the database.
+    pub pictures: Option<Arc<PictureStore>>,
     /// Lets people protect the dashboard with a password. `None` for the demo, where a visitor
     /// could lock out everyone else, and for the desktop app.
     pub password: Option<Arc<DashboardPassword>>,
@@ -305,6 +320,9 @@ pub fn build_router_with_options(
     let library = LibraryHub::new(library_source, db_path.clone());
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
+    let pictures = options
+        .pictures
+        .unwrap_or_else(|| PictureStore::beside(&db_path));
     let state = AppState {
         readers: Arc::new(ReadPool::new(&db_path)),
         db_path: Arc::new(db_path),
@@ -321,6 +339,7 @@ pub fn build_router_with_options(
         server_choice: options.server_choice,
         autostart: options.autostart,
         soloist: options.soloist,
+        pictures,
         api_token,
         password: options.password,
         account_profile,
