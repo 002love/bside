@@ -6,24 +6,37 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
+  type MouseEvent,
+  type RefObject,
 } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { folderActions } from '@/components/library/edit/folderActions';
+import { isMenuKey, useEntryMenu } from '@/components/library/edit/folderMenu';
+import { moveInto } from '@/components/library/edit/folderMoves';
+import { tellProblem } from '@/components/library/edit/notice';
+import { usePlaylistActions } from '@/components/library/edit/playlistActions';
 import { useLibraryNav } from '@/components/library/LibraryNav';
-import { ThingArt } from '@/components/library/ThingArt';
+import { PinSign } from '@/components/library/LibraryTileParts';
 import { useLibrary } from '@/components/library/useLibrary';
 import { usePlay } from '@/components/library/usePlay';
-import { PauseIcon, PlayIcon } from '@/components/playerIcons';
-import { PixelEq } from '@/components/PixelEq';
 import { panelRows, stepInTree, stripRows, type PanelRow } from '@/components/shell/leftPanel';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useTreeDrag } from '@/components/shell/treeDrag';
+import {
+  arranged,
+  moveWithKey,
+  placeText,
+  rowAfter,
+  TREE_ROW_HEIGHT,
+  treeIndent,
+  type TreeDrop,
+  type TreeMove,
+} from '@/components/shell/treeMoves';
+import { TreeRow } from '@/components/shell/TreeRow';
+import type { ContextMenuEntry } from '@/components/ui/ContextMenu';
 import { VirtualList } from '@/components/ui/VirtualList';
+import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import { cn } from '@/lib/utils';
-
-const ROW_HEIGHT = 52;
-const INDENT = 18;
-/** Deeper folders do not move further in: names need the room. */
-const MAX_INDENTS = 3;
+import type { Library } from '@/types/library';
 
 export interface LibraryTreeProps {
   /** Covers only, without what is in folders. */
@@ -36,31 +49,74 @@ export interface LibraryTreeProps {
   onExpand: (folderId: string) => void;
 }
 
+/** Liked Songs, the DJ, pinned playlists, and the own ones in their folders. */
+export const LibraryTree = memo(function LibraryTree(props: LibraryTreeProps) {
+  const { data, error, retry } = useLibrary();
+  if (data) return <Tree {...props} library={data} />;
+  return (
+    <div className="min-h-0 flex-1">
+      {error && error !== 'unauthenticated' && (
+        <NoAnswer isStrip={props.isStrip} onRetry={retry} />
+      )}
+      {!error && <Placeholder isStrip={props.isStrip} />}
+    </div>
+  );
+});
+
 const keyOf = (row: PanelRow) => row.key;
 
 /**
- * Liked Songs, the DJ, own playlists and folders. The DJ has no page, so its row plays it. The focus stays on the list as a whole and the keys move a
- * mark in it, because rows that are out of sight are not there to be focused.
+ * The DJ has no page, so its row plays it. The focus stays on the list as a whole and the keys move
+ * a mark in it, because rows that are out of sight are not there to be focused.
  */
-export const LibraryTree = memo(function LibraryTree({
+function Tree({
+  library,
   isStrip,
   openFolders,
   currentUri,
   onToggleFolder,
   onExpand,
-}: LibraryTreeProps) {
+}: LibraryTreeProps & { library: Library }) {
   const { open } = useLibraryNav();
   const { isFrom, isPlaying, playThing } = usePlay();
-  const { data, error, retry } = useLibrary();
+  const playlistActions = usePlaylistActions();
+  const { openAt, openNextTo, isOpen: isMenuOpen, menu } = useEntryMenu();
   const listId = useId();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [markedKey, setMarkedKey] = useState<string | null>(null);
+  const [menuKey, setMenuKey] = useState<string | null>(null);
   const [isKeyboard, setIsKeyboard] = useState(false);
+  const [said, setSaid] = useState('');
 
   const rows = useMemo(() => {
-    const all = panelRows(data?.entries ?? [], data?.liked_total ?? null, openFolders);
+    const all = panelRows(library, openFolders);
     return isStrip ? stripRows(all) : all;
-  }, [data, openFolders, isStrip]);
+  }, [library, openFolders, isStrip]);
+
+  const change = (row: PanelRow, move: TreeMove, shown: ReadonlySet<string> = openFolders) => {
+    const after = panelRows(arranged(library, row, move), shown);
+    const moved = rowAfter(after, row, move);
+    if (move.kind === 'pin') {
+      pinPlaylist(row.card!, move.before).catch(tellProblem);
+    } else {
+      moveInto(library, { item: row.folderId ?? row.uri!, name: row.name }, move.folder, move.before);
+      if (row.isPinned) unpinPlaylist(row.uri!).catch(tellProblem);
+    }
+    if (!moved) return;
+    setMarkedKey(moved.key);
+    setSaid(placeText(after, moved));
+    return after.indexOf(moved);
+  };
+
+  const { held, labelRef, handlers } = useTreeDrag({
+    scrollerRef,
+    rows,
+    entries: library.entries,
+    isOff: isStrip,
+    onOpenFolder: onToggleFolder,
+    onDrop: change,
+  });
+  const heldRow = held ? rows.find((row) => row.key === held.key) : undefined;
 
   const activate = useCallback(
     (row: PanelRow) => {
@@ -72,23 +128,64 @@ export const LibraryTree = memo(function LibraryTree({
     },
     [open, playThing, isStrip, onExpand, onToggleFolder],
   );
+  const actionsOf = useCallback(
+    (row: PanelRow): ContextMenuEntry[] => {
+      if (row.folderId) return folderActions({ id: row.folderId, name: row.name });
+      return row.card ? playlistActions(row.card) : [];
+    },
+    [playlistActions],
+  );
+  const handleMenu = useCallback(
+    (event: MouseEvent, row: PanelRow) => {
+      setMenuKey(row.key);
+      openAt(event, actionsOf(row));
+    },
+    [openAt, actionsOf],
+  );
 
-  if (!data) {
-    return (
-      <div className="min-h-0 flex-1">
-        {error && error !== 'unauthenticated' && <NoAnswer isStrip={isStrip} onRetry={retry} />}
-        {!error && <Placeholder isStrip={isStrip} />}
-      </div>
-    );
-  }
-
-  const known = (key: string | null) => rows.findIndex((row) => row.key === key);
+  const indexOf = (key: string | null) => rows.findIndex((row) => row.key === key);
   const current = rows.findIndex((row) => row.uri !== null && row.uri === currentUri);
-  const marked = Math.max(known(markedKey) >= 0 ? known(markedKey) : current, 0);
+  const marked = Math.max(indexOf(markedKey) >= 0 ? indexOf(markedKey) : current, 0);
   const rowId = (index: number) => `${listId}-${index}`;
 
+  const scrollTo = (index: number) => {
+    const scroller = scrollerRef.current!;
+    const top = index * TREE_ROW_HEIGHT;
+    const lowest = top + TREE_ROW_HEIGHT - scroller.clientHeight;
+    if (scroller.scrollTop > top) scroller.scrollTop = top;
+    else if (scroller.scrollTop < lowest) scroller.scrollTop = lowest;
+  };
+
+  const moveMarked = (key: string): boolean => {
+    const row = rows[marked];
+    const move = moveWithKey(rows, library.entries, row, key);
+    if (!move) return false;
+    const folder = move.kind === 'move' ? move.folder : null;
+    const isClosed = folder !== null && !openFolders.has(folder);
+    // Otherwise it would be gone from sight, and the mark with it.
+    if (isClosed) onToggleFolder(folder);
+    const index = change(row, move, isClosed ? new Set([...openFolders, folder]) : openFolders);
+    if (index !== undefined) scrollTo(index);
+    return true;
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isMenuKey(event)) {
+      event.preventDefault();
+      const row = document.getElementById(rowId(marked));
+      if (!row) return;
+      setMenuKey(rows[marked].key);
+      openNextTo(row, actionsOf(rows[marked]));
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || held) return;
+    if (event.altKey) {
+      if (!event.key.startsWith('Arrow') || isStrip) return;
+      // The browser goes back with these keys, also from where there is nothing to move.
+      event.preventDefault();
+      if (moveMarked(event.key)) setIsKeyboard(true);
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       activate(rows[marked]);
@@ -97,150 +194,115 @@ export const LibraryTree = memo(function LibraryTree({
     const step = stepInTree(rows, marked, event.key);
     if (!step) return;
     event.preventDefault();
+    setIsKeyboard(true);
     setMarkedKey(rows[step.index].key);
     if (step.toggle) {
       if (isStrip) onExpand(step.toggle);
       else onToggleFolder(step.toggle);
     }
-    const scroller = scrollerRef.current!;
-    const top = step.index * ROW_HEIGHT;
-    const lowest = top + ROW_HEIGHT - scroller.clientHeight;
-    if (scroller.scrollTop > top) scroller.scrollTop = top;
-    else if (scroller.scrollTop < lowest) scroller.scrollTop = lowest;
+    scrollTo(step.index);
   };
 
   return (
-    <div
-      ref={scrollerRef}
-      role="tree"
-      aria-label="Your playlists"
-      aria-activedescendant={rowId(marked)}
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onFocus={(event) => setIsKeyboard(event.currentTarget.matches(':focus-visible'))}
-      onBlur={() => setIsKeyboard(false)}
-      className={cn(
-        'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none',
-        isStrip ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-2.5',
-      )}
-    >
-      <VirtualList
-        items={rows}
-        rowHeight={ROW_HEIGHT}
-        getKey={keyOf}
-        renderRow={(row, index) => {
-          const isOnScreen = index === current;
-          const isMarked = isKeyboard && index === marked;
-          const isSource = row.uri !== null && isFrom(row.uri);
-          const item = {
-            id: rowId(index),
-            role: 'treeitem',
-            'aria-level': row.depth + 1,
-            'aria-selected': isOnScreen,
-            'aria-expanded': row.folderId ? row.kind === 'folder-open' : undefined,
-            'aria-label': row.kind === 'dj' ? `${isSource && isPlaying ? 'Pause' : 'Play'} DJ` : undefined,
-            onClick: () => activate(row),
-          } as const;
-          if (isStrip) {
-            return (
-              <StripRow row={row} isMarked={isMarked}>
-                <div
-                  {...item}
-                  aria-label={item['aria-label'] ?? row.name}
-                  className="group/row relative flex h-full cursor-pointer items-center justify-center"
-                >
-                  <span className={cn('rounded-[9px] p-1', plate(isOnScreen, isMarked))}>
-                    <ThingArt
-                      kind={row.kind}
-                      imageUrl={row.imageUrl}
-                      isSmall
-                      className="h-[42px] w-[42px]"
-                    />
-                  </span>
-                  {isSource && (
-                    <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />
-                  )}
-                </div>
-              </StripRow>
-            );
-          }
-          return (
-            <div
-              {...item}
-              style={{ marginLeft: Math.min(row.depth, MAX_INDENTS) * INDENT }}
-              className={cn(
-                'group/row flex h-[50px] cursor-pointer items-center gap-3 rounded-[8px] px-2.5 select-none',
-                plate(isOnScreen, isMarked),
-              )}
-            >
-              <ThingArt
-                kind={row.kind}
-                imageUrl={row.imageUrl}
-                isSmall
-                className="h-[38px] w-[38px]"
-              />
-              <span className="min-w-0 flex-1 leading-[1.4]">
-                <span className="block truncate text-[14px] text-white">{row.name}</span>
-                {row.detail && (
-                  <span className="block truncate text-[13px] text-[var(--ink-body)]">
-                    {row.detail}
-                  </span>
-                )}
-              </span>
-              {isSource && <PixelEq active={isPlaying} className="h-3 shrink-0" />}
-              {row.kind === 'dj' && <PlaySign isOn={isSource && isPlaying} />}
-              {row.folderId && <FolderSign isOpen={row.kind === 'folder-open'} />}
-            </div>
-          );
+    <>
+      <div
+        ref={scrollerRef}
+        role="tree"
+        aria-label="Your playlists"
+        aria-describedby={isStrip ? undefined : `${listId}-help`}
+        aria-activedescendant={rowId(marked)}
+        tabIndex={0}
+        {...handlers}
+        onPointerDown={(event) => {
+          setIsKeyboard(false);
+          handlers.onPointerDown(event);
         }}
-      />
-    </div>
-  );
-});
-
-function plate(isOnScreen: boolean, isMarked: boolean): string {
-  return cn(
-    'transition-colors duration-150',
-    isOnScreen ? 'bg-[var(--surface-raised)]' : 'group-hover/row:bg-white/[0.055]',
-    isMarked && 'ring-2 ring-[var(--border-focus)] ring-inset',
+        onKeyDown={handleKeyDown}
+        onFocus={(event) => setIsKeyboard(event.currentTarget.matches(':focus-visible'))}
+        onBlur={() => setIsKeyboard(false)}
+        className={cn(
+          'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none',
+          isStrip ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-2.5',
+          held && 'cursor-grabbing',
+        )}
+      >
+        <div className="relative">
+          <VirtualList
+            items={rows}
+            rowHeight={TREE_ROW_HEIGHT}
+            getKey={keyOf}
+            renderRow={(row, index) => (
+              <TreeRow
+                row={row}
+                id={rowId(index)}
+                isStrip={isStrip}
+                isOnScreen={index === current}
+                isMarked={isKeyboard && index === marked}
+                hasMenu={isMenuOpen && row.key === menuKey}
+                isSource={row.uri !== null && isFrom(row.uri)}
+                isPlaying={isPlaying}
+                isHeld={held !== null && `${row.key}/`.startsWith(`${held.key}/`)}
+                takesIn={held?.drop?.intoKey === row.key}
+                onPress={activate}
+                onMenu={handleMenu}
+              />
+            )}
+          />
+          {held?.drop?.line && <LandingLine {...held.drop.line} />}
+        </div>
+      </div>
+      {menu}
+      <p id={`${listId}-help`} hidden>
+        Hold Alt and press an arrow key to move a playlist or a folder.
+      </p>
+      <p aria-live="polite" className="sr-only">
+        {said}
+      </p>
+      {heldRow && (
+        <HeldLabel ref={labelRef} name={heldRow.name} isPin={held?.drop?.move.kind === 'pin'} />
+      )}
+    </>
   );
 }
 
-/** Tells under the pointer that the row plays instead of opening a page. */
-function PlaySign({ isOn }: { isOn: boolean }) {
-  const Icon = isOn ? PauseIcon : PlayIcon;
+/** Where the row lands that is held, as far in as it will stand. */
+function LandingLine({ index, depth }: NonNullable<TreeDrop['line']>) {
   return (
-    <Icon
+    <div
+      data-tree-line=""
       aria-hidden="true"
-      className="hidden h-4 w-4 shrink-0 text-white group-hover/row:block"
+      style={{
+        transform: `translateY(${index * TREE_ROW_HEIGHT - 2}px)`,
+        left: treeIndent(depth) + 10,
+      }}
+      className="pointer-events-none absolute top-0 right-2 h-0.5 rounded-full bg-[var(--accent-ember)]"
     />
   );
 }
 
-function FolderSign({ isOpen }: { isOpen: boolean }) {
-  const Icon = isOpen ? ChevronDown : ChevronRight;
-  return <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-body)]" />;
-}
-
-/** A cover with its name beside it, under the pointer and where the keys are. */
-function StripRow({
-  row,
-  isMarked,
-  children,
+/** The name of what is held, at the pointer. Whoever holds it moves it. */
+function HeldLabel({
+  ref,
+  name,
+  isPin,
 }: {
-  row: PanelRow;
-  isMarked: boolean;
-  children: ReactNode;
+  ref: RefObject<HTMLDivElement | null>;
+  name: string;
+  isPin: boolean;
 }) {
-  const [isHovered, setIsHovered] = useState(false);
-  return (
-    <Tooltip open={isHovered || isMarked} onOpenChange={setIsHovered}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="right" sideOffset={0} className="text-[13px]">
-        {row.name}
-        {row.detail && <span className="block text-[var(--ink-secondary)]">{row.detail}</span>}
-      </TooltipContent>
-    </Tooltip>
+  return createPortal(
+    <div
+      ref={ref}
+      data-tree-label=""
+      aria-hidden="true"
+      // It is a popover to the panel below, which leaves Escape to it then.
+      style={{ borderRadius: 8 }}
+      className="bside-popover pointer-events-none fixed top-0 left-0 z-[100] flex max-w-[220px] items-center gap-2 px-2.5 py-1.5 text-[13px] will-change-transform"
+    >
+      {isPin && <PinSign />}
+      <span className="truncate">{name}</span>
+    </div>,
+    document.body,
   );
 }
 

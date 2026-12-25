@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Pin } from 'lucide-react';
 import { useLibraryPeople } from '@/components/library/LibraryNav';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
@@ -91,20 +92,37 @@ export function TileFaces({ uri }: { uri: string }) {
   );
 }
 
+/** Stands behind the name of a pinned playlist. */
+export function PinSign() {
+  return (
+    <>
+      <Pin
+        aria-hidden="true"
+        fill="currentColor"
+        className="h-3.5 w-3.5 shrink-0 rotate-45 text-[var(--ink-body)]"
+      />
+      <span className="sr-only">, pinned</span>
+    </>
+  );
+}
+
 /** Two lines, also when there is nothing to say in the second: the next row has to stay in place. */
 export function TileCaption({
   name,
   detail,
   isPlaying,
+  isPinned = false,
 }: {
   name: string;
   detail?: ReactNode;
   isPlaying: boolean;
+  isPinned?: boolean;
 }) {
   return (
     <>
       <span className="mt-3 flex h-5 items-center gap-2 text-[14px] leading-5 text-white">
         <span className="truncate">{name}</span>
+        {isPinned && <PinSign />}
         {isPlaying && <PixelEq className="h-3 shrink-0" />}
       </span>
       <span className="block h-5 truncate text-[13px] leading-5 text-[var(--ink-secondary)]">

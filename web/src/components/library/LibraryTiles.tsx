@@ -1,10 +1,13 @@
-import { countOf, folderDetail } from '@/components/library/LibraryItems';
+import { Pin } from 'lucide-react';
+import type { MenuHandlers } from '@/components/library/edit/folderMenu';
+import { countOf, folderDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import {
   COVER_FOCUS,
   TILE,
   TILE_OPEN,
   TileCaption,
+  TileFaces,
   TilePlay,
   TileShade,
 } from '@/components/library/LibraryTileParts';
@@ -15,7 +18,7 @@ import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
 import { allPlaylists, isSongList, playlistSongsUrl } from '@/lib/libraryApi';
 import { cn } from '@/lib/utils';
-import { DJ_URI, LIKED_SONGS_URI, type LibraryFolder } from '@/types/library';
+import { DJ_URI, LIKED_SONGS_URI, type LibraryFolder, type PlaylistCard } from '@/types/library';
 
 const NEWEST_LIKED = playlistSongsUrl(LIKED_SONGS_URI, 0, 1);
 
@@ -95,11 +98,77 @@ export function DjTile() {
   );
 }
 
+/** Like any other tile, with a sign that pins it to the panel on the left. */
+export function PlaylistTile({
+  card,
+  isPinned,
+  onPin,
+  menu,
+}: {
+  card: PlaylistCard;
+  isPinned: boolean;
+  onPin: () => void;
+  menu: MenuHandlers;
+}) {
+  const { open } = useLibraryNav();
+  const { isFrom, isPlaying, playThing } = usePlay();
+  const { uri, name } = card;
+  const isPlayingThis = isPlaying && isFrom(uri);
+  return (
+    <div className={TILE} {...menu}>
+      <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
+        <span className={cn('relative block rounded-[4px]', COVER_FOCUS)}>
+          <ThingArt
+            kind="playlist"
+            imageUrl={card.image_url}
+            isStill
+            className="aspect-square w-full"
+          />
+          <TileShade />
+          <TileFaces uri={uri} />
+        </span>
+        <TileCaption
+          name={name}
+          detail={playlistDetail(card)}
+          isPlaying={isPlayingThis}
+          isPinned={isPinned}
+        />
+      </button>
+      <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
+        <TilePlay name={name} isPlaying={isPlayingThis} onPlay={() => playThing(uri)} />
+        <button
+          type="button"
+          // The menu of the tile has it for the keyboard.
+          tabIndex={-1}
+          aria-label={isPinned ? `Unpin ${name}` : `Pin ${name} to the panel`}
+          title={isPinned ? 'Unpin' : 'Pin to the panel'}
+          onClick={onPin}
+          className="absolute top-0 right-0 flex h-11 w-11 cursor-pointer items-center justify-center text-white opacity-0 transition-opacity duration-150 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100"
+        >
+          <Pin
+            aria-hidden="true"
+            fill={isPinned ? 'currentColor' : 'none'}
+            className="h-5 w-5 rotate-45"
+          />
+        </button>
+      </span>
+    </div>
+  );
+}
+
 /** Opens in place, so there is nothing to play. */
-export function FolderTile({ folder, onOpen }: { folder: LibraryFolder; onOpen: () => void }) {
+export function FolderTile({
+  folder,
+  onOpen,
+  menu,
+}: {
+  folder: LibraryFolder;
+  onOpen: () => void;
+  menu: MenuHandlers;
+}) {
   const { isFrom, isPlaying } = usePlay();
   return (
-    <div className={TILE}>
+    <div className={TILE} {...menu}>
       <button type="button" onClick={onOpen} className={TILE_OPEN}>
         <span className={cn('block rounded-[4px]', COVER_FOCUS)}>
           <ThingArt
