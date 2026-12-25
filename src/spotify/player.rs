@@ -176,6 +176,8 @@ pub struct PlayerSnapshot {
     /// How many of `queue_next` somebody put into the queue. They come first.
     pub queued: usize,
     pub restrictions: PlayerRestrictions,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_quality: Option<crate::soloist::quality::StreamInfo>,
 }
 
 impl Default for PlayerSnapshot {
@@ -201,6 +203,7 @@ impl Default for PlayerSnapshot {
             queue_next: Vec::new(),
             queued: 0,
             restrictions: PlayerRestrictions::default(),
+            audio_quality: None,
         }
     }
 }
@@ -917,6 +920,7 @@ pub fn cluster_to_player_snapshot(
         queue_next,
         queued,
         restrictions,
+        audio_quality: None,
     }
 }
 

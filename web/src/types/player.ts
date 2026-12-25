@@ -1,3 +1,5 @@
+import type { StreamInfo } from '@/lib/soloistApi';
+
 export type RepeatMode = 'off' | 'context' | 'track';
 
 export type PlayerErrorCode =
@@ -92,6 +94,8 @@ export interface PlayerSnapshot {
   /** How many of `queue_next` somebody put into the queue. They come first. */
   queued?: number;
   restrictions: PlayerRestrictions;
+  /** Measured audio stream when playing through the built-in Soloist player. */
+  audio_quality?: StreamInfo | null;
 }
 
 export interface PlayerDevicesResponse {

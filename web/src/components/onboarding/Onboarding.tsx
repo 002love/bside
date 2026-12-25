@@ -30,6 +30,7 @@ export interface OnboardingProps {
   hasArchive: boolean;
   onConnected: () => void;
   onClose: () => void;
+  onSetupPlayer?: () => void;
 }
 
 /** The first thing people see: sign in to Spotify, meet your friends, open the app. */
@@ -46,6 +47,7 @@ function OnboardingScreen({
   hasArchive,
   onConnected,
   onClose,
+  onSetupPlayer,
 }: Omit<OnboardingProps, 'open'>) {
   const [signInStep, setSignInStep] = useState<SignInStep>('welcome');
   const [showIdeas, setShowIdeas] = useState(false);
@@ -165,7 +167,9 @@ function OnboardingScreen({
             onNext={returning ? onClose : () => setShowIdeas(true)}
           />
         )}
-        {step === 'ideas' && <StartStep key="ideas" onDone={onClose} />}
+        {step === 'ideas' && (
+          <StartStep key="ideas" onDone={onClose} onSetupPlayer={onSetupPlayer} />
+        )}
       </AnimatePresence>
     </StartScreen>
   );

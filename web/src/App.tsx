@@ -80,6 +80,7 @@ import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
+import { SoloistProvider } from '@/hooks/useSoloist';
 import { useSidePanel } from '@/hooks/useSidePanel';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { UpdatesProvider } from '@/hooks/useUpdates';
@@ -1239,6 +1240,10 @@ function AppShell() {
               jam={jam}
               jamOpen={activeTab === 'jam' && !nowPlayingOpen}
               onOpenJam={openJam}
+              onOpenPlayerSettings={() => {
+                setSettingsTab('player');
+                setSettingsOpen(true);
+              }}
             />
 
             {!nowPlayingOpen && (
@@ -1315,6 +1320,11 @@ function AppShell() {
             hasArchive={friends.length > 0}
             onConnected={handleSpotifyConnected}
             onClose={() => setOnboardingOpen(false)}
+            onSetupPlayer={() => {
+              setOnboardingOpen(false);
+              setSettingsTab('player');
+              setSettingsOpen(true);
+            }}
           />
           <JamDoor
             jam={jam}
@@ -1366,9 +1376,11 @@ export function App() {
   return (
     <PasswordGate>
       <PlaybackProvider>
-        <UpdatesProvider>
-          <AppShell />
-        </UpdatesProvider>
+        <SoloistProvider>
+          <UpdatesProvider>
+            <AppShell />
+          </UpdatesProvider>
+        </SoloistProvider>
       </PlaybackProvider>
     </PasswordGate>
   );

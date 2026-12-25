@@ -1,0 +1,564 @@
+//! Local WebSocket client for Spotify Soloist (`ws://127.0.0.1:<port>`).
+
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use chrono::Utc;
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use super::quality::StreamInfo;
+use crate::spotify::RepeatMode;
+
+pub type WsSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connects to Soloist's loopback WebSocket server.
+pub async fn connect(port: u16) -> Result<WsSocket> {
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(4 * 1024 * 1024))
+        .max_frame_size(Some(4 * 1024 * 1024));
+    let (socket, _) = tokio_tungstenite::connect_async_with_config(
+        format!("ws://127.0.0.1:{port}"),
+        Some(config),
+        false,
+    )
+    .await?;
+    Ok(socket)
+}
+
+pub async fn send_command(socket: &mut WsSocket, mut body: Value) -> Result<()> {
+    body["type"] = json!("command");
+    socket.send(Message::Text(body.to_string().into())).await?;
+    Ok(())
+}
+
+pub async fn send_reconnecting(socket: &mut WsSocket, port: u16, body: Value) -> Result<bool> {
+    if send_command(socket, body.clone()).await.is_ok() {
+        return Ok(false);
+    }
+    *socket = tokio::time::timeout(Duration::from_secs(5), connect(port))
+        .await
+        .context("Soloist local WebSocket did not reconnect in time")??;
+    send_command(socket, body).await?;
+    Ok(true)
+}
+
+/// Receives the next JSON text frame. Non-JSON text frames are ignored instead
+/// of tearing down the connection. Cancellation-safe when used inside `tokio::select!`.
+pub async fn receive(socket: &mut WsSocket) -> Result<Value> {
+    loop {
+        match socket.next().await.context("Soloist disconnected")?? {
+            Message::Text(text) => {
+                if let Ok(val) = serde_json::from_str::<Value>(&text) {
+                    return Ok(val);
+                }
+            }
+            Message::Close(_) => bail!("Soloist closed WebSocket connection"),
+            Message::Ping(_) => socket.flush().await?,
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SoloistPlaybackSnapshot {
+    pub logged_in: bool,
+    pub is_active: bool,
+    pub status: String,
+    pub is_playing: bool,
+    pub is_paused: bool,
+    pub is_buffering: bool,
+    pub track_uri: Option<String>,
+    pub track_name: Option<String>,
+    pub artists: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: i64,
+    pub position_ms: i64,
+    /// Local wall-clock epoch ms corresponding to `position_ms`.
+    pub position_timestamp_ms: i64,
+    pub playback_speed: f64,
+    pub volume_percent: Option<u8>,
+    pub shuffle: bool,
+    pub repeat_mode: RepeatMode,
+    pub stream: Option<StreamInfo>,
+}
+
+impl SoloistPlaybackSnapshot {
+    pub fn apply_event(&mut self, ev: &Value, now_ms: i64) -> bool {
+        let kind = ev["type"].as_str().unwrap_or_default();
+        match kind {
+            "auth_state" => {
+                let logged_in = ev["logged_in"].as_bool().unwrap_or(false);
+                let is_active = ev["is_active"].as_bool().unwrap_or(false);
+                let changed = self.logged_in != logged_in || self.is_active != is_active;
+                self.logged_in = logged_in;
+                self.is_active = is_active;
+                if !logged_in {
+                    self.is_playing = false;
+                    self.is_paused = false;
+                    self.is_buffering = false;
+                    self.status = "idle".to_string();
+                }
+                changed
+            }
+            "device_changed" => {
+                let is_active = ev["is_active"].as_bool().unwrap_or(self.is_active);
+                let changed = self.is_active != is_active;
+                self.is_active = is_active;
+                changed
+            }
+            "playback_changed" => {
+                let status = ev["status"].as_str().unwrap_or("idle").to_string();
+                self.set_status(&status, now_ms);
+                true
+            }
+            "volume_changed" => {
+                if let Some(vol) = ev["volume"].as_u64() {
+                    let pct = vol.min(100) as u8;
+                    let changed = self.volume_percent != Some(pct);
+                    self.volume_percent = Some(pct);
+                    return changed;
+                }
+                false
+            }
+            "position_sync" => {
+                self.apply_position(&ev["position"], now_ms)
+            }
+            "options_changed" => {
+                let opts = &ev["options"];
+                if let Some(shuffle) = opts["shuffle"].as_bool() {
+                    self.shuffle = shuffle;
+                }
+                if let Some(repeat) = opts["repeat"].as_str() {
+                    self.repeat_mode = parse_repeat(repeat);
+                }
+                if let Some(speed) = opts["playback_speed"].as_f64()
+                    && speed > 0.0
+                {
+                    self.playback_speed = speed;
+                }
+                true
+            }
+            "track_changed" => {
+                self.apply_item(&ev["item"]);
+                true
+            }
+            "playback_state" => {
+                self.logged_in = true;
+                if let Some(is_active) = ev["is_active"].as_bool() {
+                    self.is_active = is_active;
+                }
+                if let Some(status) = ev["status"].as_str() {
+                    self.set_status(status, now_ms);
+                }
+                if let Some(vol) = ev["volume"].as_u64() {
+                    self.volume_percent = Some(vol.min(100) as u8);
+                }
+                let opts = &ev["options"];
+                if let Some(shuffle) = opts["shuffle"].as_bool() {
+                    self.shuffle = shuffle;
+                }
+                if let Some(repeat) = opts["repeat"].as_str() {
+                    self.repeat_mode = parse_repeat(repeat);
+                }
+                self.apply_item(&ev["item"]);
+                self.apply_position(&ev["position"], now_ms);
+                if let Some(tier) = ev["audio_quality"]["tier"].as_str() {
+                    let bits = ev["audio_quality"]["source_bit_depth"]
+                        .as_u64()
+                        .and_then(|v| u8::try_from(v).ok());
+                    if let Some(ws_stream) = StreamInfo::from_ws_quality(tier, bits) {
+                        match &mut self.stream {
+                            Some(existing)
+                                if existing.tier == ws_stream.tier
+                                    || (existing.tier.is_none()
+                                        && existing.lossless == ws_stream.lossless) =>
+                            {
+                                existing.tier = ws_stream.tier;
+                                if ws_stream.source_bit_depth.is_some() {
+                                    existing.source_bit_depth = ws_stream.source_bit_depth;
+                                }
+                                existing.label = existing.format_label();
+                            }
+                            _ => {
+                                self.stream = Some(ws_stream);
+                            }
+                        }
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn set_status(&mut self, status: &str, now_ms: i64) {
+        let was_playing = self.is_playing && !self.is_paused && !self.is_buffering;
+        if was_playing && status != "playing" && self.position_timestamp_ms > 0 {
+            let elapsed = (now_ms - self.position_timestamp_ms).max(0) as f64;
+            let speed = if self.playback_speed > 0.0 {
+                self.playback_speed
+            } else {
+                1.0
+            };
+            self.position_ms = self.position_ms.saturating_add((elapsed * speed) as i64);
+            self.position_timestamp_ms = now_ms;
+        } else if !was_playing && status == "playing" {
+            self.position_timestamp_ms = now_ms;
+        }
+        self.status = status.to_string();
+        self.is_playing = status == "playing";
+        self.is_paused = status == "paused";
+        self.is_buffering = status == "buffering";
+    }
+
+    fn apply_item(&mut self, item: &Value) {
+        let uri = item["uri"].as_str().unwrap_or_default().trim();
+        if uri.is_empty() {
+            return;
+        }
+        let changed_track = self.track_uri.as_deref() != Some(uri);
+        self.track_uri = Some(uri.to_string());
+        if changed_track {
+            self.stream = None;
+            self.position_ms = 0;
+            self.position_timestamp_ms = 0;
+        }
+        let dec = &item["decorations"];
+        if let Some(name) = dec["identity"]["name"].as_str().filter(|s| !s.is_empty()) {
+            self.track_name = Some(name.to_string());
+        } else if changed_track {
+            self.track_name = None;
+        }
+        let artists: Vec<&str> = dec["creators"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["entity"]["decorations"]["identity"]["name"].as_str())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !artists.is_empty() {
+            self.artists = Some(artists.join(", "));
+        } else if changed_track {
+            self.artists = None;
+        }
+        if let Some(cover) = dec["visual_identity"]["cover"]
+            .as_array()
+            .and_then(|arr| arr.last())
+            .and_then(|c| c["url"].as_str())
+            .filter(|s| !s.is_empty())
+        {
+            self.cover_url = Some(cover.to_string());
+        } else if changed_track {
+            self.cover_url = None;
+        }
+        if let Some(dur) = dec["playback"]["duration_ms"].as_i64()
+            && dur > 0
+        {
+            self.duration_ms = dur;
+        }
+    }
+
+    fn apply_position(&mut self, pos: &Value, now_ms: i64) -> bool {
+        let Some(pos_ms) = pos["position_ms"].as_i64() else {
+            return false;
+        };
+        let speed = pos["speed"].as_f64().unwrap_or(if self.is_playing { 1.0 } else { 0.0 });
+        let ts_ms = pos["timestamp_ms"].as_i64().unwrap_or(0);
+        // Only extrapolate when Soloist's timestamp is positive and within 0..=10s of local time;
+        // zero or stale timestamps anchor directly at `now_ms` without jumping ahead.
+        let elapsed = now_ms.saturating_sub(ts_ms);
+        let adjusted_pos = if speed > 0.0 && ts_ms > 0 && (0..=10_000).contains(&elapsed) {
+            pos_ms.saturating_add((elapsed as f64 * speed) as i64)
+        } else {
+            pos_ms
+        };
+        self.position_ms = adjusted_pos.max(0);
+        self.position_timestamp_ms = now_ms;
+        self.playback_speed = if speed > 0.0 { speed } else { 1.0 };
+        true
+    }
+}
+
+fn parse_repeat(raw: &str) -> RepeatMode {
+    match raw {
+        "context" => RepeatMode::Context,
+        "track" => RepeatMode::Track,
+        _ => RepeatMode::Off,
+    }
+}
+
+#[derive(Default)]
+struct Endpoint {
+    port: Option<u16>,
+    device_id: Option<String>,
+    active: bool,
+}
+
+/// Thread-safe handle to issue direct, sub-5ms loopback WebSocket RPC commands
+/// to the currently running Soloist process.
+#[derive(Clone, Default)]
+pub struct LocalClient {
+    endpoint: Arc<RwLock<Endpoint>>,
+    serial: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl LocalClient {
+    pub fn set_port(&self, port: Option<u16>) {
+        let mut ep = self.endpoint.write().unwrap_or_else(|e| e.into_inner());
+        ep.port = port;
+        if port.is_none() {
+            ep.active = false;
+        }
+    }
+
+    pub fn set_device_id(&self, device_id: Option<String>) {
+        self.endpoint
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .device_id = device_id;
+    }
+
+    pub fn set_active(&self, active: bool) {
+        self.endpoint
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .active = active;
+    }
+
+    pub fn device_id(&self) -> Option<String> {
+        self.endpoint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .device_id
+            .clone()
+    }
+
+    pub fn is_active(&self) -> bool {
+        let ep = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        ep.port.is_some() && ep.active
+    }
+
+    pub fn matches_target(&self, target_device_id: &str) -> bool {
+        let ep = self.endpoint.read().unwrap_or_else(|e| e.into_inner());
+        ep.port.is_some() && ep.device_id.as_deref() == Some(target_device_id)
+    }
+
+    pub fn clear(&self) {
+        *self.endpoint.write().unwrap_or_else(|e| e.into_inner()) = Endpoint::default();
+    }
+
+    pub async fn pause(&self) -> Result<()> {
+        self.rpc(json!({"command": "pause"}), None).await.map(drop)
+    }
+
+    pub async fn resume(&self) -> Result<()> {
+        self.rpc(json!({"command": "play"}), None).await.map(drop)
+    }
+
+    pub async fn skip_next(&self) -> Result<()> {
+        self.rpc(json!({"command": "skip_next"}), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn skip_prev(&self) -> Result<()> {
+        self.rpc(json!({"command": "skip_prev"}), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn seek(&self, position_ms: i64) -> Result<()> {
+        self.rpc(
+            json!({"command": "seek", "position_ms": position_ms.max(0)}),
+            None,
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn set_volume(&self, volume: u8) -> Result<()> {
+        self.rpc(
+            json!({"command": "set_volume", "volume": volume.min(100)}),
+            None,
+        )
+        .await
+        .map(drop)
+    }
+
+    pub async fn set_shuffle(&self, enabled: bool) -> Result<()> {
+        self.rpc(json!({"command": "set_shuffle", "enabled": enabled}), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn set_repeat(&self, mode: RepeatMode) -> Result<()> {
+        let _guard = self.serial.lock().await;
+        let port = self.current_port()?;
+        match mode {
+            RepeatMode::Off => {
+                self.rpc_unlocked(port, json!({"command": "set_repeat_track", "enabled": false}), None).await?;
+                self.rpc_unlocked(port, json!({"command": "set_repeat_context", "enabled": false}), None).await?;
+            }
+            RepeatMode::Context => {
+                self.rpc_unlocked(port, json!({"command": "set_repeat_track", "enabled": false}), None).await?;
+                self.rpc_unlocked(port, json!({"command": "set_repeat_context", "enabled": true}), None).await?;
+            }
+            RepeatMode::Track => {
+                self.rpc_unlocked(port, json!({"command": "set_repeat_context", "enabled": false}), None).await?;
+                self.rpc_unlocked(port, json!({"command": "set_repeat_track", "enabled": true}), None).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn activate(&self) -> Result<()> {
+        self.rpc(json!({"command": "activate"}), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn deactivate(&self) -> Result<()> {
+        self.rpc(json!({"command": "deactivate"}), None)
+            .await
+            .map(drop)
+    }
+
+    pub async fn get_state(&self) -> Result<Value> {
+        self.rpc(json!({"command": "get_state"}), Some("playback_state"))
+            .await
+    }
+
+    fn current_port(&self) -> Result<u16> {
+        self.endpoint
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .port
+            .context("Soloist is not listening")
+    }
+
+    async fn rpc(&self, body: Value, response_type: Option<&str>) -> Result<Value> {
+        let _guard = self.serial.lock().await;
+        let port = self.current_port()?;
+        self.rpc_unlocked(port, body, response_type).await
+    }
+
+    async fn rpc_unlocked(
+        &self,
+        port: u16,
+        body: Value,
+        response_type: Option<&str>,
+    ) -> Result<Value> {
+        tokio::time::timeout(Duration::from_secs(4), async {
+            let mut socket = connect(port).await?;
+            send_command(&mut socket, body.clone()).await?;
+            loop {
+                let response = receive(&mut socket).await?;
+                let kind = response["type"].as_str().unwrap_or_default();
+                if kind == "error" {
+                    let msg = response["message"]
+                        .as_str()
+                        .unwrap_or("Soloist refused command");
+                    bail!("{msg}");
+                }
+                if response_type == Some(kind)
+                    || (response_type.is_none()
+                        && kind == "command_result"
+                        && response["command"] == body["command"])
+                {
+                    return Ok(response);
+                }
+            }
+        })
+        .await
+        .context("Soloist did not answer in time")?
+    }
+}
+
+pub fn now_ms() -> i64 {
+    Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_state_parses_audio_quality_and_position() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        let ev = json!({
+            "type": "playback_state",
+            "status": "playing",
+            "is_active": true,
+            "volume": 72,
+            "audio_quality": {
+                "tier": "lossless",
+                "source_bit_depth": 24
+            },
+            "item": {
+                "uri": "spotify:track:123",
+                "entity_type": "track",
+                "decorations": {
+                    "identity": { "name": "Midnight City" },
+                    "creators": [{ "entity": { "decorations": { "identity": { "name": "M83" } } } }],
+                    "playback": { "duration_ms": 243000 }
+                }
+            },
+            "position": {
+                "position_ms": 12000,
+                "timestamp_ms": 1000000,
+                "speed": 1.0
+            },
+            "options": {
+                "shuffle": true,
+                "repeat": "context"
+            }
+        });
+        assert!(snap.apply_event(&ev, 1000250));
+        assert!(snap.logged_in);
+        assert!(snap.is_active);
+        assert!(snap.is_playing);
+        assert_eq!(snap.volume_percent, Some(72));
+        assert_eq!(snap.position_ms, 12250);
+        assert_eq!(snap.position_timestamp_ms, 1000250);
+        assert_eq!(snap.track_name.as_deref(), Some("Midnight City"));
+        assert_eq!(snap.artists.as_deref(), Some("M83"));
+        assert!(snap.shuffle);
+        assert_eq!(snap.repeat_mode, RepeatMode::Context);
+        let stream = snap.stream.as_ref().unwrap();
+        assert!(stream.lossless);
+        assert_eq!(stream.label, "FLAC 24-bit / 44.1 kHz");
+    }
+
+    #[test]
+    fn zero_or_stale_timestamp_does_not_jump_position_ahead() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        let zero_ts = json!({
+            "type": "position_sync",
+            "position": {
+                "position_ms": 5000,
+                "timestamp_ms": 0,
+                "speed": 1.0
+            }
+        });
+        assert!(snap.apply_event(&zero_ts, 1_700_000_000_000));
+        assert_eq!(snap.position_ms, 5000);
+        assert_eq!(snap.position_timestamp_ms, 1_700_000_000_000);
+
+        let stale_ts = json!({
+            "type": "position_sync",
+            "position": {
+                "position_ms": 8000,
+                "timestamp_ms": 1_700_000_000_000i64 - 60_000,
+                "speed": 1.0
+            }
+        });
+        assert!(snap.apply_event(&stale_ts, 1_700_000_000_000));
+        assert_eq!(snap.position_ms, 8000);
+    }
+}

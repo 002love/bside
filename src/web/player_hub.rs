@@ -10,6 +10,7 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
+use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
     Crossfade, PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
     lookup_track_by_uri, player as spotify_player, search_tracks,
@@ -21,6 +22,7 @@ pub struct PlayerHub {
     /// Only what Spotify said, without what we assume after a command.
     confirmed: broadcast::Sender<PlayerSnapshot>,
     session: RwLock<Option<Session>>,
+    soloist: RwLock<Option<Arc<SoloistManager>>>,
     crossfade: Mutex<Crossfade>,
     crossfade_surprise: Notify,
     offline: bool,
@@ -35,6 +37,7 @@ impl PlayerHub {
             tx,
             confirmed,
             session: RwLock::new(None),
+            soloist: RwLock::new(None),
             crossfade: Mutex::default(),
             crossfade_surprise: Notify::new(),
             offline,
@@ -58,7 +61,105 @@ impl PlayerHub {
         self.confirmed.subscribe()
     }
 
+    pub async fn attach_soloist(&self, soloist: Arc<SoloistManager>) {
+        let session = self.active_session().await;
+        soloist.set_session(session).await;
+        *self.soloist.write().await = Some(soloist);
+    }
+
+    pub async fn apply_soloist_snapshot(&self, soloist: &SoloistStateSnapshot) {
+        if !soloist.playback.is_active {
+            return;
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        let updated = {
+            let mut guard = self.latest.write().await;
+            let matches = match (
+                guard.active_device_id.as_deref(),
+                soloist.device_id.as_deref(),
+            ) {
+                (Some(active), Some(dev)) => active == dev,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if !matches {
+                return;
+            }
+            if guard.active_device_id.is_none()
+                && let Some(dev) = soloist.device_id.clone()
+            {
+                guard.active_device_id = Some(dev);
+            }
+            // Only patch playback state & confirm when PlayerHub already holds the same track;
+            // otherwise avoid mixing Track B's flags/stream onto Track A during transitions.
+            let same_track = match (
+                guard.track.as_ref().map(|t| t.uri.as_str()),
+                soloist.playback.track_uri.as_deref(),
+            ) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            };
+            if !same_track {
+                return;
+            }
+            if soloist.playback.position_timestamp_ms > 0 {
+                guard.position_ms = soloist.playback.position_ms;
+                guard.position_timestamp_ms = soloist.playback.position_timestamp_ms;
+                guard.playback_speed = soloist.playback.playback_speed;
+            }
+            if !soloist.playback.status.is_empty() {
+                guard.is_playing = soloist.playback.is_playing;
+                guard.is_paused = soloist.playback.is_paused;
+                guard.is_buffering = soloist.playback.is_buffering;
+            }
+            guard.shuffle = soloist.playback.shuffle;
+            guard.repeat_mode = soloist.playback.repeat_mode;
+            guard.audio_quality = soloist.playback.stream.clone();
+            if let (Some(vol), Some(dev_id)) =
+                (soloist.playback.volume_percent, soloist.device_id.as_deref())
+            {
+                let raw = spotify_player::percent_to_spotify_volume(vol);
+                for device in &mut guard.devices {
+                    if device.id == dev_id {
+                        device.volume_percent = vol;
+                        device.volume_raw = raw;
+                    }
+                }
+            }
+            guard.updated_at_ms = now_ms;
+            guard.clone()
+        };
+        let _ = self.confirmed.send(updated.clone());
+        let _ = self.tx.send(updated);
+    }
+
     pub async fn publish(&self, mut snapshot: PlayerSnapshot) {
+        let soloist_snap = match self.soloist.read().await.clone() {
+            Some(s) => Some(s.snapshot().await),
+            None => None,
+        };
+        if let Some(s) = soloist_snap
+            && s.playback.is_active
+            && s.device_id.is_some()
+            && snapshot.active_device_id == s.device_id
+        {
+            snapshot.audio_quality = s.playback.stream.clone();
+            let same_track = snapshot
+                .track
+                .as_ref()
+                .map(|t| t.uri.as_str())
+                == s.playback.track_uri.as_deref();
+            let now_ms = Utc::now().timestamp_millis();
+            if same_track
+                && s.playback.position_timestamp_ms > 0
+                && now_ms.saturating_sub(s.playback.position_timestamp_ms) < 5_000
+                && s.playback.position_timestamp_ms >= snapshot.position_timestamp_ms
+            {
+                snapshot.position_ms = s.playback.position_ms;
+                snapshot.position_timestamp_ms = s.playback.position_timestamp_ms;
+                snapshot.playback_speed = s.playback.playback_speed;
+            }
+        }
         {
             let mut guard = self.latest.write().await;
             if self.with_crossfade(|crossfade| crossfade.observe(&mut snapshot)) {
@@ -119,7 +220,10 @@ impl PlayerHub {
         let cleared = session.is_none();
         {
             let mut guard = self.session.write().await;
-            *guard = session;
+            *guard = session.clone();
+        }
+        if let Some(soloist) = self.soloist.read().await.clone() {
+            soloist.set_session(session).await;
         }
         if cleared {
             self.with_crossfade(|crossfade| *crossfade = Crossfade::default());
@@ -159,14 +263,28 @@ impl PlayerHub {
     ) -> Result<(Session, String), PlayerError> {
         let session = self.resolve_session_only().await?;
         let snap = self.snapshot().await;
-        let device_id = snap
-            .resolve_target_device_id(requested_device_id)
-            .ok_or_else(|| {
-                PlayerError::no_active_device(
-                    "No active Spotify device found. Open Spotify on any device and try again.",
-                )
-            })?;
+        let device_id = match snap.resolve_target_device_id(requested_device_id) {
+            Some(id) => id,
+            None => {
+                // Fall back to the ready built-in Soloist player if no device is active yet.
+                let soloist_dev = match self.soloist.read().await.clone() {
+                    Some(s) => s.client().device_id(),
+                    None => None,
+                };
+                soloist_dev.ok_or_else(|| {
+                    PlayerError::no_active_device(
+                        "No active Spotify device found. Open Spotify on any device or enable the built-in player in Settings.",
+                    )
+                })?
+            }
+        };
         Ok((session, device_id))
+    }
+
+    async fn local_soloist_for(&self, target_device_id: &str) -> Option<crate::soloist::protocol::LocalClient> {
+        let soloist = self.soloist.read().await.clone()?;
+        let client = soloist.client();
+        client.matches_target(target_device_id).then_some(client)
     }
 
     pub async fn play(&self, req: PlayRequest) -> Result<(String, PlayerSnapshot), PlayerError> {
@@ -183,7 +301,13 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        spotify_player::pause(&session, &target_device_id).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.pause().await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::pause(&session, &target_device_id).await?;
+        }
         let updated = self
             .update_optimistic(|snap, now_ms| {
                 snap.position_ms = snap.estimated_position_ms(now_ms);
@@ -201,7 +325,13 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        spotify_player::resume(&session, &target_device_id).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.resume().await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::resume(&session, &target_device_id).await?;
+        }
         let updated = self
             .update_optimistic(|snap, now_ms| {
                 snap.position_timestamp_ms = now_ms;
@@ -219,8 +349,15 @@ impl PlayerHub {
     ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         let snap = self.snapshot().await;
+        let local = self.local_soloist_for(&target_device_id).await;
         let (action, updated) = if snap.is_playing && !snap.is_paused {
-            spotify_player::pause(&session, &target_device_id).await?;
+            let local_ok = match &local {
+                Some(client) => client.pause().await.is_ok(),
+                None => false,
+            };
+            if !local_ok {
+                spotify_player::pause(&session, &target_device_id).await?;
+            }
             let next = self
                 .update_optimistic(|s, now_ms| {
                     s.position_ms = s.estimated_position_ms(now_ms);
@@ -232,7 +369,13 @@ impl PlayerHub {
                 .await;
             ("paused", next)
         } else {
-            spotify_player::resume(&session, &target_device_id).await?;
+            let local_ok = match &local {
+                Some(client) => client.resume().await.is_ok(),
+                None => false,
+            };
+            if !local_ok {
+                spotify_player::resume(&session, &target_device_id).await?;
+            }
             let next = self
                 .update_optimistic(|s, now_ms| {
                     s.position_timestamp_ms = now_ms;
@@ -252,7 +395,13 @@ impl PlayerHub {
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         self.changes_song_by_hand();
-        spotify_player::skip_next(&session, &target_device_id).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.skip_next().await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::skip_next(&session, &target_device_id).await?;
+        }
         Ok((target_device_id, self.snapshot().await))
     }
 
@@ -262,7 +411,13 @@ impl PlayerHub {
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         self.changes_song_by_hand();
-        spotify_player::skip_prev(&session, &target_device_id).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.skip_prev().await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::skip_prev(&session, &target_device_id).await?;
+        }
         Ok((target_device_id, self.snapshot().await))
     }
 
@@ -283,7 +438,13 @@ impl PlayerHub {
         } else {
             position_ms
         };
-        spotify_player::seek(&session, &target_device_id, clamped).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.seek(clamped).await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::seek(&session, &target_device_id, clamped).await?;
+        }
         let updated = self
             .update_optimistic(|s, now_ms| {
                 s.position_ms = clamped;
@@ -305,7 +466,13 @@ impl PlayerHub {
         }
         let pct = volume_percent as u8;
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        spotify_player::set_volume(&session, &target_device_id, pct).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.set_volume(pct).await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::set_volume(&session, &target_device_id, pct).await?;
+        }
         let raw = spotify_player::percent_to_spotify_volume(pct);
         let dev_id_clone = target_device_id.clone();
         let updated = self
@@ -327,7 +494,13 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(bool, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        spotify_player::set_shuffle(&session, &target_device_id, enabled).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.set_shuffle(enabled).await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::set_shuffle(&session, &target_device_id, enabled).await?;
+        }
         let updated = self
             .update_optimistic(|s, _| {
                 s.shuffle = enabled;
@@ -342,7 +515,13 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(RepeatMode, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        spotify_player::set_repeat(&session, &target_device_id, mode).await?;
+        let local_ok = match self.local_soloist_for(&target_device_id).await {
+            Some(client) => client.set_repeat(mode).await.is_ok(),
+            None => false,
+        };
+        if !local_ok {
+            spotify_player::set_repeat(&session, &target_device_id, mode).await?;
+        }
         let updated = self
             .update_optimistic(|s, _| {
                 s.repeat_mode = mode;
@@ -672,5 +851,48 @@ mod tests {
         // Nothing new, so nothing to tell.
         hub.set_crossfade_setting(Some(8_000)).await;
         assert!(shown.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn soloist_snapshot_updates_exact_position_and_audio_quality() {
+        use crate::soloist::quality::StreamInfo;
+        use crate::soloist::{SoloistPhase, SoloistSettings, SoloistStateSnapshot};
+        use crate::soloist::protocol::SoloistPlaybackSnapshot;
+
+        let hub = PlayerHub::new(false);
+        let mut base = fades_in(0);
+        base.active_device_id = Some("soloist-dev-1".to_string());
+        base.position_ms = 10_000;
+        base.position_timestamp_ms = 1_000_000;
+        hub.publish(base).await;
+
+        let mut confirmed = hub.subscribe_confirmed();
+        let mut soloist_snap = SoloistStateSnapshot::unavailable();
+        soloist_snap.available = true;
+        soloist_snap.phase = SoloistPhase::Ready;
+        soloist_snap.device_id = Some("soloist-dev-1".to_string());
+        soloist_snap.settings = SoloistSettings::default();
+        soloist_snap.playback = SoloistPlaybackSnapshot {
+            logged_in: true,
+            is_active: true,
+            status: "playing".to_string(),
+            is_playing: true,
+            track_uri: Some("spotify:track:0".to_string()),
+            position_ms: 14_250,
+            position_timestamp_ms: 1_004_250,
+            playback_speed: 1.0,
+            stream: StreamInfo::from_ws_quality("lossless", Some(24)),
+            ..Default::default()
+        };
+
+        hub.apply_soloist_snapshot(&soloist_snap).await;
+
+        let updated = confirmed.try_recv().expect("confirmed broadcast");
+        assert_eq!(updated.position_ms, 14_250);
+        assert_eq!(updated.position_timestamp_ms, 1_004_250);
+        assert_eq!(
+            updated.audio_quality.as_ref().map(|q| q.label.as_str()),
+            Some("FLAC 24-bit / 44.1 kHz")
+        );
     }
 }

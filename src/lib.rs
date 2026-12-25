@@ -11,6 +11,7 @@ pub mod listen_along;
 pub mod notify;
 pub mod party;
 pub mod service;
+pub mod soloist;
 pub mod spotify;
 pub mod tracker;
 pub mod update;
