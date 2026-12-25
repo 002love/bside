@@ -129,14 +129,14 @@ async fn a_version_without_files_for_this_computer_is_not_offered() {
 async fn a_failed_check_keeps_the_last_result_and_waits() {
     let mut hub = hub(Distribution::Cli, Some("999.0.0"));
     let now = Utc::now().timestamp_millis();
-    assert!(hub.check_is_due(now));
+    assert!(hub.check_is_due(now, CHECK_EVERY_MS));
     for (status, body) in [(404, "Not Found"), (200, "<html>"), (200, r#"{"version":"soon"}"#)] {
         hub.manifest_url = serve(status, body).await;
         assert!(hub.check_now().await.is_err());
     }
     assert_eq!(hub.status().latest.as_deref(), Some("999.0.0"));
-    assert!(!hub.check_is_due(now));
-    assert!(hub.check_is_due(now + 2 * HOUR_MS));
+    assert!(!hub.check_is_due(now, CHECK_EVERY_MS));
+    assert!(hub.check_is_due(now + 2 * HOUR_MS, CHECK_EVERY_MS));
 }
 
 #[tokio::test]
@@ -145,11 +145,11 @@ async fn checks_are_due_every_six_hours_and_only_when_wanted() {
     hub.manifest_url = serve(200, FOR_EVERYONE).await;
     hub.check_now().await.unwrap();
     let checked_at = hub.status().checked_at_ms.unwrap();
-    assert!(!hub.check_is_due(checked_at + 6 * HOUR_MS - 1));
-    assert!(hub.check_is_due(checked_at + 6 * HOUR_MS));
-    assert!(hub.check_is_due(0), "the clock was set back");
+    assert!(!hub.check_is_due(checked_at + 6 * HOUR_MS - 1, CHECK_EVERY_MS));
+    assert!(hub.check_is_due(checked_at + 6 * HOUR_MS, CHECK_EVERY_MS));
+    assert!(hub.check_is_due(0, CHECK_EVERY_MS), "the clock was set back");
     hub.inner().stored.check_enabled = false;
-    assert!(!hub.check_is_due(checked_at + 6 * HOUR_MS));
+    assert!(!hub.check_is_due(checked_at + 6 * HOUR_MS, CHECK_EVERY_MS));
 }
 
 #[tokio::test]
@@ -162,17 +162,61 @@ async fn every_start_checks_once_however_fresh_the_last_result_is() {
         checked_at_ms: Some(now - 1),
         ..Stored::default()
     };
-    assert!(!hub.check_is_due(now), "not wanted");
+    assert!(!hub.check_is_due(now, CHECK_EVERY_MS), "not wanted");
     hub.inner().stored.check_enabled = true;
-    assert!(hub.check_is_due(now));
+    assert!(hub.check_is_due(now, CHECK_EVERY_MS));
 
     hub.check_now().await.unwrap();
-    assert!(!hub.check_is_due(Utc::now().timestamp_millis()));
+    assert!(!hub.check_is_due(Utc::now().timestamp_millis(), CHECK_EVERY_MS));
+}
+
+#[tokio::test]
+async fn a_page_names_the_newest_version_not_the_one_from_hours_ago() {
+    let mut hub = hub(Distribution::DesktopBundle, Some("999.0.0"));
+    hub.manifest_url = serve(200, FOR_EVERYONE).await;
+    let now = Utc::now().timestamp_millis();
+    hub.inner().checked_since_start = true;
+
+    hub.inner().stored.checked_at_ms = Some(now - HOUR_MS / 6);
+    assert_eq!(hub.fresh_status().await.latest.as_deref(), Some("999.0.0"));
+
+    hub.inner().stored.checked_at_ms = Some(now - HOUR_MS);
+    assert_eq!(hub.fresh_status().await.latest.as_deref(), Some("999.1.0"));
+}
+
+#[tokio::test]
+async fn a_page_does_not_ask_when_it_may_not_or_cannot() {
+    let mut hub = hub(Distribution::DesktopBundle, Some("999.0.0"));
+    hub.manifest_url = serve(200, FOR_EVERYONE).await;
+    hub.inner().stored.check_enabled = false;
+    assert_eq!(hub.fresh_status().await.latest.as_deref(), Some("999.0.0"));
+
+    hub.inner().stored.check_enabled = true;
+    hub.set_install_state(InstallState::Installing);
+    assert_eq!(hub.fresh_status().await.latest.as_deref(), Some("999.0.0"));
+
+    // Offline: the first page waits for the answer, the ones after it do not.
+    hub.set_install_state(InstallState::Idle);
+    let works = std::mem::replace(&mut hub.manifest_url, serve(503, "").await);
+    assert_eq!(hub.fresh_status().await.latest.as_deref(), Some("999.0.0"));
+    hub.manifest_url = works;
+    assert_eq!(hub.fresh_status().await.latest.as_deref(), Some("999.0.0"));
+}
+
+#[test]
+fn an_install_says_which_version_it_brings() {
+    let app = hub(Distribution::DesktopBundle, Some("999.0.0"));
+    app.request_install().unwrap();
+    app.set_latest("999.5.0");
+    assert_eq!(app.status().latest.as_deref(), Some("999.5.0"));
+    app.set_latest("nonsense");
+    assert_eq!(app.status().latest.as_deref(), Some("999.5.0"));
 }
 
 #[tokio::test]
 async fn a_locked_hub_never_asks() {
     let hub = UpdateHub::disabled();
+    assert_eq!(hub.fresh_status().await.checked_at_ms, None);
     assert!(hub.check_now().await.is_err());
     assert!(hub.status().check_locked && !hub.status().available);
 }

@@ -250,6 +250,7 @@ async fn download(
         .await?
         // The release was withdrawn after the last check.
         .ok_or(Error::ReleaseNotFound)?;
+    updates.set_latest(&update.version);
 
     let mut progress = Progress::default();
     let on_chunk = |size: usize, total: Option<u64>| {
