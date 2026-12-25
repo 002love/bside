@@ -1218,8 +1218,6 @@ function AppShell() {
               liveFriends={liveFriends}
               onSelectPlaylist={handleSelectPlaylist}
               onOpenListenAlong={handleOpenListenAlong}
-              partyGuests={party?.guests ?? null}
-              onOpenParty={openParty}
               jam={jam}
               jamOpen={activeTab === 'jam' && !nowPlayingOpen}
               onOpenJam={openJam}

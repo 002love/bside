@@ -118,9 +118,6 @@ export interface PlayerBarProps {
   liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenListenAlong?: () => void;
-  /** These two are not used here any more: the queue has moved to the panel on the right. */
-  partyGuests?: number | null;
-  onOpenParty?: () => void;
   jam?: UseJamResult;
   /** The Jam's own page is on screen, which says everything the strip would. */
   jamOpen?: boolean;
@@ -970,6 +967,7 @@ export const PlayerBar = memo(function PlayerBar({
             aria-expanded={queueOpen}
             aria-controls={queueOpen ? SIDE_PANEL_ID : undefined}
             className={barButton(queueOpen)}
+            style={queueOpen && !onColor ? { color: switchedOnColor(palette.rgb) } : undefined}
           >
             <QueueIcon />
           </button>

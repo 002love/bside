@@ -59,7 +59,8 @@ function AlbumListener({ album, artistName }: { album: AlbumCard; artistName: st
   );
 }
 
-function AlbumTiles({ albums, artistName }: { albums: readonly AlbumCard[]; artistName: string }) {
+/** The tiles themselves and not a component around them: the grid counts its children. */
+function albumTiles(albums: readonly AlbumCard[], artistName: string) {
   return albums.map((album) => (
     <div key={album.uri} data-tile className="relative grid min-w-0">
       <Tile
@@ -105,7 +106,7 @@ export function ReleaseRow({
     >
       <div ref={ref}>
         <TileGrid rows={isOpen ? undefined : 1}>
-          <AlbumTiles albums={isOpen ? albums : first.items} artistName={artist.name} />
+          {albumTiles(isOpen ? albums : first.items, artist.name)}
         </TileGrid>
       </div>
       {isOpen && error && <Problem error={error} thing="list" onRetry={retry} className="mt-6" />}
@@ -126,9 +127,7 @@ export function AlbumRow({
   if (albums.length === 0) return null;
   return (
     <Section title={title} className="mt-9">
-      <TileGrid rows={1}>
-        <AlbumTiles albums={albums} artistName={artistName} />
-      </TileGrid>
+      <TileGrid rows={1}>{albumTiles(albums, artistName)}</TileGrid>
     </Section>
   );
 }
