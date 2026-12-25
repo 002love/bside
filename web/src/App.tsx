@@ -18,6 +18,7 @@ import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { DownloadDialog } from '@/components/demo/DownloadDialog';
 import { JamDoor, type JamInvite } from '@/components/jam/JamDoor';
 import { useMatches } from '@/components/jam/useMatches';
+import { LookQuestion } from '@/components/onboarding/LookQuestion';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
@@ -81,6 +82,7 @@ import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
+import { useLookQuestion } from '@/hooks/useLookQuestion';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { SoloistProvider } from '@/hooks/useSoloist';
 import { useSidePanel } from '@/hooks/useSidePanel';
@@ -170,7 +172,6 @@ function AppShell() {
   const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(hasSeenDemoWelcome);
   const demoWelcomeOpen = publicDemo === true && !demoWelcomeSeen;
   const [downloadOpen, setDownloadOpen] = useState(isDownloadLink);
-  const startScreenOpen = onboardingOpen || demoWelcomeOpen;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -299,6 +300,21 @@ function AppShell() {
   const jam = useJam();
   /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
   const [jamInvite, setJamInvite] = useState<JamInvite | null>(null);
+
+  const lookQuestion = useLookQuestion(
+    live.snapshot?.status === 'live' &&
+      startSettled &&
+      publicDemo === false &&
+      isDesktop &&
+      !onboardingOpen &&
+      !settingsOpen &&
+      !nowPlayingOpen &&
+      !lyricsPageOpen &&
+      !jamInvite &&
+      !jamLink,
+  );
+  const lookQuestionOpen = lookQuestion.isAsking && isDesktop;
+  const startScreenOpen = onboardingOpen || demoWelcomeOpen || lookQuestionOpen;
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
   // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
@@ -1359,6 +1375,12 @@ function AppShell() {
               setSettingsTab('player');
               setSettingsOpen(true);
             }}
+          />
+          <LookQuestion
+            open={lookQuestionOpen}
+            profile={visibleAccountProfile}
+            friends={live.snapshot?.friends ?? []}
+            onClose={lookQuestion.close}
           />
           <JamDoor
             jam={jam}
