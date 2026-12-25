@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FolderPlus, Plus } from 'lucide-react';
 import { askNewFolder, askNewPlaylist } from '@/components/library/edit/dialogs';
+import type { ContextMenuEntry } from '@/components/ui/ContextMenu';
+import { MenuSheet } from '@/components/ui/MenuSheet';
 import { PopoverSurface } from '@/components/ui/popover';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { cn } from '@/lib/utils';
+
+type MenuEntry = Extract<ContextMenuEntry, { type: 'item' }>;
 
 const ITEM =
   'flex h-9 w-full cursor-pointer items-center gap-3 rounded-[6px] px-2.5 text-left text-[14px] text-white pointer-coarse:h-11 hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline-none [&_svg]:h-[17px] [&_svg]:w-[17px] [&_svg]:text-[var(--ink-secondary)]';
@@ -22,6 +27,7 @@ export function NewButton({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const isOpen = opened !== null;
+  const isPhone = useIsPhone();
 
   const close = useCallback(() => {
     // Whoever used the keyboard goes on where they were.
@@ -30,13 +36,13 @@ export function NewButton({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isPhone) return;
     // The popover is hidden until it has found its place, and nothing hidden takes the focus.
     const frame = window.requestAnimationFrame(() =>
       listRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(),
     );
     return () => window.cancelAnimationFrame(frame);
-  }, [isOpen]);
+  }, [isOpen, isPhone]);
 
   const handleKeyDown = (event: KeyboardEvent) => {
     const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
@@ -46,12 +52,27 @@ export function NewButton({
     const from = items.indexOf(document.activeElement as HTMLElement);
     items[(from + by + items.length) % items.length]?.focus();
   };
-  const choose = (ask: () => void) => () => {
-    close();
-    ask();
-  };
 
   const folder = opened?.folder ?? null;
+  const items: MenuEntry[] = [
+    {
+      type: 'item',
+      id: 'playlist',
+      label: folder === null ? 'New playlist' : 'New playlist here',
+      icon: <Plus aria-hidden="true" />,
+      onSelect: () => askNewPlaylist({ folder }),
+    },
+  ];
+  // New folders come on top of the library, and nobody would see that from inside of one.
+  if (folder === null) {
+    items.push({
+      type: 'item',
+      id: 'folder',
+      label: 'New folder',
+      icon: <FolderPlus aria-hidden="true" />,
+      onSelect: askNewFolder,
+    });
+  }
   return (
     <>
       <button
@@ -72,8 +93,9 @@ export function NewButton({
       >
         {children}
       </button>
+      <MenuSheet open={isPhone && isOpen} items={items} title="New" onClose={close} />
       <PopoverSurface
-        open={isOpen}
+        open={isOpen && !isPhone}
         onClose={close}
         anchorRef={buttonRef}
         preferredWidth={212}
@@ -83,22 +105,21 @@ export function NewButton({
         className="p-1.5"
       >
         <div ref={listRef} onKeyDown={handleKeyDown}>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={choose(() => askNewPlaylist({ folder }))}
-            className={ITEM}
-          >
-            <Plus aria-hidden="true" />
-            {folder === null ? 'New playlist' : 'New playlist here'}
-          </button>
-          {/* New folders come on top of the library, and nobody would see that from inside of one. */}
-          {folder === null && (
-            <button type="button" role="menuitem" onClick={choose(askNewFolder)} className={ITEM}>
-              <FolderPlus aria-hidden="true" />
-              New folder
+          {items.map(({ id, label, icon, onSelect }) => (
+            <button
+              key={id}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                close();
+                onSelect();
+              }}
+              className={ITEM}
+            >
+              {icon}
+              {label}
             </button>
-          )}
+          ))}
         </div>
       </PopoverSurface>
     </>

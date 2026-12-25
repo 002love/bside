@@ -5,6 +5,7 @@ import { askFolder } from '@/components/library/edit/folderRequest';
 import { tellProblem } from '@/components/library/edit/notice';
 import { useLibrary } from '@/components/library/useLibrary';
 import type { ContextMenuEntry } from '@/components/ui/ContextMenu';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { folderOf } from '@/lib/arrange';
 import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import { DJ_URI, LIKED_SONGS_URI, type PlaylistCard } from '@/types/library';
@@ -16,6 +17,7 @@ import { DJ_URI, LIKED_SONGS_URI, type PlaylistCard } from '@/types/library';
  */
 export function usePlaylistActions(): (playlist: PlaylistCard) => ContextMenuEntry[] {
   const { data: library } = useLibrary();
+  const isPhone = useIsPhone();
   return useCallback(
     (playlist) => {
       const { uri, name } = playlist;
@@ -26,7 +28,8 @@ export function usePlaylistActions(): (playlist: PlaylistCard) => ContextMenuEnt
         actions.push({
           type: 'item',
           id: 'pin',
-          label: isPinned ? 'Unpin' : 'Pin to the panel',
+          // There is no panel on phones, pins are on top of the library.
+          label: isPinned ? 'Unpin' : isPhone ? 'Pin to the top' : 'Pin to the panel',
           icon: isPinned ? <PinOff /> : <Pin />,
           onSelect: () => {
             (isPinned ? unpinPlaylist(uri) : pinPlaylist(playlist)).catch(tellProblem);
@@ -64,6 +67,6 @@ export function usePlaylistActions(): (playlist: PlaylistCard) => ContextMenuEnt
       }
       return actions;
     },
-    [library],
+    [library, isPhone],
   );
 }
