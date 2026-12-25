@@ -228,6 +228,27 @@ describe('virtualized library views', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('shows a playlist that was only played before the chosen days, also if nothing was since', async () => {
+    const uri = 'spotify:playlist:old';
+    const old = {
+      context_uri: uri, context_name: 'Old commute', context_type: 'playlist',
+      user_uri: 'spotify:user:one', user_name: 'One', total_plays: 90, unique_tracks: 1,
+    };
+    const tracks = [{ track_uri: 'spotify:track:one', track_name: 'Old song', play_count: 90 }];
+    const fetch = vi.fn(async (url: string) => {
+      const isAllTime = !url.includes('days=');
+      if (url.startsWith('/api/contexts')) return Response.json(isAllTime ? [old] : []);
+      return Response.json(isAllTime ? tracks : []);
+    });
+    vi.stubGlobal('fetch', fetch);
+    await act(async () => root.render(
+      <PlaylistsTab {...props} days={30} liveSnapshot={null} focusedContextUri={uri} />,
+    ));
+    const page = scroller.querySelector('section')?.textContent;
+    expect(page).toContain('Old commute');
+    expect(page).toContain('Old song');
+  });
+
   it('does not mount or fetch the hidden mobile inspector', async () => {
     vi.stubGlobal('matchMedia', () => ({
       matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),

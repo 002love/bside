@@ -10,7 +10,7 @@ struct FakeSource {
     failure: Mutex<Option<ServiceError>>,
     asked: AtomicUsize,
     slow: AtomicBool,
-    /// The playlists come without their covers and without the number of Liked Songs.
+    /// Spotify wants a pause when it is asked for the covers of the playlists.
     plain: AtomicBool,
     nameless: AtomicBool,
 }
@@ -76,14 +76,21 @@ impl LibrarySource for FakeSource {
         ))
     }
 
-    fn library(&self) -> Answer<'_, Library> {
-        let plain = self.plain.load(Ordering::SeqCst);
-        self.answer(Library {
-            entries: vec![LibraryEntry::Playlist(PlaylistCard {
-                image_url: (!plain).then(|| "cover".to_string()),
+    fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {
+        self.answer(vec![LibraryEntry::Playlist(playlist("one"))])
+    }
+
+    fn looks(&self) -> Answer<'_, PlaylistLooks> {
+        if self.plain.load(Ordering::SeqCst) {
+            let pause = ServiceError::Busy(Duration::from_secs(30));
+            return Box::pin(std::future::ready(Err(pause.into())));
+        }
+        self.answer(PlaylistLooks {
+            playlists: vec![PlaylistCard {
+                image_url: Some("cover".to_string()),
                 ..playlist("one")
-            })],
-            liked_total: (!plain).then_some(2),
+            }],
+            liked_total: Some(2),
         })
     }
 
@@ -252,7 +259,17 @@ async fn the_library_outlives_a_silent_spotify_and_a_restart() {
 #[tokio::test]
 async fn covers_that_do_not_come_are_the_last_known_ones() {
     let setup = Setup::new("plain");
+    setup.source.plain.store(true, Ordering::SeqCst);
+    let hub = setup.hub();
+    let bare = hub.library().await.expect("library");
+    assert_eq!((bare.is_current, bare.library.liked_total), (true, None));
+    assert_eq!(bare.library.entries.len(), 1);
+    // Spotify asked for a pause, and gets it.
+    assert!(hub.artist("spotify:artist:one").await.is_err());
+
+    setup.source.plain.store(false, Ordering::SeqCst);
     let seen = setup.hub().library().await.expect("library");
+    assert_eq!(seen.library.liked_total, Some(2));
     setup.source.plain.store(true, Ordering::SeqCst);
     let now = setup.hub().library().await.expect("library");
     assert!(now.is_current);

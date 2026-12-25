@@ -888,20 +888,28 @@ function Rebuilt({
     });
   }, []);
 
-  // Somebody asked for this one, so it is shown as well if it was only played before the chosen days.
+  // Somebody asked for this one, so it is shown as well if it is not private like the others in the
+  // list, or if it was only played before the chosen days.
   const isLeftOut =
     Boolean(focusedContextUri) &&
     !openWithoutUri &&
     !loadingContexts &&
     !contexts.some((context) => context.context_uri === focusedContextUri);
-  const allTimeData = useLibraryResource(
-    isLeftOut ? contextsUrl(usersParam, null) : null, isContextList, refreshTick,
+  const publicData = useLibraryResource(
+    isLeftOut && privateOnly ? contextsUrl(usersParam, days) : null, isContextList, refreshTick,
   );
-  const olderEntry = useMemo(() => {
-    const context = isLeftOut && allTimeData?.find((c) => c.context_uri === focusedContextUri);
-    return context ? indexContext(context) : null;
-  }, [isLeftOut, allTimeData, focusedContextUri]);
-  const isLookingBack = isLeftOut && allTimeData === null;
+  const publicContext = publicData?.find((c) => c.context_uri === focusedContextUri);
+  const isOlder = isLeftOut && !publicContext && (!privateOnly || publicData !== null);
+  const allTimeData = useLibraryResource(
+    isOlder ? contextsUrl(usersParam, null) : null, isContextList, refreshTick,
+  );
+  const leftOutContext =
+    publicContext ?? allTimeData?.find((c) => c.context_uri === focusedContextUri) ?? null;
+  const leftOutEntry = useMemo(
+    () => (leftOutContext ? indexContext(leftOutContext) : null),
+    [leftOutContext],
+  );
+  const isLookingBack = isLeftOut && !leftOutEntry && (!isOlder || allTimeData === null);
 
   // Resolve the route before building the track URL. A URI can appear once per listener.
   const selectedEntry = useMemo(() => {
@@ -912,13 +920,13 @@ function Rebuilt({
         if (entry.key === pickedKey) return entry;
         first ??= entry;
       }
-      return first ?? olderEntry;
+      return first ?? leftOutEntry;
     }
     const picked = pickedKey && (openWithoutUri || !onSelectContextUri)
       ? sortedAndFilteredContexts.find((entry) => entry.key === pickedKey)
       : null;
     return picked ?? sortedAndFilteredContexts[0] ?? null;
-  }, [focusedContextUri, entries, olderEntry, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
+  }, [focusedContextUri, entries, leftOutEntry, pickedKey, openWithoutUri, onSelectContextUri, sortedAndFilteredContexts]);
 
   const effectiveSelectedKey = selectedEntry?.key ?? null;
   const selectedContext = selectedEntry?.ctx ?? null;
@@ -947,7 +955,7 @@ function Rebuilt({
   }, [activeLiveListeners]);
 
   const tracksUrl = showInspector && !loadingContexts
-    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, olderEntry ? null : days)
+    ? playlistTracksUrl(selectedContext, externalContextUri, usersParam, isOlder ? null : days)
     : null;
   const trackData = useLibraryResource(tracksUrl, isTrackList, refreshTick);
   const tracks = trackData ?? NO_TRACKS;
@@ -1103,7 +1111,8 @@ function Rebuilt({
     }
   }, [onSelectContextUri, onClearFocusedContext, scrollRailTo]);
 
-  const showGlobalEmpty = !loadingContexts && !privateOnly && contexts.length === 0 && !externalContextUri;
+  const showGlobalEmpty =
+    !loadingContexts && !isLookingBack && !privateOnly && contexts.length === 0 && !activeContextUri;
 
   if (showGlobalEmpty) {
     return (

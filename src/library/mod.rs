@@ -76,7 +76,10 @@ pub type Answer<'a, T> = BoxFuture<'a, Result<T, LibraryError>>;
 pub trait LibrarySource: Send + Sync {
     /// The connected account. Nothing that is remembered for one is shown to another.
     fn account(&self) -> BoxFuture<'_, Option<String>>;
-    fn library(&self) -> Answer<'_, Library>;
+    /// Own playlists and folders.
+    fn entries(&self) -> Answer<'_, Vec<LibraryEntry>>;
+    /// What `entries` do not know. The library is shown without it if it does not come.
+    fn looks(&self) -> Answer<'_, PlaylistLooks>;
     fn saved(&self) -> Answer<'_, Saved>;
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails>;
     /// All rows of a playlist, or of Liked Songs with the latest first.
@@ -185,8 +188,19 @@ impl LibraryHub {
         let answer = self
             .library
             .get((), || async {
-                let library = self.ask(self.source.library()).await?;
-                Ok(self.with_known_looks(library, &account).await)
+                let (entries, looks) = tokio::join!(
+                    self.ask(self.source.entries()),
+                    self.ask(self.source.looks())
+                );
+                let entries = entries?;
+                let looks = match looks {
+                    Ok(looks) => looks,
+                    Err(err) => {
+                        log::warn!("Could not read the covers of the playlists: {err}");
+                        self.known_looks(&account).await
+                    }
+                };
+                Ok(complete_library(entries, looks))
             })
             .await;
         match answer {
@@ -370,20 +384,20 @@ impl LibraryHub {
 
     /// Waits for an answer, unless Spotify asked to be left alone for a while.
     async fn ask<T>(&self, question: Answer<'_, T>) -> Result<T, LibraryError> {
-        let now = Instant::now();
-        let left = self
-            .pause_until
-            .lock()
-            .expect("library pause")
-            .and_then(|until| until.checked_duration_since(now));
-        if let Some(left) = left {
-            return Err(ServiceError::Busy(left).into());
-        }
+        self.check_pause()?;
         let answer = question.await;
         if let Err(LibraryError::Spotify(ServiceError::Busy(pause))) = &answer {
             *self.pause_until.lock().expect("library pause") = Some(Instant::now() + *pause);
         }
         answer
+    }
+
+    fn check_pause(&self) -> Result<(), LibraryError> {
+        let until = *self.pause_until.lock().expect("library pause");
+        match until.and_then(|until| until.checked_duration_since(Instant::now())) {
+            Some(left) => Err(ServiceError::Busy(left).into()),
+            None => Ok(()),
+        }
     }
 
     async fn all_rows(&self, uri: &str) -> Result<Arc<Vec<Row>>, LibraryError> {
@@ -451,7 +465,10 @@ impl LibraryHub {
             .filter_map(|song| Some(song.added_by.as_ref()?.uri.clone()))
             .collect();
         let names = join_all(shown.into_iter().take(MAX_NAMES).map(|uri| async move {
-            let ask = || async { Ok(self.source.person_name(uri.clone()).await) };
+            let ask = || async {
+                self.check_pause()?;
+                Ok(self.source.person_name(uri.clone()).await)
+            };
             let name = self.names.get(uri.clone(), ask).await.ok()?;
             Some((uri, (*name.value).clone()?))
         }));
@@ -463,22 +480,15 @@ impl LibraryHub {
         }
     }
 
-    /// Spotify sometimes gives the playlists, but not their covers and the names of their owners.
-    /// The last known ones are better than none.
-    async fn with_known_looks(&self, library: Library, account: &str) -> Library {
-        if library.liked_total.is_some() {
-            return library;
-        }
-        let Some(last) = self.last_library(Some(account)).await else {
-            return library;
-        };
+    /// The last known covers and names of owners are better than none.
+    async fn known_looks(&self, account: &str) -> PlaylistLooks {
+        let last = self.last_library(Some(account)).await.unwrap_or_default();
         let mut playlists = Vec::new();
         LibraryEntry::playlists(&last.entries, &mut playlists);
-        let looks = PlaylistLooks {
+        PlaylistLooks {
             playlists: playlists.into_iter().cloned().collect(),
             liked_total: last.liked_total,
-        };
-        complete_library(library.entries, looks)
+        }
     }
 
     /// Lists with another number of songs than before are read again when they are asked for.
