@@ -431,7 +431,7 @@ fn decode(text: &str) -> String {
         .unwrap_or_default()
 }
 
-async fn get_json(session: &Session, path: &str) -> Result<Value, ServiceError> {
+pub(super) async fn get_json(session: &Session, path: &str) -> Result<Value, ServiceError> {
     read_json(&send_to_path(session, Method::GET, path, Payload::None).await?)
 }
 

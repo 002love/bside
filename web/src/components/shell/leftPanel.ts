@@ -1,16 +1,16 @@
 import { useCallback, useState } from 'react';
 import type { ThingArtKind } from '@/components/library/ThingArt';
 import { allPlaylists, panelEntries } from '@/lib/libraryApi';
-import { LIKED_SONGS_URI, type LibraryEntry, type LibraryPlaylist } from '@/types/library';
+import { DJ_URI, LIKED_SONGS_URI, type LibraryEntry, type LibraryPlaylist } from '@/types/library';
 
 const PANEL_KEY = 'bside:left-panel';
 const FOLDERS_KEY = 'bside:open-folders';
 
-/** Liked Songs, a playlist or a folder in the panel on the left. */
+/** Liked Songs, the DJ, a playlist or a folder in the panel on the left. */
 export interface PanelRow {
   /** Where it is in the tree. A playlist can be in several folders. */
   key: string;
-  kind: Extract<ThingArtKind, 'liked' | 'playlist' | 'folder' | 'folder-open'>;
+  kind: Extract<ThingArtKind, 'liked' | 'dj' | 'playlist' | 'folder' | 'folder-open'>;
   /** Null for a folder, which has no page. */
   uri: string | null;
   /** Null for everything else. */
@@ -88,7 +88,17 @@ export function panelRows(
     imageUrl: null,
     depth: 0,
   };
-  return [liked, ...rowsOf(panelEntries(entries), openFolders, '', 0)];
+  const dj: PanelRow = {
+    key: DJ_URI,
+    kind: 'dj',
+    uri: DJ_URI,
+    folderId: null,
+    name: 'DJ',
+    detail: 'Picks songs for you',
+    imageUrl: null,
+    depth: 0,
+  };
+  return [liked, dj, ...rowsOf(panelEntries(entries), openFolders, '', 0)];
 }
 
 /** The shrunk panel has no room for what is in a folder. */

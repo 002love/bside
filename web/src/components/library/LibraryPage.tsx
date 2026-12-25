@@ -18,6 +18,7 @@ import {
 import { LibraryOrderSelect } from '@/components/library/LibraryOrderSelect';
 import { usePlayedAt } from '@/components/library/LibraryPlayed';
 import {
+  DjTile,
   EmptyLikedTile,
   EmptyTile,
   FolderTile,
@@ -27,7 +28,7 @@ import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
 import type { LibraryKey } from '@/hooks/useAppRouter';
-import type { Library, LibraryFolder, Saved } from '@/types/library';
+import { DJ_URI, type Library, type LibraryFolder, type Saved } from '@/types/library';
 
 const EMPTY: Record<LibraryKey, string> = {
   library: '',
@@ -43,10 +44,11 @@ const ORDERED: Record<LibraryKey, string> = {
   'library-artists': 'the artists',
 };
 
+const DJ = { type: 'dj', key: DJ_URI } as const;
 const NEVER = new Map<string, number>();
 const SOON = Array.from({ length: 24 }, (_, index) => index);
 const itself = (index: number) => index;
-const keyOf = (item: LibraryItem) => item.key;
+const keyOf = (item: LibraryItem | typeof DJ) => item.key;
 
 function itemsOf(view: LibraryKey, library: Library | null, saved: Saved | null): LibraryItem[] {
   switch (view) {
@@ -140,6 +142,8 @@ function Kept({ view }: { view: LibraryKey }) {
   };
   const hasLiked = view === 'library' && folder === null && library.data !== null;
   const isEmpty = sorted.length === 0 && !hasLiked;
+  // Next to Liked Songs in every order.
+  const shown = hasLiked ? [DJ, ...sorted] : sorted;
   return (
     <>
       <div ref={top} />
@@ -148,13 +152,17 @@ function Kept({ view }: { view: LibraryKey }) {
         <LibraryNotice>{folder ? 'This folder is empty.' : EMPTY[view]}</LibraryNotice>
       ) : (
         <LibraryGrid
-          items={sorted}
+          items={shown}
           getKey={keyOf}
           lead={hasLiked && <LikedTile total={library.data?.liked_total ?? null} />}
-          renderTile={(item) =>
-            item.type === 'folder' ? (
-              <FolderTile folder={item.folder} onOpen={() => goTo([...folders, item.folder])} />
-            ) : (
+          renderTile={(item) => {
+            if (item.type === 'dj') return <DjTile />;
+            if (item.type === 'folder') {
+              return (
+                <FolderTile folder={item.folder} onOpen={() => goTo([...folders, item.folder])} />
+              );
+            }
+            return (
               <Tile
                 uri={item.key}
                 kind={item.kind}
@@ -162,8 +170,8 @@ function Kept({ view }: { view: LibraryKey }) {
                 detail={item.detail}
                 imageUrl={item.imageUrl}
               />
-            )
-          }
+            );
+          }}
         />
       )}
       {error !== null && (

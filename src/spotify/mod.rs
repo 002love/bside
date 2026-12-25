@@ -2,6 +2,7 @@ mod auth;
 pub mod catalog;
 mod collection;
 mod crossfade;
+mod dj;
 mod feed;
 mod genres;
 pub mod lyrics;
