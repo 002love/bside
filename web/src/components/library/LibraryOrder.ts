@@ -3,13 +3,13 @@ import type { LibraryItem } from '@/components/library/LibraryItems';
 import { allPlaylists, libraryUri } from '@/lib/libraryApi';
 import type { ContextSummary } from '@/types/api';
 
-export type LibraryOrder = 'played' | 'added' | 'name' | 'spotify';
+export type LibraryOrder = 'played' | 'added' | 'name' | 'own';
 
 export const LIBRARY_ORDERS: readonly { value: LibraryOrder; label: string }[] = [
   { value: 'played', label: 'Last played' },
   { value: 'added', label: 'Recently added' },
   { value: 'name', label: 'Name' },
-  { value: 'spotify', label: 'As on Spotify' },
+  { value: 'own', label: 'Your order' },
 ];
 
 /** When something was played last, by its address in the library. */
@@ -27,10 +27,13 @@ export function playedAtOf(contexts: readonly ContextSummary[], selfUri: string 
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-/** A folder counts as played or added when the last of its playlists was. */
+/** A folder counts as played or added when the last of its playlists was. An empty one is on top. */
 function timeOf(item: LibraryItem, order: 'played' | 'added', playedAt: PlayedAt): number {
   if (item.type === 'folder') {
-    const times = allPlaylists(item.folder.entries).map((playlist) =>
+    const playlists = allPlaylists(item.folder.entries);
+    // Just made, and nobody would find it at the end.
+    if (playlists.length === 0) return Infinity;
+    const times = playlists.map((playlist) =>
       order === 'played' ? playedAt.get(playlist.uri) : playlist.added_at_ms,
     );
     return Math.max(0, ...times.map((time) => time ?? 0));
@@ -38,23 +41,25 @@ function timeOf(item: LibraryItem, order: 'played' | 'added', playedAt: PlayedAt
   return (order === 'played' ? playedAt.get(item.key) : item.addedAtMs) ?? 0;
 }
 
-/** `items` come in Spotify's order. What the chosen order knows nothing about stays in it, at the end. */
+/** `items` come as the library has them. What the chosen order knows nothing about stays so, at the end. */
 export function inOrder(
   items: readonly LibraryItem[],
   order: LibraryOrder,
   playedAt: PlayedAt,
 ): LibraryItem[] {
-  if (order === 'spotify') return [...items];
+  if (order === 'own') return [...items];
   if (order === 'name') return [...items].sort((a, b) => names.compare(a.name, b.name));
   return items
     .map((item) => ({ item, time: timeOf(item, order, playedAt) }))
-    .sort((a, b) => b.time - a.time)
+    .sort((a, b) => (a.time === b.time ? 0 : b.time - a.time))
     .map(({ item }) => item);
 }
 
 const STORAGE_KEY = 'bside:library-order';
 
 export function readLibraryOrder(saved: string | null): LibraryOrder {
+  // Its name from before the arrangement was bside's own.
+  if (saved === 'spotify') return 'own';
   return LIBRARY_ORDERS.find(({ value }) => value === saved)?.value ?? 'played';
 }
 

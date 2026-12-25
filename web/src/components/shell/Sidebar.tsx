@@ -5,12 +5,14 @@ import {
   Maximize2,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   QrCode,
   Settings,
 } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { PixelEq } from '@/components/PixelEq';
 import { RollingNumber } from '@/components/RollingNumber';
+import { NewButton } from '@/components/library/edit/FolderNew';
 import { LibraryTree } from '@/components/shell/LibraryTree';
 import { SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -234,7 +236,7 @@ export const Sidebar = memo(function Sidebar({
       <div
         className={cn(
           'shrink-0 border-t border-white/[0.07]',
-          isStrip ? 'mx-3.5 mt-2 flex justify-center pt-2 pb-1' : 'mx-2.5 mt-3 pt-3 pb-1.5',
+          isStrip ? 'mx-3.5 mt-2 flex justify-center pt-2 pb-1' : 'relative mx-2.5 mt-3 pt-3 pb-1.5',
         )}
       >
         <Item
@@ -247,10 +249,16 @@ export const Sidebar = memo(function Sidebar({
           {!isStrip && (
             <Maximize2
               aria-hidden="true"
-              className="h-4 w-4 text-[var(--ink-body)] group-hover/nav:text-white"
+              // Leaves room for the plus, which is no part of this button.
+              className="mr-[34px] h-4 w-4 text-[var(--ink-body)] group-hover/nav:text-white"
             />
           )}
         </Item>
+        {!isStrip && (
+          <NewButton className="tactile-press-icon absolute top-3 right-0 flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--ink-body)]">
+            <Plus aria-hidden="true" className="h-5 w-5" />
+          </NewButton>
+        )}
       </div>
 
       {tree}

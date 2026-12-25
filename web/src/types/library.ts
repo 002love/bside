@@ -85,6 +85,8 @@ export interface Library {
   /** In the order to show. Everything the account keeps, playlists of others as well. */
   entries: LibraryEntry[];
   liked_total: number | null;
+  /** Playlists on top of the panel on the left, of others as well. bside's own, Spotify has none. */
+  pins: PlaylistCard[];
   /** `false` if Spotify did not answer and this is the last known library. */
   is_current: boolean;
 }
@@ -183,4 +185,8 @@ export type LibraryErrorCode =
   | 'not_found'
   | 'busy'
   | 'outdated'
-  | 'spotify_failed';
+  | 'spotify_failed'
+  /** Spotify does not let the account change this. */
+  | 'not_allowed'
+  /** bside could not store it on the server. */
+  | 'not_kept';

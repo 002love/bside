@@ -1,10 +1,16 @@
 import { useCallback, useState } from 'react';
+import { setFolderOpen, useOpenFolders } from '@/components/library/openFolders';
 import type { ThingArtKind } from '@/components/library/ThingArt';
 import { allPlaylists, panelEntries } from '@/lib/libraryApi';
-import { DJ_URI, LIKED_SONGS_URI, type LibraryEntry, type LibraryPlaylist } from '@/types/library';
+import {
+  DJ_URI,
+  LIKED_SONGS_URI,
+  type Library,
+  type LibraryEntry,
+  type PlaylistCard,
+} from '@/types/library';
 
 const PANEL_KEY = 'bside:left-panel';
-const FOLDERS_KEY = 'bside:open-folders';
 
 /** Liked Songs, the DJ, a playlist or a folder in the panel on the left. */
 export interface PanelRow {
@@ -19,6 +25,12 @@ export interface PanelRow {
   detail: string;
   imageUrl: string | null;
   depth: number;
+  /** The folder it is in. Null for the top level. */
+  parentId: string | null;
+  /** One of those that stand right below Liked Songs and the DJ. */
+  isPinned: boolean;
+  /** Null for everything that is not a playlist. */
+  card: PlaylistCard | null;
 }
 
 function count(n: number, one: string, many: string): string {
@@ -31,30 +43,35 @@ export function countSongs(total: number | null): string {
   return total === null ? '' : count(total, 'song', 'songs');
 }
 
-function playlistDetail({ is_own, owner, total_songs }: LibraryPlaylist): string {
+function playlistDetail({ is_own, owner, total_songs }: PlaylistCard): string {
   return is_own || !owner?.name ? countSongs(total_songs) : `by ${owner.name}`;
 }
+
+const playlistRow = (
+  card: PlaylistCard,
+  place: Pick<PanelRow, 'key' | 'depth' | 'parentId' | 'isPinned'>,
+): PanelRow => ({
+  ...place,
+  kind: 'playlist',
+  uri: card.uri,
+  folderId: null,
+  name: card.name,
+  detail: playlistDetail(card),
+  imageUrl: card.image_url,
+  card,
+});
 
 function rowsOf(
   entries: readonly LibraryEntry[],
   openFolders: ReadonlySet<string>,
   parentKey: string,
+  parentId: string | null,
   depth: number,
 ): PanelRow[] {
   return entries.flatMap((entry): PanelRow[] => {
     if (entry.type === 'playlist') {
-      return [
-        {
-          key: `${parentKey}/${entry.uri}`,
-          kind: 'playlist',
-          uri: entry.uri,
-          folderId: null,
-          name: entry.name,
-          detail: playlistDetail(entry),
-          imageUrl: entry.image_url,
-          depth,
-        },
-      ];
+      const key = `${parentKey}/${entry.uri}`;
+      return [playlistRow(entry, { key, depth, parentId, isPinned: false })];
     }
     const key = `${parentKey}/${entry.id}`;
     const isOpen = openFolders.has(entry.id);
@@ -67,26 +84,31 @@ function rowsOf(
       detail: count(allPlaylists(entry.entries).length, 'playlist', 'playlists'),
       imageUrl: null,
       depth,
+      parentId,
+      isPinned: false,
+      card: null,
     };
-    return isOpen ? [folder, ...rowsOf(entry.entries, openFolders, key, depth + 1)] : [folder];
+    return isOpen
+      ? [folder, ...rowsOf(entry.entries, openFolders, key, entry.id, depth + 1)]
+      : [folder];
   });
 }
 
-/** What the panel shows from top to bottom. Open folders are followed by what they hold. */
-export function panelRows(
-  entries: readonly LibraryEntry[],
-  likedTotal: number | null,
-  openFolders: ReadonlySet<string>,
-): PanelRow[] {
+const ON_TOP = { imageUrl: null, depth: 0, parentId: null, isPinned: false, card: null } as const;
+
+/**
+ * What the panel shows from top to bottom. Open folders are followed by what they hold. A pinned
+ * playlist is not on the top level a second time, but stays in its folder.
+ */
+export function panelRows(library: Library, openFolders: ReadonlySet<string>): PanelRow[] {
   const liked: PanelRow = {
     key: LIKED_SONGS_URI,
     kind: 'liked',
     uri: LIKED_SONGS_URI,
     folderId: null,
     name: 'Liked Songs',
-    detail: countSongs(likedTotal),
-    imageUrl: null,
-    depth: 0,
+    detail: countSongs(library.liked_total),
+    ...ON_TOP,
   };
   const dj: PanelRow = {
     key: DJ_URI,
@@ -95,10 +117,16 @@ export function panelRows(
     folderId: null,
     name: 'DJ',
     detail: 'Picks songs for you',
-    imageUrl: null,
-    depth: 0,
+    ...ON_TOP,
   };
-  return [liked, dj, ...rowsOf(panelEntries(entries), openFolders, '', 0)];
+  const pins = library.pins.map((card) =>
+    playlistRow(card, { key: `pin/${card.uri}`, depth: 0, parentId: null, isPinned: true }),
+  );
+  const pinned = new Set(library.pins.map(({ uri }) => uri));
+  const others = panelEntries(library.entries).filter(
+    (entry) => entry.type === 'folder' || !pinned.has(entry.uri),
+  );
+  return [liked, dj, ...pins, ...rowsOf(others, openFolders, '', null, 0)];
 }
 
 /** The shrunk panel has no room for what is in a folder. */
@@ -139,15 +167,6 @@ export function stepInTree(
   }
 }
 
-export function readOpenFolders(saved: string | null): Set<string> {
-  try {
-    const ids: unknown = JSON.parse(saved ?? '[]');
-    return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-
 function read(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -184,7 +203,7 @@ export interface LeftPanelResult {
  */
 export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
   const [isShrunk, setIsShrunk] = useState(() => read(PANEL_KEY) === 'strip');
-  const [openFolders, setOpenFolders] = useState(() => readOpenFolders(read(FOLDERS_KEY)));
+  const openFolders = useOpenFolders();
   const [isOver, setIsOver] = useState(false);
   const [hadRoom, setHadRoom] = useState(hasRoom);
   if (hadRoom !== hasRoom) {
@@ -193,16 +212,6 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
   }
 
   const closeOver = useCallback(() => setIsOver(false), []);
-
-  const setFolder = useCallback((id: string, isOpen: (prev: boolean) => boolean) => {
-    setOpenFolders((prev) => {
-      const next = new Set(prev);
-      if (isOpen(prev.has(id))) next.add(id);
-      else next.delete(id);
-      save(FOLDERS_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
 
   const shrink = useCallback(() => {
     if (!hasRoom) {
@@ -215,7 +224,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
 
   const expand = useCallback(
     (folderId?: string) => {
-      if (folderId) setFolder(folderId, () => true);
+      if (folderId) setFolderOpen(folderId, true);
       if (!hasRoom) {
         setIsOver(true);
         return;
@@ -223,7 +232,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
       setIsShrunk(false);
       save(PANEL_KEY, 'full');
     },
-    [hasRoom, setFolder],
+    [hasRoom],
   );
 
   const setStrip = useCallback(
@@ -231,7 +240,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
     [shrink, expand],
   );
 
-  const toggleFolder = useCallback((id: string) => setFolder(id, (prev) => !prev), [setFolder]);
+  const toggleFolder = useCallback((id: string) => setFolderOpen(id), []);
 
   return {
     isStrip: isShrunk || !hasRoom,

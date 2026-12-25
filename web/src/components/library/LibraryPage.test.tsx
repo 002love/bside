@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
+import { MotionGlobalConfig } from 'motion/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from './LibraryNav';
 import { setLibraryOrder } from './LibraryOrder';
-import { LibraryPage } from './LibraryPage';
+import { question } from './edit/dialogs';
+import { LibraryPage, LibrarySort } from './LibraryPage';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { LiveFriendItem } from '@/types/api';
@@ -19,7 +21,10 @@ const player = vi.hoisted(() => ({
   togglePlay: vi.fn(),
   addToQueue: vi.fn(),
 }));
-vi.mock('@/headless', () => ({ usePlayerState: () => player }));
+vi.mock('@/headless', () => ({
+  usePlayerState: () => player,
+  useListenAlongState: () => ({ isFollowing: () => false }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,14 +55,21 @@ let host: HTMLDivElement;
 let answers: Record<string, unknown>;
 const open = vi.fn();
 
-const show = (view: LibraryKey, liveFriends: LiveFriendItem[] = []) =>
+/** What a dialog is asked for. The dialogs themselves are not on this page. */
+function Asked() {
+  return <output>{question.use()?.kind}</output>;
+}
+
+const show = (view: LibraryKey, liveFriends: LiveFriendItem[] = [], bar: ReactNode = null) =>
   act(async () =>
     root.render(
       <LibraryProvider
         nav={{ selfUri: SELF, refreshTick: 0, open, showRebuilt: () => {} }}
         people={{ liveFriends, friends: liveFriends, avatarMap: {} }}
       >
+        {bar}
         <LibraryPage view={view} />
+        <Asked />
       </LibraryProvider>,
     ),
   );
@@ -75,6 +87,7 @@ const labeled = (label: string) => (button: HTMLButtonElement) =>
   button.getAttribute('aria-label') === label;
 
 beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   window.history.replaceState(null, '');
@@ -86,6 +99,7 @@ beforeEach(() => {
         playlist('golden'),
       ],
       liked_total: 1204,
+      pins: [],
       is_current: true,
     },
     '/api/library/saved': { albums: [album], artists: [] },
@@ -106,6 +120,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await act(async () => question.close());
   await act(async () => root.unmount());
   host.remove();
   clearResourceCache();
@@ -122,7 +137,7 @@ describe('LibraryPage', () => {
 
   it('plays the DJ, and shows it once if it was saved as a playlist', async () => {
     const saved = { ...playlist('dj'), uri: DJ_URI, name: 'DJ' };
-    answers['/api/library'] = { entries: [saved], liked_total: 1, is_current: true };
+    answers['/api/library'] = { entries: [saved], liked_total: 1, pins: [], is_current: true };
     await show('library');
     const all = [...host.querySelectorAll('.truncate')].map((node) => node.textContent);
     expect(all.filter((text) => text === 'DJ')).toHaveLength(1);
@@ -190,5 +205,82 @@ describe('LibraryPage', () => {
     await show('library');
     expect(tiles()).toContain('golden');
     expect(host.textContent).toContain('Your albums are missing. Spotify asks for a moment.');
+  });
+
+  it('stands in its own order as the library has it', async () => {
+    await act(async () => setLibraryOrder('own'));
+    await show('library-playlists');
+    expect(tiles()).toEqual(['night', 'golden']);
+  });
+
+  const menu = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
+  const choose = (label: string) =>
+    act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((item) => item.textContent === label)!
+        .click(),
+    );
+  const onTile = (name: string, event: Event) =>
+    act(async () => {
+      buttons().find(tile(name))!.dispatchEvent(event);
+    });
+  const rightClick = () => new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+
+  it('has a menu on playlists and folders, with the mouse and with the keys', async () => {
+    await show('library');
+    await onTile('golden', rightClick());
+    expect(menu()).toEqual(['Pin to the panel', 'Move to folder', 'Rename', 'Delete']);
+    await choose('Rename');
+    expect(host.querySelector('output')?.textContent).toBe('rename-playlist');
+
+    const key = { key: 'F10', shiftKey: true, bubbles: true, cancelable: true };
+    await onTile('night', new KeyboardEvent('keydown', key));
+    expect(menu()).toEqual(['New playlist here', 'Rename', 'Move to folder', 'Delete folder']);
+    await choose('Delete folder');
+
+    await onTile('In Rainbows', rightClick());
+    expect(menu()).toEqual([]);
+  });
+
+  it('shows what is pinned, and pins with the sign on the cover', async () => {
+    const pinned = { ...(answers['/api/library'] as object), pins: [playlist('golden')] };
+    answers['/api/library/pin'] = pinned;
+    await show('library');
+    const signs = () => buttons().filter((b) => /^(Pin|Unpin) /.test(b.getAttribute('aria-label') ?? ''));
+    expect(signs().map((b) => b.getAttribute('aria-label'))).toEqual(['Pin golden to the panel']);
+    answers['/api/library'] = pinned;
+    await act(async () => signs()[0].click());
+    expect(signs().map((b) => b.getAttribute('aria-label'))).toEqual(['Unpin golden']);
+    expect(buttons().find(tile('golden'))?.textContent).toContain('pinned');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('makes playlists and folders, and playlists in the folder that is open', async () => {
+    const newThings = async (view: LibraryKey) => {
+      await show(view, [], <LibrarySort view={view} />);
+      const button = buttons().find((b) => b.textContent === 'New');
+      if (button) await act(async () => button.click());
+      return menu();
+    };
+    expect(await newThings('library')).toEqual(['New playlist', 'New folder']);
+    await choose('New folder');
+    expect(host.querySelector('output')?.textContent).toBe('new-folder');
+
+    await press(tile('night'));
+    expect(await newThings('library')).toEqual(['New playlist here']);
+    await choose('New playlist here');
+    expect(host.querySelector('output')?.textContent).toBe('new-playlist');
+    expect(await newThings('library-albums')).toEqual([]);
+  });
+
+  it('says how something gets into an empty folder', async () => {
+    answers['/api/library'] = { entries: [folder('new', [])], liked_total: 1, pins: [], is_current: true };
+    await show('library');
+    expect(host.textContent).toContain('newEmpty');
+    await press(tile('new'));
+    expect(host.textContent).toContain('This folder is empty.');
+    await press((button) => button.textContent === 'New playlist');
+    expect(host.querySelector('output')?.textContent).toBe('new-playlist');
   });
 });

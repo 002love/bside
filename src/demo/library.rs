@@ -2,11 +2,15 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::{Datelike, NaiveTime};
+use chrono::Datelike;
 
-use super::dataset::{Catalog, HISTORY_DAYS, LIBRARY, OWNER, SHARED_PLAYLIST, Shelf, art_url};
+use super::dataset::{Catalog, LIBRARY, OWNER, SHARED_PLAYLIST, Shelf, art_url};
+use super::lists::{OwnList, OwnLists, days_ago};
+use crate::db::Database;
 use crate::library::model::{
     AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, LIKED_SONGS_URI, LibraryEntry,
     Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
@@ -18,18 +22,59 @@ use crate::spotify::catalog::PlaylistLooks;
 use crate::spotify::playlists::Row;
 use crate::spotify::{NamedUri, ServiceError};
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const POPULAR_SONGS: usize = 10;
 const SAVED_ALBUMS: usize = 24;
 const SAVED_ARTISTS: usize = 18;
 
 pub struct DemoLibrary {
     cat: Arc<Catalog>,
+    lists: Arc<OwnLists>,
+    db_path: PathBuf,
+    /// How often the lists have started over, as far as the database knows.
+    round: AtomicUsize,
 }
 
 impl DemoLibrary {
-    pub fn new(cat: Arc<Catalog>) -> Self {
-        Self { cat }
+    pub fn new(cat: Arc<Catalog>, lists: Arc<OwnLists>, db_path: PathBuf) -> Self {
+        Self {
+            cat,
+            lists,
+            db_path,
+            round: AtomicUsize::new(0),
+        }
+    }
+
+    /// Another account each time the lists start over, so that the folders and pins of the visitors
+    /// go as well.
+    fn account_now(&self) -> String {
+        let (round, liked) = {
+            let state = self.lists.read();
+            let liked: Vec<usize> = state.liked.iter().map(|(track, _)| *track).collect();
+            (state.round, liked)
+        };
+        if self.round.swap(round, Ordering::SeqCst) != round {
+            let uris: Vec<String> = liked
+                .iter()
+                .map(|&track| self.cat.tracks[track].uri.clone())
+                .collect();
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let kept = Database::open(&self.db_path)
+                .and_then(|db| db.replace_liked_tracks(&uris, now_ms));
+            if let Err(err) = kept {
+                log::warn!("Could not start the demo over: {err:#}");
+            }
+        }
+        match round {
+            0 => self.cat.owner().id.clone(),
+            round => format!("{}-{round}", self.cat.owner().id),
+        }
+    }
+
+    fn tracks_of(&self, uris: &[String]) -> Result<Vec<usize>, LibraryError> {
+        uris.iter()
+            .map(|uri| self.cat.track_by_uri(uri))
+            .collect::<Option<_>>()
+            .ok_or_else(|| ServiceError::NotFound.into())
     }
 
     fn find<T>(items: &[T], uri: &str, uri_of: impl Fn(&T) -> &str) -> Result<usize, LibraryError> {
@@ -100,28 +145,50 @@ impl DemoLibrary {
         }
     }
 
-    fn playlist_card(&self, playlist: usize) -> PlaylistCard {
+    /// `None` for an own one that was deleted.
+    fn playlist_card(&self, playlist: usize) -> Option<PlaylistCard> {
         let item = &self.cat.playlists[playlist];
-        let owner = &self.cat.people[item.owner];
-        let is_own = item.owner == OWNER;
-        PlaylistCard {
+        if item.owner == OWNER {
+            let state = self.lists.read();
+            let list = state.lists.iter().find(|list| list.uri == item.uri)?;
+            return Some(self.own_card(list));
+        }
+        Some(PlaylistCard {
             uri: item.uri.clone(),
             name: item.name.clone(),
             image_url: Some(self.cat.playlist_cover_url(playlist)),
-            owner: Some(NamedUri {
-                uri: owner.uri.clone(),
-                name: owner.name.clone(),
-            }),
+            owner: Some(self.person(item.owner)),
             total_songs: i64::try_from(item.tracks.len()).ok(),
-            is_own,
-            can_edit: is_own,
-            added_at_ms: Some(self.days_ago(30 + 11 * playlist as i64)),
+            is_own: false,
+            can_edit: false,
+            added_at_ms: Some(days_ago(&self.cat, 30 + 11 * playlist as i64)),
+        })
+    }
+
+    /// A new one looks like its first song, as on Spotify.
+    fn own_card(&self, list: &OwnList) -> PlaylistCard {
+        let first = list.rows.first().map(|row| self.cat.track_cover_url(row.track));
+        PlaylistCard {
+            uri: list.uri.clone(),
+            name: list.name.clone(),
+            image_url: match list.in_catalog {
+                Some(playlist) => Some(self.cat.playlist_cover_url(playlist)),
+                None => first,
+            },
+            owner: Some(self.person(OWNER)),
+            total_songs: i64::try_from(list.rows.len()).ok(),
+            is_own: true,
+            can_edit: true,
+            added_at_ms: Some(list.added_at_ms),
         }
     }
 
-    fn days_ago(&self, days: i64) -> i64 {
-        let today = self.cat.start_date + chrono::Duration::days(HISTORY_DAYS - 1);
-        today.and_time(NaiveTime::MIN).and_utc().timestamp_millis() - days * DAY_MS
+    fn person(&self, person: usize) -> NamedUri {
+        let person = &self.cat.people[person];
+        NamedUri {
+            uri: person.uri.clone(),
+            name: person.name.clone(),
+        }
     }
 
     /// Newest first.
@@ -145,18 +212,22 @@ impl DemoLibrary {
     fn read_entries(&self) -> Vec<LibraryEntry> {
         let entry = |name: &str| {
             let playlist = self.cat.playlists.iter().position(|item| item.name == name)?;
-            Some(LibraryEntry::Playlist(self.playlist_card(playlist)))
+            Some(LibraryEntry::Playlist(self.playlist_card(playlist)?))
         };
-        LIBRARY
-            .iter()
-            .filter_map(|shelf| match shelf {
+        let new: Vec<LibraryEntry> = {
+            let state = self.lists.read();
+            let new = state.lists.iter().filter(|list| list.in_catalog.is_none());
+            new.map(|list| LibraryEntry::Playlist(self.own_card(list))).collect()
+        };
+        new.into_iter()
+            .chain(LIBRARY.iter().filter_map(|shelf| match shelf {
                 Shelf::Playlist(name) => entry(name),
                 Shelf::Folder(name, playlists) => Some(LibraryEntry::Folder {
                     id: name.replace(' ', "-"),
                     name: name.to_string(),
                     entries: playlists.iter().filter_map(|name| entry(name)).collect(),
                 }),
-            })
+            }))
             .collect()
     }
 
@@ -190,10 +261,27 @@ impl DemoLibrary {
     }
 
     fn read_playlist(&self, uri: &str) -> Result<PlaylistDetails, LibraryError> {
+        let made = {
+            let state = self.lists.read();
+            let mut lists = state.lists.iter();
+            let made = lists.find(|list| list.uri == uri && list.in_catalog.is_none());
+            made.map(|list| self.own_card(list))
+        };
+        if let Some(card) = made {
+            return Ok(PlaylistDetails {
+                card,
+                description: None,
+                owner_image_url: Some(self.cat.avatar_url(OWNER)),
+                is_public: false,
+                is_shared: false,
+                is_saved: true,
+                followers: None,
+            });
+        }
         let index = self.open_playlist(uri)?;
         let item = &self.cat.playlists[index];
         Ok(PlaylistDetails {
-            card: self.playlist_card(index),
+            card: self.playlist_card(index).ok_or(ServiceError::NotFound)?,
             description: None,
             owner_image_url: Some(self.cat.avatar_url(item.owner)),
             is_public: item.public,
@@ -208,36 +296,44 @@ impl DemoLibrary {
 
     fn read_rows(&self, uri: &str) -> Result<Vec<Row>, LibraryError> {
         let cat = &self.cat;
+        let state = self.lists.read();
         if uri == LIKED_SONGS_URI {
-            let liked = cat.owner().liked.iter().enumerate();
+            let liked = state.liked.iter();
             return Ok(liked
-                .map(|(place, &track)| Row {
+                .map(|&(track, added_at_ms)| Row {
                     uri: cat.tracks[track].uri.clone(),
-                    added_at_ms: Some(self.days_ago(1 + 3 * place as i64)),
+                    added_at_ms: Some(added_at_ms),
                     added_by: None,
                     row_id: None,
                 })
                 .collect());
         }
+        if let Some(list) = state.lists.iter().find(|list| list.uri == uri) {
+            let rows = list.rows.iter();
+            return Ok(rows
+                .map(|row| Row {
+                    uri: cat.tracks[row.track].uri.clone(),
+                    added_at_ms: Some(row.added_at_ms),
+                    added_by: Some(cat.people[row.added_by].id.clone()),
+                    row_id: Some(row.row_id.clone()),
+                })
+                .collect());
+        }
+        drop(state);
         let playlist = &cat.playlists[self.open_playlist(uri)?];
-        let is_shared = playlist.name == SHARED_PLAYLIST;
+        if playlist.owner == OWNER {
+            return Err(ServiceError::NotFound.into());
+        }
         let songs = playlist.tracks.len() as i64;
         Ok(playlist
             .tracks
             .iter()
             .enumerate()
-            .map(|(place, &track)| {
-                let person = if is_shared {
-                    [OWNER, 1, 4, 7, 1][place % 5]
-                } else {
-                    playlist.owner
-                };
-                Row {
-                    uri: cat.tracks[track].uri.clone(),
-                    added_at_ms: Some(self.days_ago(2 + 5 * (songs - place as i64))),
-                    added_by: Some(cat.people[person].id.clone()),
-                    row_id: Some(format!("{place}")),
-                }
+            .map(|(place, &track)| Row {
+                uri: cat.tracks[track].uri.clone(),
+                added_at_ms: Some(days_ago(cat, 2 + 5 * (songs - place as i64))),
+                added_by: Some(cat.people[playlist.owner].id.clone()),
+                row_id: Some(place.to_string()),
             })
             .collect())
     }
@@ -333,13 +429,13 @@ impl DemoLibrary {
                 loudest.unwrap_or(0),
             )
         });
-        let playlists: Vec<(i32, usize)> = best(&needle, cat.playlists.len(), |playlist| {
-            let item = &cat.playlists[playlist];
-            (item.name.clone(), String::new(), 40)
-        })
-        .into_iter()
-        .filter(|&(_, playlist)| cat.playlists[playlist].public)
-        .collect();
+        let cards: Vec<Option<PlaylistCard>> = (0..cat.playlists.len())
+            .map(|playlist| self.playlist_card(playlist).filter(|_| cat.playlists[playlist].public))
+            .collect();
+        let playlists = best(&needle, cards.len(), |playlist| {
+            let name = cards[playlist].as_ref().map(|card| card.name.clone());
+            (name.unwrap_or_default(), String::new(), 40)
+        });
 
         let first = |found: &[(i32, usize)]| found.first().copied();
         let top = [
@@ -373,7 +469,7 @@ impl DemoLibrary {
                 wanted(SearchKind::Playlists),
                 offset,
                 limit,
-                |item| self.playlist_card(item),
+                |item| cards[item].clone().expect("only those with a name are found"),
             ),
         }
     }
@@ -451,7 +547,7 @@ fn ready<'a, T: Send + 'a>(answer: Result<T, LibraryError>) -> Answer<'a, T> {
 
 impl LibrarySource for DemoLibrary {
     fn account(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(std::future::ready(Some(self.cat.owner().id.clone())))
+        Box::pin(std::future::ready(Some(self.account_now())))
     }
 
     fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {
@@ -461,7 +557,7 @@ impl LibrarySource for DemoLibrary {
     fn looks(&self) -> Answer<'_, PlaylistLooks> {
         ready(Ok(PlaylistLooks {
             playlists: Vec::new(),
-            liked_total: i64::try_from(self.cat.owner().liked.len()).ok(),
+            liked_total: i64::try_from(self.lists.read().liked.len()).ok(),
         }))
     }
 
@@ -530,5 +626,52 @@ impl LibrarySource for DemoLibrary {
             .find(|person| person.uri == user_uri)
             .map(|person| person.name.clone());
         Box::pin(std::future::ready(name))
+    }
+
+    fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()> {
+        ready(self.tracks_of(&uris).map(|tracks| self.lists.save(&tracks, saved)))
+    }
+
+    fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>> {
+        let track = self.cat.track_by_uri(&song_uri);
+        let state = self.lists.read();
+        let holding = state
+            .lists
+            .iter()
+            .filter(|list| list.rows.iter().any(|row| Some(row.track) == track));
+        ready(Ok(holding.map(|list| list.uri.clone()).collect()))
+    }
+
+    fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard> {
+        let list = self.lists.create(name);
+        ready(list.map(|list| self.own_card(&list)).map_err(Into::into))
+    }
+
+    fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()> {
+        ready(self.lists.rename(&uri, name).map_err(Into::into))
+    }
+
+    fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {
+        ready(self.lists.delete(&uri).map_err(Into::into))
+    }
+
+    fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()> {
+        let tracks = self.tracks_of(&songs);
+        ready(tracks.and_then(|tracks| Ok(self.lists.add(&uri, &tracks)?)))
+    }
+
+    fn remove_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        let ids: Vec<&str> = rows.iter().filter_map(|row| row.row_id.as_deref()).collect();
+        ready(self.lists.remove(&uri, &ids).map_err(Into::into))
+    }
+
+    fn move_row(&self, uri: String, row: Row, before: Option<Row>) -> Answer<'_, ()> {
+        let before = before.and_then(|row| row.row_id);
+        let row_id = row.row_id.unwrap_or_default();
+        ready(self.lists.move_row(&uri, &row_id, before.as_deref()).map_err(Into::into))
+    }
+
+    fn arranged(&self) {
+        self.lists.note_change();
     }
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Compass, X } from 'lucide-react';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
@@ -525,6 +526,13 @@ function TrackRecRow({
         )}
         <div className="truncate text-[12px] text-[var(--ink-muted)]">{rec.artist_name}</div>
       </div>
+      <RowSaveButton
+        song={{
+          uri: rec.track_uri,
+          name: rec.track_name,
+          artistNames: rec.artist_name,
+        }}
+      />
       <PlaysMeter plays={rec.target_plays} maxPlays={maxPlays} />
     </li>
   );

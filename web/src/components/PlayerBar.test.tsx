@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { UseJamResult } from '@/hooks/useJam';
 import type { UsePlayerResult } from '@/hooks/usePlayer';
+import { clearSavedSongs } from '@/lib/savedSongs';
 import type { JamState } from '@/types/jam';
 import { PlayerBar, type PlayerBarProps } from './PlayerBar';
 
@@ -65,6 +66,8 @@ const click = (label: string) => act(() => (byLabel(label) as HTMLElement).click
 const popover = (label: string) => document.body.querySelector(`.bside-popover[aria-label="${label}"]`);
 
 beforeEach(() => {
+  clearSavedSongs();
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ saved: [] })));
   player = {
     track: TRACK,
     context: null,
@@ -100,6 +103,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe('PlayerBar', () => {
@@ -251,6 +255,22 @@ describe('PlayerBar', () => {
     expect(strip?.textContent).toContain('frogboy');
     expect(strip?.textContent?.endsWith(line)).toBe(true);
     expect(byLabel('Stop listening along')).not.toBeNull();
+  });
+
+  it('has the plus next to the song, but not next to what Spotify cannot keep', async () => {
+    const lookUp = () => act(async () => new Promise((done) => setTimeout(done, 40)));
+    render();
+    await lookUp();
+    const plus = byLabel('Save Pier 4 to Liked Songs') as HTMLElement;
+    // The picker keeps clear of the whole bar, not only of the button.
+    expect(plus.closest('[data-picker-edge]')).not.toBeNull();
+    await act(async () => plus.click());
+    expect(byLabel('Choose playlists for Pier 4')).toBe(plus);
+
+    player = { ...player, track: { ...TRACK, uri: 'spotify:local:a', name: 'Demo' } } as never;
+    render();
+    await lookUp();
+    expect(byLabel('Save Demo to Liked Songs')).toBeNull();
   });
 
   it('says above the buttons that they are for a whole Jam, unless its page is open', () => {

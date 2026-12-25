@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { albumDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { TileFaces } from '@/components/library/LibraryTileParts';
@@ -89,15 +90,29 @@ export function SearchBest({ hit }: { hit: SearchHit }) {
           <p className={`${name} line-clamp-2`}>{hit.name}</p>
         )}
         <p className="mt-1 truncate text-[14px] text-[var(--ink-secondary)]">{describe(hit)}</p>
-        <button
-          type="button"
-          aria-label={`${isPlayingThis ? 'Pause' : 'Play'} ${hit.name}`}
-          onClick={() => (isASong ? playSong(hit.uri, null) : playThing(hit.uri))}
-          className="tactile-press relative mt-3 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white pr-5 pl-4 text-[14px] font-semibold text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none @4xl:mt-4"
-        >
-          <Icon className="h-[18px] w-[18px]" />
-          {isPlayingThis ? 'Pause' : 'Play'}
-        </button>
+        <div className="mt-3 flex items-center gap-4 @4xl:mt-4">
+          <button
+            type="button"
+            aria-label={`${isPlayingThis ? 'Pause' : 'Play'} ${hit.name}`}
+            onClick={() => (isASong ? playSong(hit.uri, null) : playThing(hit.uri))}
+            className="tactile-press relative inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white pr-5 pl-4 text-[14px] font-semibold text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none"
+          >
+            <Icon className="h-[18px] w-[18px]" />
+            {isPlayingThis ? 'Pause' : 'Play'}
+          </button>
+          {isASong && (
+            <SaveButton
+              song={{
+                uri: hit.uri,
+                name: hit.name,
+                artistNames: hit.artists.map((artist) => artist.name).join(', '),
+                coverUrl: hit.cover_url,
+              }}
+              isSaved={hit.is_saved}
+              className="[&_svg]:h-6 [&_svg]:w-6"
+            />
+          )}
+        </div>
       </div>
     </div>
   );

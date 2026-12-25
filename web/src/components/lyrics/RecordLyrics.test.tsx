@@ -71,6 +71,44 @@ describe('RecordLyrics', () => {
     expect(container.textContent).not.toContain('After the solo');
   });
 
+  it('lets a line leave from its place without touching the styles of the page', async () => {
+    const places = { offsetTop: 40, offsetLeft: 6 };
+    const before = Object.keys(places).map(
+      (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)!] as const,
+    );
+    for (const [name, value] of Object.entries(places)) {
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value });
+    }
+    const added: string[] = [];
+    const observer = new MutationObserver((changes) => {
+      for (const { addedNodes } of changes) added.push(...[...addedNodes].map((node) => node.nodeName));
+    });
+    observer.observe(document.head, { childList: true });
+
+    try {
+      await show(9_000);
+      const leaving = container.querySelector('.lyrics-record-word')!.closest('div')!;
+      expect(leaving.style.position).toBe('');
+      await show(13_000);
+      expect(hero()).toContain('Hold the rhythm');
+      expect(leaving.isConnected).toBe(true);
+      expect(leaving.style.position).toBe('absolute');
+      expect([leaving.style.top, leaving.style.left]).toEqual(['40px', '6px']);
+      // WebKit paints everything on the page again when a <style> goes, a few times for every line.
+      expect(added).toEqual([]);
+
+      // Somebody goes back while it is still leaving.
+      await show(9_000);
+      expect(leaving.isConnected).toBe(true);
+      expect(leaving.style.position).toBe('');
+    } finally {
+      observer.disconnect();
+      for (const [name, descriptor] of before) {
+        Object.defineProperty(HTMLElement.prototype, name, descriptor);
+      }
+    }
+  });
+
   it('brings the record in while nobody sings', async () => {
     await show(13_000);
     expect(room().hasAttribute('data-break')).toBe(false);

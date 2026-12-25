@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, broadcast};
@@ -15,6 +16,9 @@ use crate::tracker::ActivityOutcome;
 pub const SETTINGS_KEY: &str = "notifications";
 /// `app_settings` key holding the last successful Liked Songs sync time (ms).
 pub const LIKED_SYNCED_AT_KEY: &str = "liked_synced_at_ms";
+/// Spotify may take a moment until a list has what was just saved.
+const LIKED_SETTLES_IN: Duration = Duration::from_secs(30);
+const LIKED_HERE_COUNTS_FOR: Duration = Duration::from_secs(10 * 60);
 /// Allowed "Repeat after" values for the friend-started toast, in minutes.
 pub const ALLOWED_STARTED_COOLDOWNS_MIN: [u32; 4] = [15, 30, 60, 120];
 
@@ -283,6 +287,8 @@ pub struct NotificationHub {
     engine: Mutex<NotificationEngine>,
     tx: broadcast::Sender<Notification>,
     sync_requested: Notify,
+    /// Songs saved or taken out in bside. A list that was on its way at that moment lacks them.
+    liked_here: Mutex<Vec<(Instant, String, bool)>>,
 }
 
 impl Default for NotificationHub {
@@ -308,6 +314,7 @@ impl NotificationHub {
             engine: Mutex::new(NotificationEngine::new()),
             tx,
             sync_requested: Notify::new(),
+            liked_here: Mutex::new(Vec::new()),
         }
     }
 
@@ -329,6 +336,40 @@ impl NotificationHub {
             status.synced_at_ms = Some(synced_at_ms);
             status.error = None;
         }
+    }
+
+    /// Takes over songs that were just saved or taken out in bside.
+    pub fn note_liked(&self, uris: &[String], saved: bool) {
+        if let Ok(mut guard) = self.liked.write() {
+            for uri in uris {
+                match saved {
+                    true => guard.insert(uri.clone()),
+                    false => guard.remove(uri),
+                };
+            }
+        }
+        if let Ok(mut here) = self.liked_here.lock() {
+            here.retain(|(at, _, _)| at.elapsed() < LIKED_HERE_COUNTS_FOR);
+            here.extend(uris.iter().map(|uri| (Instant::now(), uri.clone(), saved)));
+        }
+    }
+
+    /// A list of Liked Songs that was asked for at `asked_at`, with what changed in bside since
+    /// shortly before that.
+    pub fn with_liked_here(&self, mut uris: Vec<String>, asked_at: Instant) -> Vec<String> {
+        let Ok(here) = self.liked_here.lock() else {
+            return uris;
+        };
+        for (at, uri, saved) in here.iter() {
+            if *at + LIKED_SETTLES_IN < asked_at {
+                continue;
+            }
+            uris.retain(|liked| liked != uri);
+            if *saved {
+                uris.push(uri.clone());
+            }
+        }
+        uris
     }
 
     pub fn liked_status(&self) -> LikedSyncStatus {

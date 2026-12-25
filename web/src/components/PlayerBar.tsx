@@ -19,6 +19,8 @@ import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
+import { useOpenedPicker } from '@/components/library/edit/picker';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { PixelEq } from '@/components/PixelEq';
@@ -59,6 +61,7 @@ import { useCoverAccent } from '@/lib/extractColor';
 import { jamButtons } from '@/lib/jamApi';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
+import { canSave } from '@/lib/savedSongs';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -808,7 +811,18 @@ export const PlayerBar = memo(function PlayerBar({
     </div>
   );
 
-  const anyPopoverOpen = devicesOpen || laPopoverOpen || volumeOpen || textOpen;
+  const savedSong = track &&
+    canSave(track.uri) && {
+      uri: track.uri,
+      name: track.name,
+      artistNames: track.artists.map((artist) => artist.name).join(', '),
+      coverUrl: track.cover_url,
+    };
+
+  // The one of the plus is in here as well, so that the fullscreen view keeps its bar under it.
+  const isPickerOpen = useOpenedPicker() !== null;
+  const anyPopoverOpen =
+    devicesOpen || laPopoverOpen || volumeOpen || textOpen || (immersive && isPickerOpen);
   useEffect(() => {
     onPopoverOpenChange?.(anyPopoverOpen);
   }, [anyPopoverOpen, onPopoverOpenChange]);
@@ -1264,6 +1278,7 @@ export const PlayerBar = memo(function PlayerBar({
 
       {/* Track, transport and tools */}
       <div
+        data-picker-edge=""
         className={cn(
           'relative items-center',
           immersive
@@ -1271,10 +1286,18 @@ export const PlayerBar = memo(function PlayerBar({
             : cn('grid h-16 grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 @dock/bar:h-20', BAR_COLUMNS),
         )}
       >
-        {/* LEFT: what plays. The fullscreen view already shows it big, so there it is only an
-            empty column that keeps the transport centered. */}
+        {/* LEFT: what plays. The fullscreen view already shows it big, so there it is only the plus,
+            in a column that keeps the transport centered. */}
         {immersive ? (
-          <div aria-hidden="true" className="max-sm:hidden" />
+          <div className="flex h-11 items-center max-sm:justify-end sm:pl-2">
+            {savedSong && (
+              <SaveButton
+                song={savedSong}
+                className="[&_svg]:h-6 [&_svg]:w-6 sm:[&_svg]:h-[22px] sm:[&_svg]:w-[22px]"
+                plusClassName="text-white/70"
+              />
+            )}
+          </div>
         ) : (
           <div
             className="relative flex min-w-0 items-center gap-3 @wide/bar:gap-3.5 @wide/bar:pr-5"
@@ -1283,6 +1306,7 @@ export const PlayerBar = memo(function PlayerBar({
               openTrackMenu(event, {
                 trackUri: track.uri,
                 trackName: track.name,
+                coverUrl: track.cover_url,
                 spotifyUrl: track.spotify_url,
                 artists: track.artists,
                 album: track.album,
@@ -1315,7 +1339,7 @@ export const PlayerBar = memo(function PlayerBar({
                   className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
                 />
 
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0">
                   <div
                     className="w-fit max-w-full truncate text-[14px] leading-5 font-semibold text-white"
                     title={track.name}
@@ -1331,20 +1355,27 @@ export const PlayerBar = memo(function PlayerBar({
                       <button
                         type="button"
                         onClick={() => onSelectPlaylist(player.context!.uri)}
-                        className="hidden max-w-[45%] shrink-0 cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
+                        className="hidden min-w-0 shrink-[3] cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
                         title={`Open ${contextLabel}`}
                       >
                         from {contextLabel}
                       </button>
                     ) : (
                       player.context?.name && (
-                        <span className="hidden max-w-[45%] shrink-0 truncate text-[var(--ink-muted)] @min-[80rem]/bar:inline">
+                        <span className="hidden min-w-0 shrink-[3] truncate text-[var(--ink-muted)] @min-[80rem]/bar:inline">
                           from {player.context.name}
                         </span>
                       )
                     )}
                   </div>
                 </div>
+
+                {savedSong && (
+                  // Above the button of the mini player, which lies over everything else.
+                  <span className="relative z-20 flex w-5 shrink-0">
+                    <SaveButton song={savedSong} className="[&_svg]:h-5 [&_svg]:w-5" />
+                  </span>
+                )}
               </>
             ) : (
               <>

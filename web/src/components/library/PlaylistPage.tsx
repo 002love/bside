@@ -62,6 +62,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
   const isDj = uri === DJ_URI;
+  const canEdit = playlist.can_edit && !isLiked && !isDj;
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
 
@@ -108,6 +109,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
       <ThingHeader
         uri={uri}
         name={name}
+        playlist={playlist}
         front={
           <ThingArt
             kind={isDj ? 'dj' : isLiked ? 'liked' : 'playlist'}
@@ -166,10 +168,19 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
               ? 'Press play, and the DJ picks the songs.'
               : isLiked
                 ? 'Songs you like are kept here.'
-                : 'There are no songs in it yet.'}
+                : canEdit
+                  ? 'Nothing here yet. Press the plus next to a song, then the check, and choose this playlist.'
+                  : 'This playlist is empty.'}
           </p>
         ) : (
-          <SongList songs={songs} contextUri={uri} layout="playlist" onNeed={list.need} />
+          <SongList
+            songs={songs}
+            contextUri={uri}
+            layout="playlist"
+            onNeed={list.need}
+            onRemove={canEdit ? list.remove : undefined}
+            onMove={canEdit && order === 'own' ? list.move : undefined}
+          />
         )}
       </div>
     </ThingPage>

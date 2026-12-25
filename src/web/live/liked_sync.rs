@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use chrono::Utc;
@@ -21,8 +21,10 @@ where
     Fut: std::future::Future<Output = Result<Vec<String>>>,
 {
     hub.set_liked_syncing(true);
+    let asked_at = Instant::now();
     match fetch.await {
         Ok(uris) => {
+            let uris = hub.with_liked_here(uris, asked_at);
             let now_ms = Utc::now().timestamp_millis();
             let db_path = db_path.to_path_buf();
             let uris_for_db = uris.clone();
@@ -114,6 +116,31 @@ mod tests {
         let reloaded = load_notification_hub(&db_path);
         assert_eq!(reloaded.liked_status().count, 2);
         assert_eq!(reloaded.liked_status().synced_at_ms, status.synced_at_ms);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn a_song_saved_during_a_sync_is_not_lost_again() {
+        let db_path = make_temp_db_path("liked-sync-here");
+        let hub = NotificationHub::default();
+        let (new, gone) = (
+            "spotify:track:new".to_string(),
+            "spotify:track:gone".to_string(),
+        );
+        let list = async {
+            hub.note_liked(std::slice::from_ref(&new), true);
+            hub.note_liked(std::slice::from_ref(&gone), false);
+            Ok(vec!["spotify:track:a".to_string(), gone.clone()])
+        };
+        apply_liked_sync(list, &db_path, &hub).await;
+
+        let stored = Database::open(&db_path)
+            .unwrap()
+            .liked_track_uris()
+            .unwrap();
+        assert!(stored.contains(&new) && !stored.contains(&gone));
+        assert_eq!(hub.liked_status().count, 2);
 
         let _ = std::fs::remove_file(&db_path);
     }

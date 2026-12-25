@@ -1,0 +1,111 @@
+import type { MouseEvent } from 'react';
+import { tellProblem } from '@/components/library/edit/notice';
+import { openPicker } from '@/components/library/edit/picker';
+import { saveSong } from '@/lib/libraryEdits';
+import { useSavedSong } from '@/lib/savedSongs';
+import { cn } from '@/lib/utils';
+
+export interface SaveButtonProps {
+  song: { uri: string; name: string; artistNames?: string | null; coverUrl?: string | null };
+  /** What the list says that the song comes from. Null where nothing says so: it is looked up then. */
+  isSaved?: boolean | null;
+  className?: string;
+  /** Rows show the plus under the pointer only. The check is always there. */
+  plusClassName?: string;
+}
+
+/**
+ * The plus next to a song. The first press puts it into Liked Songs and makes it a check, and the
+ * check opens the picker with all playlists. Nothing for files and podcasts, which Spotify does not
+ * keep there.
+ */
+export function SaveButton({ song, isSaved = null, className, plusClassName }: SaveButtonProps) {
+  const isIn = useSavedSong(song.uri, isSaved);
+  if (isIn === null) return null;
+
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (isIn) {
+      openPicker({
+        songUri: song.uri,
+        songName: song.name,
+        artistNames: song.artistNames,
+        coverUrl: song.coverUrl,
+        anchor: event.currentTarget,
+      });
+    } else {
+      saveSong(song.uri, true).catch(tellProblem);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      aria-label={isIn ? `Choose playlists for ${song.name}` : `Save ${song.name} to Liked Songs`}
+      aria-haspopup={isIn ? 'dialog' : undefined}
+      title={isIn ? 'Add to playlist' : 'Save to Liked Songs'}
+      onClick={handleClick}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={cn(
+        // The picture is small and the place to press is not.
+        'relative inline-flex shrink-0 cursor-pointer items-center justify-center after:absolute after:-inset-2.5 after:content-[""] focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none',
+        isIn ? 'text-[var(--accent-ember)]' : 'text-[var(--ink-secondary)] hover:text-white',
+        !isIn && plusClassName,
+        className,
+      )}
+    >
+      {isIn ? <CheckSign /> : <PlusSign />}
+    </button>
+  );
+}
+
+/**
+ * The same in a row, which needs the class `group`: the plus is there under the pointer and with
+ * the focus. It keeps its place, so nothing moves when it comes.
+ */
+export function RowSaveButton({ song }: Pick<SaveButtonProps, 'song'>) {
+  return (
+    <span className="flex w-[18px] shrink-0">
+      <SaveButton
+        song={song}
+        plusClassName="opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100"
+      />
+    </span>
+  );
+}
+
+const SIGN = 'h-[18px] w-[18px]';
+
+/** In Liked Songs or in a playlist. Takes the color of its text. */
+export function CheckSign({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={cn(SIGN, className)}
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="10.5" fill="currentColor" />
+      <path d="m7.6 12.4 3 3 5.8-6.4" stroke="#0b0b0e" strokeWidth="2.4" />
+    </svg>
+  );
+}
+
+export function PlusSign({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={cn(SIGN, className)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    >
+      <circle cx="12" cy="12" r="9.7" />
+      <path d="M12 7.8v8.4M7.8 12h8.4" />
+    </svg>
+  );
+}

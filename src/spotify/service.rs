@@ -18,6 +18,8 @@ const DEFAULT_PAUSE: Duration = Duration::from_secs(30);
 pub enum ServiceError {
     /// It does not exist, or this account may not see it.
     NotFound,
+    /// It is there, but this account may not change it.
+    NotAllowed,
     /// Too many requests. Nothing should be asked before the time is over.
     Busy(Duration),
     /// Spotify no longer knows this way of asking.
@@ -31,6 +33,7 @@ impl fmt::Display for ServiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound => f.write_str("Spotify does not have this, or does not show it to you"),
+            Self::NotAllowed => f.write_str("Spotify does not let you change this"),
             Self::Busy(pause) => write!(
                 f,
                 "Spotify wants bside to slow down. Try again in {} seconds",
@@ -52,6 +55,8 @@ impl std::error::Error for ServiceError {}
 pub(super) enum Payload {
     None,
     Json(Vec<u8>),
+    /// Changes of playlists. Spotify answers 400 to the same as JSON.
+    Protobuf(Vec<u8>),
 }
 
 /// Sends one request and never repeats it: a change that arrived would be made twice, and a
@@ -82,6 +87,26 @@ pub(super) async fn send_to_path(
     send(session, method, &format!("{base_url}{path}"), payload).await
 }
 
+/// Changes something. If there is no answer, the change may have been made all the same.
+pub(super) async fn send_change(
+    session: &Session,
+    path: &str,
+    payload: Payload,
+) -> Result<Bytes, ServiceError> {
+    send_to_path(session, Method::POST, path, payload)
+        .await
+        .map_err(refused_change)
+}
+
+/// What cannot be seen or is locked cannot be changed either; the lists bside changes are on the
+/// screen, so "not found" would be the wrong word.
+fn refused_change(err: ServiceError) -> ServiceError {
+    match err {
+        ServiceError::NotFound | ServiceError::Refused(401 | 405 | 423) => ServiceError::NotAllowed,
+        other => other,
+    }
+}
+
 async fn send_signed(
     session: &Session,
     method: Method,
@@ -102,16 +127,17 @@ async fn send_signed(
     if let Ok(client_token) = session.spclient().client_token().await {
         request = request.header(CLIENT_TOKEN, client_token);
     }
-    let body = match payload {
-        Payload::None => Vec::new(),
-        Payload::Json(body) => {
-            // Without a length the services answer 400.
-            request = request
-                .header(CONTENT_TYPE, "application/json")
-                .header(CONTENT_LENGTH, body.len());
-            body
-        }
+    let (kind, body) = match payload {
+        Payload::None => (None, Vec::new()),
+        Payload::Json(body) => (Some("application/json"), body),
+        Payload::Protobuf(body) => (Some("application/x-protobuf"), body),
     };
+    if let Some(kind) = kind {
+        // Without a length the services answer 400.
+        request = request
+            .header(CONTENT_TYPE, kind)
+            .header(CONTENT_LENGTH, body.len());
+    }
     let request = request
         .body(Bytes::from(body))
         .map_err(|err| ServiceError::NoAnswer(err.to_string()))?;
@@ -164,5 +190,9 @@ mod tests {
         );
         assert_eq!(refusal(StatusCode::NOT_FOUND, None), ServiceError::NotFound);
         assert_eq!(refusal(StatusCode::BAD_REQUEST, None), ServiceError::Refused(400));
+        assert_eq!(
+            refused_change(refusal(StatusCode::FORBIDDEN, None)),
+            ServiceError::NotAllowed
+        );
     }
 }

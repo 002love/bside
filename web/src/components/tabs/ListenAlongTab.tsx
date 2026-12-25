@@ -14,6 +14,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { AmbientArtGlow } from '@/components/ui/motion';
@@ -347,6 +348,14 @@ const LiveHostRow = memo(function LiveHostRow({
 
       {/* Actions */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <RowSaveButton
+          song={{
+            uri: friend.track_uri,
+            name: friend.track_name,
+            artistNames: friend.all_artists,
+            coverUrl: friend.cover_url,
+          }}
+        />
         <QueueButton trackUri={friend.track_uri} trackName={friend.track_name} />
         <ListenAlongButton
           userUri={friend.user_uri}

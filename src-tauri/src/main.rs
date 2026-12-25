@@ -8,6 +8,8 @@ use std::sync::{
 
 use bside::db::Database;
 use bside::web::{start_desktop_server, Autostart, EmbeddedServerHandle, ServerChoice, UiConfig};
+#[cfg(target_os = "macos")]
+use tauri::webview::PageLoadEvent;
 use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
@@ -24,6 +26,8 @@ use url::Url;
 mod arch;
 mod autostart;
 mod frames;
+#[cfg(target_os = "macos")]
+mod fullscreen;
 mod links;
 mod update;
 mod webkit;
@@ -117,7 +121,21 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
             "if (document.documentElement) { document.documentElement.dataset.softwareRenderer = '1'; } else { document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.softwareRenderer = '1'; }, { once: true }); }",
         );
     }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .initialization_script(fullscreen::PAGE_SCRIPT)
+            .on_page_load(|window, load| {
+                if load.event() == PageLoadEvent::Started {
+                    fullscreen::page_is_new(&window);
+                }
+            });
+    }
     let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    if let Err(err) = fullscreen::follow(&window) {
+        eprintln!("[warn] The player may stay open when the window leaves fullscreen: {err}");
+    }
     #[cfg(target_os = "linux")]
     {
         webkit::avoid_fullscreen_crash(app);
@@ -294,7 +312,12 @@ fn main() {
         }
     }
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(fullscreen::PageFullscreen::default())
+        .invoke_handler(tauri::generate_handler![fullscreen::page_fullscreen]);
+    let app = builder
         .plugin(
             tauri_plugin_single_instance::Builder::new()
                 .callback(|app, args, _cwd| {
@@ -320,6 +343,9 @@ fn main() {
                     && state.has_tray.load(Ordering::SeqCst)
                 {
                     api.prevent_close();
+                    #[cfg(target_os = "macos")]
+                    fullscreen::hide(window);
+                    #[cfg(not(target_os = "macos"))]
                     let _ = window.hide();
                 }
             }

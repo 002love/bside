@@ -4,6 +4,7 @@
 //! ever drops one of them the answer is `ServiceError::Outdated`, and the hash of the current web
 //! player has to be taken over.
 
+use futures_util::future::try_join_all;
 use http::Method;
 use librespot_core::session::Session;
 use serde_json::{Value, json};
@@ -57,10 +58,17 @@ const LIBRARY: Question = (
     "83c39c86ce0bd2f045ba068154ef1bf7a75483951fa1c7f1bf28a77b9540f38c",
 );
 
+const EDITABLE: Question = (
+    "editablePlaylists",
+    "d5c4b8096437dcc2ac9528c91dfcd299e35b747cda2f8f75d28f41f49c5092ba",
+);
+
 const ALBUM_SONGS: usize = 50;
 const LIBRARY_PAGE: usize = 50;
 /// Ends a list that never gets to its own total.
 const MAX_PAGES: usize = 40;
+/// Folders are asked about one by one. Whoever has more of them does without the last ones.
+const MAX_FOLDERS: usize = 40;
 
 /// What the library page of Spotify adds to the bare list of playlists.
 #[derive(Debug, Clone, Default)]
@@ -197,6 +205,77 @@ pub async fn playlist_looks(session: &Session) -> Result<PlaylistLooks, ServiceE
         }
     }
     Ok(looks)
+}
+
+/// The playlists one can change that have the song in them.
+pub async fn holding(session: &Session, song_uri: &str) -> Result<Vec<String>, ServiceError> {
+    let mut held = Vec::new();
+    let mut folders = vec![None];
+    let mut next = 0;
+    while next < folders.len() {
+        let level = &folders[next..];
+        let answers = try_join_all(
+            level
+                .iter()
+                .map(|folder| editable_items(session, song_uri, folder.as_deref())),
+        )
+        .await?;
+        next = folders.len();
+        for item in answers.iter().flatten() {
+            match editable_item(item) {
+                Some(Editable::Holding(uri)) => held.push(uri),
+                Some(Editable::Folder(uri)) if folders.len() <= MAX_FOLDERS => {
+                    folders.push(Some(uri));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(held)
+}
+
+async fn editable_items(
+    session: &Session,
+    song_uri: &str,
+    folder_uri: Option<&str>,
+) -> Result<Vec<Value>, ServiceError> {
+    let mut found_items: Vec<Value> = Vec::new();
+    for _ in 0..MAX_PAGES {
+        let mut variables = json!({
+            "offset": found_items.len(),
+            "limit": LIBRARY_PAGE,
+            "textFilter": "",
+            "uris": [song_uri],
+        });
+        if let Some(folder_uri) = folder_uri {
+            variables["folderUri"] = json!(folder_uri);
+        }
+        let data = ask(session, EDITABLE, variables).await?;
+        let playlists = found(&data, "/me/editablePlaylists")?;
+        let page = items(playlists, "/items");
+        found_items.extend_from_slice(page);
+        if page.is_empty() || found_items.len() >= total(playlists, found_items.len()) {
+            break;
+        }
+    }
+    Ok(found_items)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Editable {
+    /// A playlist with the song.
+    Holding(String),
+    Folder(String),
+}
+
+fn editable_item(item: &Value) -> Option<Editable> {
+    let thing = at(item, "/item/data");
+    let uri = text(thing, "/uri")?.to_string();
+    match text(thing, "/__typename")? {
+        "Folder" => Some(Editable::Folder(uri)),
+        "Playlist" if at(item, "/curates") == true => Some(Editable::Holding(uri)),
+        _ => None,
+    }
 }
 
 async fn library_items(session: &Session, filter: &str) -> Result<Vec<Value>, ServiceError> {
@@ -631,6 +710,25 @@ mod tests {
 
     fn sample(text: &str) -> Value {
         answer_data(text.as_bytes()).expect("an answer")
+    }
+
+    #[test]
+    fn only_playlists_with_the_song_count_as_holding_it() {
+        let item = |kind: &str, uri: &str, curates: bool| {
+            let thing = json!({ "__typename": kind, "uri": uri, "name": "One" });
+            editable_item(&json!({ "item": { "data": thing }, "pinned": false, "curates": curates }))
+        };
+        assert_eq!(
+            item("Playlist", "spotify:playlist:one", true),
+            Some(Editable::Holding("spotify:playlist:one".to_string()))
+        );
+        assert_eq!(item("Playlist", "spotify:playlist:two", false), None);
+        assert_eq!(
+            item("Folder", "spotify:user:sam:folder:aa", false),
+            Some(Editable::Folder("spotify:user:sam:folder:aa".to_string()))
+        );
+        assert_eq!(item("PseudoPlaylist", "spotify:collection:tracks", true), None);
+        assert_eq!(editable_item(&Value::Null), None);
     }
 
     #[test]

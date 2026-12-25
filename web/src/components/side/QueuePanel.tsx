@@ -144,12 +144,13 @@ const QueueSong = memo(function QueueSong({
 }) {
   return (
     <SongRow
+      uri={uri}
       name={name}
       artist={artist}
       coverUrl={coverUrl}
       onPlay={onPlay && (() => onPlay(uri))}
       onMenu={(event) => onMenu(event, { trackUri: uri, trackName: name })}
-      end={
+      extra={
         adderName && (
           <span className="flex shrink-0">
             <UserAvatar

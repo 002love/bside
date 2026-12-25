@@ -3,7 +3,7 @@ import { formatDuration } from '@/lib/utils';
 import type { LibraryErrorCode } from '@/types/library';
 
 export const songCount = (count: number): string =>
-  `${count.toLocaleString('en-US')} ${count === 1 ? 'song' : 'songs'}`;
+  count === 0 ? 'No songs' : `${count.toLocaleString('en-US')} ${count === 1 ? 'song' : 'songs'}`;
 
 export const playCount = (count: number): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'play' : 'plays'}`;
@@ -72,6 +72,10 @@ export function problemText(error: LibraryErrorCode, thing: string): string {
       return `Spotify has no such ${thing}.`;
     case 'unauthenticated':
       return 'Sign in to Spotify to see this.';
+    case 'not_allowed':
+      return 'Spotify does not allow this.';
+    case 'not_kept':
+      return 'bside could not store this on the server.';
     case 'spotify_failed':
       return 'Spotify did not answer.';
   }

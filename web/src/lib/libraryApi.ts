@@ -22,6 +22,10 @@ export const SONGS_PER_REQUEST = 200;
 
 export const LIBRARY_URL = '/api/library';
 export const SAVED_URL = '/api/library/saved';
+/** Which of these songs are in Liked Songs. Up to 200 at once. */
+export const likedUrl = (uris: readonly string[]) => url('/api/library/liked', { uris: uris.join() });
+/** Which own playlists have the song. */
+export const holdingUrl = (songUri: string) => url('/api/library/holding', { uri: songUri });
 
 type Params = Record<string, string | number>;
 
@@ -46,7 +50,7 @@ function has(value: unknown, ...lists: string[]): value is Record<string, unknow
   return lists.every((key) => Array.isArray((value as Record<string, unknown>)[key]));
 }
 
-export const isLibrary = (value: unknown): value is Library => has(value, 'entries');
+export const isLibrary = (value: unknown): value is Library => has(value, 'entries', 'pins');
 export const isSaved = (value: unknown): value is Saved => has(value, 'albums', 'artists');
 const hasPeople = (value: Record<string, unknown>) => has(value.people, 'friends');
 export const isPlaylistDetails = (value: unknown): value is PlaylistDetails =>
@@ -59,6 +63,12 @@ export const isSongList = (value: unknown): value is ListPart<Song> => has(value
 export const isAlbumList = (value: unknown): value is ListPart<AlbumCard> => has(value, 'items');
 export const isSearchResults = (value: unknown): value is SearchResults =>
   has(value) && ['songs', 'artists', 'albums', 'playlists'].every((key) => has(value[key], 'items'));
+
+export interface Holding {
+  /** Addresses of playlists the account may change. */
+  playlists: string[];
+}
+export const isHolding = (value: unknown): value is Holding => has(value, 'playlists');
 
 /** Every playlist of `entries`, the ones in folders as well. */
 export function allPlaylists(entries: readonly LibraryEntry[]): LibraryPlaylist[] {
@@ -79,6 +89,8 @@ const ERROR_CODES: readonly string[] = [
   'busy',
   'outdated',
   'spotify_failed',
+  'not_allowed',
+  'not_kept',
 ] satisfies LibraryErrorCode[];
 
 /** Why a request to the library failed. No answer at all counts as Spotify not answering. */

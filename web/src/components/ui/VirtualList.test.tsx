@@ -194,6 +194,13 @@ describe('VirtualList', () => {
 
 describe('virtualized library views', () => {
   const props = { selectedUsers: [], days: null, refreshTick: 4, avatarMap: {} };
+  /** The rows ask on their own which songs are saved, whenever they like. That is not counted. */
+  const serve = (fetch: (url: string) => Promise<Response>) =>
+    vi.stubGlobal('fetch', (url: string) =>
+      url.startsWith('/api/library/liked')
+        ? Promise.resolve(Response.json({ saved: [] }))
+        : fetch(url),
+    );
 
   it('hydrates a focused playlist, then keeps a 5000-item gallery small and skips rebuilds', async () => {
     const contexts = Array.from({ length: 5000 }, (_, i) => ({
@@ -205,7 +212,7 @@ describe('virtualized library views', () => {
       .mockResolvedValueOnce(Response.json(contexts))
       .mockResolvedValueOnce(Response.json(tracks))
       .mockResolvedValueOnce(Response.json(contexts));
-    vi.stubGlobal('fetch', fetch);
+    serve(fetch);
     const url = contextsUrl(null, null);
     await loadResource(url, isContextList);
     const focused = cachedResource(url, isContextList)![200];
@@ -274,7 +281,7 @@ describe('virtualized library views', () => {
       .mockResolvedValueOnce(Response.json(page))
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(Response.json({ ...page, items: [], has_more: false, offset: 50 }));
-    vi.stubGlobal('fetch', fetch);
+    serve(fetch);
     let intersect: () => void;
     vi.stubGlobal('IntersectionObserver', class {
       constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
