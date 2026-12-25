@@ -174,7 +174,7 @@ impl PlayerHub {
             .resolve_session_and_device(req.device_id.as_deref())
             .await?;
         self.changes_song_by_hand();
-        spotify_player::play_with_context_fallback(&session, &device_id, &req).await?;
+        spotify_player::play(&session, &device_id, &req).await?;
         Ok((device_id, self.snapshot().await))
     }
 
