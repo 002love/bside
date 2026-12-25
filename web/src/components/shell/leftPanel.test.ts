@@ -7,12 +7,12 @@ import { LIKED_SONGS_URI } from '@/types/library';
 import {
   countSongs,
   panelRows,
-  readOpenFolders,
   stepInTree,
   stripRows,
   useLeftPanel,
   type LeftPanelResult,
 } from './leftPanel';
+import { readOpenFolders } from '@/components/library/openFolders';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

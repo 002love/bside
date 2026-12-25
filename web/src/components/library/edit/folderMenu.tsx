@@ -21,7 +21,10 @@ export interface MenuHandlers {
 
 export interface EntryMenu {
   /** At the pointer. The menu of the browser stays where there is nothing to choose. */
-  openAt: (event: MouseEvent, items: ContextMenuEntry[]) => void;
+  openAt: (
+    place: MouseEvent | { x: number; y: number },
+    items: ContextMenuEntry[],
+  ) => void;
   /** Next to something, for those who use the keyboard. */
   openNextTo: (element: Element, items: ContextMenuEntry[]) => void;
   /** Both for something that takes the focus itself, like a tile. */
@@ -39,10 +42,11 @@ export const isMenuKey = (event: Pick<KeyboardEvent, 'key' | 'shiftKey'>): boole
 export function useEntryMenu(): EntryMenu {
   const [opened, setOpened] = useState<OpenedMenu | null>(null);
   const close = useCallback(() => setOpened(null), []);
-  const openAt = useCallback((event: MouseEvent, items: ContextMenuEntry[]) => {
+  const openAt = useCallback<EntryMenu['openAt']>((place, items) => {
     if (items.length === 0) return;
-    event.preventDefault();
-    setOpened({ x: event.clientX, y: event.clientY, items, isFromKeyboard: false });
+    if ('preventDefault' in place) place.preventDefault();
+    const { x, y } = 'clientX' in place ? { x: place.clientX, y: place.clientY } : place;
+    setOpened({ x, y, items, isFromKeyboard: false });
   }, []);
   const openNextTo = useCallback((element: Element, items: ContextMenuEntry[]) => {
     if (items.length === 0) return;

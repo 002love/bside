@@ -1004,6 +1004,7 @@ function AppShell() {
           activeTab={activeTab}
           onTabChange={handleNavigateTab}
           hiddenOnPhones={focusedContextUri != null}
+          hasShortControls={section.key === 'library'}
         >
           {isLibraryKey(activeTab) ? (
             <LibrarySort view={activeTab} />

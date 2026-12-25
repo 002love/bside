@@ -190,7 +190,7 @@ export function PanelFrame({
 
 /** The fullscreen player is a dialog as well, but lies below the panel. */
 const ON_TOP_OF_PANEL =
-  '[role="dialog"]:not(.lyrics-fullscreen), .bside-popover:not(.panel-over)';
+  '[role="dialog"]:not(.lyrics-fullscreen), [role="menu"], .bside-popover:not(.panel-over)';
 
 /** A panel over the page. Escape and a press beside it put it away; the player bar stays free. */
 function PanelOver({

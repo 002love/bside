@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { setFolderOpen, useOpenFolders } from '@/components/library/openFolders';
 import type { ThingArtKind } from '@/components/library/ThingArt';
 import { allPlaylists, panelEntries } from '@/lib/libraryApi';
 import {
@@ -10,7 +11,6 @@ import {
 } from '@/types/library';
 
 const PANEL_KEY = 'bside:left-panel';
-const FOLDERS_KEY = 'bside:open-folders';
 
 /** Liked Songs, the DJ, a playlist or a folder in the panel on the left. */
 export interface PanelRow {
@@ -167,15 +167,6 @@ export function stepInTree(
   }
 }
 
-export function readOpenFolders(saved: string | null): Set<string> {
-  try {
-    const ids: unknown = JSON.parse(saved ?? '[]');
-    return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-
 function read(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
@@ -212,7 +203,7 @@ export interface LeftPanelResult {
  */
 export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
   const [isShrunk, setIsShrunk] = useState(() => read(PANEL_KEY) === 'strip');
-  const [openFolders, setOpenFolders] = useState(() => readOpenFolders(read(FOLDERS_KEY)));
+  const openFolders = useOpenFolders();
   const [isOver, setIsOver] = useState(false);
   const [hadRoom, setHadRoom] = useState(hasRoom);
   if (hadRoom !== hasRoom) {
@@ -221,16 +212,6 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
   }
 
   const closeOver = useCallback(() => setIsOver(false), []);
-
-  const setFolder = useCallback((id: string, isOpen: (prev: boolean) => boolean) => {
-    setOpenFolders((prev) => {
-      const next = new Set(prev);
-      if (isOpen(prev.has(id))) next.add(id);
-      else next.delete(id);
-      save(FOLDERS_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
 
   const shrink = useCallback(() => {
     if (!hasRoom) {
@@ -243,7 +224,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
 
   const expand = useCallback(
     (folderId?: string) => {
-      if (folderId) setFolder(folderId, () => true);
+      if (folderId) setFolderOpen(folderId, true);
       if (!hasRoom) {
         setIsOver(true);
         return;
@@ -251,7 +232,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
       setIsShrunk(false);
       save(PANEL_KEY, 'full');
     },
-    [hasRoom, setFolder],
+    [hasRoom],
   );
 
   const setStrip = useCallback(
@@ -259,7 +240,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
     [shrink, expand],
   );
 
-  const toggleFolder = useCallback((id: string) => setFolder(id, (prev) => !prev), [setFolder]);
+  const toggleFolder = useCallback((id: string) => setFolderOpen(id), []);
 
   return {
     isStrip: isShrunk || !hasRoom,

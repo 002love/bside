@@ -14,6 +14,8 @@ import {
   foldersAt,
   type LibraryItem,
 } from '@/components/library/LibraryItems';
+import { EmptyRows, LibraryList } from '@/components/library/LibraryList';
+import { listRows } from '@/components/library/LibraryListRows';
 import { LibraryNotice } from '@/components/library/LibraryNotice';
 import {
   inOrder,
@@ -32,9 +34,11 @@ import {
   PlaylistTile,
 } from '@/components/library/LibraryTiles';
 import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
+import { useOpenFolders } from '@/components/library/openFolders';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
 import type { LibraryKey } from '@/hooks/useAppRouter';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import { DJ_URI, type Library, type LibraryFolder, type Saved } from '@/types/library';
 
@@ -95,7 +99,7 @@ function useFolderPath(): [readonly string[], (path: readonly string[]) => void]
 export function LibraryPage({ view }: { view: LibraryKey }) {
   return (
     <div className="@container">
-      <div className="px-6 pt-2 pb-10 @xl:px-8">
+      <div className="px-6 pt-2 pb-10 max-sm:px-5 max-sm:pt-0 @xl:px-8">
         <Kept view={view} />
       </div>
     </div>
@@ -110,15 +114,19 @@ function Kept({ view }: { view: LibraryKey }) {
   const [path, setPath] = useFolderPath();
   const top = useRef<HTMLDivElement>(null);
   const playlistActions = usePlaylistActions();
-  const { menuOf, menu } = useEntryMenu();
+  const { menuOf, openAt, menu } = useEntryMenu();
+  const openFolders = useOpenFolders();
+  // There is no panel with the playlists on phones, so this page is that as well.
+  const isList = useIsPhone() && (view === 'library' || view === 'library-playlists');
   const pinned = useMemo(
     () => new Set(library.data?.pins.map(({ uri }) => uri)),
     [library.data],
   );
 
   const folders = useMemo(
-    () => foldersAt(library.data?.entries ?? [], path),
-    [library.data, path],
+    // Folders open in place in the list.
+    () => (isList ? [] : foldersAt(library.data?.entries ?? [], path)),
+    [isList, library.data, path],
   );
   const folder = folders.at(-1) ?? null;
   const items = useMemo(
@@ -126,6 +134,20 @@ function Kept({ view }: { view: LibraryKey }) {
     [folder, view, library.data, saved.data],
   );
   const sorted = useMemo(() => inOrder(items, order, playedAt ?? NEVER), [items, order, playedAt]);
+  const hasLiked = view === 'library' && folder === null && library.data !== null;
+  const rows = useMemo(
+    () =>
+      isList
+        ? listRows({
+            items,
+            pins: library.data?.pins ?? [],
+            openFolders,
+            hasLiked,
+            sort: (level) => inOrder(level, order, playedAt ?? NEVER),
+          })
+        : [],
+    [isList, items, library.data, openFolders, hasLiked, order, playedAt],
+  );
 
   const needed = [
     ...(view === 'library' || view === 'library-playlists' ? [library] : []),
@@ -135,6 +157,7 @@ function Kept({ view }: { view: LibraryKey }) {
   const isLoading =
     needed.some((answer) => answer.isLoading) || (order === 'played' && playedAt === null);
   if (isLoading) {
+    if (isList) return <EmptyRows />;
     return (
       <LibraryGrid
         items={SOON}
@@ -156,7 +179,6 @@ function Kept({ view }: { view: LibraryKey }) {
     setPath(way.map(({ id }) => id));
     top.current?.scrollIntoView({ block: 'start' });
   };
-  const hasLiked = view === 'library' && folder === null && library.data !== null;
   const isEmpty = sorted.length === 0 && !hasLiked;
   // Next to Liked Songs in every order.
   const shown = hasLiked ? [DJ, ...sorted] : sorted;
@@ -170,6 +192,16 @@ function Kept({ view }: { view: LibraryKey }) {
         ) : (
           <LibraryNotice>{EMPTY[view]}</LibraryNotice>
         )
+      ) : isList ? (
+        <LibraryList
+          rows={rows}
+          likedTotal={library.data?.liked_total ?? null}
+          onMenu={(row, place) => {
+            const { item } = row;
+            if (item.type === 'folder') openAt(place, folderActions(item.folder));
+            else if (item.type === 'thing' && item.card) openAt(place, playlistActions(item.card));
+          }}
+        />
       ) : (
         <LibraryGrid
           items={shown}
@@ -269,20 +301,21 @@ export function LibrarySort({ view }: { view: LibraryKey }) {
   const { data } = useLibrary();
   const hasFolders = view === 'library' || view === 'library-playlists';
   return (
-    <div className="flex items-center gap-6">
+    <div className="flex items-center gap-6 max-sm:-mr-2.5 max-sm:flex-row-reverse max-sm:gap-0">
       {hasFolders && data && (
         <NewButton
           findFolder={() => foldersAt(data.entries, recallPath()).at(-1)?.id ?? null}
-          className="tactile-press flex h-10 items-center gap-2 rounded-[4px] text-[14px] text-[var(--ink-secondary)]"
+          className="tactile-press flex h-10 items-center gap-2 rounded-[4px] text-[14px] text-[var(--ink-secondary)] max-sm:h-11 max-sm:w-11 max-sm:justify-center"
         >
-          <Plus aria-hidden="true" className="h-[18px] w-[18px]" />
-          New
+          <Plus aria-hidden="true" className="h-[18px] w-[18px] max-sm:h-[26px] max-sm:w-[26px]" />
+          <span className="max-sm:hidden">New</span>
         </NewButton>
       )}
       <LibraryOrderSelect
         label={`Order of ${ORDERED[view]}`}
         value={order}
         options={LIBRARY_ORDERS}
+        isShort
         onChange={setLibraryOrder}
       />
     </div>

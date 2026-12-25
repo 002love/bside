@@ -65,7 +65,15 @@ export function TilePlay({
 const FACES = 3;
 
 /** Friends who play from `uri` right now. */
-export function TileFaces({ uri }: { uri: string }) {
+export function LiveFaces({
+  uri,
+  className,
+  faceClassName,
+}: {
+  uri: string;
+  className?: string;
+  faceClassName?: string;
+}) {
   const { liveFriends, avatarMap } = useLibraryPeople();
   const here = liveFriends.filter((friend) => canonicalLiveContextUri(friend) === uri);
   if (here.length === 0) return null;
@@ -73,7 +81,7 @@ export function TileFaces({ uri }: { uri: string }) {
   return (
     <span
       title={`${names} ${here.length === 1 ? 'is' : 'are'} playing this now`}
-      className="absolute right-2.5 bottom-2.5 flex -space-x-2"
+      className={cn('flex -space-x-2', className)}
     >
       {here.slice(0, FACES).map((friend) => (
         <UserAvatar
@@ -84,13 +92,18 @@ export function TileFaces({ uri }: { uri: string }) {
           }
           isLive
           ringColor="var(--accent-ember)"
-          className="h-[34px] w-[34px]"
+          className={cn('h-[34px] w-[34px]', faceClassName)}
           disableCrossfade
         />
       ))}
     </span>
   );
 }
+
+/** The same in the corner of a cover. */
+export const TileFaces = ({ uri }: { uri: string }) => (
+  <LiveFaces uri={uri} className="absolute right-2.5 bottom-2.5" />
+);
 
 /** Stands behind the name of a pinned playlist. */
 export function PinSign() {
