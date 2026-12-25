@@ -445,6 +445,14 @@ async fn the_demo_has_a_library_and_pages_to_go_to() {
     .await;
     assert_eq!(played["player"]["context"]["context_type"], "liked_songs");
     assert_eq!(played["player"]["queued"], 0);
+    let (_, played) = post(
+        &app,
+        "/api/player/play",
+        json!({ "context_uri": "spotify:playlist:37i9dQZF1EYkqdzj48dyYq" }),
+    )
+    .await;
+    assert_eq!(played["player"]["context"]["context_type"], "dj");
+    assert!(played["player"]["track"].is_object());
 
     let results = get(&app, "/api/search?q=tame%20impala").await;
     assert_eq!(results["top"]["type"], "artist");

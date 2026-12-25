@@ -17,6 +17,7 @@
 - Three parts from left to right: the own library, the page, and a compact panel with queue, friends and history. Only the frame knows where a part is and how wide. A second look would be another frame around the same parts.
 - A new page never asks for the size of the window. Its place is a container: use `@container/page` steps like `@3xl/page:`. The one exception is the page of a party, whose big screen has to get out of it.
 - The left panel is the sections and, below a hairline, everything one has in the library, with folders that open in place. Shrunk it is a strip of covers with tooltips. Under 1100px it is always the strip, and opens over the page.
+- Spotify's DJ stands below Liked Songs, there and in the Library. It has no page, so pressing it plays or pauses it, and a play sign under the pointer says so.
 - The right panel stands next to the page from 1280px. Below that, and over the fullscreen player, it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
 - Both can be resized by their inner edge (`PanelEdge.tsx`), which shows nothing but a lighter hairline. The page keeps 480px, and the right panel gives way first. During a drag the width goes straight to the element, never through React.
 - What the panels look like is remembered on the computer. A narrow window changes what is shown, never what was chosen.

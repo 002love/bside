@@ -1,4 +1,5 @@
 import { allPlaylists } from '@/lib/libraryApi';
+import { DJ_URI } from '@/types/library';
 import type {
   AlbumCard,
   AlbumKind,
@@ -52,8 +53,10 @@ export function folderDetail(folder: LibraryFolder): string {
   return count === 0 ? 'Empty' : countOf(count, 'playlist');
 }
 
+/** Without the DJ, which has a place of its own. */
 export function entryItems(entries: readonly LibraryEntry[]): LibraryItem[] {
-  return entries.map((entry) =>
+  const shown = entries.filter((entry) => entry.type === 'folder' || entry.uri !== DJ_URI);
+  return shown.map((entry) =>
     entry.type === 'folder'
       ? { type: 'folder', key: `folder:${entry.id}`, name: entry.name, folder: entry }
       : {
