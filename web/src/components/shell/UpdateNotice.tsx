@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { CircleArrowUp, X } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useUpdates } from '@/hooks/useUpdates';
 import { installPercent } from '@/lib/updatesApi';
 import { cn } from '@/lib/utils';
@@ -21,12 +22,12 @@ function noticeText({ latest, install }: UpdateStatus): string {
   }
 }
 
-/** One quiet line about a new version, until it is installed or hidden. */
+/** One quiet line about a new version, until it is installed or hidden. In the strip it is an icon. */
 export function UpdateNotice({
   layout,
   onOpenAbout,
 }: {
-  layout: 'sidebar' | 'bar';
+  layout: 'sidebar' | 'strip' | 'bar';
   /** Opens the page in settings with the command to run. */
   onOpenAbout: () => void;
 }) {
@@ -35,6 +36,10 @@ export function UpdateNotice({
   const phase = shown?.install.phase;
   const isInstalling = phase === 'downloading' || phase === 'installing';
   const error = shown?.install.phase === 'failed' ? shown.install.error : null;
+
+  if (layout === 'strip') {
+    return shown && <StripNotice status={shown} onOpenAbout={onOpenAbout} />;
+  }
 
   const isSidebar = layout === 'sidebar';
   const controlClass = cn(CONTROL_CLASS, isSidebar ? 'h-8' : 'h-10');
@@ -123,5 +128,33 @@ export function UpdateNotice({
         </button>
       )}
     </div>
+  );
+}
+
+/** The settings it opens say what to do. */
+function StripNotice({ status, onOpenAbout }: { status: UpdateStatus; onOpenAbout: () => void }) {
+  const text = status.install.phase === 'idle' ? `bside ${noticeText(status)}` : noticeText(status);
+  const percent = installPercent(status.install);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          aria-haspopup="dialog"
+          aria-label={text}
+          className="tactile-press-icon inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none"
+        >
+          {percent ? (
+            <span className="text-[12px] tabular-nums">{percent}</span>
+          ) : (
+            <CircleArrowUp aria-hidden="true" className="h-5 w-5" />
+          )}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="right" className="text-[13px]">
+        {text}
+      </TooltipContent>
+    </Tooltip>
   );
 }

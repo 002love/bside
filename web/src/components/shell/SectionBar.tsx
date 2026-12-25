@@ -1,6 +1,5 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { Section } from '@/components/shell/sections';
-import { SegmentedControl } from '@/components/ui/segmented';
 import type { NavKey } from '@/hooks/useAppRouter';
 import { cn } from '@/lib/utils';
 
@@ -14,7 +13,10 @@ export interface SectionBarProps {
   children?: ReactNode;
 }
 
-/** Title of a section with several pages, its page switch, and the controls they share. */
+/**
+ * Title of a section with several pages, those pages as words beside it, and the controls they share.
+ * The words scroll sideways where there is no room; the controls go below them before that is needed.
+ */
 export const SectionBar = memo(function SectionBar({
   section,
   activeTab,
@@ -22,24 +24,50 @@ export const SectionBar = memo(function SectionBar({
   hiddenOnPhones,
   children,
 }: SectionBarProps) {
+  const wordsRef = useRef<HTMLElement>(null);
+
+  // The open page has to be among the words one sees, also when it was opened from elsewhere.
+  useLayoutEffect(() => {
+    const words = wordsRef.current!;
+    const active = words.querySelector<HTMLElement>('[aria-current]');
+    if (!active) return;
+    const box = words.getBoundingClientRect();
+    const word = active.getBoundingClientRect();
+    if (word.left >= box.left && word.right <= box.right) return;
+    words.scrollLeft += word.left - box.left - (box.width - word.width) / 2;
+  }, [activeTab]);
+
   return (
     <header
       className={cn(
-        'flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 px-6 pt-6 pb-4 lg:px-8',
+        'flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 pt-3 pb-4 lg:px-8 lg:pt-1 lg:pb-5',
         hiddenOnPhones && 'max-md:hidden',
       )}
     >
-      <div className="flex items-center gap-4 max-sm:w-full max-sm:justify-between">
-        <h1 className="font-display text-[26px] leading-tight font-bold tracking-[-0.03em] text-white">
+      <div className="flex min-w-0 flex-[1_1_240px] items-center gap-8 max-sm:basis-full max-sm:gap-6">
+        <h1 className="font-display text-[34px] leading-none font-bold tracking-[-0.03em] text-white max-sm:text-[28px]">
           {section.label}
         </h1>
-        <SegmentedControl
+        <nav
+          ref={wordsRef}
           aria-label={`Pages in ${section.label}`}
-          value={activeTab}
-          options={section.tabs}
-          onChange={onTabChange}
-          className="sm:[&_button]:px-4 [&_button]:px-3 [&_button]:text-[13px] max-sm:[&_button]:h-10"
-        />
+          className="flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {section.tabs.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              aria-current={value === activeTab ? 'page' : undefined}
+              onClick={() => onTabChange(value)}
+              className={cn(
+                'h-10 shrink-0 cursor-pointer rounded-[6px] text-[14px] whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-inset',
+                value === activeTab ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </div>
       {children}
     </header>

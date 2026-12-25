@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { buildPeople } from '@/components/friend/people';
+import { isLibrary, LIBRARY_URL } from '@/lib/libraryApi';
 import {
   buildApiUrl,
   canonicalLiveContextUri,
@@ -50,6 +51,7 @@ export async function warmPages(input: WarmPagesInput, isActive: () => boolean):
     window.matchMedia('(max-width: 767px)').matches;
 
   const steps: (() => Promise<unknown>)[] = [
+    () => prefetchResource(LIBRARY_URL, isLibrary, DEFAULT_STALE_TIME_MS),
     async () => {
       const contexts = await prefetchResource(
         contextsUrl(null, days),

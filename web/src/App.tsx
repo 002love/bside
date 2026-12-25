@@ -2,12 +2,12 @@ import {
   Activity,
   startTransition,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type MouseEvent,
 } from 'react';
 import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -17,6 +17,7 @@ import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { DownloadDialog } from '@/components/demo/DownloadDialog';
 import { JamDoor, type JamInvite } from '@/components/jam/JamDoor';
+import { useMatches } from '@/components/jam/useMatches';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { FiltersPopover } from '@/components/FiltersPopover';
@@ -29,12 +30,23 @@ import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SearchPage } from '@/components/library/SearchPage';
 import { SidePanel } from '@/components/side/SidePanel';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
+import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
+import { PagePlace } from '@/components/shell/PagePlace';
+import { PanelFrame } from '@/components/shell/PanelFrame';
 import { ScopeControl } from '@/components/shell/ScopeControl';
 import { SectionBar } from '@/components/shell/SectionBar';
-import { Sidebar } from '@/components/shell/Sidebar';
+import { isSearchShortcut } from '@/components/shell/searchShortcut';
+import { Sidebar, type SidebarLayout } from '@/components/shell/Sidebar';
+import { TopBar } from '@/components/shell/TopBar';
 import { UpdateNotice } from '@/components/shell/UpdateNotice';
-import { SECTIONS, sectionOf, type SectionKey } from '@/components/shell/sections';
+import {
+  isRoomPage,
+  SECTIONS,
+  sectionOf,
+  tabBarSection,
+  type SectionKey,
+} from '@/components/shell/sections';
 import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
@@ -42,7 +54,6 @@ import type { FriendOption } from '@/components/FriendMultiSelect';
 import { LyricsPage } from '@/components/lyrics/LyricsPage';
 import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
-import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
@@ -105,6 +116,11 @@ const LIBRARY_KEYS: readonly NavKey[] = [
   'library-albums',
   'library-artists',
 ] satisfies LibraryKey[];
+/** From here on there is a panel on the left. Below that bside looks like on a phone. */
+const DESKTOP = '(min-width: 1024px)';
+/** Room for the whole left panel, and for the right one, next to a page. */
+const LEFT_ROOM = '(min-width: 1100px)';
+const RIGHT_ROOM = '(min-width: 1280px)';
 const isLibraryKey = (tab: NavKey): tab is LibraryKey => LIBRARY_KEYS.includes(tab);
 /** Heavy core tabs kept mounted via React 19 <Activity> after first visit for instant switching. */
 const KEPT_ALIVE_TABS = new Set<NavKey>(['playlists', 'history', 'overview', 'overlap']);
@@ -122,8 +138,14 @@ function AppShell() {
     replaceWithPlaylist,
     navigateFriend: routeToFriend,
     navigateThing: routeToThing,
+    navigateSearch: routeToSearch,
     clearPlaylistContext,
     clearJamLink,
+    stepKey,
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
   } = useAppRouter();
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeKey>(DEFAULT_TIMEFRAME);
@@ -164,41 +186,59 @@ function AppShell() {
   const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
   const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
 
-  // Lyrics in the window lie over the page. Going anywhere, also to that very page, puts them away.
+  const isDesktop = useMatches(DESKTOP);
+  const isRoom = isRoomPage(activeTab);
+  const hasLeftRoom = useMatches(LEFT_ROOM);
+  const leftPanel = useLeftPanel(hasLeftRoom);
+  const sidePanel = useSidePanel(useMatches(RIGHT_ROOM), nowPlayingOpen, isRoom);
+  const { closeOver: closeLeftOver } = leftPanel;
+  const { closeOver: closeRightOver } = sidePanel;
+
   const [lyricsPageOpen, setLyricsPageOpen] = useState(false);
+  /** Whatever lies over the page has done its part once somebody goes on, also to that very page. */
+  const uncoverPage = useCallback(() => {
+    setLyricsPageOpen(false);
+    setNowPlayingOpen(false);
+    closeLeftOver();
+    closeRightOver();
+  }, [closeLeftOver, closeRightOver]);
   const navigateTab = useCallback(
     (tab: NavKey) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToTab(tab);
     },
-    [routeToTab],
+    [uncoverPage, routeToTab],
   );
   const navigatePlaylist = useCallback(
     (contextUri: string) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToPlaylist(contextUri);
     },
-    [routeToPlaylist],
+    [uncoverPage, routeToPlaylist],
   );
   const navigateFriend = useCallback(
     (friendUri: string | null) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToFriend(friendUri);
     },
-    [routeToFriend],
+    [uncoverPage, routeToFriend],
   );
   const navigateThing = useCallback(
     (uri: string) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToThing(uri);
     },
-    [routeToThing],
+    [uncoverPage, routeToThing],
+  );
+  const navigateSearch = useCallback(
+    (text: string) => {
+      uncoverPage();
+      routeToSearch(text);
+    },
+    [uncoverPage, routeToSearch],
   );
   // The back button and links from outside go around the ones above.
-  useEffect(
-    () => setLyricsPageOpen(false),
-    [activeTab, focusedContextUri, focusedFriendUri, jamLink, thingUri],
-  );
+  useEffect(uncoverPage, [uncoverPage, stepKey]);
   // It stays under the fullscreen player until that one is there in full, and is back at once when it
   // leaves. Otherwise the page below both would flash up in between.
   const [nowPlayingCovers, setNowPlayingCovers] = useState(false);
@@ -244,8 +284,6 @@ function AppShell() {
     invalidateResourceCache();
     setRefreshTick((t) => t + 1);
   }, []);
-
-  const sidePanel = useSidePanel();
 
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
@@ -314,7 +352,6 @@ function AppShell() {
     clearResourceCache();
     void live.pollNow();
   }, [live]);
-  const { openTrackMenu, contextMenu: sidebarContextMenu } = useTrackContextMenu();
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
   const section = sectionOf(activeTab);
   const sectionKey = section?.key ?? null;
@@ -336,6 +373,19 @@ function AppShell() {
     },
     [navigateTab],
   );
+
+  const [isSearchWanted, setIsSearchWanted] = useState(false);
+  const handleSearchFocused = useCallback(() => setIsSearchWanted(false), []);
+  /** Puts away what covers the search field and goes to it. The page stays until something is typed. */
+  const goToSearchField = useCallback(() => {
+    uncoverPage();
+    setSettingsOpen(false);
+    setFiltersOpen(false);
+    if (isRoom || !isDesktop) navigateSearch(searchText);
+    setIsSearchWanted(true);
+  }, [uncoverPage, isRoom, isDesktop, navigateSearch, searchText]);
+  // Typing comes first, the page follows when there is time.
+  const shownSearch = useDeferredValue(searchText);
 
   const handleSetTimeframe = useCallback((next: TimeframeKey) => {
     startTransition(() => {
@@ -386,10 +436,18 @@ function AppShell() {
     [handleNavigateTab],
   );
 
-  // Keyboard shortcuts: Ctrl/Cmd+, opens settings; outside text fields, "Shift+F" toggles
-  // fullscreen now-playing and a bare "f" toggles the filters of Library or You.
+  // Keyboard shortcuts: Ctrl/Cmd+, opens settings and Ctrl/Cmd+K goes to the search field; outside
+  // text fields, "Shift+F" toggles fullscreen now-playing and a bare "f" toggles the filters of
+  // Library or You.
+  const isAsked = startScreenOpen || downloadOpen || jamInvite !== null || jamLink !== null;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (isSearchShortcut(event)) {
+        event.preventDefault();
+        // A question over the whole page wants its answer first.
+        if (!isAsked) goToSearchField();
+        return;
+      }
       if (isSettingsShortcut(event)) {
         event.preventDefault();
         if (!startScreenOpen) openSettings();
@@ -421,6 +479,8 @@ function AppShell() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    isAsked,
+    goToSearchField,
     openSettings,
     settingsOpen,
     startScreenOpen,
@@ -785,25 +845,6 @@ function AppShell() {
     handleSetTimeframe(DEFAULT_TIMEFRAME);
   }, [handleSetTimeframe]);
 
-  const handleFriendContextMenu = useCallback(
-    (e: MouseEvent, friend: LiveFriendItem) => {
-      openTrackMenu(e, {
-        trackUri: friend.track_uri,
-        trackName: friend.track_name,
-        spotifyUrl: friend.spotify_url,
-        userUri: friend.user_uri,
-        userName: friend.user_name,
-        isSelf: false,
-        contextUri: friend.context_uri,
-        contextType: friend.context_type,
-        contextLabel: friend.context_name,
-        onOpenFriend: handleOpenFriend,
-        onSelectPlaylist: handleSelectPlaylist,
-      });
-    },
-    [openTrackMenu, handleOpenFriend, handleSelectPlaylist],
-  );
-
   const handleListenerPickerChange = useCallback(
     (users: string[]) => {
       handleSetStatsScope(scopeFromUsers(users, selfUri));
@@ -837,24 +878,25 @@ function AppShell() {
     }
   }, [jamLink, closeJamDoor, handleNavigateTab]);
 
-  const sidebarUpdateNotice = useMemo(
-    () => <UpdateNotice layout="sidebar" onOpenAbout={handleOpenAboutSettings} />,
-    [handleOpenAboutSettings],
-  );
-
-  const sidebarAccount = useMemo(
-    () => (
-      <AccountBadge
-        profile={visibleAccountProfile}
-        liveItem={selfLiveItem}
-        onOpenStats={handleOpenStatsFromAccount}
-        onConnectSpotify={handleOpenConnectSpotify}
-        onSignedOut={handleSignedOut}
-        onOpenSettings={handleOpenAccountSettings}
-        layout="sidebar"
-      />
+  const sidebarFoot = useCallback(
+    (layout: SidebarLayout) => (
+      <>
+        <UpdateNotice layout={layout} onOpenAbout={handleOpenAboutSettings} />
+        <div className={layout === 'sidebar' ? 'border-t border-white/[0.07] p-2.5' : undefined}>
+          <AccountBadge
+            profile={visibleAccountProfile}
+            liveItem={selfLiveItem}
+            onOpenStats={handleOpenStatsFromAccount}
+            onConnectSpotify={handleOpenConnectSpotify}
+            onSignedOut={handleSignedOut}
+            onOpenSettings={handleOpenAccountSettings}
+            layout={layout}
+          />
+        </div>
+      </>
     ),
     [
+      handleOpenAboutSettings,
       visibleAccountProfile,
       selfLiveItem,
       handleOpenStatsFromAccount,
@@ -874,381 +916,409 @@ function AppShell() {
     [timeframe, handleSetTimeframe],
   );
 
+  const leftSide = (layout: SidebarLayout) => (
+    <Sidebar
+      layout={layout}
+      activeTab={activeTab}
+      activeSection={sectionKey}
+      thingUri={thingUri}
+      liveCount={liveFriends.length}
+      party={party}
+      jamListeners={jamListeners}
+      settingsOpen={settingsOpen}
+      settingsShortcut={settingsShortcut}
+      openFolders={leftPanel.openFolders}
+      foot={sidebarFoot}
+      onSelectSection={handleSelectSection}
+      onNavigate={handleNavigateTab}
+      onOpenSettings={handleOpenSettings}
+      onShrink={leftPanel.shrink}
+      onExpand={leftPanel.expand}
+      onToggleFolder={leftPanel.toggleFolder}
+    />
+  );
+
+  const rightSide = (
+    <SidePanel
+      tab={sidePanel.tab}
+      onTabChange={sidePanel.open}
+      onClose={sidePanel.close}
+      jam={jam}
+      party={partyActive ? partyHost.state : null}
+      onOpenParty={openParty}
+      onOpenJam={openJam}
+    />
+  );
+
+  const top = (
+    <>
+      {!isDesktop && (
+        <MobileTopBar
+          animated={liveFriends.length > 0}
+          updateNotice={mobileUpdateNotice}
+          isSearching={activeTab === 'search'}
+          onOpenNow={handleOpenNow}
+          onOpenSearch={goToSearchField}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
+      {(isDesktop ? !isRoom : activeTab === 'search') && (
+        <TopBar
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onBack={goBack}
+          onForward={goForward}
+          text={searchText}
+          onSearch={navigateSearch}
+          isWanted={isSearchWanted}
+          onFocused={handleSearchFocused}
+        />
+      )}
+    </>
+  );
+
+  // These pages were made to begin at the edge of the window and bring room for that.
+  const belowSearch = isDesktop ? '-mt-4' : undefined;
+  const glowBelowSearch = isDesktop ? 'glow-from-below-bar -mt-2' : undefined;
+  const page = (
+    <>
+      {section && section.tabs.length > 1 && (
+        <SectionBar
+          section={section}
+          activeTab={activeTab}
+          onTabChange={handleNavigateTab}
+          hiddenOnPhones={focusedContextUri != null}
+        >
+          {isLibraryKey(activeTab) ? (
+            <LibrarySort view={activeTab} />
+          ) : section.key === 'library' ? (
+            <LibraryFilterButton
+              buttonRef={filtersButtonRef}
+              open={filtersOpen}
+              timeframe={timeframe}
+              people={libraryPeople}
+              onToggle={handleToggleFilters}
+              onReset={handleResetLibraryFilters}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
+              <ScopeControl
+                scope={statsScope}
+                hasSelf={selfUri != null}
+                people={statsPeople}
+                pickerRef={filtersButtonRef}
+                pickerOpen={filtersOpen}
+                onChange={handleSetStatsScope}
+                onTogglePicker={handleToggleFilters}
+              />
+              <TimeControl value={timeframe} onChange={handleSetTimeframe} />
+            </div>
+          )}
+        </SectionBar>
+      )}
+
+      {(isLibraryKey(activeTab) || activeTab === 'search' || thingUri !== null) && (
+        <PagePlace key={thingUri ?? activeTab} stepKey={stepKey} subject={shownSearch}>
+          {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
+          {activeTab === 'search' && <SearchPage text={shownSearch} />}
+          {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
+          {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
+          {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
+        </PagePlace>
+      )}
+
+      {visitedTabs.has('playlists') && (
+        <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
+          <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
+            <PlaylistsTab
+              selectedUsers={selectedUsers}
+              days={days}
+              refreshTick={refreshTick}
+              liveSnapshot={live.snapshot}
+              avatarMap={avatarMap}
+              focusedContextUri={focusedContextUri}
+              onClearFocusedContext={clearPlaylistContext}
+              onSelectContextUri={handleSelectRebuilt}
+              onOpenFriend={handleOpenFriend}
+            />
+          </div>
+        </Activity>
+      )}
+
+      {visitedTabs.has('history') && (
+        <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
+          <PagePlace stepKey={stepKey}>
+            <HistoryTab
+              selectedUsers={selectedUsers}
+              days={days}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              onSelectPlaylist={handleSelectPlaylist}
+              onOpenFriend={handleOpenFriend}
+            />
+          </PagePlace>
+        </Activity>
+      )}
+
+      {visitedTabs.has('overview') && (
+        <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
+          <PagePlace stepKey={stepKey}>
+            <OverviewTab
+              selectedUsers={statsUsers}
+              days={days}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              onSelectPlaylist={handleSelectPlaylist}
+              onOpenFriend={handleOpenFriend}
+            />
+          </PagePlace>
+        </Activity>
+      )}
+
+      {visitedTabs.has('overlap') && (
+        <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
+          <PagePlace stepKey={stepKey}>
+            <OverlapTab
+              selectedUsers={statsUsers}
+              days={days}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              onOpenFriend={handleOpenFriend}
+            />
+          </PagePlace>
+        </Activity>
+      )}
+
+      {activeTab === 'live' && (
+        <PagePlace stepKey={stepKey} contentClass={belowSearch}>
+          <PageTransition className="w-full">
+            <NowTab
+              live={live}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              selfUri={selfUri}
+              partyGuests={party?.guests ?? null}
+              jamListeners={jamListeners}
+              onOpenFriend={handleOpenFriend}
+              onSelectPlaylist={handleSelectPlaylist}
+              onOpenParty={openParty}
+              onOpenJam={openJam}
+              onConnectSpotify={handleOpenConnectSpotify}
+            />
+          </PageTransition>
+        </PagePlace>
+      )}
+
+      {activeTab === 'listen-along' && (
+        <PagePlace stepKey={stepKey} contentClass={glowBelowSearch}>
+          <PageTransition className="w-full">
+            <ListenAlongTab
+              live={live}
+              friends={friends}
+              selectedUsers={NOBODY}
+              avatarMap={avatarMap}
+              onSelectPlaylist={handleSelectPlaylist}
+              onOpenFriend={handleOpenFriend}
+            />
+          </PageTransition>
+        </PagePlace>
+      )}
+
+      {activeTab === 'party' && (
+        /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
+        <PagePlace stepKey={stepKey} className="[contain:style]">
+          <PageTransition className="w-full">
+            <PartyTab party={partyHost} onOpenLinks={handleOpenLinksSettings} />
+          </PageTransition>
+        </PagePlace>
+      )}
+
+      {activeTab === 'jam' && (
+        <PagePlace stepKey={stepKey}>
+          <PageTransition className="w-full">
+            <JamTab
+              jam={jam}
+              profile={visibleAccountProfile}
+              onOpenLink={(link) => setJamInvite({ link })}
+            />
+          </PageTransition>
+        </PagePlace>
+      )}
+
+      {activeTab === 'profiles' && (
+        <PagePlace stepKey={stepKey} contentClass={glowBelowSearch}>
+          <PageTransition className="w-full">
+            <ProfilesTab
+              days={days}
+              timeControl={profilesTimeControl}
+              refreshTick={refreshTick}
+              avatarMap={avatarMap}
+              focusedFriendUri={focusedFriendUri}
+              liveSnapshot={live.snapshot}
+              selfUri={selfUri}
+              onOpenFriend={handleOpenFriend}
+              onSelectPlaylist={handleSelectPlaylist}
+              onOpenHistory={handleOpenHistory}
+            />
+          </PageTransition>
+        </PagePlace>
+      )}
+    </>
+  );
+
   return (
     <MotionConfig reducedMotion="user">
       <LibraryProvider nav={libraryNav} people={libraryPeopleNow}>
-      <TooltipProvider delayDuration={180}>
-        <div
-          inert={startScreenOpen || !startSettled}
-          className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
-        >
-          {publicDemo && <DemoStrip onGet={handleGetBside} />}
-          <div className="edge-x flex min-h-0 flex-1 overflow-hidden">
-            <aside className="contain-chrome hidden w-[236px] shrink-0 border-r border-white/[0.07] lg:block">
-              <Sidebar
-                activeTab={activeTab}
-                activeSection={sectionKey}
-                liveFriends={liveFriends}
-                avatarMap={avatarMap}
-                focusedFriendUri={focusedFriendUri}
-                party={party}
-                jamListeners={jamListeners}
-                settingsOpen={settingsOpen}
-                settingsShortcut={settingsShortcut}
-                updateNotice={sidebarUpdateNotice}
-                account={sidebarAccount}
+        <TooltipProvider delayDuration={180}>
+          <div
+            inert={startScreenOpen || !startSettled}
+            className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
+          >
+            {publicDemo && <DemoStrip onGet={handleGetBside} />}
+            <PanelFrame
+              left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
+              isLeftStrip={leftPanel.isStrip}
+              onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
+              leftOver={leftPanel.isOver && leftSide('sidebar')}
+              onCloseLeft={closeLeftOver}
+              right={sidePanel.isBeside && rightSide}
+              rightOver={sidePanel.isOver && rightSide}
+              onCloseRight={closeRightOver}
+              top={top}
+              page={page}
+              isContainer={activeTab !== 'party'}
+              cover={
+                lyricsPageShown && (
+                  <LyricsPage
+                    onClose={closeLyricsPage}
+                    profile={visibleAccountProfile}
+                    avatarMap={avatarMap}
+                    isCovered={nowPlayingOpen}
+                    fadesIn={!nowPlayingCovers}
+                    canMove={canMoveInSong}
+                  />
+                )
+              }
+            />
+
+            <AppAccent />
+            {/* Persistent Full-Width Studio Player Dock */}
+            <PlayerBar
+              avatarMap={avatarMap}
+              onToggleNowPlaying={toggleNowPlaying}
+              lyricsOpen={nowPlayingOpen ? nowPlayingLyricsOpen : lyricsPageOpen}
+              onToggleLyrics={handleToggleLyricsFromBar}
+              immersive={nowPlayingOpen}
+              immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
+              immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
+              onPopoverOpenChange={setPlayerPopoverOpen}
+              queueOpen={sidePanel.isOpen}
+              onToggleQueue={isRoom && !nowPlayingOpen ? undefined : sidePanel.toggle}
+              onOpenThing={handleOpenUri}
+              liveFriends={liveFriends}
+              onSelectPlaylist={handleSelectPlaylist}
+              onOpenListenAlong={handleOpenListenAlong}
+              partyGuests={party?.guests ?? null}
+              onOpenParty={openParty}
+              jam={jam}
+              jamOpen={activeTab === 'jam' && !nowPlayingOpen}
+              onOpenJam={openJam}
+            />
+
+            {!nowPlayingOpen && (
+              <MobileTabBar
+                activeSection={tabBarSection(activeTab)}
+                liveCount={liveFriends.length}
                 onSelectSection={handleSelectSection}
-                onNavigate={handleNavigateTab}
-                onOpenFriend={handleOpenFriend}
-                onOpenSettings={handleOpenSettings}
-                onFriendContextMenu={handleFriendContextMenu}
-              />
-            </aside>
-
-          {/* Full-Bleed Right Workspace */}
-          <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-            <MobileTopBar
-              animated={liveFriends.length > 0}
-              updateNotice={mobileUpdateNotice}
-              onOpenNow={handleOpenNow}
-              onOpenSettings={handleOpenSettings}
-            />
-
-            {/* Full-Bleed View Stage (fixed flex column; each tab owns its own scroll container) */}
-            <main
-              inert={lyricsPageOpen}
-              className="flex min-h-0 flex-1 w-full flex-col overflow-hidden"
-            >
-              {section && section.tabs.length > 1 && (
-                <SectionBar
-                  section={section}
-                  activeTab={activeTab}
-                  onTabChange={handleNavigateTab}
-                  hiddenOnPhones={focusedContextUri != null}
-                >
-                  {isLibraryKey(activeTab) ? (
-                    <LibrarySort view={activeTab} />
-                  ) : section.key === 'library' ? (
-                    <LibraryFilterButton
-                      buttonRef={filtersButtonRef}
-                      open={filtersOpen}
-                      timeframe={timeframe}
-                      people={libraryPeople}
-                      onToggle={handleToggleFilters}
-                      onReset={handleResetLibraryFilters}
-                    />
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
-                      <ScopeControl
-                        scope={statsScope}
-                        hasSelf={selfUri != null}
-                        people={statsPeople}
-                        pickerRef={filtersButtonRef}
-                        pickerOpen={filtersOpen}
-                        onChange={handleSetStatsScope}
-                        onTogglePicker={handleToggleFilters}
-                      />
-                      <TimeControl value={timeframe} onChange={handleSetTimeframe} />
-                    </div>
-                  )}
-                </SectionBar>
-              )}
-
-              {(isLibraryKey(activeTab) || activeTab === 'search' || thingUri !== null) && (
-                <div
-                  key={thingUri ?? activeTab}
-                  className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]"
-                >
-                  {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
-                  {activeTab === 'search' && <SearchPage text={searchText} />}
-                  {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
-                  {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
-                  {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
-                </div>
-              )}
-
-              {visitedTabs.has('playlists') && (
-                <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
-                  <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
-                    <PlaylistsTab
-                      selectedUsers={selectedUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      liveSnapshot={live.snapshot}
-                      avatarMap={avatarMap}
-                      focusedContextUri={focusedContextUri}
-                      onClearFocusedContext={clearPlaylistContext}
-                      onSelectContextUri={handleSelectRebuilt}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </div>
-                </Activity>
-              )}
-
-              {visitedTabs.has('history') && (
-                <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
-                  <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                    <HistoryTab
-                      selectedUsers={selectedUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </div>
-                </Activity>
-              )}
-
-              {visitedTabs.has('overview') && (
-                <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
-                  <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                    <OverviewTab
-                      selectedUsers={statsUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </div>
-                </Activity>
-              )}
-
-              {visitedTabs.has('overlap') && (
-                <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
-                  <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                    <OverlapTab
-                      selectedUsers={statsUsers}
-                      days={days}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </div>
-                </Activity>
-              )}
-
-              {activeTab === 'live' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                  <PageTransition className="w-full">
-                    <NowTab
-                      live={live}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      selfUri={selfUri}
-                      partyGuests={party?.guests ?? null}
-                      jamListeners={jamListeners}
-                      onOpenFriend={handleOpenFriend}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenParty={openParty}
-                      onOpenJam={openJam}
-                      onConnectSpotify={handleOpenConnectSpotify}
-                    />
-                  </PageTransition>
-                </div>
-              )}
-
-              {activeTab === 'listen-along' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                  <PageTransition className="w-full">
-                    <ListenAlongTab
-                      live={live}
-                      friends={friends}
-                      selectedUsers={NOBODY}
-                      avatarMap={avatarMap}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenFriend={handleOpenFriend}
-                    />
-                  </PageTransition>
-                </div>
-              )}
-
-              {activeTab === 'party' && (
-                /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
-                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:style] [overflow-anchor:none]">
-                  <PageTransition className="w-full">
-                    <PartyTab party={partyHost} onOpenLinks={handleOpenLinksSettings} />
-                  </PageTransition>
-                </div>
-              )}
-
-              {activeTab === 'jam' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                  <PageTransition className="w-full">
-                    <JamTab
-                      jam={jam}
-                      profile={visibleAccountProfile}
-                      onOpenLink={(link) => setJamInvite({ link })}
-                    />
-                  </PageTransition>
-                </div>
-              )}
-
-              {activeTab === 'profiles' && (
-                <div className="min-h-0 flex-1 w-full overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]">
-                  <PageTransition className="w-full">
-                    <ProfilesTab
-                      days={days}
-                      timeControl={profilesTimeControl}
-                      refreshTick={refreshTick}
-                      avatarMap={avatarMap}
-                      focusedFriendUri={focusedFriendUri}
-                      liveSnapshot={live.snapshot}
-                      selfUri={selfUri}
-                      onOpenFriend={handleOpenFriend}
-                      onSelectPlaylist={handleSelectPlaylist}
-                      onOpenHistory={handleOpenHistory}
-                    />
-                  </PageTransition>
-                </div>
-              )}
-            </main>
-            {lyricsPageShown && (
-              <LyricsPage
-                onClose={closeLyricsPage}
-                profile={visibleAccountProfile}
-                avatarMap={avatarMap}
-                isCovered={nowPlayingOpen}
-                fadesIn={!nowPlayingCovers}
-                canMove={canMoveInSong}
               />
             )}
-          </div>
-            {sidePanel.isOpen && (
-              <aside className="hidden w-[236px] shrink-0 border-l border-white/[0.07] lg:block">
-                <SidePanel
-                  tab={sidePanel.tab}
-                  onTabChange={sidePanel.open}
-                  onClose={sidePanel.close}
-                  jam={jam}
-                  party={partyActive ? partyHost.state : null}
-                  onOpenParty={openParty}
-                  onOpenJam={openJam}
-                />
-              </aside>
+
+            {filtersOpen && sectionKey === 'library' && (
+              <FiltersPopover
+                open
+                onClose={handleCloseFilters}
+                anchorRef={filtersButtonRef}
+                align="end"
+                timeframe={timeframe}
+                onTimeframeChange={handleSetTimeframe}
+                friends={friendOptions}
+                selectedUsers={selectedUsers}
+                onSelectedUsersChange={setSelectedUsers}
+              />
             )}
-          </div>
-
-          <AppAccent />
-          {/* Persistent Full-Width Studio Player Dock */}
-          <PlayerBar
-            avatarMap={avatarMap}
-            onToggleNowPlaying={toggleNowPlaying}
-            lyricsOpen={nowPlayingOpen ? nowPlayingLyricsOpen : lyricsPageOpen}
-            onToggleLyrics={handleToggleLyricsFromBar}
-            immersive={nowPlayingOpen}
-            immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
-            immersiveTopSlot={nowPlayingOpen ? nowPlayingTopSlot : null}
-            onPopoverOpenChange={setPlayerPopoverOpen}
-            queueOpen={sidePanel.isOpen}
-            onToggleQueue={sidePanel.toggle}
-            onOpenThing={handleOpenUri}
-            liveFriends={liveFriends}
-            onSelectPlaylist={handleSelectPlaylist}
-            onOpenListenAlong={handleOpenListenAlong}
-            partyGuests={party?.guests ?? null}
-            onOpenParty={openParty}
-            jam={jam}
-            jamOpen={activeTab === 'jam' && !nowPlayingOpen}
-            onOpenJam={openJam}
-          />
-
-          {!nowPlayingOpen && (
-            <MobileTabBar
-              activeSection={sectionKey}
-              liveCount={liveFriends.length}
-              onSelectSection={handleSelectSection}
-            />
-          )}
-
-          {filtersOpen && sectionKey === 'library' && (
-            <FiltersPopover
-              open
+            <PopoverSurface
+              open={filtersOpen && sectionKey === 'you'}
               onClose={handleCloseFilters}
               anchorRef={filtersButtonRef}
-              align="end"
-              timeframe={timeframe}
-              onTimeframeChange={handleSetTimeframe}
+              align="start"
+              preferredWidth={340}
+              role="dialog"
+              aria-label="Choose people"
+              className="flex flex-col overflow-hidden"
+            >
+              {filtersOpen && sectionKey === 'you' && (
+                <ListenerPicker
+                  friends={friendOptions}
+                  selectedUsers={statsUsers}
+                  onChange={handleListenerPickerChange}
+                  onDone={handleCloseFilters}
+                />
+              )}
+            </PopoverSurface>
+            <SettingsDialog
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
+              tab={settingsTab}
+              onTabChange={setSettingsTab}
+              profile={visibleAccountProfile}
+              selfLiveItem={selfLiveItem ?? null}
               friends={friendOptions}
-              selectedUsers={selectedUsers}
-              onSelectedUsersChange={setSelectedUsers}
+              liveFriends={otherFriends}
+              party={partyHost.state}
+              onOpenParty={handleOpenPartyFromSettings}
+              onConnectSpotify={handleOpenConnectSpotify}
+              onSignedOut={handleSignedOut}
             />
-          )}
-          <PopoverSurface
-            open={filtersOpen && sectionKey === 'you'}
-            onClose={handleCloseFilters}
-            anchorRef={filtersButtonRef}
-            align="start"
-            preferredWidth={340}
-            role="dialog"
-            aria-label="Choose people"
-            className="flex flex-col overflow-hidden"
-          >
-            {filtersOpen && sectionKey === 'you' && (
-              <ListenerPicker
-                friends={friendOptions}
-                selectedUsers={statsUsers}
-                onChange={handleListenerPickerChange}
-                onDone={handleCloseFilters}
-              />
-            )}
-          </PopoverSurface>
-          <SettingsDialog
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            tab={settingsTab}
-            onTabChange={setSettingsTab}
-            profile={visibleAccountProfile}
-            selfLiveItem={selfLiveItem ?? null}
-            friends={friendOptions}
-            liveFriends={otherFriends}
-            party={partyHost.state}
-            onOpenParty={handleOpenPartyFromSettings}
-            onConnectSpotify={handleOpenConnectSpotify}
-            onSignedOut={handleSignedOut}
+            <NowPlayingFullscreen
+              open={nowPlayingOpen}
+              onClose={handleCloseNowPlaying}
+              avatarMap={avatarMap}
+              profile={visibleAccountProfile}
+              onChromeVisibleChange={setNowPlayingChromeVisible}
+              topActionsRef={setNowPlayingTopSlot}
+              keepChrome={playerPopoverOpen || sidePanel.isOver}
+              lyricsOpen={nowPlayingLyricsOpen}
+              onToggleLyrics={handleToggleLyricsOnly}
+              canMove={canMoveInSong}
+            />
+          </div>
+          {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
+          <Onboarding
+            open={onboardingOpen}
+            snapshot={live.snapshot}
+            hasArchive={friends.length > 0}
+            onConnected={handleSpotifyConnected}
+            onClose={() => setOnboardingOpen(false)}
           />
-          {sidebarContextMenu}
-          <NowPlayingFullscreen
-            open={nowPlayingOpen}
-            onClose={handleCloseNowPlaying}
-            avatarMap={avatarMap}
+          <JamDoor
+            jam={jam}
             profile={visibleAccountProfile}
-            onChromeVisibleChange={setNowPlayingChromeVisible}
-            topActionsRef={setNowPlayingTopSlot}
-            keepChrome={playerPopoverOpen}
-            lyricsOpen={nowPlayingLyricsOpen}
-            onToggleLyrics={handleToggleLyricsOnly}
-            canMove={canMoveInSong}
+            invite={jamInvite ?? (jamLink ? { link: jamLink } : null)}
+            isBlocked={startScreenOpen || !startSettled || settingsOpen}
+            onInvite={setJamInvite}
+            onEnter={enterJam}
+            onClose={() => closeJamDoor()}
           />
-        </div>
-        {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
-        <Onboarding
-          open={onboardingOpen}
-          snapshot={live.snapshot}
-          hasArchive={friends.length > 0}
-          onConnected={handleSpotifyConnected}
-          onClose={() => setOnboardingOpen(false)}
-        />
-        <JamDoor
-          jam={jam}
-          profile={visibleAccountProfile}
-          invite={jamInvite ?? (jamLink ? { link: jamLink } : null)}
-          isBlocked={startScreenOpen || !startSettled || settingsOpen}
-          onInvite={setJamInvite}
-          onEnter={enterJam}
-          onClose={() => closeJamDoor()}
-        />
-        <DemoWelcome
-          open={demoWelcomeOpen}
-          onClose={handleDemoWelcomeClosed}
-          onGet={handleGetBside}
-        />
-        <DownloadDialog
-          open={publicDemo === true && downloadOpen}
-          onClose={() => setDownloadOpen(false)}
-        />
-      </TooltipProvider>
+          <DemoWelcome
+            open={demoWelcomeOpen}
+            onClose={handleDemoWelcomeClosed}
+            onGet={handleGetBside}
+          />
+          <DownloadDialog
+            open={publicDemo === true && downloadOpen}
+            onClose={() => setDownloadOpen(false)}
+          />
+        </TooltipProvider>
       </LibraryProvider>
     </MotionConfig>
   );
