@@ -62,6 +62,18 @@ pub async fn spawn(mut command: Command) -> io::Result<(Child, Bond)> {
     }
 }
 
+/// Ends `child`, on Unix with a moment to put its things away.
+pub async fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status().await;
+        if tokio::time::timeout(Duration::from_millis(1500), child.wait()).await.is_ok() {
+            return;
+        }
+    }
+    let _ = child.kill().await;
+}
+
 /// Reaps any stale Soloist left behind in `data_dir` from an earlier crash.
 pub async fn kill_stale(data_dir: &Path) {
     let pid_file = data_dir.join("soloist.pid");

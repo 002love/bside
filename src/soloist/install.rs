@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -542,19 +542,27 @@ pub async fn download(
             checked: now(),
             digest,
         };
-        let destination = root.join(&build.digest);
-        if !destination.exists() {
-            patiently(|| tokio::fs::rename(&stage, &destination)).await?;
-        } else if !saved_build_matches(&build, root).await {
-            bail!(
-                "The installed Soloist build failed its integrity check. Remove it and try again."
-            );
-        }
+        put_in_place(&stage, &build, root).await?;
         Ok(build)
     }
     .await;
     let _ = patiently(|| tokio::fs::remove_dir_all(&stage)).await;
     result
+}
+
+/// Moves a build to where it belongs, also if a damaged copy of it is there.
+async fn put_in_place(stage: &Path, build: &Build, root: &Path) -> Result<()> {
+    let destination = root.join(&build.digest);
+    if destination.exists() {
+        if saved_build_matches(build, root).await {
+            return Ok(());
+        }
+        patiently(|| tokio::fs::remove_dir_all(&destination))
+            .await
+            .context("A damaged copy of the player is in the way and cannot be removed.")?;
+    }
+    patiently(|| tokio::fs::rename(stage, &destination)).await?;
+    Ok(())
 }
 
 const BUSY_WAITS: [Duration; 6] = [
@@ -659,6 +667,30 @@ mod tests {
         assert!(!trial.crashed(&build2));
         assert!(trial.crashed(&build2));
         assert!(trial.is_bad(&build2.digest));
+    }
+
+    #[tokio::test]
+    async fn a_damaged_build_is_replaced() {
+        let root = std::env::temp_dir().join(format!("bside-builds-{}", rand::random::<u64>()));
+        let build = Build {
+            version: "1".into(),
+            built: 1,
+            checked: 1,
+            digest: format!("{:x}", Sha256::digest(b"player")),
+        };
+        for before in [None, Some("damaged"), Some("player")] {
+            let _ = std::fs::remove_dir_all(&root);
+            let stage = root.join("staging-1");
+            std::fs::create_dir_all(&stage).unwrap();
+            std::fs::write(stage.join(executable()), "player").unwrap();
+            if let Some(text) = before {
+                std::fs::create_dir_all(root.join(&build.digest)).unwrap();
+                std::fs::write(build.path(&root), text).unwrap();
+            }
+            put_in_place(&stage, &build, &root).await.unwrap();
+            assert!(saved_build_matches(&build, &root).await, "{before:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

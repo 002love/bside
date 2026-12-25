@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::Utc;
@@ -10,6 +11,7 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
+use crate::soloist::protocol::NoAnswer;
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
     Crossfade, PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
@@ -23,6 +25,8 @@ pub struct PlayerHub {
     confirmed: broadcast::Sender<PlayerSnapshot>,
     session: RwLock<Option<Session>>,
     soloist: RwLock<Option<Arc<SoloistManager>>>,
+    /// Whether bside itself can play music on this computer.
+    has_own_player: AtomicBool,
     crossfade: Mutex<Crossfade>,
     crossfade_surprise: Notify,
     offline: bool,
@@ -38,6 +42,7 @@ impl PlayerHub {
             confirmed,
             session: RwLock::new(None),
             soloist: RwLock::new(None),
+            has_own_player: AtomicBool::new(false),
             crossfade: Mutex::default(),
             crossfade_surprise: Notify::new(),
             offline,
@@ -64,6 +69,8 @@ impl PlayerHub {
     pub async fn attach_soloist(&self, soloist: Arc<SoloistManager>) {
         let session = self.active_session().await;
         soloist.set_session(session).await;
+        let can_play = soloist.snapshot().await.supported;
+        self.has_own_player.store(can_play, Ordering::Relaxed);
         *self.soloist.write().await = Some(soloist);
     }
 
@@ -231,6 +238,14 @@ impl PlayerHub {
         }
     }
 
+    /// Unlike a lost connection, this takes the built-in player out of the account.
+    pub async fn sign_out(&self) {
+        self.set_session(None).await;
+        if let Some(soloist) = self.soloist.read().await.clone() {
+            soloist.sign_out().await;
+        }
+    }
+
     pub async fn active_session(&self) -> Option<Session> {
         if self.offline {
             return None;
@@ -271,14 +286,18 @@ impl PlayerHub {
                     Some(s) => s.client().device_id(),
                     None => None,
                 };
-                soloist_dev.ok_or_else(|| {
-                    PlayerError::no_active_device(
-                        "No active Spotify device found. Open Spotify on any device or enable the built-in player in Settings.",
-                    )
-                })?
+                soloist_dev.ok_or_else(|| PlayerError::no_active_device(self.nothing_plays_text()))?
             }
         };
         Ok((session, device_id))
+    }
+
+    fn nothing_plays_text(&self) -> &'static str {
+        if self.has_own_player.load(Ordering::Relaxed) {
+            "Spotify is not open anywhere. Open it on one of your devices, or turn on the player of bside in Settings."
+        } else {
+            "Spotify is not open anywhere. Open it on one of your devices."
+        }
     }
 
     async fn local_soloist_for(&self, target_device_id: &str) -> Option<crate::soloist::protocol::LocalClient> {
@@ -396,7 +415,7 @@ impl PlayerHub {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         self.changes_song_by_hand();
         let local_ok = match self.local_soloist_for(&target_device_id).await {
-            Some(client) => client.skip_next().await.is_ok(),
+            Some(client) => went_through(client.skip_next().await),
             None => false,
         };
         if !local_ok {
@@ -412,7 +431,7 @@ impl PlayerHub {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         self.changes_song_by_hand();
         let local_ok = match self.local_soloist_for(&target_device_id).await {
-            Some(client) => client.skip_prev().await.is_ok(),
+            Some(client) => went_through(client.skip_prev().await),
             None => false,
         };
         if !local_ok {
@@ -556,6 +575,14 @@ impl PlayerHub {
         let session = self.resolve_session_only().await?;
         spotify_player::transfer(&session, target_device_id, play).await?;
         Ok((target_device_id.to_string(), self.snapshot().await))
+    }
+}
+
+/// Also `true` if there is no answer. Skipping once more would skip two songs.
+fn went_through(answer: anyhow::Result<()>) -> bool {
+    match answer {
+        Ok(()) => true,
+        Err(err) => err.is::<NoAnswer>(),
     }
 }
 

@@ -5,7 +5,7 @@
 //! unofficial endpoint, Soloist stays running and automatically falls back to official
 //! Spotify Connect pairing.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
@@ -14,6 +14,9 @@ use librespot_core::session::Session;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use serde_json::{Value, json};
+
+/// All steps together.
+const PAIR_WITHIN: Duration = Duration::from_secs(20);
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
@@ -31,6 +34,19 @@ pub async fn auto_pair(
     zeroconf_port: u16,
     device_name: &str,
 ) -> Result<()> {
+    tokio::time::timeout(PAIR_WITHIN, pair(http, session, zeroconf_port, device_name))
+        .await
+        .context("Pairing took too long")?
+}
+
+async fn pair(
+    http: &reqwest::Client,
+    session: &Session,
+    zeroconf_port: u16,
+    device_name: &str,
+) -> Result<()> {
+    // A proxy of this computer does not know what runs on it.
+    let here = reqwest::Client::builder().no_proxy().build()?;
     let subject_token = session
         .login5()
         .auth_token()
@@ -40,14 +56,14 @@ pub async fn auto_pair(
     let username = session.username();
     let session_client_id = session.client_id();
 
-    let info = get_info(http, zeroconf_port)
+    let info = get_info(&here, zeroconf_port)
         .await
         .context("Could not query Soloist ZeroConf getInfo")?;
     let code = mint_dpop_auth_code(http, &session_client_id, &subject_token, &info)
         .await
         .context("Token exchange for Soloist pairing failed")?;
     add_user(
-        http,
+        &here,
         zeroconf_port,
         &username,
         device_name,
