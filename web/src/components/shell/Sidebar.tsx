@@ -102,9 +102,7 @@ export const Sidebar = memo(function Sidebar({
   );
 
   return (
-    <div
-      className={cn('flex h-full flex-col bg-[var(--bg-rail)]', isStrip ? 'w-[72px]' : 'w-[248px]')}
-    >
+    <div className="flex h-full flex-col bg-[var(--bg-rail)]">
       <div
         className={cn(
           'flex h-[58px] shrink-0 items-center',

@@ -1,10 +1,26 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { PanelEdge } from '@/components/shell/PanelEdge';
+import {
+  LEFT_WIDTH,
+  PAGE_MIN_WIDTH,
+  RIGHT_WIDTH,
+  STRIP_WIDTH,
+  leftFromDrag,
+  type PanelSide,
+  usePanelWidth,
+  widthFromKey,
+  widthWithin,
+} from '@/components/shell/panelWidth';
 import { isTypingTarget } from '@/lib/nowPlaying';
 import { cn } from '@/lib/utils';
 
 export interface PanelFrameProps {
   /** The panel on the left, next to the page. Phones have none. */
   left: ReactNode;
+  /** It is only a strip of covers and icons. */
+  isLeftStrip: boolean;
+  /** Its edge was pulled to where it becomes a strip, or out of it. Left out where only that has room. */
+  onLeftStripChange?: (isStrip: boolean) => void;
   /** The whole left panel over the page, where there is only room for a strip next to it. */
   leftOver: ReactNode;
   onCloseLeft: () => void;
@@ -29,6 +45,8 @@ export interface PanelFrameProps {
  */
 export function PanelFrame({
   left,
+  isLeftStrip,
+  onLeftStripChange,
   leftOver,
   onCloseLeft,
   right,
@@ -39,17 +57,86 @@ export function PanelFrame({
   isContainer,
   cover,
 }: PanelFrameProps) {
+  const [leftWidth, setLeftWidth] = usePanelWidth(LEFT_WIDTH);
+  const [rightWidth, setRightWidth] = usePanelWidth(RIGHT_WIDTH);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const leftRef = useRef<HTMLElement>(null);
+  const rightRef = useRef<HTMLElement>(null);
+  /** The width under the pointer. While an edge is held it is only on the element, not in React. */
+  const draggedRef = useRef<number | null>(null);
+
+  const pullLeft = (wanted: number) => {
+    const { isStrip, width } = leftFromDrag(wanted);
+    draggedRef.current = isStrip ? null : width;
+    if (isStrip !== isLeftStrip) {
+      // The one time a drag needs React. It opens at the pointer, not at the width of before.
+      if (!isStrip) setLeftWidth(width);
+      onLeftStripChange?.(isStrip);
+    } else if (!isStrip) {
+      leftRef.current!.style.width = `${width}px`;
+    }
+  };
+  const pullRight = (wanted: number) => {
+    const room = frameRef.current!.offsetWidth - leftRef.current!.offsetWidth - PAGE_MIN_WIDTH;
+    draggedRef.current = widthWithin(RIGHT_WIDTH, wanted, room);
+    rightRef.current!.style.width = `${draggedRef.current}px`;
+  };
+  const keepDragged = (setWidth: (width: number) => void) => {
+    if (draggedRef.current !== null) setWidth(draggedRef.current);
+    draggedRef.current = null;
+  };
+  const handleLeftKey = (key: string) => {
+    const wanted = widthFromKey('left', leftWidth, key);
+    if (wanted === null) return false;
+    if (isLeftStrip) {
+      if (wanted > leftWidth) onLeftStripChange?.(false);
+    } else if (wanted < leftWidth && leftWidth === LEFT_WIDTH.min) {
+      onLeftStripChange?.(true);
+    } else {
+      setLeftWidth(widthWithin(LEFT_WIDTH, wanted));
+    }
+    return true;
+  };
+  const handleRightKey = (key: string) => {
+    const wanted = widthFromKey('right', rightRef.current!.offsetWidth, key);
+    if (wanted === null) return false;
+    pullRight(wanted);
+    keepDragged(setRightWidth);
+    return true;
+  };
+  const resetLeft = () => {
+    setLeftWidth(LEFT_WIDTH.usual);
+    onLeftStripChange?.(false);
+  };
+
   return (
-    <div className="edge-x relative flex min-h-0 flex-1 overflow-hidden">
+    <div ref={frameRef} className="edge-x relative flex min-h-0 flex-1 overflow-hidden">
       {left && (
         <aside
+          ref={leftRef}
           aria-label="Library"
+          style={{ width: isLeftStrip ? STRIP_WIDTH : leftWidth }}
           className="contain-chrome shrink-0 border-r border-white/[0.07]"
         >
           {left}
         </aside>
       )}
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+      {left && onLeftStripChange && (
+        <PanelEdge
+          side="left"
+          label="Width of the library"
+          width={isLeftStrip ? STRIP_WIDTH : leftWidth}
+          min={STRIP_WIDTH}
+          max={LEFT_WIDTH.max}
+          measure={() => leftRef.current!.offsetWidth}
+          onDrag={pullLeft}
+          onDragEnd={() => keepDragged(setLeftWidth)}
+          onKey={handleLeftKey}
+          onReset={resetLeft}
+        />
+      )}
+      {/* With no room for all three it is the right panel that gives way, down to its smallest. */}
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)] lg:min-w-[480px]">
         <div inert={Boolean(cover)} className="flex min-h-0 w-full flex-1 flex-col">
           {top}
           <main
@@ -64,15 +151,31 @@ export function PanelFrame({
         {cover}
       </div>
       {right && (
-        <aside
-          aria-label="Queue, friends and history"
-          className="contain-chrome w-[236px] shrink-0 border-l border-white/[0.07]"
-        >
-          {right}
-        </aside>
+        <>
+          <PanelEdge
+            side="right"
+            label="Width of the queue"
+            width={rightWidth}
+            min={RIGHT_WIDTH.min}
+            max={RIGHT_WIDTH.max}
+            measure={() => rightRef.current!.offsetWidth}
+            onDrag={pullRight}
+            onDragEnd={() => keepDragged(setRightWidth)}
+            onKey={handleRightKey}
+            onReset={() => setRightWidth(RIGHT_WIDTH.usual)}
+          />
+          <aside
+            ref={rightRef}
+            aria-label="Queue, friends and history"
+            style={{ width: rightWidth, minWidth: RIGHT_WIDTH.min }}
+            className="contain-chrome border-l border-white/[0.07]"
+          >
+            {right}
+          </aside>
+        </>
       )}
       {leftOver && (
-        <PanelOver side="left" label="Library" onClose={onCloseLeft}>
+        <PanelOver side="left" label="Library" width={leftWidth} onClose={onCloseLeft}>
           {leftOver}
         </PanelOver>
       )}
@@ -89,11 +192,13 @@ export function PanelFrame({
 function PanelOver({
   side,
   label,
+  width,
   onClose,
   children,
 }: {
-  side: 'left' | 'right';
+  side: PanelSide;
   label: string;
+  width?: number;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -117,6 +222,7 @@ function PanelOver({
       <div aria-hidden="true" onClick={onClose} className="absolute inset-0 z-[46]" />
       <aside
         aria-label={label}
+        style={{ width }}
         className={cn(
           // To the lyrics and the fullscreen player it is a popover: they leave Esc to it.
           'bside-popover panel-over absolute inset-y-0 z-[47] overflow-hidden',

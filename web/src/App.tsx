@@ -186,48 +186,59 @@ function AppShell() {
   const [nowPlayingTopSlot, setNowPlayingTopSlot] = useState<HTMLDivElement | null>(null);
   const [playerPopoverOpen, setPlayerPopoverOpen] = useState(false);
 
-  // Lyrics in the window lie over the page. Going anywhere, also to that very page, puts them away.
+  const isDesktop = useMatches(DESKTOP);
+  const isRoom = isRoomPage(activeTab);
+  const hasLeftRoom = useMatches(LEFT_ROOM);
+  const leftPanel = useLeftPanel(hasLeftRoom);
+  const sidePanel = useSidePanel(useMatches(RIGHT_ROOM), nowPlayingOpen, isRoom);
+  const { closeOver: closeLeftOver } = leftPanel;
+  const { closeOver: closeRightOver } = sidePanel;
+
   const [lyricsPageOpen, setLyricsPageOpen] = useState(false);
+  /** Whatever lies over the page has done its part once somebody goes on, also to that very page. */
+  const uncoverPage = useCallback(() => {
+    setLyricsPageOpen(false);
+    setNowPlayingOpen(false);
+    closeLeftOver();
+    closeRightOver();
+  }, [closeLeftOver, closeRightOver]);
   const navigateTab = useCallback(
     (tab: NavKey) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToTab(tab);
     },
-    [routeToTab],
+    [uncoverPage, routeToTab],
   );
   const navigatePlaylist = useCallback(
     (contextUri: string) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToPlaylist(contextUri);
     },
-    [routeToPlaylist],
+    [uncoverPage, routeToPlaylist],
   );
   const navigateFriend = useCallback(
     (friendUri: string | null) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToFriend(friendUri);
     },
-    [routeToFriend],
+    [uncoverPage, routeToFriend],
   );
   const navigateThing = useCallback(
     (uri: string) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToThing(uri);
     },
-    [routeToThing],
+    [uncoverPage, routeToThing],
   );
   const navigateSearch = useCallback(
     (text: string) => {
-      setLyricsPageOpen(false);
+      uncoverPage();
       routeToSearch(text);
     },
-    [routeToSearch],
+    [uncoverPage, routeToSearch],
   );
   // The back button and links from outside go around the ones above.
-  useEffect(
-    () => setLyricsPageOpen(false),
-    [activeTab, focusedContextUri, focusedFriendUri, jamLink, thingUri],
-  );
+  useEffect(uncoverPage, [uncoverPage, stepKey]);
   // It stays under the fullscreen player until that one is there in full, and is back at once when it
   // leaves. Otherwise the page below both would flash up in between.
   const [nowPlayingCovers, setNowPlayingCovers] = useState(false);
@@ -273,13 +284,6 @@ function AppShell() {
     invalidateResourceCache();
     setRefreshTick((t) => t + 1);
   }, []);
-
-  const isDesktop = useMatches(DESKTOP);
-  const leftPanel = useLeftPanel(useMatches(LEFT_ROOM));
-  const sidePanel = useSidePanel(useMatches(RIGHT_ROOM), nowPlayingOpen);
-  const isRoom = isRoomPage(activeTab);
-  const { closeOver: closeLeftOver } = leftPanel;
-  const { closeOver: closeRightOver } = sidePanel;
 
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
@@ -370,26 +374,16 @@ function AppShell() {
     [navigateTab],
   );
 
-  // Whatever lies over the page has done its part once somebody goes on to another one.
-  useEffect(() => {
-    closeLeftOver();
-    closeRightOver();
-    setNowPlayingOpen(false);
-  }, [stepKey, closeLeftOver, closeRightOver]);
-
   const [isSearchWanted, setIsSearchWanted] = useState(false);
   const handleSearchFocused = useCallback(() => setIsSearchWanted(false), []);
   /** Puts away what covers the search field and goes to it. The page stays until something is typed. */
   const goToSearchField = useCallback(() => {
-    setNowPlayingOpen(false);
-    setLyricsPageOpen(false);
+    uncoverPage();
     setSettingsOpen(false);
     setFiltersOpen(false);
-    closeLeftOver();
-    closeRightOver();
     if (isRoom || !isDesktop) navigateSearch(searchText);
     setIsSearchWanted(true);
-  }, [closeLeftOver, closeRightOver, isRoom, isDesktop, navigateSearch, searchText]);
+  }, [uncoverPage, isRoom, isDesktop, navigateSearch, searchText]);
   // Typing comes first, the page follows when there is time.
   const shownSearch = useDeferredValue(searchText);
 
@@ -1183,9 +1177,11 @@ function AppShell() {
             {publicDemo && <DemoStrip onGet={handleGetBside} />}
             <PanelFrame
               left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
+              isLeftStrip={leftPanel.isStrip}
+              onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
               leftOver={leftPanel.isOver && leftSide('sidebar')}
               onCloseLeft={closeLeftOver}
-              right={sidePanel.isBeside && !isRoom && rightSide}
+              right={sidePanel.isBeside && rightSide}
               rightOver={sidePanel.isOver && rightSide}
               onCloseRight={closeRightOver}
               top={top}

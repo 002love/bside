@@ -22,12 +22,17 @@ describe('useSidePanel', () => {
   let root: Root;
   let panel: UseSidePanelResult;
 
-  function Probe({ hasRoom, isCovered }: { hasRoom: boolean; isCovered: boolean }) {
-    panel = useSidePanel(hasRoom, isCovered);
+  interface Place {
+    hasRoom: boolean;
+    isCovered: boolean;
+    isPageFull: boolean;
+  }
+  function Probe({ hasRoom, isCovered, isPageFull }: Place) {
+    panel = useSidePanel(hasRoom, isCovered, isPageFull);
     return null;
   }
-  const show = (hasRoom: boolean, isCovered = false) =>
-    act(async () => root.render(createElement(Probe, { hasRoom, isCovered })));
+  const show = (hasRoom: boolean, isCovered = false, isPageFull = false) =>
+    act(async () => root.render(createElement(Probe, { hasRoom, isCovered, isPageFull })));
   const saved = () => window.localStorage.getItem('bside:side-panel');
 
   beforeEach(() => {
@@ -97,5 +102,18 @@ describe('useSidePanel', () => {
     await show(true);
     await show(false);
     expect(panel.isOpen).toBe(false);
+  });
+
+  it('is not there on a page that takes the whole place, and is back after it', async () => {
+    window.localStorage.setItem('bside:side-panel', 'open queue');
+    await show(true, false, true);
+    expect(panel).toMatchObject({ isOpen: false, isBeside: false, isOver: false });
+    // The fullscreen player covers that page and has the panel as everywhere else.
+    await show(true, true, true);
+    await act(async () => panel.toggle());
+    expect(panel).toMatchObject({ isOpen: true, isBeside: false, isOver: true });
+    await show(true);
+    expect(panel).toMatchObject({ isOpen: true, isBeside: true });
+    expect(saved()).toBe('open queue');
   });
 });

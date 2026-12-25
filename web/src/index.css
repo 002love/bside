@@ -885,6 +885,68 @@
   }
 }
 
+/* The line between a side panel and the page. It takes no place: what can be held lies over the page on
+   the left and over the panel on the right, so that no scrollbar is under it. */
+.panel-edge {
+  position: relative;
+  z-index: 45;
+  flex: none;
+  width: 0;
+  outline: none;
+}
+
+.panel-edge::before,
+.panel-edge::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+}
+
+/* Exactly over the hairline of the panel. */
+.panel-edge::before {
+  width: 1px;
+  background: var(--border-active);
+  opacity: 0;
+  transition: opacity 150ms var(--motion-ease);
+}
+
+.panel-edge-left::before {
+  right: 0;
+}
+
+.panel-edge-right::before {
+  left: 0;
+}
+
+.panel-edge:hover::before,
+.panel-edge:focus-visible::before,
+.panel-edge.is-dragging::before {
+  opacity: 1;
+}
+
+.panel-edge:focus-visible::before {
+  width: 2px;
+  background: var(--ink-primary);
+}
+
+.panel-edge::after {
+  left: -1px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.panel-edge-right::after {
+  left: 0;
+}
+
+/* Nothing on the way lights up, and the pointer stays the same everywhere. */
+.panel-edge.is-dragging::after {
+  position: fixed;
+  inset: 0;
+  width: auto;
+}
+
 /* Pages with a glow of their own used to begin at the edge of the window. Now that the search is above
    them, it fades in, or it would begin with a hard line. Between the glow and the text over it. */
 .glow-from-below-bar::before {
@@ -892,8 +954,14 @@
   position: absolute;
   inset: 0 0 auto;
   z-index: 5;
-  height: 96px;
-  background: linear-gradient(to bottom, var(--bg-canvas), transparent);
+  height: 136px;
+  background: linear-gradient(
+    to bottom,
+    var(--bg-canvas) 8px,
+    color-mix(in srgb, var(--bg-canvas) 78%, transparent) 40px,
+    color-mix(in srgb, var(--bg-canvas) 34%, transparent) 84px,
+    transparent
+  );
   pointer-events: none;
 }
 

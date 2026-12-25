@@ -164,6 +164,7 @@ export interface LeftPanelResult {
   shrink: () => void;
   /** Shows the whole panel, with this folder open. */
   expand: (folderId?: string) => void;
+  setStrip: (isStrip: boolean) => void;
   toggleFolder: (folderId: string) => void;
 }
 
@@ -215,6 +216,11 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
     [hasRoom, setFolder],
   );
 
+  const setStrip = useCallback(
+    (isStrip: boolean) => (isStrip ? shrink() : expand()),
+    [shrink, expand],
+  );
+
   const toggleFolder = useCallback((id: string) => setFolder(id, (prev) => !prev), [setFolder]);
 
   return {
@@ -224,6 +230,7 @@ export function useLeftPanel(hasRoom: boolean): LeftPanelResult {
     openFolders,
     shrink,
     expand,
+    setStrip,
     toggleFolder,
   };
 }

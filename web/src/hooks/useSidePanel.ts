@@ -9,6 +9,8 @@ export interface SidePanelState {
 }
 
 export interface UseSidePanelResult extends SidePanelState {
+  /** Really on the screen, not only remembered. */
+  isOpen: boolean;
   /** Its place next to the page is taken, also while the fullscreen player covers both. */
   isBeside: boolean;
   /** It lies over whatever is on the screen. */
@@ -32,9 +34,13 @@ export function readSidePanel(saved: string | null): SidePanelState {
 /**
  * The panel on the right: whether it is open, and what it shows. Next to the page (`hasRoom`) that is
  * remembered on this computer. Over the page, or over the fullscreen player that covers it, it opens
- * only when somebody asks for it.
+ * only when somebody asks for it. A page that takes the whole place (`isPageFull`) has none.
  */
-export function useSidePanel(hasRoom: boolean, isCovered: boolean): UseSidePanelResult {
+export function useSidePanel(
+  hasRoom: boolean,
+  isCovered: boolean,
+  isPageFull: boolean,
+): UseSidePanelResult {
   const [panel, setPanel] = useState<SidePanelState>(() => {
     try {
       return readSidePanel(window.localStorage.getItem(STORAGE_KEY));
@@ -63,6 +69,7 @@ export function useSidePanel(hasRoom: boolean, isCovered: boolean): UseSidePanel
     });
   }, []);
 
+  const isBeside = hasRoom && !isPageFull && panel.isOpen;
   const closeOver = useCallback(() => setIsOver(false), []);
   const open = useCallback(
     (tab: SideTab) => {
@@ -81,8 +88,8 @@ export function useSidePanel(hasRoom: boolean, isCovered: boolean): UseSidePanel
   }, [change, goesBeside]);
   return {
     tab: panel.tab,
-    isOpen: goesBeside ? panel.isOpen : isOver,
-    isBeside: hasRoom && panel.isOpen,
+    isOpen: goesBeside ? isBeside : isOver,
+    isBeside,
     isOver,
     closeOver,
     open,
