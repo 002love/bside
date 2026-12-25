@@ -11,10 +11,10 @@
 - Clicking a person always opens their page. It never filters the current view.
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
-- A new version of bside is one quiet line of text above the account in the left panel (`UpdateNotice`), an icon with a tooltip when that is shrunk, or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
+- A new version of bside is one quiet line of text above the account in the left panel (`UpdateNotice`), an icon with a tooltip when that is shrunk or when there is no panel, or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
 
 ### The Frame (`web/src/components/shell/PanelFrame.tsx`)
-- Three parts from left to right: the own library, the page, and a compact panel with queue, friends and history. Only the frame knows where a part is and how wide. A second look would be another frame around the same parts.
+- Three parts from left to right: the own library, the page, and a compact panel with queue, friends and history. Only the frame knows where a part is and how wide. The second look is another frame around the same parts (see below).
 - A new page never asks for the size of the window. Its place is a container: use `@container/page` steps like `@3xl/page:`. The one exception is the page of a party, whose big screen has to get out of it.
 - The left panel is the sections and, below a hairline, everything one has in the library, with folders that open in place. Shrunk it is a strip of covers with tooltips. Under 1100px it is always the strip, and opens over the page.
 - Spotify's DJ stands below Liked Songs, there and in the Library. It has no page, so pressing it plays or pauses it, and a play sign under the pointer says so.
@@ -25,6 +25,13 @@
 - What the panels look like is remembered on the computer. A narrow window changes what is shown, never what was chosen.
 - One search field for everything is above every page (`TopBar.tsx`), with back and forward next to it. No page gets a second one for finding music. Only a Jam and a party fill the whole place, without the field and the right panel.
 - Going back brings a page back to where it was scrolled to. Put a new page into `PagePlace`, which sees to that.
+
+### The Second Look (`web/src/components/shell/WideFrame.tsx`)
+- **Settings → Look** switches between the panels and a big record (`lib/appLook.ts`, kept on each device). The panels are the default. Phones and windows under 1024px have a layout of their own and no such choice.
+- There are no side panels. One row above the pages has what is otherwise in them (`TopRow.tsx`): the sections as words, what is running, back and forward, the search, the faces of friends who play right now with a ring in the color of the cover, a new version as an icon, the settings and the account. The row is the same on every page, also in a Jam and at a party.
+- Playlists, folders and pins are in Library. The queue button opens the right panel over the page, the lyrics cover everything but the player.
+- A page never asks which look it is in. It may ask whether it is on a stage (`useStage()`), which means that the frame gives it the whole window. Then sleeve and record take half of the page, the songs scroll next to them and the record stays in place (`ThingTop.tsx`). In that frame `cqh` is the height of the page.
+- Something new in the left panel needs a place in the row or in Library as well. Something that runs comes from `useRunning`, which both show.
 
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
@@ -84,7 +91,8 @@
    - Addresses that people outside open are entered in one place, Settings → Links. Where a link is made, it shows the address it has and leads there. Never fill in the address of the page as if it were one of them.
 
 10. **First Run and Empty Pages**:
-   - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones.
+   - Without an account the app opens on the start screen (`web/src/components/onboarding/`), never on an empty dashboard. One record stays on screen through every step: side A has made-up friends, and signing in turns it over to the real ones. Only the choice of the look rolls it out of the window, because the two pictures need the room.
+   - The look is chosen from two large pictures side by side (`web/src/components/look/LookPicker.tsx`), at the first start and under Settings → Look. They are the app itself, drawn small with the songs of your friends, never a screenshot. Each has who it is for, two good things and one that is less good. The chosen one has a white ring; its record turns.
    - One idea and one main button per step. Body text is 15px or larger; nothing there needs explaining in small print. Ports, tokens and commands stay out of it.
    - A new bside opened from another device starts with the password step (`web/src/components/password/`), which can be skipped. The lock screen is the same screen with one field.
    - The desktop app turns on starting with the computer by itself, once, after the first sign-in. The last step of the first run says so in one line, Settings → About has the switch. It then starts without a window; only a person opens one.

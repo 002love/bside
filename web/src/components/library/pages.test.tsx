@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SongList } from '@/components/library/SongList';
+import { StageContext } from '@/components/library/stage';
 import { testSong } from '@/components/library/testSongs';
 import { useReleases } from '@/components/library/useReleases';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import type { TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { clearResourceCache } from '@/lib/resourceCache';
+import type { AvatarMap } from '@/types/api';
 import type { AlbumCard, PlaylistDetails, Song } from '@/types/library';
 
 const player = vi.hoisted(() => ({
@@ -56,6 +58,7 @@ const ALBUM = 'spotify:album:here';
 const open = vi.fn();
 const showRebuilt = vi.fn();
 let refreshTick = 0;
+let avatarMap: AvatarMap = {};
 let root: Root;
 let box: HTMLDivElement;
 
@@ -64,7 +67,7 @@ const show = (page: ReactNode) =>
     root.render(
       <LibraryProvider
         nav={{ selfUri: 'spotify:user:me', refreshTick, open, showRebuilt }}
-        people={{ liveFriends: [], friends: [], avatarMap: {} }}
+        people={{ liveFriends: [], friends: [], avatarMap }}
       >
         {page}
       </LibraryProvider>,
@@ -85,6 +88,7 @@ const fire = (el: Element, type: string, init: MouseEventInit = {}) =>
 beforeEach(() => {
   clearResourceCache();
   refreshTick = 0;
+  avatarMap = {};
   Object.assign(player, { track: null, context: null, isPlaying: false });
   vi.stubGlobal(
     'ResizeObserver',
@@ -384,6 +388,27 @@ describe('PlaylistPage', () => {
     await show(<PlaylistPage uri={uri} />);
     expect(rows()).toHaveLength(0);
     expect(box.textContent).toContain('Nothing here yet. Press the plus next to a song');
+  });
+
+  it('has its songs next to the record on a stage, and below it who plays them', async () => {
+    const items = [{ ...testSong('1'), listeners: ['spotify:user:kiki'] }];
+    answers({
+      '/api/playlist': () => ({ body: details }),
+      '/api/playlist/songs': () => ({ body: { items, offset: 0, total: 1 } }),
+    });
+    avatarMap = {
+      'spotify:user:kiki': { user_uri: 'spotify:user:kiki', name: 'kiki', imageUrl: null },
+    };
+    await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).not.toContain('songs from here');
+    await show(
+      <StageContext value={true}>
+        <PlaylistPage uri={uri} />
+      </StageContext>,
+    );
+    const beside = box.querySelector('h1')!.parentElement!;
+    expect(beside.contains(rows()[0])).toBe(true);
+    expect(beside.previousElementSibling?.textContent).toContain('kiki plays songs from here');
   });
 
   it('can be changed only by those who may, and not in another order', async () => {

@@ -9,6 +9,11 @@ import type { LiveSnapshot } from '@/types/api';
 // Motion keeps the `requestAnimationFrame` it finds on import, so the clock is replaced before that.
 vi.hoisted(() => vi.useFakeTimers());
 
+vi.mock('@/headless', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/headless')>()),
+  usePlayerState: () => ({ track: null, isPlaying: false }),
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const AUTH_URL = 'https://accounts.spotify.com/authorize?state=1';
@@ -95,7 +100,9 @@ beforeEach(() => {
   document.addEventListener('click', preventNavigation);
 });
 
-const preventNavigation = (event: Event) => event.preventDefault();
+const preventNavigation = (event: Event) => {
+  if ((event.target as Element).closest('a')) event.preventDefault();
+};
 
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -137,6 +144,24 @@ describe('Onboarding', () => {
     expect(text()).toContain('Keep bside running');
     await click('Open bside');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets people with a wide window choose how bside looks', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    authenticated = true;
+    await render({ snapshot: live([]) });
+    await settle(2000);
+    await click('Continue');
+    expect(text()).toContain('How should bside look?');
+    const radios = () => [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(radios().map((radio) => radio.checked)).toEqual([true, false]);
+
+    await act(async () => radios()[1].click());
+    expect(radios().map((radio) => radio.checked)).toEqual([false, true]);
+    expect(window.localStorage.getItem('bside:look')).toBe('record');
+    await click('Continue');
+    expect(text()).toContain('Good to know');
+    vi.unstubAllGlobals();
   });
 
   it('sends a pasted address at once and shows why it was refused', async () => {

@@ -1,25 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { FansSection, SongFansLine } from '@/components/library/FansSection';
 import { fansOf } from '@/components/library/peopleNow';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { SongOrderMenu } from '@/components/library/SongOrderMenu';
 import { sortSongs, type SongOrder } from '@/components/library/songParts';
+import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
 import {
   RowsSkeleton,
-  ThingHeader,
-  ThingHeaderSkeleton,
   ThingPage,
-} from '@/components/library/ThingHeader';
+  ThingTop,
+  ThingTopSkeleton,
+} from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
 import { useSongs } from '@/components/library/useSongs';
 import { playCount, playingNow, songCount, totalLength } from '@/components/library/words';
 import { UserAvatar } from '@/components/UserAvatar';
 import { isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
+import { cn } from '@/lib/utils';
 import { DJ_URI, LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
+
+const NO_SONGS: readonly (Song | null)[] = [];
 
 /** The page of a playlist, and of Liked Songs. Scrolls inside the frame it is put into. */
 export function PlaylistPage({ uri }: { uri: string }) {
@@ -47,10 +52,7 @@ export function PlaylistPage({ uri }: { uri: string }) {
       {error && !isRebuilt && !played.isLoading ? (
         <Problem error={error} thing="playlist" onRetry={retry} className="pt-6" />
       ) : (
-        <>
-          <ThingHeaderSkeleton />
-          <RowsSkeleton count={8} className="mt-16" />
-        </>
+        <ThingTopSkeleton songs={8} />
       )}
     </ThingPage>
   );
@@ -59,6 +61,7 @@ export function PlaylistPage({ uri }: { uri: string }) {
 function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const { selfUri, open } = useLibraryNav();
   const { liveFriends, avatarMap } = useLibraryPeople();
+  const isStage = useStage();
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
   const isDj = uri === DJ_URI;
@@ -106,7 +109,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
 
   return (
     <ThingPage>
-      <ThingHeader
+      <ThingTop
         uri={uri}
         name={name}
         playlist={playlist}
@@ -154,8 +157,16 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
             />
           )
         }
-      />
-      <div className="mt-6">
+        people={
+          isStage &&
+          (fans.length > 0 ? (
+            <FansSection fans={fans} few={3} />
+          ) : (
+            <SongFansLine songs={list.songs ?? NO_SONGS} />
+          ))
+        }
+        className="mt-6"
+      >
         {songs === null ? (
           list.error ? (
             <Problem error={list.error} thing="playlist" onRetry={list.retry} />
@@ -173,16 +184,18 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                   : 'This playlist is empty.'}
           </p>
         ) : (
-          <SongList
-            songs={songs}
-            contextUri={uri}
-            layout="playlist"
-            onNeed={list.need}
-            onRemove={canEdit ? list.remove : undefined}
-            onMove={canEdit && order === 'own' ? list.move : undefined}
-          />
+          <div className={cn('min-w-0', isStage && '-mx-3')}>
+            <SongList
+              songs={songs}
+              contextUri={uri}
+              layout="playlist"
+              onNeed={list.need}
+              onRemove={canEdit ? list.remove : undefined}
+              onMove={canEdit && order === 'own' ? list.move : undefined}
+            />
+          </div>
         )}
-      </div>
+      </ThingTop>
     </ThingPage>
   );
 }

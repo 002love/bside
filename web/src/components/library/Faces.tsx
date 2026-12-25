@@ -32,10 +32,12 @@ export function Face({ name, imageUrl, live, className }: FaceProps) {
 export function FaceStack({
   faces,
   limit = 3,
+  faceClassName = 'h-[22px] w-[22px]',
   className,
 }: {
   faces: readonly (Omit<FaceProps, 'className'> & { uri: string })[];
   limit?: number;
+  faceClassName?: string;
   className?: string;
 }) {
   const { open } = useLibraryNav();
@@ -66,7 +68,7 @@ export function FaceStack({
             name={face.name}
             imageUrl={face.imageUrl}
             live={face.live}
-            className="h-[22px] w-[22px]"
+            className={faceClassName}
           />
         </button>
       ))}

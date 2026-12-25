@@ -5,6 +5,7 @@ import {
   rimAngles,
   rimPlace,
   songFaces,
+  songFans,
   type Playable,
 } from '@/components/library/peopleNow';
 import type { LiveFriendItem } from '@/types/api';
@@ -110,6 +111,22 @@ describe('songFaces', () => {
       ['kiki', true],
       ['maya', false],
     ]);
+  });
+});
+
+describe('songFans', () => {
+  it('begins with whoever plays most of the songs, without oneself and the unknown', () => {
+    const person = (name: string, isSelf = false) => [
+      `spotify:user:${name}`,
+      { user_uri: `spotify:user:${name}`, name, imageUrl: null, isSelf },
+    ];
+    const songs = [
+      { listeners: ['spotify:user:maya', 'spotify:user:me'] },
+      null,
+      { listeners: ['spotify:user:kiki', 'spotify:user:maya', 'spotify:user:gone'] },
+    ];
+    const avatars = Object.fromEntries([person('maya'), person('kiki'), person('me', true)]);
+    expect(songFans(songs, avatars).map((fan) => fan.name)).toEqual(['maya', 'kiki']);
   });
 });
 
