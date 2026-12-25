@@ -9,6 +9,11 @@ export interface SidePanelState {
 }
 
 export interface UseSidePanelResult extends SidePanelState {
+  /** Its place next to the page is taken, also while the fullscreen player covers both. */
+  isBeside: boolean;
+  /** It lies over whatever is on the screen. */
+  isOver: boolean;
+  closeOver: () => void;
   open: (tab: SideTab) => void;
   close: () => void;
   /** Opens it on what was looked at last. */
@@ -24,8 +29,12 @@ export function readSidePanel(saved: string | null): SidePanelState {
   return { isOpen: state === 'open', tab };
 }
 
-/** The panel on the right: whether it is open, and what it shows. Remembered on this computer. */
-export function useSidePanel(): UseSidePanelResult {
+/**
+ * The panel on the right: whether it is open, and what it shows. Next to the page (`hasRoom`) that is
+ * remembered on this computer. Over the page, or over the fullscreen player that covers it, it opens
+ * only when somebody asks for it.
+ */
+export function useSidePanel(hasRoom: boolean, isCovered: boolean): UseSidePanelResult {
   const [panel, setPanel] = useState<SidePanelState>(() => {
     try {
       return readSidePanel(window.localStorage.getItem(STORAGE_KEY));
@@ -33,6 +42,14 @@ export function useSidePanel(): UseSidePanelResult {
       return CLOSED;
     }
   });
+  const place = isCovered ? 'over player' : hasRoom ? 'beside page' : 'over page';
+  const goesBeside = place === 'beside page';
+  const [isOver, setIsOver] = useState(false);
+  const [lastPlace, setLastPlace] = useState(place);
+  if (lastPlace !== place) {
+    setLastPlace(place);
+    setIsOver(false);
+  }
 
   const change = useCallback((next: (prev: SidePanelState) => SidePanelState) => {
     setPanel((prev) => {
@@ -46,11 +63,30 @@ export function useSidePanel(): UseSidePanelResult {
     });
   }, []);
 
-  const open = useCallback((tab: SideTab) => change(() => ({ isOpen: true, tab })), [change]);
-  const close = useCallback(() => change((prev) => ({ ...prev, isOpen: false })), [change]);
-  const toggle = useCallback(
-    () => change((prev) => ({ ...prev, isOpen: !prev.isOpen })),
-    [change],
+  const closeOver = useCallback(() => setIsOver(false), []);
+  const open = useCallback(
+    (tab: SideTab) => {
+      change((prev) => ({ isOpen: goesBeside || prev.isOpen, tab }));
+      if (!goesBeside) setIsOver(true);
+    },
+    [change, goesBeside],
   );
-  return { ...panel, open, close, toggle };
+  const close = useCallback(() => {
+    if (goesBeside) change((prev) => ({ ...prev, isOpen: false }));
+    else closeOver();
+  }, [change, closeOver, goesBeside]);
+  const toggle = useCallback(() => {
+    if (goesBeside) change((prev) => ({ ...prev, isOpen: !prev.isOpen }));
+    else setIsOver((prev) => !prev);
+  }, [change, goesBeside]);
+  return {
+    tab: panel.tab,
+    isOpen: goesBeside ? panel.isOpen : isOver,
+    isBeside: hasRoom && panel.isOpen,
+    isOver,
+    closeOver,
+    open,
+    close,
+    toggle,
+  };
 }

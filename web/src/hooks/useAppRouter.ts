@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJamLink } from '@/lib/jamLink';
 import { LIKED_SONGS_URI } from '@/types/library';
 
@@ -63,6 +63,12 @@ export interface UseAppRouterResult extends AppRouteState {
   clearPlaylistContext: () => void;
   /** Goes on without the link: on the page behind it, or on `tab`. */
   clearJamLink: (tab?: NavKey) => void;
+  /** Names the visit to a page. It is the same one again after going back to it. */
+  stepKey: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  goBack: () => void;
+  goForward: () => void;
 }
 
 const TAB_TO_PATH: Record<NavKey, string> = {
@@ -212,6 +218,52 @@ function getCurrentUrl(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
+/** Puts another address on the page one is on. It stays the same step. */
+function replaceUrl(route: AppRouteState): void {
+  const nextUrl = buildUrl(route);
+  if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+}
+
+/** A visit to a page. The browser keeps it with the entry in its history, also over a reload. */
+interface Step {
+  /** How many pages of bside one can go back from here. */
+  index: number;
+  key: string;
+}
+
+interface Steps extends Step {
+  /** The index of the last step one can go forward to. The browser does not tell. */
+  last: number;
+}
+
+const LAST_STEP_KEY = 'bside:last-step';
+
+function newStep(index: number): Step {
+  return { index, key: Math.random().toString(36).slice(2) };
+}
+
+function stepOf(state: unknown): Step | null {
+  const { index, key } = (state ?? {}) as Partial<Step>;
+  return typeof index === 'number' && typeof key === 'string' ? { index, key } : null;
+}
+
+function readLastStep(): number {
+  try {
+    return Number(window.sessionStorage.getItem(LAST_STEP_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readSteps(): Steps {
+  const step = typeof window === 'undefined' ? null : stepOf(window.history.state);
+  // Opened from outside: whatever lies behind and ahead of it is not bside.
+  if (!step) return { ...newStep(0), last: 0 };
+  return { ...step, last: Math.max(step.index, readLastStep()) };
+}
+
 export function useAppRouter(): UseAppRouterResult {
   const [route, setRoute] = useState<AppRouteState>(() => {
     if (typeof window === 'undefined') {
@@ -219,27 +271,52 @@ export function useAppRouter(): UseAppRouterResult {
     }
     return parseLocation(window.location.pathname, window.location.search);
   });
+  const [steps, setSteps] = useState(readSteps);
+  const stepsRef = useRef(steps);
+  const goToStep = useCallback((next: Steps) => {
+    stepsRef.current = next;
+    setSteps(next);
+    try {
+      window.sessionStorage.setItem(LAST_STEP_KEY, String(next.last));
+    } catch {
+      // Without storage only the way forward after a reload is lost.
+    }
+  }, []);
 
   // Normalize aliases (e.g. "/" -> "/live", "/profiles" -> "/friends") on mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const parsed = parseLocation(window.location.pathname, window.location.search);
     const canonicalUrl = buildUrl(parsed);
+    const { index, key } = stepsRef.current;
     if (getCurrentUrl() !== canonicalUrl) {
-      window.history.replaceState(null, '', canonicalUrl);
+      window.history.replaceState({ index, key }, '', canonicalUrl);
+    } else if (stepOf(window.history.state)?.key !== key) {
+      window.history.replaceState({ index, key }, '');
     }
-  }, []);
+    goToStep(stepsRef.current);
+  }, [goToStep]);
 
   // Sync browser / mouse Back & Forward navigation
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
+      const { index, last } = stepsRef.current;
+      const known = stepOf(window.history.state);
+      if (known) {
+        goToStep({ ...known, last: Math.max(last, known.index) });
+      } else {
+        // An anchor typed into the address: the browser went a step on by itself.
+        const step = newStep(index + 1);
+        window.history.replaceState(step, '');
+        goToStep({ ...step, last: step.index });
+      }
       setRoute(parseLocation(window.location.pathname, window.location.search));
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [goToStep]);
 
   // Keep document.title synchronized with the active route
   useEffect(() => {
@@ -250,10 +327,12 @@ export function useAppRouter(): UseAppRouterResult {
   const pushRoute = useCallback((next: AppRouteState) => {
     const nextUrl = buildUrl(next);
     if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
-      window.history.pushState(null, '', nextUrl);
+      const step = newStep(stepsRef.current.index + 1);
+      window.history.pushState(step, '', nextUrl);
+      goToStep({ ...step, last: step.index });
     }
     setRoute(next);
-  }, []);
+  }, [goToStep]);
 
   const navigateTab = useCallback(
     (tab: NavKey) => {
@@ -285,10 +364,7 @@ export function useAppRouter(): UseAppRouterResult {
     setRoute((prev) => {
       const next = change(prev);
       if (next === prev) return prev;
-      const nextUrl = buildUrl(next);
-      if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
-        window.history.replaceState(null, '', nextUrl);
-      }
+      replaceUrl(next);
       return next;
     });
   }, []);
@@ -307,15 +383,22 @@ export function useAppRouter(): UseAppRouterResult {
     [pushRoute],
   );
 
-  const isSearching = route.activeTab === 'search';
   const navigateSearch = useCallback(
     (text: string) => {
       const next: AppRouteState = { ...NO_DETAILS, activeTab: 'search', searchText: text };
-      if (isSearching) replaceRoute(() => next);
-      else pushRoute(next);
+      // The address knows before React does, so fast typing does not make a step for each letter.
+      if (normalizePathname(window.location.pathname) !== TAB_TO_PATH.search) {
+        pushRoute(next);
+        return;
+      }
+      replaceUrl(next);
+      setRoute(next);
     },
-    [isSearching, pushRoute, replaceRoute],
+    [pushRoute],
   );
+
+  const goBack = useCallback(() => window.history.back(), []);
+  const goForward = useCallback(() => window.history.forward(), []);
 
   const clearPlaylistContext = useCallback(
     () =>
@@ -352,5 +435,10 @@ export function useAppRouter(): UseAppRouterResult {
     navigateSearch,
     clearPlaylistContext,
     clearJamLink,
+    stepKey: steps.key,
+    canGoBack: steps.index > 0,
+    canGoForward: steps.index < steps.last,
+    goBack,
+    goForward,
   };
 }

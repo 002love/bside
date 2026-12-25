@@ -859,6 +859,44 @@
   display: none;
 }
 
+/* A side panel over the page. It stands at the edge of the window, so it has no frame of its own. */
+.panel-over {
+  background-color: var(--bg-rail);
+  border: 0;
+  border-radius: 0;
+  box-shadow:
+    0 0 0 1px var(--hairline),
+    0 0 64px rgba(0, 0, 0, 0.9);
+  animation: bsidePanelIn 180ms var(--motion-ease) both;
+}
+
+.panel-over-left {
+  --panel-from: -16px;
+}
+
+.panel-over-right {
+  --panel-from: 16px;
+}
+
+@keyframes bsidePanelIn {
+  from {
+    opacity: 0;
+    transform: translateX(var(--panel-from));
+  }
+}
+
+/* Pages with a glow of their own used to begin at the edge of the window. Now that the search is above
+   them, it fades in, or it would begin with a hard line. Between the glow and the text over it. */
+.glow-from-below-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 5;
+  height: 96px;
+  background: linear-gradient(to bottom, var(--bg-canvas), transparent);
+  pointer-events: none;
+}
+
 /* Reduced motion: neutralize spatial motion and stop decorative loops,
    while keeping opacity/color state transitions and functional spinners readable. */
 @media (prefers-reduced-motion: reduce) {
@@ -888,6 +926,10 @@
 
   .bside-card-interactive:active {
     transform: none;
+  }
+
+  .panel-over {
+    --panel-from: 0px;
   }
 
   .lyrics-record-disc,

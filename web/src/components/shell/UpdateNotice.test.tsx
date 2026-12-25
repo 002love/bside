@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import type { UseUpdatesResult } from '@/hooks/useUpdates';
 import type { UpdateStatus } from '@/types/updates';
 import { UpdateNotice } from './UpdateNotice';
@@ -98,6 +99,31 @@ describe('UpdateNotice', () => {
 
     await show({ install: { phase: 'installing' } });
     expect(container.textContent).toBe('Restarting');
+    expect(controls()).toEqual([]);
+  });
+
+  it('is one icon with its name in the strip', async () => {
+    updates.status = OUT;
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <UpdateNotice layout="strip" onOpenAbout={onOpenAbout} />
+        </TooltipProvider>,
+      ),
+    );
+    expect(labels()).toEqual(['bside 0.19.0 is out']);
+    controls()[0].click();
+    expect(onOpenAbout).toHaveBeenCalledTimes(1);
+    expect(updates.install).not.toHaveBeenCalled();
+
+    updates.status = { ...OUT, dismissed: true };
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <UpdateNotice layout="strip" onOpenAbout={onOpenAbout} />
+        </TooltipProvider>,
+      ),
+    );
     expect(controls()).toEqual([]);
   });
 

@@ -8,6 +8,7 @@ import {
   playlistTracksUrl,
   PROFILES_URL,
 } from '@/lib/pageRequests';
+import { LIBRARY_URL } from '@/lib/libraryApi';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { ContextSummary, LiveSnapshot } from '@/types/api';
 import { warmPages, type WarmPagesInput } from './useWarmPages';
@@ -47,7 +48,11 @@ beforeEach(() => {
   failing = false;
   vi.stubGlobal('fetch', async (url: string) => {
     requested.push(url);
-    const body = url.startsWith('/api/contexts') ? contexts : [];
+    const body = url.startsWith('/api/contexts')
+      ? contexts
+      : url === LIBRARY_URL
+        ? { entries: [], liked_total: 0, is_current: true }
+        : [];
     return { ok: !failing, status: failing ? 500 : 200, json: async () => body };
   });
 });
@@ -73,6 +78,8 @@ describe('warmPages', () => {
   it('requests exactly what the pages open with', async () => {
     await warmPages(input, () => true);
     expect(requested).toEqual([
+      // In the panel on the left at all times, so it comes first.
+      LIBRARY_URL,
       contextsUrl(null, 30),
       // Someone is playing from the second playlist, so that is the one shown first.
       playlistTracksUrl(contexts[1], null, null, 30),
@@ -92,6 +99,6 @@ describe('warmPages', () => {
 
     requested = [];
     await warmPages(input, () => requested.length === 0);
-    expect(requested).toEqual([contextsUrl(null, 30)]);
+    expect(requested).toEqual([LIBRARY_URL]);
   });
 });
