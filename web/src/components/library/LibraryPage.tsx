@@ -1,5 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, Plus } from 'lucide-react';
+import { askNewPlaylist } from '@/components/library/edit/dialogs';
+import { folderActions } from '@/components/library/edit/folderActions';
+import { useEntryMenu } from '@/components/library/edit/folderMenu';
+import { NewButton } from '@/components/library/edit/FolderNew';
+import { tellProblem } from '@/components/library/edit/notice';
+import { usePlaylistActions } from '@/components/library/edit/playlistActions';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import {
   albumItems,
@@ -23,11 +29,13 @@ import {
   EmptyTile,
   FolderTile,
   LikedTile,
+  PlaylistTile,
 } from '@/components/library/LibraryTiles';
 import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
 import type { LibraryKey } from '@/hooks/useAppRouter';
+import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import { DJ_URI, type Library, type LibraryFolder, type Saved } from '@/types/library';
 
 const EMPTY: Record<LibraryKey, string> = {
@@ -68,12 +76,14 @@ function itemsOf(view: LibraryKey, library: Library | null, saved: Saved | null)
 
 const PATH = 'libraryFolder';
 
+function recallPath(): string[] {
+  const known = recallVisit(PATH);
+  return Array.isArray(known) ? known.filter((id) => typeof id === 'string') : [];
+}
+
 /** The way into the open folder, by the ids of the folders. Going back to the page finds it again. */
 function useFolderPath(): [readonly string[], (path: readonly string[]) => void] {
-  const [path, setPath] = useState<readonly string[]>(() => {
-    const known = recallVisit(PATH);
-    return Array.isArray(known) ? known.filter((id) => typeof id === 'string') : [];
-  });
+  const [path, setPath] = useState<readonly string[]>(recallPath);
   const change = useCallback((next: readonly string[]) => {
     rememberVisit(PATH, next);
     setPath(next);
@@ -99,6 +109,12 @@ function Kept({ view }: { view: LibraryKey }) {
   const playedAt = usePlayedAt();
   const [path, setPath] = useFolderPath();
   const top = useRef<HTMLDivElement>(null);
+  const playlistActions = usePlaylistActions();
+  const { menuOf, menu } = useEntryMenu();
+  const pinned = useMemo(
+    () => new Set(library.data?.pins.map(({ uri }) => uri)),
+    [library.data],
+  );
 
   const folders = useMemo(
     () => foldersAt(library.data?.entries ?? [], path),
@@ -149,7 +165,11 @@ function Kept({ view }: { view: LibraryKey }) {
       <div ref={top} />
       {folder && <FolderHead folder={folder} onBack={() => goTo(folders.slice(0, -1))} />}
       {isEmpty ? (
-        <LibraryNotice>{folder ? 'This folder is empty.' : EMPTY[view]}</LibraryNotice>
+        folder ? (
+          <EmptyFolder onNew={() => askNewPlaylist({ folder: folder.id })} />
+        ) : (
+          <LibraryNotice>{EMPTY[view]}</LibraryNotice>
+        )
       ) : (
         <LibraryGrid
           items={shown}
@@ -159,7 +179,25 @@ function Kept({ view }: { view: LibraryKey }) {
             if (item.type === 'dj') return <DjTile />;
             if (item.type === 'folder') {
               return (
-                <FolderTile folder={item.folder} onOpen={() => goTo([...folders, item.folder])} />
+                <FolderTile
+                  folder={item.folder}
+                  onOpen={() => goTo([...folders, item.folder])}
+                  menu={menuOf(() => folderActions(item.folder))}
+                />
+              );
+            }
+            const { card } = item;
+            if (card) {
+              const isPinned = pinned.has(card.uri);
+              return (
+                <PlaylistTile
+                  card={card}
+                  isPinned={isPinned}
+                  onPin={() => {
+                    (isPinned ? unpinPlaylist(card.uri) : pinPlaylist(card)).catch(tellProblem);
+                  }}
+                  menu={menuOf(() => playlistActions(card))}
+                />
               );
             }
             return (
@@ -174,6 +212,7 @@ function Kept({ view }: { view: LibraryKey }) {
           }}
         />
       )}
+      {menu}
       {error !== null && (
         <div className="mt-8">
           <LibraryNotice error={error} onRetry={retry}>
@@ -206,15 +245,46 @@ function FolderHead({ folder, onBack }: { folder: LibraryFolder; onBack: () => v
   );
 }
 
-/** The order of the library, chosen at the right end of the title bar. All its pages share one. */
+function EmptyFolder({ onNew }: { onNew: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 text-[15px] text-[var(--ink-secondary)]">
+      <p className="py-2">This folder is empty.</p>
+      <button
+        type="button"
+        onClick={onNew}
+        className="min-h-10 cursor-pointer rounded-[4px] font-medium text-white hover:underline focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
+      >
+        New playlist
+      </button>
+    </div>
+  );
+}
+
+/**
+ * At the right end of the title bar: something new, and the order of the library. All its pages
+ * share one.
+ */
 export function LibrarySort({ view }: { view: LibraryKey }) {
   const order = useLibraryOrder();
+  const { data } = useLibrary();
+  const hasFolders = view === 'library' || view === 'library-playlists';
   return (
-    <LibraryOrderSelect
-      label={`Order of ${ORDERED[view]}`}
-      value={order}
-      options={LIBRARY_ORDERS}
-      onChange={setLibraryOrder}
-    />
+    <div className="flex items-center gap-6">
+      {hasFolders && data && (
+        <NewButton
+          findFolder={() => foldersAt(data.entries, recallPath()).at(-1)?.id ?? null}
+          className="tactile-press flex h-10 items-center gap-2 rounded-[4px] text-[14px] text-[var(--ink-secondary)]"
+        >
+          <Plus aria-hidden="true" className="h-[18px] w-[18px]" />
+          New
+        </NewButton>
+      )}
+      <LibraryOrderSelect
+        label={`Order of ${ORDERED[view]}`}
+        value={order}
+        options={LIBRARY_ORDERS}
+        onChange={setLibraryOrder}
+      />
+    </div>
   );
 }

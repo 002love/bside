@@ -21,6 +21,8 @@ export type LibraryItem =
       imageUrl: string | null;
       /** Not known for albums and artists. */
       addedAtMs: number | null;
+      /** Null for albums and artists. */
+      card: PlaylistCard | null;
     };
 
 const ALBUM_KINDS: Record<AlbumKind, string> = {
@@ -67,6 +69,7 @@ export function entryItems(entries: readonly LibraryEntry[]): LibraryItem[] {
           detail: playlistDetail(entry),
           imageUrl: entry.image_url,
           addedAtMs: entry.added_at_ms,
+          card: entry,
         },
   );
 }
@@ -83,6 +86,7 @@ export function albumItems(
     detail: albumDetail(album, { isMixed }),
     imageUrl: album.cover_url,
     addedAtMs: null,
+    card: null,
   }));
 }
 
@@ -95,6 +99,7 @@ export function artistItems(artists: readonly ArtistCard[]): LibraryItem[] {
     detail: '',
     imageUrl: artist.image_url,
     addedAtMs: null,
+    card: null,
   }));
 }
 

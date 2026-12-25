@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { MotionGlobalConfig } from 'motion/react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryProvider } from '@/components/library/LibraryNav';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { clearResourceCache } from '@/lib/resourceCache';
+import type { Library, LibraryEntry, LibraryPlaylist } from '@/types/library';
+import { LibraryTree } from './LibraryTree';
+
+const player = vi.hoisted(() => ({ isPlaying: false, isPaused: false, track: null, context: null }));
+vi.mock('@/headless', () => ({
+  usePlayerState: () => player,
+  useListenAlongState: () => ({ isFollowing: () => false }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ROW = 52;
+const list = (uri: string, isOwn = true): LibraryPlaylist => ({
+  type: 'playlist',
+  uri,
+  name: uri,
+  image_url: null,
+  owner: isOwn ? null : { uri: 'maya', name: 'maya' },
+  total_songs: 3,
+  is_own: isOwn,
+  can_edit: isOwn,
+  added_at_ms: null,
+});
+const folder = (id: string, ...entries: LibraryEntry[]): LibraryEntry => ({
+  type: 'folder',
+  id,
+  name: id,
+  entries,
+});
+
+let root: Root;
+let host: HTMLDivElement;
+let library: Library;
+let sent: { path: string; body: unknown }[];
+const open = vi.fn();
+const toggle = vi.fn();
+const expand = vi.fn();
+
+const show = (openFolders: string[] = ['F'], isStrip = false) =>
+  act(async () =>
+    root.render(
+      <TooltipProvider>
+        <LibraryProvider
+          nav={{ selfUri: 'me', refreshTick: 0, open, showRebuilt: () => {} }}
+          people={{ liveFriends: [], friends: [], avatarMap: {} }}
+        >
+          <LibraryTree
+            isStrip={isStrip}
+            openFolders={new Set(openFolders)}
+            currentUri={null}
+            onToggleFolder={toggle}
+            onExpand={expand}
+          />
+        </LibraryProvider>
+      </TooltipProvider>,
+    ),
+  );
+
+const tree = () => host.querySelector<HTMLElement>('[role="tree"]')!;
+const rows = () => [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+const names = () => rows().map((row) => row.querySelector('.truncate')?.textContent);
+const rowOf = (name: string) => rows()[names().indexOf(name)];
+const label = () => document.querySelector('[data-tree-label]');
+const line = () => host.querySelector<HTMLElement>('[data-tree-line]');
+const menu = () =>
+  [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+
+const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+const point = (type: string, target: EventTarget, x: number, y: number, more: PointerEventInit = {}) =>
+  act(async () => {
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'mouse',
+        buttons: type === 'pointermove' ? 1 : 0,
+        clientX: x,
+        clientY: y,
+        ...more,
+      }),
+    );
+    await frame();
+  });
+/** The middle of a row, or `part` of the way down on it. */
+const on = (name: string, part = 0.5) => (names().indexOf(name) + part) * ROW;
+const press = (key: string, more: KeyboardEventInit = {}, target: EventTarget = tree()) =>
+  act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
+    );
+  });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  MotionGlobalConfig.skipAnimations = true;
+  Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
+  // jsdom has no layout: the panel is 248 wide and starts at the top of the window.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    () => ({ top: 0, bottom: 700, left: 0, right: 248, width: 248, height: 700 }) as DOMRect,
+  );
+  library = {
+    entries: [list('x', false), list('golden'), folder('F', list('b'), list('c')), list('d')],
+    liked_total: 5,
+    pins: [list('brat', false)],
+    is_current: true,
+  };
+  sent = [];
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (init?.method) sent.push({ path, body: JSON.parse(init.body as string) });
+    return Response.json(library);
+  });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  clearResourceCache();
+});
+
+describe('dragging in the panel', () => {
+  it('shows where it lands, and moves it there when it is let go', async () => {
+    await show();
+    expect(names()).toEqual(['Liked Songs', 'DJ', 'brat', 'golden', 'F', 'b', 'c', 'd']);
+    await point('pointerdown', rowOf('d'), 100, on('d'));
+    await point('pointermove', tree(), 102, on('d') - 1);
+    expect(label()).toBeNull();
+    await point('pointermove', tree(), 100, on('c', 0.1));
+    expect(label()?.textContent).toBe('d');
+    expect(line()).not.toBeNull();
+    expect(sent).toEqual([]);
+
+    await act(async () => {
+      tree().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 100, clientY: on('c', 0.1) }));
+      // The click that ends a drag opens nothing.
+      rowOf('golden').click();
+    });
+    expect(sent).toEqual([
+      { path: '/api/library/move', body: { item: 'd', folder: 'F', before: 'c' } },
+    ]);
+    expect(label()).toBeNull();
+    expect(line()).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => rowOf('golden').click());
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it('opens a playlist that is only pressed', async () => {
+    await show();
+    await point('pointerdown', rowOf('golden'), 100, on('golden'));
+    await point('pointerup', tree(), 101, on('golden'));
+    await act(async () => rowOf('golden').click());
+    expect(open).toHaveBeenCalledExactlyOnceWith('golden');
+    expect(sent).toEqual([]);
+  });
+
+  it('pins a playlist between the pins, and says so on the label', async () => {
+    await show();
+    await point('pointerdown', rowOf('golden'), 100, on('golden'));
+    await point('pointermove', tree(), 100, on('brat', 0.1));
+    expect(label()?.querySelector('svg')).not.toBeNull();
+    await point('pointerup', tree(), 100, on('brat', 0.1));
+    expect(sent[0]).toMatchObject({
+      path: '/api/library/pin',
+      body: { uri: 'golden', before: 'brat' },
+    });
+  });
+
+  it('takes the pin off what goes into a folder', async () => {
+    library = { ...library, pins: [list('d')] };
+    await show();
+    await point('pointerdown', rowOf('d'), 100, on('d'));
+    await point('pointermove', tree(), 100, on('F'));
+    expect(rowOf('F').dataset.takesIn).toBe('true');
+    await point('pointerup', tree(), 100, on('F'));
+    expect(sent.map(({ path }) => path)).toEqual(['/api/library/move', '/api/library/unpin']);
+  });
+
+  it('stops with Escape', async () => {
+    await show();
+    await point('pointerdown', rowOf('d'), 100, on('d'));
+    await point('pointermove', tree(), 100, on('golden', 0.1));
+    await press('Escape', {}, document.body);
+    expect(label()).toBeNull();
+    await point('pointerup', tree(), 100, on('golden', 0.1));
+    expect(sent).toEqual([]);
+  });
+
+  it('leaves fingers and other buttons alone', async () => {
+    await show();
+    for (const more of [{ pointerType: 'touch' }, { button: 2 }]) {
+      await point('pointerdown', rowOf('d'), 100, on('d'), more);
+      await point('pointermove', tree(), 100, on('golden'), more);
+      expect(label()).toBeNull();
+    }
+    await point('pointerdown', rowOf('Liked Songs'), 100, on('Liked Songs'));
+    await point('pointermove', tree(), 100, on('d'));
+    expect(label()).toBeNull();
+  });
+
+  it('opens a closed folder after a moment', async () => {
+    await show([]);
+    await point('pointerdown', rowOf('d'), 100, on('d'));
+    await point('pointermove', tree(), 100, on('F'));
+    expect(toggle).not.toHaveBeenCalled();
+    await act(async () => new Promise((done) => setTimeout(done, 700)));
+    expect(toggle).toHaveBeenCalledExactlyOnceWith('F');
+  });
+});
+
+describe('the keyboard in the panel', () => {
+  it('moves the marked row with Alt, and says where it is', async () => {
+    await show();
+    await press('End');
+    await press('ArrowRight', { altKey: true });
+    expect(sent).toEqual([
+      { path: '/api/library/move', body: { item: 'd', folder: 'F', before: null } },
+    ]);
+    expect(host.querySelector('[aria-live]')?.textContent).toBe('d is 3 of 3 in F');
+  });
+
+  it('opens the folder it goes into', async () => {
+    await show([]);
+    await press('End');
+    await press('ArrowRight', { altKey: true });
+    expect(toggle).toHaveBeenCalledExactlyOnceWith('F');
+  });
+
+  it('opens the menu of the marked row', async () => {
+    await show();
+    await press('End');
+    await press('F10', { shiftKey: true });
+    expect(menu()).toEqual(['Pin to the panel', 'Move to folder', 'Rename', 'Delete']);
+    expect(document.activeElement?.textContent).toBe('Pin to the panel');
+  });
+});
+
+describe('the menus of the rows', () => {
+  const rightClick = (name: string) => point('contextmenu', rowOf(name), 10, 10, { button: 2 });
+
+  it('has what is possible with a playlist or a folder', async () => {
+    await show();
+    await rightClick('brat');
+    expect(menu()).toEqual(['Unpin']);
+    await rightClick('F');
+    expect(menu()).toEqual(['New playlist here', 'Rename', 'Move to folder', 'Delete folder']);
+  });
+
+  it('has nothing for Liked Songs and the DJ', async () => {
+    await show();
+    await rightClick('Liked Songs');
+    await rightClick('DJ');
+    expect(menu()).toEqual([]);
+  });
+
+  it('is there in the strip as well, with the pins', async () => {
+    await show([], true);
+    const names = rows().map((row) => row.getAttribute('aria-label'));
+    expect(names).toEqual(['Liked Songs', 'Play DJ', 'brat, pinned', 'golden', 'F', 'd']);
+    await point('contextmenu', rows()[2], 10, 10, { button: 2 });
+    expect(menu()).toEqual(['Unpin']);
+  });
+});
