@@ -66,6 +66,8 @@ let generation = 0;
 /** Monotonic request counter so an older slow response never overwrites a newer cache entry. */
 let nextSeq = 0;
 const listeners = new Set<() => void>();
+/** Addresses that keep what they have, whatever the server answers. */
+const held = new Set<string>();
 /** How often an address was touched. */
 const touches = new Map<string, number>();
 
@@ -117,6 +119,15 @@ export function changeResource<T>(
 ): void {
   const data = cachedResource(url, isValid);
   if (data !== null) putResource(url, change(data));
+}
+
+/**
+ * While it is held, only changes made here reach what is known of `url`: the server answers without
+ * them. Whoever lets go of it puts or asks for the new state.
+ */
+export function holdResource(url: string, isHeld: boolean): void {
+  if (isHeld) held.add(url);
+  else held.delete(url);
 }
 
 /** Whether `url` is `address`, or `address` with more parameters. */
@@ -234,7 +245,8 @@ function startOrJoinRequest<T>(url: string, isValid: Validator<T>): InflightEntr
       if (
         startedIn === generation &&
         inflight.get(url) === entry &&
-        !controller.signal.aborted
+        !controller.signal.aborted &&
+        !held.has(url)
       ) {
         store(url, data, seq, rawText);
       }

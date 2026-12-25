@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use url::Url;
 
 use super::model::{LIKED_SONGS_URI, Library, LibraryEntry, PlaylistCard};
 use super::shelf::{Shelf, clean_name};
@@ -18,6 +19,8 @@ use crate::spotify::playlists::Row;
 const MAX_SONGS_AT_ONCE: usize = 100;
 /// How long to trust the own memory more than Spotify's answer about where a song is.
 const SETTLES_IN: Duration = Duration::from_secs(120);
+
+const MAX_PICTURE_ADDRESS: usize = 500;
 
 const SONG_IS_GONE: LibraryError =
     LibraryError::InvalidInput("This song is no longer in the playlist");
@@ -368,6 +371,7 @@ impl LibraryHub {
         before: Option<&str>,
     ) -> Result<LibraryView, LibraryError> {
         check_uri(uri, "playlist")?;
+        let fallback = fallback.map(told_card).transpose()?;
         let mut known = self.known_library().await?;
         let card = match card_of(&mut known.library.entries, uri) {
             Some(card) => card.clone(),
@@ -420,6 +424,7 @@ impl LibraryHub {
                 Ok((answer, shelf.clone()))
             })
             .await?;
+        self.source.arranged();
         Ok((answer, known.arranged(&shelf)))
     }
 
@@ -540,6 +545,34 @@ fn check_songs(uris: &[String]) -> Result<(), LibraryError> {
         return Err(LibraryError::InvalidInput("Choose between 1 and 100 songs"));
     }
     uris.iter().try_for_each(|uri| check_uri(uri, "track"))
+}
+
+/// What a page says about a playlist: nobody has looked at it yet, and everyone sees it later.
+fn told_card(card: PlaylistCard) -> Result<PlaylistCard, LibraryError> {
+    Ok(PlaylistCard {
+        name: clean_name(&card.name)?,
+        image_url: card.image_url.filter(|url| is_known_picture(url)),
+        ..card
+    })
+}
+
+/// Pictures from Spotify, and those bside has itself.
+fn is_known_picture(raw: &str) -> bool {
+    if raw.len() > MAX_PICTURE_ADDRESS {
+        return false;
+    }
+    if raw.starts_with('/') {
+        return !raw.starts_with("//") && !raw.contains('\\');
+    }
+    Url::parse(raw).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port().is_none()
+            && url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".scdn.co") || host.ends_with(".spotifycdn.com"))
+    })
 }
 
 fn new_row(uri: &str, added_at_ms: i64, account: Option<&str>) -> Row {

@@ -56,6 +56,13 @@ describe('inOrder', () => {
     expect(names(inOrder(items, 'added', playedAt))).toEqual(['Night', 'a10', 'b', 'Älbum', 'a2']);
   });
 
+  it('has empty folders on top, where a new one is found', () => {
+    const withNew = [...items, folder('New', []), folder('Newer', [])];
+    expect(names(inOrder(withNew, 'played', playedAt)).slice(0, 2)).toEqual(['New', 'Newer']);
+    expect(names(inOrder(withNew, 'added', playedAt))[0]).toBe('New');
+    expect(names(inOrder(withNew, 'name', playedAt)).at(-3)).toBe('New');
+  });
+
   it('sorts names like a person would', () => {
     expect(names(inOrder(items, 'name', playedAt))).toEqual(['a2', 'a10', 'Älbum', 'b', 'Night']);
   });

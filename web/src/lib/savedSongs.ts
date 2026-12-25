@@ -22,6 +22,9 @@ interface Known {
 }
 
 const known = new Map<string, Known>();
+/** Songs with a change on its way to the server, each with the number of its last one. */
+const changing = new Map<string, number>();
+let changes = 0;
 /** How many places show a song and want to know about it. */
 const watched = new Map<string, number>();
 const listeners = new Set<() => void>();
@@ -65,8 +68,8 @@ async function lookUp(uris: readonly string[]): Promise<void> {
   if (!answer || askedIn !== generation) return;
   const saved = new Set(answer.saved);
   for (const uri of uris) {
-    // Changed while the answer was on its way.
-    if ((known.get(uri)?.at ?? 0) > at) continue;
+    // Changed while the answer was on its way, or the server does not have the change yet.
+    if (changing.has(uri) || (known.get(uri)?.at ?? 0) > at) continue;
     known.set(uri, { isSaved: saved.has(uri), at });
   }
   notify();
@@ -75,7 +78,22 @@ async function lookUp(uris: readonly string[]): Promise<void> {
 /** What is known here, which a change made in bside always is. Null if nothing is. */
 export const savedSong = (uri: string): boolean | null => known.get(uri)?.isSaved ?? null;
 
-/** Takes over a change, or takes it back. */
+/** Shows a change that the server does not have yet. Its number is for `endSaving`. */
+export function beginSaving(uris: readonly string[], isSaved: boolean): number {
+  changes += 1;
+  for (const uri of uris) changing.set(uri, changes);
+  noteSaved(uris, isSaved);
+  return changes;
+}
+
+/** The songs of a change that is through, without those that were changed once more since. */
+export function endSaving(uris: readonly string[], number: number): string[] {
+  const last = uris.filter((uri) => changing.get(uri) === number);
+  for (const uri of last) changing.delete(uri);
+  return last;
+}
+
+/** Takes over what is true from now on. */
 export function noteSaved(uris: readonly string[], isSaved: boolean): void {
   for (const uri of uris) known.set(uri, { isSaved, at: Date.now() });
   notify();
@@ -89,6 +107,7 @@ export const lookAgain = (uris: readonly string[]): void =>
 export function clearSavedSongs(): void {
   generation += 1;
   known.clear();
+  changing.clear();
   waiting.clear();
   notify();
   ask([...watched.keys()]);

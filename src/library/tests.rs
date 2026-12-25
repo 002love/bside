@@ -896,7 +896,44 @@ async fn a_playlist_that_spotify_does_not_show_is_pinned_as_it_is_known() {
         is_own: false,
         ..playlist("theirs")
     };
-    let view = hub.pin(uri, Some(known), None).await.expect("pinned");
+    let view = hub
+        .pin(uri, Some(known.clone()), None)
+        .await
+        .expect("pinned");
     assert_eq!(view.pins[0].uri, uri);
+
+    // What the page says is not taken at its word: others see it as well.
+    let long = "a very long name ".repeat(1_000);
+    let shown = |picture: &str| {
+        let card = PlaylistCard {
+            name: long.clone(),
+            image_url: Some(picture.to_string()),
+            ..known.clone()
+        };
+        let hub = &hub;
+        async move {
+            let view = hub.pin(uri, Some(card), None).await.expect("pinned");
+            assert!(view.pins[0].name.chars().count() <= 100);
+            view.pins[0].image_url.clone()
+        }
+    };
+    for picture in [
+        "https://i.scdn.co/image/ab67616d00004851",
+        "https://image-cdn-ak.spotifycdn.com/image/ab67706c",
+        "/api/demo/images/night.jpg",
+    ] {
+        assert_eq!(shown(picture).await.as_deref(), Some(picture));
+    }
+    for picture in [
+        "https://example.com/a.jpg",
+        "https://i.scdn.co.example.com/a.jpg",
+        "https://i.scdn.co@example.com/a.jpg",
+        "http://i.scdn.co/image/a",
+        "//example.com/a.jpg",
+        "/\\example.com/a.jpg",
+        "data:image/png;base64,AAAA",
+    ] {
+        assert_eq!(shown(picture).await, None, "{picture}");
+    }
     assert!(hub.unpin(uri).await.expect("unpinned").pins.is_empty());
 }

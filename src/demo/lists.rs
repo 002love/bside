@@ -72,6 +72,11 @@ impl OwnLists {
         state
     }
 
+    /// Something else changed that has to start over with the lists.
+    pub fn note_change(&self) {
+        drop(self.change());
+    }
+
     /// The songs of an own playlist, in their order.
     pub fn tracks(&self, uri: &str) -> Option<Vec<usize>> {
         let state = self.read();
@@ -169,10 +174,13 @@ impl OwnLists {
         Ok(())
     }
 
+    /// As if nobody had been here for long. `false` if there is nothing to start over.
     #[cfg(test)]
-    pub fn make_old(&self) {
-        let long_ago = Instant::now().checked_sub(STARTS_OVER_AFTER * 2);
-        self.state.lock().expect("lists").changed_at = long_ago;
+    pub fn make_old(&self) -> bool {
+        let changed_at = &mut self.state.lock().expect("lists").changed_at;
+        let was_changed = changed_at.is_some();
+        *changed_at = changed_at.and_then(|at| at.checked_sub(STARTS_OVER_AFTER * 2));
+        was_changed
     }
 }
 
@@ -271,7 +279,7 @@ mod tests {
         assert_eq!(lists.tracks(&new.uri), Some(vec![3, 4]));
         assert_eq!(lists.read().liked[0].0, song);
 
-        lists.make_old();
+        assert!(lists.make_old());
         let state = lists.read();
         assert_eq!((state.lists.len(), state.round), (before, 1));
         assert!(state.lists.iter().all(|list| list.uri != new.uri));

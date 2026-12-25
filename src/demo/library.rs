@@ -670,4 +670,8 @@ impl LibrarySource for DemoLibrary {
         let row_id = row.row_id.unwrap_or_default();
         ready(self.lists.move_row(&uri, &row_id, before.as_deref()).map_err(Into::into))
     }
+
+    fn arranged(&self) {
+        self.lists.note_change();
+    }
 }

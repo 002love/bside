@@ -27,10 +27,13 @@ export function playedAtOf(contexts: readonly ContextSummary[], selfUri: string 
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-/** A folder counts as played or added when the last of its playlists was. */
+/** A folder counts as played or added when the last of its playlists was. An empty one is on top. */
 function timeOf(item: LibraryItem, order: 'played' | 'added', playedAt: PlayedAt): number {
   if (item.type === 'folder') {
-    const times = allPlaylists(item.folder.entries).map((playlist) =>
+    const playlists = allPlaylists(item.folder.entries);
+    // Just made, and nobody would find it at the end.
+    if (playlists.length === 0) return Infinity;
+    const times = playlists.map((playlist) =>
       order === 'played' ? playedAt.get(playlist.uri) : playlist.added_at_ms,
     );
     return Math.max(0, ...times.map((time) => time ?? 0));
@@ -48,7 +51,7 @@ export function inOrder(
   if (order === 'name') return [...items].sort((a, b) => names.compare(a.name, b.name));
   return items
     .map((item) => ({ item, time: timeOf(item, order, playedAt) }))
-    .sort((a, b) => b.time - a.time)
+    .sort((a, b) => (a.time === b.time ? 0 : b.time - a.time))
     .map(({ item }) => item);
 }
 

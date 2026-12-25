@@ -126,6 +126,10 @@ pub trait LibrarySource: Send + Sync {
     fn remove_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()>;
     /// In front of another row, or to the end.
     fn move_row(&self, uri: String, row: Row, before: Option<Row>) -> Answer<'_, ()>;
+
+    /// Folders, their order or pins are different now. They are bside's own, so Spotify never
+    /// hears of it.
+    fn arranged(&self) {}
 }
 
 #[derive(Serialize, Deserialize)]

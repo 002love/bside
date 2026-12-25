@@ -566,6 +566,20 @@ async fn the_library_of_the_demo_can_be_changed() {
 }
 
 #[tokio::test]
+async fn folders_of_a_visitor_go_when_the_demo_starts_over() {
+    let (dir, rt) = start_runtime("library-starts-over").await;
+    let app = rt.router(AllowedHosts::default());
+    let new = json!({ "name": "Not for everyone" });
+    let (status, _) = post(&app, "/api/library/folders/create", new).await;
+    assert_eq!(status, StatusCode::OK);
+    let has_it = async || get(&app, "/api/library").await.to_string().contains("Not for everyone");
+    assert!(has_it().await);
+    assert!(rt.lists.make_old());
+    assert!(!has_it().await);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn demo_player_listen_along_and_auth_are_simulated() {
     let (dir, rt) = start_runtime("interactive").await;
     let app = rt.router(AllowedHosts::default());

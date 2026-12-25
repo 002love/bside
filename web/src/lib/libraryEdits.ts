@@ -6,8 +6,14 @@ import {
   renameEntry,
 } from '@/lib/arrange';
 import { isLibrary, LIBRARY_URL, playlistUrl } from '@/lib/libraryApi';
-import { changeResource, putResource, sendChange, touchResources } from '@/lib/resourceCache';
-import { lookAgain, noteSaved, savedSong } from '@/lib/savedSongs';
+import {
+  changeResource,
+  holdResource,
+  putResource,
+  sendChange,
+  touchResources,
+} from '@/lib/resourceCache';
+import { beginSaving, endSaving, lookAgain, noteSaved, savedSong } from '@/lib/savedSongs';
 import { LIKED_SONGS_URI, type Library, type PlaylistCard } from '@/types/library';
 
 /*
@@ -36,9 +42,13 @@ let isLibraryDue = false;
 /** Runs changes one after another, in the order they were made. */
 function inTurn<T>(run: () => Promise<T>): Promise<T> {
   pending += 1;
+  // Whoever asks in the meantime hears of the library without this change.
+  holdResource(LIBRARY_URL, true);
   const result = line.then(run).finally(() => {
     pending -= 1;
-    if (pending === 0 && isLibraryDue) refreshLibrary();
+    if (pending > 0) return;
+    holdResource(LIBRARY_URL, false);
+    if (isLibraryDue) refreshLibrary();
   });
   line = result.catch(() => {});
   return result;
@@ -81,17 +91,11 @@ async function arrange<T>(
 const change = (path: string, body: unknown, ahead?: (library: Library) => Library) =>
   arrange<Library>(path, body, (library) => library, ahead).then(() => {});
 
-/** The last change of each song, by its number. */
-const lastSave = new Map<string, number>();
-let saves = 0;
-
 /** Puts songs into Liked Songs or takes them out. */
 export async function saveSongs(uris: readonly string[], isSaved: boolean): Promise<void> {
-  const number = (saves += 1);
-  for (const uri of uris) lastSave.set(uri, number);
-  const before = uris.map((uri) => [uri, savedSong(uri) ?? !isSaved] as const);
-  noteSaved(uris, isSaved);
-  const changed = before.filter(([, was]) => was !== isSaved).length;
+  const before = new Map(uris.map((uri) => [uri, savedSong(uri) ?? !isSaved]));
+  const number = beginSaving(uris, isSaved);
+  const changed = uris.filter((uri) => before.get(uri) !== isSaved).length;
   changeLibrary((library) => ({
     ...library,
     liked_total:
@@ -101,15 +105,15 @@ export async function saveSongs(uris: readonly string[], isSaved: boolean): Prom
   }));
   try {
     await inTurn(() => sendChange('/api/library/liked', { uris, saved: isSaved }));
+    // Once more, for answers that were given before the server had it.
+    noteSaved(endSaving(uris, number), isSaved);
   } catch (err) {
-    // Unless it was changed once more in the meantime.
-    const last = before.filter(([uri]) => lastSave.get(uri) === number);
-    for (const [uri, was] of last) noteSaved([uri], was);
+    const last = endSaving(uris, number);
+    for (const uri of last) noteSaved([uri], before.get(uri)!);
     // What was there before may have been refused as well.
-    lookAgain(last.map(([uri]) => uri));
+    lookAgain(last);
     throw err;
   } finally {
-    for (const uri of uris) if (lastSave.get(uri) === number) lastSave.delete(uri);
     touchPlaylist(LIKED_SONGS_URI);
     refreshLibrary();
   }

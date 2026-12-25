@@ -66,6 +66,8 @@ export function Sheet({
               forceMount
               asChild
               aria-describedby={undefined}
+              // The page behind it has keys of its own.
+              onKeyDown={(event) => event.stopPropagation()}
               // A field that takes the focus brings up the keyboard, which hides half of the list.
               onOpenAutoFocus={(event) => {
                 event.preventDefault();

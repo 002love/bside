@@ -55,6 +55,8 @@ export function FolderChoice() {
               <Dialog.Content
                 forceMount
                 asChild
+                // The page behind it has keys of its own.
+                onKeyDown={(event) => event.stopPropagation()}
                 onOpenAutoFocus={(event) => {
                   event.preventDefault();
                   const content = event.currentTarget as HTMLElement;

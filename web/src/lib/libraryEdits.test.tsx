@@ -6,8 +6,9 @@ import { LibraryProvider } from '@/components/library/LibraryNav';
 import { useLibrary } from '@/components/library/useLibrary';
 import { changeProblem } from '@/components/library/edit/notice';
 import { entryId } from '@/lib/arrange';
+import { LIBRARY_URL } from '@/lib/libraryApi';
 import { moveEntry, renamePlaylist, saveSong } from '@/lib/libraryEdits';
-import { clearResourceCache, ResourceError } from '@/lib/resourceCache';
+import { clearResourceCache, ResourceError, touchResources } from '@/lib/resourceCache';
 import { clearSavedSongs, useSavedSong } from '@/lib/savedSongs';
 import type { Library, LibraryPlaylist } from '@/types/library';
 
@@ -185,6 +186,24 @@ describe('changes of the library', () => {
     await refuse(4);
     await settle();
     expect(shown()).toContain('false');
+  });
+
+  it('keeps what was changed while the server still answers without it', async () => {
+    liked = [];
+    await show(null);
+    await settle();
+    await act(async () => void saveSong(SONG, true));
+    // The look that comes every minute, and a page that asks for the library.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61_000);
+      touchResources(LIBRARY_URL);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(shown()).toBe('a b c 6 true');
+    now = { ...library('a', 'b', 'c'), liked_total: 6 };
+    await sent[0].answer({ saved: [SONG] });
+    await settle();
+    expect(shown()).toBe('a b c 6 true');
   });
 
   it('looks up songs that come from the player, and sees later what Spotify changed', async () => {

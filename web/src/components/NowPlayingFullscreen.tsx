@@ -329,7 +329,7 @@ function NowPlayingView({
         updateLyricsPrefs({ size: stepSize(getLyricsPrefs().size, sizeStep) });
         return;
       }
-      if (!onToggleLyrics || document.querySelector('.bside-popover')) return;
+      if (!onToggleLyrics || document.querySelector(ON_TOP)) return;
       if (isLyricsHotkey(event)) {
         event.preventDefault();
         onToggleLyrics();
