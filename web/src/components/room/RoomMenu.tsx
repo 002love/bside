@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { Ellipsis } from 'lucide-react';
 import { PopoverSurface } from '@/components/ui/popover';
@@ -16,6 +17,40 @@ const CloseMenu = createContext<() => void>(() => {});
 
 const ITEM =
   'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-[8px] px-3 text-left text-[14px] font-medium text-white hover:bg-white/[0.07] focus-visible:bg-white/[0.07] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-45';
+
+/** Three dots that open a menu. */
+export function DotsButton({
+  ref,
+  label,
+  isOpen,
+  onPress,
+  className,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  label: string;
+  isOpen: boolean;
+  onPress: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={isOpen}
+      title={label}
+      onClick={onPress}
+      className={cn(
+        'tactile-press inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center text-[var(--ink-secondary)] hover:text-white focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none',
+        isOpen && 'text-white',
+        className,
+      )}
+    >
+      <Ellipsis aria-hidden="true" className="h-6 w-6" />
+    </button>
+  );
+}
 
 /** Everything about a room that nobody needs all the time, behind three dots. */
 export function RoomMenu({
@@ -57,22 +92,13 @@ export function RoomMenu({
 
   return (
     <>
-      <button
+      <DotsButton
         ref={buttonRef}
-        type="button"
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={isOpen}
-        title={label}
-        onClick={() => setIsOpen((was) => !was)}
-        className={cn(
-          'tactile-press inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center text-[var(--ink-secondary)] hover:text-white focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none',
-          isOpen && 'text-white',
-          className,
-        )}
-      >
-        <Ellipsis aria-hidden="true" className="h-6 w-6" />
-      </button>
+        label={label}
+        isOpen={isOpen}
+        onPress={() => setIsOpen((was) => !was)}
+        className={className}
+      />
       <PopoverSurface
         open={isOpen}
         onClose={close}

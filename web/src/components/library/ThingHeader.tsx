@@ -75,7 +75,7 @@ export function ThingHeader({
               {isOn ? 'Pause' : 'Play'}
             </button>
           )}
-          <ThingMenu uri={uri} name={name} playlist={playlist} />
+          <ThingMenu uri={uri} name={name} playlist={playlist} art={front} />
           {end && <div className="ml-auto">{end}</div>}
         </div>
       </div>

@@ -1,72 +1,58 @@
+import { useState, type ReactNode } from 'react';
 import { Copy, ExternalLink, Users } from 'lucide-react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { usePlaylistActions } from '@/components/library/edit/playlistActions';
-import { RoomMenu, RoomMenuItem, RoomMenuSeparator } from '@/components/room/RoomMenu';
+import {
+  DotsButton,
+  RoomMenu,
+  RoomMenuItem,
+  RoomMenuSeparator,
+} from '@/components/room/RoomMenu';
+import type { ContextMenuEntry } from '@/components/ui/ContextMenu';
+import { MenuSheet } from '@/components/ui/MenuSheet';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { copyText } from '@/lib/clipboard';
 import { spotifyUriToUrl } from '@/lib/utils';
 import { LIKED_SONGS_URI, type PlaylistCard } from '@/types/library';
 
 const LIKED_SONGS_URL = 'https://open.spotify.com/collection/tracks';
 
-/** What else can be done with an artist, an album or a playlist, behind three dots. */
-export function ThingMenu({
-  uri,
-  name,
-  playlist,
-}: {
+interface ThingMenuProps {
   uri: string;
   name: string;
   playlist?: PlaylistCard;
-}) {
-  const { showRebuilt } = useLibraryNav();
-  const isLiked = uri === LIKED_SONGS_URI;
-  const url = isLiked ? LIKED_SONGS_URL : spotifyUriToUrl(uri);
-  // Nobody else can play from one's own Liked Songs, and an artist has all plays on the page.
-  const hasRebuilt = !isLiked && !uri.startsWith('spotify:artist:');
-  return (
-    <RoomMenu label={`More about ${name}`}>
-      {playlist && <PlaylistEntries playlist={playlist} />}
-      {hasRebuilt && (
-        <RoomMenuItem icon={<Users />} onSelect={() => showRebuilt(uri)}>
-          What friends played from it
-        </RoomMenuItem>
-      )}
-      {url && (
-        <RoomMenuItem
-          icon={<ExternalLink />}
-          onSelect={() => window.open(url, '_blank', 'noopener,noreferrer')}
-        >
-          Open in Spotify
-        </RoomMenuItem>
-      )}
-      {url && !isLiked && (
-        <RoomMenuItem icon={<Copy />} onSelect={() => void copyText(url)}>
-          Copy link
-        </RoomMenuItem>
-      )}
-    </RoomMenu>
-  );
+  /** Its picture, which fills the box it is put into. */
+  art?: ReactNode;
 }
 
-/** Pinning, renaming and so on: the same entries as in the panel on the left. */
-function PlaylistEntries({ playlist }: { playlist: PlaylistCard }) {
-  const entries = usePlaylistActions()(playlist);
-  if (entries.length === 0) return null;
+/** What else can be done with an artist, an album or a playlist, behind three dots. */
+export function ThingMenu({ uri, name, playlist, art }: ThingMenuProps) {
+  const entries = useEntries(uri, playlist);
+  const isPhone = useIsPhone();
+  const [isOpen, setIsOpen] = useState(false);
+  const label = `More about ${name}`;
+  if (isPhone) {
+    return (
+      <>
+        <DotsButton label={label} isOpen={isOpen} onPress={() => setIsOpen(true)} />
+        <MenuSheet
+          open={isOpen}
+          items={entries}
+          subject={{ name, art }}
+          onClose={() => setIsOpen(false)}
+        />
+      </>
+    );
+  }
   return (
-    <>
+    <RoomMenu label={label}>
       {entries.map((entry) =>
         entry.type === 'divider' ? (
           <RoomMenuSeparator key={entry.id} />
         ) : (
           <RoomMenuItem
             key={entry.id}
-            icon={
-              entry.accent ? (
-                <span className="text-[var(--accent-ember)]">{entry.icon}</span>
-              ) : (
-                entry.icon
-              )
-            }
+            icon={entry.icon}
             isDangerous={entry.destructive}
             disabled={entry.disabled}
             onSelect={entry.onSelect}
@@ -75,7 +61,45 @@ function PlaylistEntries({ playlist }: { playlist: PlaylistCard }) {
           </RoomMenuItem>
         ),
       )}
-      <RoomMenuSeparator />
-    </>
+    </RoomMenu>
   );
+}
+
+/** Pinning, renaming and so on are the same entries as in the panel on the left. */
+function useEntries(uri: string, playlist: PlaylistCard | undefined): ContextMenuEntry[] {
+  const { showRebuilt } = useLibraryNav();
+  const playlistActions = usePlaylistActions();
+  const isLiked = uri === LIKED_SONGS_URI;
+  const url = isLiked ? LIKED_SONGS_URL : spotifyUriToUrl(uri);
+  const entries = playlist ? playlistActions(playlist) : [];
+  if (entries.length > 0) entries.push({ type: 'divider', id: 'after-actions' });
+  // Nobody else can play from one's own Liked Songs, and an artist has all plays on the page.
+  if (!isLiked && !uri.startsWith('spotify:artist:')) {
+    entries.push({
+      type: 'item',
+      id: 'rebuilt',
+      label: 'What friends played from it',
+      icon: <Users />,
+      onSelect: () => showRebuilt(uri),
+    });
+  }
+  if (url) {
+    entries.push({
+      type: 'item',
+      id: 'open-spotify',
+      label: 'Open in Spotify',
+      icon: <ExternalLink />,
+      onSelect: () => window.open(url, '_blank', 'noopener,noreferrer'),
+    });
+  }
+  if (url && !isLiked) {
+    entries.push({
+      type: 'item',
+      id: 'copy-link',
+      label: 'Copy link',
+      icon: <Copy />,
+      onSelect: () => void copyText(url),
+    });
+  }
+  return entries;
 }
