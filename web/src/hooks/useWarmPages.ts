@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { buildPeople } from '@/components/friend/people';
 import { isLibrary, LIBRARY_URL } from '@/lib/libraryApi';
 import {
   buildApiUrl,
@@ -12,13 +11,11 @@ import {
   isOverview,
   isProfileList,
   isTrackList,
-  overlapUrl,
-  overviewUrl,
   playlistTracksUrl,
   PROFILES_URL,
 } from '@/lib/pageRequests';
 import { DEFAULT_STALE_TIME_MS, prefetchResource } from '@/lib/resourceCache';
-import type { AvatarMap, LiveSnapshot } from '@/types/api';
+import type { LiveSnapshot } from '@/types/api';
 
 /** Lets the page that is open load first. */
 const START_DELAY_MS = 500;
@@ -26,13 +23,12 @@ const START_DELAY_MS = 500;
 export interface WarmPagesInput {
   days: number | null;
   selfUri: string | null;
-  avatarMap: AvatarMap;
   snapshot: LiveSnapshot | null;
 }
 
 /** Loads what each page opens with, one request at a time, until `isActive` says to stop. */
 export async function warmPages(input: WarmPagesInput, isActive: () => boolean): Promise<void> {
-  const { days, selfUri, avatarMap, snapshot } = input;
+  const { days, selfUri, snapshot } = input;
 
   const compactOverlapUrl = buildApiUrl('/api/overlap', {
     users: null,
@@ -80,19 +76,7 @@ export async function warmPages(input: WarmPagesInput, isActive: () => boolean):
       if (tracksUrl) await prefetchResource(tracksUrl, isTrackList, DEFAULT_STALE_TIME_MS);
     },
     () => prefetchResource(historyUrl(null, days), isHistoryPage, DEFAULT_STALE_TIME_MS),
-    async () => {
-      const profiles = await prefetchResource(PROFILES_URL, isProfileList, DEFAULT_STALE_TIME_MS);
-      const person = buildPeople({ profiles: profiles ?? [], avatarMap, snapshot, selfUri })[0];
-      if (!person) return;
-      await prefetchResource(overviewUrl(person.uri, days), isOverview, DEFAULT_STALE_TIME_MS);
-      if (selfUri && !person.isSelf) {
-        await prefetchResource(
-          overlapUrl(`${selfUri},${person.uri}`, days),
-          isOverlapReport,
-          DEFAULT_STALE_TIME_MS,
-        );
-      }
-    },
+    () => prefetchResource(PROFILES_URL, isProfileList, DEFAULT_STALE_TIME_MS),
     () => prefetchResource(statsOverviewUrl, isOverview, DEFAULT_STALE_TIME_MS),
     () => prefetchResource(compactOverlapUrl, isOverlapReport, DEFAULT_STALE_TIME_MS),
   ];

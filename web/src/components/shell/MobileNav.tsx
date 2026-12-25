@@ -11,7 +11,7 @@ export function MobileTopBar({
   animated,
   updateNotice,
   isSearching,
-  onOpenNow,
+  onOpenHome,
   onOpenSearch,
   onOpenSettings,
 }: {
@@ -20,7 +20,7 @@ export function MobileTopBar({
   updateNotice: ReactNode;
   /** The search page is open, with the field on top. */
   isSearching: boolean;
-  onOpenNow: () => void;
+  onOpenHome: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
 }) {
@@ -28,8 +28,8 @@ export function MobileTopBar({
     <div className="flex h-12 shrink-0 items-center border-b border-white/[0.06] bg-[var(--bg-canvas)] pr-3.5 pl-6 lg:hidden">
       <button
         type="button"
-        onClick={onOpenNow}
-        title="Open Now"
+        onClick={onOpenHome}
+        title="Home"
         className="flex h-10 shrink-0 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
       >
         <BrandMark size={20} animated={animated} />
@@ -95,7 +95,7 @@ export function MobileTabBar({
           >
             <span className="relative">
               <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
-              {key === 'now' && liveCount > 0 && (
+              {key === 'friends' && liveCount > 0 && (
                 <span className="absolute -top-1 left-[17px] text-[12px] leading-none font-semibold text-[var(--accent-ember)] tabular-nums">
                   {liveCount}
                   <span className="sr-only"> playing</span>

@@ -19,7 +19,7 @@ use super::api::jam::{
     api_jam_start, api_jam_state, api_jam_stream, player_commands_for_the_room,
 };
 use super::api::library::{
-    api_album, api_artist, api_artist_releases, api_library, api_library_saved, api_playlist,
+    api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
     api_playlist_songs, api_search,
 };
 use super::api::library_edits::{
@@ -349,6 +349,7 @@ pub fn build_router_with_options(
     let api_router = Router::new()
         .route("/overview", get(api_overview))
         .route("/friends", get(api_friends))
+        .route("/friends/songs", get(api_friends_songs))
         .route("/feed", get(api_feed))
         .route("/history", get(api_history))
         .route("/contexts", get(api_contexts))

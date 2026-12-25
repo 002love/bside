@@ -10,7 +10,7 @@ import {
 import { LIKED_SONGS_URI } from '@/types/library';
 
 const ALL_TABS: NavKey[] = [
-  'live',
+  'home',
   'listen-along',
   'party',
   'jam',
@@ -19,6 +19,7 @@ const ALL_TABS: NavKey[] = [
   'playlists',
   'overlap',
   'profiles',
+  'activity',
   'library',
   'search',
 ];
@@ -56,10 +57,10 @@ describe('app routes', () => {
       };
       expect(reload(friend)).toEqual(friend);
     }
-    // Behind the question whether to join is Now, where people land who do not want to.
+    // Behind the question whether to join is Home, where people land who do not want to.
     const invitation: AppRouteState = {
       ...NOWHERE,
-      activeTab: 'live',
+      activeTab: 'home',
       jamLink: 'https://relay.example/p/ABCD2345',
     };
     expect(reload(invitation)).toEqual(invitation);
@@ -82,17 +83,18 @@ describe('app routes', () => {
   it('does not take other addresses for pages', () => {
     expect(thingKeyOf('spotify:user:sam:collection')).toBeNull();
     expect(thingKeyOf('spotify:track:1')).toBeNull();
-    expect(parseLocation('/artist/../x', '').activeTab).toBe('live');
+    expect(parseLocation('/artist/../x', '').activeTab).toBe('home');
   });
 
   it.each([
-    ['/', '', '/live'],
+    ['/', '', '/'],
+    ['/live', '', '/friends'],
     ['/profiles', '?friend=bob', '/friends?friend=bob'],
     ['/PLAYLISTS/', '?context=abc&utm_source=x', '/playlists?context=abc'],
     ['/history', '?context=abc', '/history'],
-    ['/unknown', '?friend=bob', '/live'],
+    ['/unknown', '?friend=bob', '/'],
     ['/jam', '?link=https://example.com/live', '/jam'],
-    ['/live', '?link=https://relay.example/p/ABCD2345', '/live'],
+    ['/friends', '?link=https://relay.example/p/ABCD2345', '/friends'],
   ])('opens old or sloppy links: %s%s as %s', (pathname, search, canonical) => {
     expect(buildUrl(parseLocation(pathname, search))).toBe(canonical);
   });

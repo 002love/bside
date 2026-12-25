@@ -31,7 +31,7 @@ pub use feed::{FeedItem, FeedKind};
 pub use genres::{
     ArtistGenreState, GENRE_MISSING_RETRY_AFTER_MS, GENRE_REFRESH_AFTER_MS, PendingGenreArtist,
 };
-pub use listeners::{ListenedSong, ListenedTo, Listener};
+pub use listeners::{FriendsSong, ListenedSong, ListenedTo, Listener};
 #[allow(unused_imports)]
 pub use listens::{FriendSummary, LatestUserListen, ListenRecord, PaginatedHistory, RepairReport};
 #[allow(unused_imports)]

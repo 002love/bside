@@ -42,6 +42,8 @@ export const artistUrl = (uri: string) => url('/api/artist', { uri });
 export const albumUrl = (uri: string) => url('/api/album', { uri });
 export const releasesUrl = (uri: string, group: ReleaseGroup, offset = 0) =>
   url('/api/artist/releases', { uri, group, offset });
+/** What friends played in the last seven days, and the account did not. */
+export const friendsSongsUrl = (limit: number) => url('/api/friends/songs', { limit });
 export const searchUrl = (text: string, kind: SearchKind = 'all', offset = 0, limit = 10) =>
   url('/api/search', { q: text, kind, offset, limit });
 

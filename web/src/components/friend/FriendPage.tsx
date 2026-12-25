@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { FriendConnections } from '@/components/friend/FriendConnections';
-import { FriendHero } from '@/components/friend/FriendHero';
 import { FriendListening } from '@/components/friend/FriendListening';
 import { FriendPlaylists } from '@/components/friend/FriendPlaylists';
+import { FriendTop } from '@/components/friend/FriendTop';
 import { resolveHeroTrack, type FriendPerson } from '@/components/friend/people';
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import type { SocialSubTab } from '@/components/SocialConnectionsSection';
@@ -36,7 +36,7 @@ export interface FriendPageProps {
   self: FriendPerson | null;
   tab: FriendTab;
   onTabChange: (tab: FriendTab) => void;
-  /** Colors of what is playing (or of the avatar), shared with the glow behind the page. */
+  /** Colors of what is playing, or of the avatar. */
   heroPalette: AccentPalette;
   days: number | null;
   timeControl?: ReactNode;
@@ -120,8 +120,8 @@ export function FriendPage({
   );
 
   return (
-    <div className="w-full">
-      <FriendHero
+    <>
+      <FriendTop
         person={person}
         track={resolveHeroTrack(person, overview.data)}
         loadingTrack={overview.loading}
@@ -133,7 +133,7 @@ export function FriendPage({
 
       <div
         ref={tabBarRef}
-        className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-white/[0.07] px-6 py-4 lg:px-8"
+        className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-white/[0.07] py-4"
       >
         <SegmentedControl
           aria-label={`What to show about ${person.name}`}
@@ -145,7 +145,7 @@ export function FriendPage({
         {timeControl}
       </div>
 
-      <div className="px-6 pt-3 pb-12 lg:px-8">
+      <div className="pt-3">
         {tab === 'listening' && (
           <FriendListening
             person={person}
@@ -177,6 +177,6 @@ export function FriendPage({
           />
         )}
       </div>
-    </div>
+    </>
   );
 }

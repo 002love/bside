@@ -5,14 +5,15 @@ use std::collections::{HashMap, HashSet};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::query::run_db_read;
-use crate::db::{ListenedTo, Listener};
+use crate::db::{FriendsSong, ListenedTo, Listener};
 use crate::library::LibraryView;
 use crate::library::model::{
-    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Page, PlaylistDetails, ReleaseGroup,
-    Saved, SearchHit, SearchKind, SearchResults, Song,
+    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, NamedUri, Page, PlaylistDetails,
+    ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
 };
 use crate::web::embed::resolve_own_user_uri;
 use crate::web::error::{ApiError, library_error_response};
@@ -21,6 +22,8 @@ use crate::web::router::AppState;
 const MAX_SONGS: usize = 500;
 const MAX_CARDS: usize = 50;
 const SEARCH_CARDS: usize = 10;
+const FRIENDS_SONGS: usize = 12;
+const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 type Failed = (StatusCode, Json<ApiError>);
 
@@ -183,6 +186,74 @@ pub(in crate::web) async fn api_search(
     let songs = results.songs.items.iter_mut().chain(top).collect();
     complete_songs(&state, songs).await?;
     Ok(Json(results))
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct FriendsSongsQuery {
+    limit: Option<usize>,
+}
+
+/// What friends played in the last seven days and the account did not.
+pub(in crate::web) async fn api_friends_songs(
+    State(state): State<AppState>,
+    Query(query): Query<FriendsSongsQuery>,
+) -> Result<Json<Page<Song>>, Failed> {
+    let limit = query.limit.unwrap_or(FRIENDS_SONGS).clamp(1, MAX_CARDS);
+    let own_uri = resolve_own_user_uri(&state).await;
+    let since_ms = Utc::now().timestamp_millis() - WEEK_MS;
+    let (songs, saved) = run_db_read(state.readers.clone(), move |db| {
+        let songs = db.query_friends_songs(since_ms, own_uri.as_deref(), limit)?;
+        Ok((songs, db.liked_track_uris()?))
+    })
+    .await?;
+    let items: Vec<Song> = songs
+        .into_iter()
+        .map(|song| {
+            let is_saved = saved.contains(&song.uri);
+            as_library_song(song, is_saved)
+        })
+        .collect();
+    Ok(Json(Page {
+        offset: 0,
+        total: items.len(),
+        items,
+    }))
+}
+
+fn as_library_song(song: FriendsSong, is_saved: bool) -> Song {
+    // The archive has an address only for the first artist, and one text with all of them. Names
+    // have commas in them, so the rest stays together.
+    let rest = song
+        .artists
+        .strip_prefix(&song.artist_name)
+        .and_then(|rest| rest.strip_prefix(", "));
+    let mut artists = vec![NamedUri {
+        uri: song.artist_uri.unwrap_or_default(),
+        name: song.artist_name.clone(),
+    }];
+    artists.extend(rest.map(|rest| NamedUri {
+        uri: String::new(),
+        name: rest.to_string(),
+    }));
+    Song {
+        uri: song.uri,
+        name: song.name,
+        artists,
+        album: song.album_name.map(|name| NamedUri {
+            uri: song.album_uri.unwrap_or_default(),
+            name,
+        }),
+        cover_url: song.cover_url,
+        duration_ms: song.duration_ms,
+        explicit: song.explicit,
+        playable: true,
+        spotify_plays: None,
+        added_at_ms: None,
+        added_by: None,
+        row_id: None,
+        is_saved,
+        listeners: song.listeners,
+    }
 }
 
 async fn listeners(state: &AppState, of: ListenedTo, uri: &str) -> Result<People, Failed> {

@@ -1,20 +1,28 @@
-import { ListMusic, Radio, UserRound, Users } from 'lucide-react';
+import { House, ListMusic, UserRound, Users } from 'lucide-react';
 import type { NavKey } from '@/hooks/useAppRouter';
 
-export type SectionKey = 'now' | 'friends' | 'library' | 'you';
+export type SectionKey = 'home' | 'friends' | 'library' | 'you';
 
 export interface Section {
   key: SectionKey;
   label: string;
-  icon: typeof Radio;
+  icon: typeof House;
   /** Pages inside the section; the first one opens by default. */
   tabs: readonly { value: NavKey; label: string }[];
 }
 
 /** The whole navigation. Jam, Listen along and Party queue are reached from what they act on. */
 export const SECTIONS: readonly Section[] = [
-  { key: 'now', label: 'Now', icon: Radio, tabs: [{ value: 'live', label: 'Now' }] },
-  { key: 'friends', label: 'Friends', icon: Users, tabs: [{ value: 'profiles', label: 'Friends' }] },
+  { key: 'home', label: 'Home', icon: House, tabs: [{ value: 'home', label: 'Home' }] },
+  {
+    key: 'friends',
+    label: 'Friends',
+    icon: Users,
+    tabs: [
+      { value: 'profiles', label: 'Everyone' },
+      { value: 'activity', label: 'Activity' },
+    ],
+  },
   {
     key: 'library',
     label: 'Library',

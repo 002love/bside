@@ -1,8 +1,8 @@
-import { EventsTimeline } from '@/components/friend/EventsTimeline';
 import { formatPeriod } from '@/components/friend/friendStats';
 import { LoadError, SectionHeading, SkeletonRows } from '@/components/friend/parts';
 import { sameUser, type FriendPerson } from '@/components/friend/people';
 import type { ResourceView } from '@/components/friend/useScopedResource';
+import { ChangesList } from '@/components/friends/ChangesList';
 import {
   SocialConnectionsSection,
   type SocialSubTab,
@@ -57,7 +57,7 @@ export function FriendConnections({
           ) : changes.loading ? (
             <SkeletonRows count={3} cover={false} />
           ) : (
-            <EventsTimeline
+            <ChangesList
               events={events}
               emptyMessage={`No profile changes noticed ${formatPeriod(changes.dataDays)}.`}
             />

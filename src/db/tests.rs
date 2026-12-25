@@ -3718,3 +3718,74 @@ fn listeners_are_counted_per_person_without_skips() {
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn songs_of_friends_put_the_shared_ones_first() {
+    let (dir, db_path) = temp_db_path("friends-songs");
+    let db = Database::open(&db_path).expect("open");
+    let now = local_noon(1);
+    let play = |name: &str, minutes_ago: i64, track: &str| {
+        let uri = format!("spotify:track:{track}");
+        let mut activity =
+            sample_activity(now - minutes_ago * 60_000, &uri, &format!("Song {track}"));
+        activity.user.uri = format!("spotify:user:{name}");
+        activity.user.name = name.to_string();
+        // Everything but the last two songs is by somebody else.
+        if !["b", "c"].contains(&track) {
+            let artist = activity.track.artist.as_mut().expect("artist");
+            artist.name = format!("Artist {track}");
+        }
+        db.insert_listen(&activity).expect("insert");
+    };
+    // Ines alone has three songs on, one of them the most of all.
+    for minutes_ago in [10, 20, 30, 40] {
+        play("ines", minutes_ago, "a");
+    }
+    play("ines", 50, "b");
+    play("ines", 60, "b");
+    play("ines", 70, "c");
+    play("noah", 80, "shared");
+    play("ines", 90, "shared");
+    play("ines", 100, "shared");
+    // One's own songs are no news, and neither is what was on long ago.
+    play("me", 110, "own");
+    play("noah", 120, "own");
+    play("noah", 20_000, "old");
+
+    let songs = db
+        .query_friends_songs(now - 10_000 * 60_000, Some("spotify:user:me"), 10)
+        .expect("songs");
+    let names: Vec<&str> = songs.iter().map(|song| song.name.as_str()).collect();
+    assert_eq!(names, ["Song shared", "Song a", "Song b"]);
+    assert_eq!(
+        songs[0].listeners,
+        ["spotify:user:ines", "spotify:user:noah"]
+    );
+    assert_eq!(songs[0].artist_uri.as_deref(), Some("spotify:artist:1"));
+    assert_eq!(songs[2].artists, "Test Artist, Guest Artist");
+    assert_eq!(songs[0].duration_ms, 200_000);
+
+    let first = db
+        .query_friends_songs(now - 10_000 * 60_000, None, 1)
+        .expect("one");
+    assert_eq!(first.len(), 1);
+
+    // Three songs by one artist that both have on: two are enough.
+    for track in ["x", "b", "c"] {
+        let uri = format!("spotify:track:{track}");
+        for (name, minutes_ago) in [("noah", 5), ("ines", 6)] {
+            let mut activity = sample_activity(now - minutes_ago * 60_000, &uri, track);
+            activity.user.uri = format!("spotify:user:{name}");
+            activity.user.name = name.to_string();
+            db.insert_listen(&activity).expect("insert");
+        }
+    }
+    let songs = db
+        .query_friends_songs(now - 10_000 * 60_000, Some("spotify:user:me"), 10)
+        .expect("songs");
+    let by_one = songs.iter().filter(|song| song.artist_name == "Test Artist");
+    assert_eq!(by_one.count(), 2);
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
