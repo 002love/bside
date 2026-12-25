@@ -1,4 +1,4 @@
-import { memo, useId } from 'react';
+import { memo } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { cn, isDjContext, isLikedSongsContext } from '@/lib/utils';
@@ -24,50 +24,11 @@ const SIZE_MAP = {
   fluid: { box: 'aspect-square w-full rounded-[10px]', icon: 'h-7 w-7' },
 } as const;
 
-const GRADIENT_STYLES = [
-  'from-[#2b201c] via-[#1c1614] to-[#121216]',
-  'from-[#1e2636] via-[#161a24] to-[#121216]',
-  'from-[#202c25] via-[#171d1a] to-[#121216]',
-  'from-[#2d241b] via-[#1d1915] to-[#121216]',
-  'from-[#252130] via-[#191720] to-[#121216]',
-  'from-[#2d1f24] via-[#1c1618] to-[#121216]',
-] as const;
-
-function hashString(input: string): number {
-  let hash = 0;
-  for (let i = 0; i < input.length; i += 1) {
-    hash = (hash * 31 + input.charCodeAt(i)) >>> 0;
-  }
-  return hash;
-}
-
 /** Turntable for Spotify's DJ, which has no artwork of its own. */
 function DjCoverArt({ simplified, className }: { simplified: boolean; className?: string }) {
-  const uid = useId();
-  const baseId = `dj-base-${uid}`;
-  const lightId = `dj-light-${uid}`;
-  const labelId = `dj-label-${uid}`;
-
   return (
     <svg viewBox="0 0 100 100" aria-hidden="true" className={cn('block', className)}>
-      <defs>
-        <linearGradient id={baseId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#3d6bff" />
-          <stop offset="55%" stopColor="#1f35c9" />
-          <stop offset="100%" stopColor="#0d1457" />
-        </linearGradient>
-        <radialGradient id={lightId} cx="22%" cy="12%" r="80%">
-          <stop offset="0%" stopColor="#8fd0ff" stopOpacity="0.55" />
-          <stop offset="100%" stopColor="#8fd0ff" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id={labelId} x1="10%" y1="0%" x2="90%" y2="100%">
-          <stop offset="0%" stopColor="#d6ffe6" />
-          <stop offset="45%" stopColor="#3df58a" />
-          <stop offset="100%" stopColor="#12b866" />
-        </linearGradient>
-      </defs>
-      <rect width="100" height="100" fill={`url(#${baseId})`} />
-      <rect width="100" height="100" fill={`url(#${lightId})`} />
+      <rect width="100" height="100" fill="#1f35c9" />
 
       <circle cx="46" cy="55" r="31" fill="#0a0e2e" />
       {!simplified && (
@@ -85,7 +46,7 @@ function DjCoverArt({ simplified, className }: { simplified: boolean; className?
           />
         </>
       )}
-      <circle cx="46" cy="55" r={simplified ? 14 : 12.5} fill={`url(#${labelId})`} />
+      <circle cx="46" cy="55" r={simplified ? 14 : 12.5} fill="#3df58a" />
       <circle cx="46" cy="55" r={simplified ? 4 : 2.6} fill="#0a0e2e" />
 
       <path
@@ -118,33 +79,23 @@ export const PlaylistCover = memo(function PlaylistCover({
   disableCrossfade = false,
 }: PlaylistCoverProps) {
   const cfg = SIZE_MAP[size];
-  const gradient = GRADIENT_STYLES[hashString(name || 'playlist') % GRADIENT_STYLES.length];
   const isLikedSongs = isLikedSongsContext(contextType, contextUri, name);
   const isDj = !isLikedSongs && isDjContext(contextType, contextUri, name);
   const isAlbum = (contextType || '').toLowerCase() === 'album';
   const FallbackIcon = isPrivate ? Lock : isAlbum ? Disc3 : Music2;
   const isTiny = size === 'xs';
-  const isLarge = size === 'lg' || size === 'xl' || size === 'fluid';
 
   const fallback = isLikedSongs ? (
     <div
-      style={{
-        background: 'linear-gradient(135deg, #450af5 0%, #6d5ce7 52%, #c4efd9 100%)',
-      }}
       className={cn(
-        'flex h-full w-full items-center justify-center',
+        'flex h-full w-full items-center justify-center bg-[#4a3a86]',
         hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
       )}
     >
       <svg
         viewBox="0 0 24 24"
         aria-hidden="true"
-        className={cn(
-          isTiny ? 'h-[54%] w-[54%]' : 'h-[46%] w-[46%]',
-          isLarge
-            ? 'drop-shadow-[0_6px_14px_rgba(24,8,84,0.36)]'
-            : 'drop-shadow-[0_1px_3px_rgba(24,8,84,0.28)]',
-        )}
+        className={isTiny ? 'h-[54%] w-[54%]' : 'h-[46%] w-[46%]'}
       >
         <path
           fill="#ffffff"
@@ -161,18 +112,8 @@ export const PlaylistCover = memo(function PlaylistCover({
       )}
     />
   ) : (
-    <div
-      className={cn(
-        'flex h-full w-full items-center justify-center bg-gradient-to-br',
-        gradient,
-      )}
-    >
-      <FallbackIcon
-        className={cn(
-          cfg.icon,
-          isPrivate ? 'text-[var(--warning)]/80' : 'text-white/35',
-        )}
-      />
+    <div className="flex h-full w-full items-center justify-center bg-[#1b1b21]">
+      <FallbackIcon className={cn(cfg.icon, 'text-[#c3c3cc]')} />
     </div>
   );
 

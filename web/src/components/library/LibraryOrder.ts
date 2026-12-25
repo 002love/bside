@@ -1,0 +1,92 @@
+import { useSyncExternalStore } from 'react';
+import type { LibraryItem } from '@/components/library/LibraryItems';
+import { allPlaylists, libraryUri } from '@/lib/libraryApi';
+import type { ContextSummary } from '@/types/api';
+
+export type LibraryOrder = 'played' | 'added' | 'name' | 'spotify';
+
+export const LIBRARY_ORDERS: readonly { value: LibraryOrder; label: string }[] = [
+  { value: 'played', label: 'Last played' },
+  { value: 'added', label: 'Recently added' },
+  { value: 'name', label: 'Name' },
+  { value: 'spotify', label: 'As on Spotify' },
+];
+
+/** When something was played last, by its address in the library. */
+export type PlayedAt = ReadonlyMap<string, number>;
+
+export function playedAtOf(contexts: readonly ContextSummary[], selfUri: string | null): PlayedAt {
+  const playedAt = new Map<string, number>();
+  for (const context of contexts) {
+    if (!context.context_uri) continue;
+    const uri = libraryUri(context.context_uri, selfUri);
+    playedAt.set(uri, Math.max(playedAt.get(uri) ?? 0, context.last_seen_ms));
+  }
+  return playedAt;
+}
+
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** A folder counts as played or added when the last of its playlists was. */
+function timeOf(item: LibraryItem, order: 'played' | 'added', playedAt: PlayedAt): number {
+  if (item.type === 'folder') {
+    const times = allPlaylists(item.folder.entries).map((playlist) =>
+      order === 'played' ? playedAt.get(playlist.uri) : playlist.added_at_ms,
+    );
+    return Math.max(0, ...times.map((time) => time ?? 0));
+  }
+  return (order === 'played' ? playedAt.get(item.key) : item.addedAtMs) ?? 0;
+}
+
+/** `items` come in Spotify's order. What the chosen order knows nothing about stays in it, at the end. */
+export function inOrder(
+  items: readonly LibraryItem[],
+  order: LibraryOrder,
+  playedAt: PlayedAt,
+): LibraryItem[] {
+  if (order === 'spotify') return [...items];
+  if (order === 'name') return [...items].sort((a, b) => names.compare(a.name, b.name));
+  return items
+    .map((item) => ({ item, time: timeOf(item, order, playedAt) }))
+    .sort((a, b) => b.time - a.time)
+    .map(({ item }) => item);
+}
+
+const STORAGE_KEY = 'bside:library-order';
+
+export function readLibraryOrder(saved: string | null): LibraryOrder {
+  return LIBRARY_ORDERS.find(({ value }) => value === saved)?.value ?? 'played';
+}
+
+/** The choice stands in the title bar and the tiles below it, so both listen to one place. */
+let current: LibraryOrder | null = null;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getOrder(): LibraryOrder {
+  if (current === null) {
+    try {
+      current = readLibraryOrder(window.localStorage.getItem(STORAGE_KEY));
+    } catch {
+      current = readLibraryOrder(null);
+    }
+  }
+  return current;
+}
+
+export function setLibraryOrder(order: LibraryOrder): void {
+  current = order;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, order);
+  } catch {
+    // Ignore storage errors (private mode / restricted webviews).
+  }
+  for (const listener of listeners) listener();
+}
+
+/** The order of the library. Remembered on this computer. */
+export const useLibraryOrder = (): LibraryOrder => useSyncExternalStore(subscribe, getOrder);

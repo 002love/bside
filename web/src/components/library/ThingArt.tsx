@@ -17,10 +17,13 @@ const ICONS = {
 export function ThingArt({
   kind,
   imageUrl = null,
+  isStill = false,
   className,
 }: {
   kind: ThingArtKind;
   imageUrl?: string | null;
+  /** One of many, where fading in is too much work. */
+  isStill?: boolean;
   className?: string;
 }) {
   const Icon = ICONS[kind];
@@ -46,7 +49,15 @@ export function ThingArt({
     >
       {imageUrl && !isLiked ? (
         <>
-          <CrossfadeImage src={imageUrl} alt="" fallback={sign} imgClassName="object-cover" />
+          <CrossfadeImage
+            src={imageUrl}
+            alt=""
+            fallback={sign}
+            imgClassName="object-cover"
+            disableCrossfade={isStill}
+            // Sharp enough for a tile on most screens, and a quarter of the pixels.
+            imageSize={isStill && window.devicePixelRatio < 1.5 ? 'thumb' : undefined}
+          />
           <span className="absolute inset-0 rounded-[inherit] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]" />
         </>
       ) : (
