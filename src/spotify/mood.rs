@@ -8,8 +8,10 @@
 //! be missing, and then there is simply less to show.
 
 mod analysis;
+mod bars;
 mod groove;
 mod hits;
+mod landing;
 mod melody;
 mod parts;
 
@@ -113,18 +115,24 @@ fn parse_analysis(track_uri: &str, body: &[u8], kind: MoodKind) -> Result<TrackM
     let beats = hits::find_beats(&song);
     let drums = hits::find_drums(&song);
     let groove = groove::find_groove(&song, &beats);
-    let entries = parts::find_entries(&song, &drums, groove.as_ref());
+    let energy = parts::energy(&song);
     // In a soft song nothing is hit, so a sad one with a band is not soft.
     if kind == MoodKind::Soft && groove.as_ref().is_some_and(Groove::has_drums) {
         mood.kind = MoodKind::Warm;
     }
-    let (kicks, snares) = match groove {
+    let mut entries = parts::find_entries(&song, &drums);
+    let (mut kicks, snares) = match groove {
         Some(groove) => {
             let first_hits = parts::first_hits(&entries, &drums);
             (hits::with(groove.kicks(), &first_hits), groove.snares())
         }
-        None => (drums.kicks, drums.snares),
+        None => (drums.kicks.clone(), drums.snares.clone()),
     };
+    // Where the song lands is known much better than where its parts start.
+    if let Some(landings) = landing::find_landings(&song, &kicks, &snares, &energy) {
+        entries = parts::entries_at(&song, &kicks, &landings);
+        kicks = hits::with(kicks, &parts::first_hits(&entries, &drums));
+    }
     mood.drops = entries
         .into_iter()
         .map(|entry| SongDrop {
@@ -149,7 +157,7 @@ fn parse_analysis(track_uri: &str, body: &[u8], kind: MoodKind) -> Result<TrackM
         .map(|(at, chord)| (to_ms(at), chord))
         .collect();
     mood.beats_ms = beats.into_iter().map(to_ms).collect();
-    mood.energy = parts::energy(&song).into_iter().map(to_percent).collect();
+    mood.energy = energy.into_iter().map(to_percent).collect();
     let wall: Vec<u8> = parts::wall(&song).into_iter().map(to_percent).collect();
     if wall.iter().any(|&share| share > 0) {
         mood.wall = wall;
@@ -345,6 +353,8 @@ mod tests {
         has_drums: bool,
         /// Guitars that never let go, instead of sounds that start and fade.
         is_wall: bool,
+        /// Only the low drum, on everything that can be hit.
+        is_fill: bool,
     }
 
     const fn part(bars: usize, db: f32) -> Part {
@@ -353,6 +363,7 @@ mod tests {
             db,
             has_drums: true,
             is_wall: false,
+            is_fill: false,
         }
     }
 
@@ -374,10 +385,14 @@ mod tests {
             sections.push(json!({ "start": bar as f32 * 2.0 }));
             for beat in bar * 4..(bar + part.bars) * 4 {
                 let at = beat as f32 * 0.5;
+                let is_kick = beat % 2 == 0 || part.is_fill;
                 if part.has_drums {
-                    let rows = if beat % 2 == 0 { 0..2 } else { 1..8 };
+                    let rows = if is_kick { 0..2 } else { 1..8 };
                     rhythm[rows].iter_mut().for_each(|row| row.push(at));
-                    rhythm[6..8].iter_mut().for_each(|row| row.push(at + 0.25));
+                    let between = if part.is_fill { 0..2 } else { 6..8 };
+                    rhythm[between]
+                        .iter_mut()
+                        .for_each(|row| row.push(at + 0.25));
                 }
                 let chord = CHORDS[beat / 4 % 4];
                 let third = [chord, (chord + 4) % 12, (chord + 7) % 12];
@@ -387,9 +402,9 @@ mod tests {
                     .collect();
                 let bright = if part.is_wall { 90.0 } else { part.db };
                 // How a kick and a snare differ from a chord.
-                let (deep, sharp) = match (part.has_drums, beat % 2) {
-                    (true, 0) => (-60.0, -30.0),
-                    (true, _) => (20.0, 20.0),
+                let (deep, sharp) = match (part.has_drums, is_kick) {
+                    (true, true) => (-60.0, -30.0),
+                    (true, false) => (20.0, 20.0),
                     _ => (0.0, 0.0),
                 };
                 segments.push(json!({
@@ -502,6 +517,18 @@ mod tests {
             late["sections"][2]["start"] = json!(section);
             assert_eq!(read(&late).drops[0].at_ms, drop.at_ms, "{section}");
         }
+    }
+
+    #[test]
+    fn a_fill_is_no_drop() {
+        let fill = Part {
+            is_fill: true,
+            ..part(1, -5.0)
+        };
+        let song = song(&[part(16, -5.0), quiet(7, -14.0), fill, part(28, -4.0)]);
+        let drops = read(&song).drops;
+        let is_on_it = |drop: &SongDrop| drop.at_ms.abs_diff(46_000) < 1_500 && drop.power >= 45;
+        assert!(!drops.iter().any(is_on_it), "{drops:?}");
     }
 
     #[test]

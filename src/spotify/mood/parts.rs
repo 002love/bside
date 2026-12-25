@@ -2,8 +2,8 @@
 
 use super::{
     analysis::{SILENCE_DB, Song, percentile, ramp},
-    groove::Groove,
     hits::{Drums, Hit},
+    landing::Landing,
 };
 
 /// Time between two values of [`energy`] and [`wall`].
@@ -28,6 +28,8 @@ const APART_SECS: f32 = 6.0;
 const HIT_REACH_SECS: f32 = 0.4;
 /// Same boundary between a slow opening and a flash as DROP_POWER in mood.ts.
 const DROP_POWER: u8 = 45;
+/// Where the whole song lands it is never a small one, even right after a loud fill.
+const LANDING_POWER: u8 = 60;
 
 fn steps(song: &Song) -> impl Iterator<Item = f32> {
     let count = (song.duration / STEP_SECS).ceil() as usize;
@@ -88,6 +90,8 @@ pub struct Entry {
     pub stop: f32,
     /// How much more the kick does than before, in hard kicks a second.
     pub kicks: f32,
+    /// Whether the song is known to land here, or only opens up. Nothing if nobody can say.
+    pub lands: Option<bool>,
 }
 
 impl Entry {
@@ -95,7 +99,13 @@ impl Entry {
     /// breakdown close to 100. What tells them apart best is a kick that comes back.
     pub fn power(&self) -> u8 {
         let stop = ramp(12.0, 24.0, self.stop) * 15.0;
-        (20.0 + 9.0 * self.jump + 26.0 * self.kicks + stop).clamp(20.0, 100.0) as u8
+        let power = 20.0 + 9.0 * self.jump + 26.0 * self.kicks + stop;
+        let (least, most) = match self.lands {
+            Some(true) => (LANDING_POWER, 100),
+            Some(false) => (20, DROP_POWER - 1),
+            None => (20, 100),
+        };
+        power.clamp(least.into(), most.into()) as u8
     }
 }
 
@@ -176,6 +186,53 @@ impl Beats {
         part.iter().map(|features| features[feature]).sum::<f32>() / part.len() as f32
     }
 
+    /// How loud the loud parts of the song are.
+    fn loud(&self) -> f32 {
+        let levels: Vec<f32> = self.features.iter().map(|features| features[0]).collect();
+        percentile(&levels, 85.0)
+    }
+
+    fn level_after(&self, beat: usize) -> f32 {
+        self.mean(beat, beat + self.within(COMPARE_SECS), 0)
+    }
+
+    /// What there is more of from a beat on, with the exact time of the hit.
+    fn entry(&self, beat: usize, at: f32, kicks: &[Hit]) -> Entry {
+        let level = self.level_after(beat);
+        let jump = [2.0, 4.0, 8.0]
+            .map(|secs| level - self.mean(beat.saturating_sub(self.within(secs)), beat, 0))
+            .into_iter()
+            .fold(0.0, f32::max);
+        // Everything stops for a moment, and then it hits.
+        let stop = self.features[beat.saturating_sub(2)..beat]
+            .iter()
+            .map(|features| level - features[1])
+            .fold(0.0, f32::max);
+        Entry {
+            at,
+            quiet_from: self.quiet_from(beat).unwrap_or(at).min(at),
+            jump,
+            stop,
+            kicks: more_kicks(kicks, at),
+            lands: None,
+        }
+    }
+
+    /// Back from the hit, as long as a bar is clearly below what comes.
+    fn quiet_from(&self, hit: usize) -> Option<f32> {
+        const LONGEST_SECS: f32 = 20.0;
+        const SHORTEST_SECS: f32 = 1.5;
+        let level = self.level_after(hit);
+        let mut from = hit;
+        while from > 0
+            && self.at[hit] - self.at[from - 1] <= LONGEST_SECS
+            && self.mean(from.saturating_sub(4), from, 0) < level - 2.0
+        {
+            from -= 1;
+        }
+        (self.at[hit] - self.at[from] >= SHORTEST_SECS).then(|| self.at[from])
+    }
+
     /// How surely the seconds after a beat differ from those before it: by how much louder it is
     /// on average, and how many spreads each feature moves.
     fn change(&self, beat: usize) -> (f32, [f32; FEATURES]) {
@@ -205,20 +262,37 @@ impl Beats {
     }
 }
 
-/// A section suggests a change. The sound on either side says whether it is one, and
-/// the first clear attack can be on either side of the section boundary.
-pub fn find_entries(song: &Song, drums: &Drums, groove: Option<&Groove>) -> Vec<Entry> {
+/// What the moments are like at which the song lands or opens up.
+pub fn entries_at(song: &Song, kicks: &[Hit], landings: &[Landing]) -> Vec<Entry> {
+    let Some(beats) = Beats::new(song).filter(|beats| beats.loud() >= QUIET_SONG_DB) else {
+        return Vec::new();
+    };
+    let entry = |landing: &Landing| {
+        let off = |beat: usize| (beats.at[beat] - landing.at).abs();
+        let next = beats.at.partition_point(|&at| at < landing.at);
+        let near = next.saturating_sub(1)..(next + 1).min(beats.at.len());
+        let beat = near.min_by(|&a, &b| off(a).total_cmp(&off(b)))?;
+        Some(Entry {
+            lands: Some(landing.is_sure),
+            ..beats.entry(beat, landing.at, kicks)
+        })
+    };
+    landings.iter().filter_map(entry).collect()
+}
+
+/// For songs of which too little is known to say where they land. A section suggests a change.
+/// The sound on either side says whether it is one, and the first clear attack can be on either
+/// side of the section boundary.
+pub fn find_entries(song: &Song, drums: &Drums) -> Vec<Entry> {
     let Some(beats) = Beats::new(song) else {
         return Vec::new();
     };
     let count = beats.at.len();
-    let levels: Vec<f32> = beats.features.iter().map(|features| features[0]).collect();
-    let loud = percentile(&levels, 85.0);
+    let loud = beats.loud();
     if loud < QUIET_SONG_DB {
         return Vec::new();
     }
-    let around = beats.within(COMPARE_SECS);
-    let after = |beat: usize| beats.mean(beat, beat + around, 0);
+    let after = |beat: usize| beats.level_after(beat);
     let scores: Vec<f32> = (0..count)
         .map(|beat| {
             if beat < 2 || beat + 3 >= count || after(beat) <= loud - BELOW_LOUD_DB {
@@ -267,35 +341,15 @@ pub fn find_entries(song: &Song, drums: &Drums, groove: Option<&Groove>) -> Vec<
         if !allowed(at) {
             continue;
         }
-        let level = after(beat);
-        let jump = [2.0, 4.0, 8.0]
-            .map(|secs| level - beats.mean(beat.saturating_sub(beats.within(secs)), beat, 0))
-            .into_iter()
-            .fold(0.0, f32::max);
-        // Everything stops for a moment, and then it hits.
-        let stop = beats.features[beat.saturating_sub(2)..beat]
-            .iter()
-            .map(|features| level - features[1])
-            .fold(0.0, f32::max);
-        let mut entry = Entry {
-            at,
-            quiet_from: at,
-            jump,
-            stop,
-            kicks: more_kicks(&drums.kicks, at),
-        };
+        let mut entry = beats.entry(beat, at, &drums.kicks);
         // Keep slow openings on the section. Only the flashes need a drum anchor.
         if entry.power() >= DROP_POWER {
-            let mut hit = drum_entry(song, drums, at);
-            if let Some(groove) = groove {
-                hit = loudest_step(song, groove, hit);
-            }
+            let hit = drum_entry(song, drums, at);
             if allowed(hit) {
                 entry.at = hit;
+                entry.quiet_from = beats.quiet_from(beat).unwrap_or(hit).min(hit);
             }
         }
-        entry.quiet_from =
-            quiet_from(&beats, beat, level).map_or(entry.at, |from| from.min(entry.at));
         entries.push(entry);
     }
     entries.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -372,49 +426,6 @@ fn drum_entry(song: &Song, drums: &Drums, at: f32) -> f32 {
     best
 }
 
-/// The beat with the largest step up in loudness is where one hears it, even if Spotify starts
-/// the section a beat or two away from it. Without a clearly larger one it stays, but on the
-/// drum right next to it.
-fn loudest_step(song: &Song, groove: &Groove, at: f32) -> f32 {
-    const REACH: f32 = 1.5;
-    const CLEARLY_DB: f32 = 2.5;
-    const LEAST_DB: f32 = 3.0;
-    const SAME_SECS: f32 = 0.08;
-    const NEXT_TO_IT: f32 = 0.12;
-    // Louder for one beat may be a fill or a shout. It has to be louder for the whole bar.
-    let step = |at: f32| {
-        [1.0, 4.0]
-            .map(|beats| {
-                let secs = beats * groove.gap;
-                song.level(at, at + secs) - song.level(at - secs, at - 0.02)
-            })
-            .into_iter()
-            .fold(f32::INFINITY, f32::min)
-    };
-    let beats: Vec<(f32, bool)> = groove
-        .hit_beats()
-        .filter(|(beat, _)| (beat - at).abs() <= REACH)
-        .collect();
-    let best = beats
-        .iter()
-        .filter(|(_, is_sure)| *is_sure)
-        .map(|&(beat, _)| (step(beat), beat))
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .filter(|&(db, beat)| {
-            db >= LEAST_DB.max(step(at) + CLEARLY_DB) && (beat - at).abs() > SAME_SECS
-        });
-    if let Some((_, beat)) = best {
-        return beat;
-    }
-    let off = |beat: f32| (beat - at).abs();
-    beats
-        .into_iter()
-        .map(|(beat, _)| beat)
-        .filter(|&beat| off(beat) <= NEXT_TO_IT)
-        .min_by(|&a, &b| off(a).total_cmp(&off(b)))
-        .unwrap_or(at)
-}
-
 /// How much more the kick does after a moment than before it, in hard kicks a second.
 fn more_kicks(kicks: &[Hit], at: f32) -> f32 {
     const AROUND_SECS: f32 = 4.0;
@@ -443,20 +454,6 @@ fn hardest_near(song: &Song, secs: f32, reach: f32, at_least: f32) -> Option<f32
         .filter(|(weight, _)| *weight > at_least)
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, start)| start)
-}
-
-/// Back from the hit, as long as a bar is clearly below what comes.
-fn quiet_from(beats: &Beats, hit: usize, level: f32) -> Option<f32> {
-    const LONGEST_SECS: f32 = 20.0;
-    const SHORTEST_SECS: f32 = 1.5;
-    let mut from = hit;
-    while from > 0
-        && beats.at[hit] - beats.at[from - 1] <= LONGEST_SECS
-        && beats.mean(from.saturating_sub(4), from, 0) < level - 2.0
-    {
-        from -= 1;
-    }
-    (beats.at[hit] - beats.at[from] >= SHORTEST_SECS).then(|| beats.at[from])
 }
 
 #[cfg(test)]
@@ -511,6 +508,7 @@ mod tests {
             jump,
             stop: 0.0,
             kicks: 0.0,
+            lands: None,
         };
         let drums = Drums {
             kicks: vec![(10.0, 0.7), (20.02, 0.9), (30.2, 0.8)],
