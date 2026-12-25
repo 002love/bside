@@ -1,4 +1,5 @@
 mod auth;
+pub mod catalog;
 mod collection;
 mod crossfade;
 mod feed;
@@ -12,11 +13,13 @@ mod own_session;
 mod play_history;
 mod playback_settings;
 pub mod player;
+pub mod playlists;
 mod premium;
 mod profile;
 mod realtime;
 pub mod search;
 mod server_clock;
+mod service;
 
 pub(super) const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
 pub(super) const LISTENING_ACTIVITY_ENDPOINT: &str = "/listening-activity/v1/feed";
@@ -75,6 +78,8 @@ pub use realtime::{
     ActivityEvent, StreamConfig, TransportMode, TransportPreference, spawn_activity_stream,
     spawn_activity_stream_with_targets,
 };
+#[allow(unused_imports)]
+pub use service::ServiceError;
 #[allow(unused_imports)]
 pub use search::{
     SearchTrackItem, lookup_track_by_uri, parse_spotify_track_uri, search_tracks,

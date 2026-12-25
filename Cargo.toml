@@ -26,6 +26,8 @@ futures-util = "0.3"
 gethostname = "1"
 hmac = "0.12"
 http = "1"
+# Reads the answers of librespot's own HTTP client, which hands them over unread.
+http-body-util = "0.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 librespot-core = "0.8"
 librespot-oauth = "0.8"

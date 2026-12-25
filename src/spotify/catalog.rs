@@ -1,0 +1,729 @@
+//! Search, artists, albums and the head of a playlist, asked the way Spotify's web player asks.
+//!
+//! The questions themselves are kept at Spotify, a request only names one by its hash. If Spotify
+//! ever drops one of them the answer is `ServiceError::Outdated`, and the hash of the current web
+//! player has to be taken over.
+
+use http::Method;
+use librespot_core::session::Session;
+use serde_json::{Value, json};
+
+use super::models::NamedUri;
+use super::service::{Payload, ServiceError, send};
+use crate::library::model::{
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Page, PlaylistCard,
+    PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
+};
+
+const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
+
+type Question = (&'static str, &'static str);
+
+const SEARCH_ALL: Question = (
+    "searchDesktop",
+    "dd4baf2c2759133c5422531bda654eadd8363589991778e0496abb8b9d9a40bc",
+);
+const SEARCH_SONGS: Question = (
+    "searchTracks",
+    "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751",
+);
+const SEARCH_ARTISTS: Question = (
+    "searchArtists",
+    "7bf95d754fdbe32c8b161fbbe54d1ae50974900df4dce4c8f1afcbcad153224d",
+);
+const SEARCH_ALBUMS: Question = (
+    "searchAlbums",
+    "202cb3305e31e5a0767ba7925f28bd728cf8f8b0217e6da43909056071cd70e9",
+);
+const SEARCH_PLAYLISTS: Question = (
+    "searchPlaylists",
+    "d520014e748f9ea44f7707d8df1819867ac1205e8b7f3e28f22fe5fc858921b1",
+);
+const ARTIST: Question = (
+    "queryArtistOverview",
+    "eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7",
+);
+const RELEASES_HASH: &str = "5e07d323febb57b4a56a42abbf781490e58764aa45feb6e3dc0591564fc56599";
+const ALBUM: Question = (
+    "getAlbum",
+    "0b6ce3511e1b02e4a40fa95440f992acbe85080eb308af9194322d708fc1914f",
+);
+const PLAYLIST: Question = (
+    "fetchPlaylist",
+    "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b",
+);
+const LIBRARY: Question = (
+    "libraryV3",
+    "83c39c86ce0bd2f045ba068154ef1bf7a75483951fa1c7f1bf28a77b9540f38c",
+);
+
+const ALBUM_SONGS: usize = 50;
+const LIBRARY_PAGE: usize = 50;
+/// Ends a list that never gets to its own total.
+const MAX_PAGES: usize = 40;
+
+/// What the library page of Spotify adds to the bare list of playlists.
+#[derive(Debug, Clone, Default)]
+pub struct PlaylistLooks {
+    pub playlists: Vec<PlaylistCard>,
+    pub liked_total: Option<i64>,
+}
+
+pub async fn search(
+    session: &Session,
+    text: &str,
+    kind: SearchKind,
+    offset: usize,
+    limit: usize,
+) -> Result<SearchResults, ServiceError> {
+    let question = match kind {
+        SearchKind::All => SEARCH_ALL,
+        SearchKind::Songs => SEARCH_SONGS,
+        SearchKind::Artists => SEARCH_ARTISTS,
+        SearchKind::Albums => SEARCH_ALBUMS,
+        SearchKind::Playlists => SEARCH_PLAYLISTS,
+    };
+    let data = ask(
+        session,
+        question,
+        json!({
+            "searchTerm": text,
+            "offset": offset,
+            "limit": limit,
+            "numberOfTopResults": 5,
+            "includeAudiobooks": false,
+            "includeArtistHasConcertsField": false,
+            "includePreReleases": false,
+            "includeAlbumPreReleases": false,
+            "includeAuthors": false,
+            "includeEpisodeContentRatingsV2": false,
+        }),
+    )
+    .await?;
+    parse_search(&data, &session.username(), offset)
+}
+
+pub async fn artist(session: &Session, uri: &str) -> Result<ArtistDetails, ServiceError> {
+    let data = ask(
+        session,
+        ARTIST,
+        json!({ "uri": uri, "locale": "", "preReleaseV2": false }),
+    )
+    .await?;
+    parse_artist(&data)
+}
+
+pub async fn releases(
+    session: &Session,
+    artist_uri: &str,
+    group: ReleaseGroup,
+    offset: usize,
+    limit: usize,
+) -> Result<Page<AlbumCard>, ServiceError> {
+    let (operation, field) = match group {
+        ReleaseGroup::Albums => ("queryArtistDiscographyAlbums", "albums"),
+        ReleaseGroup::Singles => ("queryArtistDiscographySingles", "singles"),
+        ReleaseGroup::Compilations => ("queryArtistDiscographyCompilations", "compilations"),
+    };
+    let data = ask(
+        session,
+        (operation, RELEASES_HASH),
+        json!({ "uri": artist_uri, "offset": offset, "limit": limit, "order": "DATE_DESC" }),
+    )
+    .await?;
+    let artist = found(&data, "/artistUnion")?;
+    Ok(release_page(
+        at(artist, &format!("/discography/{field}")),
+        offset,
+    ))
+}
+
+/// With all songs, however long the album is.
+pub async fn album(session: &Session, uri: &str) -> Result<AlbumDetails, ServiceError> {
+    let page = |offset: usize| {
+        ask(
+            session,
+            ALBUM,
+            json!({ "uri": uri, "locale": "", "offset": offset, "limit": ALBUM_SONGS }),
+        )
+    };
+    let mut album = parse_album(&page(0).await?)?;
+    for _ in 1..MAX_PAGES {
+        if album.songs.len() >= album.total_songs {
+            break;
+        }
+        let more = parse_album(&page(album.songs.len()).await?)?.songs;
+        if more.is_empty() {
+            break;
+        }
+        album.songs.extend(more);
+    }
+    Ok(album)
+}
+
+pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, ServiceError> {
+    let data = ask(
+        session,
+        PLAYLIST,
+        json!({ "uri": uri, "offset": 0, "limit": 1, "enableWatchFeedEntrypoint": false }),
+    )
+    .await?;
+    parse_playlist(&data, &session.username())
+}
+
+/// The albums and artists the account keeps.
+pub async fn saved(session: &Session) -> Result<Saved, ServiceError> {
+    let mut saved = Saved::default();
+    for item in library_items(session, "Albums").await? {
+        saved.albums.extend(album_card(&item));
+    }
+    for item in library_items(session, "Artists").await? {
+        saved.artists.extend(artist_card(&item));
+    }
+    Ok(saved)
+}
+
+/// Pictures and names of owners, which the list of playlists itself does not have.
+pub async fn playlist_looks(session: &Session) -> Result<PlaylistLooks, ServiceError> {
+    let username = session.username();
+    let mut looks = PlaylistLooks::default();
+    for item in library_items(session, "Playlists").await? {
+        if let Some(count) = item.get("count").and_then(Value::as_i64)
+            && text(&item, "/uri").is_some_and(|uri| uri.contains(":collection"))
+        {
+            looks.liked_total = Some(count);
+        } else {
+            looks.playlists.extend(playlist_card(&item, &username));
+        }
+    }
+    Ok(looks)
+}
+
+async fn library_items(session: &Session, filter: &str) -> Result<Vec<Value>, ServiceError> {
+    let mut found_items = Vec::new();
+    let mut offset = 0;
+    for _ in 0..MAX_PAGES {
+        let data = ask(
+            session,
+            LIBRARY,
+            json!({
+                "filters": [filter],
+                "order": null,
+                "textFilter": "",
+                "features": ["LIKED_SONGS", "YOUR_EPISODES_V2", "PRERELEASES"],
+                "limit": LIBRARY_PAGE,
+                "offset": offset,
+                "flatten": filter == "Playlists",
+                "expandedFolders": [],
+                "folderUri": null,
+                "includeFoldersWhenFlattening": false,
+            }),
+        )
+        .await?;
+        let library = found(&data, "/me/libraryV3")?;
+        let page = items(library, "/items");
+        offset += page.len();
+        found_items.extend(page.iter().map(|item| at(item, "/item/data").clone()));
+        if page.is_empty() || offset >= total(library, offset) {
+            break;
+        }
+    }
+    Ok(found_items)
+}
+
+async fn ask(
+    session: &Session,
+    (operation, hash): Question,
+    variables: Value,
+) -> Result<Value, ServiceError> {
+    let body = json!({
+        "operationName": operation,
+        "variables": variables,
+        "extensions": { "persistedQuery": { "version": 1, "sha256Hash": hash } },
+    });
+    let answer = send(
+        session,
+        Method::POST,
+        ENDPOINT,
+        Payload::Json(body.to_string().into_bytes()),
+    )
+    .await
+    .map_err(|err| match err {
+        ServiceError::Refused(400 | 412) => ServiceError::Outdated,
+        other => other,
+    })?;
+    answer_data(&answer)
+}
+
+fn answer_data(body: &[u8]) -> Result<Value, ServiceError> {
+    let mut answer: Value =
+        serde_json::from_slice(body).map_err(|err| ServiceError::Unreadable(err.to_string()))?;
+    let data = answer["data"].take();
+    if !data.is_null() {
+        return Ok(data);
+    }
+    let problem = text(&answer, "/errors/0/message").unwrap_or("it is empty");
+    if problem.contains("PersistedQuery") {
+        Err(ServiceError::Outdated)
+    } else {
+        Err(ServiceError::Unreadable(problem.to_string()))
+    }
+}
+
+fn parse_search(
+    data: &Value,
+    username: &str,
+    offset: usize,
+) -> Result<SearchResults, ServiceError> {
+    let results = found(data, "/searchV2")?;
+    let top = items(results, "/topResultsV2/itemsV2")
+        .iter()
+        .find_map(|item| hit(at(item, "/item/data"), username));
+    Ok(SearchResults {
+        top,
+        songs: page(at(results, "/tracksV2"), offset, |item| {
+            song(at(item, "/item/data"))
+        }),
+        artists: page(at(results, "/artists"), offset, |item| {
+            artist_card(at(item, "/data"))
+        }),
+        albums: page(at(results, "/albumsV2"), offset, |item| {
+            album_card(at(item, "/data"))
+        }),
+        playlists: page(at(results, "/playlists"), offset, |item| {
+            playlist_card(at(item, "/data"), username)
+        }),
+    })
+}
+
+fn hit(value: &Value, username: &str) -> Option<SearchHit> {
+    match text(value, "/__typename")? {
+        "Track" => song(value).map(SearchHit::Song),
+        "Artist" => artist_card(value).map(SearchHit::Artist),
+        "Album" => album_card(value).map(SearchHit::Album),
+        "Playlist" => playlist_card(value, username).map(SearchHit::Playlist),
+        _ => None,
+    }
+}
+
+fn parse_artist(data: &Value) -> Result<ArtistDetails, ServiceError> {
+    let artist = found(data, "/artistUnion")?;
+    let card = artist_card(artist).ok_or(ServiceError::NotFound)?;
+    let discography = at(artist, "/discography");
+    let albums = release_page(at(discography, "/albums"), 0);
+    let singles = release_page(at(discography, "/singles"), 0);
+    let compilations = release_page(at(discography, "/compilations"), 0);
+
+    let mut known: Vec<AlbumCard> = items(discography, "/popularReleasesAlbums/items")
+        .iter()
+        .filter_map(album_card)
+        .collect();
+    for page in [&albums, &singles, &compilations] {
+        known.extend(page.items.iter().cloned());
+    }
+    let mut popular: Vec<Song> = items(discography, "/topTracks/items")
+        .iter()
+        .filter_map(|item| song(at(item, "/track")))
+        .collect();
+    // The popular songs come without the names of their albums.
+    for album in popular.iter_mut().filter_map(|song| song.album.as_mut()) {
+        if album.name.is_empty()
+            && let Some(card) = known.iter().find(|card| card.uri == album.uri)
+        {
+            album.name.clone_from(&card.name);
+        }
+    }
+
+    Ok(ArtistDetails {
+        card,
+        monthly_listeners: at(artist, "/stats/monthlyListeners").as_i64(),
+        popular,
+        albums,
+        singles,
+        compilations,
+        related: items(artist, "/relatedContent/relatedArtists/items")
+            .iter()
+            .filter_map(artist_card)
+            .collect(),
+    })
+}
+
+fn parse_album(data: &Value) -> Result<AlbumDetails, ServiceError> {
+    let album = found(data, "/albumUnion")?;
+    let card = album_card(album).ok_or(ServiceError::NotFound)?;
+    let songs: Vec<Song> = items(album, "/tracksV2/items")
+        .iter()
+        .filter_map(|item| song(at(item, "/track")))
+        .map(|mut song| {
+            song.album = Some(NamedUri {
+                uri: card.uri.clone(),
+                name: card.name.clone(),
+            });
+            song.cover_url.clone_from(&card.cover_url);
+            song
+        })
+        .collect();
+    let date = text(album, "/date/isoString").map(|date| {
+        let known = match text(album, "/date/precision") {
+            Some("YEAR") => 4,
+            Some("MONTH") => 7,
+            _ => 10,
+        };
+        date.get(..known).unwrap_or(date).to_string()
+    });
+    let copyright = items(album, "/copyright/items")
+        .iter()
+        .filter_map(|item| text(item, "/text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let more_by_artist = items(
+        album,
+        "/moreAlbumsByArtist/items/0/discography/popularReleasesAlbums/items",
+    )
+    .iter()
+    .filter_map(album_card)
+    .filter(|other| other.uri != card.uri)
+    .collect();
+
+    Ok(AlbumDetails {
+        release_date: date,
+        label: text(album, "/label").map(str::to_string),
+        copyright: Some(copyright).filter(|text| !text.is_empty()),
+        artist_image_url: largest_picture(at(
+            album,
+            "/artists/items/0/visuals/avatarImage/sources",
+        )),
+        total_songs: total(at(album, "/tracksV2"), songs.len()),
+        songs,
+        more_by_artist,
+        card,
+    })
+}
+
+fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, ServiceError> {
+    let playlist = found(data, "/playlistV2")?;
+    let mut card = playlist_card(playlist, username).ok_or(ServiceError::NotFound)?;
+    card.total_songs = at(playlist, "/content/totalCount").as_i64();
+    Ok(PlaylistDetails {
+        card,
+        description: text(playlist, "/description").map(plain_text),
+        owner_image_url: largest_picture(at(playlist, "/ownerV2/data/avatar/sources")),
+        is_public: text(playlist, "/basePermission") != Some("BLOCKED"),
+        is_shared: at(playlist, "/members/totalCount").as_i64().unwrap_or(1) > 1,
+        followers: at(playlist, "/followers").as_i64(),
+    })
+}
+
+/// Descriptions are written in a little HTML: links, and the usual escapes.
+fn plain_text(html: &str) -> String {
+    let mut plain = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for letter in html.chars() {
+        match letter {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if in_tag => {}
+            letter => plain.push(letter),
+        }
+    }
+    for (escape, letter) in [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#34;", "\""),
+        ("&#39;", "'"),
+        ("&#x27;", "'"),
+        ("&#x2F;", "/"),
+        ("&amp;", "&"),
+    ] {
+        plain = plain.replace(escape, letter);
+    }
+    plain.trim().to_string()
+}
+
+fn release_page(group: &Value, offset: usize) -> Page<AlbumCard> {
+    page(group, offset, |item| {
+        album_card(at(item, "/releases/items/0"))
+    })
+}
+
+fn page<T>(list: &Value, offset: usize, parse: impl Fn(&Value) -> Option<T>) -> Page<T> {
+    let items: Vec<T> = items(list, "/items").iter().filter_map(parse).collect();
+    Page {
+        total: total(list, offset + items.len()),
+        items,
+        offset,
+    }
+}
+
+pub(super) fn song(track: &Value) -> Option<Song> {
+    let uri = text(track, "/uri").filter(|uri| uri.starts_with("spotify:track:"))?;
+    let album = at(track, "/albumOfTrack");
+    Some(Song {
+        uri: uri.to_string(),
+        name: text(track, "/name").unwrap_or_default().to_string(),
+        artists: artists(track),
+        album: text(album, "/uri").map(|uri| NamedUri {
+            uri: uri.to_string(),
+            name: text(album, "/name").unwrap_or_default().to_string(),
+        }),
+        cover_url: largest_picture(at(album, "/coverArt/sources")),
+        duration_ms: at(track, "/duration/totalMilliseconds")
+            .as_i64()
+            .or_else(|| at(track, "/trackDuration/totalMilliseconds").as_i64())
+            .unwrap_or(0),
+        explicit: text(track, "/contentRating/label") == Some("EXPLICIT"),
+        playable: at(track, "/playability/playable").as_bool().unwrap_or(true),
+        spotify_plays: text(track, "/playcount")
+            .and_then(|count| count.parse().ok())
+            .filter(|&count: &i64| count > 0),
+        added_at_ms: None,
+        added_by: None,
+        row_id: None,
+        listeners: Vec::new(),
+    })
+}
+
+fn artists(of: &Value) -> Vec<NamedUri> {
+    items(of, "/artists/items")
+        .iter()
+        .filter_map(|artist| {
+            Some(NamedUri {
+                uri: text(artist, "/uri")?.to_string(),
+                name: text(artist, "/profile/name")?.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn artist_card(artist: &Value) -> Option<ArtistCard> {
+    let uri = text(artist, "/uri").filter(|uri| uri.starts_with("spotify:artist:"))?;
+    Some(ArtistCard {
+        uri: uri.to_string(),
+        name: text(artist, "/profile/name")?.to_string(),
+        image_url: largest_picture(at(artist, "/visuals/avatarImage/sources")),
+    })
+}
+
+fn album_card(album: &Value) -> Option<AlbumCard> {
+    let uri = text(album, "/uri").filter(|uri| uri.starts_with("spotify:album:"))?;
+    let year = at(album, "/date/year").as_i64().or_else(|| {
+        text(album, "/date/isoString")
+            .and_then(|date| date.get(..4))
+            .and_then(|year| year.parse().ok())
+    });
+    Some(AlbumCard {
+        uri: uri.to_string(),
+        name: text(album, "/name")?.to_string(),
+        kind: match text(album, "/type") {
+            Some("SINGLE") => AlbumKind::Single,
+            Some("EP") => AlbumKind::Ep,
+            Some("COMPILATION") => AlbumKind::Compilation,
+            _ => AlbumKind::Album,
+        },
+        artists: artists(album),
+        cover_url: largest_picture(at(album, "/coverArt/sources")),
+        year: year.and_then(|year| i32::try_from(year).ok()),
+    })
+}
+
+fn playlist_card(playlist: &Value, username: &str) -> Option<PlaylistCard> {
+    let uri = text(playlist, "/uri").filter(|uri| uri.starts_with("spotify:playlist:"))?;
+    let owner = at(playlist, "/ownerV2/data");
+    let owner_id = text(owner, "/username")
+        .or_else(|| text(owner, "/uri").and_then(|uri| uri.strip_prefix("spotify:user:")));
+    let is_own = owner_id.is_some_and(|id| id == username);
+    Some(PlaylistCard {
+        uri: uri.to_string(),
+        name: text(playlist, "/name")?.to_string(),
+        image_url: largest_picture(at(playlist, "/images/items/0/sources")),
+        owner: owner_id.map(|id| NamedUri {
+            uri: format!("spotify:user:{id}"),
+            name: text(owner, "/name").unwrap_or(id).to_string(),
+        }),
+        total_songs: None,
+        is_own,
+        can_edit: at(playlist, "/currentUserCapabilities/canEditItems")
+            .as_bool()
+            .unwrap_or(is_own),
+        added_at_ms: None,
+    })
+}
+
+/// Sizes are often missing, but the address of a cover or an artist's picture starts with one.
+fn largest_picture(sources: &Value) -> Option<String> {
+    let size = |source: &Value| {
+        at(source, "/width").as_i64().unwrap_or_else(|| {
+            let url = text(source, "/url").unwrap_or_default();
+            if url.contains("/ab67616d0000b273") || url.contains("/ab6761610000e5eb") {
+                640
+            } else if url.contains("/ab67616d00004851") || url.contains("/ab6761610000f178") {
+                64
+            } else {
+                300
+            }
+        })
+    };
+    let mut best: Option<(&str, i64)> = None;
+    for source in sources.as_array().into_iter().flatten() {
+        let size = size(source);
+        if let Some(url) = text(source, "/url")
+            && best.is_none_or(|(_, best)| size > best)
+        {
+            best = Some((url, size));
+        }
+    }
+    best.map(|(url, _)| url.to_string())
+}
+
+/// The part of an answer that is `null` or an error object if Spotify has no such thing.
+fn found<'a>(data: &'a Value, path: &str) -> Result<&'a Value, ServiceError> {
+    let value = at(data, path);
+    let missing = value.is_null()
+        || text(value, "/__typename").is_some_and(|name| {
+            name.contains("NotFound") || name.contains("Error") || name == "RestrictedContent"
+        });
+    if missing {
+        Err(ServiceError::NotFound)
+    } else {
+        Ok(value)
+    }
+}
+
+fn at<'a>(value: &'a Value, path: &str) -> &'a Value {
+    value.pointer(path).unwrap_or(&Value::Null)
+}
+
+fn text<'a>(value: &'a Value, path: &str) -> Option<&'a str> {
+    at(value, path).as_str().filter(|text| !text.is_empty())
+}
+
+fn items<'a>(value: &'a Value, path: &str) -> &'a [Value] {
+    at(value, path).as_array().map_or(&[], Vec::as_slice)
+}
+
+fn total(list: &Value, at_least: usize) -> usize {
+    at(list, "/totalCount")
+        .as_u64()
+        .and_then(|total| usize::try_from(total).ok())
+        .unwrap_or(at_least)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(text: &str) -> Value {
+        answer_data(text.as_bytes()).expect("an answer")
+    }
+
+    #[test]
+    fn search_reads_every_kind_and_the_best_match() {
+        let results =
+            parse_search(&sample(include_str!("samples/search.json")), "sam", 0).expect("results");
+
+        let Some(SearchHit::Artist(top)) = &results.top else {
+            panic!("the artist is the best match, got {:?}", results.top);
+        };
+        assert_eq!(top.name, "Daft Punk");
+        assert_eq!(results.artists.items[0], *top);
+        assert_eq!(results.artists.total, 115);
+
+        let song = &results.songs.items[0];
+        assert_eq!(song.name, "Veridis Quo");
+        assert_eq!(song.artists[0].name, "Daft Punk");
+        assert_eq!(song.album.as_ref().expect("album").name, "Discovery");
+        assert_eq!(song.duration_ms, 345_186);
+        assert!(song.playable && !song.explicit);
+        assert_eq!(
+            song.cover_url.as_deref(),
+            Some("https://i.scdn.co/image/ab67616d0000b2731e81bff9807a9e629fce5ade")
+        );
+        assert_eq!(results.songs.total, 440);
+
+        let album = &results.albums.items[0];
+        assert_eq!(album.name, "Random Access Memories");
+        assert_eq!((album.kind, album.year), (AlbumKind::Album, Some(2013)));
+
+        let playlist = &results.playlists.items[0];
+        assert_eq!(playlist.name, "Playlist 1");
+        assert!(playlist.is_own && playlist.can_edit && playlist.image_url.is_some());
+        let owner = playlist.owner.as_ref().expect("owner");
+        assert_eq!((owner.name.as_str(), owner.uri.as_str()), ("Sam", "spotify:user:sam"));
+    }
+
+    #[test]
+    fn an_artist_has_songs_releases_and_relatives() {
+        let artist = parse_artist(&sample(include_str!("samples/artist.json"))).expect("artist");
+        assert_eq!(artist.card.name, "Daft Punk");
+        assert_eq!(artist.monthly_listeners, Some(28_544_257));
+        let song = &artist.popular[0];
+        assert_eq!(song.name, "One More Time");
+        assert_eq!(song.spotify_plays, Some(1_026_996_905));
+        assert_eq!(song.album.as_ref().expect("album").name, "Discovery");
+        assert!(song.cover_url.as_ref().expect("cover").contains("0000b273"));
+        assert_eq!((artist.albums.items.len(), artist.albums.total), (2, 14));
+        assert_eq!(artist.albums.items[0].year, Some(2023));
+        assert_eq!(artist.singles.items[0].kind, AlbumKind::Single);
+        assert_eq!(artist.compilations.items[0].name, "Alive 2007");
+        assert_eq!(artist.related[0].name, "Nile Rodgers");
+    }
+
+    #[test]
+    fn a_discography_is_a_list_of_groups_with_one_release_each() {
+        let data = sample(include_str!("samples/discography.json"));
+        let page = release_page(at(&data, "/artistUnion/discography/all"), 50);
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.offset, 50);
+        assert_eq!(page.items[0].year, Some(2023));
+    }
+
+    #[test]
+    fn songs_of_an_album_carry_its_cover_and_name() {
+        let album = parse_album(&sample(include_str!("samples/album.json"))).expect("album");
+        assert_eq!(album.card.name, "Discovery");
+        assert_eq!(album.release_date.as_deref(), Some("2001-03-12"));
+        assert_eq!(album.label.as_deref(), Some("Daft Life Ltd./ADA France"));
+        assert!(album.copyright.as_deref().is_some_and(|text| text.contains("2001")));
+        assert_eq!((album.songs.len(), album.total_songs), (2, 14));
+        let song = &album.songs[0];
+        assert_eq!(song.album.as_ref().expect("album").name, "Discovery");
+        assert_eq!(song.cover_url, album.card.cover_url);
+        assert!(album.artist_image_url.is_some());
+        assert!(album.more_by_artist.iter().all(|other| other.uri != album.card.uri));
+        assert!(!album.more_by_artist.is_empty());
+    }
+
+    #[test]
+    fn a_playlist_says_whose_it_is() {
+        let data = sample(include_str!("samples/playlist.json"));
+        let playlist = parse_playlist(&data, "someone").expect("playlist");
+        assert_eq!(playlist.card.total_songs, Some(50));
+        assert!(!playlist.card.is_own && !playlist.card.can_edit);
+        assert!(playlist.is_public && !playlist.is_shared);
+        assert_eq!(playlist.followers, Some(33_377_509));
+        assert_eq!(playlist.description.as_deref(), Some("The hottest 50. Cover: ASHE"));
+
+        assert!(parse_playlist(&data, "sam").expect("playlist").card.is_own);
+    }
+
+    #[test]
+    fn missing_things_and_forgotten_questions_are_told_apart() {
+        let gone = json!({ "albumUnion": { "__typename": "NotFound" } });
+        assert_eq!(parse_album(&gone), Err(ServiceError::NotFound));
+        assert_eq!(parse_artist(&json!({ "artistUnion": null })), Err(ServiceError::NotFound));
+        assert_eq!(
+            answer_data(br#"{"errors":[{"message":"PersistedQueryNotFound"}]}"#),
+            Err(ServiceError::Outdated)
+        );
+        assert!(matches!(answer_data(b"<html>"), Err(ServiceError::Unreadable(_))));
+    }
+
+    #[test]
+    fn descriptions_lose_their_html() {
+        assert_eq!(
+            plain_text("With <a href=\"spotify:artist:1\">Ashe</a> &amp; friends, it&#x27;s &lt;3"),
+            "With Ashe & friends, it's <3"
+        );
+    }
+}

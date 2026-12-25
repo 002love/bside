@@ -1,0 +1,73 @@
+{
+ "data": {
+  "playlistV2": {
+   "__typename": "Playlist",
+   "content": {
+    "__typename": "PlaylistItemsPage",
+    "items": [],
+    "pagingInfo": {
+     "limit": 25,
+     "offset": 0
+    },
+    "totalCount": 50,
+    "truncated": false
+   },
+   "basePermission": "VIEWER",
+   "currentUserCapabilities": {
+    "canAbuseReport": true,
+    "canAdministratePermissions": false,
+    "canCancelMembership": false,
+    "canEditItems": false,
+    "canEditMetadata": false,
+    "canMixPlaylist": false,
+    "canView": true
+   },
+   "description": "The hottest 50. Cover: ASHE",
+   "followers": 33377509,
+   "following": false,
+   "format": "format-shows-shuffle",
+   "images": {
+    "items": [
+     {
+      "sources": [
+       {
+        "height": null,
+        "url": "https://i.scdn.co/image/ab67706f00000002cfa356453951f3504f0e4f41",
+        "width": null
+       }
+      ]
+     }
+    ]
+   },
+   "members": {
+    "items": [
+     {
+      "isOwner": true,
+      "permissionLevel": "CONTRIBUTOR",
+      "user": {
+       "data": {
+        "__typename": "User",
+        "name": "Sam",
+        "socialHandle": null,
+        "uri": "spotify:user:sam",
+        "username": "sam"
+       }
+      }
+     }
+    ],
+    "totalCount": 1
+   },
+   "name": "Today’s Top Hits",
+   "ownerV2": {
+    "data": {
+     "__typename": "User",
+     "name": "Sam",
+     "socialHandle": null,
+     "uri": "spotify:user:sam",
+     "username": "sam"
+    }
+   },
+   "uri": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+  }
+ }
+}
