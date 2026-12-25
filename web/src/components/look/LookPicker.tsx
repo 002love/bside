@@ -72,7 +72,7 @@ export function LookPicker({
       className="grid grid-cols-[repeat(2,min(50%-22px,max(var(--picture),28rem)))] gap-x-11"
       style={
         {
-          '--picture': `clamp(300px, (100dvh - ${beside}px) * 1.6, 1200px)`,
+          '--picture': `clamp(200px, (100dvh - ${beside}px) * 1.6, 1200px)`,
         } as CSSProperties
       }
     >

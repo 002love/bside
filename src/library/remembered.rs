@@ -134,6 +134,16 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
         Some(Arc::clone(&kept.value))
     }
 
+    /// Whether there is an answer that is still good, or somebody waits for one right now.
+    pub fn knows(&self, key: &K) -> bool {
+        let places = self.places.lock().expect("remembered answers");
+        places.get(key).is_some_and(|(place, _)| {
+            place.try_lock().map_or(true, |kept| {
+                kept.as_ref().is_some_and(|kept| Instant::now() < kept.until)
+            })
+        })
+    }
+
     pub fn forget(&self, key: &K) {
         self.places.lock().expect("remembered answers").remove(key);
     }

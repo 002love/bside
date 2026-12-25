@@ -21,10 +21,11 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 
 - Starts their current track at their estimated position: time since they started it plus a latency offset (default +500 ms). It plays inside their playlist or album when that context can be shared.
 - Follows track changes in real time and pauses when they pause (optional). It re-seeks automatically when drift exceeds a threshold (default 5 s, adjustable from 1.5 to 60 s, with a 15 s cooldown).
+- If you pause, bside leaves your player alone until you press play again.
 - If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
 - Your own Spotify's crossfade doesn't count as skipping. If it is longer than the host's, you hear your next song until the host's starts, so it works best when both have the same crossfade.
 - You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
-- Start it from a friend's card on the Now page, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
+- Start it from a friend's card on Home or in Friends, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
 
 ## Jam
 
@@ -57,8 +58,9 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
 - **The plus** next to a song saves it to Liked Songs and turns into a check. Pressing the check opens a list of your playlists where you put the song in or take it out.
 - **Your own playlists**: create, rename and delete them, add and remove songs, and drag songs into another order. These changes are made in your Spotify account, so you see them in Spotify's apps too. New playlists are private.
-- **Folders, order and pins** are bside's own. They start out as they are in Spotify. Once you change something, bside keeps its own arrangement and leaves the one in Spotify alone. It is stored on the computer that runs bside, so the desktop app, the browser and your phone show the same. You can pin anyone's playlist to the panel on the left.
+- **Folders, order and pins** are bside's own. They start out as they are in Spotify. Once you change something, bside keeps its own arrangement and leaves the one in Spotify alone. It is stored on the computer that runs bside, so the desktop app, the browser and your phone show the same. You can pin anyone's playlist to the panel on the left. On phones and with **Big record**, pins come first in the Library.
 - Playlists you make in Spotify show up by themselves, and deleted ones disappear. While Spotify doesn't answer, the last known library stays.
+- Artists and albums you opened once show up at once the next time, also after a restart, and are brought up to date meanwhile.
 - If Spotify refuses a change, bside says so and shows what is really there. It never sends a change twice.
 - Only the dashboard's owner can change anything. Party and Jam guests can't.
 
@@ -96,23 +98,27 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 ## Web dashboard
 
-`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/live`, `/listen-along`, `/party`, `/overview`, `/history`, `/playlists?context=…`, `/overlap`, `/friends?friend=…`).
+`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/`, `/friends`, `/friends?friend=…`, `/friends/activity`, `/library`, `/history`, `/playlists?context=…`, `/overview`, `/overlap`, `/listen-along`, `/party`).
 
 | View | What's there |
 | --- | --- |
-| **Now** | A card for every friend playing right now, with track, context (private and Liked Songs included), progress and Listen along. Below: streaks, repeats, new favorites and shared tracks, and what the others played last. Updates arrive over SSE. |
-| **Friends** | A page per friend: what they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
+| **Home** | What you played last, to go on with, the friends who are playing right now, and the songs all of them play this week. **Start a Jam** and **Start a party** are here too. |
+| **Friends** | Everyone at once: a record for every friend who is playing, with track, progress and Listen along, then what the others played last, and streaks, repeats, new favorites and shared tracks. Updates arrive over SSE. |
+| **Friends: Activity** | What changed on their profiles, and who follows whom among them |
+| **A friend's page** | What they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
 | **Library** | Your own playlists, folders, albums and artists, see [Library](#library) |
 | **Library: From friends** | Every playlist, album, Liked Songs and private context your friends played from, as a list or cover gallery, with rebuilt tracklists and exports |
-| **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export |
+| **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export of everything that matches |
 | **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
-Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Now or the player's queue).
+Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Home or the player's queue).
 
 **Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+
+**Pictures and songs on your computer.** Covers and profile pictures are kept next to your archive, so pages with many of them fill faster. The [player inside bside](#music-from-bside-itself) keeps the songs it has played. **Settings → bside** shows how much room both take, limits them (256 MB for pictures and 512 MB for songs unless you choose otherwise) and clears them. Clearing never touches your history, your account or your settings.
 
 ## Desktop app
 

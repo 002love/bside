@@ -10,6 +10,7 @@ pub mod library;
 pub mod listen_along;
 pub mod notify;
 pub mod party;
+pub mod pictures;
 pub mod service;
 pub mod soloist;
 pub mod spotify;

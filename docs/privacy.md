@@ -13,7 +13,9 @@ Everything bside records lives in one directory on your machine:
 | File | Contents |
 | --- | --- |
 | `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
-| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph, your last known library with its folders and pins |
+| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph, your last known library with its folders and pins, the pages of artists and albums you opened in the last 30 days |
+| `pictures/` | Covers and profile pictures you have seen, 256 MB of them at most. You can change the limit and clear them under **Settings → bside** |
+| `soloist/` | Only if you set up the player inside the desktop app: its key, its sign-in, its log and the songs it keeps, 512 MB of them at most. The limit and **Clear** are in the same place |
 | `bside.log` | Output of the background service |
 | `relay.db` | Only if you run `bside relay`: the latest state of every card on it, and the key it signs party codes with |
 
@@ -22,7 +24,7 @@ Everything bside records lives in one directory on your machine:
 
 ## What leaves your computer
 
-There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay, the party queue and Jams. In the browser, the dashboard also loads cover art from Spotify's CDN and its fonts from Google Fonts. `bside demo` never contacts the shared relay, and gets its pictures from Deezer. When someone opens **Get bside** in the public demo, their browser asks GitHub for the newest installers.
+There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay, the party queue and Jams. The dashboard loads its fonts from Google Fonts, and cover art from Spotify's CDN. On the computer bside runs on, it keeps the pictures and shows them from there the next time. Browsers on other devices load them from Spotify's CDN. `bside demo` never contacts the shared relay, and gets its pictures from Deezer. When someone opens **Get bside** in the public demo, their browser asks GitHub for the newest installers.
 
 ### Your Spotify history
 

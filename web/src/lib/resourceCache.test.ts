@@ -95,12 +95,13 @@ describe('resourceCache', () => {
     expect(cachedResource('/a', isNumber)).toBe(10);
   });
 
-  it('detaches and aborts in-flight fetches on invalidateResourceCache so stale responses never win', async () => {
+  it('detaches in-flight fetches on invalidateResourceCache so stale responses never win', async () => {
     const stalePrefetch = prefetchResource('/a', isNumber);
     expect(fetch).toHaveBeenCalledTimes(1);
 
     invalidateResourceCache('/a');
-    expect(signals[0]?.aborted).toBe(true);
+    // Whoever waits for it still gets an answer instead of a failure.
+    expect(signals[0]?.aborted).toBe(false);
 
     const freshLoad = loadResource('/a', isNumber);
     expect(fetch).toHaveBeenCalledTimes(2);

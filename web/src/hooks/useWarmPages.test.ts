@@ -3,8 +3,6 @@ import {
   buildApiUrl,
   contextsUrl,
   historyUrl,
-  overlapUrl,
-  overviewUrl,
   playlistTracksUrl,
   PROFILES_URL,
 } from '@/lib/pageRequests';
@@ -26,7 +24,6 @@ const contexts = ['quiet', 'live'].map((id) => ({
 const input: WarmPagesInput = {
   days: 30,
   selfUri: ME,
-  avatarMap: {},
   snapshot: {
     friends: [
       {
@@ -85,8 +82,6 @@ describe('warmPages', () => {
       playlistTracksUrl(contexts[1], null, null, 30),
       historyUrl(null, 30),
       PROFILES_URL,
-      overviewUrl(ANNA, 30),
-      overlapUrl(`${ME},${ANNA}`, 30),
       selfStats30,
       compactOverlap30,
     ]);

@@ -90,7 +90,7 @@ describe('the row above the pages', () => {
 
   it('has the sections, and says which one is open', async () => {
     await render(row());
-    expect(words()).toEqual(['Now', 'Friends', 'Library', 'You']);
+    expect(words()).toEqual(['Home', 'Friends', 'Library', 'You']);
     expect(host.querySelector('nav [aria-current="page"]')?.textContent).toContain('Library');
     await click(buttons('nav')[1]);
     expect(onSelectSection).toHaveBeenCalledWith('friends');
@@ -114,12 +114,12 @@ describe('the row above the pages', () => {
       'Open a, playing Song',
       'Open b, playing Song',
       'Open c, playing Song',
-      '2 more playing, open Now',
+      '2 more playing, open Friends',
     ]);
     await click(faces[1]);
     expect(open).toHaveBeenCalledWith('spotify:user:b');
     await click(faces[3]);
-    expect(onSelectSection).toHaveBeenCalledWith('now');
+    expect(onNavigate).toHaveBeenCalledWith('profiles');
   });
 });
 

@@ -1,8 +1,9 @@
 import { memo, useMemo } from 'react';
 import { CoverArt } from '@/components/CoverArt';
-import { EmptyNote, LIST_ROW_CLASS, LoadError, SectionHeading, SkeletonRows } from '@/components/friend/parts';
+import { EmptyNote, LIST_ROW_CLASS, LoadError, SkeletonRows } from '@/components/friend/parts';
 import { sameUser } from '@/components/friend/people';
 import { useScopedResource } from '@/components/friend/useScopedResource';
+import { Section } from '@/components/library/Section';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { describeFeedItem } from '@/lib/feed';
 import { isArrayOf } from '@/lib/pageRequests';
@@ -53,12 +54,9 @@ export const FeedList = memo(function FeedList({
   );
 
   return (
-    <section className="min-w-0">
-      <SectionHeading title="Lately" />
+    <Section title="Lately">
       {feed.loading ? (
-        <div className="mt-2">
-          <SkeletonRows count={5} />
-        </div>
+        <SkeletonRows count={5} />
       ) : feed.failed ? (
         <LoadError what="the latest from your friends" onRetry={feed.retry} />
       ) : rows.length === 0 ? (
@@ -67,7 +65,7 @@ export const FeedList = memo(function FeedList({
           of music.
         </EmptyNote>
       ) : (
-        <ul className="mt-2">
+        <ul>
           {rows.map(({ item, sentence }) => {
             const playlistUri = item.kind === 'playlist_added' ? item.context_uri : null;
             return (
@@ -84,7 +82,7 @@ export const FeedList = memo(function FeedList({
                   }
                   className={cn(
                     LIST_ROW_CLASS,
-                    'w-[calc(100%+20px)] cursor-pointer py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+                    'min-h-[60px] w-[calc(100%+20px)] cursor-pointer py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
                   )}
                 >
                   <UserAvatar
@@ -92,8 +90,9 @@ export const FeedList = memo(function FeedList({
                     imageUrl={
                       item.user_image_url ?? lookupAvatar(avatarMap, item.user_uri, item.user_name)
                     }
-                    size="md"
+                    size="lg"
                     disableCrossfade
+                    className="h-10 w-10"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 text-[14px] leading-snug text-[var(--ink-secondary)]">
@@ -108,7 +107,7 @@ export const FeedList = memo(function FeedList({
                       )}
                     </span>
                     {(sentence.detail || item.at_ms > 0) && (
-                      <span className="mt-0.5 block truncate text-[13px] text-[var(--ink-muted)]">
+                      <span className="mt-0.5 block truncate text-[13px] text-[var(--ink-body)]">
                         {[sentence.detail, item.at_ms > 0 ? formatRelativeTime(item.at_ms) : null]
                           .filter(Boolean)
                           .join(' · ')}
@@ -130,6 +129,6 @@ export const FeedList = memo(function FeedList({
           })}
         </ul>
       )}
-    </section>
+    </Section>
   );
 });

@@ -45,6 +45,9 @@ impl PendingAuthFlow {
 #[derive(Debug, Serialize)]
 pub(in crate::web) struct AuthStatusResponse {
     authenticated: bool,
+    /// How many sign-ins were finished since bside runs. It tells a new one from the account that
+    /// was there before.
+    sign_ins: u64,
     in_progress: bool,
     account: Option<String>,
     account_profile: Option<AccountProfile>,
@@ -303,6 +306,7 @@ pub(in crate::web) async fn api_auth_status(
 
     Json(AuthStatusResponse {
         authenticated,
+        sign_ins: state.live.sign_ins(),
         in_progress,
         account: snapshot.account,
         account_profile,
@@ -457,7 +461,7 @@ pub(in crate::web) async fn api_auth_login(
                                             *guard = None;
                                         }
                                         auth_in_progress.store(false, Ordering::SeqCst);
-                                        live.notify_auth_changed();
+                                        live.notify_signed_in();
                                         break;
                                     }
                                     Err((_, Json(err))) => {
@@ -604,7 +608,7 @@ pub(in crate::web) async fn api_auth_complete(
     };
 
     cancel_pending_auth(&state.pending_auth, &state.auth_in_progress).await;
-    state.live.notify_auth_changed();
+    state.live.notify_signed_in();
 
     Ok(Json(AuthCompleteResponse {
         ok: true,
@@ -635,6 +639,8 @@ pub(in crate::web) async fn api_auth_logout(
 
     state.listen_along.handle_disconnect_or_logout().await;
     state.jam.leave().await;
+    // Its songs went to the player of this account.
+    state.party.stop().await;
     state.player.sign_out().await;
     state.library.forget_account().await;
     state.live.set_account_profile(None).await;
@@ -654,7 +660,7 @@ pub(in crate::web) async fn api_auth_logout(
             friends: Vec::new(),
         })
         .await;
-    state.live.notify_auth_changed();
+    state.live.notify_signed_out();
 
     Ok(Json(AuthLogoutResponse {
         ok: true,

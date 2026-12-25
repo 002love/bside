@@ -16,6 +16,8 @@ import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { DownloadDialog } from '@/components/demo/DownloadDialog';
+import { HomePage } from '@/components/home/HomePage';
+import { StartButtons } from '@/components/home/StartButtons';
 import { JamDoor, type JamInvite } from '@/components/jam/JamDoor';
 import { useMatches } from '@/components/jam/useMatches';
 import { LookQuestion } from '@/components/onboarding/LookQuestion';
@@ -30,7 +32,9 @@ import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SearchPage } from '@/components/library/SearchPage';
+import { startAnew } from '@/components/library/LibraryVisit';
 import { SidePanel } from '@/components/side/SidePanel';
+import { GoneStrip } from '@/components/shell/GoneStrip';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
 import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
@@ -59,15 +63,16 @@ import { LyricsPage } from '@/components/lyrics/LyricsPage';
 import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PopoverSurface } from '@/components/ui/popover';
+import { ActivityTab } from '@/components/tabs/ActivityTab';
+import { FriendsTab } from '@/components/tabs/FriendsTab';
 import { OverviewTab } from '@/components/tabs/OverviewTab';
 import { HistoryTab } from '@/components/tabs/HistoryTab';
 import { JamTab } from '@/components/tabs/JamTab';
 import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
-import { NowTab } from '@/components/tabs/NowTab';
 import { PartyTab } from '@/components/tabs/PartyTab';
 import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
 import { OverlapTab } from '@/components/tabs/OverlapTab';
-import { ProfilesTab } from '@/components/tabs/ProfilesTab';
+import { PersonTab } from '@/components/tabs/PersonTab';
 import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { AppAccent } from '@/components/shell/AppAccent';
 import { PlaybackProvider } from '@/headless';
@@ -96,9 +101,11 @@ import { countListeners, jamButtons } from '@/lib/jamApi';
 import { libraryUri } from '@/lib/libraryApi';
 import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
+import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
+import { useServerGone } from '@/lib/serverReach';
 import {
   currentSettingsShortcutLabel,
   isEditableTarget,
@@ -296,6 +303,13 @@ function AppShell() {
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
   });
+  const serverGone = useServerGone();
+  const wasGone = useRef(false);
+  useEffect(() => {
+    // What was missed in the meantime.
+    if (wasGone.current && !serverGone) setRefreshTick((t) => t + 1);
+    wasGone.current = serverGone;
+  }, [serverGone]);
   const partyHost = usePartyHost();
   const jam = useJam();
   /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
@@ -392,11 +406,12 @@ function AppShell() {
 
   const handleNavigateTab = useCallback(
     (tab: NavKey) => {
+      if (tab === activeTab) startAnew();
       startTransition(() => {
         navigateTab(tab);
       });
     },
-    [navigateTab],
+    [activeTab, navigateTab],
   );
 
   const [isSearchWanted, setIsSearchWanted] = useState(false);
@@ -428,7 +443,9 @@ function AppShell() {
   const handleSelectSection = useCallback(
     (key: SectionKey) => {
       const target = SECTIONS.find((s) => s.key === key)!;
-      handleNavigateTab(lastTabRef.current[key] ?? target.tabs[0].value);
+      // Friends always opens with everyone: that is where one sees who plays.
+      const last = key === 'friends' ? undefined : lastTabRef.current[key];
+      handleNavigateTab(last ?? target.tabs[0].value);
     },
     [handleNavigateTab],
   );
@@ -480,7 +497,9 @@ function AppShell() {
         return;
       }
       if (isEditableTarget(event.target)) return;
-      if (settingsOpen || startScreenOpen) return;
+      // What is on top has the keys. Only the filters go away with the key that opened them.
+      const isCovered = settingsOpen || startScreenOpen || whatIsOnTop() !== null;
+      if (isCovered && !(filtersOpen && isFiltersShortcut(event))) return;
       if (isNowPlayingHotkey(event)) {
         event.preventDefault();
         toggleNowPlaying();
@@ -488,7 +507,7 @@ function AppShell() {
       }
       if (isLyricsHotkey(event)) {
         // The fullscreen view has the same key for its own lyrics.
-        if (nowPlayingOpen || document.querySelector('.bside-popover')) return;
+        if (nowPlayingOpen) return;
         event.preventDefault();
         setLyricsPageOpen((prev) => !prev);
         return;
@@ -510,6 +529,7 @@ function AppShell() {
     openSettings,
     settingsOpen,
     startScreenOpen,
+    filtersOpen,
     nowPlayingOpen,
     lyricsPageOpen,
     sectionKey,
@@ -809,7 +829,7 @@ function AppShell() {
     [liveFriends, otherFriends, avatarMap],
   );
 
-  useWarmPages({ days, selfUri, avatarMap, snapshot: live.snapshot });
+  useWarmPages({ days, selfUri, snapshot: live.snapshot });
 
   const statsUsers = useMemo(
     () => scopeUsers(statsScope, selfUri),
@@ -865,7 +885,9 @@ function AppShell() {
   const handleOpenAboutSettings = useCallback(() => openSettings('about'), [openSettings]);
   const handleOpenAccountSettings = useCallback(() => openSettings('account'), [openSettings]);
   const handleOpenLinksSettings = useCallback(() => openSettings('links'), [openSettings]);
-  const handleOpenNow = useCallback(() => handleNavigateTab('live'), [handleNavigateTab]);
+  const handleOpenHome = useCallback(() => handleNavigateTab('home'), [handleNavigateTab]);
+  const handleOpenFriends = useCallback(() => handleNavigateTab('profiles'), [handleNavigateTab]);
+  const handleOpenLibrary = useCallback(() => handleNavigateTab('library'), [handleNavigateTab]);
   const handleOpenListenAlong = useCallback(
     () => openFromPlayer('listen-along'),
     [openFromPlayer],
@@ -954,7 +976,7 @@ function AppShell() {
     [handleOpenAboutSettings],
   );
 
-  const profilesTimeControl = useMemo(
+  const personTimeControl = useMemo(
     () => <TimeControl value={timeframe} onChange={handleSetTimeframe} />,
     [timeframe, handleSetTimeframe],
   );
@@ -1024,7 +1046,7 @@ function AppShell() {
           animated={liveFriends.length > 0}
           updateNotice={mobileUpdateNotice}
           isSearching={activeTab === 'search'}
-          onOpenNow={handleOpenNow}
+          onOpenHome={handleOpenHome}
           onOpenSearch={goToSearchField}
           onOpenSettings={handleOpenSettings}
         />
@@ -1033,20 +1055,31 @@ function AppShell() {
     </>
   );
 
-  // These pages were made to begin at the edge of the window and bring room for that.
-  const belowSearch = isDesktop ? '-mt-4' : undefined;
+  // This page was made to begin at the edge of the window and brings room for that.
   const glowBelowSearch = isDesktop ? 'glow-from-below-bar -mt-2' : undefined;
   const page = (
     <>
-      {section && section.tabs.length > 1 && (
+      {/* The page of one friend is about them, like that of an artist. */}
+      {section && !focusedFriendUri && (
         <SectionBar
           section={section}
           activeTab={activeTab}
           onTabChange={handleNavigateTab}
           hiddenOnPhones={focusedContextUri != null}
-          hasShortControls={section.key === 'library'}
+          hasShortControls={section.key === 'library' || section.key === 'home'}
         >
-          {isLibraryKey(activeTab) ? (
+          {section.key === 'home' ? (
+            <StartButtons
+              partyGuests={party?.guests ?? null}
+              jamListeners={jamListeners}
+              onOpenJam={openJam}
+              onOpenParty={openParty}
+            />
+          ) : section.key === 'friends' ? (
+            activeTab === 'activity' && (
+              <TimeControl value={timeframe} onChange={handleSetTimeframe} />
+            )
+          ) : isLibraryKey(activeTab) ? (
             <LibrarySort view={activeTab} />
           ) : section.key === 'library' ? (
             <LibraryFilterButton
@@ -1146,23 +1179,48 @@ function AppShell() {
         </Activity>
       )}
 
-      {activeTab === 'live' && (
-        <PagePlace stepKey={stepKey} contentClass={belowSearch}>
-          <PageTransition className="w-full">
-            <NowTab
-              live={live}
-              refreshTick={refreshTick}
-              avatarMap={avatarMap}
-              selfUri={selfUri}
-              partyGuests={party?.guests ?? null}
-              jamListeners={jamListeners}
-              onOpenFriend={handleOpenFriend}
-              onSelectPlaylist={handleSelectPlaylist}
-              onOpenParty={openParty}
-              onOpenJam={openJam}
-              onConnectSpotify={handleOpenConnectSpotify}
-            />
-          </PageTransition>
+      {activeTab === 'home' && (
+        <PagePlace stepKey={stepKey}>
+          <HomePage
+            live={live}
+            summaries={friends}
+            onOpenFriends={handleOpenFriends}
+            onOpenLibrary={handleOpenLibrary}
+            onConnectSpotify={handleOpenConnectSpotify}
+          />
+        </PagePlace>
+      )}
+
+      {activeTab === 'profiles' && !focusedFriendUri && (
+        <PagePlace stepKey={stepKey}>
+          <FriendsTab
+            live={live}
+            summaries={friends}
+            onConnectSpotify={handleOpenConnectSpotify}
+          />
+        </PagePlace>
+      )}
+
+      {activeTab === 'activity' && (
+        <PagePlace stepKey={stepKey}>
+          <ActivityTab days={days} />
+        </PagePlace>
+      )}
+
+      {focusedFriendUri && (
+        <PagePlace key={focusedFriendUri} stepKey={stepKey}>
+          <PersonTab
+            uri={focusedFriendUri}
+            days={days}
+            timeControl={personTimeControl}
+            refreshTick={refreshTick}
+            avatarMap={avatarMap}
+            liveSnapshot={live.snapshot}
+            selfUri={selfUri}
+            onOpenFriend={handleOpenFriend}
+            onSelectPlaylist={handleSelectPlaylist}
+            onOpenHistory={handleOpenHistory}
+          />
         </PagePlace>
       )}
 
@@ -1201,25 +1259,6 @@ function AppShell() {
           </PageTransition>
         </PagePlace>
       )}
-
-      {activeTab === 'profiles' && (
-        <PagePlace stepKey={stepKey} contentClass={glowBelowSearch}>
-          <PageTransition className="w-full">
-            <ProfilesTab
-              days={days}
-              timeControl={profilesTimeControl}
-              refreshTick={refreshTick}
-              avatarMap={avatarMap}
-              focusedFriendUri={focusedFriendUri}
-              liveSnapshot={live.snapshot}
-              selfUri={selfUri}
-              onOpenFriend={handleOpenFriend}
-              onSelectPlaylist={handleSelectPlaylist}
-              onOpenHistory={handleOpenHistory}
-            />
-          </PageTransition>
-        </PagePlace>
-      )}
     </>
   );
 
@@ -1243,6 +1282,7 @@ function AppShell() {
             className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--ink-primary)]"
           >
             {publicDemo && <DemoStrip onGet={handleGetBside} />}
+            {serverGone && <GoneStrip />}
             {isWide ? (
               <WideFrame
                 top={topRow()}

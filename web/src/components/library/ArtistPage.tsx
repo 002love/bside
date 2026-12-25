@@ -86,7 +86,12 @@ function Artist({ artist }: { artist: ArtistDetails }) {
         className="mt-9"
       >
         {isStage ? (
-          <section aria-label="Popular">{songList}</section>
+          songList && (
+            <section>
+              <h2 className="mb-2 text-[15px] text-[var(--ink-secondary)]">Popular</h2>
+              {songList}
+            </section>
+          )
         ) : (
           songList && (
             <Section title="Popular" action={moreSongs}>

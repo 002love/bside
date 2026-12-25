@@ -7,6 +7,9 @@ import { isSpotifyCorsImage, isThumbClassName, spotifyCoverUrl } from './coverUr
 import { extractPalette, paletteFromRgbInt } from './extractColor';
 import { clearImageCache } from './imageCache';
 
+// Pictures come straight from their source here, like on any other computer.
+vi.mock('@/lib/pictures', () => ({ pictureUrl: (url: string) => url }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const HASH = '0123456789abcdef01234567';

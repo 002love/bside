@@ -20,6 +20,7 @@ use crate::web::error::ApiError;
 use crate::web::guard::{RequestGuard, local_request_guard};
 use crate::web::password::{COOKIE_HTTP, COOKIE_HTTPS};
 use crate::web::relay::read_capped;
+use crate::pictures::PictureStore;
 use crate::web::router::app_routes;
 use crate::web::static_files::logo;
 
@@ -350,6 +351,7 @@ struct AppState {
     updates: Arc<UpdateHub>,
     autostart: Option<Arc<Autostart>>,
     soloist: Option<Arc<crate::soloist::SoloistManager>>,
+    pictures: Arc<PictureStore>,
 }
 
 impl FromRef<AppState> for Proxy {
@@ -382,6 +384,12 @@ impl FromRef<AppState> for Option<Arc<crate::soloist::SoloistManager>> {
     }
 }
 
+impl FromRef<AppState> for Arc<PictureStore> {
+    fn from_ref(state: &AppState) -> Self {
+        Arc::clone(&state.pictures)
+    }
+}
+
 /// The dashboard of the server for the window on this computer. It carries the session, so it
 /// keeps other websites out the same way as a dashboard of its own.
 pub fn build_proxy_router(
@@ -389,6 +397,7 @@ pub fn build_proxy_router(
     updates: Arc<UpdateHub>,
     autostart: Option<Arc<Autostart>>,
     soloist: Option<Arc<crate::soloist::SoloistManager>>,
+    pictures: Arc<PictureStore>,
 ) -> Router {
     Router::new()
         .nest("/api", app_routes().fallback(forward))
@@ -402,5 +411,6 @@ pub fn build_proxy_router(
             updates,
             autostart,
             soloist,
+            pictures,
         })
 }

@@ -18,6 +18,7 @@ use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
     OwnSession, OwnSessionStatus, PlayerSnapshot, StreamConfig, TransportPreference,
+    UserProfileSnapshot,
     cached_username, enrich_activity, enrich_player_snapshot, fetch_user_followers,
     fetch_user_following, fetch_user_profile,
     spawn_activity_stream_with_targets,
@@ -350,6 +351,37 @@ async fn sync_user_social_relations(
     }
 }
 
+/// Reads the profiles of all these people again, and says what the one of the account looks like now.
+async fn sync_profiles(
+    session: Session,
+    uris: Vec<String>,
+    own_uri: Option<String>,
+    db_path: PathBuf,
+    live: Arc<LiveHub>,
+) -> Option<UserProfileSnapshot> {
+    let mut own_profile = None;
+    for uri in uris {
+        let Ok(profile) = fetch_user_profile(&session, &uri).await else {
+            continue;
+        };
+        if own_uri.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(&uri)) {
+            own_profile = Some(profile.clone());
+        }
+        let name = profile.user_name.clone();
+        let db = db_path.clone();
+        let diff = tokio::task::spawn_blocking(move || -> Result<ProfileDiff> {
+            Database::open(&db)?.upsert_profile(&profile)
+        })
+        .await;
+        if let Ok(Ok(diff)) = diff {
+            live.notifications()
+                .handle_profile_diff(own_uri.as_deref(), &uri, &name, &diff);
+        }
+        sync_user_social_relations(&session, &db_path, &uri, &name).await;
+    }
+    own_profile
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::web) fn spawn_live_stream(
     live: Arc<LiveHub>,
@@ -371,6 +403,7 @@ pub(in crate::web) fn spawn_live_stream(
         let mut play_tracker = PlayTracker::new(Vec::new(), MAX_INFERRED_REPEATS, grace_ms);
         let mut known_friend_uris: BTreeSet<String> = BTreeSet::new();
         let mut last_profile_sync: Option<Instant> = None;
+        let mut signed_in = live.sign_ins();
 
         loop {
             if *shutdown_rx.borrow() {
@@ -426,13 +459,23 @@ pub(in crate::web) fn spawn_live_stream(
             }
 
             // Someone just signed in: stop asking for it while the first snapshot is on its way.
+            // It may be another account, so nothing of the last one stays.
+            let sign_ins = live.sign_ins();
+            let is_new = std::mem::replace(&mut signed_in, sign_ins) != sign_ins;
             let prev = live.snapshot().await;
-            if prev.status == "unauthenticated" {
+            if is_new || prev.status == "unauthenticated" {
+                live.set_account_profile(None).await;
                 live.publish(LiveSnapshot {
+                    connected: false,
                     status: "connecting".to_string(),
+                    transport: None,
                     message: Some("Connecting to Spotify...".to_string()),
+                    account: None,
+                    account_uri: None,
+                    account_profile: None,
                     updated_at_ms: Some(Utc::now().timestamp_millis()),
-                    ..prev
+                    poll_interval_secs: interval_secs,
+                    friends: Vec::new(),
                 })
                 .await;
             }
@@ -527,6 +570,7 @@ pub(in crate::web) fn spawn_live_stream(
             let (mut own_updates_rx, mut own_player_rx) =
                 attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
 
+            let mut profile_sync: Option<AbortOnDrop<Option<UserProfileSnapshot>>> = None;
             let mut friends_map: HashMap<String, FriendActivity> = HashMap::new();
             let mut current_transport: Option<String> = None;
 
@@ -576,7 +620,8 @@ pub(in crate::web) fn spawn_live_stream(
                         })
                         .await
                         .unwrap_or(true);
-                        if !still_auth {
+                        // After a new sign-in everything starts again with it.
+                        if !still_auth || live.sign_ins() != signed_in {
                             let _ = stream_shutdown_tx.send(true);
                             let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
                             listen_along.handle_disconnect_or_logout().await;
@@ -585,6 +630,28 @@ pub(in crate::web) fn spawn_live_stream(
                             play_tracker.clear();
                             own.shutdown().await;
                             break;
+                        }
+                    }
+                    synced = async { (&mut profile_sync.as_mut().expect("checked").0).await }, if profile_sync.is_some() => {
+                        profile_sync = None;
+                        if let (Ok(Some(own_profile)), Some(username)) = (synced, &current_account) {
+                            let updated = AccountProfile {
+                                user_uri: own_profile.user_uri,
+                                username: username.clone(),
+                                display_name: match own_profile.user_name.trim() {
+                                    "" => username.clone(),
+                                    _ => own_profile.user_name,
+                                },
+                                image_url: own_profile.image_url,
+                            };
+                            if let Some(observer) = own.observer() {
+                                observer.update_profile(
+                                    updated.display_name.clone(),
+                                    updated.image_url.clone(),
+                                );
+                            }
+                            account_profile = Some(updated.clone());
+                            live.set_account_profile(Some(updated)).await;
                         }
                     }
                     _ = own_check.tick() => {
@@ -768,70 +835,23 @@ pub(in crate::web) fn spawn_live_stream(
                                 .await;
                                 listen_along.on_live_update(&observations, now_ms).await;
 
-                                // Periodic profile sync (every 30 min) when logging to SQLite
+                                // Periodic profile sync (every 30 min) when logging to SQLite. It
+                                // takes a while, and what plays must not wait for it.
                                 if log_to_db
+                                    && profile_sync.is_none()
                                     && !known_friend_uris.is_empty()
                                     && last_profile_sync
                                         .is_none_or(|t| t.elapsed() >= PROFILE_SYNC_INTERVAL)
                                     && let Some(session) = own.session().filter(|s| !s.is_invalid())
                                 {
-                                    let uris_to_sync: Vec<String> =
-                                        known_friend_uris.iter().cloned().collect();
-                                    for uri in uris_to_sync {
-                                        if *shutdown_rx.borrow() {
-                                            break;
-                                        }
-                                        if let Ok(snap) = fetch_user_profile(session, &uri).await {
-                                            if account_uri
-                                                .as_deref()
-                                                .is_some_and(|own| own.eq_ignore_ascii_case(&uri))
-                                                && let Some(username) = &current_account
-                                            {
-                                                let display_name = if snap.user_name.trim().is_empty() {
-                                                    username.clone()
-                                                } else {
-                                                    snap.user_name.clone()
-                                                };
-                                                let updated = AccountProfile {
-                                                    user_uri: uri.clone(),
-                                                    username: username.clone(),
-                                                    display_name: display_name.clone(),
-                                                    image_url: snap.image_url.clone(),
-                                                };
-                                                if let Some(obs) = own.observer() {
-                                                    obs.update_profile(
-                                                        display_name,
-                                                        snap.image_url.clone(),
-                                                    );
-                                                }
-                                                account_profile = Some(updated.clone());
-                                                live.set_account_profile(Some(updated)).await;
-                                            }
-                                            let owner_name_for_social = snap.user_name.clone();
-                                            let db_path_clone = db_path.clone();
-                                            let diff = tokio::task::spawn_blocking(move || -> Result<ProfileDiff> {
-                                                let db = Database::open(&db_path_clone)?;
-                                                db.upsert_profile(&snap)
-                                            })
-                                            .await;
-                                            if let Ok(Ok(diff)) = diff {
-                                                live.notifications().handle_profile_diff(
-                                                    account_uri.as_deref(),
-                                                    &uri,
-                                                    &owner_name_for_social,
-                                                    &diff,
-                                                );
-                                            }
-                                            sync_user_social_relations(
-                                                session,
-                                                &db_path,
-                                                &uri,
-                                                &owner_name_for_social,
-                                            )
-                                            .await;
-                                        }
-                                    }
                                     last_profile_sync = Some(Instant::now());
+                                    profile_sync = Some(AbortOnDrop(tokio::spawn(sync_profiles(
+                                        session.clone(),
+                                        known_friend_uris.iter().cloned().collect(),
+                                        account_uri.clone(),
+                                        db_path.clone(),
+                                        Arc::clone(&live),
+                                    ))));
                                 }
                             }
                             ActivityEvent::FriendUpdated {

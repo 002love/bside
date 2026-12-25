@@ -6,6 +6,9 @@ import type { UseJamResult } from '@/hooks/useJam';
 import type { JamPerson, JamSong, JamState } from '@/types/jam';
 import { JamTab } from './JamTab';
 
+// Pictures come straight from their source here, like on any other computer.
+vi.mock('@/lib/pictures', () => ({ pictureUrl: (url: string) => url }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const LINK = 'https://relay.example/p/ABCD2345';

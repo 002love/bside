@@ -1,3 +1,4 @@
+import { wordsOf } from '@/lib/noAnswer';
 import type {
   DeviceCommandPayload,
   PlayCommandPayload,
@@ -51,7 +52,7 @@ export function toPlaybackApiError(err: unknown): PlaybackApiError {
     return err;
   }
   if (err instanceof Error) {
-    return new PlaybackApiError(err.message || 'Network request failed', {
+    return new PlaybackApiError(wordsOf(err, 'Network request failed'), {
       status: 0,
       code: 'network_error',
       details: err,

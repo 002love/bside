@@ -33,6 +33,31 @@ pub struct RepairReport {
     pub remaining_listens: usize,
 }
 
+/// Which listens the history shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ListenKind {
+    #[default]
+    All,
+    /// Heard to the end. Spotify's own history does not say that, so its songs are neither this
+    /// nor skipped.
+    Completed,
+    Skipped,
+    Repeats,
+}
+
+impl ListenKind {
+    fn condition(self) -> &'static str {
+        match self {
+            Self::All => "1=1",
+            Self::Completed => {
+                "COALESCE(e.was_skipped, 0) = 0 AND NOT (COALESCE(e.imported, 0) = 1 AND e.was_skipped IS NULL)"
+            }
+            Self::Skipped => "e.was_skipped = 1",
+            Self::Repeats => "e.inferred_repeat = 1",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct PaginatedHistory {
@@ -592,12 +617,12 @@ impl Database {
         Ok(records)
     }
 
-    #[allow(dead_code)]
     pub fn query_history_paginated(
         &self,
         users: &[String],
         days: Option<i64>,
         search: Option<&str>,
+        kind: ListenKind,
         limit: usize,
         offset: usize,
     ) -> Result<PaginatedHistory> {
@@ -608,6 +633,7 @@ impl Database {
 
         let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
+        let kind = kind.condition();
 
         let (count_sql, select_where) = if let Some(q) = search_trimmed {
             let pattern = format!("%{}%", q.to_lowercase());
@@ -615,14 +641,14 @@ impl Database {
                 bind_values.push(SqlValue::Text(pattern.clone()));
             }
             let cond = format!(
-                "e.played_at_ms >= ? AND {user_clause} AND (LOWER(t.track_name) LIKE ? OR LOWER(t.artist_name) LIKE ? OR LOWER(COALESCE(t.all_artists, '')) LIKE ? OR LOWER(COALESCE(t.album_name, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(u.user_name) LIKE ?)"
+                "e.played_at_ms >= ? AND {user_clause} AND {kind} AND (LOWER(t.track_name) LIKE ? OR LOWER(t.artist_name) LIKE ? OR LOWER(COALESCE(t.all_artists, '')) LIKE ? OR LOWER(COALESCE(t.album_name, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(u.user_name) LIKE ?)"
             );
             let cnt = format!(
                 "SELECT COUNT(*) FROM listen_events e JOIN users u ON u.id = e.user_id JOIN tracks t ON t.id = e.track_id LEFT JOIN contexts c ON c.id = e.context_id WHERE {cond}"
             );
             (cnt, cond)
         } else {
-            let cond = format!("e.played_at_ms >= ? AND {user_clause}");
+            let cond = format!("e.played_at_ms >= ? AND {user_clause} AND {kind}");
             let cnt = format!("SELECT COUNT(*) FROM listen_events e WHERE {cond}");
             (cnt, cond)
         };
@@ -1654,7 +1680,7 @@ fn repair_duplicate_listens_and_skips_pass(conn: &Connection) -> Result<(usize, 
 mod repair_tests {
     use std::path::PathBuf;
 
-    use crate::db::Database;
+    use crate::db::{Database, ListenKind};
     use crate::spotify::{FriendActivity, FriendTrack, FriendUser, NamedUri, TrackContext};
 
     fn temp_db(tag: &str) -> (PathBuf, Database) {
@@ -1891,6 +1917,7 @@ mod repair_tests {
                 &["spotify:user:alice".to_string(), "bob".to_string()],
                 None,
                 None,
+                ListenKind::All,
                 2,
                 0,
             )
@@ -1904,6 +1931,7 @@ mod repair_tests {
                 &["spotify:user:alice".to_string(), "bob".to_string()],
                 None,
                 None,
+                ListenKind::All,
                 2,
                 2,
             )
@@ -1911,6 +1939,18 @@ mod repair_tests {
         assert_eq!(page2.total, 3);
         assert_eq!(page2.items.len(), 1);
         assert!(!page2.has_more);
+
+        // Counted over the whole history, not over the page that is shown.
+        db.conn
+            .execute("UPDATE listen_events SET was_skipped = (id = 2), inferred_repeat = 0", [])
+            .unwrap();
+        let count = |kind| {
+            let page = db.query_history_paginated(&[], None, Some("track"), kind, 1, 0).unwrap();
+            (page.total, page.items.len())
+        };
+        assert_eq!(count(ListenKind::Skipped), (1, 1));
+        assert_eq!(count(ListenKind::Completed), (3, 1));
+        assert_eq!(count(ListenKind::Repeats), (0, 0));
 
         let _ = std::fs::remove_dir_all(dir);
     }

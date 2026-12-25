@@ -64,9 +64,9 @@ export const TopRow = memo(function TopRow({
       <div className="flex items-center gap-7">
         <button
           type="button"
-          onClick={() => onSelectSection('now')}
-          title="Open Now"
-          aria-label="bside, open Now"
+          onClick={() => onSelectSection('home')}
+          title="Home"
+          aria-label="bside, go to Home"
           className={cn('flex h-10 cursor-pointer items-center gap-2.5 rounded-[8px]', FOCUS)}
         >
           <BrandMark size={24} animated={liveFriends.length > 0} />
@@ -102,7 +102,7 @@ export const TopRow = memo(function TopRow({
         <SearchField {...search} className="w-full" />
       </div>
       <div className="flex items-center justify-end gap-1">
-        <PlayingFaces most={isWide ? 5 : 3} onOpenAll={() => onSelectSection('now')} />
+        <PlayingFaces most={isWide ? 5 : 3} onOpenAll={() => onNavigate('profiles')} />
         {updateNotice}
         <Named name={`Settings (${settingsShortcut})`} side="bottom">
           <button
@@ -203,7 +203,7 @@ function PlayingFaces({ most, onOpenAll }: { most: number; onOpenAll: () => void
         <button
           type="button"
           onClick={onOpenAll}
-          aria-label={`${rest} more playing, open Now`}
+          aria-label={`${rest} more playing, open Friends`}
           className={cn(
             'h-10 cursor-pointer rounded-[6px] px-1 text-[14px] text-[var(--ink-body)] tabular-nums hover:text-white',
             FOCUS,

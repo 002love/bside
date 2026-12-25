@@ -22,6 +22,10 @@ const HOST_REPLAY_JUMP_THRESHOLD_MS: i64 = 15_000;
 const SPOTIFY_DJ_PLAYLIST_ID: &str = "37i9dQZF1EYkqdzj48dyYq";
 const STATE_BROADCAST_CAPACITY: usize = 64;
 
+/// A pause this close to the start or the end of a song may be Spotify's own.
+const PAUSED_AFTER_START_MS: i64 = 2_000;
+const PAUSED_BEFORE_END_MS: i64 = 5_000;
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -34,6 +38,8 @@ pub enum ListenAlongStatus {
     Syncing,
     Synced,
     HostPaused,
+    /// Paused here, on purpose. It stays quiet until one presses play or Resync.
+    Paused,
     Diverged,
     Error,
 }
@@ -47,6 +53,7 @@ impl ListenAlongStatus {
             Self::Syncing => "syncing",
             Self::Synced => "synced",
             Self::HostPaused => "host_paused",
+            Self::Paused => "paused",
             Self::Diverged => "diverged",
             Self::Error => "error",
         }
@@ -587,6 +594,25 @@ impl ManagerInner {
         self.went_on_to = obs.track_uri.clone().filter(|_| went_on);
     }
 
+    /// Whether the song of the friend was paused here. A song that is over also counts as paused
+    /// for Spotify, at its start or its end, but nobody wanted that one quiet.
+    fn is_paused_here(
+        &self,
+        own: &OwnPlayerObservation,
+        target: Option<&ListenAlongTarget>,
+    ) -> bool {
+        let from_the_end = target
+            .and_then(|target| target.duration_ms)
+            .map_or(i64::MAX, |duration| duration - own.estimated_position_ms);
+        own.connected
+            && own.is_paused
+            && !own.is_playing
+            && own.track_uri.is_some()
+            && own.track_uri == self.state.last_synced_track_uri
+            && own.estimated_position_ms > PAUSED_AFTER_START_MS
+            && from_the_end > PAUSED_BEFORE_END_MS
+    }
+
     fn reset_to_idle(&mut self, now_ms: i64) {
         let preserved_settings = self.state.settings.clone();
         self.state = ListenAlongState {
@@ -1111,6 +1137,20 @@ impl ListenAlongManager {
         inner.last_host_timestamp_ms = Some(new_timestamp_ms);
         inner.last_host_playing = Some(new_playing);
 
+        // Whoever paused here wants it quiet, whatever the friend does.
+        if prev_status == ListenAlongStatus::Synced {
+            let own_obs = self.player.current_observation(now_ms).await;
+            if inner.is_paused_here(&own_obs, prev_target.as_ref()) {
+                inner.state.status = ListenAlongStatus::Paused;
+                inner.state.drift_ms = None;
+            }
+        }
+        if inner.state.status == ListenAlongStatus::Paused {
+            inner.state.updated_at_ms = now_ms;
+            self.publish_state(&inner.state);
+            return;
+        }
+
         let track_changed = new_track_uri.is_some() && new_track_uri != prev_track_uri;
         let replayed_same_track = new_playing
             && new_track_uri.is_some()
@@ -1257,7 +1297,7 @@ impl ListenAlongManager {
 
         if !matches!(
             inner.state.status,
-            ListenAlongStatus::Synced | ListenAlongStatus::HostPaused
+            ListenAlongStatus::Synced | ListenAlongStatus::HostPaused | ListenAlongStatus::Paused
         ) {
             return;
         }
@@ -1265,6 +1305,27 @@ impl ListenAlongManager {
         let Some(target) = inner.state.target.clone() else {
             return;
         };
+
+        if inner.state.status == ListenAlongStatus::Paused {
+            if !obs.is_playing {
+                return;
+            }
+            // Play goes on with the friend, wherever they are by now.
+            if obs.track_uri == inner.state.last_synced_track_uri {
+                if !target.playing {
+                    inner.state.status = ListenAlongStatus::HostPaused;
+                    inner.state.updated_at_ms = now_ms;
+                    self.publish_state(&inner.state);
+                    return;
+                }
+                if target.track_uri != obs.track_uri {
+                    self.sync_play_to_target(&mut inner, now_ms).await;
+                    return;
+                }
+                inner.state.status = ListenAlongStatus::Synced;
+                inner.last_auto_resync_at_ms = None;
+            }
+        }
 
         if inner.went_on_to.is_some() {
             if inner.state.drift_ms.take().is_some() {
@@ -1298,6 +1359,14 @@ impl ListenAlongManager {
             || !target.playing
             || target.track_uri.is_none()
         {
+            return;
+        }
+
+        if inner.is_paused_here(&obs, Some(&target)) {
+            inner.state.status = ListenAlongStatus::Paused;
+            inner.state.drift_ms = None;
+            inner.state.updated_at_ms = now_ms;
+            self.publish_state(&inner.state);
             return;
         }
 
@@ -2416,6 +2485,90 @@ mod tests {
             serde_json::to_string(&ListenAlongErrorCode::NoActiveDevice).unwrap(),
             "\"no_active_device\""
         );
+    }
+
+    #[tokio::test]
+    async fn an_own_pause_holds_until_play_is_pressed() {
+        let t0 = 1_700_000_000_000;
+        let (mgr, player, clock) = make_manager(t0);
+        let song = |track: &str, playing, at| {
+            sample_target("spotify:user:alice", track, playing, at, None, None, false)
+        };
+        mgr.start(
+            StartListenAlongRequest {
+                user_uri: "spotify:user:alice".to_string(),
+                ..Default::default()
+            },
+            None,
+            Some(song("spotify:track:one", true, t0)),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+        let own = |track: &str, is_playing: bool, position| OwnPlayerObservation {
+            connected: true,
+            active_device_id: Some("dev-default".to_string()),
+            has_playable_device: true,
+            is_playing,
+            is_paused: !is_playing,
+            track_uri: Some(track.to_string()),
+            estimated_position_ms: position,
+            goes_on_from_ms: None,
+        };
+        let step = |now: i64, obs: OwnPlayerObservation| {
+            clock.store(now, Ordering::SeqCst);
+            player.set_observation(obs.clone());
+            obs
+        };
+
+        // A song that is over is no pause.
+        let now = t0 + 198_000;
+        let obs = step(now, own("spotify:track:one", false, 198_000));
+        mgr.on_player_update(obs, now).await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::Synced);
+
+        let now = t0 + 60_000;
+        let obs = step(now, own("spotify:track:one", false, 60_000));
+        mgr.on_player_update(obs, now).await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::Paused);
+
+        // The friend goes on, pauses and comes back. It stays quiet here.
+        player.clear_commands();
+        for (track, playing, at) in [
+            ("spotify:track:two", true, t0 + 200_000),
+            ("spotify:track:two", false, t0 + 210_000),
+            ("spotify:track:two", true, t0 + 220_000),
+        ] {
+            clock.store(at, Ordering::SeqCst);
+            mgr.on_live_update(&[song(track, playing, at)], at).await;
+        }
+        assert_eq!(player.commands(), vec![]);
+        let state = mgr.state().await;
+        assert_eq!(state.status, ListenAlongStatus::Paused);
+        assert_eq!(state.target.unwrap().track_uri.as_deref(), Some("spotify:track:two"));
+
+        // Play goes on with what the friend plays now.
+        let now = t0 + 230_000;
+        let obs = step(now, own("spotify:track:one", true, 61_000));
+        mgr.on_player_update(obs, now).await;
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::Synced);
+        assert!(matches!(
+            player.commands().as_slice(),
+            [RecordedCommand::Play(play)] if play.track_uri == "spotify:track:two"
+        ));
+
+        // A pause right after bside started a song is only seen with the next one.
+        let now = t0 + 231_000;
+        let obs = step(now, own("spotify:track:two", false, 11_000));
+        mgr.on_player_update(obs, now).await;
+        player.clear_commands();
+        let now = t0 + 400_000;
+        clock.store(now, Ordering::SeqCst);
+        mgr.on_live_update(&[song("spotify:track:three", true, now)], now)
+            .await;
+        assert_eq!(player.commands(), vec![]);
+        assert_eq!(mgr.state().await.status, ListenAlongStatus::Paused);
     }
 
     #[tokio::test]

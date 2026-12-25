@@ -43,6 +43,7 @@ use crate::db::Database;
 use crate::jam::JamManager;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
+use crate::pictures::PictureStore;
 use crate::soloist::SoloistManager;
 use crate::update::Distribution;
 use crate::web::relay::party::run_own_relay;
@@ -269,6 +270,7 @@ impl DemoRuntime {
                 server_choice: None,
                 autostart: None,
                 soloist: Some(Arc::clone(&self.soloist)),
+                pictures: Some(PictureStore::demo(&self.db_path)),
                 password: None,
                 library: Some(Arc::new(DemoLibrary::new(
                     Arc::clone(&self.catalog),

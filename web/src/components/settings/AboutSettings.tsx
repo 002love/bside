@@ -15,10 +15,12 @@ import {
   useSettingsSave,
 } from '@/components/settings/shared';
 import { StageRecord } from '@/components/settings/StageRecord';
+import { StorageRows } from '@/components/settings/StorageRows';
 import { useAutostart } from '@/hooks/useAutostart';
 import { useEmbedSettings } from '@/hooks/useEmbedSettings';
 import { useUpdates } from '@/hooks/useUpdates';
 import { REPO_URL } from '@/lib/project';
+import { searchShortcutLabel } from '@/components/shell/searchShortcut';
 import { currentSettingsShortcutLabel } from '@/lib/settingsUi';
 import { installPercent } from '@/lib/updatesApi';
 import { formatRelativeTime } from '@/lib/utils';
@@ -107,8 +109,14 @@ export function AboutSettings() {
             control={
               <span className="flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-[var(--ink-secondary)]">
                 {[
-                  [currentSettingsShortcutLabel(), 'settings'],
+                  ['Space', 'pause'],
+                  [searchShortcutLabel(), 'search'],
+                  ['L', 'lyrics'],
+                  ['Shift F', 'fullscreen'],
+                  ['T', 'text only, in fullscreen'],
+                  ['+ −', 'size of the lyrics'],
                   ['F', 'filters'],
+                  [currentSettingsShortcutLabel(), 'settings'],
                   ['Esc', 'close'],
                 ].map(([keys, does]) => (
                   <span key={does}>
@@ -120,6 +128,7 @@ export function AboutSettings() {
           />
         </div>
       </SettingsGroup>
+      <StorageRows />
       <div className="mt-5 flex flex-wrap gap-x-7 gap-y-4">
         <ExternalTextLink href={`${REPO_URL}/issues`}>Report a problem</ExternalTextLink>
         <ExternalTextLink href={REPO_URL}>Source code</ExternalTextLink>

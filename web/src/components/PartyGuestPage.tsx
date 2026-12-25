@@ -579,10 +579,13 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                             setNameDraft(guestName);
                             setEditingName(true);
                           }}
-                          className="min-w-0 cursor-pointer truncate text-left text-[var(--ink-secondary)]"
+                          className="flex min-w-0 cursor-pointer text-left text-[var(--ink-secondary)]"
                         >
-                          Adding as <span className="font-medium text-white">{displayGuestName}</span>
-                          <span className="ml-1.5 text-[var(--ink-muted)] underline decoration-white/20 underline-offset-[3px]">
+                          <span className="min-w-0 truncate">
+                            Adding as{' '}
+                            <span className="font-medium text-white">{displayGuestName}</span>
+                          </span>
+                          <span className="ml-1.5 shrink-0 text-[var(--ink-muted)] underline decoration-white/20 underline-offset-[3px]">
                             Change
                           </span>
                         </button>

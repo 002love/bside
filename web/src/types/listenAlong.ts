@@ -5,6 +5,7 @@ export type ListenAlongStatus =
   | 'syncing'
   | 'synced'
   | 'host_paused'
+  | 'paused'
   | 'diverged'
   | 'error';
 

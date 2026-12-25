@@ -12,5 +12,7 @@ describe('soloistApi helpers', () => {
     expect(formatBytes(0)).toBe('0 MB');
     expect(formatBytes(512 * 1024)).toBe('512 KB');
     expect(formatBytes(11.1 * 1024 * 1024)).toBe('11.1 MB');
+    expect(formatBytes(214.2 * 1024 * 1024)).toBe('214 MB');
+    expect(formatBytes(1.26 * 1024 * 1024 * 1024)).toBe('1.3 GB');
   });
 });

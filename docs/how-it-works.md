@@ -45,7 +45,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /overview` | Stats, per-friend summary, recent listens |
-| `GET /history` | Paginated history (`q`, `limit`, `offset`) |
+| `GET /history` | Paginated history (`q`, `kind`: `completed`, `skipped` or `repeats`, `limit`, `offset`) |
 | `GET /contexts`, `GET /rebuild?context=…` | Discovered contexts (`private_only`), rebuilt tracklists |
 | `GET /overlap` | Compatibility pairs, taste bridges, shared items, trendsetters |
 | `GET /profiles`, `/changes`, `/social`, `/social/network` | Profiles, changelog, followers and following, circle graph |
@@ -60,5 +60,7 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /notifications/stream` (SSE) | Notifications for a desktop app that shows this bside |
 | `GET /server`, `PUT /server`, `DELETE /server` | Which bside the desktop app shows. Only the app can change it. |
 | `GET /autostart`, `PUT /autostart` | Whether the desktop app starts with the computer. Only the app can change it. |
+| `GET /storage`, `PATCH /storage`, `POST /storage/clear` | How much room kept songs and pictures take, their limits, and clearing them |
+| `GET /picture?url=…` | A picture from Spotify's CDN out of the folder of bside. Leads to Spotify the first time |
 | `GET /update`, `PATCH /update/settings`, `POST /update/{check,install}` | Newest version, automatic check, update of the desktop app |
 

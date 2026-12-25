@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -31,6 +31,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 
 use crate::db::Database;
+use crate::pictures::{MB, empty_folder, folder_size};
 use crate::spotify::RepeatMode;
 use crate::spotify::server_clock::ServerClock;
 use crate::web::PlayerHub;
@@ -65,6 +66,10 @@ const SAVE_QUALITY_AGAIN: Duration = Duration::from_secs(30);
 const PAIRED_WITHIN: Duration = Duration::from_secs(15);
 /// The demo starts over when the last visitor left it alone for this long.
 const DEMO_STARTS_OVER_AFTER: Duration = Duration::from_secs(30 * 60);
+/// How much room the songs may take, in MB.
+pub const CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 10240];
+const DEFAULT_CACHE_LIMIT_MB: u32 = 512;
+const DEMO_CACHE_BYTES: u64 = 214 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SoloistSettings {
@@ -82,6 +87,9 @@ pub struct SoloistSettings {
     pub exclusive: bool,
     #[serde(default = "default_initial_volume")]
     pub initial_volume: u8,
+    /// How much of the disk the player may use to keep songs it has played.
+    #[serde(default = "default_cache_limit_mb")]
+    pub cache_limit_mb: u32,
 }
 
 impl Default for SoloistSettings {
@@ -94,6 +102,7 @@ impl Default for SoloistSettings {
             audio_device: None,
             exclusive: false,
             initial_volume: default_initial_volume(),
+            cache_limit_mb: DEFAULT_CACHE_LIMIT_MB,
         }
     }
 }
@@ -109,6 +118,7 @@ pub struct SoloistSettingsPatch {
     pub audio_device: Option<Option<String>>,
     pub exclusive: Option<bool>,
     pub initial_volume: Option<u8>,
+    pub cache_limit_mb: Option<u32>,
 }
 
 fn even_null<'de, D: serde::Deserializer<'de>>(
@@ -119,6 +129,10 @@ fn even_null<'de, D: serde::Deserializer<'de>>(
 
 fn default_initial_volume() -> u8 {
     50
+}
+
+fn default_cache_limit_mb() -> u32 {
+    DEFAULT_CACHE_LIMIT_MB
 }
 
 pub fn default_device_name() -> String {
@@ -247,7 +261,10 @@ pub struct SoloistManager {
     interrupted: std::sync::Mutex<Option<Interrupted>>,
     /// bside is on its way out, so nothing starts any more.
     closing: AtomicBool,
+    /// A new limit for the songs on the disk waits until nothing plays.
+    limit_waits: AtomicBool,
     demo_changed_at: std::sync::Mutex<Option<Instant>>,
+    demo_cache_bytes: AtomicU64,
 }
 
 impl SoloistManager {
@@ -316,7 +333,9 @@ impl SoloistManager {
             quality_poke: Arc::new(Notify::new()),
             interrupted: std::sync::Mutex::default(),
             closing: AtomicBool::new(false),
+            limit_waits: AtomicBool::new(false),
             demo_changed_at: std::sync::Mutex::default(),
+            demo_cache_bytes: AtomicU64::new(DEMO_CACHE_BYTES),
         }
     }
 
@@ -646,6 +665,11 @@ impl SoloistManager {
             if let Some(vol) = patch.initial_volume {
                 s.settings.initial_volume = vol.min(100);
             }
+            if let Some(limit) = patch.cache_limit_mb
+                && CACHE_LIMITS_MB.contains(&limit)
+            {
+                s.settings.cache_limit_mb = limit;
+            }
             (prev, s.settings.clone(), s.has_key, s.supported)
         };
 
@@ -707,6 +731,9 @@ impl SoloistManager {
             || prev.normalization != next.normalization;
 
         let quality_changed = prev.quality != next.quality;
+        if prev.cache_limit_mb != next.cache_limit_mb {
+            self.limit_waits.store(true, Ordering::SeqCst);
+        }
 
         if needs_restart {
             self.restart_supervisor_locked().await;
@@ -718,6 +745,38 @@ impl SoloistManager {
         }
 
         Ok(self.snapshot().await)
+    }
+
+    /// How many bytes the songs on the disk take.
+    pub async fn cache_bytes(&self) -> u64 {
+        if self.demo {
+            return self.demo_cache_bytes.load(Ordering::SeqCst);
+        }
+        let cache = soloist_cache_dir(&self.root_dir);
+        tokio::task::spawn_blocking(move || folder_size(&cache)).await.unwrap_or(0)
+    }
+
+    /// Deletes the songs on the disk. Music that plays here stops for a moment, because the player
+    /// has to let go of them first.
+    pub async fn clear_cache(self: &Arc<Self>) -> Result<()> {
+        if self.demo {
+            self.demo_cache_bytes.store(0, Ordering::SeqCst);
+            return Ok(());
+        }
+        let _guard = self.lifecycle.lock().await;
+        let was_running = self.is_running().await;
+        self.stop_supervisor_locked().await;
+        let cache = soloist_cache_dir(&self.root_dir);
+        let cleared = tokio::task::spawn_blocking(move || empty_folder(&cache)).await?;
+        if was_running {
+            self.ensure_running_locked().await;
+        }
+        cleared.context("The songs could not be deleted")
+    }
+
+    async fn is_running(&self) -> bool {
+        let slot = self.runtime.lock().await;
+        slot.task.as_ref().is_some_and(|handle| !handle.is_finished())
     }
 
     pub async fn activate(self: &Arc<Self>) -> Result<SoloistStateSnapshot> {
@@ -1085,6 +1144,7 @@ impl SoloistManager {
 
             match outcome {
                 Ok(ChildOutcome::Stopped) => return Ok(()),
+                Ok(ChildOutcome::Restart) => continue,
                 Ok(ChildOutcome::Update(next)) => {
                     self.mutate(|s| s.rolled_back = false).await;
                     build = next;
@@ -1206,6 +1266,7 @@ impl SoloistManager {
         build: &Build,
         mut stopped: watch::Receiver<bool>,
     ) -> Result<ChildOutcome> {
+        self.limit_waits.store(false, Ordering::SeqCst);
         let settings = self.state.read().await.settings.clone();
         self.mutate(|s| {
             s.phase = SoloistPhase::Starting;
@@ -1222,6 +1283,12 @@ impl SoloistManager {
         owned::kill_stale(data).await;
         for f in ["ws.addr", "ws.port"] {
             let _ = tokio::fs::remove_file(data.join(f)).await;
+        }
+
+        {
+            let cache = cache.to_path_buf();
+            let limit = u64::from(settings.cache_limit_mb) * MB;
+            let _ = tokio::task::spawn_blocking(move || keep_below(&cache, limit)).await;
         }
 
         // Write legacy prefs before launch.
@@ -1248,7 +1315,7 @@ impl SoloistManager {
                 "--ws",
                 "127.0.0.1:0",
                 "--cache-size",
-                "512",
+                &settings.cache_limit_mb.to_string(),
                 "--initial-volume",
                 &settings.initial_volume.to_string(),
                 "--volume-normalization",
@@ -1633,6 +1700,9 @@ impl SoloistManager {
             }
 
             if !active || player_idle {
+                if self.limit_waits.load(Ordering::SeqCst) {
+                    break Ok(ChildOutcome::Restart);
+                }
                 if let Some(next) = pending_update.take() {
                     break Ok(ChildOutcome::Update(next));
                 }
@@ -1740,6 +1810,8 @@ enum StartupWait {
 
 enum ChildOutcome {
     Stopped,
+    /// The same build again, with other settings.
+    Restart,
     Update(Build),
     Expired,
     /// It said what is wrong, and another build would say the same.
@@ -1943,6 +2015,16 @@ fn soloist_cache_dir(root: &Path) -> PathBuf {
     root.join("cache")
 }
 
+/// The player keeps to its limit itself, but only for what it adds. Far too much is left from a
+/// higher limit, and only the player knows which of its files belong together.
+fn keep_below(cache: &Path, limit: u64) {
+    if folder_size(cache) > limit + limit / 4
+        && let Err(err) = empty_folder(cache)
+    {
+        log::warn!("Could not delete the songs of the player: {err:#}");
+    }
+}
+
 fn key_path(root: &Path) -> PathBuf {
     root.join("api-key")
 }
@@ -1998,6 +2080,7 @@ fn demo_state() -> SoloistStateSnapshot {
         audio_device: Some("BuiltInSpeakerDevice".to_string()),
         exclusive: false,
         initial_volume: 65,
+        cache_limit_mb: DEFAULT_CACHE_LIMIT_MB,
     };
     let stream = demo_stream_for(settings.quality);
     SoloistStateSnapshot {

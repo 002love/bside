@@ -91,9 +91,9 @@ export const Sidebar = memo(function Sidebar({
       >
         <button
           type="button"
-          onClick={() => onSelectSection('now')}
-          title="Open Now"
-          aria-label="bside, open Now"
+          onClick={() => onSelectSection('home')}
+          title="Home"
+          aria-label="bside, go to Home"
           className={cn('flex cursor-pointer items-center gap-2.5 rounded-[8px] text-left', FOCUS)}
         >
           <BrandMark size={24} animated={liveCount > 0} />
@@ -146,7 +146,7 @@ export const Sidebar = memo(function Sidebar({
             active={section.key === activeSection}
             onClick={() => onSelectSection(section.key)}
           >
-            {section.key === 'now' && liveCount > 0 && (
+            {section.key === 'friends' && liveCount > 0 && (
               <span className="font-semibold text-[var(--accent-ember)]">
                 <RollingNumber value={liveCount} />
                 <span className="sr-only"> playing</span>

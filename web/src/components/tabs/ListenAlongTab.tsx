@@ -794,6 +794,7 @@ export function ListenAlongTab({
                 {(listenAlong.diverged ||
                   listenAlong.status === 'error' ||
                   listenAlong.status === 'host_paused' ||
+                  listenAlong.status === 'paused' ||
                   listenAlong.status === 'waiting') && (
                   <div
                     className={cn(

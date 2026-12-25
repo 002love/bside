@@ -374,6 +374,44 @@ describe('PlaylistPage', () => {
     expect(box.textContent).toContain('Spotify has no such playlist.');
   });
 
+  it('does not go on showing a playlist that was deleted elsewhere', async () => {
+    let isThere = true;
+    const orGone = (body: unknown) =>
+      isThere ? { body } : { status: 404, body: { code: 'not_found' } };
+    answers({
+      '/api/playlist': () => orGone(details),
+      '/api/playlist/songs': () => orGone({ items: [testSong('1')], offset: 0, total: 1 }),
+      '/api/contexts': () => ({ body: [] }),
+    });
+    await show(<PlaylistPage uri={uri} />);
+    expect(rows()).toHaveLength(1);
+    isThere = false;
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(rows()).toHaveLength(0);
+    expect(box.textContent).toContain('Spotify has no such playlist.');
+  });
+
+  it('waits for a slow answer instead of asking again and again', async () => {
+    const asked = vi.fn();
+    let reply: (answer: Response) => void = () => {};
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (!path.startsWith('/api/playlist?')) return Promise.resolve(Response.json({}));
+      asked(init?.signal);
+      return new Promise<Response>((resolve) => (reply = resolve));
+    });
+    await show(<PlaylistPage uri={uri} />);
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked.mock.calls[0][0].aborted).toBe(false);
+    await act(async () => reply(Response.json(details)));
+    expect(box.querySelector('h1')?.textContent).toBe('3am drive');
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
   it('says what it is in one line, and that there is nothing in it', async () => {
     let items = [testSong('1'), testSong('2')];
     answers({
