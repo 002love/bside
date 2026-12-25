@@ -31,7 +31,7 @@ use crate::spotify::{
     ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions,
     PlayerSnapshot, PlayerTrack, RepeatMode, SearchTrackItem, SongDrop, TrackLyrics, TrackMood,
-    parse_spotify_track_uri,
+    is_spotify_dj_context, parse_spotify_track_uri,
 };
 use crate::web::{
     LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
@@ -372,6 +372,9 @@ impl DemoPlayer {
         if lower == LIKED_SONGS_URI {
             return Some(PlayContext::Liked(OWNER));
         }
+        if is_spotify_dj_context(Some(uri), None) {
+            return Some(PlayContext::Dj(OWNER));
+        }
         if lower.ends_with(":collection") {
             let person = cat
                 .people
@@ -501,18 +504,22 @@ impl DemoPlayer {
                 .or(req.skip_to_uri.as_deref())
                 .filter(|s| !s.trim().is_empty());
 
+            let list = match &ctx {
+                // The DJ has no list of songs, it makes one up each time.
+                Some(c @ PlayContext::Dj(_)) => {
+                    self.cat.pick_sequence(OWNER, c, 30, HISTORY_DAYS - 1, &mut st.rng)
+                }
+                Some(c) => self.context_track_list(c),
+                None => Vec::new(),
+            };
             let track = match explicit_track {
                 Some(uri) => Some(self.cat.track_by_uri(uri.trim()).ok_or_else(|| {
                     PlayerError::invalid_input(format!("'{uri}' is not in the demo catalog"))
                 })?),
-                None => match &ctx {
-                    Some(c) => {
-                        let list = self.context_track_list(c);
-                        let idx = req.skip_to_index.map(|i| i as usize).unwrap_or(0);
-                        list.get(idx).or(list.first()).copied()
-                    }
-                    None => None,
-                },
+                None => {
+                    let idx = req.skip_to_index.map(|i| i as usize).unwrap_or(0);
+                    list.get(idx).or(list.first()).copied()
+                }
             };
 
             if track.is_none() && ctx.is_none() {
@@ -524,7 +531,6 @@ impl DemoPlayer {
             } else if let Some(track) = track {
                 match ctx {
                     Some(c) => {
-                        let list = self.context_track_list(&c);
                         let after: Vec<usize> = match list.iter().position(|t| *t == track) {
                             Some(pos) => list[pos + 1..].to_vec(),
                             None => Vec::new(),

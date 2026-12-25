@@ -1,8 +1,16 @@
 import { Disc3, Folder, FolderOpen, Heart, ListMusic, UserRound } from 'lucide-react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
+import { DjCoverArt } from '@/components/DjCoverArt';
 import { cn } from '@/lib/utils';
 
-export type ThingArtKind = 'liked' | 'folder' | 'folder-open' | 'playlist' | 'album' | 'artist';
+export type ThingArtKind =
+  | 'liked'
+  | 'dj'
+  | 'folder'
+  | 'folder-open'
+  | 'playlist'
+  | 'album'
+  | 'artist';
 
 const ICONS = {
   liked: Heart,
@@ -11,21 +19,29 @@ const ICONS = {
   playlist: ListMusic,
   album: Disc3,
   artist: UserRound,
-} satisfies Record<ThingArtKind, typeof Heart>;
+} satisfies Record<Exclude<ThingArtKind, 'dj'>, typeof Heart>;
 
 /** The picture of something in the library, or its sign if it has none. Fills its box: give it a size. */
 export function ThingArt({
   kind,
   imageUrl = null,
   isStill = false,
+  isSmall = false,
   className,
 }: {
   kind: ThingArtKind;
   imageUrl?: string | null;
   /** One of many, where fading in is too much work. */
   isStill?: boolean;
+  /** As small as in a list, where fine lines would only blur. */
+  isSmall?: boolean;
   className?: string;
 }) {
+  if (kind === 'dj') {
+    return (
+      <DjCoverArt simplified={isSmall} className={cn('shrink-0 rounded-[4px]', className)} />
+    );
+  }
   const Icon = ICONS[kind];
   const isLiked = kind === 'liked';
   const sign = (

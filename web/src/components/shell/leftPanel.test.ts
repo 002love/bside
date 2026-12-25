@@ -44,9 +44,10 @@ const ENTRIES = [
 const brief = (rows: ReturnType<typeof panelRows>) => rows.map((r) => `${'  '.repeat(r.depth)}${r.name}: ${r.detail}`);
 
 describe('panelRows', () => {
-  it('shows own playlists and closed folders below Liked Songs', () => {
+  it('shows own playlists and closed folders below Liked Songs and the DJ', () => {
     expect(brief(panelRows(ENTRIES, 1204, new Set()))).toEqual([
       'Liked Songs: 1,204 songs',
+      'DJ: Picks songs for you',
       'Folder night: 2 playlists',
       'golden: 28 songs',
     ]);
@@ -55,6 +56,7 @@ describe('panelRows', () => {
   it('shows what an open folder holds in place, also what others made', () => {
     expect(brief(panelRows(ENTRIES, 1, new Set(['night', 'deep'])))).toEqual([
       'Liked Songs: 1 song',
+      'DJ: Picks songs for you',
       'Folder night: 2 playlists',
       '  drive: by maya',
       '  Folder deep: 1 playlist',
@@ -64,7 +66,7 @@ describe('panelRows', () => {
   });
 
   it('keeps an open folder in a closed one out of sight', () => {
-    expect(panelRows(ENTRIES, 1, new Set(['deep']))).toHaveLength(3);
+    expect(panelRows(ENTRIES, 1, new Set(['deep']))).toHaveLength(4);
   });
 
   it('has a different key for the same playlist in two folders', () => {
@@ -75,7 +77,7 @@ describe('panelRows', () => {
 
   it('says nothing about a number nobody knows', () => {
     const rows = panelRows([playlist('new', { total_songs: null })], null, new Set());
-    expect(rows.map((row) => row.detail)).toEqual(['', '']);
+    expect([rows[0].detail, rows[2].detail]).toEqual(['', '']);
     expect(countSongs(0)).toBe('No songs');
   });
 });
@@ -83,29 +85,29 @@ describe('panelRows', () => {
 describe('stripRows', () => {
   it('leaves out what is in folders', () => {
     const rows = stripRows(panelRows(ENTRIES, 1, new Set(['night'])));
-    expect(rows.map((row) => row.name)).toEqual(['Liked Songs', 'Folder night', 'golden']);
+    expect(rows.map((row) => row.name)).toEqual(['Liked Songs', 'DJ', 'Folder night', 'golden']);
     expect(rows[0].uri).toBe(LIKED_SONGS_URI);
   });
 });
 
 describe('stepInTree', () => {
   const rows = panelRows(ENTRIES, 1, new Set(['night']));
-  // Liked Songs, night (open), drive, deep (closed), golden
+  // Liked Songs, DJ, night (open), drive, deep (closed), golden
 
   it('walks up and down and stops at the ends', () => {
     expect(stepInTree(rows, 0, 'ArrowDown')).toEqual({ index: 1 });
     expect(stepInTree(rows, 0, 'ArrowUp')).toEqual({ index: 0 });
-    expect(stepInTree(rows, 4, 'ArrowDown')).toEqual({ index: 4 });
+    expect(stepInTree(rows, 5, 'ArrowDown')).toEqual({ index: 5 });
     expect(stepInTree(rows, 2, 'Home')).toEqual({ index: 0 });
-    expect(stepInTree(rows, 2, 'End')).toEqual({ index: 4 });
+    expect(stepInTree(rows, 2, 'End')).toEqual({ index: 5 });
   });
 
   it('opens a folder and goes into it, goes out of it and closes it', () => {
-    expect(stepInTree(rows, 3, 'ArrowRight')).toEqual({ index: 3, toggle: 'deep' });
-    expect(stepInTree(rows, 1, 'ArrowRight')).toEqual({ index: 2 });
-    expect(stepInTree(rows, 2, 'ArrowLeft')).toEqual({ index: 1 });
-    expect(stepInTree(rows, 1, 'ArrowLeft')).toEqual({ index: 1, toggle: 'night' });
-    expect(stepInTree(rows, 4, 'ArrowRight')).toEqual({ index: 4 });
+    expect(stepInTree(rows, 4, 'ArrowRight')).toEqual({ index: 4, toggle: 'deep' });
+    expect(stepInTree(rows, 2, 'ArrowRight')).toEqual({ index: 3 });
+    expect(stepInTree(rows, 3, 'ArrowLeft')).toEqual({ index: 2 });
+    expect(stepInTree(rows, 2, 'ArrowLeft')).toEqual({ index: 2, toggle: 'night' });
+    expect(stepInTree(rows, 5, 'ArrowRight')).toEqual({ index: 5 });
   });
 
   it('leaves every other key alone', () => {

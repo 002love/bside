@@ -8,6 +8,7 @@ import { LibraryPage } from './LibraryPage';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { LiveFriendItem } from '@/types/api';
+import { DJ_URI } from '@/types/library';
 
 const player = vi.hoisted(() => ({
   isPlaying: true,
@@ -117,6 +118,17 @@ describe('LibraryPage', () => {
     expect(tiles()).toEqual(['Liked Songs', 'In Rainbows', 'night', 'golden']);
     await act(async () => setLibraryOrder('name'));
     expect(tiles()).toEqual(['Liked Songs', 'golden', 'In Rainbows', 'night']);
+  });
+
+  it('plays the DJ, and shows it once if it was saved as a playlist', async () => {
+    const saved = { ...playlist('dj'), uri: DJ_URI, name: 'DJ' };
+    answers['/api/library'] = { entries: [saved], liked_total: 1, is_current: true };
+    await show('library');
+    const all = [...host.querySelectorAll('.truncate')].map((node) => node.textContent);
+    expect(all.filter((text) => text === 'DJ')).toHaveLength(1);
+    await press(labeled('Play DJ'));
+    expect(player.play).toHaveBeenCalledWith({ context_uri: DJ_URI });
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('opens folders in place, and finds the open one again when one comes back', async () => {

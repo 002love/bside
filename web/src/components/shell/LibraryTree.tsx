@@ -13,6 +13,7 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { ThingArt } from '@/components/library/ThingArt';
 import { useLibrary } from '@/components/library/useLibrary';
 import { usePlay } from '@/components/library/usePlay';
+import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
 import { panelRows, stepInTree, stripRows, type PanelRow } from '@/components/shell/leftPanel';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -38,7 +39,7 @@ export interface LibraryTreeProps {
 const keyOf = (row: PanelRow) => row.key;
 
 /**
- * Liked Songs, own playlists and folders. The focus stays on the list as a whole and the keys move a
+ * Liked Songs, the DJ, own playlists and folders. The DJ has no page, so its row plays it. The focus stays on the list as a whole and the keys move a
  * mark in it, because rows that are out of sight are not there to be focused.
  */
 export const LibraryTree = memo(function LibraryTree({
@@ -49,7 +50,7 @@ export const LibraryTree = memo(function LibraryTree({
   onExpand,
 }: LibraryTreeProps) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying } = usePlay();
+  const { isFrom, isPlaying, playThing } = usePlay();
   const { data, error, retry } = useLibrary();
   const listId = useId();
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -64,11 +65,12 @@ export const LibraryTree = memo(function LibraryTree({
   const activate = useCallback(
     (row: PanelRow) => {
       setMarkedKey(row.key);
-      if (row.uri) open(row.uri);
+      if (row.kind === 'dj') playThing(row.uri!);
+      else if (row.uri) open(row.uri);
       else if (isStrip) onExpand(row.folderId!);
       else onToggleFolder(row.folderId!);
     },
-    [open, isStrip, onExpand, onToggleFolder],
+    [open, playThing, isStrip, onExpand, onToggleFolder],
   );
 
   if (!data) {
@@ -136,6 +138,7 @@ export const LibraryTree = memo(function LibraryTree({
             'aria-level': row.depth + 1,
             'aria-selected': isOnScreen,
             'aria-expanded': row.folderId ? row.kind === 'folder-open' : undefined,
+            'aria-label': row.kind === 'dj' ? `${isSource && isPlaying ? 'Pause' : 'Play'} DJ` : undefined,
             onClick: () => activate(row),
           } as const;
           if (isStrip) {
@@ -143,11 +146,16 @@ export const LibraryTree = memo(function LibraryTree({
               <StripRow row={row} isMarked={isMarked}>
                 <div
                   {...item}
-                  aria-label={row.name}
+                  aria-label={item['aria-label'] ?? row.name}
                   className="group/row relative flex h-full cursor-pointer items-center justify-center"
                 >
                   <span className={cn('rounded-[9px] p-1', plate(isOnScreen, isMarked))}>
-                    <ThingArt kind={row.kind} imageUrl={row.imageUrl} className="h-[42px] w-[42px]" />
+                    <ThingArt
+                      kind={row.kind}
+                      imageUrl={row.imageUrl}
+                      isSmall
+                      className="h-[42px] w-[42px]"
+                    />
                   </span>
                   {isSource && (
                     <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />
@@ -165,7 +173,12 @@ export const LibraryTree = memo(function LibraryTree({
                 plate(isOnScreen, isMarked),
               )}
             >
-              <ThingArt kind={row.kind} imageUrl={row.imageUrl} className="h-[38px] w-[38px]" />
+              <ThingArt
+                kind={row.kind}
+                imageUrl={row.imageUrl}
+                isSmall
+                className="h-[38px] w-[38px]"
+              />
               <span className="min-w-0 flex-1 leading-[1.4]">
                 <span className="block truncate text-[14px] text-white">{row.name}</span>
                 {row.detail && (
@@ -175,6 +188,7 @@ export const LibraryTree = memo(function LibraryTree({
                 )}
               </span>
               {isSource && <PixelEq active={isPlaying} className="h-3 shrink-0" />}
+              {row.kind === 'dj' && <PlaySign isOn={isSource && isPlaying} />}
               {row.folderId && <FolderSign isOpen={row.kind === 'folder-open'} />}
             </div>
           );
@@ -189,6 +203,17 @@ function plate(isOnScreen: boolean, isMarked: boolean): string {
     'transition-colors duration-150',
     isOnScreen ? 'bg-[var(--surface-raised)]' : 'group-hover/row:bg-white/[0.055]',
     isMarked && 'ring-2 ring-[var(--border-focus)] ring-inset',
+  );
+}
+
+/** Tells under the pointer that the row plays instead of opening a page. */
+function PlaySign({ isOn }: { isOn: boolean }) {
+  const Icon = isOn ? PauseIcon : PlayIcon;
+  return (
+    <Icon
+      aria-hidden="true"
+      className="hidden h-4 w-4 shrink-0 text-white group-hover/row:block"
+    />
   );
 }
 

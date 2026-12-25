@@ -15,7 +15,7 @@ import type {
   Song,
 } from '@/types/library';
 import { ResourceError } from '@/lib/resourceCache';
-import { LIKED_SONGS_URI } from '@/types/library';
+import { DJ_URI, LIKED_SONGS_URI } from '@/types/library';
 
 /** Songs asked for at once. The server gives up to 500. */
 export const SONGS_PER_REQUEST = 200;
@@ -89,9 +89,10 @@ export function libraryErrorOf(err: unknown): LibraryErrorCode {
 
 /**
  * The address the library has for what a player or a friend plays from. Spotify's players have one
- * for Liked Songs that says whose they are; only one's own have a page.
+ * for Liked Songs that says whose they are; only one's own have a page. The same goes for the DJ.
  */
 export function libraryUri(contextUri: string, selfUri: string | null): string {
+  if (selfUri !== null && contextUri === `${selfUri}:dj`) return DJ_URI;
   const isOwnLiked = selfUri !== null && contextUri === `${selfUri}:collection`;
   return isOwnLiked || contextUri === 'spotify:collection' ? LIKED_SONGS_URI : contextUri;
 }

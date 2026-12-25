@@ -19,7 +19,7 @@ import { playCount, playingNow, songCount, totalLength } from '@/components/libr
 import { UserAvatar } from '@/components/UserAvatar';
 import { isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
-import { LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
+import { DJ_URI, LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
 
 /** The page of a playlist, and of Liked Songs. Scrolls inside the frame it is put into. */
 export function PlaylistPage({ uri }: { uri: string }) {
@@ -61,6 +61,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const { liveFriends, avatarMap } = useLibraryPeople();
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
+  const isDj = uri === DJ_URI;
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
 
@@ -109,7 +110,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         name={name}
         front={
           <ThingArt
-            kind={isLiked ? 'liked' : 'playlist'}
+            kind={isDj ? 'dj' : isLiked ? 'liked' : 'playlist'}
             imageUrl={playlist.image_url}
             className="h-full w-full"
           />
@@ -123,7 +124,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           />
         }
         fans={fans}
-        canPlay={total !== 0}
+        canPlay={isDj || total !== 0}
         line={
           <>
             {!playlist.is_own && owner && (
@@ -137,7 +138,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                 {', '}
               </>
             )}
-            {facts.filter(Boolean).join(', ')}. {sentences.filter(Boolean).join(' ')}
+            {!isDj && `${facts.filter(Boolean).join(', ')}. `}
+            {sentences.filter(Boolean).join(' ')}
           </>
         }
         end={
@@ -160,7 +162,11 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           )
         ) : songs.length === 0 ? (
           <p className="text-[14px] text-[var(--ink-secondary)]">
-            {isLiked ? 'Songs you like are kept here.' : 'There are no songs in it yet.'}
+            {isDj
+              ? 'Press play, and the DJ picks the songs.'
+              : isLiked
+                ? 'Songs you like are kept here.'
+                : 'There are no songs in it yet.'}
           </p>
         ) : (
           <SongList songs={songs} contextUri={uri} layout="playlist" onNeed={list.need} />

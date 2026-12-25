@@ -11,10 +11,11 @@ import {
 import { ThingArt } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
 import { usePlay } from '@/components/library/usePlay';
+import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
 import { allPlaylists, isSongList, playlistSongsUrl } from '@/lib/libraryApi';
 import { cn } from '@/lib/utils';
-import { LIKED_SONGS_URI, type LibraryFolder } from '@/types/library';
+import { DJ_URI, LIKED_SONGS_URI, type LibraryFolder } from '@/types/library';
 
 const NEWEST_LIKED = playlistSongsUrl(LIKED_SONGS_URI, 0, 1);
 
@@ -64,6 +65,32 @@ export function LikedTile({ total }: { total: number | null }) {
           onPlay={() => playThing(LIKED_SONGS_URI)}
         />
       </span>
+    </div>
+  );
+}
+
+/** Has no page, so all of it plays. */
+export function DjTile() {
+  const { isFrom, isPlaying, playThing } = usePlay();
+  const isPlayingThis = isPlaying && isFrom(DJ_URI);
+  const Icon = isPlayingThis ? PauseIcon : PlayIcon;
+  return (
+    <div className={TILE}>
+      <button
+        type="button"
+        aria-label={`${isPlayingThis ? 'Pause' : 'Play'} DJ`}
+        onClick={() => playThing(DJ_URI)}
+        className={TILE_OPEN}
+      >
+        <span className={cn('relative block rounded-[4px]', COVER_FOCUS)}>
+          <ThingArt kind="dj" className="aspect-square w-full" />
+          <TileShade />
+          <span className="absolute inset-0 flex items-center justify-center text-white opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100">
+            <Icon className="h-11 w-11" />
+          </span>
+        </span>
+        <TileCaption name="DJ" detail="Picks songs for you" isPlaying={isPlayingThis} />
+      </button>
     </div>
   );
 }

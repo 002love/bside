@@ -21,10 +21,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
+use super::dj::{dj_uri, fetch_session_url};
 use super::models::{
-    NamedUri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
+    NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
+    normalize_context_uri,
 };
 use super::realtime::percent_encode_path_segment;
+use super::service::ServiceError;
 use crate::library::model::LIKED_SONGS_URI;
 
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
@@ -659,12 +662,18 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         .get("title")
         .map(String::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(uri)
-        .to_string();
-
+        .filter(|s| !s.is_empty());
     let artists = extract_artists(track);
-    let artist_name = format_all_artists(&artists);
+    let mut artist_name = format_all_artists(&artists);
+    let name = match name {
+        Some(name) => name.to_string(),
+        // Only the clip that comes first has its name already.
+        None if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) => {
+            artist_name = "DJ X".to_string();
+            "Up next".to_string()
+        }
+        None => uri.to_string(),
+    };
     let album_name = meta
         .get("album_title")
         .map(String::as_str)
@@ -921,7 +930,12 @@ fn validate_spotify_uri<'a>(value: &'a str, field_name: &str) -> Result<&'a str,
     Ok(trimmed)
 }
 
-pub fn build_play_command_json(req: &PlayRequest, now_ms: i64) -> Result<Value, PlayerError> {
+/// `context_url` is where the player gets the songs, if that is not the context itself.
+pub fn build_play_command_json(
+    req: &PlayRequest,
+    context_url: Option<&str>,
+    now_ms: i64,
+) -> Result<Value, PlayerError> {
     let context_uri = req
         .context_uri
         .as_deref()
@@ -961,7 +975,7 @@ pub fn build_play_command_json(req: &PlayRequest, now_ms: i64) -> Result<Value, 
         }
         json!({
             "uri": ctx,
-            "url": format!("context://{ctx}"),
+            "url": context_url.map_or_else(|| format!("context://{ctx}"), str::to_string),
             "metadata": {}
         })
     } else {
@@ -1235,9 +1249,10 @@ async fn play_with_context_fallback(
     session: &Session,
     target_device_id: &str,
     req: &PlayRequest,
+    context_url: Option<&str>,
 ) -> Result<(), PlayerError> {
     let now_ms = Utc::now().timestamp_millis();
-    let payload = build_play_command_json(req, now_ms)?;
+    let payload = build_play_command_json(req, context_url, now_ms)?;
     match send_connect_command(session, target_device_id, &payload).await {
         Ok(()) => Ok(()),
         Err(err) => {
@@ -1272,7 +1287,7 @@ async fn play_with_context_fallback(
                 device_id: req.device_id.clone(),
             };
             let fallback_payload =
-                build_play_command_json(&fallback_req, Utc::now().timestamp_millis())?;
+                build_play_command_json(&fallback_req, None, Utc::now().timestamp_millis())?;
             send_connect_command(session, target_device_id, &fallback_payload).await
         }
     }
@@ -1290,15 +1305,33 @@ pub async fn play(
             .map(|uri| playable_context(uri, &session.username())),
         ..req.clone()
     };
-    play_with_context_fallback(session, target_device_id, &req).await
+    let context_url = match req.context_uri.as_deref() {
+        Some(uri) if uri == dj_uri() => {
+            Some(fetch_session_url(session).await.map_err(no_dj)?)
+        }
+        _ => None,
+    };
+    play_with_context_fallback(session, target_device_id, &req, context_url.as_deref()).await
 }
 
-/// The player knows Liked Songs by whose they are, the library only as those of the account.
+fn no_dj(err: ServiceError) -> PlayerError {
+    match err {
+        ServiceError::NotFound => {
+            PlayerError::command_failed("Spotify does not offer its DJ to this account")
+        }
+        ServiceError::NoAnswer(_) => PlayerError::offline(err.to_string()),
+        _ => PlayerError::command_failed(err.to_string()),
+    }
+}
+
+/// The player knows Liked Songs by whose they are, the library only as those of the account. The DJ
+/// is always the one of the account, whoever was heard with it.
 fn playable_context(uri: &str, username: &str) -> String {
     match uri.trim() {
         LIKED_SONGS_URI => {
             format!("spotify:user:{}:collection", percent_encode_path_segment(username))
         }
+        other if is_spotify_dj_context(Some(other), None) => dj_uri(),
         other => other.to_string(),
     }
 }
@@ -1462,6 +1495,12 @@ mod tests {
     }
 
     #[test]
+    fn everybodys_dj_plays_as_the_one_of_the_account() {
+        assert_eq!(playable_context(&dj_uri(), "robin"), dj_uri());
+        assert_eq!(playable_context("spotify:user:maya:dj", "robin"), dj_uri());
+    }
+
+    #[test]
     fn volume_conversion_boundaries_and_roundtrip() {
         assert_eq!(percent_to_spotify_volume(0), 0);
         assert_eq!(percent_to_spotify_volume(50), 32_768);
@@ -1594,6 +1633,16 @@ mod tests {
         assert_eq!(snap.devices[2].volume_percent, 50);
         assert!(!snap.devices[2].supports_volume);
         assert_eq!(snap.devices[2].volume_steps, 16);
+    }
+
+    #[test]
+    fn a_voice_clip_without_a_name_does_not_show_its_address() {
+        let clip = ProvidedTrack {
+            uri: "spotify:media:4WF".to_string(),
+            ..Default::default()
+        };
+        let item = parse_queue_item(&clip).expect("clip");
+        assert_eq!((item.name.as_str(), item.artist_name.as_str()), ("Up next", "DJ X"));
     }
 
     #[test]
@@ -1942,6 +1991,7 @@ mod tests {
                 initially_paused: Some(true),
                 ..Default::default()
             },
+            None,
             1_700_000_000_000,
         )
         .unwrap();
@@ -1976,10 +2026,24 @@ mod tests {
                 skip_to_index: Some(4),
                 ..Default::default()
             },
+            None,
             1234,
         )
         .unwrap();
         assert_eq!(with_idx["command"]["options"]["skip_to"]["track_index"], 4);
+
+        // The DJ: the songs come from somewhere else than its playlist
+        let dj = build_play_command_json(
+            &PlayRequest {
+                context_uri: Some(dj_uri()),
+                ..Default::default()
+            },
+            Some("hm://session"),
+            1234,
+        )
+        .unwrap();
+        assert_eq!(dj["command"]["context"]["uri"], dj_uri());
+        assert_eq!(dj["command"]["context"]["url"], "hm://session");
 
         // Standalone track (no context)
         let standalone = build_play_command_json(
@@ -1988,6 +2052,7 @@ mod tests {
                 position_ms: Some(-50), // clamps to 0
                 ..Default::default()
             },
+            None,
             5678,
         )
         .unwrap();
@@ -2004,7 +2069,7 @@ mod tests {
         assert_eq!(standalone["command"]["options"]["seek_to"], 0);
 
         // Empty request -> resume
-        let empty = build_play_command_json(&PlayRequest::default(), 9999).unwrap();
+        let empty = build_play_command_json(&PlayRequest::default(), None, 9999).unwrap();
         assert_eq!(empty["command"]["endpoint"], "resume");
         assert_eq!(
             empty["command"]["logging_params"]["command_initiated_time"],
@@ -2017,6 +2082,7 @@ mod tests {
                 track_uri: Some("https://example.com".to_string()),
                 ..Default::default()
             },
+            None,
             100,
         )
         .unwrap_err();
