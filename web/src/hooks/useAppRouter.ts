@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isJamLink } from '@/lib/jamLink';
+import { LIKED_SONGS_URI } from '@/types/library';
 
 export type NavKey =
   | 'live'
@@ -10,7 +11,13 @@ export type NavKey =
   | 'history'
   | 'playlists'
   | 'overlap'
-  | 'profiles';
+  | 'profiles'
+  | 'library'
+  | 'search'
+  | ThingKey;
+
+/** Pages about one thing. Which one is in `thingUri`. */
+export type ThingKey = 'artist' | 'album' | 'playlist';
 
 /**
  * Extracts a guest Party Queue room code from `/party/:code` (returns null for `/party` or other routes).
@@ -33,12 +40,20 @@ export interface AppRouteState {
   focusedFriendUri: string | null;
   /** The Jam somebody was invited to: `/jam?link=…`. The page behind the question is Now. */
   jamLink: string | null;
+  /** The artist, album or playlist on the page: `/artist/<id>`, `/playlist/liked`. */
+  thingUri: string | null;
+  /** What was searched for: `/search?q=…`. */
+  searchText: string;
 }
 
 export interface UseAppRouterResult extends AppRouteState {
   navigateTab: (tab: NavKey) => void;
   navigatePlaylist: (contextUri: string) => void;
   navigateFriend: (friendUri: string | null) => void;
+  /** Goes to the page of an artist, an album or a playlist. Any other address does nothing. */
+  navigateThing: (uri: string) => void;
+  /** Every word typed changes the address, but going back leaves the search at once. */
+  navigateSearch: (text: string) => void;
   clearPlaylistContext: () => void;
   /** Goes on without the link: on the page behind it, or on `tab`. */
   clearJamLink: (tab?: NavKey) => void;
@@ -54,6 +69,11 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   playlists: '/playlists',
   overlap: '/overlap',
   profiles: '/friends',
+  library: '/library',
+  search: '/search',
+  artist: '/artist',
+  album: '/album',
+  playlist: '/playlist',
 };
 
 const TAB_TITLES: Record<NavKey, string> = {
@@ -66,6 +86,11 @@ const TAB_TITLES: Record<NavKey, string> = {
   playlists: 'Playlists — bside',
   overlap: 'Taste match — bside',
   profiles: 'Friends — bside',
+  library: 'Library — bside',
+  search: 'Search — bside',
+  artist: 'Artist — bside',
+  album: 'Album — bside',
+  playlist: 'Playlist — bside',
 };
 
 const PATH_TO_TAB: Record<string, NavKey> = {
@@ -80,7 +105,42 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/overlap': 'overlap',
   '/friends': 'profiles',
   '/profiles': 'profiles',
+  '/library': 'library',
+  '/search': 'search',
 };
+
+const THING_PATH = /^\/(artist|album|playlist)\/([A-Za-z0-9]+)$/;
+const THING_URI = /^spotify:(artist|album|playlist):([A-Za-z0-9]+)$/;
+const LIKED_SONGS_ID = 'liked';
+
+/** `/album/<id>` to its page and Spotify address. */
+function thingFromPath(rawPathname: string): { key: ThingKey; uri: string } | null {
+  const match = THING_PATH.exec(rawPathname.replace(/\/+$/, ''));
+  if (!match) return null;
+  const key = match[1] as ThingKey;
+  const isLiked = key === 'playlist' && match[2] === LIKED_SONGS_ID;
+  return { key, uri: isLiked ? LIKED_SONGS_URI : `spotify:${key}:${match[2]}` };
+}
+
+/** Which page shows `uri`, if there is one. */
+export function thingKeyOf(uri: string): ThingKey | null {
+  if (uri === LIKED_SONGS_URI) return 'playlist';
+  return (THING_URI.exec(uri)?.[1] as ThingKey | undefined) ?? null;
+}
+
+function thingPath(uri: string): string | null {
+  if (uri === LIKED_SONGS_URI) return `/playlist/${LIKED_SONGS_ID}`;
+  const match = THING_URI.exec(uri);
+  return match ? `/${match[1]}/${match[2]}` : null;
+}
+
+const NO_DETAILS = {
+  focusedContextUri: null,
+  focusedFriendUri: null,
+  jamLink: null,
+  thingUri: null,
+  searchText: '',
+} satisfies Omit<AppRouteState, 'activeTab'>;
 
 export function normalizePathname(rawPathname: string): string {
   const trimmed = rawPathname.replace(/\/+$/, '');
@@ -88,6 +148,10 @@ export function normalizePathname(rawPathname: string): string {
 }
 
 export function parseLocation(pathname: string, search: string): AppRouteState {
+  // Ids know upper and lower case, so this comes before the path is made lower case.
+  const thing = thingFromPath(pathname);
+  if (thing) return { ...NO_DETAILS, activeTab: thing.key, thingUri: thing.uri };
+
   const normalized = normalizePathname(pathname);
   const params = new URLSearchParams(search);
   const rawJamLink = normalized === TAB_TO_PATH.jam ? params.get('link') : null;
@@ -102,6 +166,8 @@ export function parseLocation(pathname: string, search: string): AppRouteState {
     focusedContextUri: rawContext && rawContext.trim() !== '' ? rawContext : null,
     focusedFriendUri: rawFriend && rawFriend.trim() !== '' ? rawFriend : null,
     jamLink,
+    thingUri: null,
+    searchText: activeTab === 'search' ? (params.get('q') ?? '') : '',
   };
 }
 
@@ -109,6 +175,8 @@ export function buildUrl(route: AppRouteState): string {
   if (route.jamLink) {
     return `${TAB_TO_PATH.jam}?${new URLSearchParams({ link: route.jamLink })}`;
   }
+  const ownPath = route.thingUri === null ? null : thingPath(route.thingUri);
+  if (ownPath) return ownPath;
   const path = TAB_TO_PATH[route.activeTab];
   const params = new URLSearchParams();
 
@@ -116,6 +184,8 @@ export function buildUrl(route: AppRouteState): string {
     params.set('context', route.focusedContextUri);
   } else if (route.activeTab === 'profiles' && route.focusedFriendUri) {
     params.set('friend', route.focusedFriendUri);
+  } else if (route.activeTab === 'search' && route.searchText) {
+    params.set('q', route.searchText);
   }
 
   const query = params.toString();
@@ -130,12 +200,7 @@ function getCurrentUrl(): string {
 export function useAppRouter(): UseAppRouterResult {
   const [route, setRoute] = useState<AppRouteState>(() => {
     if (typeof window === 'undefined') {
-      return {
-        activeTab: 'live',
-        focusedContextUri: null,
-        focusedFriendUri: null,
-        jamLink: null,
-      };
+      return { ...NO_DETAILS, activeTab: 'live' };
     }
     return parseLocation(window.location.pathname, window.location.search);
   });
@@ -177,24 +242,14 @@ export function useAppRouter(): UseAppRouterResult {
 
   const navigateTab = useCallback(
     (tab: NavKey) => {
-      pushRoute({
-        activeTab: tab,
-        focusedContextUri: null,
-        focusedFriendUri: null,
-        jamLink: null,
-      });
+      pushRoute({ ...NO_DETAILS, activeTab: tab });
     },
     [pushRoute],
   );
 
   const navigatePlaylist = useCallback(
     (contextUri: string) => {
-      pushRoute({
-        activeTab: 'playlists',
-        focusedContextUri: contextUri,
-        focusedFriendUri: null,
-        jamLink: null,
-      });
+      pushRoute({ ...NO_DETAILS, activeTab: 'playlists', focusedContextUri: contextUri });
     },
     [pushRoute],
   );
@@ -202,10 +257,9 @@ export function useAppRouter(): UseAppRouterResult {
   const navigateFriend = useCallback(
     (friendUri: string | null) => {
       pushRoute({
+        ...NO_DETAILS,
         activeTab: 'profiles',
-        focusedContextUri: null,
         focusedFriendUri: friendUri && friendUri.trim() !== '' ? friendUri : null,
-        jamLink: null,
       });
     },
     [pushRoute],
@@ -223,6 +277,24 @@ export function useAppRouter(): UseAppRouterResult {
       return next;
     });
   }, []);
+
+  const navigateThing = useCallback(
+    (uri: string) => {
+      const key = thingKeyOf(uri);
+      if (key) pushRoute({ ...NO_DETAILS, activeTab: key, thingUri: uri });
+    },
+    [pushRoute],
+  );
+
+  const isSearching = route.activeTab === 'search';
+  const navigateSearch = useCallback(
+    (text: string) => {
+      const next: AppRouteState = { ...NO_DETAILS, activeTab: 'search', searchText: text };
+      if (isSearching) replaceRoute(() => next);
+      else pushRoute(next);
+    },
+    [isSearching, pushRoute, replaceRoute],
+  );
 
   const clearPlaylistContext = useCallback(
     () =>
@@ -249,9 +321,13 @@ export function useAppRouter(): UseAppRouterResult {
     focusedContextUri: route.focusedContextUri,
     focusedFriendUri: route.focusedFriendUri,
     jamLink: route.jamLink,
+    thingUri: route.thingUri,
+    searchText: route.searchText,
     navigateTab,
     navigatePlaylist,
     navigateFriend,
+    navigateThing,
+    navigateSearch,
     clearPlaylistContext,
     clearJamLink,
   };

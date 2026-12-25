@@ -1,0 +1,183 @@
+/** The library, search and the pages of artists, albums and playlists. Same shapes as `src/library/model.rs`. */
+
+export interface NamedUri {
+  uri: string;
+  name: string;
+}
+
+/** Address of the account's own Liked Songs. They are a playlist like any other to the API. */
+export const LIKED_SONGS_URI = 'spotify:collection:tracks';
+
+export interface Song {
+  uri: string;
+  /** Empty if Spotify no longer has the song. */
+  name: string;
+  artists: NamedUri[];
+  /** The address is empty for a file from somebody's computer. */
+  album: NamedUri | null;
+  cover_url: string | null;
+  duration_ms: number;
+  explicit: boolean;
+  /** `false` if Spotify does not play it for this account. */
+  playable: boolean;
+  /** How often it was played on all of Spotify. Not for songs in playlists. */
+  spotify_plays: number | null;
+  /** Only for songs in a playlist or in Liked Songs. */
+  added_at_ms: number | null;
+  /** Only where several people add songs. The name is empty if it is not known. */
+  added_by: NamedUri | null;
+  /** Tells two copies of a song in one playlist apart. */
+  row_id: string | null;
+  /** In Liked Songs of the account. */
+  is_saved: boolean;
+  /** Addresses of friends who play it, the ones who play it most first. */
+  listeners: string[];
+}
+
+export interface ArtistCard {
+  uri: string;
+  name: string;
+  image_url: string | null;
+}
+
+export type AlbumKind = 'album' | 'single' | 'ep' | 'compilation';
+
+export interface AlbumCard {
+  uri: string;
+  name: string;
+  kind: AlbumKind;
+  /** Can be empty on the page of the artist it is by. */
+  artists: NamedUri[];
+  cover_url: string | null;
+  year: number | null;
+}
+
+export interface PlaylistCard {
+  uri: string;
+  name: string;
+  image_url: string | null;
+  owner: NamedUri | null;
+  total_songs: number | null;
+  /** Made by the signed-in account. */
+  is_own: boolean;
+  /** Own ones, and those of others that were shared for editing. */
+  can_edit: boolean;
+  added_at_ms: number | null;
+}
+
+export interface LibraryPlaylist extends PlaylistCard {
+  type: 'playlist';
+}
+
+export interface LibraryFolder {
+  type: 'folder';
+  id: string;
+  name: string;
+  entries: LibraryEntry[];
+}
+
+export type LibraryEntry = LibraryPlaylist | LibraryFolder;
+
+export interface Library {
+  /** In the order to show. Everything the account keeps, playlists of others as well. */
+  entries: LibraryEntry[];
+  liked_total: number | null;
+  /** `false` if Spotify did not answer and this is the last known library. */
+  is_current: boolean;
+}
+
+export interface Saved {
+  albums: AlbumCard[];
+  artists: ArtistCard[];
+}
+
+export interface ListPart<T> {
+  items: T[];
+  offset: number;
+  total: number;
+}
+
+export interface Listener {
+  user_uri: string;
+  user_name: string;
+  image_url: string | null;
+  plays: number;
+  last_played_ms: number;
+  /** The song of it they play most. */
+  top_song: NamedUri | null;
+}
+
+/** Who listens to what a page is about. Whether somebody plays it right now is in the live feed. */
+export interface People {
+  /** The ones who play it most first. */
+  friends: Listener[];
+  own: Listener | null;
+}
+
+export interface PlaylistDetails extends PlaylistCard {
+  description: string | null;
+  owner_image_url: string | null;
+  /** `false` if only the owner and people they invited can open it. */
+  is_public: boolean;
+  /** Several people may change it. */
+  is_shared: boolean;
+  /** In the library of the account. */
+  is_saved: boolean;
+  followers: number | null;
+  people: People;
+}
+
+export interface AlbumDetails extends AlbumCard {
+  /** `2001-03-12`, or as much of it as is known. */
+  release_date: string | null;
+  label: string | null;
+  /** One line for each right. */
+  copyright: string | null;
+  artist_image_url: string | null;
+  songs: Song[];
+  total_songs: number;
+  is_saved: boolean;
+  more_by_artist: AlbumCard[];
+  people: People;
+}
+
+export interface ArtistDetails extends ArtistCard {
+  monthly_listeners: number | null;
+  /** The account follows them. */
+  is_saved: boolean;
+  popular: Song[];
+  /** The first ones of each kind. `releasesUrl` has all of them. */
+  albums: ListPart<AlbumCard>;
+  singles: ListPart<AlbumCard>;
+  compilations: ListPart<AlbumCard>;
+  related: ArtistCard[];
+  people: People;
+}
+
+export type ReleaseGroup = 'albums' | 'singles' | 'compilations';
+
+export type SearchHit =
+  | ({ type: 'song' } & Song)
+  | ({ type: 'artist' } & ArtistCard)
+  | ({ type: 'album' } & AlbumCard)
+  | ({ type: 'playlist' } & PlaylistCard);
+
+export type SearchKind = 'all' | 'songs' | 'artists' | 'albums' | 'playlists';
+
+export interface SearchResults {
+  /** The best match. Only when searching for everything. */
+  top: SearchHit | null;
+  songs: ListPart<Song>;
+  artists: ListPart<ArtistCard>;
+  albums: ListPart<AlbumCard>;
+  playlists: ListPart<PlaylistCard>;
+}
+
+/** Why there is no answer, in `code` of an error. */
+export type LibraryErrorCode =
+  | 'unauthenticated'
+  | 'invalid_input'
+  | 'not_found'
+  | 'busy'
+  | 'outdated'
+  | 'spotify_failed';
