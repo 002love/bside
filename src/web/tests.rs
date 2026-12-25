@@ -596,6 +596,39 @@ async fn test_live_endpoints_offline_and_contract() {
 }
 
 #[tokio::test]
+async fn one_stream_tells_a_page_everything() {
+    let db_path = make_temp_db_path("one-stream");
+    let live = Arc::new(LiveHub::new(15, false));
+    let app = build_router(db_path.clone(), Arc::clone(&live));
+    let request = local_request().uri("/api/stream").body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.expect("sse response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut chunks = response.into_body().into_data_stream();
+    let mut heard = String::new();
+    let mut hear = async |name: &str, times: usize| {
+        let name = format!("event: {name}\n");
+        while heard.matches(&name).count() < times {
+            let chunk = tokio::time::timeout(Duration::from_secs(2), chunks.next())
+                .await
+                .unwrap_or_else(|_| panic!("no {name} in {heard}"));
+            heard.push_str(std::str::from_utf8(&chunk.unwrap().unwrap()).unwrap());
+        }
+    };
+    // What is true now, about everything.
+    for name in ["snapshot", "player", "listen_along", "party", "jam"] {
+        hear(name, 1).await;
+    }
+    // Then what changes.
+    live.publish(live.snapshot().await).await;
+    hear("snapshot", 2).await;
+    live.notify_history_added();
+    hear("history_added", 1).await;
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
 async fn an_open_dashboard_hears_when_past_plays_were_added() {
     let db_path = make_temp_db_path("history-added");
     let live = Arc::new(LiveHub::new(15, false));

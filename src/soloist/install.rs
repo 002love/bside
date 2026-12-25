@@ -247,6 +247,11 @@ pub async fn save_trial(root: &Path, trial: &Trial) -> Result<()> {
     Ok(())
 }
 
+/// Forgets which builds crashed.
+pub async fn forget_trial(root: &Path) {
+    let _ = tokio::fs::remove_file(root.join("trial.json")).await;
+}
+
 pub async fn saved(root: &Path, name: &str) -> Option<Build> {
     let build: Build =
         serde_json::from_slice(&tokio::fs::read(root.join(name)).await.ok()?).ok()?;

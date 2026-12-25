@@ -1,22 +1,18 @@
-//! HTTP & SSE endpoints for the built-in Spotify Soloist player.
+//! HTTP endpoints for the built-in Spotify Soloist player.
 //!
 //! Mounted inside `app_routes()`, so these endpoints are always handled locally
 //! by the desktop app (both in local mode and when showing a remote bside server).
+//!
+//! There is no stream on purpose: a page has only six connections to its server, and the other
+//! streams need them.
 
-use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::sse::{Event, KeepAlive, Sse};
-use futures_util::StreamExt;
-use futures_util::stream::{self, Stream};
 use serde::{Deserialize, Serialize};
-use tokio_stream::wrappers::BroadcastStream;
 
-use super::SSE_KEEP_ALIVE_SECS;
 use crate::soloist::audio_devices::AudioOutputDevice;
 use crate::soloist::{
     SOLOIST_DASHBOARD_URL, SoloistManager, SoloistSettingsPatch, SoloistStateSnapshot,
@@ -66,38 +62,6 @@ pub(in crate::web) async fn api_soloist_status(
         return Ok(Json(SoloistStateSnapshot::unavailable()));
     };
     Ok(Json(soloist.snapshot().await))
-}
-
-pub(in crate::web) async fn api_soloist_stream(
-    State(soloist): AppSoloist,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    // Subscribe before taking the initial snapshot so no transition between the two is missed.
-    let rx = soloist.as_ref().map(|s| s.subscribe());
-    let initial = match &soloist {
-        Some(s) => s.snapshot().await,
-        None => SoloistStateSnapshot::unavailable(),
-    };
-    let initial_stream = stream::once(async move {
-        let data = serde_json::to_string(&initial).unwrap_or_else(|_| "{}".to_string());
-        Ok(Event::default().event("soloist").data(data))
-    });
-
-    let live_stream = match rx {
-        Some(rx) => StreamExt::boxed(BroadcastStream::new(rx).filter_map(|item| {
-            let out = item
-                .ok()
-                .and_then(|snap| serde_json::to_string(&snap).ok())
-                .map(|data| Ok(Event::default().event("soloist").data(data)));
-            std::future::ready(out)
-        })),
-        None => StreamExt::boxed(stream::pending()),
-    };
-
-    Sse::new(initial_stream.chain(live_stream)).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
-            .text("keep-alive"),
-    )
 }
 
 pub(in crate::web) async fn api_soloist_devices(

@@ -9,8 +9,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { listenToServer } from '@/lib/appStream';
 import {
-  LISTEN_ALONG_STREAM_URL,
   computeEstimatedHostPositionMs,
   getListenAlongState,
   isListenAlongState,
@@ -195,7 +195,6 @@ function useListenAlongCore(
     }
 
     let active = true;
-    let source: EventSource | null = null;
 
     const clearFallback = () => {
       if (fallbackTimerRef.current != null) {
@@ -225,43 +224,16 @@ function useListenAlongCore(
       }
     };
 
-    if (typeof EventSource !== 'undefined') {
-      try {
-        source = new EventSource(LISTEN_ALONG_STREAM_URL);
-
-        source.onopen = () => {
-          clearFallback();
-        };
-
-        source.onmessage = (event) => {
-          handleEventData(event.data);
-        };
-
-        source.addEventListener('listen_along', (event) => {
-          handleEventData((event as MessageEvent<string>).data);
-        });
-
-        source.onerror = () => {
-          if (!active) return;
-          if (source && source.readyState === EventSource.CLOSED) {
-            source.close();
-            source = null;
-          }
-          startFallback();
-        };
-      } catch {
-        startFallback();
-      }
-    } else {
-      startFallback();
-    }
+    const stopListening = listenToServer({
+      on: { listen_along: handleEventData },
+      onOpen: clearFallback,
+      onLost: startFallback,
+    });
 
     return () => {
       active = false;
       clearFallback();
-      if (source) {
-        source.close();
-      }
+      stopListening();
     };
   }, [applyState, enabled, fallbackPollMs, fetchState]);
 

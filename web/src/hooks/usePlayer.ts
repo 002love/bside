@@ -10,8 +10,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { listenToServer } from '@/lib/appStream';
 import {
-  PLAYER_STREAM_URL,
   PlaybackApiError,
   addToQueue as apiAddToQueue,
   computeInterpolatedPositionMs,
@@ -349,7 +349,6 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     }
 
     let active = true;
-    let source: EventSource | null = null;
 
     const clearFallback = () => {
       if (fallbackTimerRef.current != null) {
@@ -379,43 +378,16 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       }
     };
 
-    if (typeof EventSource !== 'undefined') {
-      try {
-        source = new EventSource(PLAYER_STREAM_URL);
-
-        source.onopen = () => {
-          clearFallback();
-        };
-
-        source.onmessage = (event) => {
-          handleEventData(event.data);
-        };
-
-        source.addEventListener('player', (event) => {
-          handleEventData((event as MessageEvent<string>).data);
-        });
-
-        source.onerror = () => {
-          if (!active) return;
-          if (source && source.readyState === EventSource.CLOSED) {
-            source.close();
-            source = null;
-          }
-          startFallback();
-        };
-      } catch {
-        startFallback();
-      }
-    } else {
-      startFallback();
-    }
+    const stopListening = listenToServer({
+      on: { player: handleEventData },
+      onOpen: clearFallback,
+      onLost: startFallback,
+    });
 
     return () => {
       active = false;
       clearFallback();
-      if (source) {
-        source.close();
-      }
+      stopListening();
     };
   }, [applySnapshot, enabled, fallbackPollMs, fetchSnapshot]);
 

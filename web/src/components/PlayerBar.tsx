@@ -491,7 +491,6 @@ export const PlayerBar = memo(function PlayerBar({
   const { canMove, canChangeModes } = jamButtons(jamState);
   const player = usePlayerStateSafe();
   const listenAlong = useListenAlongStateSafe();
-  const soloist = useSoloist();
   const positionMsRef = useRef(0);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
@@ -525,6 +524,7 @@ export const PlayerBar = memo(function PlayerBar({
   }, [player.seek, player.previous, canSeek]);
 
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const soloist = useSoloist(devicesOpen);
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);

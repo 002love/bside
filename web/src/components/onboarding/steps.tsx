@@ -459,7 +459,7 @@ export function StartStep({
   onSetupPlayer?: () => void;
 }) {
   const { status } = useAutostart();
-  const soloist = useSoloist();
+  const soloist = useSoloist(true);
   const canSetUpPlayer = Boolean(
     soloist.status?.available && soloist.status.supported && !soloist.status.has_key,
   );

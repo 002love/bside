@@ -13,6 +13,7 @@ pub mod pairing;
 pub mod protocol;
 pub mod quality;
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -23,9 +24,10 @@ use librespot_core::session::Session;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, Notify, RwLock, broadcast, watch};
+use tokio::sync::{Mutex, Notify, RwLock, watch};
 
 use crate::db::Database;
+use crate::spotify::server_clock::ServerClock;
 use crate::web::PlayerHub;
 
 use audio_devices::AudioOutputDevice;
@@ -35,6 +37,7 @@ use quality::{AudioQuality, LoudnessNormalization, StreamInfo, StreamLogReader, 
 
 pub const SETTINGS_KEY: &str = "soloist_settings";
 pub const SOLOIST_DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard/soloist";
+const EXIT_FAILURE: i32 = 1;
 const EXIT_EXPIRED: i32 = 10;
 const RECONNECT_WINDOW: Duration = Duration::from_secs(15);
 const MAX_LOG_BYTES: usize = 5 * 1024 * 1024;
@@ -77,9 +80,17 @@ pub struct SoloistSettingsPatch {
     pub device_name: Option<String>,
     pub quality: Option<AudioQuality>,
     pub normalization: Option<LoudnessNormalization>,
+    /// `null` is the system default, which is something else than no change.
+    #[serde(default, deserialize_with = "even_null")]
     pub audio_device: Option<Option<String>>,
     pub exclusive: Option<bool>,
     pub initial_volume: Option<u8>,
+}
+
+fn even_null<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 fn default_initial_volume() -> u8 {
@@ -200,7 +211,6 @@ pub struct SoloistManager {
     http: reqwest::Client,
     demo: bool,
     state: RwLock<SoloistStateSnapshot>,
-    tx: broadcast::Sender<SoloistStateSnapshot>,
     session: RwLock<Option<Session>>,
     player_hub: RwLock<Option<Arc<PlayerHub>>>,
     client: LocalClient,
@@ -247,7 +257,6 @@ impl SoloistManager {
             error: None,
             error_code: None,
         };
-        let (tx, _rx) = broadcast::channel(64);
         let http = reqwest::Client::builder()
             .user_agent(format!("bside/{}", env!("CARGO_PKG_VERSION")))
             .build()
@@ -259,7 +268,6 @@ impl SoloistManager {
             http,
             demo: false,
             state: RwLock::new(snapshot),
-            tx,
             session: RwLock::new(None),
             player_hub: RwLock::new(None),
             client: LocalClient::default(),
@@ -318,14 +326,12 @@ impl SoloistManager {
             error: None,
             error_code: None,
         };
-        let (tx, _rx) = broadcast::channel(32);
         Arc::new(Self {
             root_dir: PathBuf::new(),
             db_path,
             http: reqwest::Client::new(),
             demo: true,
             state: RwLock::new(snapshot),
-            tx,
             session: RwLock::new(None),
             player_hub: RwLock::new(None),
             client: LocalClient::default(),
@@ -348,10 +354,6 @@ impl SoloistManager {
 
     pub async fn snapshot(&self) -> SoloistStateSnapshot {
         self.state.read().await.clone()
-    }
-
-    pub fn subscribe(&self) -> broadcast::Receiver<SoloistStateSnapshot> {
-        self.tx.subscribe()
     }
 
     pub async fn attach_player_hub(self: &Arc<Self>, player: Arc<PlayerHub>) {
@@ -436,6 +438,8 @@ impl SoloistManager {
         let key_bytes = key.into_bytes();
         tokio::task::spawn_blocking(move || install::write_private_atomic(&path, &key_bytes))
             .await??;
+        // A wrong key can look like a broken build, so with a new one every build gets a new try.
+        install::forget_trial(&builds_dir(&self.root_dir)).await;
 
         let next_settings = {
             let mut s = self.state.write().await;
@@ -453,7 +457,6 @@ impl SoloistManager {
             s.settings.clone()
         };
         save_settings(&self.db_path, &next_settings)?;
-        self.broadcast_current().await;
 
         if next_settings.enabled {
             self.restart_supervisor_locked().await;
@@ -498,7 +501,6 @@ impl SoloistManager {
             s.settings.clone()
         };
         save_settings(&self.db_path, &next_settings)?;
-        self.broadcast_current().await;
         Ok(self.snapshot().await)
     }
 
@@ -558,7 +560,6 @@ impl SoloistManager {
         }
 
         save_settings(&self.db_path, &next)?;
-        self.broadcast_current().await;
 
         if !supported {
             return Ok(self.snapshot().await);
@@ -635,6 +636,7 @@ impl SoloistManager {
         }
         let _guard = self.lifecycle.lock().await;
         self.stop_supervisor_locked().await;
+        install::forget_trial(&builds_dir(&self.root_dir)).await;
         // Clear stored Connect session while keeping the saved API key file in `root_dir`.
         let _ = tokio::fs::remove_dir_all(soloist_data_dir(&self.root_dir)).await;
         self.mutate(|s| {
@@ -786,18 +788,9 @@ impl SoloistManager {
     }
 
     async fn mutate(&self, f: impl FnOnce(&mut SoloistStateSnapshot)) -> SoloistStateSnapshot {
-        let snap = {
-            let mut guard = self.state.write().await;
-            f(&mut guard);
-            guard.clone()
-        };
-        let _ = self.tx.send(snap.clone());
-        snap
-    }
-
-    async fn broadcast_current(&self) {
-        let snap = self.state.read().await.clone();
-        let _ = self.tx.send(snap);
+        let mut guard = self.state.write().await;
+        f(&mut guard);
+        guard.clone()
     }
 
     async fn supervisor_loop(self: Arc<Self>, mut stopped: watch::Receiver<bool>) {
@@ -806,12 +799,15 @@ impl SoloistManager {
                 return;
             }
             let message = err.to_string();
+            let code = err
+                .downcast_ref::<StartProblem>()
+                .map_or("soloist_error", |problem| problem.code);
             log::warn!("Soloist supervisor stopped with error: {err:#}");
             self.client.clear();
             self.mutate(|s| {
                 s.phase = SoloistPhase::Error;
                 s.error = Some(message);
-                s.error_code = Some("soloist_error".to_string());
+                s.error_code = Some(code.to_string());
                 s.playback.is_playing = false;
                 s.playback.is_active = false;
             })
@@ -890,6 +886,7 @@ impl SoloistManager {
                         "This Soloist build has expired and Spotify hasn't published a new one yet."
                     );
                 }
+                Ok(ChildOutcome::Refused(problem)) => return Err(problem.into()),
                 Ok(ChildOutcome::Crashed { early }) => {
                     if !early {
                         anyhow::bail!("Soloist stopped unexpectedly. Try restarting the player.");
@@ -961,14 +958,12 @@ impl SoloistManager {
         })
         .await;
 
-        let tx = self.tx.clone();
         let state_arc = Arc::clone(self);
         let progress = move |received: u64, total: u64| {
             if let Ok(mut guard) = state_arc.state.try_write() {
                 guard.phase = SoloistPhase::Downloading;
                 guard.download_received = received;
                 guard.download_total = total;
-                let _ = tx.send(guard.clone());
             }
         };
 
@@ -1062,6 +1057,7 @@ impl SoloistManager {
         // Spawn log reader tasks for stdout & stderr to parse stream quality & ZeroConf port,
         // and write redacted logs to `<data>/soloist-output.log`.
         let (zc_tx, mut zc_rx) = watch::channel::<Option<u16>>(None);
+        let last_words = LastWords::default();
         let (log_stream_tx, mut log_stream_rx) =
             tokio::sync::mpsc::unbounded_channel::<quality::LogStream>();
         let log_file_path = data.join("soloist-output.log");
@@ -1078,6 +1074,7 @@ impl SoloistManager {
                 api_key.to_string(),
                 zc_tx.clone(),
                 log_stream_tx.clone(),
+                last_words.clone(),
             );
         }
         if let Some(stderr) = child.stderr.take() {
@@ -1087,6 +1084,7 @@ impl SoloistManager {
                 api_key.to_string(),
                 zc_tx,
                 log_stream_tx,
+                last_words.clone(),
             );
         }
 
@@ -1097,11 +1095,8 @@ impl SoloistManager {
                     return Ok(StartupWait::Stopped);
                 }
                 if let Some(exit) = child.try_wait()? {
-                    if exit.code() == Some(EXIT_EXPIRED) {
-                        return Ok(StartupWait::Expired);
-                    }
                     log::warn!("Soloist exited during startup with code {:?}", exit.code());
-                    return Ok(StartupWait::EarlyCrash);
+                    return Ok(StartupWait::Exited(exit.code()));
                 }
                 if let Ok(port_text) = tokio::fs::read_to_string(data.join("ws.port")).await
                     && let Ok(port) = port_text.trim().parse::<u16>()
@@ -1134,15 +1129,10 @@ impl SoloistManager {
                 bond.release();
                 return Ok(ChildOutcome::Stopped);
             }
-            StartupWait::Expired => {
+            StartupWait::Exited(code) => {
                 let _ = child.wait().await;
                 bond.release();
-                return Ok(ChildOutcome::Expired);
-            }
-            StartupWait::EarlyCrash => {
-                let _ = child.wait().await;
-                bond.release();
-                return Ok(ChildOutcome::Crashed { early: true });
+                return Ok(how_it_ended(code, true, &last_words).await);
             }
         };
 
@@ -1161,6 +1151,7 @@ impl SoloistManager {
             .await;
         }
 
+        let mut clock = ServerClock::default();
         let mut unproven = true;
         let mut played = false;
         let mut logged_in = false;
@@ -1184,14 +1175,8 @@ impl SoloistManager {
             tokio::select! {
                 _ = stopped.changed() => break Ok(ChildOutcome::Stopped),
                 exit = child.wait() => {
-                    let exit = exit?;
-                    if exit.code() == Some(EXIT_EXPIRED) {
-                        break Ok(ChildOutcome::Expired);
-                    }
-                    let early = !matches!(exit.code(), Some(0 | EXIT_EXPIRED))
-                        && !played
-                        && started.elapsed() < install::TRIAL;
-                    break Ok(ChildOutcome::Crashed { early });
+                    let early = !played && started.elapsed() < install::TRIAL;
+                    break Ok(how_it_ended(exit?.code(), early, &last_words).await);
                 }
                 Some(log_stream) = log_stream_rx.recv() => {
                     let snap = self.mutate(|s| {
@@ -1289,24 +1274,10 @@ impl SoloistManager {
                         Ok(ev) => Some(ev),
                         Err(_) => {
                             // Check whether Soloist itself exited/expired before attempting WS reconnect.
-                            if let Ok(Some(exit)) = child.try_wait() {
-                                if exit.code() == Some(EXIT_EXPIRED) {
-                                    break Ok(ChildOutcome::Expired);
-                                }
-                                let early = !matches!(exit.code(), Some(0 | EXIT_EXPIRED))
-                                    && !played
-                                    && started.elapsed() < install::TRIAL;
-                                break Ok(ChildOutcome::Crashed { early });
-                            }
-                            // Give a dying child a brief moment to report its exit status.
+                            // A dying child needs a brief moment to report its exit status.
                             if let Ok(Ok(exit)) = tokio::time::timeout(Duration::from_millis(250), child.wait()).await {
-                                if exit.code() == Some(EXIT_EXPIRED) {
-                                    break Ok(ChildOutcome::Expired);
-                                }
-                                let early = !matches!(exit.code(), Some(0 | EXIT_EXPIRED))
-                                    && !played
-                                    && started.elapsed() < install::TRIAL;
-                                break Ok(ChildOutcome::Crashed { early });
+                                let early = !played && started.elapsed() < install::TRIAL;
+                                break Ok(how_it_ended(exit.code(), early, &last_words).await);
                             }
                             socket = tokio::time::timeout(Duration::from_secs(5), protocol::connect(port))
                                 .await
@@ -1315,9 +1286,11 @@ impl SoloistManager {
                             None
                         }
                     };
-                    if let Some(ev) = ev {
-                        let kind = ev["type"].as_str().unwrap_or_default();
+                    if let Some(mut ev) = ev {
                         let now = now_ms();
+                        let behind_secs = self.session.read().await.as_ref().map_or(0, Session::time_delta);
+                        protocol::localize(&mut ev, &mut clock, behind_secs.saturating_mul(-1_000), now);
+                        let kind = ev["type"].as_str().unwrap_or_default();
                         let mut became_logged_in = false;
                         let mut became_logged_out = false;
                         let mut became_playing = false;
@@ -1492,15 +1465,93 @@ impl SoloistManager {
 enum StartupWait {
     Port(u16),
     Stopped,
-    Expired,
-    EarlyCrash,
+    Exited(Option<i32>),
 }
 
 enum ChildOutcome {
     Stopped,
     Update(Build),
     Expired,
+    /// It said what is wrong, and another build would say the same.
+    Refused(StartProblem),
     Crashed { early: bool },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct StartProblem {
+    code: &'static str,
+    message: String,
+}
+
+impl std::fmt::Display for StartProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for StartProblem {}
+
+/// The last lines Soloist wrote. They say why it stopped.
+#[derive(Clone, Default)]
+struct LastWords(Arc<std::sync::Mutex<VecDeque<String>>>);
+
+impl LastWords {
+    fn push(&self, line: String) {
+        let mut lines = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() == 40 {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    /// Exit code 1 is every problem that Soloist noticed by itself, from a wrong key to a folder
+    /// that is in use.
+    fn problem(&self) -> StartProblem {
+        let lines = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let said = |text: &str| lines.iter().any(|line| line.contains(text));
+        if said("login failed") {
+            return StartProblem {
+                code: "bad_key",
+                message: "Spotify did not accept the key. Create a new one and paste it here."
+                    .to_string(),
+            };
+        }
+        if said("another session is running") {
+            return StartProblem {
+                code: "in_use",
+                message: "The player is still running from before. Try again in a moment."
+                    .to_string(),
+            };
+        }
+        // After the time, the level and the place in the code: `09:50:11.277 E [/f:1 ] text`.
+        let last = lines.iter().rev().map(|line| match line.split_once("] ") {
+            Some((_, text)) => text.trim(),
+            None => line.trim(),
+        });
+        StartProblem {
+            code: "start_failed",
+            message: match last.into_iter().find(|text| !text.is_empty()) {
+                Some(text) => {
+                    let text: String = text.chars().take(200).collect();
+                    format!("The player could not start. It says: {text}")
+                }
+                None => "The player could not start.".to_string(),
+            },
+        }
+    }
+}
+
+async fn how_it_ended(code: Option<i32>, early: bool, last_words: &LastWords) -> ChildOutcome {
+    match code {
+        Some(EXIT_EXPIRED) => ChildOutcome::Expired,
+        Some(EXIT_FAILURE) if early => {
+            // Its last lines can still be on their way.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            ChildOutcome::Refused(last_words.problem())
+        }
+        Some(0) => ChildOutcome::Crashed { early: false },
+        _ => ChildOutcome::Crashed { early },
+    }
 }
 
 fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
@@ -1509,6 +1560,7 @@ fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     api_key: String,
     zc_tx: watch::Sender<Option<u16>>,
     stream_tx: tokio::sync::mpsc::UnboundedSender<quality::LogStream>,
+    last_words: LastWords,
 ) {
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
@@ -1527,10 +1579,11 @@ fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
             if let Some(stream) = stream_reader.line(&line) {
                 let _ = stream_tx.send(stream);
             }
+            let clean = redact_line(&line, Some(&api_key));
+            last_words.push(clean.clone());
             if written_bytes < MAX_LOG_BYTES
                 && let Some(f) = file.as_mut()
             {
-                let clean = redact_line(&line, Some(&api_key));
                 written_bytes = written_bytes.saturating_add(clean.len() + 1);
                 let _ = f.write_all(clean.as_bytes()).await;
                 let _ = f.write_all(b"\n").await;
@@ -1680,5 +1733,53 @@ fn demo_stream_for(quality: AudioQuality) -> StreamInfo {
             label: "Vorbis 96 kbps".to_string(),
             lossless: false,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_output_goes_back_to_the_system_default() {
+        let dir = std::env::temp_dir().join(format!("bside-soloist-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manager = SoloistManager::new(dir.clone(), dir.join("history.db"));
+        let patch = |json: &str| serde_json::from_str::<SoloistSettingsPatch>(json).unwrap();
+
+        manager.update_settings(patch(r#"{"audio_device":"headphones"}"#)).await.unwrap();
+        let after = manager.update_settings(patch(r#"{"quality":"high"}"#)).await.unwrap();
+        assert_eq!(after.settings.audio_device.as_deref(), Some("headphones"));
+        let after = manager.update_settings(patch(r#"{"audio_device":null}"#)).await.unwrap();
+        assert_eq!(after.settings.audio_device, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_problem_that_soloist_names_is_not_a_broken_build() {
+        let ended = async |lines: &[&str], code: Option<i32>, early: bool| {
+            let words = LastWords::default();
+            lines.iter().for_each(|line| words.push(line.to_string()));
+            how_it_ended(code, early, &words).await
+        };
+        let key = "09:50:11.277 E [/f:1 ] login failed: make sure --api-key is valid";
+        let refused = |outcome| match outcome {
+            ChildOutcome::Refused(problem) => problem,
+            _ => panic!("counted as a crash"),
+        };
+        assert_eq!(refused(ended(&[key, "bye"], Some(1), true).await).code, "bad_key");
+        let busy = "E [/f:1 ] another session is running for data directory";
+        assert_eq!(refused(ended(&[busy], Some(1), true).await).code, "in_use");
+        let other = refused(ended(&["09:50 E [/f:2 ] no such device", ""], Some(1), true).await);
+        assert_eq!(other.message, "The player could not start. It says: no such device");
+
+        assert!(matches!(ended(&[], Some(10), true).await, ChildOutcome::Expired));
+        // Killed by a signal, or by Windows.
+        for code in [None, Some(-1_073_741_819)] {
+            let outcome = ended(&[key], code, true).await;
+            assert!(matches!(outcome, ChildOutcome::Crashed { early: true }));
+        }
+        let outcome = ended(&[], Some(1), false).await;
+        assert!(matches!(outcome, ChildOutcome::Crashed { early: false }));
     }
 }
