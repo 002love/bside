@@ -12,6 +12,7 @@ import {
   artistItems,
   entryItems,
   foldersAt,
+  pinItems,
   type LibraryItem,
 } from '@/components/library/LibraryItems';
 import { EmptyRows, LibraryList, rowWords } from '@/components/library/LibraryList';
@@ -35,6 +36,7 @@ import {
 } from '@/components/library/LibraryTiles';
 import { onStartAnew, recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { useOpenFolders } from '@/components/library/openFolders';
+import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
@@ -136,7 +138,14 @@ function Kept({ view }: { view: LibraryKey }) {
     () => (folder ? entryItems(folder.entries) : itemsOf(view, library.data, saved.data)),
     [folder, view, library.data, saved.data],
   );
-  const sorted = useMemo(() => inOrder(items, order, playedAt ?? NEVER), [items, order, playedAt]);
+  const isStage = useStage();
+  const sorted = useMemo(() => {
+    const all = inOrder(items, order, playedAt ?? NEVER);
+    // There is no panel with the pins on a stage, so they come first here.
+    if (!isStage || folder || !(view === 'library' || view === 'library-playlists')) return all;
+    const onTop = pinItems(library.data?.pins ?? []);
+    return [...onTop, ...all.filter(({ key }) => !pinned.has(key))];
+  }, [items, order, playedAt, isStage, folder, view, library.data, pinned]);
   const hasLiked = view === 'library' && folder === null && library.data !== null;
   const rows = useMemo(
     () =>
@@ -234,6 +243,7 @@ function Kept({ view }: { view: LibraryKey }) {
                 <PlaylistTile
                   card={card}
                   isPinned={isPinned}
+                  pinLabel={isStage ? 'to the top' : 'to the panel'}
                   onPin={() => {
                     (isPinned ? unpinPlaylist(card.uri) : pinPlaylist(card)).catch(tellProblem);
                   }}

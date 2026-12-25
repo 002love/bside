@@ -639,6 +639,8 @@ pub(in crate::web) async fn api_auth_logout(
 
     state.listen_along.handle_disconnect_or_logout().await;
     state.jam.leave().await;
+    // Its songs went to the player of this account.
+    state.party.stop().await;
     state.player.sign_out().await;
     state.library.forget_account().await;
     state.live.set_account_profile(None).await;

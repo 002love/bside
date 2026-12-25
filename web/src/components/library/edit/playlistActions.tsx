@@ -3,6 +3,7 @@ import { FolderInput, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { askDeletePlaylist, askRenamePlaylist } from '@/components/library/edit/dialogs';
 import { askFolder } from '@/components/library/edit/folderRequest';
 import { tellProblem } from '@/components/library/edit/notice';
+import { useStage } from '@/components/library/stage';
 import { useLibrary } from '@/components/library/useLibrary';
 import type { ContextMenuEntry } from '@/components/ui/ContextMenu';
 import { useIsPhone } from '@/hooks/useIsPhone';
@@ -18,6 +19,8 @@ import { DJ_URI, LIKED_SONGS_URI, type PlaylistCard } from '@/types/library';
 export function usePlaylistActions(): (playlist: PlaylistCard) => ContextMenuEntry[] {
   const { data: library } = useLibrary();
   const isPhone = useIsPhone();
+  const isStage = useStage();
+  const hasNoPanel = isPhone || isStage;
   return useCallback(
     (playlist) => {
       const { uri, name } = playlist;
@@ -28,8 +31,8 @@ export function usePlaylistActions(): (playlist: PlaylistCard) => ContextMenuEnt
         actions.push({
           type: 'item',
           id: 'pin',
-          // There is no panel on phones, pins are on top of the library.
-          label: isPinned ? 'Unpin' : isPhone ? 'Pin to the top' : 'Pin to the panel',
+          // Phones and the big record have no panel, pins are on top of the library there.
+          label: isPinned ? 'Unpin' : hasNoPanel ? 'Pin to the top' : 'Pin to the panel',
           icon: isPinned ? <PinOff /> : <Pin />,
           onSelect: () => {
             (isPinned ? unpinPlaylist(uri) : pinPlaylist(playlist)).catch(tellProblem);
@@ -67,6 +70,6 @@ export function usePlaylistActions(): (playlist: PlaylistCard) => ContextMenuEnt
       }
       return actions;
     },
-    [library, isPhone],
+    [library, hasNoPanel],
   );
 }

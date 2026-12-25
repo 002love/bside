@@ -1,4 +1,5 @@
 import { Children, isValidElement, type ReactNode } from 'react';
+import { useEntryMenu } from '@/components/library/edit/folderMenu';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import {
@@ -11,6 +12,7 @@ import {
   TileShade,
 } from '@/components/library/LibraryTileParts';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
+import { thingEntries } from '@/components/library/ThingMenu';
 import { usePlay } from '@/components/library/usePlay';
 import { cn } from '@/lib/utils';
 
@@ -25,12 +27,13 @@ export interface TileProps {
 
 /** Something to open or play in a grid: a cover with its name below. */
 export function Tile({ uri, kind, name, detail, imageUrl }: TileProps) {
-  const { open } = useLibraryNav();
+  const { open, showRebuilt } = useLibraryNav();
+  const { menuOf, menu } = useEntryMenu();
   const { isFrom, isPlaying, playThing } = usePlay();
   const isPlayingThis = isPlaying && isFrom(uri);
   const isRound = kind === 'artist';
-  return (
-    <div className={TILE}>
+  const tile = (
+    <div className={TILE} {...menuOf(() => thingEntries(uri, showRebuilt))}>
       <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
         <span className={cn('relative block rounded-[4px]', isRound && 'rounded-full', COVER_FOCUS)}>
           <ThingArt kind={kind} imageUrl={imageUrl} isStill className="aspect-square w-full" />
@@ -43,6 +46,12 @@ export function Tile({ uri, kind, name, detail, imageUrl }: TileProps) {
         <TilePlay name={name} isPlaying={isPlayingThis} onPlay={() => playThing(uri)} />
       </span>
     </div>
+  );
+  return (
+    <>
+      {tile}
+      {menu}
+    </>
   );
 }
 

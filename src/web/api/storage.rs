@@ -69,7 +69,7 @@ async fn look(
         Some(soloist) => {
             let state = soloist.snapshot().await;
             let bytes = soloist.cache_bytes().await;
-            (state.has_key || bytes > 0).then(|| Kept {
+            (state.has_key || bytes > 0).then_some(Kept {
                 bytes,
                 limit_mb: state.settings.cache_limit_mb,
                 limits_mb: &CACHE_LIMITS_MB,

@@ -387,9 +387,13 @@ impl Database {
             .map(|(_, row)| row)
             .collect();
 
-        let active_days = active_date_set.len() as i64;
+        // The last 30 days begin in the middle of a day, so they touch 31 of them.
+        let most_days = days.unwrap_or(i64::MAX);
+        let active_days = (active_date_set.len() as i64).min(most_days);
         let (longest_streak_days, current_streak_days) =
             compute_streaks(&active_date_set, today);
+        let longest_streak_days = longest_streak_days.min(most_days);
+        let current_streak_days = current_streak_days.min(most_days);
 
         let mut sess_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let sess_user_clause =

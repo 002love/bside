@@ -369,12 +369,16 @@ export async function prefetchResource<T>(
   );
 }
 
+/** Changes wait for each other, so one that never ends would hold up all that follow. */
+const LONGEST_CHANGE_MS = 60_000;
+
 /** Sends a change. Rejects with a {@link ResourceError} if the server refuses it. */
 export async function sendChange<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(LONGEST_CHANGE_MS),
   });
   if (!res.ok) throw await refusal(res);
   return (await res.json()) as T;
