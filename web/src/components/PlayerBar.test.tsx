@@ -6,7 +6,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import type { UseJamResult } from '@/hooks/useJam';
 import type { UsePlayerResult } from '@/hooks/usePlayer';
 import type { JamState } from '@/types/jam';
-import { PlayerBar } from './PlayerBar';
+import { PlayerBar, type PlayerBarProps } from './PlayerBar';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,11 +46,17 @@ vi.mock('@/components/ListenAlongControls', () => ({ ListenAlongSettingsFields: 
 let container: HTMLDivElement;
 let root: Root;
 
-const render = () =>
+const render = (props: Partial<PlayerBarProps> = {}) =>
   act(() =>
     root.render(
       <TooltipProvider>
-        <PlayerBar avatarMap={{}} onToggleNowPlaying={() => {}} onToggleLyrics={() => {}} />
+        <PlayerBar
+          avatarMap={{}}
+          onToggleNowPlaying={() => {}}
+          onToggleLyrics={() => {}}
+          onToggleQueue={() => {}}
+          {...props}
+        />
       </TooltipProvider>,
     ),
   );
@@ -136,11 +142,11 @@ describe('PlayerBar', () => {
 
   it('opens one popover at a time and closes it when its button is gone at a new width', () => {
     render();
-    click('Playback queue');
-    expect(popover('Playback queue')).not.toBeNull();
+    click('Change volume');
+    expect(popover('Volume')).not.toBeNull();
     click('Spotify devices');
     expect(popover('Spotify Connect devices')).not.toBeNull();
-    expect(byLabel('Playback queue')?.getAttribute('aria-expanded')).toBe('false');
+    expect(byLabel('Change volume')?.getAttribute('aria-expanded')).toBe('false');
 
     const button = byLabel('Spotify devices') as HTMLElement;
     button.getClientRects = () => [{}] as unknown as DOMRectList;
@@ -150,6 +156,73 @@ describe('PlayerBar', () => {
     button.getClientRects = () => [] as unknown as DOMRectList;
     act(() => void window.dispatchEvent(new Event('resize')));
     expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('opens the queue in the panel, unless the page shows it already', () => {
+    const onToggleQueue = vi.fn();
+    render({ onToggleQueue });
+    click('Spotify devices');
+    click('Playback queue');
+    expect(onToggleQueue).toHaveBeenCalledOnce();
+    expect(byLabel('Spotify devices')!.getAttribute('aria-expanded')).toBe('false');
+    expect(byLabel('Playback queue')!.getAttribute('aria-expanded')).toBe('false');
+    expect(byLabel('Playback queue')!.hasAttribute('aria-controls')).toBe(false);
+
+    render({ onToggleQueue, queueOpen: true });
+    expect(byLabel('Playback queue')!.getAttribute('aria-expanded')).toBe('true');
+    expect(byLabel('Playback queue')!.getAttribute('aria-controls')).toBe('side-panel');
+    expect(byLabel('Playback queue')!.className.split(' ')).toContain('text-white');
+
+    render({ onToggleQueue: undefined });
+    expect(byLabel('Playback queue')).toBeNull();
+  });
+
+  it('leads from the song to its album and to everybody on it', () => {
+    const onOpenThing = vi.fn();
+    const links = () => [...container.querySelectorAll<HTMLElement>('[role="link"]')];
+    player = {
+      ...player,
+      track: {
+        ...TRACK,
+        album: { uri: 'spotify:album:charm', name: 'Charm' },
+        artists: [
+          { uri: 'spotify:artist:clairo', name: 'Clairo' },
+          { uri: 'spotify:artist:mac', name: 'Mac' },
+        ],
+        all_artists: 'Clairo, Mac',
+      },
+    } as unknown as Partial<UsePlayerResult>;
+    render({ onOpenThing });
+    expect(links().map((el) => el.textContent)).toEqual(['Pier 4', 'Clairo', 'Mac']);
+    expect(container.textContent).toContain('Clairo, Mac');
+    act(() => links()[0].click());
+    act(() => links()[1].click());
+    act(() => {
+      links()[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onOpenThing.mock.calls.flat()).toEqual([
+      'spotify:album:charm',
+      'spotify:artist:clairo',
+      'spotify:artist:mac',
+    ]);
+  });
+
+  it('has no links for episodes and files, which have no pages', () => {
+    player = {
+      ...player,
+      track: {
+        ...TRACK,
+        uri: 'spotify:episode:1',
+        item_type: 'episode',
+        album: { uri: 'spotify:show:1', name: 'A show' },
+        artists: [{ uri: '', name: 'A host' }],
+        all_artists: 'A host',
+      },
+    } as unknown as Partial<UsePlayerResult>;
+    render({ onOpenThing: () => {} });
+    expect(container.querySelector('[role="link"]')).toBeNull();
+    expect(container.textContent).toContain('Pier 4');
+    expect(container.textContent).toContain('A host');
   });
 
   it.each([
@@ -218,18 +291,16 @@ describe('PlayerBar', () => {
   });
 
   it('only offers what works for somebody in a Jam', () => {
-    const song = (name: string) => ({ uri: `spotify:track:${name}`, name, artist_name: 'Clairo' });
     const state = {
       role: 'member',
       connection: 'online',
       name: 'Maya’s Jam',
       people: [],
-      queue: [{ ...song('For everyone'), id: 1 }],
+      queue: [],
       track: null,
       sync: 'in_sync',
       can_control: false,
     } as unknown as JamState;
-    player = { ...player, queueNext: [song('Only mine')] } as unknown as Partial<UsePlayerResult>;
     const show = (more: Partial<JamState>) => {
       const jam = { state: { ...state, ...more }, isOn: true, rejoin: vi.fn() };
       act(() =>
@@ -258,14 +329,10 @@ describe('PlayerBar', () => {
     show({ can_control: true });
     expect(locked()).toEqual(['Enable shuffle', 'Enable repeat']);
     expect(canSeek()).toBe(true);
-    click('Playback queue');
-    expect(popover('Playback queue')!.textContent).toContain('For everyone');
     // Whoever left has a player of their own again.
     show({ sync: 'stepped_out' });
     expect(locked()).toEqual([]);
     expect(canSeek()).toBe(true);
-    expect(popover('Playback queue')!.textContent).toContain('Only mine');
-    expect(popover('Playback queue')!.textContent).not.toContain('For everyone');
     show({ role: 'host', can_control: true });
     expect(locked()).toEqual([]);
   });

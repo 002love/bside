@@ -1,0 +1,352 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryProvider, type LibraryPeople } from '@/components/library/LibraryNav';
+import type { UseJamResult } from '@/hooks/useJam';
+import type { SideTab } from '@/hooks/useSidePanel';
+import { clearResourceCache } from '@/lib/resourceCache';
+import type { ListenRecord, LiveFriendItem } from '@/types/api';
+import type { JamState } from '@/types/jam';
+import type { PartyHostState } from '@/types/party';
+import { SidePanel, type SidePanelProps } from './SidePanel';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const SELF = 'spotify:user:robin';
+const MIN = 60_000;
+
+const song = (id: string) => ({
+  uri: `spotify:track:${id}`,
+  name: id,
+  artist_name: `${id} artist`,
+  cover_url: null,
+});
+
+const play = vi.fn();
+const refresh = vi.fn(() => Promise.resolve(null));
+let player: Record<string, unknown>;
+const listenAlong = {
+  isFollowing: (uri: string) => uri === 'spotify:user:maya',
+  toggle: vi.fn(),
+};
+vi.mock('@/headless', () => ({
+  usePlayerState: () => player,
+  useListenAlongState: () => listenAlong,
+}));
+
+const friend = (name: string, playing: boolean, minutesAgo: number): LiveFriendItem =>
+  ({
+    user_uri: `spotify:user:${name}`,
+    user_name: name,
+    user_image_url: null,
+    playing,
+    timestamp_ms: Date.now() - minutesAgo * MIN,
+    track_uri: `spotify:track:${name}`,
+    track_name: `${name}s song`,
+    all_artists: 'Somebody',
+    cover_url: null,
+    context_uri: null,
+    context_type: null,
+    context_name: null,
+    spotify_url: '',
+  }) as LiveFriendItem;
+
+const record = (id: number, minutesAgo: number): ListenRecord =>
+  ({
+    id,
+    played_at_ms: Date.now() - minutesAgo * MIN,
+    track_uri: `spotify:track:${id}`,
+    track_name: `Song ${id}`,
+    artist_name: 'Artist',
+    all_artists: 'Artist',
+    artist_uri: null,
+    album_uri: null,
+    context_uri: null,
+    cover_url: null,
+    spotify_url: '',
+  }) as ListenRecord;
+
+const NO_JAM = { state: null, isOn: false } as unknown as UseJamResult;
+const party = (guests: number, requests: unknown[] = []) =>
+  ({ requests, stats: { active_guests: guests } }) as unknown as PartyHostState;
+
+let container: HTMLDivElement;
+let root: Root;
+let people: LibraryPeople;
+let history: ListenRecord[];
+let asked: URL[];
+let reachEnd: () => void;
+const open = vi.fn();
+const onOpenJam = vi.fn();
+const onOpenParty = vi.fn();
+const onTabChange = vi.fn();
+const onClose = vi.fn();
+
+const render = (tab: SideTab, more: Partial<SidePanelProps> = {}, refreshTick = 0) =>
+  act(async () =>
+    root.render(
+      <LibraryProvider
+        nav={{ selfUri: SELF, refreshTick, open, showRebuilt: () => {} }}
+        people={people}
+      >
+        <SidePanel
+          tab={tab}
+          onTabChange={onTabChange}
+          onClose={onClose}
+          jam={NO_JAM}
+          party={null}
+          onOpenParty={onOpenParty}
+          onOpenJam={onOpenJam}
+          {...more}
+        />
+      </LibraryProvider>,
+    ),
+  );
+
+/** The tab one looks at. The others are still there, but hidden. */
+const shown = () =>
+  [...container.querySelectorAll<HTMLElement>('[role="tabpanel"]')].find(
+    (el) => el.style.display !== 'none',
+  )!;
+const text = () => shown().textContent!;
+const button = (words: string) =>
+  [...shown().querySelectorAll('button')].find((el) => el.textContent!.includes(words));
+const click = (el: Element | undefined | null) => act(async () => (el as HTMLElement).click());
+const rightClick = (el: Element | undefined) =>
+  act(async () => void el!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+const menu = () =>
+  [...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent!.trim());
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  clearResourceCache();
+  player = {
+    snapshot: { queued: 1 },
+    queueNext: [song('Nights'), song('Myth'), song('Alison')],
+    context: { uri: 'spotify:playlist:gold', name: 'golden hour', context_type: 'playlist' },
+    track: null,
+    play,
+    refresh,
+  };
+  people = { liveFriends: [], friends: [], avatarMap: {} };
+  history = [record(2, 4), record(1, 90)];
+  asked = [];
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(input, 'http://bside');
+    asked.push(url);
+    const offset = Number(url.searchParams.get('offset'));
+    const limit = Number(url.searchParams.get('limit'));
+    const items = history.slice(offset, offset + limit);
+    const page = { items, total: history.length, limit, offset, has_more: offset + limit < history.length };
+    return new Response(JSON.stringify(page));
+  });
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        reachEnd = () => callback([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+describe('the head', () => {
+  it('has three tabs and a way to close it', async () => {
+    await render('queue');
+    const tabs = [...container.querySelectorAll('[role="tab"]')];
+    expect(tabs.map((el) => el.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
+    await act(async () => {
+      tabs[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    expect(onTabChange).toHaveBeenCalledWith('friends');
+    await click(container.querySelector('[aria-label="Close"]'));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the queue', () => {
+  it('says what was added and what follows from where, and plays what is pressed', async () => {
+    await render('queue');
+    expect(text()).toMatch(/^Added by handNights.*Next from golden hourMyth.*Alison/);
+    await click(button('Myth'));
+    expect(play).toHaveBeenCalledWith({ track_uri: 'spotify:track:Myth' });
+    await click(shown().querySelector('[role="link"]'));
+    expect(open).toHaveBeenCalledWith('spotify:playlist:gold');
+  });
+
+  it('looks for news whenever it is shown', async () => {
+    await render('friends');
+    expect(refresh).not.toHaveBeenCalled();
+    await render('queue');
+    await render('history');
+    await render('queue');
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('says so in one line when nothing is there', async () => {
+    player = { ...player, queueNext: [], context: null };
+    await render('queue');
+    expect(text()).toMatch(/^Nothing is up next\./);
+  });
+
+  it('shows the guest who added a song, and leads to the party', async () => {
+    const request = {
+      track_uri: 'spotify:track:Nights',
+      guest_name: 'Jordan',
+      status: 'pending',
+      queued_at_ms: 1,
+    };
+    await render('queue', { party: party(1, [request]) });
+    expect(button('Nights')!.textContent).toContain('Added by Jordan');
+    expect(button('Party queue')!.textContent).toContain('1 guest');
+    expect(button('Jam')).toBeUndefined();
+    await click(button('Party queue'));
+    expect(onOpenParty).toHaveBeenCalledOnce();
+    await render('queue', { party: party(2) });
+    expect(button('Party queue')!.textContent).toContain('2 guests');
+  });
+
+  it('offers a Jam and a party while there is neither', async () => {
+    await render('queue');
+    await click(button('Listen together in a Jam'));
+    await click(button('Let guests add songs'));
+    expect(onOpenJam).toHaveBeenCalledOnce();
+    expect(onOpenParty).toHaveBeenCalledOnce();
+  });
+
+  it('is the one of the Jam while everyone hears it, and then only shows the songs', async () => {
+    const state = {
+      role: 'member',
+      sync: 'in_sync',
+      people: [],
+      queue: [{ ...song('For everyone'), id: 1, added_by: 'Maya', is_mine: false }],
+    } as unknown as JamState;
+    const jam = (more: Partial<JamState>) =>
+      ({ state: { ...state, ...more }, isOn: true }) as unknown as UseJamResult;
+    await render('queue', { jam: jam({}) });
+    expect(text()).toContain('For everyone');
+    expect(text()).toContain('Added by Maya');
+    expect(text()).not.toContain('Nights');
+    expect(button('For everyone')).toBeUndefined();
+    expect(button('Let guests')).toBeUndefined();
+    await click(button('Open the Jam'));
+    expect(onOpenJam).toHaveBeenCalledOnce();
+
+    // Whoever left has a player of their own again.
+    await render('queue', { jam: jam({ sync: 'stepped_out' }) });
+    expect(text()).not.toContain('For everyone');
+    expect(button('Nights')).toBeDefined();
+  });
+});
+
+describe('friends', () => {
+  it('lists who plays, then the others by how long ago that was', async () => {
+    const live = [friend('kiki', true, 2), friend('maya', true, 1)];
+    people = {
+      ...people,
+      liveFriends: live,
+      friends: [friend('noor', false, 70), ...live, friend('ren', false, 12)],
+    };
+    await render('friends');
+    const rows = [...shown().querySelectorAll('button')].map((el) => el.textContent);
+    expect(rows.map((row) => /kiki|maya|ren|noor/.exec(row!)![0])).toEqual([
+      'kiki',
+      'maya',
+      'ren',
+      'noor',
+    ]);
+    expect(rows[0]).toContain('kikis song, Somebody');
+    expect(rows[2]).toContain('rens song, 12 min ago');
+    expect(rows[3]).toContain('noors song, 1 h ago');
+    expect(button('maya')!.querySelector('[aria-label="You listen along"]')).not.toBeNull();
+    expect(button('kiki')!.querySelector('[aria-label="You listen along"]')).toBeNull();
+  });
+
+  it('opens their page, and has the menu with a right click', async () => {
+    const kiki = friend('kiki', true, 2);
+    people = { ...people, liveFriends: [kiki], friends: [kiki] };
+    await render('friends');
+    await click(button('kiki'));
+    expect(open).toHaveBeenCalledWith('spotify:user:kiki');
+    await rightClick(button('kiki'));
+    expect(menu().slice(0, 4)).toEqual([
+      'Play',
+      'Add to queue',
+      'Listen along with kiki',
+      'Open kiki',
+    ]);
+  });
+
+  it('says so in one line when nobody is there', async () => {
+    await render('friends');
+    expect(text()).toBe('None of your friends are here yet.');
+  });
+});
+
+describe('the history', () => {
+  it('asks for what the account itself played, only when it is shown', async () => {
+    await render('queue');
+    expect(asked).toEqual([]);
+    await render('history');
+    expect(asked).toHaveLength(1);
+    expect(asked[0].searchParams.get('users')).toBe(SELF);
+    expect(text()).toBe('Song 2Artist4 minSong 1Artist1 h');
+    await click(button('Song 1'));
+    expect(play).toHaveBeenCalledWith({ track_uri: 'spotify:track:1' });
+    await rightClick(button('Song 1'));
+    expect(menu().slice(0, 2)).toEqual(['Play', 'Add to queue']);
+  });
+
+  it('puts a song that comes in on top, and leaves those who have scrolled where they are', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await render('history');
+    const scroller = shown().firstElementChild as HTMLElement;
+    scroller.scrollTop = 40;
+    history = [record(3, 0), ...history];
+    await render('history', {}, 1);
+    expect(text()).toMatch(/^Song 3Artistnow/);
+    expect(scroller.scrollTop).toBe(90);
+  });
+
+  it('asks for more near the end until there is no more', async () => {
+    history = Array.from({ length: 70 }, (_, index) => record(100 - index, index));
+    await render('history');
+    await act(async () => reachEnd());
+    expect(asked.map((url) => url.searchParams.get('offset'))).toEqual(['0', '50']);
+    const list = shown().querySelector<HTMLElement>('[style*="height"]')!;
+    expect(list.style.height).toBe(`${70 * 50}px`);
+    await act(async () => reachEnd());
+    expect(asked).toHaveLength(2);
+  });
+
+  it('counts the minutes on its own', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      history = [record(1, 4)];
+      await render('history');
+      expect(text()).toContain('4 min');
+      act(() => void vi.advanceTimersByTime(MIN));
+      expect(text()).toContain('5 min');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says so in one line when there is nothing', async () => {
+    history = [];
+    await render('history');
+    expect(text()).toBe('What you play shows up here.');
+  });
+});

@@ -12,7 +12,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, ArrowUpRight, AudioLines, Check, ExternalLink, Loader2, QrCode } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Check, ExternalLink, Loader2 } from 'lucide-react';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
@@ -21,6 +22,9 @@ import { JamStrip } from '@/components/jam/JamStrip';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { PixelEq } from '@/components/PixelEq';
+import { SIDE_PANEL_ID } from '@/components/side/panelId';
+import { canOpenContext } from '@/components/side/playsFrom';
+import { ArtistLinks, SongTitleLink } from '@/components/side/ThingLink';
 import {
   CloseIcon,
   CollapseIcon,
@@ -59,11 +63,7 @@ import {
   formatListenAlongError,
   formatListenAlongStatus,
 } from '@/lib/listenAlongUi';
-import {
-  cn,
-  formatDuration,
-  isInspectableContext,
-} from '@/lib/utils';
+import { cn, formatDuration } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 import type { RepeatMode } from '@/types/player';
 
@@ -118,7 +118,7 @@ export interface PlayerBarProps {
   liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenListenAlong?: () => void;
-  /** Guests in the running party, or null when there is none. */
+  /** These two are not used here any more: the queue has moved to the panel on the right. */
   partyGuests?: number | null;
   onOpenParty?: () => void;
   jam?: UseJamResult;
@@ -185,12 +185,6 @@ const BAR_BUTTON_BASE = cn(
 const BAR_BUTTON = cn(BAR_BUTTON_BASE, 'w-10 shrink-0 @dock/bar:w-9');
 /** The same with a word or number next to the icon. */
 const BAR_BUTTON_LABELED = cn(BAR_BUTTON_BASE, 'min-w-10 px-2 @dock/bar:min-w-9');
-
-/** What to do with the queue besides looking at it. */
-const QUEUE_ACTION = cn(
-  'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] font-medium text-white hover:bg-white/[0.06]',
-  FOCUS_RING,
-);
 
 const SEEK_TIME = 'min-w-10 shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]';
 
@@ -475,8 +469,6 @@ export const PlayerBar = memo(function PlayerBar({
   liveFriends = [],
   onSelectPlaylist,
   onOpenListenAlong,
-  partyGuests = null,
-  onOpenParty,
   jam,
   jamOpen = false,
   onOpenJam,
@@ -486,13 +478,17 @@ export const PlayerBar = memo(function PlayerBar({
   immersive = false,
   immersiveHidden = false,
   immersiveTopSlot = null,
+  queueOpen = false,
+  onToggleQueue,
+  onOpenThing,
   onPopoverOpenChange,
 }: PlayerBarProps) {
   const jamState = jam?.isOn ? jam.state : null;
-  const { areForEveryone, canMove, canChangeModes } = jamButtons(jamState);
+  const { canMove, canChangeModes } = jamButtons(jamState);
   const player = usePlayerStateSafe();
   const listenAlong = useListenAlongStateSafe();
   const positionMsRef = useRef(0);
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const track = player.track;
   const activeDevice = player.activeDevice;
@@ -523,10 +519,6 @@ export const PlayerBar = memo(function PlayerBar({
     }
   }, [player.seek, player.previous, canSeek]);
 
-  // Songs somebody added come first. What follows them is up to the host's Spotify.
-  const queueNext = jamState && areForEveryone ? jamState.queue : player.queueNext;
-
-  const [queueOpen, setQueueOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
@@ -537,7 +529,6 @@ export const PlayerBar = memo(function PlayerBar({
   const [laCustomInput, setLaCustomInput] = useState('');
   const [laCustomBusy, setLaCustomBusy] = useState(false);
 
-  const queueBtnRef = useRef<HTMLButtonElement>(null);
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
   const laStripBtnRef = useRef<HTMLButtonElement>(null);
@@ -547,13 +538,7 @@ export const PlayerBar = memo(function PlayerBar({
   const refreshPlayerRef = useRef(player.refresh);
   refreshPlayerRef.current = player.refresh;
 
-  // Silently refresh player/devices/queue when Queue or Devices popover opens
-  useEffect(() => {
-    if (queueOpen) {
-      void refreshPlayerRef.current();
-    }
-  }, [queueOpen]);
-
+  // Silently refresh the devices when their popover opens
   useEffect(() => {
     if (devicesOpen) {
       void refreshPlayerRef.current();
@@ -776,16 +761,6 @@ export const PlayerBar = memo(function PlayerBar({
 
   const contextLabel = getContextLabel(player.context);
 
-  const canOpenContext = Boolean(
-    player.context?.uri &&
-      onSelectPlaylist &&
-      isInspectableContext(player.context.context_type, player.context.uri) &&
-      (player.context.context_type === 'playlist' ||
-        player.context.context_type === 'album' ||
-        player.context.uri.includes(':playlist:') ||
-        player.context.uri.includes(':album:')),
-  );
-
   const renderVolumeSlider = (widthClass: string) => (
     <div
       role="slider"
@@ -836,7 +811,7 @@ export const PlayerBar = memo(function PlayerBar({
     </div>
   );
 
-  const anyPopoverOpen = queueOpen || devicesOpen || laPopoverOpen || volumeOpen || textOpen;
+  const anyPopoverOpen = devicesOpen || laPopoverOpen || volumeOpen || textOpen;
   useEffect(() => {
     onPopoverOpenChange?.(anyPopoverOpen);
   }, [anyPopoverOpen, onPopoverOpenChange]);
@@ -862,7 +837,6 @@ export const PlayerBar = memo(function PlayerBar({
           : 'text-[var(--ink-secondary)] hover:text-white',
     );
   const closePopovers = () => {
-    setQueueOpen(false);
     setDevicesOpen(false);
     setLaPopoverOpen(false);
     setVolumeOpen(false);
@@ -980,26 +954,27 @@ export const PlayerBar = memo(function PlayerBar({
         </button>
       </InfoTooltip>
 
-      <InfoTooltip
-        content="Queue"
-        side={sideTooltipSide}
-        className={cn('shrink-0', !actionsInTopSlot && 'hidden @min-[30rem]/bar:inline-flex')}
-      >
-        <button
-          ref={queueBtnRef}
-          type="button"
-          onClick={() => {
-            const next = !queueOpen;
-            closePopovers();
-            setQueueOpen(next);
-          }}
-          aria-label="Playback queue"
-          aria-expanded={queueOpen}
-          className={barButton(queueOpen)}
+      {onToggleQueue && (
+        <InfoTooltip
+          content={queueOpen ? 'Hide queue' : 'Queue'}
+          side={sideTooltipSide}
+          className={cn('shrink-0', !actionsInTopSlot && 'hidden @min-[30rem]/bar:inline-flex')}
         >
-          <QueueIcon />
-        </button>
-      </InfoTooltip>
+          <button
+            type="button"
+            onClick={() => {
+              closePopovers();
+              onToggleQueue();
+            }}
+            aria-label="Playback queue"
+            aria-expanded={queueOpen}
+            aria-controls={queueOpen ? SIDE_PANEL_ID : undefined}
+            className={barButton(queueOpen)}
+          >
+            <QueueIcon />
+          </button>
+        </InfoTooltip>
+      )}
 
       {/* The device name takes the room that is left and is cut only when there is none. */}
       <InfoTooltip
@@ -1303,7 +1278,23 @@ export const PlayerBar = memo(function PlayerBar({
         {immersive ? (
           <div aria-hidden="true" className="max-sm:hidden" />
         ) : (
-          <div className="relative flex min-w-0 items-center gap-3 @wide/bar:gap-3.5 @wide/bar:pr-5">
+          <div
+            className="relative flex min-w-0 items-center gap-3 @wide/bar:gap-3.5 @wide/bar:pr-5"
+            onContextMenu={(event) => {
+              if (!track) return;
+              openTrackMenu(event, {
+                trackUri: track.uri,
+                trackName: track.name,
+                spotifyUrl: track.spotify_url,
+                artists: track.artists,
+                album: track.album,
+                contextUri: player.context?.uri,
+                contextType: player.context?.context_type,
+                contextLabel,
+                onSelectPlaylist,
+              });
+            }}
+          >
             {/* Mini player: tapping it opens the fullscreen view, like Spotify */}
             {onToggleNowPlaying && (
               <button
@@ -1327,26 +1318,23 @@ export const PlayerBar = memo(function PlayerBar({
                 />
 
                 <div className="min-w-0 flex-1">
-                  <a
-                    href={track.spotify_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block w-fit max-w-full truncate text-[14px] leading-5 font-semibold text-white hover:underline focus-visible:underline focus-visible:outline-none"
-                    title={`${track.name} — Open in Spotify`}
+                  <div
+                    className="w-fit max-w-full truncate text-[14px] leading-5 font-semibold text-white"
+                    title={track.name}
                   >
-                    {track.name}
-                  </a>
+                    <SongTitleLink track={track} onOpen={onOpenThing} />
+                  </div>
 
                   <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[18px]">
                     <span className="truncate text-[var(--ink-secondary)]" title={track.all_artists}>
-                      {track.all_artists}
+                      <ArtistLinks track={track} onOpen={onOpenThing} />
                     </span>
-                    {contextLabel && canOpenContext && player.context?.uri ? (
+                    {contextLabel && onSelectPlaylist && canOpenContext(player.context) ? (
                       <button
                         type="button"
-                        onClick={() => onSelectPlaylist?.(player.context!.uri)}
+                        onClick={() => onSelectPlaylist(player.context!.uri)}
                         className="hidden max-w-[45%] shrink-0 cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
-                        title={`Inspect ${contextLabel}`}
+                        title={`Open ${contextLabel}`}
                       >
                         from {contextLabel}
                       </button>
@@ -1588,6 +1576,8 @@ export const PlayerBar = memo(function PlayerBar({
       {/* Mini player: thin progress line along the bottom edge */}
       {!immersive && track && <MiniProgressLine accentColor={palette.accent} />}
 
+      {contextMenu}
+
       {/* Volume popover, where the slider doesn't fit in the bar */}
       <PopoverSurface
         open={volumeOpen}
@@ -1633,150 +1623,6 @@ export const PlayerBar = memo(function PlayerBar({
         anchorRef={textBtnRef}
         isFullscreen
       />
-
-      {/* Queue Popover */}
-      <PopoverSurface
-        open={queueOpen}
-        onClose={() => setQueueOpen(false)}
-        anchorRef={queueBtnRef}
-        sideOffset={popoverOffset}
-        preferredWidth={336}
-        align="end"
-        aria-label="Playback queue"
-        className="flex flex-col overflow-hidden"
-      >
-        {queueOpen && (
-          <>
-            <div className="flex items-baseline justify-between px-4 pt-3.5 pb-1.5">
-              <span className="text-[13px] font-semibold tracking-tight text-white">Queue</span>
-              {queueNext.length > 0 && (
-                <span className="font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-                  {queueNext.length}
-                </span>
-              )}
-            </div>
-
-            <div className="max-h-[380px] overflow-y-auto px-2 pb-2.5">
-              {track && (
-                <div className="pb-2">
-                  <div className="px-2 pb-1 text-[12px] font-medium text-[var(--ink-muted)]">
-                    Now playing
-                  </div>
-                  <div className="flex items-center gap-2.5 rounded-[8px] px-2 py-1.5">
-                    <CoverArt
-                      src={track.cover_url}
-                      alt={track.name}
-                      size="sm"
-                      className="h-9 w-9 rounded-[6px]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="truncate text-xs font-semibold"
-                        style={{ color: palette.accent }}
-                      >
-                        {track.name}
-                      </div>
-                      <div className="truncate text-[12px] text-[var(--ink-secondary)]">
-                        {track.all_artists}
-                      </div>
-                    </div>
-                    <PixelEq
-                      active={isActivelyPlaying}
-                      color={palette.accent}
-                      className="h-2.5 shrink-0"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {track && <div className="mx-2 mb-2.5 h-px bg-white/[0.06]" />}
-
-              <div>
-                <div className="px-2 pb-1 text-[12px] font-medium text-[var(--ink-muted)]">
-                  Next up
-                </div>
-                {queueNext.length === 0 ? (
-                  <p className="px-2 py-5 text-center text-xs text-[var(--ink-muted)]">
-                    Nothing queued. Add songs from a friend, your history or a playlist.
-                  </p>
-                ) : (
-                  <div className="space-y-0.5">
-                    {queueNext.map((item, idx) => (
-                      <button
-                        key={`${item.uri}-${idx}`}
-                        type="button"
-                        disabled={areForEveryone}
-                        onClick={() => {
-                          void player.play({ track_uri: item.uri });
-                        }}
-                        className="tactile-press group flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06] disabled:pointer-events-none"
-                      >
-                        <CoverArt
-                          src={item.cover_url}
-                          alt={item.name}
-                          size="sm"
-                          disableCrossfade
-                          className="h-8 w-8 rounded-[5px]"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-white">
-                            {item.name}
-                          </div>
-                          <div className="truncate text-[12px] text-[var(--ink-secondary)]">
-                            {item.artist_name}
-                          </div>
-                        </div>
-                        {item.duration_ms != null && item.duration_ms > 0 && (
-                          <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
-                            {formatDuration(item.duration_ms)}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            {(jamState || partyGuests == null) && onOpenJam && (
-              <div className={cn('border-t border-white/[0.06] p-2', !jamState && 'pb-0')}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQueueOpen(false);
-                    onOpenJam();
-                  }}
-                  className={QUEUE_ACTION}
-                >
-                  <AudioLines className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" />
-                  {jamState ? 'Open the Jam' : 'Listen together in a Jam'}
-                </button>
-              </div>
-            )}
-            {onOpenParty && !jamState && (
-              <div className={cn('p-2', partyGuests == null ? 'pt-0' : 'border-t border-white/[0.06]')}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQueueOpen(false);
-                    onOpenParty();
-                  }}
-                  className={QUEUE_ACTION}
-                >
-                  <QrCode className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" />
-                  <span className="flex-1">
-                    {partyGuests == null ? 'Let guests add songs' : 'Party queue'}
-                  </span>
-                  {partyGuests != null && (
-                    <span className="text-[var(--ink-secondary)] tabular-nums">
-                      {partyGuests} {partyGuests === 1 ? 'guest' : 'guests'}
-                    </span>
-                  )}
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </PopoverSurface>
 
       {/* Devices Popover */}
       <PopoverSurface
