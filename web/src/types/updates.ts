@@ -25,9 +25,34 @@ export interface UpdateStatus {
   /** What to run, for the method `command`. */
   command: string | null;
   install: UpdateInstallState;
+  /** The version this copy updated from, if known. */
+  updated_from?: string | null;
+  /** When this copy noticed the update. */
+  updated_at_ms?: number | null;
+  /** Recently updated and notes for `current` were not opened or hidden yet. */
+  has_unseen_notes?: boolean;
+  /** Updated via the desktop app's Update button and eligible to open notes automatically. */
+  auto_open_notes?: boolean;
+  /** The newest version whose notes were opened or hidden. */
+  seen_notes_version?: string | null;
 }
 
 export interface UpdateSettingsPatch {
   check_enabled?: boolean;
   dismissed_version?: string;
+  seen_notes_version?: string;
+}
+
+export interface ReleaseNote {
+  version: string;
+  name: string;
+  body: string;
+  published_at: string | null;
+  url: string;
+}
+
+export interface UpdateNotesResponse {
+  releases: ReleaseNote[];
+  fetched_at_ms: number | null;
+  failed: boolean;
 }

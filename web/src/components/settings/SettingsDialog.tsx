@@ -85,6 +85,7 @@ export interface SettingsDialogProps {
   liveFriends: readonly LiveFriendItem[];
   party: PartyHostState | null;
   onOpenParty: () => void;
+  onOpenNotes: (version: string) => void;
   onConnectSpotify: () => void;
   onSignedOut: () => void;
 }
@@ -101,6 +102,7 @@ export function SettingsDialog({
   liveFriends,
   party,
   onOpenParty,
+  onOpenNotes,
   onConnectSpotify,
   onSignedOut,
 }: SettingsDialogProps) {
@@ -256,7 +258,7 @@ export function SettingsDialog({
       );
       break;
     case 'about':
-      page = <AboutSettings />;
+      page = <AboutSettings onOpenNotes={onOpenNotes} />;
       break;
   }
 

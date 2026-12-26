@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CircleArrowUp, X } from 'lucide-react';
+import { CircleArrowUp, Newspaper, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useUpdates } from '@/hooks/useUpdates';
 import { installPercent } from '@/lib/updatesApi';
@@ -23,30 +23,86 @@ function noticeText({ latest, install }: UpdateStatus): string {
 }
 
 /**
- * One quiet line about a new version, until it is installed or hidden. In the strip and in the row
- * above the pages it is an icon.
+ * One quiet line about a new version (until installed or hidden), or after an update about what is
+ * new (until opened, hidden, or seven days old). A newer version always wins. In the strip and in
+ * the row above the pages it is an icon.
  */
 export function UpdateNotice({
   layout,
   onOpenAbout,
+  onOpenNotes,
 }: {
   layout: 'sidebar' | 'strip' | 'row' | 'bar';
   /** Opens the page in settings with the command to run. */
   onOpenAbout: () => void;
+  /** Opens the full-window release notes page directly. */
+  onOpenNotes?: (version: string) => void;
 }) {
-  const { status, install, dismiss } = useUpdates();
+  const { status, quietNotesVersion, install, dismiss, markNotesSeen } = useUpdates();
   const shown = status?.available && !status.dismissed ? status : null;
+  const notesVersion = !shown && onOpenNotes ? quietNotesVersion : null;
   const phase = shown?.install.phase;
   const isInstalling = phase === 'downloading' || phase === 'installing';
   const error = shown?.install.phase === 'failed' ? shown.install.error : null;
 
   if (layout === 'strip' || layout === 'row') {
     const side = layout === 'strip' ? 'right' : 'bottom';
-    return shown && <IconNotice status={shown} side={side} onOpenAbout={onOpenAbout} />;
+    if (shown) return <IconNotice status={shown} side={side} onOpenAbout={onOpenAbout} />;
+    if (notesVersion && onOpenNotes) {
+      return (
+        <NotesIconNotice
+          version={notesVersion}
+          side={side}
+          onOpen={() => onOpenNotes(notesVersion)}
+        />
+      );
+    }
+    return null;
   }
 
   const isSidebar = layout === 'sidebar';
   const controlClass = cn(CONTROL_CLASS, isSidebar ? 'h-8' : 'h-10');
+
+  if (!shown && notesVersion && onOpenNotes) {
+    return (
+      <div
+        className={cn(
+          'animate-fade-up flex min-w-0 shrink-0 items-center text-[13px] text-[var(--ink-secondary)]',
+          isSidebar && 'px-2.5 pb-1.5',
+        )}
+      >
+        <span role="status" className="sr-only">
+          bside was updated to {notesVersion}
+        </span>
+        <button
+          type="button"
+          onClick={() => onOpenNotes(notesVersion)}
+          aria-haspopup="dialog"
+          className={cn(
+            controlClass,
+            'min-w-0 truncate px-2.5 text-left text-[13px] text-[var(--ink-secondary)] hover:text-white',
+            isSidebar && 'flex-1 justify-start',
+          )}
+        >
+          New in {notesVersion}
+        </button>
+        <button
+          type="button"
+          onClick={() => void markNotesSeen()}
+          aria-label="Hide"
+          title="Hide"
+          className={cn(
+            controlClass,
+            'text-[var(--ink-muted)] hover:text-white',
+            isSidebar ? 'w-7' : 'w-10',
+          )}
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+
   const actionClass = cn(controlClass, 'px-2 text-[13px] font-medium text-white');
 
   let action: ReactNode = null;
@@ -168,5 +224,41 @@ function IconNotice({
         {text}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Opens the release notes page directly from the strip or top row. */
+function NotesIconNotice({
+  version,
+  side,
+  onOpen,
+}: {
+  version: string;
+  side: 'right' | 'bottom';
+  onOpen: () => void;
+}) {
+  const label = `New in ${version}`;
+  return (
+    <>
+      <span role="status" className="sr-only">
+        bside was updated to {version}
+      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-haspopup="dialog"
+            aria-label={label}
+            className="tactile-press-icon inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none"
+          >
+            <Newspaper aria-hidden="true" className="h-5 w-5" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side={side} className="text-[13px]">
+          {label}
+        </TooltipContent>
+      </Tooltip>
+    </>
   );
 }
