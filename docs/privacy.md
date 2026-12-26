@@ -32,7 +32,7 @@ After you sign in, bside asks Spotify once for the play history of your account,
 
 ### Your library
 
-When you open the library, search or a page of an artist, album or playlist, bside asks Spotify for it over your existing sign-in. It changes your account only when you do something that changes it: saving a song, or making, renaming, deleting or editing a playlist. Folders, their order and pins stay in `history.db` and are not sent anywhere.
+When you open the library, search or a page of an artist, album or playlist, bside asks Spotify for it over your existing sign-in. For the check next to a song, it also asks Spotify which of the songs on the screen are in your playlists. It changes your account only when you do something that changes it: saving a song, or making, renaming, deleting or editing a playlist. Folders, their order and pins stay in `history.db` and are not sent anywhere.
 
 ### The DJ
 
