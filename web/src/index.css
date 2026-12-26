@@ -405,6 +405,56 @@
   animation: bsideFadeUp 200ms var(--motion-ease) both;
 }
 
+/* What the DJ says lights up word by word, and so do the covers of what it names. */
+.dj-ahead {
+  color: rgb(255 255 255 / 0.4);
+}
+
+@keyframes bsideWordSaid {
+  from {
+    color: rgb(255 255 255 / 0.4);
+  }
+}
+
+.dj-word {
+  animation: bsideWordSaid 260ms linear both;
+}
+
+/* Bright covers come up one after another, dim ones go down at once. */
+.dj-cover {
+  transition: opacity 500ms var(--ease-smooth-out) var(--wave);
+}
+
+.dj-cover-dim,
+.dj-cover-played {
+  opacity: 0.4;
+  transition-delay: 0ms;
+}
+
+.dj-cover:hover,
+.dj-cover:focus-within {
+  opacity: 1;
+  transition-duration: 150ms;
+  transition-delay: 0ms;
+}
+
+@keyframes bsideCoverNamed {
+  from {
+    opacity: 0.4;
+  }
+}
+
+.dj-cover-named {
+  animation: bsideCoverNamed 420ms var(--ease-smooth-out) both;
+}
+
+/* From the size of its button to its own. */
+@keyframes bsideFieldOpen {
+  from {
+    width: 2.5rem;
+  }
+}
+
 /* How much of a story of a blend has gone by. */
 @keyframes bsideStory {
   from {
@@ -1024,6 +1074,23 @@
 
   .panel-over {
     --panel-from: 0px;
+  }
+
+  .dj-ahead {
+    color: inherit;
+  }
+
+  .dj-word,
+  .dj-cover-named {
+    animation: none;
+  }
+
+  .dj-cover {
+    transition-delay: 0ms;
+  }
+
+  .dj-cover-dim {
+    opacity: 1;
   }
 
   .lyrics-record-disc,

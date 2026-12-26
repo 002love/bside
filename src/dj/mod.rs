@@ -50,9 +50,13 @@ const DOES_NOT_LISTEN: &str = "The DJ takes no requests on this player. Play on 
 const NO_ANSWER: &str = "The DJ did not answer. Try again.";
 const NO_SONGS: &str = "The DJ found no songs. Try again.";
 const MOVED_ON: &str = "The DJ moved on to something else. Try again.";
-/// When to look for the words of a turn, in seconds after the last look. Its songs may not be there
-/// yet, and Spotify may not have the words right away.
+/// When to look for the words of a turn, in seconds after the last look. Spotify may not have them
+/// right away.
 const LOOKS_AFTER: [u64; 5] = [0, 1, 2, 4, 8];
+/// The words are found by the songs. They come a moment after the DJ began to speak, and then its
+/// next words are due at once.
+const SONGS_LOOK: Duration = Duration::from_millis(200);
+const SONGS_LOOKS: usize = 75;
 /// Upper bound on draining queued player snapshots before sending a request.
 const MAX_DRAIN: usize = 64;
 
@@ -514,17 +518,24 @@ impl DjHub {
         }
     }
 
+    async fn turn(&self, id: u64) -> Option<Turn> {
+        self.with_kept(|kept| Ok(kept.turns.iter().find(|turn| turn.id == id).cloned()))
+            .await
+            .ok()?
+    }
+
     /// Adds what the DJ says before the songs of a turn, and remembers what it will say after them.
     async fn learn_words(&self, id: u64, has_jumped: bool) {
+        for look in 0.. {
+            match self.turn(id).await {
+                Some(turn) if turn.has_songs() => break,
+                Some(_) if look < SONGS_LOOKS => tokio::time::sleep(SONGS_LOOK).await,
+                _ => return,
+            }
+        }
         for pause in LOOKS_AFTER {
             tokio::time::sleep(Duration::from_secs(pause)).await;
-            let turn = self
-                .with_kept(|kept| Ok(kept.turns.iter().find(|turn| turn.id == id).cloned()))
-                .await;
-            let Ok(Some(turn)) = turn else { return };
-            if !turn.has_songs() {
-                continue;
-            }
+            let Some(turn) = self.turn(id).await else { return };
             let Some(block) = block_of(self.source.blocks().await, &turn.songs) else {
                 continue;
             };

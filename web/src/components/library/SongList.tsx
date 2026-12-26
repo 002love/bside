@@ -21,6 +21,7 @@ import { PageLink } from '@/components/library/PageLink';
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
 import { useSongDrag } from '@/components/library/songDrag';
 import { landing } from '@/components/library/songEdits';
+import { tuningInWords } from '@/components/library/songParts';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
 import { addedAgo, songLength, spotifyPlays } from '@/components/library/words';
@@ -46,6 +47,10 @@ export interface SongListProps {
    */
   layout: 'playlist' | 'blend' | 'album' | 'short';
   hasArtists?: boolean;
+  /** Spotify knows the tempo or key of songs in the whole list, also of ones not shown now. */
+  hasTuning?: boolean;
+  /** The songs are in the order of their tempo or key, so both are there in every width. */
+  isByTuning?: boolean;
   /** Rows from `start` up to `end` came near the screen, and some of them are not loaded. */
   onNeed?: (start: number, end: number) => void;
   /** Takes the row of a song out. Only in a playlist the account may change. */
@@ -60,6 +65,9 @@ export interface SongListProps {
 /** What search shows is no order, so its rows have no numbers. */
 type RowKind = 'playlist' | 'blend' | 'album' | 'ranked' | 'found';
 
+/** Tempo and key: not there, there if the list is wide, or what the order is about. */
+type Tuning = 'none' | 'aside' | 'main';
+
 /** The columns, which follow the width of the list. The last two are the check and the length. */
 const COLUMNS = {
   playlist: cn(
@@ -73,6 +81,12 @@ const COLUMNS = {
     '@min-[480px]/songs:grid-cols-[24px_minmax(0,1fr)_84px_20px_44px] @min-[480px]/songs:gap-4 @min-[480px]/songs:px-3 @min-[480px]/songs:mx-0',
     '@min-[640px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_84px_20px_44px]',
     '@min-[820px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_120px_20px_44px]',
+  ),
+  /** By tempo or key. The narrowest ones leave out everything else. */
+  tuned: cn(
+    'grid-cols-[minmax(0,1fr)_72px_20px_40px] gap-3 px-2 -mx-2',
+    '@min-[480px]/songs:grid-cols-[24px_minmax(0,1fr)_84px_72px_20px_44px] @min-[480px]/songs:gap-4 @min-[480px]/songs:px-3 @min-[480px]/songs:mx-0',
+    '@min-[640px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_84px_72px_20px_44px]',
   ),
   album: cn(
     'grid-cols-[24px_minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
@@ -98,14 +112,33 @@ const COLUMNS = {
   ),
 };
 
-const columnsOf = (kind: RowKind, hasPlays: boolean): string => {
+/** The columns of a wide list, with tempo and key before the last two. */
+const WIDE_TUNED = {
+  playlist:
+    '@min-[960px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_84px_108px_72px_20px_44px]',
+  blend: '@min-[960px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_120px_72px_20px_44px]',
+};
+
+const columnsOf = (kind: RowKind, hasPlays: boolean, tuning: Tuning): string => {
+  if (tuning !== 'none' && (kind === 'playlist' || kind === 'blend')) {
+    return cn(tuning === 'main' ? COLUMNS.tuned : COLUMNS[kind], WIDE_TUNED[kind]);
+  }
   if (hasPlays && kind === 'album') return COLUMNS.albumPlays;
   if (hasPlays && kind === 'ranked') return COLUMNS.rankedPlays;
   return COLUMNS[kind];
 };
 
-/** Narrow lists leave these out, in this order: added, album, plays, friends, number. */
-const ADDED = 'hidden @min-[820px]/songs:block';
+/** Narrow lists leave these out, in this order: tempo and key, added, album, plays, friends, number. */
+const TUNING = {
+  none: 'hidden',
+  aside: 'hidden @min-[960px]/songs:grid',
+  main: 'grid',
+} satisfies Record<Tuning, string>;
+const ADDED = {
+  none: 'hidden @min-[820px]/songs:block',
+  aside: 'hidden @min-[820px]/songs:block',
+  main: 'hidden @min-[960px]/songs:block',
+} satisfies Record<Tuning, string>;
 const ALBUM = 'hidden @min-[640px]/songs:block';
 const PLAYS = 'hidden @min-[500px]/songs:block';
 const FRIENDS = {
@@ -226,6 +259,8 @@ export function SongList({
   contextUri,
   layout,
   hasArtists = false,
+  hasTuning = false,
+  isByTuning = false,
   onNeed,
   onRemove,
   onMove,
@@ -242,6 +277,7 @@ export function SongList({
       songs.some((song) => song !== null && song.spotify_plays !== null && song.spotify_plays > 0),
     [kind, songs],
   );
+  const tuning: Tuning = !hasTuning ? 'none' : isByTuning ? 'main' : 'aside';
   const rowHeight = ROW_HEIGHT[layout];
   const { dragged, rowsRef, onPointerDown, lineRef, labelRef } = useSongDrag({
     songs,
@@ -289,7 +325,7 @@ export function SongList({
 
   return (
     <div className="@container/songs">
-      {layout !== 'short' && <HeaderLine kind={kind} hasPlays={hasPlays} />}
+      {layout !== 'short' && <HeaderLine kind={kind} hasPlays={hasPlays} tuning={tuning} />}
       <div
         role="list"
         aria-describedby={onMove && hintId}
@@ -313,7 +349,15 @@ export function SongList({
             renderRow={(index) => {
               const song = songs[index] ?? null;
               if (!song) {
-                return <WaitingRow kind={kind} hasPlays={hasPlays} index={index} onWait={onWait} />;
+                return (
+                  <WaitingRow
+                    kind={kind}
+                    hasPlays={hasPlays}
+                    tuning={tuning}
+                    index={index}
+                    onWait={onWait}
+                  />
+                );
               }
               const isCurrent = isSong(song.uri);
               return (
@@ -322,6 +366,7 @@ export function SongList({
                   index={index}
                   kind={kind}
                   hasPlays={hasPlays}
+                  tuning={tuning}
                   now={now}
                   isCurrent={isCurrent}
                   isOn={isCurrent && isPlaying}
@@ -355,25 +400,47 @@ export function SongList({
   );
 }
 
-function HeaderLine({ kind, hasPlays }: { kind: RowKind; hasPlays: boolean }) {
+function HeaderLine({
+  kind,
+  hasPlays,
+  tuning,
+}: {
+  kind: RowKind;
+  hasPlays: boolean;
+  tuning: Tuning;
+}) {
   return (
     <div
       aria-hidden="true"
       className={cn(
         'grid h-9 items-center border-b border-white/[0.075] text-[13px] text-[var(--ink-secondary)]',
-        columnsOf(kind, hasPlays),
+        columnsOf(kind, hasPlays, tuning),
       )}
     >
       <span className={cn('justify-center', NUMBER[kind])}>#</span>
       <span>Title</span>
       {hasAlbum(kind) && <span className={ALBUM}>Album</span>}
       {kind === 'blend' ? (
-        <span className="invisible @min-[480px]/songs:visible">Added by</span>
+        <span
+          className={cn(
+            tuning === 'main'
+              ? 'hidden @min-[480px]/songs:block'
+              : 'invisible @min-[480px]/songs:visible',
+          )}
+        >
+          Added by
+        </span>
       ) : (
         <span className={FRIENDS[kind]}>Friends</span>
       )}
       {hasPlays && <span className={cn('text-right', PLAYS)}>Plays</span>}
-      {kind === 'playlist' && <span className={ADDED}>Added</span>}
+      {kind === 'playlist' && <span className={ADDED[tuning]}>Added</span>}
+      {tuning !== 'none' && (
+        <span className={cn(TUNING_CELL, TUNING[tuning])}>
+          <span className="text-right">BPM</span>
+          <span>Key</span>
+        </span>
+      )}
       <span />
       {/* Without a pointer there are dots below it instead of lengths. */}
       <Clock3 className="ml-auto h-4 w-4 [@media(hover:none)]:hidden" />
@@ -385,17 +452,22 @@ function HeaderLine({ kind, hasPlays }: { kind: RowKind; hasPlays: boolean }) {
 function WaitingRow({
   kind,
   hasPlays,
+  tuning,
   index,
   onWait,
 }: {
   kind: RowKind;
   hasPlays: boolean;
+  tuning: Tuning;
   index: number;
   onWait: (index: number) => () => void;
 }) {
   useEffect(() => onWait(index), [index, onWait]);
   return (
-    <div aria-hidden="true" className={cn('grid h-full items-center', columnsOf(kind, hasPlays))}>
+    <div
+      aria-hidden="true"
+      className={cn('grid h-full items-center', columnsOf(kind, hasPlays, tuning))}
+    >
       <span
         className={cn(
           'justify-center text-[14px] text-[var(--ink-muted)] tabular-nums',
@@ -419,6 +491,7 @@ interface SongRowProps {
   index: number;
   kind: RowKind;
   hasPlays: boolean;
+  tuning: Tuning;
   now: number;
   /** In the player, playing or not. */
   isCurrent: boolean;
@@ -438,6 +511,7 @@ const SongRow = memo(function SongRow({
   index,
   kind,
   hasPlays,
+  tuning,
   now,
   isCurrent,
   isOn,
@@ -477,7 +551,7 @@ const SongRow = memo(function SongRow({
       onContextMenu={hasMenu ? (event) => onMenu(event, song) : undefined}
       className={cn(
         'group/song grid h-full items-center rounded-[8px] text-[14px] select-none',
-        columnsOf(kind, hasPlays),
+        columnsOf(kind, hasPlays, tuning),
         hasMenu
           ? 'has-[:focus-visible]:bg-white/[0.07] hover:bg-white/[0.07]'
           : 'cursor-default opacity-40',
@@ -560,7 +634,12 @@ const SongRow = memo(function SongRow({
       )}
 
       {kind === 'blend' ? (
-        <span className="flex min-w-0 justify-end @min-[480px]/songs:justify-start">
+        <span
+          className={cn(
+            'min-w-0 justify-end @min-[480px]/songs:justify-start',
+            tuning === 'main' ? 'hidden @min-[480px]/songs:flex' : 'flex',
+          )}
+        >
           <BlendFaces people={song.blended_for ?? []} />
         </span>
       ) : (
@@ -589,7 +668,7 @@ const SongRow = memo(function SongRow({
       )}
 
       {kind === 'playlist' && (
-        <span className={cn('min-w-0 text-[13px] text-[var(--ink-secondary)]', ADDED)}>
+        <span className={cn('min-w-0 text-[13px] text-[var(--ink-secondary)]', ADDED[tuning])}>
           {song.added_at_ms !== null && (
             <span className="block truncate" title={new Date(song.added_at_ms).toLocaleString()}>
               {addedAgo(song.added_at_ms, now)}
@@ -601,6 +680,31 @@ const SongRow = memo(function SongRow({
               <PageLink uri={song.added_by.uri} onOpen={onOpen}>
                 {song.added_by.uri === selfUri ? 'you' : song.added_by.name}
               </PageLink>
+            </span>
+          )}
+        </span>
+      )}
+
+      {tuning !== 'none' && (
+        <span
+          className={cn(
+            'text-[13px] text-[var(--ink-secondary)] tabular-nums',
+            TUNING_CELL,
+            TUNING[tuning],
+          )}
+        >
+          <span className="sr-only">{tuningInWords(song)}</span>
+          <span aria-hidden="true" className="text-right">
+            {song.bpm}
+          </span>
+          {song.key && (
+            <span
+              aria-hidden="true"
+              title={song.key.name}
+              // Neighbors on the wheel have similar colors, which only says something in order.
+              style={tuning === 'main' ? { color: song.key.color } : undefined}
+            >
+              {song.key.camelot}
             </span>
           )}
         </span>
@@ -650,6 +754,7 @@ const SongRow = memo(function SongRow({
   );
 });
 
+const TUNING_CELL = 'grid-cols-[28px_minmax(0,1fr)] gap-3';
 /** Numbers and lengths make room for the controls while the pointer or the focus is on the row. */
 const HIDDEN_BY_POINTER = 'group-has-[:focus-visible]/song:opacity-0 group-hover/song:opacity-0';
 /** Where nothing points, it is always there. */

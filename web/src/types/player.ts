@@ -62,6 +62,8 @@ export interface PlayerQueueItem {
   album_uri?: string;
   /** Only what somebody put into the queue has one, and only that can be moved or taken out. */
   queue_id?: string;
+  /** Smart Shuffle put it there. */
+  is_pick?: boolean;
 }
 
 export interface PlayerRestrictions {
@@ -77,6 +79,8 @@ export interface PlayerRestrictions {
   can_transfer: boolean;
   /** The DJ can switch to a different vibe right now (`jump` signal). */
   can_dj_jump?: boolean;
+  /** There is a Smart Shuffle for what plays. */
+  can_smart_shuffle?: boolean;
 }
 
 export interface PlayerSnapshot {
@@ -94,6 +98,8 @@ export interface PlayerSnapshot {
   /** Where Spotify goes on to the next song, if that is expected before the end. */
   plays_until_ms?: number | null;
   shuffle: boolean;
+  /** Only while `shuffle` is on. */
+  smart_shuffle?: boolean;
   repeat_mode: RepeatMode;
   track: PlayerTrack | null;
   context: PlayerContext | null;
@@ -134,8 +140,13 @@ export interface VolumeCommandPayload {
   device_id?: string;
 }
 
+/** `smart`: Spotify puts songs of its own between those of the playlist. */
+export type ShuffleMode = 'off' | 'on' | 'smart';
+
 export interface ShuffleCommandPayload {
   enabled: boolean;
+  /** Smart Shuffle. */
+  smart?: boolean;
   device_id?: string;
 }
 

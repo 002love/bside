@@ -183,6 +183,7 @@ fn parse_timestamp_ms(bytes: &[u8]) -> Result<Option<i64>> {
 
 pub(super) enum Value {
     Varint(u64),
+    Double(f64),
     Bytes(Vec<u8>),
 }
 
@@ -196,6 +197,7 @@ pub(super) fn read_fields(
         let field = tag >> 3;
         match WireType::new(tag & 7) {
             Some(WireType::Varint) => each(field, Value::Varint(input.read_raw_varint64()?))?,
+            Some(WireType::Fixed64) => each(field, Value::Double(input.read_double()?))?,
             Some(WireType::LengthDelimited) => each(field, Value::Bytes(input.read_bytes()?))?,
             Some(other) => input.skip_field(other)?,
             None => bail!("not a protobuf message"),

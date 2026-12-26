@@ -399,6 +399,8 @@ fn song(
         is_saved: false,
         listeners: Vec::new(),
         blended_for: Vec::new(),
+        bpm: None,
+        key: None,
     }
 }
 

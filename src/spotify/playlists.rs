@@ -12,6 +12,7 @@ use librespot_protocol::metadata::{Restriction, Track as ProtoTrack};
 use serde_json::{Value, json};
 
 use super::blend::{blended_for, is_blend};
+use super::extensions::{Tuning, fetch_tunings};
 use super::metadata::{
     ItemMetadata, build_episode_from_proto, build_track_from_proto, fetch_items_metadata,
 };
@@ -221,6 +222,19 @@ pub async fn fetch_songs(
     Ok(songs)
 }
 
+/// How fast songs are and in which key. The ones Spotify cannot say it of are missing.
+pub async fn fetch_song_tunings(
+    session: &Session,
+    uris: &[String],
+) -> Result<HashMap<String, Tuning>, ServiceError> {
+    let mut tunings = HashMap::with_capacity(uris.len());
+    for batch in uris.chunks(SONG_BATCH) {
+        let found = fetch_tunings(session, batch).await;
+        tunings.extend(found.map_err(|err| ServiceError::NoAnswer(format!("{err:#}")))?);
+    }
+    Ok(tunings)
+}
+
 /// The song of a row: the known one, the one a local file names itself, or an empty shell, so
 /// that every row keeps its place.
 pub fn song_of_row(row: &Row, known: Option<&Song>) -> Song {
@@ -260,6 +274,8 @@ fn empty_song(uri: &str) -> Song {
         is_saved: false,
         listeners: Vec::new(),
         blended_for: Vec::new(),
+        bpm: None,
+        key: None,
     }
 }
 

@@ -2,7 +2,7 @@
 //! plus pure rules for reclaiming the built-in player after a restart.
 
 use super::protocol::SoloistPlaybackSnapshot;
-use crate::spotify::{PlayRequest, PlayerSnapshot, RepeatMode};
+use crate::spotify::{PlayRequest, PlayerSnapshot, RepeatMode, ShuffleMode};
 
 /// Later than this nobody waits for the music any more.
 const WANTED_FOR_MS: i64 = 2 * 60_000;
@@ -31,7 +31,7 @@ pub(super) fn should_reclaim_on_login(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Interrupted {
     pub play: PlayRequest,
-    pub shuffle: bool,
+    pub shuffle: ShuffleMode,
     pub repeat_mode: RepeatMode,
     /// Goes into the queue again, in this order.
     pub queued: Vec<String>,
@@ -50,13 +50,18 @@ impl Interrupted {
         };
         // The DJ always starts with something new.
         let is_dj = play.track_uri.is_none();
+        let play_has_context = play.context_uri.is_some();
         let queued = match play.context_uri {
             Some(_) => snap.queued(),
             None => &snap.queue_next[..snap.queue_next.len().min(SONGS_ALONG)],
         };
         Some(Self {
             play,
-            shuffle: snap.shuffle && !is_dj,
+            shuffle: ShuffleMode::new(
+                snap.shuffle && !is_dj,
+                // Nothing goes with a song from the queue.
+                snap.smart_shuffle && play_has_context,
+            ),
             repeat_mode: if is_dj {
                 RepeatMode::Off
             } else {
@@ -86,7 +91,7 @@ impl Interrupted {
                 device_id: Some(device_id.to_string()),
                 ..PlayRequest::default()
             },
-            shuffle: playback.shuffle,
+            shuffle: ShuffleMode::new(playback.shuffle, false),
             repeat_mode: playback.repeat_mode,
             queued: Vec::new(),
             at_ms: now_ms,
@@ -176,7 +181,7 @@ mod tests {
         assert_eq!(it.play.position_ms, Some(65_000));
         assert_eq!(it.play.initially_paused, Some(false));
         assert_eq!(it.queued, [song(1), song(2)]);
-        assert!(it.shuffle);
+        assert_eq!(it.shuffle, ShuffleMode::On);
         assert_eq!(it.repeat_mode, RepeatMode::Context);
     }
 
@@ -190,6 +195,26 @@ mod tests {
         let it = Interrupted::of(&snap, HERE, 6_000).unwrap();
         assert_eq!(it.play.initially_paused, Some(true));
         assert_eq!(it.play.position_ms, Some(60_000));
+    }
+
+    #[test]
+    fn a_song_of_smart_shuffle_goes_on_in_its_playlist() {
+        let snap = PlayerSnapshot {
+            source: TrackSource::SmartShuffle,
+            smart_shuffle: true,
+            ..playing()
+        };
+        let it = Interrupted::of(&snap, HERE, 6_000).unwrap();
+        assert_eq!(it.play.context_uri.as_deref(), Some("spotify:playlist:p"));
+        assert_eq!(it.play.track_uri, Some(song(0)));
+        assert_eq!(it.shuffle, ShuffleMode::Smart);
+        assert_eq!(it.queued, [song(1), song(2)]);
+
+        // Once it is off, Spotify would play another song there.
+        let off = PlayerSnapshot { smart_shuffle: false, ..snap };
+        let it = Interrupted::of(&off, HERE, 6_000).unwrap();
+        assert_eq!(it.play.context_uri, None);
+        assert_eq!(it.play.track_uri, Some(song(0)));
     }
 
     #[test]
@@ -239,7 +264,7 @@ mod tests {
         assert_eq!(it.play.track_uri, Some(song(3)));
         assert_eq!(it.play.position_ms, Some(42_000));
         assert_eq!(it.play.initially_paused, Some(true));
-        assert!(it.shuffle);
+        assert_eq!(it.shuffle, ShuffleMode::On);
         assert_eq!(it.repeat_mode, RepeatMode::Track);
 
         let inactive = SoloistPlaybackSnapshot {

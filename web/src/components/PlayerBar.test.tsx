@@ -90,7 +90,7 @@ beforeEach(() => {
     connected: true,
     isPlaying: true,
     isPaused: false,
-    shuffle: false,
+    shuffleMode: 'off',
     repeatMode: 'off',
     volumePercent: 60,
     positionMs: 1_000,
@@ -140,13 +140,24 @@ describe('PlayerBar', () => {
     render();
     expect((byLabel('Enable shuffle') as HTMLElement).getAttribute('style')).toBeNull();
 
-    player = { ...player, shuffle: true, repeatMode: 'track' };
+    player = { ...player, shuffleMode: 'on', repeatMode: 'track' };
     render();
     for (const label of ['Disable shuffle', 'Repeat one (click to turn off)']) {
       const button = byLabel(label) as HTMLElement;
       expect(button.getAttribute('aria-pressed')).toBe('true');
       expect(button.style.color).not.toBe('');
     }
+  });
+
+  it('offers Smart Shuffle after the plain one, where Spotify has it', () => {
+    const restrictions = { ...player.restrictions!, can_smart_shuffle: true };
+    player = { ...player, shuffleMode: 'on', restrictions };
+    render();
+    expect(byLabel('Enable Smart Shuffle')?.getAttribute('aria-pressed')).toBe('true');
+
+    player = { ...player, shuffleMode: 'smart' };
+    render();
+    expect(byLabel('Disable Smart Shuffle')?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('opens one popover at a time and closes it when its button is gone at a new width', () => {

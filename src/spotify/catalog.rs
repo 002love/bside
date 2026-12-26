@@ -461,7 +461,7 @@ fn parse_search(
 
 fn hit(value: &Value, username: &str) -> Option<SearchHit> {
     match text(value, "/__typename")? {
-        "Track" => song(value).map(SearchHit::Song),
+        "Track" => song(value).map(|song| SearchHit::Song(Box::new(song))),
         "Artist" => artist_card(value).map(SearchHit::Artist),
         "Album" => album_card(value).map(SearchHit::Album),
         "Playlist" => playlist_card(value, username).map(SearchHit::Playlist),
@@ -649,6 +649,8 @@ pub(super) fn song(track: &Value) -> Option<Song> {
         is_saved: false,
         listeners: Vec::new(),
         blended_for: Vec::new(),
+        bpm: None,
+        key: None,
     })
 }
 

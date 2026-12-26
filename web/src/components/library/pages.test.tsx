@@ -621,6 +621,69 @@ describe('PlaylistPage', () => {
     expect(menu.target?.onRemoveFromPlaylist).toBeUndefined();
   });
 
+  it('finds songs in the whole playlist, and has them all again afterwards', async () => {
+    const all = Array.from({ length: 250 }, (_, index) => testSong(`${index + 1}`));
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!url.startsWith('/api/playlist/songs')) return Response.json({ ...details, total_songs: 250 });
+      const offset = Number(new URL(url, 'http://bside').searchParams.get('offset') ?? 0);
+      return Response.json({ items: all.slice(offset, offset + 200), offset, total: all.length });
+    });
+    await show(<PlaylistPage uri={uri} />);
+    const find = async (text: string) => {
+      const input = box.querySelector<HTMLInputElement>('input[aria-label="Find in 3am drive"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => {
+        setter.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    const names = () => rows().map((row) => row.textContent!.match(/Song \d+/)![0]);
+
+    await fire(button('Find in 3am drive'), 'click');
+    expect(document.activeElement?.tagName).toBe('INPUT');
+    // The last part is loaded only because somebody looks for a song in it.
+    await find('song 242');
+    await act(() => vi.waitFor(() => expect(names()).toEqual(['Song 242'])));
+    expect(rows()[0].getAttribute('aria-keyshortcuts')).toBeNull();
+    const said = () => box.querySelector('[role="status"]')?.textContent;
+    expect(said()).toBe('1 song');
+    await fire(button('Play Song 242'), 'click');
+    expect(player.play).toHaveBeenCalledWith(
+      expect.objectContaining({ context_uri: uri, skip_to_uri: 'spotify:track:242' }),
+    );
+    await find('nowhere');
+    expect(rows()).toHaveLength(0);
+    expect(said()).toBe('No song here is called like that.');
+
+    await fire(button('Show all songs'), 'click');
+    expect(said()).toBe('');
+    expect(names()[0]).toBe('Song 1');
+    expect(document.activeElement).toBe(button('Find in 3am drive'));
+  });
+
+  it('shows tempo and key only if they are known', async () => {
+    let items = [testSong('1')];
+    vi.stubGlobal('fetch', async (url: string) =>
+      Response.json(
+        url.startsWith('/api/playlist/songs')
+          ? { items, offset: 0, total: items.length }
+          : details,
+      ),
+    );
+    await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).not.toContain('BPM');
+    items = [
+      testSong('1', { bpm: 124, key: { name: 'C♯m', camelot: '12A', color: '#56eff2' } }),
+      testSong('2'),
+    ];
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).toContain('BPM');
+    expect(rows()[0].textContent).toContain('12412A');
+    expect(rows()[0].querySelector('[title="C♯m"]')).not.toBeNull();
+    expect(rows()[0].textContent).toContain('124 beats per minute, key C sharp minor');
+  });
+
   it('has a plus that keeps a playlist of somebody else, and none for own ones', async () => {
     let shown = details;
     let isRefused = false;

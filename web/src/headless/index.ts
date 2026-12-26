@@ -21,6 +21,7 @@ import {
   type UsePlayerStateResult,
   usePlayer,
   usePlayerClockSnapshot,
+  usePlayerPositionNow,
   usePlayerContext,
   usePlayerProgress,
   usePlayerState,
@@ -47,6 +48,7 @@ export type {
   RepeatMode,
   SeekCommandPayload,
   ShuffleCommandPayload,
+  ShuffleMode,
   TransferCommandPayload,
   VolumeCommandPayload,
 } from '@/types/player';
@@ -112,6 +114,7 @@ export {
   useListenAlongState,
   usePlayer,
   usePlayerClockSnapshot,
+  usePlayerPositionNow,
   usePlayerContext,
   usePlayerProgress,
   usePlayerState,

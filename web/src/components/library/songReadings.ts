@@ -91,6 +91,19 @@ export function dropEdit(state: Readings, id: number): Readings {
   return settle({ ...state, edits: state.edits.filter((open) => open.id !== id) });
 }
 
+const lacksTuning = (song: Song) =>
+  !song.bpm && !song.key && song.uri.startsWith('spotify:track:');
+
+/**
+ * Where the parts start in which songs have no tempo and key, though others of the list do. The
+ * server does not wait long for that. The first part is read again often enough anyway.
+ */
+export function untunedParts({ first, parts }: Reading): number[] {
+  const all = [first.items, ...parts.values()];
+  if (!all.some((songs) => songs.some((song) => song.bpm || song.key))) return [];
+  return [...parts].filter(([, songs]) => songs.some(lacksTuning)).map(([offset]) => offset);
+}
+
 /** The songs to show, `null` for what is not loaded. */
 export function songsOf({ shown, edits }: Readings): readonly (Song | null)[] | null {
   if (!shown) return null;

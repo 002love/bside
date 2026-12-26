@@ -29,7 +29,7 @@
 - The right panel stands next to the page from 1280px. Below that, and over the fullscreen player, it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
 - Both can be resized by their inner edge (`PanelEdge.tsx`), which shows nothing but a lighter hairline. The page keeps 480px, and the right panel gives way first. During a drag the width goes straight to the element, never through React.
 - What the panels look like is remembered on the computer. A narrow window changes what is shown, never what was chosen.
-- One search field for everything is above every page (`TopBar.tsx`), with back and forward next to it. No page gets a second one for finding music. Only a Jam and a party fill the whole place, without the field and the right panel.
+- One search field for everything is above every page (`TopBar.tsx`), with back and forward next to it. No page gets a second one for finding music. The magnifier above the songs of a playlist (`SongFilter`) is no search: it only shows fewer of the songs that are there. It is an icon until it is pressed, and an icon again when it is left empty. Only a Jam and a party fill the whole place, without the field and the right panel.
 - Going back brings a page back to where it was scrolled to. Put a new page into `PagePlace`, which sees to that.
 
 ### The Second Look (`web/src/components/shell/WideFrame.tsx`)
@@ -41,8 +41,13 @@
 
 ### The DJ (`web/src/components/dj/`)
 - Its page is a talk: what somebody asked for, small, and below it what the DJ says to it, as large as a headline, with the covers of the songs. Only the last answer is large. Of the things the DJ says before the songs, the latest is large and the one before it small; what it says after them is small and stands below the covers, and not before it has said it. The field and the moods are always at the bottom, and the talk begins there.
+- While the DJ talks, its words stand there dim and become white one after another, in time with its voice (`voice.ts`), and never turn back. The covers are dim meanwhile. The ones it names come up at that word, the others from left to right once it is done. During the set only what was already played is dim. Nothing jumps, grows or turns for this, and with reduced motion all that it says and names is simply bright.
 - A mood is a record (`MoodRecord`). It has either two colors or one picture over all of it, never both. The one that plays turns. The page has color through the records and covers and nothing else.
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
+
+### The Songs of a Playlist (`web/src/components/library/SongList.tsx`)
+- Tempo and key are two quiet columns, there from 960px. In a list sorted by one of them they stand at every width, and only then the key has its color, the one Spotify gives it.
+- A song that Spotify put into the queue with Smart Shuffle has a star there (`PickIcon`), the same as in the sign of the shuffle button. It is not marked anywhere else.
 
 ### Blends (`web/src/components/library/blend/`)
 - A blend is about the people it is made of and nobody else. Its page has no friends column, no line about friends who listen and no such entry in its menu, and its cover has no faces of friends in lists, tiles and the search.

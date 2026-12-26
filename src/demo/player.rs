@@ -5,7 +5,7 @@
 //! would normally go to Spotify) are answered by [`intercept_spotify_calls`], a middleware
 //! that only runs on the demo router, so production code paths are untouched.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use axum::Json;
@@ -30,8 +30,9 @@ use crate::spotify::player::{MAX_QUEUED_AT_ONCE, percent_to_spotify_volume};
 use crate::spotify::{
     DjNow, ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions,
-    PlayerSnapshot, PlayerTrack, RepeatMode, SearchTrackItem, SongDrop, TrackLyrics, TrackMood,
-    is_spotify_dj_context, parse_spotify_track_uri,
+    PlayerSnapshot, PlayerTrack, RepeatMode, SPOTIFY_VOICE_CLIP_PREFIX, SearchTrackItem,
+    ShuffleMode, SongDrop, TrackLyrics,
+    TrackMood, is_spotify_dj_context, parse_spotify_track_uri,
 };
 use crate::web::{
     LiveHub, PlayerHub, player_error_response, player_error_to_listen_along_error,
@@ -58,14 +59,34 @@ struct Queued {
     track: usize,
 }
 
+/// Something the DJ says before the song that is on.
+struct Clip {
+    uri: String,
+    duration_ms: i64,
+}
+
+impl Clip {
+    /// About as long as the real DJ takes to say it.
+    fn of(uri: String, words: &str) -> Self {
+        Self {
+            uri,
+            duration_ms: 500 + 45 * words.chars().count() as i64,
+        }
+    }
+}
+
 struct PlayerState {
     devices: Vec<PlayerDevice>,
     active_device: Option<String>,
     track: Option<usize>,
+    /// What the DJ says before `track` starts. The first one is heard now.
+    voice: VecDeque<Clip>,
     context: Option<PlaysFrom>,
     /// What the DJ said last, if somebody asked for something.
     dj: DjNow,
     context_queue: VecDeque<usize>,
+    /// Songs in `context_queue` that Smart Shuffle put there.
+    picks: HashSet<usize>,
     user_queue: VecDeque<Queued>,
     /// How many songs were ever put into the queue.
     queued_ever: usize,
@@ -73,7 +94,7 @@ struct PlayerState {
     is_playing: bool,
     position_ms: i64,
     position_ts: i64,
-    shuffle: bool,
+    shuffle: ShuffleMode,
     repeat: RepeatMode,
     rng: Rng,
 }
@@ -106,6 +127,16 @@ fn device(id: &str, name: &str, device_type: &str, volume: u8, active: bool) -> 
         volume_raw: percent_to_spotify_volume(volume),
         supports_volume: true,
         volume_steps: 64,
+    }
+}
+
+/// Spotify has a Smart Shuffle for playlists and for Liked Songs, not for albums or artists.
+fn has_smart_shuffle(from: &PlaysFrom) -> bool {
+    match from {
+        PlaysFrom::New(_) => true,
+        PlaysFrom::Catalog(context) => {
+            matches!(context, PlayContext::Playlist(_) | PlayContext::Liked(OWNER))
+        }
     }
 }
 
@@ -143,16 +174,18 @@ impl DemoPlayer {
             ],
             active_device: Some("demo-dev-macbook".to_string()),
             track: first,
+            voice: VecDeque::new(),
             context: Some(PlaysFrom::Catalog(ctx)),
             dj: DjNow::default(),
             context_queue: queue,
+            picks: HashSet::new(),
             user_queue: VecDeque::new(),
             queued_ever: 0,
             history: Vec::new(),
             is_playing: first.is_some(),
             position_ms: position,
             position_ts: now_ms,
-            shuffle: true,
+            shuffle: ShuffleMode::On,
             repeat: RepeatMode::Context,
             rng,
         };
@@ -262,6 +295,15 @@ impl DemoPlayer {
         }
     }
 
+    /// How long the clip or the song is that is heard now.
+    fn duration_ms(&self, st: &PlayerState) -> i64 {
+        match (st.voice.front(), st.track) {
+            (Some(clip), _) => clip.duration_ms,
+            (None, Some(track)) => self.cat.tracks[track].duration_ms,
+            (None, None) => 0,
+        }
+    }
+
     fn estimated_position(st: &PlayerState, dur: i64, now_ms: i64) -> i64 {
         let pos = if st.is_playing {
             st.position_ms + (now_ms - st.position_ts).max(0)
@@ -273,7 +315,20 @@ impl DemoPlayer {
 
     fn build_snapshot(&self, st: &PlayerState, now_ms: i64) -> PlayerSnapshot {
         let cat = &self.cat;
-        let track = st.track.map(|t| {
+        let clip = st.voice.front().map(|clip| PlayerTrack {
+            uri: clip.uri.clone(),
+            name: "Up next".to_string(),
+            all_artists: "DJ X".to_string(),
+            artists: Vec::new(),
+            album: None,
+            cover_url: None,
+            duration_ms: clip.duration_ms,
+            item_type: "track".to_string(),
+            spotify_url: String::new(),
+        });
+        // The song waits until the DJ is done.
+        let announced = st.track.filter(|_| clip.is_some());
+        let track = clip.or_else(|| st.track.map(|t| {
             let tr = &cat.tracks[t];
             let album = &cat.albums[tr.album];
             let mut artists = vec![NamedUri {
@@ -300,7 +355,7 @@ impl DemoPlayer {
                 item_type: "track".to_string(),
                 spotify_url: spotify_uri_to_url(&tr.uri),
             }
-        });
+        }));
         let context = st.context.as_ref().map(|from| self.describe(from));
         let is_dj = matches!(st.context, Some(PlaysFrom::Catalog(PlayContext::Dj(_))));
         let dj = is_dj.then(|| DjNow {
@@ -312,7 +367,7 @@ impl DemoPlayer {
             .user_queue
             .iter()
             .map(|queued| (queued.track, Some(queued.id)))
-            .chain(st.context_queue.iter().map(|&track| (track, None)))
+            .chain(announced.iter().chain(&st.context_queue).map(|&track| (track, None)))
             .take(QUEUE_PREVIEW)
             .map(|(t, queue_id)| {
                 let tr = &cat.tracks[t];
@@ -333,11 +388,12 @@ impl DemoPlayer {
                     cover_url: Some(cat.track_cover_url(t)),
                     duration_ms: Some(tr.duration_ms),
                     item_type: "track".to_string(),
+                    is_pick: queue_id.is_none() && st.picks.contains(&t),
                     queue_id: queue_id.map(|id| format!("q{id}")),
                 }
             })
             .collect();
-        let duration = st.track.map(|t| cat.tracks[t].duration_ms).unwrap_or(0);
+        let duration = self.duration_ms(st);
         let has_track = st.track.is_some();
         PlayerSnapshot {
             connected: true,
@@ -359,7 +415,8 @@ impl DemoPlayer {
             position_timestamp_ms: now_ms,
             duration_ms: duration,
             plays_until_ms: None,
-            shuffle: st.shuffle,
+            shuffle: st.shuffle.is_on(),
+            smart_shuffle: st.shuffle == ShuffleMode::Smart,
             repeat_mode: st.repeat,
             track,
             context,
@@ -368,6 +425,7 @@ impl DemoPlayer {
             queued: st.user_queue.len(),
             restrictions: PlayerRestrictions {
                 can_toggle_shuffle: !is_dj,
+                can_smart_shuffle: st.context.as_ref().is_some_and(has_smart_shuffle),
                 can_toggle_repeat_context: !is_dj,
                 can_toggle_repeat_track: !is_dj,
                 can_dj_jump: is_dj && st.is_playing,
@@ -437,7 +495,7 @@ impl DemoPlayer {
     ) -> Option<(usize, Option<PlayContext>, i64, bool)> {
         let st = self.state.lock().await;
         let track = st.track?;
-        let dur = self.cat.tracks[track].duration_ms;
+        let dur = self.duration_ms(&st);
         let started = now_ms - Self::estimated_position(&st, dur, now_ms);
         let started = if st.is_playing {
             started
@@ -534,7 +592,7 @@ impl DemoPlayer {
             }
             Some(from) => {
                 let mut list = self.context_track_list(&from);
-                if st.shuffle {
+                if st.shuffle.is_on() {
                     st.rng.shuffle(&mut list);
                 }
                 list
@@ -547,6 +605,31 @@ impl DemoPlayer {
             next = weighted_sample(&weights, 20, &mut st.rng);
         }
         st.context_queue.extend(next);
+        self.mix_in_picks(st);
+    }
+
+    /// Puts songs that are not in the playlist between its own while Smart Shuffle is on, and
+    /// takes them out again when it is not.
+    fn mix_in_picks(&self, st: &mut PlayerState) {
+        const OWN_SONGS_PER_PICK: usize = 3;
+        let picked = std::mem::take(&mut st.picks);
+        let mut own: Vec<usize> = st.context_queue.drain(..).collect();
+        own.retain(|track| !picked.contains(track));
+        let from = st.context.clone().filter(|_| st.shuffle == ShuffleMode::Smart);
+        let mut picks = Vec::new();
+        if let Some(from) = from {
+            let mut weights = self.cat.people[OWNER].affinity.clone();
+            for track in self.context_track_list(&from).into_iter().chain(st.track) {
+                weights[track] = 0.0;
+            }
+            picks = weighted_sample(&weights, own.len() / OWN_SONGS_PER_PICK, &mut st.rng);
+        }
+        st.picks = picks.iter().copied().collect();
+        let mut picks = picks.into_iter();
+        for songs in own.chunks(OWN_SONGS_PER_PICK) {
+            st.context_queue.extend(songs);
+            st.context_queue.extend(picks.next());
+        }
     }
 
     fn start_track(st: &mut PlayerState, track: usize, position_ms: i64, start_ts: i64) {
@@ -559,11 +642,17 @@ impl DemoPlayer {
             }
         }
         st.track = Some(track);
+        st.voice.clear();
         st.position_ms = position_ms.max(0);
         st.position_ts = start_ts;
     }
 
     fn advance(&self, st: &mut PlayerState, start_ts: i64) {
+        if st.voice.pop_front().is_some() {
+            st.position_ms = 0;
+            st.position_ts = start_ts;
+            return;
+        }
         if st.repeat == RepeatMode::Track && st.track.is_some() {
             st.position_ms = 0;
             st.position_ts = start_ts;
@@ -583,13 +672,10 @@ impl DemoPlayer {
     /// at the end of the track instead (Listen Along drives the next track).
     pub async fn tick(&self, now_ms: i64, hold: bool) -> bool {
         let mut st = self.state.lock().await;
-        let Some(track) = st.track else {
-            return false;
-        };
-        if !st.is_playing || hold {
+        if st.track.is_none() || !st.is_playing || hold {
             return false;
         }
-        let dur = self.cat.tracks[track].duration_ms;
+        let dur = self.duration_ms(&st);
         let end_ts = st.position_ts + (dur - st.position_ms);
         if now_ms < end_ts {
             return false;
@@ -634,6 +720,8 @@ impl DemoPlayer {
                 }
             };
 
+            // What the DJ says when it is started.
+            let mut greeting = None;
             if track.is_none() && ctx.is_none() {
                 // Plain "play" resumes the current item.
                 if st.track.is_some() {
@@ -648,27 +736,32 @@ impl DemoPlayer {
                             None => Vec::new(),
                         };
                         let is_dj = matches!(c, PlaysFrom::Catalog(PlayContext::Dj(_)));
-                        st.context = Some(c);
                         if is_dj {
-                            st.shuffle = false;
+                            st.shuffle = ShuffleMode::Off;
                             st.repeat = RepeatMode::Off;
+                        } else if !has_smart_shuffle(&c) {
+                            st.shuffle = ShuffleMode::new(st.shuffle.is_on(), false);
                         }
+                        st.context = Some(c);
                         st.dj = if is_dj {
                             let artist = &self.cat.artists[self.cat.tracks[track].artist].name;
+                            greeting = Some(format!(
+                                "A few favorites from your library. {artist} goes first."
+                            ));
                             DjNow {
                                 listens: true,
                                 can_jump: true,
                                 is_answer: false,
                                 mix: format!("dj-{now_ms}"),
-                                says: Some(format!(
-                                    "A few favorites from your library. {artist} goes first."
-                                )),
+                                says: greeting.clone(),
                                 ..Default::default()
                             }
                         } else {
                             DjNow::default()
                         };
+                        st.picks.clear();
                         st.context_queue = after.into();
+                        self.mix_in_picks(&mut st);
                     }
                     None if st.context_queue.contains(&track) => {
                         // Jumping ahead inside the current context.
@@ -678,13 +771,19 @@ impl DemoPlayer {
                             }
                         }
                     }
+                    // The one that the DJ is announcing.
+                    None if st.track == Some(track) && !st.voice.is_empty() => {}
                     None => {
                         st.context = None;
                         st.context_queue.clear();
+                        st.shuffle = ShuffleMode::new(st.shuffle.is_on(), false);
                     }
                 }
                 st.context_queue.retain(|t| *t != track);
                 Self::start_track(&mut st, track, req.position_ms.unwrap_or(0), now_ms);
+                if let Some(says) = greeting {
+                    st.voice = [Clip::of(self.clip_uri(track), &says)].into();
+                }
                 st.is_playing = !req.initially_paused.unwrap_or(false);
                 self.refill_queue(&mut st);
             }
@@ -694,8 +793,19 @@ impl DemoPlayer {
         Ok((snap.active_device_id.clone().unwrap_or_default(), snap))
     }
 
+    /// What the DJ says first, and what it says about the songs. Like Spotify's, the second clip
+    /// has the address of the first song.
+    fn clips(&self, says: &str, first: usize, announces: &str) -> VecDeque<Clip> {
+        let understood = format!("{SPOTIFY_VOICE_CLIP_PREFIX}0000000000000000000000");
+        [Clip::of(understood, says), Clip::of(self.clip_uri(first), announces)].into()
+    }
+
+    fn clip_uri(&self, first: usize) -> String {
+        self.cat.tracks[first].uri.replace("spotify:track:", SPOTIFY_VOICE_CLIP_PREFIX)
+    }
+
     /// What the DJ found for somebody who asked.
-    pub async fn play_answer(&self, songs: Vec<usize>, says: String) {
+    pub async fn play_answer(&self, songs: Vec<usize>, says: String, announces: &str) {
         let Some((&first, others)) = songs.split_first() else {
             return;
         };
@@ -703,9 +813,12 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             st.context = Some(PlaysFrom::Catalog(PlayContext::Dj(OWNER)));
-            st.shuffle = false;
+            st.shuffle = ShuffleMode::Off;
             st.repeat = RepeatMode::Off;
+            st.picks.clear();
             st.context_queue = others.to_vec().into();
+            Self::start_track(&mut st, first, 0, now_ms);
+            st.voice = self.clips(&says, first, announces);
             st.dj = DjNow {
                 listens: true,
                 can_jump: true,
@@ -714,14 +827,14 @@ impl DemoPlayer {
                 says: Some(says),
                 ..Default::default()
             };
-            Self::start_track(&mut st, first, 0, now_ms);
             st.is_playing = true;
         }
         self.publish().await;
     }
 
     /// Switches the demo DJ to a fresh unprompted mix.
-    pub async fn jump_dj(&self, songs: Vec<usize>) {
+    pub async fn jump_dj(&self, songs: Vec<usize>, announces: &str) {
+        const SAYS: &str = "Alright, let's move on.";
         let Some((&first, others)) = songs.split_first() else {
             return;
         };
@@ -729,19 +842,21 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             st.context = Some(PlaysFrom::Catalog(PlayContext::Dj(OWNER)));
-            st.shuffle = false;
+            st.shuffle = ShuffleMode::Off;
             st.repeat = RepeatMode::Off;
+            st.picks.clear();
             st.context_queue = others.to_vec().into();
             st.dj = DjNow {
                 listens: true,
                 can_jump: true,
                 is_answer: false,
                 mix: now_ms.to_string(),
-                says: Some("Alright, let's move on.".to_string()),
+                says: Some(SAYS.to_string()),
                 has_jumped: true,
                 ..Default::default()
             };
             Self::start_track(&mut st, first, 0, now_ms);
+            st.voice = self.clips(SAYS, first, announces);
             st.is_playing = true;
         }
         self.publish().await;
@@ -756,8 +871,8 @@ impl DemoPlayer {
         let device = {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, device_id)?;
-            if let Some(t) = st.track {
-                let dur = self.cat.tracks[t].duration_ms;
+            if st.track.is_some() {
+                let dur = self.duration_ms(&st);
                 st.position_ms = Self::estimated_position(&st, dur, now_ms);
                 st.position_ts = now_ms;
                 st.is_playing = playing;
@@ -807,6 +922,8 @@ impl DemoPlayer {
             if repeat == RepeatMode::Track {
                 st.repeat = RepeatMode::Context;
             }
+            // One press leaves out everything the DJ has to say.
+            st.voice.truncate(1);
             self.advance(&mut st, now_ms);
             st.repeat = repeat;
             st.is_playing = true;
@@ -823,12 +940,10 @@ impl DemoPlayer {
         let device = {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, device_id)?;
-            let dur = st
-                .track
-                .map(|t| self.cat.tracks[t].duration_ms)
-                .unwrap_or(0);
+            let dur = self.duration_ms(&st);
             let pos = Self::estimated_position(&st, dur, now_ms);
-            if pos > 3_000 || st.history.is_empty() {
+            if pos > 3_000 || st.history.is_empty() || !st.voice.is_empty() {
+                st.voice.clear();
                 st.position_ms = 0;
                 st.position_ts = now_ms;
             } else if let Some(prev) = st.history.pop() {
@@ -859,10 +974,7 @@ impl DemoPlayer {
         let (clamped, device) = {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, device_id)?;
-            let dur = st
-                .track
-                .map(|t| self.cat.tracks[t].duration_ms)
-                .unwrap_or(0);
+            let dur = self.duration_ms(&st);
             let clamped = if dur > 0 {
                 position_ms.min(dur)
             } else {
@@ -900,21 +1012,25 @@ impl DemoPlayer {
 
     pub async fn set_shuffle(
         &self,
-        enabled: bool,
+        mode: ShuffleMode,
         device_id: Option<&str>,
-    ) -> Result<(bool, String, PlayerSnapshot), PlayerError> {
+    ) -> Result<(ShuffleMode, String, PlayerSnapshot), PlayerError> {
         let device = {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, device_id)?;
-            st.shuffle = enabled;
+            if mode == ShuffleMode::Smart && !st.context.as_ref().is_some_and(has_smart_shuffle) {
+                return Err(PlayerError::invalid_input("There is no Smart Shuffle for this"));
+            }
+            st.shuffle = mode;
             let mut rest: Vec<usize> = st.context_queue.drain(..).collect();
-            if enabled {
+            if mode.is_on() {
                 st.rng.shuffle(&mut rest);
             }
             st.context_queue = rest.into();
+            self.mix_in_picks(&mut st);
             device
         };
-        Ok((enabled, device, self.publish().await))
+        Ok((mode, device, self.publish().await))
     }
 
     pub async fn set_repeat(
@@ -1016,8 +1132,8 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, Some(target))?;
-            if let Some(t) = st.track {
-                let dur = self.cat.tracks[t].duration_ms;
+            if st.track.is_some() {
+                let dur = self.duration_ms(&st);
                 st.position_ms = Self::estimated_position(&st, dur, now_ms);
                 st.position_ts = now_ms;
             }
@@ -1219,6 +1335,8 @@ struct VolumeBody {
 struct ShuffleBody {
     enabled: bool,
     #[serde(default)]
+    smart: bool,
+    #[serde(default)]
     device_id: Option<String>,
 }
 
@@ -1363,10 +1481,9 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                     Ok(b) => b,
                     Err(e) => return Ok(bad_body(e)),
                 };
-                let (e, d, s) = player
-                    .set_shuffle(b.enabled, b.device_id.as_deref())
-                    .await?;
-                command_response(d, s, &[("enabled", json!(e))])
+                let mode = ShuffleMode::new(b.enabled, b.smart);
+                let (mode, d, s) = player.set_shuffle(mode, b.device_id.as_deref()).await?;
+                command_response(d, s, &[("enabled", json!(mode.is_on()))])
             }
             "repeat" => {
                 let b: RepeatBody = match parse_body(body) {
@@ -1524,6 +1641,27 @@ pub(super) fn build_demo_lyrics(track_uri: &str, duration_ms: i64) -> TrackLyric
     }
 }
 
+fn bpm_of(track_uri: &str, kind: MoodKind) -> u32 {
+    let slowest = match kind {
+        MoodKind::Dance => 122,
+        MoodKind::Hard => 112,
+        MoodKind::Warm => 98,
+        MoodKind::Rap => 84,
+        MoodKind::Soft => 68,
+    };
+    slowest + (fnv1a(track_uri) % 9) as u32
+}
+
+fn kind_of(cat: &Catalog, track: usize) -> MoodKind {
+    let genres = &cat.artists[cat.tracks[track].artist].genres;
+    MoodKind::from_words(genres.iter().map(|genre| (genre.as_str(), 1.0)))
+}
+
+/// How fast a demo song is, the same as the lights take it.
+pub(super) fn demo_bpm(cat: &Catalog, track: usize) -> u32 {
+    bpm_of(&cat.tracks[track].uri, kind_of(cat, track))
+}
+
 /// Makes up what happens in a demo song: drums, chords and a tune that suit its kind, and a drop
 /// about every minute after a quiet stretch.
 pub(super) fn build_demo_mood(track_uri: &str, duration_ms: i64, kind: MoodKind) -> TrackMood {
@@ -1543,15 +1681,8 @@ pub(super) fn build_demo_mood(track_uri: &str, duration_ms: i64, kind: MoodKind)
     }
 
     let total = duration_ms.clamp(60_000, 3_600_000) as u32;
-    let slowest = match kind {
-        MoodKind::Dance => 122,
-        MoodKind::Hard => 112,
-        MoodKind::Warm => 98,
-        MoodKind::Rap => 84,
-        MoodKind::Soft => 68,
-    };
     let seed = fnv1a(track_uri);
-    let bpm = slowest + (seed % 9) as u32;
+    let bpm = bpm_of(track_uri, kind);
     let half_at = |half: u32| half * 30_000 / bpm;
     let bar_at = |bar: u32| half_at(bar * 8);
     // Counted from the drop, or from where the first one would have been a round earlier.
@@ -1640,12 +1771,8 @@ pub async fn intercept_spotify_calls(
     if req.method() == Method::GET && req.uri().path() == "/api/player/mood" {
         let uri = requested_track_uri(req.uri()).unwrap_or_default();
         let cat = &state.player.cat;
-        let mood = match cat.tracks.iter().find(|t| t.uri == uri) {
-            Some(track) => {
-                let genres = &cat.artists[track.artist].genres;
-                let kind = MoodKind::from_words(genres.iter().map(|genre| (genre.as_str(), 1.0)));
-                build_demo_mood(&uri, track.duration_ms, kind)
-            }
+        let mood = match cat.track_by_uri(&uri) {
+            Some(track) => build_demo_mood(&uri, cat.tracks[track].duration_ms, kind_of(cat, track)),
             None => TrackMood::unknown(uri),
         };
         return Json(mood).into_response();

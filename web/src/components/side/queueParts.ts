@@ -23,6 +23,8 @@ export interface QueuedSong {
   album: NamedUri | null;
   /** Who added it, if that is known. */
   addedBy: Adder | null;
+  /** Smart Shuffle put it between the songs of the playlist. */
+  isPick: boolean;
   /** How to take it out. Null for what follows by itself, and for what others added to their Jam. */
   removal: { jamId: number } | { queueId: string } | null;
   /** How to move it in the queue. Null when this queue or song cannot be reordered. */
@@ -79,6 +81,7 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
       album: null,
       removal: jam.can_control || song.is_mine ? { jamId: song.id } : null,
       move: jam.can_control ? { jamId: song.id } : null,
+      isPick: false,
       addedBy: { name: song.added_by, imageUrl: imageOf(song.added_by, song.is_mine) },
     })),
     next: [],
@@ -122,6 +125,7 @@ export function queueParts({
       removal: item.queue_id ? { queueId: item.queue_id } : null,
       move: isQueued && item.queue_id ? { queueId: item.queue_id } : null,
       addedBy: isQueued ? guestOf(item.uri) : null,
+      isPick: item.is_pick ?? false,
     };
   });
   return { isShared: false, added: songs.slice(0, queued), next: songs.slice(queued) };

@@ -729,6 +729,32 @@ async fn everything_the_dj_says_is_in_the_talk() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_words_are_there_as_soon_as_the_songs_are() {
+    let db = TempDb::new("at-once");
+    let (hub, stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    *stage.blocks.lock().unwrap() = vec![block(&["a", "b"], [None, Some("OK. A first."), None])];
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let listener = tokio::spawn(Arc::clone(&hub).listen(stop_rx));
+    tokio::task::yield_now().await;
+
+    let mut jumped = dj("s1", Some("Alright, let's move on."), false);
+    jumped.has_jumped = true;
+    stage.show(vec![playing(jumped.clone(), &["clip:0000000000000000000000"])]);
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let turn = hub.view().await.expect("view").turns[0].clone();
+    assert_eq!((turn.says.as_deref(), turn.songs.len()), (Some("Alright, let's move on."), 0));
+
+    // The DJ is already saying them.
+    stage.show(vec![playing(jumped, &["clip:a", "a", "b", "clip:b"])]);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let turn = hub.view().await.expect("view").turns[0].clone();
+    assert_eq!((turn.announces.as_deref(), turn.songs.len()), (Some("OK. A first."), 2));
+
+    let _ = stop_tx.send(true);
+    let _ = listener.await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_answer_is_announced_too() {
     let db = TempDb::new("announced");
     let on = playing(dj("one", None, false), &["x", "clip:x"]);

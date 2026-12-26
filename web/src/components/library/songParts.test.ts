@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPartLoader,
+  findSongs,
   joinParts,
   orderMark,
   partsOf,
@@ -24,6 +25,37 @@ describe('sortSongs', () => {
     expect(ids(sortSongs(songs, 'title'))).toBe('321');
     expect(ids(sortSongs(songs, 'artist'))).toBe('213');
     expect(ids(songs)).toBe('123');
+  });
+
+  it('puts songs next to each other that sound well together', () => {
+    const key = (camelot: string) => ({ name: '', camelot, color: '#ffffff' });
+    const tuned = [
+      testSong('1', { bpm: 128, key: key('10A') }),
+      testSong('2'),
+      testSong('3', { bpm: 98, key: key('2B') }),
+      testSong('4', { bpm: 124, key: key('2A') }),
+      testSong('5', { bpm: 90, key: key('10A') }),
+    ];
+    expect(ids(sortSongs(tuned, 'tempo'))).toBe('53412');
+    expect(ids(sortSongs(tuned, 'key'))).toBe('43512');
+  });
+});
+
+describe('findSongs', () => {
+  const songs = [
+    testSong('1', { name: 'Midnight City', artists: [{ uri: '', name: 'Zoë' }] }),
+    null,
+    testSong('2', { name: 'City Lights', album: { uri: '', name: 'After Midnight' } }),
+    testSong('3', { name: 'Don’t Look', album: null }),
+  ];
+  const found = (typed: string) => findSongs(songs, typed).map((song) => song.row_id);
+
+  it('looks for every word in the title, the artists and the album', () => {
+    expect(found('midnight')).toEqual(['1', '2']);
+    expect(found(' MIDNIGHT  zoe ')).toEqual(['1']);
+    expect(found('lights artist')).toEqual(['2']);
+    expect(found("don't")).toEqual(['3']);
+    expect(found('nothing')).toEqual([]);
   });
 });
 
