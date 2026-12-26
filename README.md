@@ -16,6 +16,8 @@
   <a href="https://github.com/002love/bside/discussions"><b>Discussions</b></a>
 </p>
 
+https://github.com/user-attachments/assets/5cf2d92c-1dfc-4c8f-a84b-3a9d02138f18
+
 <p align="center">
   <img src="docs/assets/screenshots/album.png" alt="An album in bside. Four friends who listen to it sit on the rim of its record, and maya, who is playing it right now, has a ring around her picture." />
 </p>
