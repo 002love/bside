@@ -1469,7 +1469,7 @@ const OverlapResults = memo(function OverlapResults({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {String(leaders.start + idx + 1).padStart(2, '0')}
                         </span>
                         <button
@@ -1596,7 +1596,7 @@ const OverlapResults = memo(function OverlapResults({
                                     />
                                     <span>{first}</span>
                                   </button>
-                                  <span className="font-mono text-[12px] text-[var(--ink-muted)]">
+                                  <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                                     {formatRelativeTime(t.first_played_ms)}
                                   </span>
                                 </span>
@@ -1691,7 +1691,7 @@ const OverlapResults = memo(function OverlapResults({
                       className="-mx-2.5 flex flex-wrap items-center justify-between gap-3 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {String(artists.start + idx + 1).padStart(2, '0')}
                         </span>
                         <div className="min-w-0">

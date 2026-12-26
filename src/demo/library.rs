@@ -356,6 +356,8 @@ impl DemoLibrary {
                 followers: None,
                 collaborators: Vec::new(),
                 collaborator_count: None,
+                is_mixed: self.lists.is_mixed(uri),
+                can_mix: self.lists.is_mixed(uri).is_some(),
             });
         }
         let is_in_library = || {
@@ -375,6 +377,8 @@ impl DemoLibrary {
                 followers: None,
                 collaborators: Vec::new(),
                 collaborator_count: None,
+                is_mixed: None,
+                can_mix: false,
             });
         }
         let index = self.open_playlist(uri)?;
@@ -407,6 +411,8 @@ impl DemoLibrary {
             followers: item.public.then_some(item.followers),
             collaborators,
             collaborator_count,
+            is_mixed: self.lists.is_mixed(uri),
+            can_mix: self.lists.is_mixed(uri).is_some(),
         })
     }
 
@@ -802,6 +808,10 @@ impl LibrarySource for DemoLibrary {
 
     fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()> {
         ready(self.lists.rename(&uri, name).map_err(Into::into))
+    }
+
+    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+        ready(self.lists.mix(&uri, is_mixed).map_err(Into::into))
     }
 
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {

@@ -5,13 +5,17 @@
 //! player has to be taken over.
 
 use std::collections::{HashSet, VecDeque};
+use std::pin::pin;
+use std::time::Duration;
 
+use anyhow::anyhow;
 use futures_util::future::try_join_all;
 use http::Method;
 use librespot_core::session::Session;
 use serde_json::{Value, json};
 
 use super::blend::is_blend;
+use super::extensions::fetch_is_mixed;
 use super::models::{NamedUri, SPOTIFY_DJ_PLAYLIST_ID};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{
@@ -20,6 +24,8 @@ use crate::library::model::{
 };
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
+/// How much longer than for the page itself to wait for whether a playlist is mixed.
+const MIX_GRACE: Duration = Duration::from_millis(1_500);
 
 type Question = (&'static str, &'static str);
 
@@ -182,13 +188,36 @@ pub async fn album(session: &Session, uri: &str) -> Result<AlbumDetails, Service
 }
 
 pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, ServiceError> {
-    let data = ask(
+    let ask = ask(
         session,
         PLAYLIST,
         json!({ "uri": uri, "offset": 0, "limit": 1, "enableWatchFeedEntrypoint": false }),
-    )
-    .await?;
-    parse_playlist(&data, &session.username())
+    );
+    let mut mix = pin!(fetch_is_mixed(session, uri));
+    let mut early = None;
+    let data = {
+        let mut ask = pin!(ask);
+        loop {
+            tokio::select! {
+                data = &mut ask => break data?,
+                answer = &mut mix, if early.is_none() => early = Some(answer),
+            }
+        }
+    };
+    let mut playlist = parse_playlist(&data, &session.username())?;
+    if playlist.can_mix {
+        let answer = match early {
+            Some(answer) => answer,
+            None => match tokio::time::timeout(MIX_GRACE, mix).await {
+                Ok(answer) => answer,
+                Err(_) => Err(anyhow!("Spotify did not answer in time")),
+            },
+        };
+        playlist.is_mixed = answer
+            .inspect_err(|err| log::warn!("Could not find out whether a playlist is mixed: {err}"))
+            .ok();
+    }
+    Ok(playlist)
 }
 
 /// The albums and artists the account keeps.
@@ -565,35 +594,30 @@ fn parse_album(data: &Value) -> Result<AlbumDetails, ServiceError> {
     })
 }
 
+/// Everything but whether it is mixed, which is not in there.
 fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, ServiceError> {
     let playlist = found(data, "/playlistV2")?;
     let mut card = playlist_card(playlist, username).ok_or(ServiceError::NotFound)?;
     card.total_songs = at(playlist, "/content/totalCount").as_i64();
-    let total_members = at(playlist, "/members/totalCount").as_i64();
-    let mut members = parse_collaborators(playlist);
-    let is_shared = total_members.unwrap_or(1) > 1 || members.len() > 1;
-    let collaborator_count = is_shared.then(|| {
-        total_members
-            .unwrap_or(members.len() as i64)
-            .max(members.len() as i64)
-    });
-    if !is_shared {
-        members.clear();
-    }
+    let (members, collaborator_count) = parse_collaborators(playlist);
     Ok(PlaylistDetails {
         is_saved: card.is_own || at(playlist, "/following") == true,
         card,
         description: text(playlist, "/description").map(plain_text),
         owner_image_url: largest_picture(at(playlist, "/ownerV2/data/avatar/sources")),
         is_public: text(playlist, "/basePermission") != Some("BLOCKED"),
-        is_shared,
+        is_shared: collaborator_count.is_some(),
         followers: at(playlist, "/followers").as_i64(),
         collaborators: members,
         collaborator_count,
+        is_mixed: None,
+        can_mix: at(playlist, "/currentUserCapabilities/canMixPlaylist") == true,
     })
 }
 
-fn parse_collaborators(playlist: &Value) -> Vec<Collaborator> {
+fn parse_collaborators(playlist: &Value) -> (Vec<Collaborator>, Option<i64>) {
+    // Spotify can return only the first few members. Keep the total, excluding known viewers.
+    let mut viewers = 0;
     let mut seen = HashSet::new();
     let mut people: Vec<Collaborator> = items(playlist, "/members/items")
         .iter()
@@ -601,6 +625,7 @@ fn parse_collaborators(playlist: &Value) -> Vec<Collaborator> {
             let is_owner = at(item, "/isOwner") == true;
             let level = text(item, "/permissionLevel");
             if !is_owner && level.is_some_and(|level| level != "CONTRIBUTOR") {
+                viewers += 1;
                 return None;
             }
             let user = at(item, "/user/data");
@@ -620,8 +645,16 @@ fn parse_collaborators(playlist: &Value) -> Vec<Collaborator> {
             })
         })
         .collect();
+    let total = at(playlist, "/members/totalCount")
+        .as_i64()
+        .unwrap_or_default()
+        .saturating_sub(viewers)
+        .max(people.len() as i64);
+    if total < 2 {
+        return (Vec::new(), None);
+    }
     people.sort_by_key(|person| !person.is_owner);
-    people
+    (people, Some(total))
 }
 
 /// Descriptions are written in a little HTML: links, and the usual escapes.
@@ -1025,10 +1058,26 @@ mod tests {
         });
         let playlist = parse_playlist(&data, "sam").expect("playlist");
         assert!(playlist.is_shared);
-        assert_eq!(playlist.collaborator_count, Some(4));
+        assert_eq!(playlist.collaborator_count, Some(3));
         let names: Vec<&str> = playlist.collaborators.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Sam", "Kiki"]);
         assert!(playlist.collaborators[0].is_owner && !playlist.collaborators[1].is_owner);
+
+        // Only the owner and a viewer remain.
+        data["playlistV2"]["members"]["items"].as_array_mut().unwrap().remove(0);
+        data["playlistV2"]["members"]["totalCount"] = json!(2);
+        let playlist = parse_playlist(&data, "sam").expect("playlist");
+        assert!(!playlist.is_shared && playlist.collaborators.is_empty());
+        assert_eq!(playlist.collaborator_count, None);
+    }
+
+    #[test]
+    fn mix_can_only_be_switched_where_spotify_allows_it() {
+        let mut data = sample(include_str!("samples/playlist.json"));
+        let can_mix = |data: &Value| parse_playlist(data, "sam").expect("playlist").can_mix;
+        assert!(!can_mix(&data));
+        data["playlistV2"]["currentUserCapabilities"]["canMixPlaylist"] = json!(true);
+        assert!(can_mix(&data));
     }
 
     #[test]

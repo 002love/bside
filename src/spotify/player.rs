@@ -31,6 +31,8 @@ use super::realtime::percent_encode_path_segment;
 use super::service::ServiceError;
 use crate::library::model::LIKED_SONGS_URI;
 
+/// A player only knows it while it mixes.
+const MIX_SIGNAL: &str = "mix-state";
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
 const MAX_QUEUE_NEXT_ITEMS: usize = 20;
 /// The whole queue goes to the player with every change of it.
@@ -1621,6 +1623,40 @@ pub async fn tell_dj(session: &Session, target_device_id: &str, words: &str) -> 
 pub async fn jump_dj(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
     let request = jump_json(Utc::now().timestamp_millis());
     send_connect_command(session, target_device_id, &request).await
+}
+
+/// Tells a player that the playlist it has loaded is no longer mixed. It goes on without a break.
+pub async fn stop_mixing(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
+    let request = json!({
+        "command": {
+            "endpoint": "signal",
+            "signal_id": MIX_SIGNAL,
+            "parameters": "",
+            "logging_params": { "command_initiated_time": Utc::now().timestamp_millis() }
+        }
+    });
+    send_connect_command(session, target_device_id, &request).await
+}
+
+/// What is on right now, and the time it is at Spotify. Whoever is about to load it once more must
+/// not rely on what was last heard: that is old after a sleep, and right after a skip.
+pub async fn read_player(session: &Session) -> Result<(PlayerSnapshot, i64), PlayerError> {
+    let cluster = read_cluster(session)
+        .await
+        .map_err(|err| map_librespot_error("Failed to read the player", err))?;
+    let now_ms = cluster.server_timestamp_ms;
+    Ok((cluster_to_player_snapshot(&cluster, session.device_id(), now_ms), now_ms))
+}
+
+/// Loads what plays once more, in the same place, so that the player looks at how its songs belong
+/// together now. If it does not want to, the music just goes on.
+pub async fn load_again(
+    session: &Session,
+    target_device_id: &str,
+    req: &PlayRequest,
+) -> Result<(), PlayerError> {
+    let payload = build_play_command_json(req, None, Utc::now().timestamp_millis())?;
+    send_connect_command(session, target_device_id, &payload).await
 }
 
 /// The player knows Liked Songs by whose they are, the library only as those of the account. The DJ

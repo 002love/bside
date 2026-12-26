@@ -47,6 +47,7 @@ const details: PlaylistDetails = {
   is_shared: false,
   is_saved: true,
   followers: null,
+  is_mixed: null,
   people: {
     friends: [
       {
@@ -90,12 +91,13 @@ const songs = [
 
 let root: Root;
 let box: HTMLDivElement;
+const openProfile = vi.fn();
 let blendAnswer: () => Response;
 const show = () =>
   act(async () =>
     root.render(
       <LibraryProvider
-        nav={{ selfUri: me.uri, refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() }}
+        nav={{ selfUri: me.uri, refreshTick: 0, open: openProfile, showRebuilt: vi.fn() }}
         people={{
           liveFriends: [
             {
@@ -165,6 +167,8 @@ describe('the page of a blend', () => {
     expect(box.querySelector('[aria-label="Friends who listen"]')).toBeNull();
     const rim = box.querySelector('[aria-label="In this blend"]');
     expect(rim?.querySelectorAll('li')).toHaveLength(2);
+    await press(rim?.querySelector<HTMLButtonElement>('[aria-label="Open kiki"]') ?? undefined);
+    expect(openProfile).toHaveBeenCalledWith(kiki.uri);
     await press(button('More about kiki + robin') ?? button('More'));
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('friends');
   });

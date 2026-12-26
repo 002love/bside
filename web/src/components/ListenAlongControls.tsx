@@ -189,7 +189,7 @@ export function ListenAlongSettingsFields({
               >
                 <Minus className="h-3 w-3" />
               </button>
-              <span className="min-w-[58px] text-center font-mono text-[12px] font-medium tabular-nums text-white">
+              <span className="min-w-[58px] text-center text-[12px] font-medium tabular-nums text-white">
                 {formatLatencyMs(settings.latency_offset_ms)}
               </span>
               <button
@@ -219,7 +219,7 @@ export function ListenAlongSettingsFields({
                       : undefined
                   }
                   className={cn(
-                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[12px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 text-[12px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
                     active
                       ? 'bg-white/[0.14] font-semibold text-white'
                       : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white',
@@ -257,7 +257,7 @@ export function ListenAlongSettingsFields({
               >
                 <Minus className="h-3 w-3" />
               </button>
-              <span className="min-w-[44px] text-center font-mono text-[12px] font-medium tabular-nums text-white">
+              <span className="min-w-[44px] text-center text-[12px] font-medium tabular-nums text-white">
                 {formatDriftThresholdSeconds(settings.drift_threshold_ms)}
               </span>
               <button
@@ -287,7 +287,7 @@ export function ListenAlongSettingsFields({
                       : undefined
                   }
                   className={cn(
-                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 font-mono text-[12px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
+                    'tactile-press h-6.5 cursor-pointer rounded-[7px] border-0 text-[12px] tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-50',
                     active
                       ? 'bg-white/[0.14] font-semibold text-white'
                       : 'bg-white/[0.04] text-[var(--ink-muted)] hover:bg-white/[0.08] hover:text-white',

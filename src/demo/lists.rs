@@ -32,6 +32,7 @@ pub struct OwnList {
     pub in_catalog: Option<usize>,
     pub added_at_ms: i64,
     pub rows: Vec<ListRow>,
+    pub is_mixed: bool,
 }
 
 pub struct State {
@@ -149,6 +150,7 @@ impl OwnLists {
             in_catalog: None,
             added_at_ms: now_ms(),
             rows: Vec::new(),
+            is_mixed: false,
         };
         state.lists.insert(0, list.clone());
         Ok(list)
@@ -157,6 +159,18 @@ impl OwnLists {
     pub fn rename(&self, uri: &str, name: String) -> Result<(), ServiceError> {
         self.change().list(uri)?.name = name;
         Ok(())
+    }
+
+    pub fn mix(&self, uri: &str, is_mixed: bool) -> Result<(), ServiceError> {
+        self.change().list(uri)?.is_mixed = is_mixed;
+        Ok(())
+    }
+
+    /// Whether the songs of an own playlist flow into each other. Nobody can switch the others.
+    pub fn is_mixed(&self, uri: &str) -> Option<bool> {
+        let state = self.read();
+        let list = state.lists.iter().find(|list| list.uri == uri)?;
+        Some(list.is_mixed)
     }
 
     pub fn delete(&self, uri: &str) -> Result<(), ServiceError> {
@@ -271,6 +285,7 @@ impl State {
                     in_catalog: Some(index),
                     added_at_ms: days_ago(cat, 30 + 11 * index as i64),
                     rows: rows.collect(),
+                    is_mixed: false,
                 }
             })
             .collect();

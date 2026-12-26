@@ -46,12 +46,13 @@
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
 
 ### The Songs of a Playlist (`web/src/components/library/SongList.tsx`)
+- Mix (`MixButton`) stands with the magnifier and the order of a playlist, as an icon with its name. It is there only where the account can switch it. On, it has the color of the cover and a heavier icon, like shuffle.
 - Tempo and key are two quiet columns, there from 960px. In a list sorted by one of them they stand at every width, and only then the key has its color, the one Spotify gives it.
 - A song that Spotify put into the queue with Smart Shuffle has a star there (`PickIcon`), the same as in the sign of the shuffle button. It is not marked anywhere else.
 
 ### Blends (`web/src/components/library/blend/`)
 - A blend is about the people it is made of and nobody else. Its page has no friends column, no line about friends who listen and no such entry in its menu, and its cover has no faces of friends in lists, tiles and the search.
-- Its people are on the label of the record, each with a part of it, and **Added by** shows whose song each one is, with one face or several. The faces have no rings: a ring means that somebody plays right now.
+- The cover sits in the center of the record. Faces on the rim open profiles, with a ring when someone is playing the blend. For more than four people, the last spot shows how many others there are. **Added by** shows whose song each one is.
 - The taste match stands next to the faces above the play button and opens Spotify's story cards (`BlendStories`). Those are the one place with colors that Spotify picked. They fill a phone and are a tall card on a black screen elsewhere. Holding one stops the time.
 
 ### Changing the Library (`web/src/components/library/edit/`)
@@ -92,7 +93,7 @@
    - Color stays on small things: body text and large buttons are neutral. Colors with a meaning (`--danger`, `--warning`, `--spotify`) and colors that tell things apart (`--accent-orange`, `--accent-blue`, `--accent-sage`) never follow the track.
 6. **Zero AI-Slop Tropes**:
    - NO pulsing/blinking dots (`animate-pulse`, `animate-ping`).
-   - NO ALL-CAPS monospace UI labels/buttons. Use Sentence case sans-serif; reserve `font-mono tabular-nums` strictly for durations (`03:42`), timestamps, and CLI commands.
+   - NO ALL-CAPS monospace UI labels/buttons. Use Sentence case sans-serif with `tabular-nums` for durations (`03:42`), timestamps, and counts; reserve `font-mono` (system monospace) strictly for code, CLI commands, tokens, and URIs.
    - NO badge/pill soup.
 
 7. **Readable Text**:

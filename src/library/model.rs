@@ -213,6 +213,13 @@ pub struct PlaylistDetails {
     /// Total number of people who may edit it, when several can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collaborator_count: Option<i64>,
+    /// Whether the songs flow into each other. Missing where the account cannot change that, and
+    /// while nobody knows.
+    #[serde(default)]
+    pub is_mixed: Option<bool>,
+    /// Whether the account can change that.
+    #[serde(skip)]
+    pub can_mix: bool,
 }
 
 /// A part of a long list.

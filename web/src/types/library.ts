@@ -193,6 +193,8 @@ export interface PlaylistDetails extends PlaylistCard {
   collaborators?: Collaborator[];
   /** Total number of people who may edit it, when several can. */
   collaborator_count?: number | null;
+  /** Whether the songs flow into each other. `null` where the account cannot change that. */
+  is_mixed: boolean | null;
   people: People;
 }
 
