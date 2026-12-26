@@ -334,14 +334,14 @@ const HistoryListenRow = memo(function HistoryListenRow({
       />
 
       {/* 6. Duration */}
-      <div className="hidden text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)] @4xl:block">
+      <div className="hidden text-right text-[12px] tabular-nums text-[var(--ink-muted)] @4xl:block">
         {formatDuration(item.duration_ms)}
       </div>
 
       {/* 7. When */}
       <div
         title={item.played_at_local}
-        className="text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]"
+        className="text-right text-[12px] tabular-nums text-[var(--ink-muted)]"
       >
         {formatRelativeTime(item.played_at_ms)}
       </div>

@@ -19,7 +19,6 @@ export interface SegmentedControlProps<T extends string | number> {
   variant?: 'track' | 'plain';
   /** Tint for the selected label, e.g. a live cover accent. */
   accentColor?: string;
-  mono?: boolean;
   className?: string;
 }
 
@@ -36,7 +35,6 @@ export function SegmentedControl<T extends string | number>({
   size = 'md',
   variant = 'track',
   accentColor,
-  mono = false,
   className,
 }: SegmentedControlProps<T>) {
   const isPlain = variant === 'plain';
@@ -118,7 +116,6 @@ export function SegmentedControl<T extends string | number>({
                     'rounded-[7px] px-2 transition-colors duration-150 ease-out',
                     size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[12.5px]',
                   ),
-              mono && 'font-mono tabular-nums',
               active
                 ? isPlain
                   ? 'bg-[#24242b] text-white'

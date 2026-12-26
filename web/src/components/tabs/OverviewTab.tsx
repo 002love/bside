@@ -667,7 +667,7 @@ function OverviewContent({
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <PlayableCover
@@ -750,7 +750,7 @@ function OverviewContent({
                   <div key={artist} className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        <span className="w-5 shrink-0 font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className="truncate text-[13px] font-medium text-white">
@@ -943,7 +943,7 @@ function OverviewContent({
                         <div className="text-xs font-medium text-white tabular-nums">
                           {friend.total_plays.toLocaleString()}
                         </div>
-                        <div className="font-mono text-[12px] text-[var(--ink-muted)]">
+                        <div className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {formatRelativeTime(friend.last_active_ms)}
                         </div>
                       </div>
@@ -1067,7 +1067,7 @@ function OverviewContent({
           coverUrl: listen.cover_url,
         }}
       />
-                        <span className="min-w-[60px] text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+                        <span className="min-w-[60px] text-right text-[12px] tabular-nums text-[var(--ink-muted)]">
                           {formatRelativeTime(listen.played_at_ms)}
                         </span>
                       </div>

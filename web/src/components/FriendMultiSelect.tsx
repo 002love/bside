@@ -378,7 +378,7 @@ export function FriendMultiSelect({
         <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-[12px] leading-snug text-[var(--ink-muted)]">
           <span className="inline-flex items-center gap-1.5">
             <span>Press</span>
-            <kbd className="rounded border border-white/[0.14] bg-white/[0.06] px-1 py-px font-mono text-[12px] text-[var(--ink-secondary)]">
+            <kbd className="rounded border border-white/[0.14] bg-white/[0.06] px-1 py-px font-body text-[12px] text-[var(--ink-secondary)]">
               F
             </kbd>
             <span>to filter · Filters views & sidebar</span>
