@@ -14,9 +14,11 @@ import {
   RoomMenuSwitch,
 } from '@/components/room/RoomMenu';
 import type { UseJamResult } from '@/hooks/useJam';
+import { useSoloist } from '@/hooks/useSoloist';
 import { copyText } from '@/lib/clipboard';
 import { useCoverAccent } from '@/lib/extractColor';
 import { jamStatus } from '@/lib/jamApi';
+import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import { cn } from '@/lib/utils';
 import type { AccountProfile } from '@/types/api';
 import type { JamPerson, JamState } from '@/types/jam';
@@ -26,12 +28,14 @@ export interface JamTabProps {
   profile: AccountProfile | null;
   /** Opens the window that asks before joining, or asks for the link with `null`. */
   onOpenLink: (link: string | null) => void;
+  /** Opens Settings directly on the built-in Player tab. */
+  onOpenPlayerSettings?: () => void;
 }
 
 const TITLE =
   'font-display text-[32px] leading-[1.06] font-bold tracking-[-0.04em] break-words text-white @min-[380px]:text-[38px] @min-[440px]:text-[50px]';
 
-export function JamTab({ jam, profile, onOpenLink }: JamTabProps) {
+export function JamTab({ jam, profile, onOpenLink, onOpenPlayerSettings }: JamTabProps) {
   const { state } = jam;
   const roomRef = useRef<HTMLDivElement>(null);
   const plan = useRoomPlan(roomRef);
@@ -60,6 +64,7 @@ export function JamTab({ jam, profile, onOpenLink }: JamTabProps) {
           plan={plan}
           ownImageUrl={ownImageUrl}
           onOpenLink={onOpenLink}
+          onOpenPlayerSettings={onOpenPlayerSettings}
         />
       );
     } else if (jam.pending === 'start') {
@@ -173,12 +178,14 @@ function JamRoom({
   plan,
   ownImageUrl,
   onOpenLink,
+  onOpenPlayerSettings,
 }: {
   jam: UseJamResult;
   state: JamState;
   plan: RoomPlan;
   ownImageUrl: string | null;
   onOpenLink: (link: string | null) => void;
+  onOpenPlayerSettings?: () => void;
 }) {
   const { track, people } = state;
   const isHost = state.role === 'host';
@@ -256,7 +263,12 @@ function JamRoom({
       >
         {plan.isSide && <div className="flex justify-end pt-8">{actions}</div>}
         <div className={plan.isSide ? (plan.height < 700 ? 'pt-3' : 'pt-[52px]') : 'pt-2'}>
-          <StatusLine jam={jam} state={state} accent={accent} />
+          <StatusLine
+            jam={jam}
+            state={state}
+            accent={accent}
+            onOpenPlayerSettings={onOpenPlayerSettings}
+          />
           <h1 className={cn(TITLE, 'mt-2.5 line-clamp-2')}>{track?.name ?? state.name}</h1>
           <div className="mt-2 flex items-center justify-between gap-4">
             <p className="min-w-0 truncate text-[17px] text-[var(--ink-secondary)] sm:text-[19px]">
@@ -305,12 +317,20 @@ function StatusLine({
   jam,
   state,
   accent,
+  onOpenPlayerSettings,
 }: {
   jam: UseJamResult;
   state: JamState;
   accent: string;
+  onOpenPlayerSettings?: () => void;
 }) {
   const status = jamStatus(state);
+  const soloist = useSoloist();
+  const offerBuiltInPlayer =
+    !status.action &&
+    state.sync === 'no_device' &&
+    canOfferBuiltInPlayer(soloist.status) &&
+    Boolean(onOpenPlayerSettings);
   return (
     <div role="status" className="flex min-h-6 flex-wrap items-center gap-x-3 text-[15px]">
       <span
@@ -331,6 +351,15 @@ function StatusLine({
           className="tactile-press -my-2 h-10 cursor-pointer font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white"
         >
           {status.action}
+        </button>
+      )}
+      {offerBuiltInPlayer && onOpenPlayerSettings && soloist.status && (
+        <button
+          type="button"
+          onClick={onOpenPlayerSettings}
+          className="tactile-press -my-2 h-10 cursor-pointer font-semibold text-white underline decoration-white/30 underline-offset-4 hover:decoration-white"
+        >
+          {builtInPlayerActionLabel(soloist.status)}
         </button>
       )}
     </div>

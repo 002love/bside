@@ -8,7 +8,8 @@ import { question } from '@/components/library/edit/dialogs';
 import { hideNotice } from '@/components/library/edit/notice';
 import { closePicker, openPicker } from '@/components/library/edit/picker';
 import { SongPicker } from '@/components/library/edit/SongPicker';
-import { clearResourceCache } from '@/lib/resourceCache';
+import { holdingUrl } from '@/lib/libraryApi';
+import { clearResourceCache, touchResources } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import type { Library, LibraryPlaylist } from '@/types/library';
 
@@ -238,6 +239,39 @@ describe('the picker', () => {
     await settle();
     expect(checked('golden hour')).toBe('true');
     expect(row('golden hour').textContent).toContain('It already had this song.');
+    await open({ x: 1, y: 1 });
+    expect(checked('golden hour')).toBeNull();
+  });
+
+  it('clears stale marks when a refresh fails in the open picker', async () => {
+    await open();
+    expect(checked('3am drive')).toBe('true');
+    replies['/api/library/holding'] = () => ({ status: 502, body: { code: 'spotify_failed' } });
+    await act(async () => touchResources(holdingUrl(song)));
+    expect(checked('3am drive')).toBeNull();
+    expect(picker()!.textContent).toContain('Cannot see which have it.');
+    expect(sent).toEqual([]);
+  });
+
+  it('does not present old checks as current if the next lookup fails, and can retry', async () => {
+    replies['/api/library/holding'] = () => ({ body: { playlists: ['spotify:playlist:golden hour'] } });
+    await open();
+    expect(checked('golden hour')).toBe('true');
+
+    let reply!: (answer: Reply) => void;
+    replies['/api/library/holding'] = () => new Promise((done) => (reply = done));
+    await open({ x: 1, y: 1 });
+    expect(checked('golden hour')).toBeNull();
+    await act(async () => reply({ status: 502, body: { code: 'spotify_failed' } }));
+    expect(checked('golden hour')).toBeNull();
+    expect(checked('Liked Songs')).toBe('true');
+    expect(picker()!.textContent).toContain('Cannot see which have it.');
+
+    replies['/api/library/holding'] = () => ({ body: { playlists: [] } });
+    await click([...picker()!.querySelectorAll('button')].find((el) => el.textContent === 'Try again')!);
+    expect(checked('golden hour')).toBe('false');
+    expect(picker()!.textContent).not.toContain('Cannot see which have it.');
+    expect(sent).toEqual([]);
   });
 
   it('gives way to the question for a new playlist', async () => {

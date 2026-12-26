@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
-use super::dj::{dj_uri, fetch_session_url};
+use super::dj::{DjNow, dj_now, dj_uri, fetch_session_url, request_json};
 use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
     normalize_context_uri,
@@ -183,6 +183,9 @@ pub struct PlayerSnapshot {
     #[serde(skip)]
     pub source: TrackSource,
     pub context: Option<PlayerContext>,
+    /// Only while the DJ is on.
+    #[serde(skip)]
+    pub dj: Option<DjNow>,
     pub queue_next: Vec<PlayerQueueItem>,
     /// How many of `queue_next` somebody put into the queue. They come first.
     pub queued: usize,
@@ -211,6 +214,7 @@ impl Default for PlayerSnapshot {
             track: None,
             source: TrackSource::default(),
             context: None,
+            dj: None,
             queue_next: Vec::new(),
             queued: 0,
             restrictions: PlayerRestrictions::default(),
@@ -915,6 +919,10 @@ pub fn cluster_to_player_snapshot(
         .map_or(TrackSource::Context, track_source);
 
     let restrictions = parse_restrictions(player_state.restrictions.as_ref());
+    let dj = context
+        .as_ref()
+        .filter(|context| context.context_type == "dj")
+        .map(|_| dj_now(player_state));
 
     PlayerSnapshot {
         connected: true,
@@ -934,6 +942,7 @@ pub fn cluster_to_player_snapshot(
         track,
         source,
         context,
+        dj,
         queue_next,
         queued,
         restrictions,
@@ -1404,6 +1413,13 @@ fn no_dj(err: ServiceError) -> PlayerError {
         ServiceError::NoAnswer(_) => PlayerError::offline(err.to_string()),
         _ => PlayerError::command_failed(err.to_string()),
     }
+}
+
+/// Tells the DJ what to play. Only while it listens, or the player turns the request down.
+pub async fn tell_dj(session: &Session, target_device_id: &str, words: &str) -> Result<(), PlayerError> {
+    let request = request_json(words, Utc::now().timestamp_millis())
+        .map_err(|err| PlayerError::command_failed(err.to_string()))?;
+    send_connect_command(session, target_device_id, &request).await
 }
 
 /// The player knows Liked Songs by whose they are, the library only as those of the account. The DJ

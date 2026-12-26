@@ -201,9 +201,10 @@ pub(in crate::web) async fn api_friends_songs(
     let limit = query.limit.unwrap_or(FRIENDS_SONGS).clamp(1, MAX_CARDS);
     let own_uri = resolve_own_user_uri(&state).await;
     let since_ms = Utc::now().timestamp_millis() - WEEK_MS;
+    let library = state.library.clone();
     let (songs, saved) = run_db_read(state.readers.clone(), move |db| {
         let songs = db.query_friends_songs(since_ms, own_uri.as_deref(), limit)?;
-        Ok((songs, db.liked_track_uris()?))
+        Ok((songs, library.liked_track_uris(db)?))
     })
     .await?;
     let items: Vec<Song> = songs
@@ -280,9 +281,10 @@ async fn complete_songs(state: &AppState, songs: Vec<&mut Song>) -> Result<(), F
     }
     let own_uri = resolve_own_user_uri(state).await;
     let uris: Vec<String> = songs.iter().map(|song| song.uri.clone()).collect();
+    let library = state.library.clone();
     let (listeners, saved): (HashMap<String, Vec<String>>, HashSet<String>) =
         run_db_read(state.readers.clone(), move |db| {
-            Ok((db.query_song_listeners(&uris)?, db.liked_track_uris()?))
+            Ok((db.query_song_listeners(&uris)?, library.liked_track_uris(db)?))
         })
         .await?;
     for song in songs {

@@ -26,7 +26,6 @@ import {
 import { LibraryOrderSelect } from '@/components/library/LibraryOrderSelect';
 import { usePlayedAt } from '@/components/library/LibraryPlayed';
 import {
-  DjTile,
   EmptyLikedTile,
   EmptyTile,
   FolderTile,
@@ -66,6 +65,12 @@ const ORDERED: Record<LibraryKey, string> = {
 };
 
 const DJ = { type: 'dj', key: DJ_URI } as const;
+const DJ_THING: Thing = {
+  uri: DJ_URI,
+  name: 'DJ',
+  detail: 'Picks songs for you',
+  imageUrl: null,
+};
 const LIKED: Thing = { uri: LIKED_SONGS_URI, name: 'Liked Songs', imageUrl: null };
 const NEVER = new Map<string, number>();
 const SOON = Array.from({ length: 24 }, (_, index) => index);
@@ -231,6 +236,8 @@ function Kept({ view }: { view: LibraryKey }) {
               openAt(place, folderActions(item.folder), { name, detail, art });
             } else if (item.type === 'liked') {
               openAt(place, LIKED);
+            } else if (item.type === 'dj') {
+              openAt(place, DJ_THING);
             } else if (item.type === 'thing') {
               openAt(place, thingOf(item));
             }
@@ -246,7 +253,11 @@ function Kept({ view }: { view: LibraryKey }) {
             )
           }
           renderTile={(item) => {
-            if (item.type === 'dj') return <DjTile />;
+            if (item.type === 'dj') {
+              return (
+                <Tile uri={DJ_URI} kind="dj" name="DJ" detail="Picks songs for you" imageUrl={null} />
+              );
+            }
             if (item.type === 'folder') {
               return (
                 <FolderTile

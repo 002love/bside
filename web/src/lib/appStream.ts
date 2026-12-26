@@ -12,7 +12,8 @@ export type StreamEvent =
   | 'player'
   | 'listen_along'
   | 'party'
-  | 'jam';
+  | 'jam'
+  | 'dj';
 
 const EVENTS: readonly StreamEvent[] = [
   'snapshot',
@@ -21,6 +22,7 @@ const EVENTS: readonly StreamEvent[] = [
   'listen_along',
   'party',
   'jam',
+  'dj',
 ];
 
 export interface StreamListener {

@@ -13,7 +13,7 @@ Everything bside records lives in one directory on your machine:
 | File | Contents |
 | --- | --- |
 | `cache/credentials.json` | Reusable Spotify credentials from `bside login`. Treat this file like a password. |
-| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph, your last known library with its folders and pins, the pages of artists and albums you opened in the last 30 days |
+| `history.db` (+ `-wal`, `-shm`) | SQLite database: listens (yours from before bside too, see below), sessions, contexts, profiles, changelog, social graph, your last known library with its folders and pins, the pages of artists and albums you opened in the last 30 days, your talk with the DJ and your moods with their pictures |
 | `pictures/` | Covers and profile pictures you have seen, 256 MB of them at most. You can change the limit and clear them under **Settings → bside** |
 | `soloist/` | Only if you set up the player inside the desktop app: its key, its sign-in, its log and the songs it keeps, 512 MB of them at most. The limit and **Clear** are in the same place |
 | `bside.log` | Output of the background service |
@@ -33,6 +33,10 @@ After you sign in, bside asks Spotify once for the play history of your account,
 ### Your library
 
 When you open the library, search or a page of an artist, album or playlist, bside asks Spotify for it over your existing sign-in. It changes your account only when you do something that changes it: saving a song, or making, renaming, deleting or editing a playlist. Folders, their order and pins stay in `history.db` and are not sent anywhere.
+
+### The DJ
+
+What you write to the DJ goes to Spotify over your existing sign-in, like a request from its own app, and so does the request of a mood when you play it. Names, colors and pictures of moods stay in `history.db`.
 
 ### Your Crossfade setting
 

@@ -22,7 +22,7 @@
 - Three parts from left to right: the own library, the page, and a compact panel with queue, friends and history. Only the frame knows where a part is and how wide. The second look is another frame around the same parts (see below).
 - A new page never asks for the size of the window. Its place is a container: use `@container/page` steps like `@3xl/page:`. The one exception is the page of a party, whose big screen has to get out of it.
 - The left panel is the sections and, below a hairline, everything one has in the library, with folders that open in place. Shrunk it is a strip of covers with tooltips. Under 1100px it is always the strip, and opens over the page.
-- Spotify's DJ stands below Liked Songs, there and in the Library. It has no page, so pressing it plays or pauses it, and a play sign under the pointer says so.
+- Spotify's DJ stands below Liked Songs, there and in the Library. Its moods stand below it like in a folder. A mood has no page, so pressing its row plays or pauses it, and a play sign under the pointer says so.
 - Folders, their order and pins are bside's own, and Spotify never hears of them. Pinned playlists stand below Liked Songs and the DJ and are not shown again on the top level.
 - Whatever can be dragged can also be moved with Alt and the arrows, or with "Move to folder" in its menu. A thin line in the color of the cover shows where it lands.
 - The right panel stands next to the page from 1280px. Below that, and over the fullscreen player, it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
@@ -38,6 +38,11 @@
 - A page never asks which look it is in. It may ask whether it is on a stage (`useStage()`), which means that the frame gives it the whole window. Then sleeve and record take half of the page, the songs scroll next to them and the record stays in place (`ThingTop.tsx`). In that frame `cqh` is the height of the page.
 - Something new in the left panel needs a place in the row or in Library as well. Something that runs comes from `useRunning`, which both show.
 
+### The DJ (`web/src/components/dj/`)
+- Its page is a talk: what somebody asked for, small, and below it what the DJ says to it, as large as a headline, with the covers of the songs. Only the last answer is large. The field and the moods are always at the bottom, and the talk begins there.
+- A mood is a record (`MoodRecord`). It has either two colors or one picture over all of it, never both. The one that plays turns. The page has color through the records and covers and nothing else.
+- Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
+
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
 - The same plus is on the page of an album, an artist and somebody else's playlist (`KeepButton`). It keeps the thing in the library, and a press on the check takes it out again. No words on the page repeat what the sign says.
@@ -45,7 +50,7 @@
 - Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
 - Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
 - Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).
-- Only what cannot be taken back asks first: deleting a playlist or a folder.
+- Only what cannot be taken back asks first: deleting a playlist, a folder or a mood.
 - On phones the Library is a list, not tiles. Three dots open the menu there, and so does holding a finger on a row. Menus, the list of playlists and dialogs of that kind come up from the bottom as a `Sheet`, with what they are about on top.
 
 ### Hard Rules (Anti-Slop & Anti-Washed-Out)

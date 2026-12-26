@@ -37,10 +37,14 @@ const TRACK = {
 
 let player: Partial<UsePlayerResult>;
 let listenAlong: Record<string, unknown>;
+let soloistStatus: Record<string, unknown> | null = null;
 
 vi.mock('@/headless', () => ({
   usePlayerContext: () => player,
   useListenAlongContext: () => listenAlong,
+}));
+vi.mock('@/hooks/useSoloist', () => ({
+  useSoloist: () => ({ status: soloistStatus, watch: () => () => undefined }),
 }));
 vi.mock('@/components/ListenAlongControls', () => ({ ListenAlongSettingsFields: () => null }));
 
@@ -67,6 +71,7 @@ const popover = (label: string) => document.body.querySelector(`.bside-popover[a
 
 beforeEach(() => {
   clearSavedSongs();
+  soloistStatus = null;
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ saved: [] })));
   player = {
     track: TRACK,
@@ -355,5 +360,102 @@ describe('PlayerBar', () => {
     expect(canSeek()).toBe(true);
     show({ role: 'host', can_control: true });
     expect(locked()).toEqual([]);
+  });
+
+  it('offers the built-in player when Spotify has no active device', () => {
+    soloistStatus = { available: true, supported: true, has_key: false, phase: 'needs_key' };
+    const clearError = vi.fn();
+    const onOpenPlayerSettings = vi.fn();
+    player = {
+      ...player,
+      track: null,
+      devices: [],
+      activeDevice: null,
+      error: { code: 'no_active_device', message: 'No device' },
+      clearError,
+    } as unknown as Partial<UsePlayerResult>;
+
+    render({ onOpenPlayerSettings });
+    const setupBtn = [...container.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'Set up player',
+    );
+    expect(setupBtn).toBeTruthy();
+    act(() => setupBtn!.click());
+    expect(clearError).toHaveBeenCalledOnce();
+    expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
+
+    const idleBtn = [...container.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'play in bside',
+    );
+    expect(idleBtn).toBeTruthy();
+    act(() => idleBtn!.click());
+    expect(onOpenPlayerSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers the built-in player in the Jam strip when no device is open', () => {
+    soloistStatus = { available: true, supported: true, has_key: false, phase: 'needs_key' };
+    const onOpenPlayerSettings = vi.fn();
+    const state = {
+      role: 'member',
+      connection: 'online',
+      name: 'Maya’s Jam',
+      people: [],
+      queue: [],
+      track: null,
+      sync: 'no_device',
+    } as unknown as JamState;
+    const jam = { state, isOn: true, rejoin: vi.fn() } as unknown as UseJamResult;
+    render({ jam, jamOpen: false, onOpenJam: () => {}, onOpenPlayerSettings });
+    const setupBtn = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Set up player'),
+    );
+    expect(setupBtn).toBeTruthy();
+    act(() => setupBtn!.click());
+    expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
+  });
+
+  it('closes an open tooltip when the fullscreen bar hides', () => {
+    vi.useFakeTimers();
+    try {
+      const topSlot = document.createElement('div');
+      document.body.appendChild(topSlot);
+      try {
+        render({ immersive: true, immersiveHidden: false, immersiveTopSlot: topSlot });
+
+        const muteTrigger = byLabel('Mute')!.parentElement!;
+        act(() => {
+          const event = new MouseEvent('pointermove', { bubbles: true });
+          Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+          muteTrigger.dispatchEvent(event);
+        });
+        act(() => vi.advanceTimersByTime(200));
+        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Mute (60%)');
+
+        // Bar fades out while cursor is still on the button: tooltip must not hang on screen.
+        render({ immersive: true, immersiveHidden: true, immersiveTopSlot: topSlot });
+        expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+        // Showing the bar again must not resurrect the dismissed tooltip on its own.
+        render({ immersive: true, immersiveHidden: false, immersiveTopSlot: topSlot });
+        expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+        // Same for tooltips on top-right actions portaled into the fullscreen header.
+        const lyricsTrigger = topSlot.querySelector('[aria-label="Show lyrics"]')!.parentElement!;
+        act(() => {
+          const event = new MouseEvent('pointermove', { bubbles: true });
+          Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+          lyricsTrigger.dispatchEvent(event);
+        });
+        act(() => vi.advanceTimersByTime(200));
+        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Show lyrics');
+
+        render({ immersive: true, immersiveHidden: true, immersiveTopSlot: topSlot });
+        expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+      } finally {
+        topSlot.remove();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

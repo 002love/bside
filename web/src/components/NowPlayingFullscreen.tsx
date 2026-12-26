@@ -20,7 +20,9 @@ import {
 } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
+import { useRecentActivity } from '@/hooks/useRecentActivity';
 import { useRecordFace } from '@/hooks/useRecordFace';
+import { useSoloist } from '@/hooks/useSoloist';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
 import { getLyricsPrefs, stepSize, updateLyricsPrefs, useLyricsPrefs } from '@/lib/lyricsPrefs';
@@ -31,13 +33,12 @@ import {
   isTypingTarget,
   textSizeStep,
 } from '@/lib/nowPlaying';
+import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
 const CHROME_IDLE_MS = 3_000;
-/** Minimum interval between pointermove idle-timer resets while chrome is already visible. */
-const ACTIVITY_THROTTLE_MS = 250;
 
 type Arrangement = 'cover' | 'split' | 'text';
 
@@ -73,6 +74,8 @@ export interface NowPlayingFullscreenProps {
   onToggleLyrics?: () => void;
   /** False for those who may not seek in a Jam. */
   canMove?: boolean;
+  /** Opens Settings directly on the built-in Player tab. */
+  onOpenPlayerSettings?: () => void;
 }
 
 /**
@@ -91,6 +94,7 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   lyricsOpen = false,
   onToggleLyrics,
   canMove,
+  onOpenPlayerSettings,
 }: NowPlayingFullscreenProps) {
   return (
     <AnimatePresence>
@@ -106,6 +110,7 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
             lyricsOpen={lyricsOpen}
             onToggleLyrics={onToggleLyrics}
             canMove={canMove}
+            onOpenPlayerSettings={onOpenPlayerSettings}
           />
         </MoodStage>
       )}
@@ -189,50 +194,6 @@ function shouldAutoHide(): boolean {
   return typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches;
 }
 
-/** True while the user has recently moved the pointer or pressed a key. */
-function useRecentActivity(idleMs: number): boolean {
-  const [active, setActive] = useState(true);
-
-  useEffect(() => {
-    let isCurrentlyActive = true;
-    let lastWakeAt = performance.now();
-    let timer = window.setTimeout(() => {
-      isCurrentlyActive = false;
-      setActive(false);
-    }, idleMs);
-
-    const wake = () => {
-      if (!isCurrentlyActive) {
-        isCurrentlyActive = true;
-        setActive(true);
-      }
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        isCurrentlyActive = false;
-        setActive(false);
-      }, idleMs);
-      lastWakeAt = performance.now();
-    };
-
-    const onPointerMove = () => {
-      if (isCurrentlyActive && performance.now() - lastWakeAt < ACTIVITY_THROTTLE_MS) return;
-      wake();
-    };
-
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerdown', wake, { passive: true });
-    window.addEventListener('keydown', wake);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerdown', wake);
-      window.removeEventListener('keydown', wake);
-    };
-  }, [idleMs]);
-
-  return active;
-}
-
 const ON_TOP = '.bside-popover, [role="dialog"]:not(.lyrics-fullscreen)';
 
 function NowPlayingView({
@@ -245,10 +206,13 @@ function NowPlayingView({
   lyricsOpen = false,
   onToggleLyrics,
   canMove = true,
+  onOpenPlayerSettings,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
   const player = usePlayerState();
   const clockSnapshot = usePlayerClockSnapshot();
   const listenAlong = useListenAlongState();
+  const soloist = useSoloist();
+  const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
 
   const track = player.track;
   const activeDevice = player.activeDevice;
@@ -378,7 +342,9 @@ function NowPlayingView({
     ? `Ready on ${activeDevice.name}`
     : player.devices.length > 0
       ? 'Pick a device from the player to start'
-      : 'Open Spotify on any device';
+      : offerBuiltInPlayer
+        ? 'Open Spotify on any device, or play right inside bside'
+        : 'Open Spotify on any device';
 
   // While the controls show, the bar's strip already says who you listen along with.
   const hostChipClass = cn('transition-opacity duration-500', chromeVisible && 'opacity-0');
@@ -663,6 +629,19 @@ function NowPlayingView({
               <div>
                 <h2 className="text-2xl font-bold tracking-tight sm:text-4xl">Nothing playing</h2>
                 <p className="mt-2 text-sm text-white/60 sm:text-base">{idleHint}</p>
+                {!activeDevice &&
+                  player.devices.length === 0 &&
+                  offerBuiltInPlayer &&
+                  onOpenPlayerSettings &&
+                  soloist.status && (
+                    <button
+                      type="button"
+                      onClick={onOpenPlayerSettings}
+                      className="tactile-press mt-5 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white/12 px-5 text-sm font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                    >
+                      {builtInPlayerActionLabel(soloist.status)}
+                    </button>
+                  )}
               </div>
             </motion.div>
           )}

@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
+import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SongList } from '@/components/library/SongList';
 import { StageContext } from '@/components/library/stage';
@@ -11,8 +12,9 @@ import { useReleases } from '@/components/library/useReleases';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import type { TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { clearResourceCache } from '@/lib/resourceCache';
+import { clearSavedSongs } from '@/lib/savedSongs';
 import type { AvatarMap } from '@/types/api';
-import type { AlbumCard, PlaylistDetails, Song } from '@/types/library';
+import { LIKED_SONGS_URI, type AlbumCard, type PlaylistDetails, type Song } from '@/types/library';
 
 const player = vi.hoisted(() => ({
   track: null as { uri: string } | null,
@@ -87,9 +89,10 @@ const fire = (el: Element, type: string, init: MouseEventInit = {}) =>
 
 beforeEach(() => {
   clearResourceCache();
+  clearSavedSongs();
   refreshTick = 0;
   avatarMap = {};
-  Object.assign(player, { track: null, context: null, isPlaying: false });
+  Object.assign(player, { track: null, context: null, isPlaying: false, isPaused: false });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -122,6 +125,31 @@ describe('SongList', () => {
       [{ context_uri: ALBUM, skip_to_uri: 'spotify:track:2' }],
       [{ context_uri: ALBUM, skip_to_uri: 'spotify:track:1' }],
     ]);
+  });
+
+  it('pauses and resumes the current song from another list without replacing its queue', async () => {
+    Object.assign(player, {
+      track: { uri: 'spotify:track:1' },
+      context: { uri: 'spotify:playlist:other' },
+      isPlaying: true,
+      isPaused: false,
+    });
+    await list([testSong('1'), testSong('2')]);
+    await fire(button('Pause Song 1'), 'click');
+    expect(player.togglePlay).toHaveBeenCalledTimes(1);
+    expect(player.play).not.toHaveBeenCalled();
+
+    Object.assign(player, { isPlaying: false, isPaused: true });
+    await list([testSong('1'), testSong('2')]);
+    await fire(button('Play Song 1'), 'click');
+    expect(player.togglePlay).toHaveBeenCalledTimes(2);
+    expect(player.play).not.toHaveBeenCalled();
+
+    await fire(button('Play Song 2'), 'click');
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({
+      context_uri: ALBUM,
+      skip_to_uri: 'spotify:track:2',
+    });
   });
 
   it('pauses the song that plays, also when it does not come from this album', async () => {
@@ -352,6 +380,97 @@ describe('PlaylistPage', () => {
     followers: null,
     people: { friends: [], own: null },
   };
+
+  const song = testSong('1', { is_saved: true });
+  const playerButton = <SaveButton song={{ uri: song.uri, name: 'Playing' }} />;
+  const likedPage = (
+    <>
+      {playerButton}
+      <PlaylistPage uri={LIKED_SONGS_URI} />
+    </>
+  );
+  function likedAnswers(
+    lookup: (init?: RequestInit) => Response | Promise<Response>,
+    songs = () => [song],
+  ) {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/library/liked')) return lookup(init);
+      if (url.startsWith('/api/playlist/songs')) {
+        const items = songs();
+        return Response.json({ items, offset: 0, total: items.length });
+      }
+      return Response.json({ ...details, uri: LIKED_SONGS_URI });
+    });
+  }
+
+  it('uses Liked Songs for the row, player and menu even when the last lookup missed the song', async () => {
+    vi.useFakeTimers();
+    likedAnswers(() => Response.json({ saved: [] }));
+    await show(playerButton);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(button('Save Playing to Liked Songs')).toBeDefined();
+
+    await show(likedPage);
+    expect(button('Choose playlists for Playing')).toBeDefined();
+    expect(button('Choose playlists for Song 1')).toBeDefined();
+    await act(async () => vi.advanceTimersByTimeAsync(61_000));
+    await fire(rows()[0], 'contextmenu');
+    expect(menuLabels()).toContain('Remove from Liked Songs');
+    expect(menuLabels()).not.toContain('Save to Liked Songs');
+    expect(button('Choose playlists for Playing')).toBeDefined();
+  });
+
+  it('ignores a late lookup while Liked Songs is open and resumes checking after leaving', async () => {
+    vi.useFakeTimers();
+    let reply!: (answer: Response) => void;
+    likedAnswers(() => new Promise<Response>((done) => (reply = done)));
+    await show(playerButton);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await show(likedPage);
+    await act(async () => reply(Response.json({ saved: [] })));
+    expect(button('Choose playlists for Playing')).toBeDefined();
+
+    await show(playerButton);
+    await act(async () => vi.advanceTimersByTimeAsync(61_000));
+    await act(async () => reply(Response.json({ saved: [] })));
+    expect(button('Save Playing to Liked Songs')).toBeDefined();
+  });
+
+  it('lets the user remove a playing song while the old Liked Songs page is still visible', async () => {
+    let items = [song];
+    let finish!: () => void;
+    const sent: unknown[] = [];
+    likedAnswers(
+      async (init) => {
+        if (init?.method === 'POST') {
+          sent.push(JSON.parse(String(init.body)));
+          await new Promise<void>((done) => (finish = done));
+          items = [];
+        }
+        return Response.json({ saved: [] });
+      },
+      () => items,
+    );
+    await show(likedPage);
+    await fire(rows()[0], 'contextmenu');
+    const remove = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent === 'Remove from Liked Songs',
+    )!;
+    await fire(remove, 'click');
+    expect(sent).toEqual([{ uris: [song.uri], saved: false }]);
+    refreshTick += 1;
+    await show(likedPage);
+    expect(button('Save Playing to Liked Songs')).toBeDefined();
+    await act(async () => finish());
+    expect(rows()).toHaveLength(0);
+    expect(button('Save Playing to Liked Songs')).toBeDefined();
+
+    // The song is saved again in Spotify.
+    items = [song];
+    refreshTick += 1;
+    await show(likedPage);
+    expect(button('Choose playlists for Playing')).toBeDefined();
+  });
 
   it('leads once to what friends played from a playlist that Spotify does not show', async () => {
     answers({

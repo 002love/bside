@@ -1,7 +1,6 @@
 mod auth;
 pub mod catalog;
 pub mod changes;
-mod collection;
 mod crossfade;
 mod dj;
 mod feed;
@@ -34,8 +33,8 @@ pub use auth::{
     connect_cached, connect_with_access_token, exchange_oauth_code, login_oauth, open_cache,
     parse_auth_completion_input,
 };
-pub use collection::fetch_liked_track_uris;
 pub use crossfade::Crossfade;
+pub use dj::{DjNow, dj_uri, fetch_dj_ideas};
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
@@ -73,6 +72,7 @@ pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
     PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueuedSong, RepeatMode, TrackSource,
 };
+pub use playlists::fetch_liked_track_uris;
 pub use premium::NEEDS_PREMIUM;
 pub use profile::{fetch_user_followers, fetch_user_following, fetch_user_profile};
 #[allow(unused_imports)]

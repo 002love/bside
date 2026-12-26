@@ -38,9 +38,9 @@ export function usePlay(): Play {
         else void play({ context_uri: uri });
       },
       playSong: (uri, from) => {
-        // What plays shows a pause button everywhere. In a Jam it comes without its album, and
-        // starting it again would do so for everyone.
-        if (isSong(uri) && (isPlaying || from === null || isFrom(from))) void togglePlay();
+        // The song in the player is marked current everywhere. Pausing and resuming it keeps its
+        // own queue and Jam instead of replacing them with whichever list it was seen in.
+        if (isSong(uri)) void togglePlay();
         else if (from === null) void play({ track_uri: uri });
         else void play({ context_uri: from, skip_to_uri: uri });
       },

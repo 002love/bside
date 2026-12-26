@@ -1,6 +1,7 @@
 mod activity;
 mod app_settings;
 mod contexts;
+mod dj;
 mod feed;
 mod genres;
 mod library_pages;

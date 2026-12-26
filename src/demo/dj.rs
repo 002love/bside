@@ -1,0 +1,171 @@
+//! The DJ of the demo. It listens for a word it knows and picks songs of that kind.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::broadcast;
+
+use super::dataset::{
+    ALT_ROCK, BEDROOM, Catalog, ELECTRONIC, HIP_HOP, INDIE_ROCK, OWNER, POP, RNB, THROWBACKS,
+};
+use super::lists::OwnLists;
+use super::player::DemoPlayer;
+use super::rng::{Rng, fnv1a};
+use crate::dj::DjSource;
+use crate::listen_along::BoxFuture;
+use crate::spotify::{PlayRequest, PlayerError, PlayerSnapshot, dj_uri};
+
+/// As long as it takes to find something and to say so.
+const THINKS_FOR: Duration = Duration::from_millis(1_800);
+/// All of them fit into the queue on the page.
+const SONGS: usize = 12;
+
+struct Taste {
+    genre: usize,
+    /// Beginnings of words.
+    words: &'static [&'static str],
+    says: &'static str,
+}
+
+const TASTES: [Taste; 8] = [
+    Taste { genre: HIP_HOP, words: &["rap", "hip", "trap", "lift", "workout", "gym"], says: "Rap with weight to it, and no breaks." },
+    Taste { genre: ELECTRONIC, words: &["synth", "night", "drive", "electro", "house", "danc", "techno", "instrumental", "focus"], says: "Synths for the road, picking up as we go." },
+    Taste { genre: RNB, words: &["soul", "r&b", "dinner", "love", "jazz", "smooth"], says: "Easy soul for good company." },
+    Taste { genre: POP, words: &["pop", "party", "loud", "sing", "happy", "upbeat"], says: "Big choruses, all the way up." },
+    Taste { genre: BEDROOM, words: &["soft", "coffee", "sunny", "morning", "sleep", "chill", "calm", "lo-fi", "dream"], says: "Soft ones, with the window open." },
+    Taste { genre: ALT_ROCK, words: &["guitar", "shoegaze", "rain", "storm", "grunge", "metal", "sad"], says: "Slow guitars, turned up until they blur." },
+    Taste { genre: INDIE_ROCK, words: &["indie", "rock", "band", "garage"], says: "Bands in a room, playing it once and right." },
+    Taste { genre: THROWBACKS, words: &["old", "classic", "throwback", "summer", "seventies", "eighties", "nineties"], says: "The ones everybody knows by the second line." },
+];
+
+const IDEAS: [&str; 3] = [
+    "Late-night lo-fi beats for unwinding",
+    "Upbeat indie for a sunny walk",
+    "Songs I loved last summer",
+];
+
+pub struct DemoDj {
+    cat: Arc<Catalog>,
+    lists: Arc<OwnLists>,
+    player: Arc<DemoPlayer>,
+}
+
+impl DemoDj {
+    pub fn new(cat: Arc<Catalog>, lists: Arc<OwnLists>, player: Arc<DemoPlayer>) -> Self {
+        Self { cat, lists, player }
+    }
+}
+
+/// The songs for a request, and what the DJ says to it.
+fn pick(cat: &Catalog, words: &str) -> (Vec<usize>, String) {
+    let request = words.to_lowercase();
+    let taste = request
+        .split_whitespace()
+        .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()))
+        .find_map(|word| {
+            TASTES
+                .iter()
+                .find(|taste| taste.words.iter().any(|start| word.starts_with(start)))
+        });
+    let loved = &cat.people[OWNER].affinity;
+    let fits: Vec<usize> = (0..cat.tracks.len())
+        .filter(|&track| taste.is_none_or(|taste| cat.genre_of_track(track) == taste.genre))
+        .collect();
+    let mut rng = Rng::derive(fnv1a(&request), "dj");
+    let mut left: Vec<(f64, usize)> = fits
+        .into_iter()
+        .map(|track| (rng.f64() * (0.3 + loved[track]), track))
+        .collect();
+    left.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Nobody wants to hear one band all evening.
+    let mut songs: Vec<usize> = Vec::new();
+    for (_, track) in &left {
+        let artist = cat.tracks[*track].artist;
+        let known = songs.iter().filter(|song| cat.tracks[**song].artist == artist);
+        if known.count() < 3 {
+            songs.push(*track);
+        }
+        if songs.len() == SONGS {
+            break;
+        }
+    }
+    let first = songs.first().map(|&song| &cat.artists[cat.tracks[song].artist].name);
+    let says = taste.map_or("Let me see what goes with that.", |taste| taste.says);
+    let says = match first {
+        Some(artist) => format!("{says} {artist} goes first."),
+        None => says.to_string(),
+    };
+    (songs, says)
+}
+
+impl DjSource for DemoDj {
+    fn account(&self) -> BoxFuture<'_, Option<String>> {
+        // Everybody starts with the same moods, like with the same playlists.
+        let round = self.lists.read().round;
+        Box::pin(std::future::ready(Some(format!("demo-{round}"))))
+    }
+
+    fn player(&self) -> BoxFuture<'_, PlayerSnapshot> {
+        Box::pin(self.player.hub().snapshot())
+    }
+
+    fn changes(&self) -> broadcast::Receiver<PlayerSnapshot> {
+        self.player.hub().subscribe()
+    }
+
+    fn start(&self) -> BoxFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async {
+            let request = PlayRequest {
+                context_uri: Some(dj_uri()),
+                ..Default::default()
+            };
+            self.player.play(request).await.map(|_| ())
+        })
+    }
+
+    fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move {
+            let (songs, says) = pick(&self.cat, &words);
+            tokio::time::sleep(THINKS_FOR).await;
+            self.player.play_answer(songs, says).await;
+            Ok(())
+        })
+    }
+
+    fn ideas(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(std::future::ready(IDEAS.map(str::to_string).to_vec()))
+    }
+
+    /// Everybody who visits the demo would see them.
+    fn takes_pictures(&self) -> bool {
+        false
+    }
+
+    fn changed(&self) {
+        self.lists.note_change();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+
+    use super::*;
+    use crate::dj::moods::ready_made;
+
+    #[test]
+    fn every_ready_made_mood_gets_songs_of_its_kind() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 26).expect("a day");
+        let cat = Catalog::generate(7, day);
+        for mood in ready_made() {
+            let (songs, says) = pick(&cat, &mood.words);
+            assert_eq!(songs.len(), SONGS, "{}", mood.name);
+            let genre = cat.genre_of_track(songs[0]);
+            assert!(songs.iter().all(|song| cat.genre_of_track(*song) == genre), "{}", mood.name);
+            assert!(!says.starts_with("Let me see"), "{}: {says}", mood.name);
+        }
+        let (songs, says) = pick(&cat, "Что-нибудь тёплое");
+        assert_eq!(songs.len(), SONGS);
+        assert!(says.starts_with("Let me see"));
+    }
+}

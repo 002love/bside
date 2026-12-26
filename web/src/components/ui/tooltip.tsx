@@ -1,10 +1,64 @@
-import type { ComponentPropsWithoutRef } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from 'react';
 import * as RadixTooltip from '@radix-ui/react-tooltip';
 import { cn } from '@/lib/utils';
 
+const TooltipSuppressedContext = createContext(false);
+
+/** Closes and blocks tooltips inside a subtree (e.g. fullscreen chrome that faded out). */
+export function TooltipSuppressed({
+  suppressed,
+  children,
+}: {
+  suppressed: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <TooltipSuppressedContext.Provider value={suppressed}>
+      {children}
+    </TooltipSuppressedContext.Provider>
+  );
+}
+
 export const TooltipProvider = RadixTooltip.Provider;
-export const Tooltip = RadixTooltip.Root;
 export const TooltipTrigger = RadixTooltip.Trigger;
+
+export function Tooltip({
+  open: openProp,
+  defaultOpen = false,
+  onOpenChange,
+  ...props
+}: ComponentPropsWithoutRef<typeof RadixTooltip.Root>) {
+  const suppressed = useContext(TooltipSuppressedContext);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const [wasSuppressed, setWasSuppressed] = useState(suppressed);
+  if (wasSuppressed !== suppressed) {
+    setWasSuppressed(suppressed);
+    if (suppressed && openProp === undefined) {
+      setUncontrolledOpen(false);
+    }
+  }
+
+  const isControlled = openProp !== undefined;
+  const open = suppressed ? false : isControlled ? openProp : uncontrolledOpen;
+
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (suppressed && next) return;
+      if (!isControlled) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [suppressed, isControlled, onOpenChange],
+  );
+
+  return <RadixTooltip.Root {...props} open={open} onOpenChange={handleOpenChange} />;
+}
 
 export function TooltipContent({
   className,

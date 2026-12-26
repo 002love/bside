@@ -13,7 +13,7 @@ use futures_util::stream::{self, BoxStream, Stream, StreamExt};
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 
-use super::{SSE_KEEP_ALIVE_SECS, jam, listen_along, live, party, player};
+use super::{SSE_KEEP_ALIVE_SECS, dj, jam, listen_along, live, party, player};
 use crate::web::router::AppState;
 
 pub(super) type Events = BoxStream<'static, Result<Event, Infallible>>;
@@ -47,6 +47,7 @@ pub(in crate::web) async fn api_stream(
             listen_along::events(&state).await,
             party::host_events(&state).await,
             jam::events(&state),
+            dj::events(&state).await,
         ])
         .boxed(),
     )
