@@ -251,6 +251,29 @@ describe('the talk', () => {
     expect(button('Clear')).toBeUndefined();
   });
 
+  it('shows everything the DJ says, in the order it says it', async () => {
+    talk.turns = [
+      turn(1, {
+        asked: null,
+        says: "Alright, let's move on.",
+        announces: 'OK, a few loud ones.',
+        closes: 'That was SZA.',
+      }),
+    ];
+    await show();
+    const text = host.querySelector('article')!.textContent!;
+    const places = ["Alright, let's move on.", 'OK, a few loud ones.', '1a', 'That was SZA.'].map((it) =>
+      text.indexOf(it),
+    );
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    // The first words say nothing about the songs.
+    await press('Save as a playlist');
+    expect(document.querySelector('[role="dialog"] input')?.getAttribute('value')).toBe(
+      'OK, a few loud ones.',
+    );
+  });
+
   it('offers Let DJ pick in the mood shelf and calls /api/dj/jump', async () => {
     talk.turns = [turn(1)];
     await show();

@@ -5,7 +5,11 @@
 //! While it plays, one can tell the DJ what to play. The request goes to the player as a signal,
 //! and the player gets a new session with the answer in it: first the DJ says what it understood,
 //! then a clip that announces the first song, then the songs, and a clip at the end.
+//!
+//! The player only tells the words of the first clip. Those of the others stand in the session, with
+//! the songs they belong to: see [`DjBlock`].
 
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -28,6 +32,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const TYPED: i32 = 2;
 const REQUEST_SIGNAL: &str = "prompt";
 const JUMP_SIGNAL: &str = "jump";
+/// Where the player gets what the DJ plays. Nothing else is asked for on its word.
+const SESSION_ADDRESS: &str = "hm://lexicon-session-provider/";
+/// In the clip for somebody who wanted another vibe.
+const JUMP_CLIP: &[u8] = b"narration/jump";
 
 /// What the DJ does right now, as far as the player says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,8 +53,27 @@ pub struct DjNow {
     pub mix: String,
     /// What it said to the last request.
     pub says: Option<String>,
+    /// The clip it said that in. The player keeps it, also when the DJ has long gone on.
+    pub clip: Option<u64>,
+    /// It said that because somebody wanted another vibe.
+    pub has_jumped: bool,
     /// Instance id of the current track, if the player gives one.
     pub track_uid: Option<String>,
+    /// Where the words for all of its songs stand.
+    pub session_url: Option<String>,
+}
+
+/// A few songs that belong together, and what the DJ says around them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DjBlock {
+    /// Their addresses, in order.
+    pub songs: Vec<String>,
+    /// Before the first one.
+    pub intro: Option<String>,
+    /// The same if somebody wanted another vibe.
+    pub jump: Option<String>,
+    /// After the last one.
+    pub outro: Option<String>,
 }
 
 pub fn dj_uri() -> String {
@@ -67,6 +94,38 @@ fn session_url(playlist: &Value) -> Option<String> {
         .as_str()
         .filter(|url| !url.is_empty())
         .map(str::to_string)
+}
+
+/// Everything the DJ has played today and is about to play. It is the same list the player gets.
+pub async fn fetch_dj_blocks(session: &Session, url: &str) -> Result<Vec<DjBlock>, ServiceError> {
+    let path = url.strip_prefix("hm:/").filter(|_| url.starts_with(SESSION_ADDRESS));
+    let path = path.ok_or(ServiceError::NotFound)?;
+    Ok(blocks_of(&get_json(session, path).await?))
+}
+
+fn blocks_of(session: &Value) -> Vec<DjBlock> {
+    let mut blocks: Vec<DjBlock> = Vec::new();
+    let mut last_segment = None;
+    let pages = session["pages"].as_array().into_iter().flatten();
+    for song in pages.flat_map(|page| page["tracks"].as_array().into_iter().flatten()) {
+        let Some(uri) = song["uri"].as_str() else {
+            continue;
+        };
+        let about = &song["metadata"];
+        let words = |clip: &str| about[format!("narration.{clip}.ssml")].as_str().and_then(words_of);
+        let (intro, jump) = (words("intro"), words("jump"));
+        // Every answer to a request has the same segment, so two of them can stand in a row.
+        let segment = about["segment"].as_str();
+        if blocks.is_empty() || segment != last_segment || intro.is_some() || jump.is_some() {
+            blocks.push(DjBlock { intro, jump, ..Default::default() });
+            last_segment = segment;
+        }
+        if let Some(block) = blocks.last_mut() {
+            block.songs.push(uri.to_string());
+            block.outro = words("outro").or(block.outro.take());
+        }
+    }
+    blocks
 }
 
 /// The command that tells the DJ what to play.
@@ -149,22 +208,30 @@ pub(super) fn dj_now(state: &PlayerState) -> DjNow {
         .map(|track| track.uid.trim())
         .filter(|uid| !uid.is_empty())
         .map(str::to_string);
+    let clip = about("auxiliary_media").and_then(|clip| forgiving_base64().decode(clip.trim()).ok());
     DjNow {
         listens: is_heard && state.signals.iter().any(|signal| signal == REQUEST_SIGNAL),
         can_jump: is_heard && state.signals.iter().any(|signal| signal == JUMP_SIGNAL),
         is_answer: about("agentic_product_type") == Some("idj"),
         is_acknowledging,
         mix,
-        says: about("auxiliary_media").and_then(spoken_words),
+        says: clip.as_deref().and_then(|clip| words_of(&String::from_utf8_lossy(clip))),
+        clip: clip.as_ref().map(|clip| BuildHasherDefault::<DefaultHasher>::default().hash_one(clip)),
+        has_jumped: clip.is_some_and(|clip| clip.windows(JUMP_CLIP.len()).any(|part| part == JUMP_CLIP)),
         track_uid,
+        session_url: whole_session(&state.context_url),
     }
 }
 
-/// The first thing the DJ says in its clips, without the marks for the voice.
-fn spoken_words(clips: &str) -> Option<String> {
-    let clips = forgiving_base64().decode(clips.trim()).ok()?;
-    let clips = String::from_utf8_lossy(&clips);
-    let (_, speech) = clips.split_once("<speak")?;
+/// After a request, the address goes on with the answer to it. Without that, the session has them all.
+fn whole_session(url: &str) -> Option<String> {
+    let url = url.split('&').next()?;
+    url.starts_with(SESSION_ADDRESS).then(|| url.to_string())
+}
+
+/// The first thing the DJ says in there, without the marks for the voice.
+fn words_of(clip: &str) -> Option<String> {
+    let (_, speech) = clip.split_once("<speak")?;
     let (_, speech) = speech.split_once('>')?;
     let (speech, _) = speech.split_once("</speak>")?;
     let mut words = String::new();
@@ -180,7 +247,8 @@ fn spoken_words(clips: &str) -> Option<String> {
     let words = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&amp;", "&")]
         .iter()
         .fold(words, |words, (mark, letter)| words.replace(mark, letter));
-    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Dots on their own are pauses.
+    let words = words.split_whitespace().filter(|word| *word != ".").collect::<Vec<_>>().join(" ");
     Some(words).filter(|words| !words.is_empty())
 }
 
@@ -203,16 +271,67 @@ mod tests {
         forgiving_base64().encode(bytes).trim_end_matches('=').to_string()
     }
 
+    fn now(clips: &str) -> DjNow {
+        let mut state = PlayerState::default();
+        state.context_metadata.insert("auxiliary_media".to_string(), clips.to_string());
+        dj_now(&state)
+    }
+
     #[test]
     fn hears_what_the_dj_says() {
         let speech = r#"<speak xml:lang="en-US">Rock &amp; roll.  <entity type="artist" uri="6Ym">WesGhost</entity> is up first.</speak>"#;
         assert_eq!(
-            spoken_words(&clips(speech)).as_deref(),
+            now(&clips(speech)).says.as_deref(),
             Some("Rock & roll. WesGhost is up first.")
         );
-        assert_eq!(spoken_words(&clips("<speak></speak>")), None);
-        assert_eq!(spoken_words("not base64!"), None);
-        assert_eq!(spoken_words(""), None);
+        assert_eq!(now(&clips("<speak></speak>")).says, None);
+        assert_eq!(now("not base64!").says, None);
+        assert_eq!(now("").says, None);
+        assert_eq!(now(&clips(speech)).clip, now(&clips(speech)).clip);
+        assert_ne!(now(&clips(speech)).clip, now(&clips("<speak>Later.</speak>")).clip);
+        assert!(!now(&clips(speech)).has_jumped);
+        assert!(now(&clips("<speak>Moving on.</speak>\x04DJ X*\x0enarration/jump2")).has_jumped);
+    }
+
+    #[test]
+    fn reads_what_is_said_around_the_songs() {
+        let song = |name: &str, segment: &str, words: &[(&str, &str)]| {
+            let mut about = json!({ "segment": segment });
+            for (clip, words) in words {
+                about[format!("narration.{clip}.ssml")] =
+                    json!(format!(r#"<speak xml:lang="en-US">{words}</speak>"#));
+            }
+            json!({ "uri": format!("spotify:track:{name}"), "metadata": about })
+        };
+        let request = "DI-Segment-1";
+        let session = json!({ "pages": [
+            { "tracks": [
+                song("a", "XX-1", &[("intro", "Some \"rock\". . Up first."), ("jump", "Changing it.")]),
+                song("b", "XX-1", &[]),
+                song("c", "XX-1", &[("outro", "That was C.")]),
+                song("d", request, &[("intro", "What you wanted.")]),
+            ] },
+            { "tracks": [
+                song("e", request, &[("outro", "Good request.")]),
+                song("f", request, &[("intro", "And another one."), ("outro", "That was it.")]),
+                song("g", "XX-2", &[]),
+            ] },
+        ] });
+        let block = |songs: &[&str], words: [Option<&str>; 3]| {
+            let [intro, jump, outro] = words.map(|words| words.map(str::to_string));
+            let songs = songs.iter().map(|name| format!("spotify:track:{name}")).collect();
+            DjBlock { songs, intro, jump, outro }
+        };
+        assert_eq!(
+            blocks_of(&session),
+            [
+                block(&["a", "b", "c"], [Some("Some \"rock\". Up first."), Some("Changing it."), Some("That was C.")]),
+                block(&["d", "e"], [Some("What you wanted."), None, Some("Good request.")]),
+                block(&["f"], [Some("And another one."), None, Some("That was it.")]),
+                block(&["g"], [None, None, None]),
+            ]
+        );
+        assert_eq!(blocks_of(&json!({})), []);
     }
 
     #[test]
@@ -279,6 +398,15 @@ mod tests {
         state.signals.pop();
         assert!(!dj_now(&state).listens);
         assert!(dj_now(&state).can_jump);
+    }
+
+    #[test]
+    fn the_words_come_from_the_whole_session() {
+        let url = "hm://lexicon-session-provider/context-resolve/v2/session?contextUri=x";
+        assert_eq!(whole_session(url).as_deref(), Some(url));
+        assert_eq!(whole_session(&format!("{url}&iDJSegmentId=DI-Segment-1")).as_deref(), Some(url));
+        assert_eq!(whole_session("hm://something-else/session?contextUri=x"), None);
+        assert_eq!(whole_session(""), None);
     }
 
     #[test]

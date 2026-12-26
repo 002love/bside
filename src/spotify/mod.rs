@@ -35,7 +35,7 @@ pub use auth::{
     parse_auth_completion_input,
 };
 pub use crossfade::Crossfade;
-pub use dj::{DjNow, dj_uri, fetch_dj_ideas};
+pub use dj::{DjBlock, DjNow, dj_uri, fetch_dj_blocks, fetch_dj_ideas};
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,

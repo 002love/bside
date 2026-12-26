@@ -40,7 +40,7 @@
 - Something new in the left panel needs a place in the row or in Library as well. Something that runs comes from `useRunning`, which both show.
 
 ### The DJ (`web/src/components/dj/`)
-- Its page is a talk: what somebody asked for, small, and below it what the DJ says to it, as large as a headline, with the covers of the songs. Only the last answer is large. The field and the moods are always at the bottom, and the talk begins there.
+- Its page is a talk: what somebody asked for, small, and below it what the DJ says to it, as large as a headline, with the covers of the songs. Only the last answer is large. Of the things the DJ says before the songs, the latest is large and the one before it small; what it says after them is small and stands below the covers, and not before it has said it. The field and the moods are always at the bottom, and the talk begins there.
 - A mood is a record (`MoodRecord`). It has either two colors or one picture over all of it, never both. The one that plays turns. The page has color through the records and covers and nothing else.
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
 

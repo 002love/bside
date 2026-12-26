@@ -71,6 +71,7 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 
 Open the DJ in the panel on the left or in the Library and tell it what to play, in your own words, like on the phone. It says what it understood and plays songs for it.
 
+- **Everything the DJ says** stands in the talk: its first reaction, how it announces the songs, and what it says after the last one. That is also so when it picks by itself or you let it pick something else.
 - **Moods** are requests you keep. Each is a record in its own colors, or with a picture of yours, and a press on it starts the DJ with that request. There are a few to begin with. Change them, delete them, or make your own: **Try it** plays what you wrote before you save it.
 - **Keep as a mood** and **Save as a playlist** stand below the DJ's last answer. The playlist is a normal one in your Spotify account.
 - The talk and the moods are stored on the computer that runs bside, for each Spotify account. After eight hours without a request the DJ starts with an empty page again.

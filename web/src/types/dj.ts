@@ -32,8 +32,13 @@ export interface DjTurn {
   asked_at_ms: number;
   /** The mood it came from. */
   mood_id: string | null;
+  /** Right away, before it has songs. */
   says: string | null;
+  /** Before the first song. Missing on an older server, like `closes`. */
+  announces?: string | null;
   songs: Song[];
+  /** After the last one. */
+  closes?: string | null;
   /** The DJ is not done with its answer. */
   is_waiting: boolean;
   /** Why there is no answer, in a sentence. */

@@ -17,6 +17,7 @@ struct Stage {
     started: AtomicUsize,
     jumped: AtomicUsize,
     heard: StdMutex<Vec<String>>,
+    blocks: StdMutex<Vec<DjBlock>>,
     is_silent: bool,
 }
 
@@ -31,6 +32,7 @@ impl Stage {
             started: AtomicUsize::new(0),
             jumped: AtomicUsize::new(0),
             heard: StdMutex::default(),
+            blocks: StdMutex::default(),
             is_silent: false,
         }
     }
@@ -80,6 +82,10 @@ impl DjSource for Stage {
     fn jump(&self) -> BoxFuture<'_, Result<(), PlayerError>> {
         self.jumped.fetch_add(1, Ordering::SeqCst);
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn blocks(&self) -> BoxFuture<'_, Vec<DjBlock>> {
+        Box::pin(std::future::ready(self.blocks.lock().unwrap().clone()))
     }
 
     fn ideas(&self) -> BoxFuture<'_, Vec<String>> {
@@ -644,4 +650,94 @@ async fn initial_buffering_acknowledge_waits_without_restarting_dj() {
     let view = answered(&on_hub, &mut changes).await;
     assert_eq!(stage.started.load(Ordering::SeqCst), 0);
     assert_eq!(view.turns[0].songs.len(), 1);
+}
+
+fn block(songs: &[&str], words: [Option<&str>; 3]) -> DjBlock {
+    let [intro, jump, outro] = words.map(|words| words.map(str::to_string));
+    let songs = songs.iter().map(|name| format!("spotify:track:{name}")).collect();
+    DjBlock { songs, intro, jump, outro }
+}
+
+/// The latest turn once `is_there` holds for it.
+async fn last_turn(hub: &DjHub, is_there: impl Fn(&Turn) -> bool) -> Turn {
+    let turn = async {
+        loop {
+            let view = hub.view().await.expect("view");
+            if let Some(turn) = view.turns.last().filter(|turn| is_there(turn)) {
+                return turn.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), turn).await.expect("the turn")
+}
+
+#[tokio::test(start_paused = true)]
+async fn everything_the_dj_says_is_in_the_talk() {
+    let db = TempDb::new("words");
+    let (hub, stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    // An older set with one of the songs, and the one that plays.
+    let blocks = vec![
+        block(&["b", "z"], [Some("Yesterday's."), None, Some("That was Z.")]),
+        block(&["a", "b"], [Some("Next up, A."), Some("OK, changing it. A first."), Some("That was B.")]),
+    ];
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let listener = tokio::spawn(Arc::clone(&hub).listen(stop_rx));
+    tokio::task::yield_now().await;
+
+    let mut jumped = dj("s1", Some("Alright, let's move on."), false);
+    jumped.has_jumped = true;
+    stage.show(vec![playing(jumped.clone(), &["clip:a", "a", "b", "clip:b"])]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Spotify did not have the words yet.
+    assert_eq!(hub.view().await.expect("view").turns[0].announces, None);
+    *stage.blocks.lock().unwrap() = blocks;
+    let turn = last_turn(&hub, |turn| turn.announces.is_some()).await;
+    assert_eq!(turn.says.as_deref(), Some("Alright, let's move on."));
+    assert_eq!(turn.announces.as_deref(), Some("OK, changing it. A first."));
+
+    // The last words are not shown before they are said.
+    stage.show(vec![
+        playing(jumped.clone(), &["a", "b", "clip:b"]),
+        playing(jumped.clone(), &["b", "clip:b"]),
+    ]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(hub.view().await.expect("view").turns[0].closes, None);
+    stage.show(vec![playing(jumped.clone(), &["clip:b"])]);
+    let turn = last_turn(&hub, |turn| turn.closes.is_some()).await;
+    assert_eq!(turn.closes.as_deref(), Some("That was B."));
+
+    // The next set comes by itself, and the player still has the clip from before.
+    stage.blocks.lock().unwrap().push(block(
+        &["c", "d"],
+        [Some("Now some C."), Some("OK, switching. C."), Some("That was D.")],
+    ));
+    stage.show(vec![playing(jumped, &["clip:c", "c", "d", "clip:d"])]);
+    let turn = last_turn(&hub, |turn| turn.id > 1 && turn.announces.is_some()).await;
+    assert_eq!((turn.says, turn.announces.as_deref()), (None, Some("Now some C.")));
+
+    // This player does not show the last clip of a set.
+    let on = dj("s1", Some("Alright, let's move on."), false);
+    stage.show(vec![playing(on.clone(), &["d"]), playing(on, &["e", "f"])]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let turns = hub.view().await.expect("view").turns;
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns[1].closes.as_deref(), Some("That was D."));
+
+    let _ = stop_tx.send(true);
+    let _ = listener.await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_is_announced_too() {
+    let db = TempDb::new("announced");
+    let on = playing(dj("one", None, false), &["x", "clip:x"]);
+    let answers = vec![answer("two", "Rap, let me look.", &["a", "b", "clip:b"])];
+    let (hub, stage) = hub(Stage::new(on, Vec::new(), answers), &db);
+    *stage.blocks.lock().unwrap() = vec![block(&["a", "b"], [Some("Here's some rap."), None, None])];
+    hub.ask(Some("Rap"), None).await.expect("ask");
+    let turn = last_turn(&hub, |turn| turn.announces.is_some()).await;
+    assert_eq!(turn.asked.as_deref(), Some("Rap"));
+    assert_eq!(turn.says.as_deref(), Some("Rap, let me look."));
+    assert_eq!(turn.announces.as_deref(), Some("Here's some rap."));
 }

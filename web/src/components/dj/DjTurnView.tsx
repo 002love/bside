@@ -17,6 +17,7 @@ import type { DjMood, DjTurn } from '@/types/dj';
 import type { Song } from '@/types/library';
 
 const SAYS = 'font-display font-bold tracking-[-0.03em] text-balance break-words';
+const SAID = 'text-[20px] leading-[1.3] text-[var(--ink-muted)]';
 const SAYS_NOW = 'text-[27px] leading-[1.18] @min-[600px]/page:text-[36px]';
 /** As many letters as a playlist can have in its name. */
 const LONGEST_NAME = 100;
@@ -24,7 +25,10 @@ const LONGEST_NAME = 100;
 const LONG = 120;
 const SAYS_MUCH = 'text-[22px] leading-[1.25] @min-[600px]/page:text-[27px]';
 
-/** What somebody asked for, and what the DJ made of it. The last one is large. */
+/**
+ * What somebody asked for, and what the DJ made of it, with everything it says in the order it says
+ * it. What it said last is large.
+ */
 export function DjTurnView({
   turn,
   isLast,
@@ -38,12 +42,13 @@ export function DjTurnView({
   const { avatarMap } = useLibraryPeople();
   const { isDjSpeaking } = usePlay();
   const face = selfUri ? avatarMap[selfUri] : undefined;
-  const { asked, says, songs, problem, is_waiting: isWaiting } = turn;
+  const { asked, says, announces = null, songs, closes = null, problem, is_waiting: isWaiting } = turn;
   const mood = moodOfTurn(turn, moods);
   const isSearching = isWaiting && says === null && songs.length === 0;
   const isLoadingSongs = isWaiting && songs.length === 0;
   const isSpeaking = isLast && (isWaiting || isDjSpeaking);
-  const words = says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
+  const words = announces ?? says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
+  const wordsBefore = announces !== null ? says : null;
   const problemNote = says !== null && songs.length === 0 ? problem : null;
   return (
     <article className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 gap-y-4">
@@ -68,6 +73,7 @@ export function DjTurnView({
       <DjCoverArt simplified speaking={isSpeaking} className="mt-1 h-7 w-7 rounded-[4px]" />
       <div className="min-w-0">
         <div aria-live={isLast ? 'polite' : undefined}>
+          {wordsBefore !== null && <p className={cn(SAYS, SAID, 'mb-1.5')}>{wordsBefore}</p>}
           {words !== null && (
             <p
               className={cn(
@@ -77,7 +83,7 @@ export function DjTurnView({
                       words.length > LONG || (problem && says === null) ? SAYS_MUCH : SAYS_NOW,
                       isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
                     )
-                  : 'text-[20px] leading-[1.3] text-[var(--ink-muted)]',
+                  : SAID,
               )}
             >
               {words}
@@ -92,6 +98,11 @@ export function DjTurnView({
         ) : (
           songs.length > 0 && <Covers songs={songs} isLarge={isLast} hasWords={words !== null} />
         )}
+        <div aria-live={isLast ? 'polite' : undefined}>
+          {closes !== null && (
+            <p className={cn(SAYS, SAID, isLast ? 'mt-5 text-white' : 'mt-3')}>{closes}</p>
+          )}
+        </div>
         {isLast && !isLoadingSongs && (
           <div className="mt-4 flex flex-wrap gap-x-7 gap-y-2">
             {problem && asked !== null && (
@@ -104,7 +115,7 @@ export function DjTurnView({
               <TextButton
                 onClick={() =>
                   askNewPlaylist({
-                    name: mood?.name ?? (asked ?? says ?? 'DJ').slice(0, LONGEST_NAME),
+                    name: mood?.name ?? (asked ?? announces ?? says ?? 'DJ').slice(0, LONGEST_NAME),
                     mix: songs.map((song) => song.uri),
                   })
                 }
