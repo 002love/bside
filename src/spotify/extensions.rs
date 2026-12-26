@@ -31,7 +31,7 @@ pub struct SmartShuffle {
 
 /// How a song sounds next to others.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Tuning {
+pub struct Tuning {
     pub bpm: Option<u16>,
     pub key: Option<SongKey>,
 }

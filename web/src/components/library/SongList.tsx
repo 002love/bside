@@ -46,6 +46,8 @@ export interface SongListProps {
    */
   layout: 'playlist' | 'blend' | 'album' | 'short';
   hasArtists?: boolean;
+  /** Spotify knows the tempo or key of songs in the whole list, also of ones not shown now. */
+  hasTuning?: boolean;
   /** The songs are in the order of their tempo or key, so both are there in every width. */
   isByTuning?: boolean;
   /** Rows from `start` up to `end` came near the screen, and some of them are not loaded. */
@@ -256,6 +258,7 @@ export function SongList({
   contextUri,
   layout,
   hasArtists = false,
+  hasTuning = false,
   isByTuning = false,
   onNeed,
   onRemove,
@@ -271,10 +274,6 @@ export function SongList({
     () =>
       (kind === 'album' || kind === 'ranked') &&
       songs.some((song) => song !== null && song.spotify_plays !== null && song.spotify_plays > 0),
-    [kind, songs],
-  );
-  const hasTuning = useMemo(
-    () => hasAlbum(kind) && songs.some((song) => song?.bpm || song?.key),
     [kind, songs],
   );
   const tuning: Tuning = !hasTuning ? 'none' : isByTuning ? 'main' : 'aside';

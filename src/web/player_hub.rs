@@ -230,9 +230,9 @@ impl PlayerHub {
             leave_out(&mut snapshot, &unwanted);
         }
         self.reconcile_queue_order(&mut snapshot);
-        self.add_smart_shuffle(&mut snapshot);
         {
             let mut guard = self.latest.write().await;
+            self.add_smart_shuffle(&mut snapshot);
             if self.with_crossfade(|crossfade| crossfade.observe(&mut snapshot)) {
                 self.crossfade_surprise.notify_one();
             }
@@ -286,15 +286,20 @@ impl PlayerHub {
         restrictions.can_smart_shuffle |= is_offered && restrictions.can_toggle_shuffle;
     }
 
-    /// What to ask Spotify about next: whether there is a Smart Shuffle for it. Liked Songs come
-    /// first, because they are played under another address while it is on.
-    pub async fn unknown_smart_shuffle(&self) -> Option<String> {
+    /// What to ask Spotify about: whether there is a Smart Shuffle for it. A playlist can also be
+    /// the address under which Liked Songs are played while it is on.
+    pub async fn unknown_smart_shuffles(&self) -> Vec<String> {
         let playing = self.latest.read().await.context.as_ref().map(|it| it.uri.clone());
-        let playlist = playing.filter(|uri| uri.starts_with("spotify:playlist:"));
+        let mut asked = match playing {
+            Some(uri) if uri == LIKED_SONGS_URI => vec![uri],
+            Some(uri) if uri.starts_with("spotify:playlist:") => {
+                vec![uri, LIKED_SONGS_URI.to_string()]
+            }
+            _ => Vec::new(),
+        };
         let known = self.lock_smart_shuffles();
-        std::iter::once(LIKED_SONGS_URI.to_string())
-            .chain(playlist)
-            .find(|uri| !known.contains_key(uri))
+        asked.retain(|uri| !known.contains_key(uri));
+        asked
     }
 
     pub async fn learn_smart_shuffle(&self, context_uri: String, answer: SmartShuffle) {
@@ -1555,16 +1560,16 @@ mod tests {
 
         hub.publish(plays("spotify:playlist:mine")).await;
         assert!(!is_offered().await);
-        assert_eq!(hub.unknown_smart_shuffle().await.as_deref(), Some(LIKED_SONGS_URI));
+        assert_eq!(hub.unknown_smart_shuffles().await, ["spotify:playlist:mine", LIKED_SONGS_URI]);
         learn(LIKED_SONGS_URI, Some("spotify:playlist:mirror")).await;
-        assert_eq!(hub.unknown_smart_shuffle().await.as_deref(), Some("spotify:playlist:mine"));
+        assert_eq!(hub.unknown_smart_shuffles().await, ["spotify:playlist:mine"]);
         learn("spotify:playlist:mine", None).await;
         assert!(is_offered().await);
-        assert_eq!(hub.unknown_smart_shuffle().await, None);
+        assert!(hub.unknown_smart_shuffles().await.is_empty());
 
         hub.publish(plays("spotify:album:some")).await;
         assert!(!is_offered().await);
-        assert_eq!(hub.unknown_smart_shuffle().await, None);
+        assert!(hub.unknown_smart_shuffles().await.is_empty());
 
         // Liked Songs are played under another address then, and stay Liked Songs.
         hub.publish(plays("spotify:playlist:mirror")).await;

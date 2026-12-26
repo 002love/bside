@@ -261,6 +261,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
               songs={songs}
               contextUri={uri}
               layout={isBlend ? 'blend' : 'playlist'}
+              hasTuning={hasTuning}
               isByTuning={order === 'tempo' || order === 'key'}
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}

@@ -630,6 +630,8 @@ pub(in crate::web) fn spawn_live_stream(
                             let _ = stream_shutdown_tx.send(true);
                             let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
                             listen_along.handle_disconnect_or_logout().await;
+                            // Its answers are about this account.
+                            _smart_shuffle_watch = None;
                             player_hub.set_session(None).await;
                             close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
                             play_tracker.clear();
@@ -680,11 +682,11 @@ pub(in crate::web) fn spawn_live_stream(
                             OwnSessionStatus::Unavailable if had_session => {
                                 // Drop the dead session's controls and stale player state until
                                 // a reconnect succeeds.
+                                _smart_shuffle_watch = None;
                                 player_hub.set_session(None).await;
                                 _liked_sync = None;
                                 _history_import = None;
                                 _crossfade_watch = None;
-                                _smart_shuffle_watch = None;
                             }
                             OwnSessionStatus::Unavailable => {}
                         }
@@ -760,6 +762,7 @@ pub(in crate::web) fn spawn_live_stream(
                         let Some(event) = ev else {
                             let _ = stream_shutdown_tx.send(true);
                             let _ = tokio::time::timeout(Duration::from_secs(2), stream_handle).await;
+                            _smart_shuffle_watch = None;
                             player_hub.set_session(None).await;
                             own.shutdown().await;
                             break;
@@ -915,6 +918,7 @@ pub(in crate::web) fn spawn_live_stream(
                                     )
                                     .await;
                                     listen_along.handle_disconnect_or_logout().await;
+                                    _smart_shuffle_watch = None;
                                     player_hub.set_session(None).await;
                                     close_open_sessions(&db_path, &mut play_tracker, grace_ms).await;
                                     play_tracker.clear();

@@ -246,7 +246,7 @@ impl Jam {
                 self.must_skip = false;
                 self.hold_until_ms = 0;
             } else if was_planned
-                && position_ms < JUST_STARTED_MS
+                && position_ms - snap.skipped_intro_ms < JUST_STARTED_MS
                 && (self.plays_dropped
                     || requests
                         .iter()
@@ -1284,6 +1284,15 @@ mod tests {
             jam.jam.as_ref().unwrap().holds(1_000),
             "nobody else hears it"
         );
+
+        // A mix can leave out the first seconds of the song it goes to.
+        let mut jam = jam_with(&["One"]);
+        jam.sees(&playing("Own", 50_000, "Planned", 0), 0);
+        let mixed = PlayerSnapshot {
+            skipped_intro_ms: 9_800,
+            ..playing("Planned", 9_900, "Later", 1_000)
+        };
+        assert_eq!(jam.sees(&mixed, 1_000), hand_over(1, "One", true));
 
         // What the host picks themselves is what they want to hear.
         let mut jam = jam_with(&["One"]);

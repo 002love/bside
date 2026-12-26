@@ -331,8 +331,10 @@ impl PlayerSnapshot {
         let context = self.context.as_ref();
         let is_dj =
             context.is_some_and(|it| is_spotify_dj_context(Some(&it.uri), Some(&it.context_type)));
-        // A song from the queue is in no playlist, so there is no place to go on from.
-        let context = context.filter(|_| is_dj || self.source == TrackSource::Context);
+        // A song from the queue is in no playlist, so there is no place to go on from. Spotify
+        // finds one of Smart Shuffle again, or goes on with another song of the playlist.
+        let is_in_it = matches!(self.source, TrackSource::Context | TrackSource::SmartShuffle);
+        let context = context.filter(|_| is_dj || is_in_it);
         Some(PlayRequest {
             // The DJ always starts with something new.
             track_uri: (!is_dj).then(|| track.uri.clone()),
@@ -841,6 +843,18 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
     })
 }
 
+/// Whether a playlist is the one that Liked Songs are played as, such as for Smart Shuffle.
+pub(super) fn is_made_of_liked_songs(state: &PlayerState) -> bool {
+    let says = |key: &str, value: &str| {
+        let said = state.context_metadata.get(key);
+        said.is_some_and(|it| it.trim().eq_ignore_ascii_case(value))
+    };
+    // Its name depends on the language.
+    says("format_list_type", "liked-songs")
+        || says("context_description", "liked songs")
+        || says("title", "liked songs")
+}
+
 /// A song the DJ announces comes with the DJ as its artist, who has no page.
 fn forget_narrator(uri: &str, artists: &mut Vec<NamedUri>, names: &mut String) {
     if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || artists.is_empty() {
@@ -962,7 +976,7 @@ pub fn cluster_to_player_snapshot(
         let is_all_of_them = ctx_uri.eq_ignore_ascii_case("spotify:collection")
             || ctx_uri.ends_with(":collection")
             || ctx_uri.ends_with(":collection:tracks");
-        let is_called_so = ctx_meta_title.is_some_and(|t| t.eq_ignore_ascii_case("liked songs"));
+        let is_called_so = is_made_of_liked_songs(player_state);
         // Such as the liked songs of one artist.
         let is_a_part = !is_all_of_them && ctx_uri.contains(":collection:");
         let is_liked_songs = is_all_of_them || is_called_so || is_a_part;

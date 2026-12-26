@@ -46,7 +46,7 @@ describe('findSongs', () => {
     testSong('1', { name: 'Midnight City', artists: [{ uri: '', name: 'Zoë' }] }),
     null,
     testSong('2', { name: 'City Lights', album: { uri: '', name: 'After Midnight' } }),
-    testSong('3', { name: 'Elsewhere', album: null }),
+    testSong('3', { name: 'Don’t Look', album: null }),
   ];
   const found = (typed: string) => findSongs(songs, typed).map((song) => song.row_id);
 
@@ -54,6 +54,7 @@ describe('findSongs', () => {
     expect(found('midnight')).toEqual(['1', '2']);
     expect(found(' MIDNIGHT  zoe ')).toEqual(['1']);
     expect(found('lights artist')).toEqual(['2']);
+    expect(found("don't")).toEqual(['3']);
     expect(found('nothing')).toEqual([]);
   });
 });

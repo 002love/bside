@@ -47,6 +47,7 @@ export type {
   RepeatMode,
   SeekCommandPayload,
   ShuffleCommandPayload,
+  ShuffleMode,
   TransferCommandPayload,
   VolumeCommandPayload,
 } from '@/types/player';

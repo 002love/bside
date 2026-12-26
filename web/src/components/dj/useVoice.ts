@@ -16,7 +16,7 @@ export interface Voice {
 
 /** Whether the DJ talks right now, and what of a turn it says if that is known already. */
 export function useVoice(turn: DjTurn): { isTalking: boolean; voice: Voice | null } {
-  const { track, snapshot, durationMs, isPlaying, isPaused } = usePlayerState();
+  const { track, snapshot, durationMs, isPlaying, isPaused, isBuffering } = usePlayerState();
   const clipUri = track && isDjVoiceClip(track.uri) ? track.uri : null;
   const heard = clipUri === null ? null : saidIn(clipUri, turn);
   // Its next words can be a moment late. The first ones are not said twice because of that.
@@ -35,6 +35,6 @@ export function useVoice(turn: DjTurn): { isTalking: boolean; voice: Voice | nul
   }, [clipUri, text]);
   return {
     isTalking: clipUri !== null,
-    voice: said && spoken && { said, ...spoken, isPaused: !isPlaying || isPaused },
+    voice: said && spoken && { said, ...spoken, isPaused: !isPlaying || isPaused || isBuffering },
   };
 }

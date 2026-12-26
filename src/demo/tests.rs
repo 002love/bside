@@ -793,8 +793,26 @@ async fn smart_shuffle_puts_songs_of_its_own_between_those_of_a_playlist() {
     assert_eq!(album["player"]["shuffle"], true);
     assert_eq!(album["player"]["smart_shuffle"], false);
     assert_eq!(album["player"]["restrictions"]["can_smart_shuffle"], false);
-    let (status, _) = post(&app, "/api/player/shuffle", smart).await;
+    let (status, _) = post(&app, "/api/player/shuffle", smart.clone()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // An album has all of its songs, whatever was picked for the playlist before.
+    post(&app, "/api/player/play", json!({ "context_uri": playlist.uri })).await;
+    let (_, on) = post(&app, "/api/player/shuffle", smart).await;
+    let picked = on["player"]["queue_next"].as_array().unwrap().iter();
+    let picked = picked.filter(|song| song["is_pick"] == true);
+    let picked: Vec<&str> = picked.map(|song| song["uri"].as_str().unwrap()).collect();
+    let album = rt.catalog.albums.iter().find(|album| {
+        let uris = album.tracks.iter().map(|track| rt.catalog.tracks[*track].uri.as_str());
+        uris.skip(1).any(|uri| picked.contains(&uri))
+    });
+    let album = album.expect("an album with a pick");
+    let (_, played) = post(&app, "/api/player/play", json!({ "context_uri": album.uri })).await;
+    let next = played["player"]["queue_next"].as_array().unwrap();
+    for track in &album.tracks[1..] {
+        let uri = rt.catalog.tracks[*track].uri.as_str();
+        assert!(next.iter().any(|song| song["uri"] == uri), "{uri} is missing");
+    }
 
     let songs = get(&app, &format!("/api/playlist/songs?uri={}", playlist.uri)).await;
     let songs = songs["items"].as_array().unwrap();

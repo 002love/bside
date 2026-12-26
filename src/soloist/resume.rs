@@ -198,6 +198,20 @@ mod tests {
     }
 
     #[test]
+    fn a_song_of_smart_shuffle_goes_on_in_its_playlist() {
+        let snap = PlayerSnapshot {
+            source: TrackSource::SmartShuffle,
+            smart_shuffle: true,
+            ..playing()
+        };
+        let it = Interrupted::of(&snap, HERE, 6_000).unwrap();
+        assert_eq!(it.play.context_uri.as_deref(), Some("spotify:playlist:p"));
+        assert_eq!(it.play.track_uri, Some(song(0)));
+        assert_eq!(it.shuffle, ShuffleMode::Smart);
+        assert_eq!(it.queued, [song(1), song(2)]);
+    }
+
+    #[test]
     fn a_song_from_the_queue_takes_the_next_ones_along() {
         let snap = PlayerSnapshot {
             source: TrackSource::Queue,

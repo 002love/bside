@@ -418,7 +418,11 @@ impl SoloistManager {
             }
             MediaCommand::Stop => MediaCommand::Pause,
             MediaCommand::SeekBy(delta_ms) => {
-                let current = snap.playback.estimated_position_ms(now_ms());
+                // What the system shows, which is right after a mix as well.
+                let current = match self.media_state().await {
+                    Some(shown) => shown.estimated_position_ms(now_ms()),
+                    None => snap.playback.estimated_position_ms(now_ms()),
+                };
                 let raw = current.saturating_add(delta_ms).max(0);
                 let target = if snap.playback.duration_ms > 0 {
                     raw.min(snap.playback.duration_ms)

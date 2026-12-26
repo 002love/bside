@@ -236,9 +236,9 @@ function Covers({
   const light = (song: Song, index: number) => {
     const named = voice ? namedAt(voice.words, song) : -1;
     const hasPlayed = isLarge && index < current && isFrom(DJ_URI);
-    const isDim = named < 0 && (isDimmed || hasPlayed);
+    const dark = hasPlayed ? 'dj-cover-played' : isDimmed && 'dj-cover-dim';
     return {
-      className: cn('dj-cover', named >= 0 && 'dj-cover-named', isDim && 'dj-cover-dim'),
+      className: cn('dj-cover', named >= 0 ? 'dj-cover-named' : dark),
       style: {
         '--wave': `${Math.min(index, LONGEST_WAVE) * WAVE_MS}ms`,
         ...(voice && named >= 0 ? startsIn(voice, named) : null),

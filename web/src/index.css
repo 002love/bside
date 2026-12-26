@@ -405,7 +405,6 @@
   animation: bsideFadeUp 200ms var(--motion-ease) both;
 }
 
-/* How much of a story of a blend has gone by. */
 /* What the DJ says lights up word by word, and so do the covers of what it names. */
 .dj-ahead {
   color: rgb(255 255 255 / 0.4);
@@ -426,7 +425,8 @@
   transition: opacity 500ms var(--ease-smooth-out) var(--wave);
 }
 
-.dj-cover-dim {
+.dj-cover-dim,
+.dj-cover-played {
   opacity: 0.4;
   transition-delay: 0ms;
 }
@@ -455,6 +455,7 @@
   }
 }
 
+/* How much of a story of a blend has gone by. */
 @keyframes bsideStory {
   from {
     transform: scaleX(0);
@@ -1086,6 +1087,10 @@
 
   .dj-cover {
     transition-delay: 0ms;
+  }
+
+  .dj-cover-dim {
+    opacity: 1;
   }
 
   .lyrics-record-disc,

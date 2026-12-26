@@ -17,6 +17,7 @@ import { DjPage } from './DjPage';
 const player = vi.hoisted(() => ({
   isPlaying: true,
   isPaused: false,
+  isBuffering: false,
   track: null as { uri: string } | null,
   context: null as { uri: string } | null,
   play: vi.fn(),
@@ -313,16 +314,22 @@ describe('the talk', () => {
     const cover = host.querySelector<HTMLElement>('.dj-cover-named')!;
     expect(cover.style.animationDelay).toBe(second.spoken[2].style.animationDelay);
 
-    player.isPaused = true;
-    await show();
-    expect(cover.style.animationPlayState).toBe('paused');
-    player.isPaused = false;
+    for (const stop of ['isPaused', 'isBuffering'] as const) {
+      player[stop] = true;
+      await show();
+      expect(cover.style.animationPlayState).toBe('paused');
+      player[stop] = false;
+    }
 
     // Then the songs: what has played goes dark.
     const song2 = await says(named.uri);
     expect(song2.spoken).toEqual([]);
     expect(song2.text).toContain('Loud ones.');
-    expect(song2.dim).toEqual([true, false, false]);
+    expect(song2.dim).toEqual([false, false, false]);
+    const covers = [...host.querySelectorAll('.dj-cover')];
+    expect(covers.map((cover) => cover.classList.contains('dj-cover-played'))).toEqual(
+      [true, false, false],
+    );
   });
 
   it('is dark until the DJ says it, and not once more when the songs start', async () => {

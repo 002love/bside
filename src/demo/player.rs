@@ -759,6 +759,7 @@ impl DemoPlayer {
                         } else {
                             DjNow::default()
                         };
+                        st.picks.clear();
                         st.context_queue = after.into();
                         self.mix_in_picks(&mut st);
                     }
@@ -770,6 +771,8 @@ impl DemoPlayer {
                             }
                         }
                     }
+                    // The one that the DJ is announcing.
+                    None if st.track == Some(track) && !st.voice.is_empty() => {}
                     None => {
                         st.context = None;
                         st.context_queue.clear();
