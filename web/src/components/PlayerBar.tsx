@@ -67,6 +67,7 @@ import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { canSave } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
+import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -154,10 +155,16 @@ export interface PlayerBarProps {
   onOpenPlayerSettings?: () => void;
 }
 
-function formatFriendlyError(code: string, message: string): string {
+function formatFriendlyError(
+  code: string,
+  message: string,
+  offerBuiltInPlayer = false,
+): string {
   switch (code) {
     case 'no_active_device':
-      return 'No active Spotify device. Open Spotify on a device or pick one from Devices.';
+      return offerBuiltInPlayer
+        ? 'No active Spotify device. Open Spotify on a device, or play right inside bside.'
+        : 'No active Spotify device. Open Spotify on a device or pick one from Devices.';
     case 'unauthenticated':
       return 'Connect your Spotify account to control playback.';
     case 'offline':
@@ -531,6 +538,10 @@ export const PlayerBar = memo(function PlayerBar({
 
   const [devicesOpen, setDevicesOpen] = useState(false);
   const soloist = useSoloist(devicesOpen);
+  const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
+  const builtInPlayerLabel = soloist.status
+    ? builtInPlayerActionLabel(soloist.status)
+    : 'Set up player';
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
@@ -667,11 +678,12 @@ export const PlayerBar = memo(function PlayerBar({
   }, [isServerGone]);
 
   const activeError = useMemo(() => {
+    const suggestBuiltIn = offerBuiltInPlayer && player.devices.length === 0;
     if (player.error) {
       return {
         source: 'player' as const,
         code: player.error.code,
-        text: formatFriendlyError(player.error.code, player.error.message),
+        text: formatFriendlyError(player.error.code, player.error.message, suggestBuiltIn),
         clear: player.clearError,
       };
     }
@@ -679,12 +691,23 @@ export const PlayerBar = memo(function PlayerBar({
       return {
         source: 'listen_along' as const,
         code: listenAlong.error.code,
-        text: formatListenAlongError(listenAlong.error.code, listenAlong.error.message),
+        text: formatListenAlongError(
+          listenAlong.error.code,
+          listenAlong.error.message,
+          suggestBuiltIn,
+        ),
         clear: listenAlong.clearError,
       };
     }
     return null;
-  }, [player.error, player.clearError, listenAlong.error, listenAlong.clearError]);
+  }, [
+    player.error,
+    player.clearError,
+    player.devices.length,
+    listenAlong.error,
+    listenAlong.clearError,
+    offerBuiltInPlayer,
+  ]);
 
   const liveHosts = useMemo(
     () => liveFriends.filter((f) => f.playing && !f.is_self),
@@ -1078,6 +1101,8 @@ export const PlayerBar = memo(function PlayerBar({
             accent={palette.accent}
             immersive={immersive}
             onOpen={onOpenJam}
+            onOpenPlayerSettings={offerBuiltInPlayer ? onOpenPlayerSettings : undefined}
+            playerActionLabel={builtInPlayerLabel}
           />
         )}
       </AnimatePresence>
@@ -1262,6 +1287,20 @@ export const PlayerBar = memo(function PlayerBar({
                   Choose device
                 </button>
               )}
+              {activeError.code === 'no_active_device' &&
+                offerBuiltInPlayer &&
+                onOpenPlayerSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      activeError.clear();
+                      onOpenPlayerSettings();
+                    }}
+                    className={cn(STRIP_BUTTON, 'bg-white/10 px-3 text-white hover:bg-white/15')}
+                  >
+                    {builtInPlayerLabel}
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={activeError.clear}
@@ -1389,7 +1428,20 @@ export const PlayerBar = memo(function PlayerBar({
                       : player.devices.length > 0
                         ? `${player.devices.length} ${player.devices.length === 1 ? 'device' : 'devices'} available`
                         : player.connected
-                          ? 'Open Spotify on any device'
+                          ? offerBuiltInPlayer && onOpenPlayerSettings ? (
+                              <>
+                                Open Spotify, or{' '}
+                                <button
+                                  type="button"
+                                  onClick={onOpenPlayerSettings}
+                                  className="relative z-20 cursor-pointer rounded-[3px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+                                >
+                                  play in bside
+                                </button>
+                              </>
+                            ) : (
+                              'Open Spotify on any device'
+                            )
                           : 'Playback idle'}
                   </div>
                 </div>
@@ -1674,7 +1726,9 @@ export const PlayerBar = memo(function PlayerBar({
                 <div className="space-y-1 px-2.5 py-5 text-center">
                   <div className="text-xs font-medium text-white/85">No devices found</div>
                   <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                    Open Spotify on your computer, phone, or speaker to appear here.
+                    {offerBuiltInPlayer
+                      ? 'Open Spotify on another device, or play right inside bside.'
+                      : 'Open Spotify on your computer, phone, or speaker to appear here.'}
                   </p>
                 </div>
               ) : (
@@ -1759,7 +1813,12 @@ export const PlayerBar = memo(function PlayerBar({
                         setDevicesOpen(false);
                         onOpenPlayerSettings();
                       }}
-                      className="tactile-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
+                      className={cn(
+                        'tactile-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                        player.devices.length === 0 && offerBuiltInPlayer
+                          ? 'bg-white/[0.06] text-white hover:bg-white/[0.1]'
+                          : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
+                      )}
                     >
                       <span>
                         {soloist.status.phase === 'ready'

@@ -885,6 +885,7 @@ function AppShell() {
   const handleOpenAboutSettings = useCallback(() => openSettings('about'), [openSettings]);
   const handleOpenAccountSettings = useCallback(() => openSettings('account'), [openSettings]);
   const handleOpenLinksSettings = useCallback(() => openSettings('links'), [openSettings]);
+  const handleOpenPlayerSettings = useCallback(() => openSettings('player'), [openSettings]);
   const handleOpenHome = useCallback(() => handleNavigateTab('home'), [handleNavigateTab]);
   const handleOpenFriends = useCallback(() => handleNavigateTab('profiles'), [handleNavigateTab]);
   const handleOpenLibrary = useCallback(() => handleNavigateTab('library'), [handleNavigateTab]);
@@ -1234,6 +1235,7 @@ function AppShell() {
               avatarMap={avatarMap}
               onSelectPlaylist={handleSelectPlaylist}
               onOpenFriend={handleOpenFriend}
+              onOpenPlayerSettings={handleOpenPlayerSettings}
             />
           </PageTransition>
         </PagePlace>
@@ -1243,7 +1245,11 @@ function AppShell() {
         /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
         <PagePlace stepKey={stepKey} className="[contain:style]">
           <PageTransition className="w-full">
-            <PartyTab party={partyHost} onOpenLinks={handleOpenLinksSettings} />
+            <PartyTab
+              party={partyHost}
+              onOpenLinks={handleOpenLinksSettings}
+              onOpenPlayerSettings={handleOpenPlayerSettings}
+            />
           </PageTransition>
         </PagePlace>
       )}
@@ -1255,6 +1261,7 @@ function AppShell() {
               jam={jam}
               profile={visibleAccountProfile}
               onOpenLink={(link) => setJamInvite({ link })}
+              onOpenPlayerSettings={handleOpenPlayerSettings}
             />
           </PageTransition>
         </PagePlace>
@@ -1330,10 +1337,7 @@ function AppShell() {
               jam={jam}
               jamOpen={activeTab === 'jam' && !nowPlayingOpen}
               onOpenJam={openJam}
-              onOpenPlayerSettings={() => {
-                setSettingsTab('player');
-                setSettingsOpen(true);
-              }}
+              onOpenPlayerSettings={handleOpenPlayerSettings}
             />
 
             {!nowPlayingOpen && (
@@ -1401,6 +1405,7 @@ function AppShell() {
               lyricsOpen={nowPlayingLyricsOpen}
               onToggleLyrics={handleToggleLyricsOnly}
               canMove={canMoveInSong}
+              onOpenPlayerSettings={handleOpenPlayerSettings}
             />
           </div>
           {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
@@ -1412,8 +1417,7 @@ function AppShell() {
             onClose={() => setOnboardingOpen(false)}
             onSetupPlayer={() => {
               setOnboardingOpen(false);
-              setSettingsTab('player');
-              setSettingsOpen(true);
+              handleOpenPlayerSettings();
             }}
           />
           <LookQuestion

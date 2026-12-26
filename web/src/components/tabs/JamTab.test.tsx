@@ -8,6 +8,10 @@ import { JamTab } from './JamTab';
 
 // Pictures come straight from their source here, like on any other computer.
 vi.mock('@/lib/pictures', () => ({ pictureUrl: (url: string) => url }));
+const soloist = vi.hoisted(() => ({
+  status: null as { available: boolean; supported: boolean; has_key: boolean; phase: string } | null,
+}));
+vi.mock('@/hooks/useSoloist', () => ({ useSoloist: () => soloist }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -85,6 +89,7 @@ let container: HTMLDivElement;
 let root: Root;
 let jam: UseJamResult;
 let onOpenLink: Mock<(link: string | null) => void>;
+let onOpenPlayerSettings: Mock<() => void>;
 
 const render = (state: JamState, more: Partial<UseJamResult> = {}) => {
   const done = () => vi.fn(() => Promise.resolve(true));
@@ -106,8 +111,16 @@ const render = (state: JamState, more: Partial<UseJamResult> = {}) => {
     ...more,
   };
   onOpenLink = vi.fn();
+  onOpenPlayerSettings = vi.fn();
   return act(async () =>
-    root.render(<JamTab jam={jam} profile={null} onOpenLink={onOpenLink} />),
+    root.render(
+      <JamTab
+        jam={jam}
+        profile={null}
+        onOpenLink={onOpenLink}
+        onOpenPlayerSettings={onOpenPlayerSettings}
+      />,
+    ),
   );
 };
 const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
@@ -282,6 +295,17 @@ describe('in a Jam', () => {
     await render({ ...LISTENING, sync: 'stepped_out' });
     await click(button('Listen again'));
     expect(jam.rejoin).toHaveBeenCalledOnce();
+  });
+
+  it('offers the built-in player when no Spotify device is open', async () => {
+    soloist.status = { available: true, supported: true, has_key: false, phase: 'needs_key' };
+    try {
+      await render({ ...LISTENING, sync: 'no_device' });
+      await click(button('Set up player'));
+      expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
+    } finally {
+      soloist.status = null;
+    }
   });
 
   it('keeps a long queue short', async () => {

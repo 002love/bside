@@ -37,10 +37,14 @@ const TRACK = {
 
 let player: Partial<UsePlayerResult>;
 let listenAlong: Record<string, unknown>;
+let soloistStatus: Record<string, unknown> | null = null;
 
 vi.mock('@/headless', () => ({
   usePlayerContext: () => player,
   useListenAlongContext: () => listenAlong,
+}));
+vi.mock('@/hooks/useSoloist', () => ({
+  useSoloist: () => ({ status: soloistStatus, watch: () => () => undefined }),
 }));
 vi.mock('@/components/ListenAlongControls', () => ({ ListenAlongSettingsFields: () => null }));
 
@@ -67,6 +71,7 @@ const popover = (label: string) => document.body.querySelector(`.bside-popover[a
 
 beforeEach(() => {
   clearSavedSongs();
+  soloistStatus = null;
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ saved: [] })));
   player = {
     track: TRACK,
@@ -355,6 +360,58 @@ describe('PlayerBar', () => {
     expect(canSeek()).toBe(true);
     show({ role: 'host', can_control: true });
     expect(locked()).toEqual([]);
+  });
+
+  it('offers the built-in player when Spotify has no active device', () => {
+    soloistStatus = { available: true, supported: true, has_key: false, phase: 'needs_key' };
+    const clearError = vi.fn();
+    const onOpenPlayerSettings = vi.fn();
+    player = {
+      ...player,
+      track: null,
+      devices: [],
+      activeDevice: null,
+      error: { code: 'no_active_device', message: 'No device' },
+      clearError,
+    } as unknown as Partial<UsePlayerResult>;
+
+    render({ onOpenPlayerSettings });
+    const setupBtn = [...container.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'Set up player',
+    );
+    expect(setupBtn).toBeTruthy();
+    act(() => setupBtn!.click());
+    expect(clearError).toHaveBeenCalledOnce();
+    expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
+
+    const idleBtn = [...container.querySelectorAll('button')].find(
+      (el) => el.textContent?.trim() === 'play in bside',
+    );
+    expect(idleBtn).toBeTruthy();
+    act(() => idleBtn!.click());
+    expect(onOpenPlayerSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers the built-in player in the Jam strip when no device is open', () => {
+    soloistStatus = { available: true, supported: true, has_key: false, phase: 'needs_key' };
+    const onOpenPlayerSettings = vi.fn();
+    const state = {
+      role: 'member',
+      connection: 'online',
+      name: 'Maya’s Jam',
+      people: [],
+      queue: [],
+      track: null,
+      sync: 'no_device',
+    } as unknown as JamState;
+    const jam = { state, isOn: true, rejoin: vi.fn() } as unknown as UseJamResult;
+    render({ jam, jamOpen: false, onOpenJam: () => {}, onOpenPlayerSettings });
+    const setupBtn = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Set up player'),
+    );
+    expect(setupBtn).toBeTruthy();
+    act(() => setupBtn!.click());
+    expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
   });
 
   it('closes an open tooltip when the fullscreen bar hides', () => {

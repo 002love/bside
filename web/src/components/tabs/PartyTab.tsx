@@ -10,10 +10,12 @@ import { ROOM_ACCENT_BUTTON, ROOM_BUTTON, ROOM_QUIET_BUTTON } from '@/components
 import { RoomMenu, RoomMenuItem, RoomMenuSeparator } from '@/components/room/RoomMenu';
 import { usePlayerState } from '@/headless';
 import type { UsePartyHostResult } from '@/hooks/usePartyHost';
+import { useSoloist } from '@/hooks/useSoloist';
 import { copyText } from '@/lib/clipboard';
 import { useCoverAccent } from '@/lib/extractColor';
 import { partyLink } from '@/lib/partyApi';
 import { bsideOrigin } from '@/lib/server';
+import { canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import { cn } from '@/lib/utils';
 import type { PartyHostState, PartyQueueEntry, PartyStats } from '@/types/party';
 
@@ -21,14 +23,18 @@ export interface PartyTabProps {
   party: UsePartyHostResult;
   /** To where the addresses of the relay and of this bside are entered. */
   onOpenLinks: () => void;
+  /** Opens Settings directly on the built-in Player tab. */
+  onOpenPlayerSettings?: () => void;
 }
 
 function defaultRoomName(hostName: string | null | undefined): string {
   return hostName ? `${hostName}’s party` : 'Party queue';
 }
 
-export function PartyTab({ party, onOpenLinks }: PartyTabProps) {
+export function PartyTab({ party, onOpenLinks, onOpenPlayerSettings }: PartyTabProps) {
   const player = usePlayerState();
+  const soloist = useSoloist();
+  const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
   const [isPresenting, setIsPresenting] = useState(false);
   const [areSettingsOpen, setAreSettingsOpen] = useState(false);
   const { state } = party;
@@ -96,6 +102,7 @@ export function PartyTab({ party, onOpenLinks }: PartyTabProps) {
             }
             problem={share?.via === 'local' ? localProblem(room.network, share.reach) : null}
             onOpenLinks={onOpenLinks}
+            onOpenPlayerSettings={offerBuiltInPlayer ? onOpenPlayerSettings : undefined}
           />
           <div className="mt-10 grid grid-cols-1 gap-x-12 gap-y-9 px-6 md:grid-cols-[minmax(0,1fr)_220px] lg:mt-12 lg:px-8 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-x-[72px]">
             <PartyQueue

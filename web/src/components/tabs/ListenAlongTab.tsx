@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   Clock,
+  Disc3,
   ExternalLink,
   Headphones,
   Loader2,
@@ -37,6 +38,7 @@ import {
   usePlayerState,
 } from '@/headless';
 import { useLiveClock, type UseLiveFeedResult } from '@/hooks/useLiveFeed';
+import { useSoloist } from '@/hooks/useSoloist';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
   formatListenAlongError,
@@ -44,6 +46,7 @@ import {
   formatSessionElapsed,
   formatSignedDrift,
 } from '@/lib/listenAlongUi';
+import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import {
   cn,
   formatContextLabel,
@@ -63,6 +66,7 @@ export interface ListenAlongTabProps {
   avatarMap: AvatarMap;
   onSelectPlaylist?: (contextUri: string) => void;
   onOpenFriend?: (userUri: string) => void;
+  onOpenPlayerSettings?: () => void;
 }
 
 const SessionElapsed = memo(function SessionElapsed({
@@ -384,9 +388,12 @@ export function ListenAlongTab({
   avatarMap,
   onSelectPlaylist,
   onOpenFriend,
+  onOpenPlayerSettings,
 }: ListenAlongTabProps) {
   const listenAlong = useListenAlongState();
   const player = usePlayerState();
+  const soloist = useSoloist();
+  const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
 
   const [customTarget, setCustomTarget] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
@@ -819,30 +826,42 @@ export function ListenAlongTab({
                           ? formatListenAlongError(
                               listenAlong.state?.last_error_code,
                               listenAlong.state?.last_error,
+                              offerBuiltInPlayer && player.devices.length === 0,
                             )
                           : statusInfo.description}
                       </span>
                     </div>
 
-                    {isNoActiveDeviceError && player.devices.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {player.devices.slice(0, 3).map((dev) => (
-                          <button
-                            key={dev.id}
-                            type="button"
-                            onClick={() => {
-                              void listenAlong
-                                .updateSettings({ device_id: dev.id })
-                                .then(() => listenAlong.resync({ device_id: dev.id }));
-                            }}
-                            className="tactile-press inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-white/15 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-white/25"
-                          >
-                            <DeviceIcon deviceType={dev.device_type} className="h-3 w-3" />
-                            <span>Use {dev.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {isNoActiveDeviceError &&
+                      (player.devices.length > 0 || offerBuiltInPlayer) && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {player.devices.slice(0, 3).map((dev) => (
+                            <button
+                              key={dev.id}
+                              type="button"
+                              onClick={() => {
+                                void listenAlong
+                                  .updateSettings({ device_id: dev.id })
+                                  .then(() => listenAlong.resync({ device_id: dev.id }));
+                              }}
+                              className="tactile-press inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-white/15 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-white/25"
+                            >
+                              <DeviceIcon deviceType={dev.device_type} className="h-3 w-3" />
+                              <span>Use {dev.name}</span>
+                            </button>
+                          ))}
+                          {offerBuiltInPlayer && onOpenPlayerSettings && soloist.status && (
+                            <button
+                              type="button"
+                              onClick={onOpenPlayerSettings}
+                              className="tactile-press inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-white/15 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-white/25"
+                            >
+                              <Disc3 className="h-3 w-3" />
+                              <span>{builtInPlayerActionLabel(soloist.status)}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </div>
                 )}
               </div>
