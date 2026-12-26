@@ -6,6 +6,7 @@
 //! [`LibrarySource`]: Spotify, or the invented catalog of the demo.
 
 mod edits;
+mod held;
 pub mod model;
 mod remembered;
 mod shelf;
@@ -30,8 +31,9 @@ use crate::spotify::catalog::PlaylistLooks;
 use crate::spotify::playlists::{Row, song_of_row};
 
 pub use edits::{Added, NewPlaylist};
+use held::HeldSongs;
 use model::{
-    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, Library, LibraryEntry, Page,
+    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, Library, LibraryEntry, Page,
     PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
 use remembered::{Found, Remembered};
@@ -95,6 +97,10 @@ pub trait LibrarySource: Send + Sync {
     /// All rows of a playlist, or of Liked Songs with the latest first.
     fn rows(&self, uri: String) -> Answer<'_, Vec<Row>>;
     fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>>;
+    /// Whose taste a blend is made of, and what Spotify says about it.
+    fn blend(&self, uri: String) -> Answer<'_, Blend>;
+    /// The songs among `uris` that are in Liked Songs or in a playlist one can change.
+    fn curated(&self, uris: Vec<String>) -> Answer<'_, Vec<String>>;
     fn artist(&self, uri: String) -> Answer<'_, ArtistDetails>;
     fn releases(
         &self,
@@ -179,6 +185,8 @@ pub struct LibraryHub {
     saved: Remembered<(), Saved>,
     playlists: Remembered<String, PlaylistDetails>,
     rows: Remembered<String, Vec<Row>>,
+    blends: Remembered<String, Blend>,
+    held: HeldSongs,
     artists: Remembered<String, ArtistDetails>,
     releases: Remembered<(String, ReleaseGroup, usize, usize), Page<AlbumCard>>,
     albums: Remembered<String, AlbumDetails>,
@@ -202,6 +210,12 @@ impl LibraryHub {
             saved: Remembered::new(|_| 5 * MINUTE, 1),
             playlists: Remembered::new(|_| 5 * MINUTE, 200),
             rows: Remembered::new(|rows| rows_are_good_for(rows.len()), 20),
+            // The stories may only have been late.
+            blends: Remembered::new(
+                |blend| if blend.stories.is_empty() { 5 * MINUTE } else { HOUR },
+                50,
+            ),
+            held: HeldSongs::default(),
             artists: Remembered::new(|_| HOUR, 200),
             releases: Remembered::new(|_| HOUR, 200),
             albums: Remembered::new(|_| 6 * HOUR, 200),
@@ -352,6 +366,14 @@ impl LibraryHub {
         })
     }
 
+    pub async fn blend(&self, uri: &str) -> Result<Blend, LibraryError> {
+        check_uri(uri, "playlist")?;
+        self.connected().await?;
+        let ask = || self.ask(self.source.blend(uri.to_string()));
+        let blend = self.blends.get(uri.to_string(), ask).await?;
+        Ok((*blend.value).clone())
+    }
+
     /// After a start, or after a while, this is what Spotify said last, so that it is there at
     /// once. The next time it is the news.
     pub async fn artist(self: &Arc<Self>, uri: &str) -> Result<ArtistDetails, LibraryError> {
@@ -454,6 +476,8 @@ impl LibraryHub {
         self.saved.clear();
         self.playlists.clear();
         self.rows.clear();
+        self.blends.clear();
+        self.held.clear();
         self.artists.clear();
         self.releases.clear();
         self.albums.clear();
@@ -605,6 +629,9 @@ impl LibraryHub {
             if known.get(uri).is_some_and(|known| known != size) {
                 self.rows.forget(uri);
             }
+        }
+        if !known.is_empty() && *known != sizes {
+            self.held.forget_known();
         }
         *known = sizes;
     }
@@ -766,6 +793,7 @@ fn liked_songs(total: usize) -> PlaylistDetails {
             is_own: true,
             can_edit: false,
             added_at_ms: None,
+            is_blend: false,
         },
         description: None,
         owner_image_url: None,

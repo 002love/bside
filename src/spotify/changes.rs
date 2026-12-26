@@ -97,6 +97,7 @@ pub async fn create_playlist(session: &Session, name: &str) -> Result<PlaylistCa
         is_own: true,
         can_edit: true,
         added_at_ms: Some(now_ms()),
+        is_blend: false,
     })
 }
 
@@ -295,6 +296,7 @@ mod tests {
             added_at_ms: None,
             added_by: None,
             row_id: row_id.map(str::to_string),
+            blended_for: Vec::new(),
         }
     }
 

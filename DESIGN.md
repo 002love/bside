@@ -44,8 +44,13 @@
 - A mood is a record (`MoodRecord`). It has either two colors or one picture over all of it, never both. The one that plays turns. The page has color through the records and covers and nothing else.
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
 
+### Blends (`web/src/components/library/blend/`)
+- A blend is about the people it is made of and nobody else. Its page has no friends column, no line about friends who listen and no such entry in its menu, and its cover has no faces of friends in lists, tiles and the search.
+- Its people are on the label of the record, each with a part of it, and **Added by** shows whose song each one is, with one face or several. The faces have no rings: a ring means that somebody plays right now.
+- The taste match stands next to the faces above the play button and opens Spotify's story cards (`BlendStories`). Those are the one place with colors that Spotify picked. They fill a phone and are a tall card on a black screen elsewhere. Holding one stops the time.
+
 ### Changing the Library (`web/src/components/library/edit/`)
-- A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
+- A plus stands wherever a song is shown (`SaveButton`). It is a check in the color of the cover as soon as the song is in Liked Songs or in any playlist of one's own (`lib/heldSongs.ts`). A press on the plus saves the song to Liked Songs, a press on the check opens the list of playlists (`SongPicker`), with Liked Songs on top. There is no heart.
 - The same plus is on the page of an album, an artist and somebody else's playlist (`KeepButton`). It keeps the thing in the library, and a press on the check takes it out again. No words on the page repeat what the sign says.
 - A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`.
 - Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
@@ -133,7 +138,7 @@
 - In the window they lie over the page that is open, and going anywhere puts them away. They are not a fifth section.
 - There are two looks, and both have to work everywhere: `LyricsView` with all lines, which is the default, and `RecordLyrics` with one line on a record as large as the room. The record is the one from the Friends page, with you on its label, or whoever you listen along with. Its sizes are all in `--u` (index.css).
 - The one line being sung is white and larger. The others get darker with every line. No glow, and nothing behind the text.
-- The background is `CoverBackdrop`: the light of the cover, its one color, or black, as the listener chooses. Its colors come from `lib/coverColors.ts` and are never made up, so a grey cover stays grey. `accent` is only for small things, as it is brighter than the cover.
+- The background is `CoverBackdrop`: the light of the cover, its one color, or black, as the listener chooses. Its colors come from `lib/coverColors.ts` and are never made up, so a grey cover stays grey. `accent` is only for small things, as it is brighter than the cover. While the DJ talks it is black, because the picture of the DJ's voice is Spotify's and not the cover of a song.
 - The light of the cover is a 64 px picture, blurred once in JavaScript and moved with transforms. Never blur a cover with a CSS filter behind something that moves.
 - `MoodStage` reads the same playback clock as the lyrics. Apply beat and drop effects to the light, cover and record only, so the words stay still. Keep the black background black and respect reduced motion.
 - What a song does to the light is decided in three steps: the server finds drums, notes, chords and drops (`src/spotify/mood/`), `lib/moodMix.ts` decides who is heard and how much, and `lib/mood.ts` turns that into one frame per moment, with a style for each kind of song. A new effect belongs in the frame, not in a component.

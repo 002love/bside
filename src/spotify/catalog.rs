@@ -11,6 +11,7 @@ use http::Method;
 use librespot_core::session::Session;
 use serde_json::{Value, json};
 
+use super::blend::is_blend;
 use super::models::{NamedUri, SPOTIFY_DJ_PLAYLIST_ID};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{
@@ -64,8 +65,15 @@ const EDITABLE: Question = (
     "editablePlaylists",
     "d5c4b8096437dcc2ac9528c91dfcd299e35b747cda2f8f75d28f41f49c5092ba",
 );
+/// Whether a song is in Liked Songs or in any playlist one can change.
+const CURATED: Question = (
+    "isCurated",
+    "e4ed1f91a2cc5415befedb85acf8671dc1a4bf3ca1a5b945a6386101a22e28a6",
+);
 
 const ALBUM_SONGS: usize = 50;
+/// Asked about more songs at once, Spotify says nothing at all.
+const CURATED_SONGS: usize = 100;
 const LIBRARY_PAGE: usize = 50;
 /// Ends a list that never gets to its own total.
 const MAX_PAGES: usize = 40;
@@ -225,6 +233,28 @@ fn parse_playlist_looks(entries: &[Value], username: &str) -> PlaylistLooks {
         }
     }
     looks
+}
+
+/// The songs among `uris` that are in Liked Songs or in a playlist one can change.
+pub async fn curated(session: &Session, uris: &[String]) -> Result<Vec<String>, ServiceError> {
+    let answers = uris.chunks(CURATED_SONGS).map(|songs| async move {
+        let data = ask(session, CURATED, json!({ "uris": songs })).await?;
+        parse_curated(&data, songs)
+    });
+    Ok(try_join_all(answers).await?.concat())
+}
+
+/// The answers have no addresses, only the order of the question.
+fn parse_curated(data: &Value, songs: &[String]) -> Result<Vec<String>, ServiceError> {
+    let answers = items(data, "/lookup");
+    if answers.len() != songs.len() {
+        return Err(ServiceError::Unreadable("Not an answer for every song".into()));
+    }
+    let held = songs.iter().zip(answers);
+    Ok(held
+        .filter(|(_, answer)| at(answer, "/data/isCurated") == true)
+        .map(|(song, _)| song.clone())
+        .collect())
 }
 
 /// The playlists one can change that have the song in them.
@@ -618,6 +648,7 @@ pub(super) fn song(track: &Value) -> Option<Song> {
         row_id: None,
         is_saved: false,
         listeners: Vec::new(),
+        blended_for: Vec::new(),
     })
 }
 
@@ -684,6 +715,7 @@ fn playlist_card(playlist: &Value, username: &str) -> Option<PlaylistCard> {
             .as_bool()
             .unwrap_or(is_own),
         added_at_ms: None,
+        is_blend: is_blend(text(playlist, "/format")),
     })
 }
 
@@ -752,6 +784,20 @@ mod tests {
 
     fn sample(text: &str) -> Value {
         answer_data(text.as_bytes()).expect("an answer")
+    }
+
+    #[test]
+    fn songs_in_a_playlist_are_told_by_their_place_in_the_question() {
+        let songs = ["spotify:track:a", "spotify:track:b", "spotify:track:c"].map(str::to_string);
+        let data = json!({ "lookup": [
+            { "data": { "isCurated": true } },
+            { "data": { "__typename": "NotFound" } },
+            { "data": { "isCurated": false } },
+        ] });
+        assert_eq!(parse_curated(&data, &songs), Ok(vec![songs[0].clone()]));
+        // Shifted answers would light up the wrong songs.
+        assert!(parse_curated(&data, &songs[..2]).is_err());
+        assert!(parse_curated(&json!({ "lookup": null }), &songs).is_err());
     }
 
     #[test]

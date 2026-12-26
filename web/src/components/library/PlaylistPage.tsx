@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BlendLabel } from '@/components/library/blend/BlendLabel';
+import { BlendLine } from '@/components/library/blend/BlendLine';
+import { BlendTaste } from '@/components/library/blend/BlendTaste';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { FansSection, SongFansLine } from '@/components/library/FansSection';
-import { fansOf } from '@/components/library/peopleNow';
+import { fansOf, type Fan } from '@/components/library/peopleNow';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
@@ -16,15 +19,23 @@ import {
   ThingTopSkeleton,
 } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
+import { usePlay } from '@/components/library/usePlay';
 import { useSongs } from '@/components/library/useSongs';
-import { playCount, playingNow, songCount, totalLength } from '@/components/library/words';
+import {
+  addedAgo,
+  playCount,
+  playingNow,
+  songCount,
+  totalLength,
+} from '@/components/library/words';
 import { UserAvatar } from '@/components/UserAvatar';
-import { isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
+import { blendUrl, isBlend as isBlendAnswer, isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
 import { cn } from '@/lib/utils';
 import { LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
 
 const NO_SONGS: readonly (Song | null)[] = [];
+const NO_FANS: readonly Fan[] = [];
 
 /** The page of a playlist, and of Liked Songs. Scrolls inside the frame it is put into. */
 export function PlaylistPage({ uri }: { uri: string }) {
@@ -64,9 +75,14 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const isStage = useStage();
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
+  const isBlend = playlist.is_blend === true;
   const canEdit = playlist.can_edit && !isLiked;
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
+  // The page is there without it, and says more as soon as it comes.
+  const { data: blend } = useAnswer(isBlend ? blendUrl(uri) : null, isBlendAnswer);
+  const { isFrom, isPlaying, playThing } = usePlay();
+  const [now] = useState(Date.now);
 
   const { isComplete, needAll } = list;
   const isSorting = order !== 'own' && !isComplete;
@@ -81,9 +97,11 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
     [list.songs, isComplete, order],
   );
 
+  // A blend is about the people in it. Friends who play it as well have nothing to do with it.
   const fans = useMemo(
-    () => fansOf({ kind: 'playlist', uri }, people.friends, liveFriends),
-    [uri, people, liveFriends],
+    () =>
+      isBlend ? NO_FANS : fansOf({ kind: 'playlist', uri }, people.friends, liveFriends),
+    [isBlend, uri, people, liveFriends],
   );
   const maker = owner ?? (selfUri && isLiked ? { uri: selfUri, name: '' } : null);
   const makerFace = maker ? avatarMap[maker.uri] : undefined;
@@ -98,11 +116,13 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
     fans.filter((fan) => fan.live).map((fan) => fan.name),
     'playlist',
   );
+  const updatedAt = isBlend ? list.songs?.[0]?.added_at_ms : null;
   const sentences = [
+    updatedAt && `Updated ${addedAgo(updatedAt, now)}.`,
     playlist.is_own && !playlist.is_public && !playlist.is_shared && 'Only you can see it.',
     playlist.is_shared && 'Several people add songs.',
     isPlayedNow ??
-      (!playlist.is_own && people.own && `You have ${playCount(people.own.plays)} from it.`),
+      (!playlist.is_own && !isBlend && people.own && `You have ${playCount(people.own.plays)} from it.`),
   ];
 
   return (
@@ -124,18 +144,28 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           />
         }
         label={
-          <UserAvatar
-            name={maker?.name || makerFace?.name || 'bside'}
-            imageUrl={playlist.owner_image_url ?? makerFace?.imageUrl ?? null}
-            size="xl"
-            className="h-full w-full"
-          />
+          blend && blend.people.length > 0 ? (
+            <BlendLabel people={blend.people} />
+          ) : (
+            <UserAvatar
+              name={maker?.name || makerFace?.name || 'bside'}
+              imageUrl={playlist.owner_image_url ?? makerFace?.imageUrl ?? null}
+              size="xl"
+              className="h-full w-full"
+            />
+          )
         }
         fans={fans}
         canPlay={total !== 0}
         line={
           <>
-            {!playlist.is_own && owner && (
+            {isBlend && (
+              <>
+                <BlendLine people={blend?.people ?? []} />
+                {', '}
+              </>
+            )}
+            {!isBlend && !playlist.is_own && owner && (
               <>
                 by{' '}
                 <span className="text-white">
@@ -150,11 +180,23 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
             {sentences.filter(Boolean).join(' ')}
           </>
         }
+        lead={
+          blend && (
+            <BlendTaste
+              blend={blend}
+              onPlay={() => {
+                // The same press on the page would pause it.
+                if (!isPlaying || !isFrom(uri)) playThing(uri);
+              }}
+            />
+          )
+        }
         end={
           total !== 0 && (
             <SongOrderMenu
               order={order}
               isLiked={isLiked}
+              isBlend={isBlend}
               isWaiting={isSorting}
               onChange={setOrder}
             />
@@ -162,6 +204,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         }
         people={
           isStage &&
+          !isBlend &&
           (fans.length > 0 ? (
             <FansSection fans={fans} few={3} />
           ) : (
@@ -189,7 +232,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
             <SongList
               songs={songs}
               contextUri={uri}
-              layout="playlist"
+              layout={isBlend ? 'blend' : 'playlist'}
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}
               onMove={canEdit && order === 'own' ? list.move : undefined}

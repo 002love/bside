@@ -99,6 +99,7 @@ impl PlayerHub {
 
     pub async fn apply_soloist_snapshot(&self, soloist: &SoloistStateSnapshot) {
         if !soloist.playback.is_active {
+            self.stop_left_over(soloist).await;
             return;
         }
         let now_ms = Utc::now().timestamp_millis();
@@ -163,11 +164,29 @@ impl PlayerHub {
         let _ = self.tx.send(updated);
     }
 
+    async fn stop_left_over(&self, soloist: &SoloistStateSnapshot) {
+        let updated = {
+            let mut guard = self.latest.write().await;
+            if !is_left_over(&guard, soloist) {
+                return;
+            }
+            pause_shown(&mut guard, true, Utc::now().timestamp_millis());
+            guard.clone()
+        };
+        let _ = self.confirmed.send(updated.clone());
+        let _ = self.tx.send(updated);
+    }
+
     pub async fn publish(&self, mut snapshot: PlayerSnapshot) {
         let soloist_snap = match self.soloist.read().await.clone() {
             Some(s) => Some(s.snapshot().await),
             None => None,
         };
+        if let Some(s) = &soloist_snap
+            && is_left_over(&snapshot, s)
+        {
+            pause_shown(&mut snapshot, true, Utc::now().timestamp_millis());
+        }
         if let Some(s) = soloist_snap
             && s.playback.is_active
             && s.device_id.is_some()
@@ -361,22 +380,7 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        let local_ok = match self.local_soloist_for(&target_device_id).await {
-            Some(client) => client.pause().await.is_ok(),
-            None => false,
-        };
-        if !local_ok {
-            spotify_player::pause(&session, &target_device_id).await?;
-        }
-        let updated = self
-            .update_optimistic(|snap, now_ms| {
-                snap.position_ms = snap.estimated_position_ms(now_ms);
-                snap.position_timestamp_ms = now_ms;
-                snap.is_playing = false;
-                snap.is_paused = true;
-                snap.is_buffering = false;
-            })
-            .await;
+        let updated = self.pause_on(&session, &target_device_id).await?;
         Ok((target_device_id, updated))
     }
 
@@ -385,21 +389,7 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
-        let local_ok = match self.local_soloist_for(&target_device_id).await {
-            Some(client) => client.resume().await.is_ok(),
-            None => false,
-        };
-        if !local_ok {
-            spotify_player::resume(&session, &target_device_id).await?;
-        }
-        let updated = self
-            .update_optimistic(|snap, now_ms| {
-                snap.position_timestamp_ms = now_ms;
-                snap.is_playing = true;
-                snap.is_paused = false;
-                snap.is_buffering = false;
-            })
-            .await;
+        let updated = self.resume_on(&session, &target_device_id).await?;
         Ok((target_device_id, updated))
     }
 
@@ -409,44 +399,58 @@ impl PlayerHub {
     ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         let snap = self.snapshot().await;
-        let local = self.local_soloist_for(&target_device_id).await;
         let (action, updated) = if snap.is_playing && !snap.is_paused {
-            let local_ok = match &local {
-                Some(client) => client.pause().await.is_ok(),
-                None => false,
-            };
-            if !local_ok {
-                spotify_player::pause(&session, &target_device_id).await?;
-            }
-            let next = self
-                .update_optimistic(|s, now_ms| {
-                    s.position_ms = s.estimated_position_ms(now_ms);
-                    s.position_timestamp_ms = now_ms;
-                    s.is_playing = false;
-                    s.is_paused = true;
-                    s.is_buffering = false;
-                })
-                .await;
-            ("paused", next)
+            ("paused", self.pause_on(&session, &target_device_id).await?)
         } else {
-            let local_ok = match &local {
-                Some(client) => client.resume().await.is_ok(),
-                None => false,
-            };
-            if !local_ok {
-                spotify_player::resume(&session, &target_device_id).await?;
-            }
-            let next = self
-                .update_optimistic(|s, now_ms| {
-                    s.position_timestamp_ms = now_ms;
-                    s.is_playing = true;
-                    s.is_paused = false;
-                    s.is_buffering = false;
-                })
-                .await;
-            ("resumed", next)
+            ("resumed", self.resume_on(&session, &target_device_id).await?)
         };
         Ok((action, target_device_id, updated))
+    }
+
+    async fn pause_on(
+        &self,
+        session: &Session,
+        device_id: &str,
+    ) -> Result<PlayerSnapshot, PlayerError> {
+        let local_ok = match self.local_soloist_for(device_id).await {
+            Some(client) => client.pause().await.is_ok(),
+            None => false,
+        };
+        let mut was_paused = false;
+        if !local_ok {
+            let may_pause = self.snapshot().await.restrictions.can_pause;
+            was_paused = is_paused_already(spotify_player::pause(session, device_id).await, may_pause)?;
+        }
+        let paused = self.update_optimistic(|snap, now_ms| pause_shown(snap, was_paused, now_ms));
+        Ok(paused.await)
+    }
+
+    async fn resume_on(
+        &self,
+        session: &Session,
+        device_id: &str,
+    ) -> Result<PlayerSnapshot, PlayerError> {
+        let local_ok = match self.local_soloist_for(device_id).await {
+            Some(client) => client.resume().await.is_ok(),
+            None => false,
+        };
+        if !local_ok && let Err(err) = spotify_player::resume(session, device_id).await {
+            // A player that was restarted may have nothing to go on with. bside still knows.
+            let snapshot = self.snapshot().await;
+            let request = play_instead(&snapshot, device_id, &err, Utc::now().timestamp_millis());
+            let Some(request) = request else { return Err(err) };
+            log::info!("The player does not go on by itself, so it is told what to play");
+            if spotify_player::play(session, device_id, &request).await.is_err() {
+                return Err(err);
+            }
+        }
+        let resumed = self.update_optimistic(|snap, now_ms| {
+            snap.position_timestamp_ms = now_ms;
+            snap.is_playing = true;
+            snap.is_paused = false;
+            snap.is_buffering = false;
+        });
+        Ok(resumed.await)
     }
 
     pub async fn next(
@@ -854,6 +858,53 @@ fn leave_out(snapshot: &mut PlayerSnapshot, songs: &[QueuedSong]) {
     snapshot.queued -= gone;
 }
 
+/// A player that was restarted is paused while Spotify still says that it plays, and refuses to
+/// pause once more. It is as one wants it then, unless Spotify said before that it would refuse.
+fn is_paused_already(answer: Result<(), PlayerError>, may_pause: bool) -> Result<bool, PlayerError> {
+    match answer {
+        Err(err) if err.code == PlayerErrorCode::Refused && may_pause => Ok(true),
+        other => other.map(|()| false),
+    }
+}
+
+fn pause_shown(snap: &mut PlayerSnapshot, was_paused: bool, now_ms: i64) {
+    // It did not go on since Spotify last heard of it, so the song is where it was then.
+    if !was_paused {
+        snap.position_ms = snap.estimated_position_ms(now_ms);
+    }
+    snap.position_timestamp_ms = now_ms;
+    snap.is_playing = false;
+    snap.is_paused = true;
+    snap.is_buffering = false;
+}
+
+/// What to play on a device that did not want to go on with the song that is shown.
+fn play_instead(
+    snap: &PlayerSnapshot,
+    device_id: &str,
+    err: &PlayerError,
+    now_ms: i64,
+) -> Option<PlayRequest> {
+    let is_its_song = snap.active_device_id.as_deref().is_none_or(|active| active == device_id);
+    let is_worth_it = matches!(
+        err.code,
+        PlayerErrorCode::Refused | PlayerErrorCode::CommandFailed
+    );
+    snap.going_on(device_id, now_ms).filter(|_| is_its_song && is_worth_it)
+}
+
+/// Spotify says that the built-in player plays, but that has only just started and has no song. It
+/// means the one before the restart.
+fn is_left_over(snap: &PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
+    let playback = &soloist.playback;
+    snap.is_playing
+        && soloist.device_id.is_some()
+        && soloist.device_id == snap.active_device_id
+        && playback.logged_in
+        && !playback.is_active
+        && playback.track_uri.is_none()
+}
+
 /// Also `true` if there is no answer. Skipping once more would skip two songs.
 fn went_through(answer: anyhow::Result<()>) -> bool {
     match answer {
@@ -868,7 +919,9 @@ pub(crate) fn player_error_to_listen_along_error(err: PlayerError) -> ListenAlon
         PlayerErrorCode::Unauthenticated => ListenAlongErrorCode::Unauthenticated,
         PlayerErrorCode::Offline => ListenAlongErrorCode::Offline,
         PlayerErrorCode::InvalidInput => ListenAlongErrorCode::InvalidInput,
-        PlayerErrorCode::CommandFailed => ListenAlongErrorCode::CommandFailed,
+        PlayerErrorCode::Refused | PlayerErrorCode::CommandFailed => {
+            ListenAlongErrorCode::CommandFailed
+        }
     };
     ListenAlongError::new(code, err.message)
 }
@@ -1119,6 +1172,83 @@ mod tests {
             }],
             ..PlayerSnapshot::default()
         }
+    }
+
+    #[test]
+    fn a_refused_pause_means_that_it_is_paused_already() {
+        let refused = || Err(PlayerError::new(PlayerErrorCode::Refused, "No"));
+        assert!(is_paused_already(refused(), true).expect("paused"));
+        assert!(!is_paused_already(Ok(()), false).expect("paused now"));
+        // Spotify had said so before, as it does during ads.
+        assert!(is_paused_already(refused(), false).is_err());
+        assert!(is_paused_already(Err(PlayerError::offline("No answer")), true).is_err());
+    }
+
+    #[test]
+    fn a_song_that_stood_still_stays_where_it_was() {
+        let shown = PlayerSnapshot {
+            is_playing: true,
+            position_ms: 10_000,
+            position_timestamp_ms: 1_000,
+            duration_ms: 60_000,
+            ..PlayerSnapshot::default()
+        };
+        for (was_paused, position_ms) in [(false, 15_000), (true, 10_000)] {
+            let mut shown = shown.clone();
+            pause_shown(&mut shown, was_paused, 6_000);
+            assert!(shown.is_paused && !shown.is_playing);
+            assert_eq!(shown.position_ms, position_ms);
+        }
+    }
+
+    #[test]
+    fn a_player_that_does_not_go_on_is_told_what_to_play() {
+        let refused = PlayerError::new(PlayerErrorCode::Refused, "No");
+        let mut shown = fades_in(0);
+        shown.active_device_id = Some("here".to_string());
+        shown.is_playing = false;
+        shown.is_paused = true;
+        shown.position_ms = 42_000;
+        let request = play_instead(&shown, "here", &refused, 1_000).expect("the song");
+        assert_eq!(request.track_uri.as_deref(), Some("spotify:track:0"));
+        assert_eq!(request.position_ms, Some(42_000));
+        assert_eq!(request.device_id.as_deref(), Some("here"));
+
+        // Another device plays, or nobody can be reached.
+        assert!(play_instead(&shown, "there", &refused, 1_000).is_none());
+        let offline = PlayerError::offline("No answer");
+        assert!(play_instead(&shown, "here", &offline, 1_000).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_song_from_before_a_restart_does_not_play() {
+        use crate::soloist::SoloistStateSnapshot;
+
+        let hub = PlayerHub::new(false);
+        let mut shown = fades_in(0);
+        shown.active_device_id = Some("soloist".to_string());
+        shown.position_ms = 42_000;
+        hub.publish(shown).await;
+        let mut soloist = SoloistStateSnapshot::unavailable();
+        soloist.device_id = Some("soloist".to_string());
+
+        // It has not said anything yet.
+        hub.apply_soloist_snapshot(&soloist).await;
+        assert!(hub.snapshot().await.is_playing);
+
+        soloist.playback.logged_in = true;
+        hub.apply_soloist_snapshot(&soloist).await;
+        let shown = hub.snapshot().await;
+        assert!(shown.is_paused && !shown.is_playing);
+        assert_eq!(shown.position_ms, 42_000);
+
+        // The music that moves to another device is not paused.
+        let mut shown = fades_in(0);
+        shown.active_device_id = Some("soloist".to_string());
+        hub.publish(shown).await;
+        soloist.playback.track_uri = Some("spotify:track:0".to_string());
+        hub.apply_soloist_snapshot(&soloist).await;
+        assert!(hub.snapshot().await.is_playing);
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@
 //! plus pure rules for reclaiming the built-in player after a restart.
 
 use super::protocol::SoloistPlaybackSnapshot;
-use crate::spotify::{PlayRequest, PlayerSnapshot, RepeatMode, TrackSource, is_spotify_dj_context};
+use crate::spotify::{PlayRequest, PlayerSnapshot, RepeatMode};
 
 /// Later than this nobody waits for the music any more.
 const WANTED_FOR_MS: i64 = 2 * 60_000;
@@ -41,25 +41,16 @@ pub(super) struct Interrupted {
 impl Interrupted {
     /// `None` if nothing is loaded on `device_id`.
     pub fn of(snap: &PlayerSnapshot, device_id: &str, now_ms: i64) -> Option<Self> {
-        let track = snap.track.as_ref()?;
         if snap.active_device_id.as_deref() != Some(device_id) {
             return None;
         }
-        let context = snap.context.as_ref();
-        let is_dj =
-            context.is_some_and(|it| is_spotify_dj_context(Some(&it.uri), Some(&it.context_type)));
-        // A song from the queue is in no playlist, so there is no place to go on from.
-        let context = context.filter(|_| is_dj || snap.source == TrackSource::Context);
         let play = PlayRequest {
-            // The DJ always starts with something new.
-            track_uri: (!is_dj).then(|| track.uri.clone()),
-            position_ms: (!is_dj).then(|| snap.estimated_position_ms(now_ms)),
-            context_uri: context.map(|it| it.uri.clone()),
             initially_paused: Some(!snap.is_playing || snap.is_paused),
-            device_id: Some(device_id.to_string()),
-            ..PlayRequest::default()
+            ..snap.going_on(device_id, now_ms)?
         };
-        let queued = match context {
+        // The DJ always starts with something new.
+        let is_dj = play.track_uri.is_none();
+        let queued = match play.context_uri {
             Some(_) => snap.queued(),
             None => &snap.queue_next[..snap.queue_next.len().min(SONGS_ALONG)],
         };
@@ -112,7 +103,7 @@ impl Interrupted {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spotify::{PlayerContext, PlayerDevice, PlayerQueueItem, PlayerTrack};
+    use crate::spotify::{PlayerContext, PlayerDevice, PlayerQueueItem, PlayerTrack, TrackSource};
 
     const HERE: &str = "here";
 

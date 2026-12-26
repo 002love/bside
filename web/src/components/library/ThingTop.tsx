@@ -46,6 +46,8 @@ export interface ThingTopProps {
   label: ReactNode;
   fans: readonly Fan[];
   line: ReactNode;
+  /** Something of its own that leads further, between the line and the buttons. */
+  lead?: ReactNode;
   canPlay?: boolean;
   /** At the right end, next to the buttons. */
   end?: ReactNode;
@@ -135,6 +137,7 @@ function About({
   thing,
   front,
   line,
+  lead,
   canPlay = true,
   end,
   isOn,
@@ -151,6 +154,7 @@ function About({
         {name}
       </h1>
       <p className="mt-2 text-[14px] leading-[21px] text-pretty text-[var(--ink-secondary)]">{line}</p>
+      {lead}
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
         {canPlay && (
           <button

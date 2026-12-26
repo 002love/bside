@@ -12,7 +12,7 @@ use super::query::run_db_read;
 use crate::db::{FriendsSong, ListenedTo, Listener};
 use crate::library::LibraryView;
 use crate::library::model::{
-    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, NamedUri, Page, PlaylistDetails,
+    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, NamedUri, Page, PlaylistDetails,
     ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
 };
 use crate::web::embed::resolve_own_user_uri;
@@ -121,6 +121,15 @@ pub(in crate::web) async fn api_playlist_songs(
         }
     }
     Ok(Json(page))
+}
+
+/// Apart from the playlist: the page does not wait for it, and is fine without it.
+pub(in crate::web) async fn api_playlist_blend(
+    State(state): State<AppState>,
+    Query(query): Query<ThingQuery>,
+) -> Result<Json<Blend>, Failed> {
+    let blend = state.library.blend(query.uri.trim()).await;
+    blend.map(Json).map_err(library_error_response)
 }
 
 pub(in crate::web) async fn api_artist(
@@ -254,6 +263,7 @@ fn as_library_song(song: FriendsSong, is_saved: bool) -> Song {
         row_id: None,
         is_saved,
         listeners: song.listeners,
+        blended_for: Vec::new(),
     }
 }
 

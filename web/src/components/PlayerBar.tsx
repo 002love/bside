@@ -1066,6 +1066,8 @@ export const PlayerBar = memo(function PlayerBar({
   const canSkipNext = canMove && (player.restrictions.can_skip_next || Boolean(track));
 
   const isDjContext = player.context?.context_type === 'dj';
+  // The DJ chooses what comes next, so no player can shuffle it.
+  const isShuffled = player.shuffle && !isDjContext;
   const canDjJump = Boolean(
     canChangeModes && isDjContext && isActivelyPlaying && player.restrictions.can_dj_jump,
   );
@@ -1485,13 +1487,15 @@ export const PlayerBar = memo(function PlayerBar({
               type="button"
               onClick={() => void player.toggleShuffle()}
               disabled={
-                !canChangeModes || (!player.restrictions.can_toggle_shuffle && !activeDevice)
+                !canChangeModes ||
+                isDjContext ||
+                (!player.restrictions.can_toggle_shuffle && !activeDevice)
               }
-              aria-label={player.shuffle ? 'Disable shuffle' : 'Enable shuffle'}
-              aria-pressed={player.shuffle}
-              {...modeButton(player.shuffle)}
+              aria-label={isShuffled ? 'Disable shuffle' : 'Enable shuffle'}
+              aria-pressed={isShuffled}
+              {...modeButton(isShuffled)}
             >
-              <ShuffleIcon className={modeIcon} bold={player.shuffle} />
+              <ShuffleIcon className={modeIcon} bold={isShuffled} />
             </button>
 
             <button

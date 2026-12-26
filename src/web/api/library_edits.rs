@@ -23,10 +23,27 @@ pub(in crate::web) struct LikedQuery {
     uris: String,
 }
 
+impl LikedQuery {
+    fn uris(&self) -> Vec<String> {
+        let uris = self.uris.split(',').map(str::trim);
+        uris.filter(|uri| !uri.is_empty())
+            .take(MAX_ASKED)
+            .map(str::to_string)
+            .collect()
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub(in crate::web) struct LikedAnswer {
     /// The ones of them in Liked Songs.
     saved: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::web) struct HeldAnswer {
+    /// The ones of them in a playlist of one's own. Ones that are only in Liked Songs may be there
+    /// too, but `LikedAnswer` knows better.
+    held: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -149,18 +166,22 @@ pub(in crate::web) async fn api_liked(
     State(state): State<AppState>,
     Query(query): Query<LikedQuery>,
 ) -> Answer<LikedAnswer> {
-    let uris: Vec<String> = query
-        .uris
-        .split(',')
-        .map(str::trim)
-        .filter(|uri| !uri.is_empty())
-        .take(MAX_ASKED)
-        .map(str::to_string)
-        .collect();
+    let uris = query.uris();
     let library = state.library;
     let liked = run_db_read(state.readers, move |db| library.liked_track_uris(db)).await?;
     let saved = uris.into_iter().filter(|uri| liked.contains(uri)).collect();
     Ok(Json(LikedAnswer { saved }))
+}
+
+/// Which of some songs already have a place in the library. Spotify is asked for this, so it comes
+/// later than Liked Songs, which bside knows itself.
+pub(in crate::web) async fn api_held(
+    State(state): State<AppState>,
+    Query(query): Query<LikedQuery>,
+) -> Answer<HeldAnswer> {
+    let held = state.library.held_songs(query.uris()).await;
+    let held = held.map_err(library_error_response)?;
+    Ok(Json(HeldAnswer { held }))
 }
 
 pub(in crate::web) async fn api_save_songs(
@@ -313,6 +334,7 @@ pub(in crate::web) async fn api_pin(
             is_own: false,
             can_edit: false,
             added_at_ms: None,
+            is_blend: false,
         });
     let library = state
         .library

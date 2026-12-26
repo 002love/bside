@@ -16,6 +16,7 @@
 //! credentials cache.
 
 pub mod art;
+mod blend;
 pub mod dataset;
 mod dj;
 mod friends;

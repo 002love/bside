@@ -5,7 +5,7 @@ import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useCoverGlow, type AccentPalette } from '@/lib/extractColor';
 import { prefersReducedMotion } from '@/lib/glide';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
-import { cn } from '@/lib/utils';
+import { cn, isDjVoiceClip } from '@/lib/utils';
 
 export interface BackdropHandle {
   /** One breath, for something that happens in the song. */
@@ -18,19 +18,25 @@ const LIFT_OPACITY = 0.28;
 /**
  * Behind the fullscreen player and the lyrics: the light of the cover, slowly moving while the song
  * plays, or its one color, or nothing. The listener chooses in the settings. Inside a `MoodStage`
- * the song moves it.
+ * the song moves it. While the DJ speaks it is black, like the DJ's own cover.
  */
 export function CoverBackdrop({
   ref,
-  coverUrl,
+  songUri,
+  coverUrl: pictureUrl,
   palette,
   isMoving = false,
 }: {
   ref?: Ref<BackdropHandle>;
+  songUri?: string | null;
   coverUrl?: string | null;
   palette: AccentPalette;
   isMoving?: boolean;
 }) {
+  // Spotify's picture for what the DJ says is blue.
+  const isDj = isDjVoiceClip(songUri);
+  const coverUrl = isDj ? null : pictureUrl;
+  const field = isDj ? 'var(--bg-canvas)' : palette.field;
   const { background } = useLyricsPrefs();
   const stage = useMoodStage();
   const isGradient = background === 'gradient';
@@ -61,7 +67,7 @@ export function CoverBackdrop({
     <div
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 overflow-hidden transition-[background-color] duration-700"
-      style={{ backgroundColor: palette.field, contain: 'strict' }}
+      style={{ backgroundColor: field, contain: 'strict' }}
     >
       {isGradient && (
         <div ref={lightPart} className={cn('absolute inset-0', !isMoving && 'glow-still')}>
@@ -87,7 +93,7 @@ export function CoverBackdrop({
         <div ref={flarePart} className="absolute inset-0 bg-white/20 opacity-0" />
       )}
       <div ref={shadePart} className="absolute inset-0 bg-[#050507] opacity-0" />
-      <MoodLamps coverUrl={coverUrl} color={isGradient ? null : palette.field} />
+      <MoodLamps coverUrl={coverUrl} color={isGradient || isDj ? null : field} />
       {isGradient && <div className="glow-grain absolute inset-0" />}
     </div>
   );

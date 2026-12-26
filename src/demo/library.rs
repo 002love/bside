@@ -8,12 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::Datelike;
 
+use super::blend::DemoBlend;
 use super::dataset::{Catalog, LIBRARY, OWNER, SHARED_PLAYLIST, Shelf, art_url};
 use super::lists::{OwnList, OwnLists, days_ago};
 use crate::db::Database;
 use crate::library::model::{
-    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, LIKED_SONGS_URI, LibraryEntry,
-    Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Blend, LIKED_SONGS_URI,
+    LibraryEntry, Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
     SearchResults, Song,
 };
 use crate::library::{Answer, LibraryError, LibrarySource};
@@ -117,6 +118,7 @@ impl DemoLibrary {
             row_id: None,
             is_saved: false,
             listeners: Vec::new(),
+            blended_for: Vec::new(),
         }
     }
 
@@ -162,6 +164,7 @@ impl DemoLibrary {
             is_own: false,
             can_edit: false,
             added_at_ms: Some(days_ago(&self.cat, 30 + 11 * playlist as i64)),
+            is_blend: false,
         })
     }
 
@@ -180,6 +183,24 @@ impl DemoLibrary {
             is_own: true,
             can_edit: true,
             added_at_ms: Some(list.added_at_ms),
+            is_blend: false,
+        }
+    }
+
+    fn blend_card(&self, blend: &DemoBlend) -> PlaylistCard {
+        PlaylistCard {
+            uri: blend.uri.clone(),
+            name: blend.name.clone(),
+            image_url: blend.cover_url(&self.cat),
+            owner: Some(NamedUri {
+                uri: "spotify:user:spotify".to_string(),
+                name: "Spotify".to_string(),
+            }),
+            total_songs: i64::try_from(blend.songs.len()).ok(),
+            is_own: false,
+            can_edit: false,
+            added_at_ms: Some(days_ago(&self.cat, 9)),
+            is_blend: true,
         }
     }
 
@@ -213,9 +234,14 @@ impl DemoLibrary {
         let playlists = &self.cat.playlists;
         let card = |playlist: usize| Some(LibraryEntry::Playlist(self.playlist_card(playlist)?));
         let kept = self.lists.kept(Vec::new());
-        let kept = kept
-            .iter()
-            .filter_map(|uri| card(playlists.iter().position(|item| item.uri == *uri)?));
+        let kept = kept.iter().filter_map(|uri| match self.lists.blend(uri) {
+            Some(blend) => Some(LibraryEntry::Playlist(self.blend_card(blend))),
+            None => card(playlists.iter().position(|item| item.uri == *uri)?),
+        });
+        let blends = self.lists.blends.iter();
+        let blends = blends
+            .filter(|blend| !self.lists.is_changed(&blend.uri))
+            .map(|blend| LibraryEntry::Playlist(self.blend_card(blend)));
         let entry = |name: &str| {
             let playlist = playlists.iter().position(|item| item.name == name)?;
             card(playlist).filter(|_| !self.lists.is_changed(&playlists[playlist].uri))
@@ -235,6 +261,7 @@ impl DemoLibrary {
                     entries: playlists.iter().filter_map(|name| entry(name)).collect(),
                 }),
             }))
+            .chain(blends)
             .collect()
     }
 
@@ -292,14 +319,25 @@ impl DemoLibrary {
                 followers: None,
             });
         }
-        let index = self.open_playlist(uri)?;
-        let item = &self.cat.playlists[index];
         let is_in_library = || {
             let mut library = Vec::new();
             let entries = self.read_entries();
             LibraryEntry::playlists(&entries, &mut library);
-            library.iter().any(|playlist| playlist.uri == item.uri)
+            library.iter().any(|playlist| playlist.uri == uri)
         };
+        if let Some(blend) = self.lists.blend(uri) {
+            return Ok(PlaylistDetails {
+                card: self.blend_card(blend),
+                description: None,
+                owner_image_url: None,
+                is_public: true,
+                is_shared: false,
+                is_saved: is_in_library(),
+                followers: None,
+            });
+        }
+        let index = self.open_playlist(uri)?;
+        let item = &self.cat.playlists[index];
         Ok(PlaylistDetails {
             card: self.playlist_card(index).ok_or(ServiceError::NotFound)?,
             description: None,
@@ -322,6 +360,7 @@ impl DemoLibrary {
                     added_at_ms: Some(added_at_ms),
                     added_by: None,
                     row_id: None,
+                    blended_for: Vec::new(),
                 })
                 .collect());
         }
@@ -333,10 +372,23 @@ impl DemoLibrary {
                     added_at_ms: Some(row.added_at_ms),
                     added_by: Some(cat.people[row.added_by].id.clone()),
                     row_id: Some(row.row_id.clone()),
+                    blended_for: Vec::new(),
                 })
                 .collect());
         }
         drop(state);
+        if let Some(blend) = self.lists.blend(uri) {
+            let songs = blend.songs.iter().enumerate();
+            return Ok(songs
+                .map(|(place, song)| Row {
+                    uri: cat.tracks[song.track].uri.clone(),
+                    added_at_ms: Some(days_ago(cat, 0)),
+                    added_by: None,
+                    row_id: Some(place.to_string()),
+                    blended_for: blend.blended_for(cat, song),
+                })
+                .collect());
+        }
         let playlist = &cat.playlists[self.open_playlist(uri)?];
         if playlist.owner == OWNER {
             return Err(ServiceError::NotFound.into());
@@ -351,6 +403,7 @@ impl DemoLibrary {
                 added_at_ms: Some(days_ago(cat, 2 + 5 * (songs - place as i64))),
                 added_by: Some(cat.people[playlist.owner].id.clone()),
                 row_id: Some(place.to_string()),
+                blended_for: Vec::new(),
             })
             .collect())
     }
@@ -599,6 +652,22 @@ impl LibrarySource for DemoLibrary {
                 Some((uri, song))
             })
             .collect()))
+    }
+
+    fn blend(&self, uri: String) -> Answer<'_, Blend> {
+        let blend = self.lists.blend(&uri).map(|blend| blend.details(&self.cat));
+        ready(blend.ok_or_else(|| ServiceError::NotFound.into()))
+    }
+
+    fn curated(&self, uris: Vec<String>) -> Answer<'_, Vec<String>> {
+        let state = self.lists.read();
+        let is_held = |uri: &String| {
+            let track = self.cat.track_by_uri(uri);
+            let mut rows = state.lists.iter().flat_map(|list| &list.rows);
+            state.liked.iter().any(|(liked, _)| Some(*liked) == track)
+                || rows.any(|row| Some(row.track) == track)
+        };
+        ready(Ok(uris.into_iter().filter(is_held).collect()))
     }
 
     fn artist(&self, uri: String) -> Answer<'_, ArtistDetails> {

@@ -58,7 +58,7 @@ export function Tile({ uri, kind, name, detail, imageUrl, artists, playlist }: T
             className="aspect-square w-full"
           />
           <TileShade className={isRound ? 'rounded-full' : undefined} />
-          <TileFaces uri={uri} />
+          {!playlist?.is_blend && <TileFaces uri={uri} />}
         </span>
         <TileCaption name={name} detail={detail} isPlaying={isPlayingThis} />
       </button>

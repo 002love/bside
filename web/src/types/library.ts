@@ -35,6 +35,40 @@ export interface Song {
   is_saved: boolean;
   /** Addresses of friends who play it, the ones who play it most first. */
   listeners: string[];
+  /** Only in a blend: who of its people it is there for. */
+  blended_for?: BlendedFor[];
+}
+
+/** Somebody whose taste a blend is made of. */
+export interface BlendPerson {
+  uri: string;
+  name: string;
+  image_url: string | null;
+}
+
+export interface BlendedFor extends BlendPerson {
+  because: 'plays_song' | 'plays_artist' | 'added';
+}
+
+/** What is special about a blend. Its songs come like those of any playlist. */
+export interface Blend {
+  /** The account first. */
+  people: BlendPerson[];
+  /** How much alike two people listen, in percent. Null for a group. */
+  taste_match: number | null;
+  /** What Spotify's phone app tells about it, one screen after the other. */
+  stories: BlendStory[];
+}
+
+/** In the language of the account. Colors are `#rrggbb`. */
+export interface BlendStory {
+  title: string;
+  subtitle: string | null;
+  body: string | null;
+  image_url: string | null;
+  background: string;
+  title_color: string;
+  text_color: string;
 }
 
 export interface ArtistCard {
@@ -66,6 +100,8 @@ export interface PlaylistCard {
   /** Own ones, and those of others that were shared for editing. */
   can_edit: boolean;
   added_at_ms: number | null;
+  /** Made by Spotify out of what a few people listen to. */
+  is_blend?: boolean;
 }
 
 export interface LibraryPlaylist extends PlaylistCard {
