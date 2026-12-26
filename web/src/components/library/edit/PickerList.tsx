@@ -79,9 +79,8 @@ export function PickerList({
   const { id: requestId, songUri, songName } = request;
   const id = useId();
   const { data, error, retry } = useLibrary();
-  const holding = useAnswer(holdingUrl(songUri), isHolding);
+  const holding = useAnswer(holdingUrl(songUri), isHolding, { requireFresh: true });
   const isLiked = useSavedSong(songUri);
-  const picked = usePicked();
   const fieldRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
 
@@ -95,6 +94,7 @@ export function PickerList({
     () => holding.data && new Set(holding.data.playlists),
     [holding.data],
   );
+  const picked = usePicked(held);
 
   // Folders with the song open once, and only while nobody could press the wrong row by that.
   const [isBegun, setIsBegun] = useState(false);
@@ -367,7 +367,7 @@ export function PickerList({
               id={rowId(index)}
               row={row}
               isIn={row.uri === null ? foldersWithSong.has(row.folderId!) : markFor(row.uri)}
-              isDim={row.uri !== LIKED_SONGS_URI && holding.isLoading}
+              isDim={row.uri !== LIKED_SONGS_URI && !held}
               isMarked={index === markedIndex}
               isByKeys={index === keyIndex}
               isBig={isBig}

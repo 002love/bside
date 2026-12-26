@@ -13,7 +13,7 @@ mod spotify_source;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -300,6 +300,15 @@ impl LibraryHub {
             self.update_pin(&account, &playlist.value.card).await;
         }
         Ok((*playlist.value).clone())
+    }
+
+    /// The page loads the entire collection before showing its first songs. The periodic
+    /// sync can still be behind, so use its snapshot only when the collection isn't loaded.
+    pub(crate) fn liked_track_uris(&self, db: &Database) -> anyhow::Result<HashSet<String>> {
+        match self.rows.current_or_guess(&LIKED_SONGS_URI.to_string()) {
+            Some(rows) => Ok(rows.iter().map(|row| row.uri.clone()).collect()),
+            None => db.liked_track_uris(),
+        }
     }
 
     /// A part of a playlist or of Liked Songs.

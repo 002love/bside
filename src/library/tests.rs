@@ -716,6 +716,84 @@ async fn songs_are_added_once_and_seen_at_once() {
 }
 
 #[tokio::test]
+async fn simultaneous_adds_send_one_change_but_a_later_phone_removal_counts() {
+    let setup = Setup::new("add-twice");
+    setup.source.fill(&[("one", "b")]);
+    setup.source.slow.store(true, Ordering::SeqCst);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    let (a, b) = tokio::join!(
+        hub.add_songs(one, songs("a")),
+        hub.add_songs(one, songs("a"))
+    );
+    assert_eq!(a.unwrap().added + b.unwrap().added, 1);
+    assert_eq!(
+        setup.source.sent(),
+        ["add spotify:playlist:one spotify:track:a"]
+    );
+
+    // Once Spotify confirms the addition, the local mark must not block a new one.
+    assert_eq!(hub.holding("spotify:track:a").await.unwrap(), [one]);
+    setup.source.fill(&[("one", "b")]);
+    assert_eq!(hub.add_songs(one, songs("a")).await.unwrap().added, 1);
+    assert_eq!(
+        setup.source.sent(),
+        ["add spotify:playlist:one spotify:track:a"]
+    );
+}
+
+#[tokio::test]
+async fn adding_checks_what_changed_on_another_device() {
+    let setup = Setup::new("other-device");
+    setup.source.fill(&[("one", "a b")]);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    assert_eq!(songs_in(&hub, "one").await, "a b");
+    setup.source.fill(&[("one", "a c")]);
+
+    let added = hub.add_songs(one, songs("c b c")).await.unwrap();
+    assert_eq!((added.added, added.total_songs), (1, 3));
+    assert_eq!(
+        setup.source.sent(),
+        ["add spotify:playlist:one spotify:track:b"]
+    );
+    assert_eq!(songs_in(&hub, "one").await, "a c b");
+}
+
+#[tokio::test]
+async fn a_failed_check_never_adds_from_the_cached_playlist() {
+    let setup = Setup::new("failed-check");
+    setup.source.fill(&[("one", "a")]);
+    let hub = setup.hub();
+    assert_eq!(songs_in(&hub, "one").await, "a");
+    setup.source.fail(ServiceError::NoAnswer("offline".into()));
+    assert!(
+        hub.add_songs("spotify:playlist:one", songs("b"))
+            .await
+            .is_err()
+    );
+    assert!(setup.source.sent().is_empty());
+    assert_eq!(songs_in(&hub, "one").await, "a");
+}
+
+#[tokio::test]
+async fn removing_from_the_picker_checks_for_more_copies_on_another_device() {
+    let setup = Setup::new("other-copies");
+    setup.source.fill(&[("one", "a b")]);
+    let hub = setup.hub();
+    assert_eq!(songs_in(&hub, "one").await, "a b");
+    setup.source.fill(&[("one", "a b a")]);
+    let left = hub
+        .remove_song("spotify:playlist:one", "spotify:track:a", None)
+        .await;
+    assert_eq!(left.unwrap(), 1);
+    assert_eq!(
+        setup.source.sent(),
+        ["remove spotify:playlist:one one0 one2"]
+    );
+}
+
+#[tokio::test]
 async fn a_row_or_every_copy_of_a_song_is_removed() {
     let setup = Setup::new("remove");
     setup.source.fill(&[("one", "a b a c a")]);

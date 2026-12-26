@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { holdingUrl, isHolding } from '@/lib/libraryApi';
 import { addSongs, removeSong } from '@/lib/libraryEdits';
 import { cachedResource, putResource } from '@/lib/resourceCache';
@@ -37,7 +37,15 @@ function subscribe(listener: () => void): () => void {
 }
 
 export const picked = (): AllPicked => all;
-export const usePicked = (): AllPicked => useSyncExternalStore(subscribe, picked);
+
+export function usePicked(held: ReadonlySet<string> | null): AllPicked {
+  // A mark kept without a server answer belongs only to that open picker, until its next answer.
+  // A change still in flight, on the other hand, must survive closing and reopening the picker.
+  useLayoutEffect(() => {
+    for (const [key, pick] of all) if (!pick.isRunning) set(key, null);
+  }, [held]);
+  return useSyncExternalStore(subscribe, picked);
+}
 
 /** Whether the song is in the playlist. `held` is what the server says. Null if nobody knows. */
 export function markOf(
@@ -87,8 +95,8 @@ export async function pickSong(
     for (let next = isIn; next !== now; next = all.get(key)!.isIn) {
       if (!next) {
         await removeSong(playlistUri, songUri);
-      } else if ((await addSongs(playlistUri, [songUri])) === 0 && was === null) {
-        // Nobody could see that it was there, so a second press only wanted the first one undone.
+      } else if ((await addSongs(playlistUri, [songUri])) === 0) {
+        // Even an unchecked row can be out of date. There was no addition to undo.
         end = 'was-there';
         now = true;
         break;
@@ -97,7 +105,7 @@ export async function pickSong(
     }
   } finally {
     // As far as it got, also when it was refused.
-    const isDone = now === null || noteHeld(songUri, playlistUri, now);
+    const isDone = now === null || (noteHeld(songUri, playlistUri, now) && was !== null);
     set(key, isDone ? null : { isIn: now!, isRunning: false });
   }
   return end;

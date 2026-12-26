@@ -155,7 +155,8 @@ pub(in crate::web) async fn api_liked(
         .take(MAX_ASKED)
         .map(str::to_string)
         .collect();
-    let liked = run_db_read(state.readers.clone(), |db| db.liked_track_uris()).await?;
+    let library = state.library;
+    let liked = run_db_read(state.readers, move |db| library.liked_track_uris(db)).await?;
     let saved = uris.into_iter().filter(|uri| liked.contains(uri)).collect();
     Ok(Json(LikedAnswer { saved }))
 }
