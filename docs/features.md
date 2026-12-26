@@ -133,6 +133,7 @@ If bside already runs on a server, the app can show that one instead of running 
 The desktop app can play music by itself, without Spotify open. It uses Soloist, a player that Spotify publishes for Macs with an Apple chip, for Windows and for Linux. **Settings → Player** says where to get the key for it, which everybody with Premium can have. bside downloads the player from Spotify, signs it in with your account and keeps it up to date.
 
 - You choose the quality, up to lossless, whether all songs are about as loud, and the speakers.
+- While it plays, bside shares the song, cover and progress with macOS Now Playing, Windows media controls and Linux MPRIS, so media keys and system widgets control it.
 - The player has to start again for some settings and for a new version. The song then goes on where it was, with your queue. If the player stops by itself, bside starts it again, three times at most.
 - An update waits until nothing is loaded in the player, so a paused song keeps its place.
 - The key and the sign-in are in the folder `soloist` next to your archive, and only you can read them. Signing out of Spotify also signs the player out. When another account signs in, the key is removed, because it belongs to a person. `player.log` in that folder says what happened to the player.

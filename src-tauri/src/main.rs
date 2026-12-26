@@ -29,11 +29,13 @@ mod frames;
 #[cfg(target_os = "macos")]
 mod fullscreen;
 mod links;
+mod media;
 mod update;
 mod webkit;
 
 struct AppState {
     server: Arc<Mutex<Option<EmbeddedServerHandle>>>,
+    media: Arc<Mutex<Option<media::MediaSessionHandle>>>,
     quitting: AtomicBool,
     has_tray: AtomicBool,
     db_path: PathBuf,
@@ -183,6 +185,10 @@ fn restart(app: &AppHandle) {
 
 async fn stop_server(app: &AppHandle) {
     let state = app.state::<AppState>();
+    let media_handle = state.media.lock().ok().and_then(|mut guard| guard.take());
+    if let Some(media_handle) = media_handle {
+        media_handle.shutdown().await;
+    }
     let handle = state.server.lock().ok().and_then(|mut guard| guard.take());
     if let Some(handle) = handle {
         handle.shutdown().await;
@@ -190,6 +196,7 @@ async fn stop_server(app: &AppHandle) {
 }
 
 fn shutdown_server(app: &AppHandle) {
+    media::clear_for_exit();
     tauri::async_runtime::block_on(stop_server(app));
 }
 
@@ -364,11 +371,19 @@ fn main() {
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
             let url = Url::parse(&format!("http://127.0.0.1:{}", server.addr.port()))?;
             spawn_notification_forwarder(app.handle().clone(), server.notifications.subscribe());
+            let media_session = server.soloist.clone().map(|soloist| {
+                media::spawn(
+                    app.handle().clone(),
+                    soloist,
+                    Arc::clone(&server.pictures),
+                )
+            });
             let updates = Arc::clone(&server.updates);
             let choice = server.server_choice.clone();
 
             app.manage(AppState {
                 server: Arc::new(Mutex::new(Some(server))),
+                media: Arc::new(Mutex::new(media_session)),
                 quitting: AtomicBool::new(false),
                 has_tray: AtomicBool::new(false),
                 db_path: db_path.clone(),
