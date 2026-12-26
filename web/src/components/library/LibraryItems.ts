@@ -6,6 +6,7 @@ import type {
   ArtistCard,
   LibraryEntry,
   LibraryFolder,
+  NamedUri,
   PlaylistCard,
 } from '@/types/library';
 
@@ -23,6 +24,8 @@ export type LibraryItem =
       addedAtMs: number | null;
       /** Null for albums and artists. */
       card: PlaylistCard | null;
+      /** Who made an album. */
+      artists?: readonly NamedUri[];
     };
 
 const ALBUM_KINDS: Record<AlbumKind, string> = {
@@ -92,6 +95,7 @@ export function albumItems(
     imageUrl: album.cover_url,
     addedAtMs: null,
     card: null,
+    artists: album.artists,
   }));
 }
 

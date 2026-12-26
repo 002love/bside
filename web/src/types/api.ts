@@ -390,7 +390,10 @@ export interface LiveFriendItem {
   track_uri: string;
   track_name: string;
   all_artists: string;
+  /** With their addresses. A server that was not updated yet does not say them. */
+  artists?: { uri: string; name: string }[];
   album_name: string | null;
+  album_uri?: string | null;
   cover_url: string | null;
   duration_ms: number | null;
   popularity: number | null;

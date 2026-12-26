@@ -76,12 +76,8 @@ mod tests {
     fn next(uri: String) -> PlayerQueueItem {
         PlayerQueueItem {
             uri,
-            name: String::new(),
-            artist_name: String::new(),
-            album_name: None,
-            cover_url: None,
-            duration_ms: None,
             item_type: "track".to_string(),
+            ..Default::default()
         }
     }
 

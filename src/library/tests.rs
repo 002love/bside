@@ -160,9 +160,15 @@ impl LibrarySource for FakeSource {
         self.answer(Saved::default())
     }
 
-    fn playlist(&self, _uri: String) -> Answer<'_, PlaylistDetails> {
+    fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails> {
+        let is_own = !uri.ends_with(":theirs");
         self.answer(PlaylistDetails {
-            card: playlist("one"),
+            card: PlaylistCard {
+                is_own,
+                can_edit: is_own,
+                ..playlist(if is_own { "one" } else { "theirs" })
+            },
+            is_saved: is_own,
             ..liked_songs(3)
         })
     }
@@ -246,8 +252,15 @@ impl LibrarySource for FakeSource {
             label: None,
             copyright: None,
             artist_image_url: None,
-            songs: Vec::new(),
-            total_songs: 0,
+            songs: vec![
+                song("spotify:track:a"),
+                Song {
+                    playable: false,
+                    ..song("spotify:track:gone")
+                },
+                song("spotify:track:b"),
+            ],
+            total_songs: 3,
             is_saved: false,
             more_by_artist: Vec::new(),
         })
@@ -271,6 +284,10 @@ impl LibrarySource for FakeSource {
 
     fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()> {
         self.take(format!("save {} {saved}", uris.join(" ")), |_| {})
+    }
+
+    fn keep(&self, uri: String, kept: bool) -> Answer<'_, ()> {
+        self.take(format!("keep {uri} {kept}"), |_| {})
     }
 
     fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>> {
@@ -929,6 +946,102 @@ async fn liked_songs_follow_the_plus() {
         Some(2)
     );
     assert_eq!(db.liked_track_uris().expect("liked").len(), 2);
+}
+
+#[tokio::test]
+async fn albums_and_artists_are_kept_and_taken_out_again() {
+    let setup = Setup::new("keep");
+    let hub = setup.hub();
+    let (album, artist) = ("spotify:album:one", "spotify:artist:one");
+    hub.saved().await.expect("saved");
+    assert!(!hub.album(album).await.expect("album").is_saved);
+
+    assert!(hub.keep(album, true).await.expect("kept").is_none());
+    assert!(hub.keep(artist, true).await.expect("kept").is_none());
+    let sent = setup.source.sent();
+    assert_eq!(
+        sent,
+        [
+            "keep spotify:album:one true",
+            "keep spotify:artist:one true"
+        ]
+    );
+    let saved = hub.saved().await.expect("saved");
+    assert_eq!((saved.albums.len(), saved.artists.len()), (1, 1));
+    assert!(hub.album(album).await.expect("album").is_saved);
+    assert!(hub.artist(artist).await.expect("artist").is_saved);
+    // A second time it is not in there twice, and after a restart the page still knows.
+    hub.keep(album, true).await.expect("kept");
+    assert_eq!(hub.saved().await.expect("saved").albums.len(), 1);
+    assert!(setup.hub().album(album).await.expect("album").is_saved);
+
+    hub.keep(album, false).await.expect("taken out");
+    let saved = hub.saved().await.expect("saved");
+    assert_eq!((saved.albums.len(), saved.artists.len()), (0, 1));
+    assert!(!hub.album(album).await.expect("album").is_saved);
+
+    for uri in ["spotify:track:one", LIKED_SONGS_URI, "spotify:user:sam"] {
+        assert!(hub.keep(uri, true).await.is_err(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_playlist_of_somebody_is_kept_and_taken_out_again() {
+    let setup = Setup::new("follow");
+    setup.source.fill(&[("one", "a")]);
+    let hub = setup.hub();
+    let uri = "spotify:playlist:theirs";
+    let names = |view: Option<LibraryView>| {
+        let sizes = sizes(&view.expect("a library")).into_iter();
+        sizes.map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    assert!(!hub.playlist(uri).await.expect("playlist").is_saved);
+    let kept = hub.keep(uri, true).await.expect("kept");
+    assert_eq!(names(kept), ["theirs", "one"]);
+    assert!(hub.playlist(uri).await.expect("playlist").is_saved);
+    // It is in there already.
+    hub.keep(uri, true).await.expect("kept");
+    assert_eq!(setup.source.sent(), ["keep spotify:playlist:theirs true"]);
+
+    let left = hub.keep(uri, false).await.expect("taken out");
+    assert_eq!(names(left), ["one"]);
+    assert!(!hub.playlist(uri).await.expect("playlist").is_saved);
+    setup.source.sent();
+
+    // To take out an own one would be to delete it.
+    assert!(hub.keep("spotify:playlist:one", false).await.is_err());
+    assert!(setup.source.sent().is_empty());
+
+    setup
+        .source
+        .refuse(ServiceError::NoAnswer("offline".to_string()));
+    let asked = setup.source.asked();
+    assert!(hub.keep(uri, true).await.is_err());
+    setup.source.refuse(None);
+    // Whether Spotify did it is asked again.
+    let view = hub.library().await.expect("library");
+    assert_eq!(names(Some(view)), ["one"]);
+    assert!(setup.source.asked() > asked);
+}
+
+#[tokio::test]
+async fn whole_albums_and_playlists_have_songs_for_the_queue() {
+    let setup = Setup::new("queue");
+    setup.source.fill(&[("one", "a b c"), ("two", "a")]);
+    let hub = setup.hub();
+    // What cannot be played is left out.
+    let (found, total) = hub
+        .playable_songs("spotify:album:one", 10)
+        .await
+        .expect("songs");
+    assert_eq!((found, total), (songs("a b"), 2));
+    let (found, total) = hub
+        .playable_songs("spotify:playlist:one", 2)
+        .await
+        .expect("songs");
+    assert_eq!((found, total), (songs("a b"), 3));
+    assert!(hub.playable_songs(LIKED_SONGS_URI, 2).await.is_ok());
+    assert!(hub.playable_songs("spotify:artist:one", 2).await.is_err());
 }
 
 #[tokio::test]

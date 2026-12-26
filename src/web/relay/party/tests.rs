@@ -881,8 +881,8 @@ fn what_guests_see_is_cut_to_size() {
         artist_name: long.clone(),
         album_name: Some(long.clone()),
         cover_url: Some("https://evil.example/pixel.png".to_string()),
-        duration_ms: None,
         item_type: "track".to_string(),
+        ..Default::default()
     };
     let request = json!({
         "id": 1, "track_uri": SONG, "track_name": long, "artist_name": long, "cover_url": COVER,

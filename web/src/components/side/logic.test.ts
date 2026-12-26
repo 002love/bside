@@ -102,6 +102,12 @@ describe('the queue', () => {
       { name: 'Gone', imageUrl: null },
     ]);
 
+    // Everybody takes out their own songs, and whoever has the say takes out any.
+    const canGo = (jam: JamState) =>
+      queueParts({ ...NOTHING, jam }).added.filter((song) => song.removal).map((song) => song.name);
+    expect(canGo(JAM)).toEqual(['jam2']);
+    expect(canGo({ ...JAM, can_control: true })).toHaveLength(4);
+
     const left = queueParts({ ...NOTHING, jam: { ...JAM, sync: 'stepped_out' } });
     expect(left.isShared).toBe(false);
     expect(names(left.next)).toEqual(['a', 'b', 'c']);

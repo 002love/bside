@@ -31,6 +31,7 @@ import {
   isInspectableContext,
   spotifyUriToUrl,
 } from '@/lib/utils';
+import { placesOfRecord } from '@/lib/songPlaces';
 import type { ListenRecord, OverviewResponse, StatsSummary, TopTrackStat } from '@/types/api';
 
 const COLLAPSED_ROWS = 5;
@@ -182,6 +183,7 @@ export function FriendListening({
                       userUri: listen.user_uri,
                       userName: person.name,
                       isSelf: person.isSelf,
+                      ...placesOfRecord(listen),
                       contextUri: listen.context_uri,
                       contextType: listen.context_type,
                       contextLabel: contextLabelOf(listen),

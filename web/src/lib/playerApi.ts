@@ -5,7 +5,9 @@ import type {
   PlayerCommandResponse,
   PlayerDevicesResponse,
   PlayerSnapshot,
+  QueueAllResponse,
   QueueCommandPayload,
+  RemoveFromQueuePayload,
   RepeatCommandPayload,
   RepeatMode,
   SeekCommandPayload,
@@ -297,6 +299,17 @@ export function addToQueue(
   payload: QueueCommandPayload,
 ): Promise<PlayerCommandResponse> {
   return postJson<PlayerCommandResponse>('/api/player/queue', payload);
+}
+
+/** Puts all songs of an album, a playlist or Liked Songs into the queue. */
+export function queueAll(uri: string): Promise<QueueAllResponse> {
+  return postJson<QueueAllResponse>('/api/player/queue/all', { uri });
+}
+
+export function removeFromQueue(
+  payload: RemoveFromQueuePayload,
+): Promise<PlayerCommandResponse> {
+  return postJson<PlayerCommandResponse>('/api/player/queue/remove', payload);
 }
 
 export function transferPlayback(

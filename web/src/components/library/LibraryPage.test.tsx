@@ -5,7 +5,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from './LibraryNav';
 import { setLibraryOrder } from './LibraryOrder';
+import { ChangeNotice } from './edit/ChangeNotice';
 import { question } from './edit/dialogs';
+import { hideNotice } from './edit/notice';
 import { LibraryPage, LibrarySort } from './LibraryPage';
 import { startAnew } from './LibraryVisit';
 import { StageContext } from './stage';
@@ -22,6 +24,7 @@ const player = vi.hoisted(() => ({
   play: vi.fn(),
   togglePlay: vi.fn(),
   addToQueue: vi.fn(),
+  queueAll: vi.fn(),
 }));
 vi.mock('@/headless', () => ({
   usePlayerState: () => player,
@@ -243,7 +246,18 @@ describe('LibraryPage', () => {
   it('has a menu on playlists and folders, with the mouse and with the keys', async () => {
     await show('library');
     await onTile('golden', rightClick());
-    expect(menu()).toEqual(['Pin to the panel', 'Move to folder', 'Rename', 'Delete']);
+    expect(menu()).toEqual([
+      // It plays already.
+      'Pause',
+      'Add to queue',
+      'Pin to the panel',
+      'Move to folder',
+      'Rename',
+      'What friends played from it',
+      'Open in Spotify',
+      'Copy link',
+      'Delete',
+    ]);
     await choose('Rename');
     expect(host.querySelector('output')?.textContent).toBe('rename-playlist');
 
@@ -253,7 +267,50 @@ describe('LibraryPage', () => {
     await choose('Delete folder');
 
     await onTile('In Rainbows', rightClick());
-    expect(menu()).toEqual(['What friends played from it', 'Open in Spotify', 'Copy link']);
+    expect(menu()).toEqual([
+      'Play',
+      'Add to queue',
+      'Remove from your library',
+      'Go to Radiohead',
+      'What friends played from it',
+      'Open in Spotify',
+      'Copy link',
+    ]);
+    await choose('Go to Radiohead');
+    expect(open).toHaveBeenCalledWith('spotify:artist:r');
+
+    await onTile('Liked Songs', rightClick());
+    expect(menu()).toEqual(['Play', 'Add to queue', 'Open in Spotify']);
+  });
+
+  it('puts all of an album into the queue, and says how much of it', async () => {
+    const said = () => host.querySelector('[role="status"]')?.textContent;
+    await show('library', [], <ChangeNotice />);
+    await onTile('In Rainbows', rightClick());
+    player.queueAll.mockResolvedValueOnce({ added: 10, total: 10 });
+    await choose('Add to queue');
+    expect(player.queueAll).toHaveBeenCalledExactlyOnceWith(album.uri);
+    expect(said()).toBe('Added 10 songs to the queue');
+
+    await act(async () => hideNotice());
+    await onTile('golden', rightClick());
+    // The bar of the player says why.
+    player.queueAll.mockResolvedValueOnce(null);
+    await choose('Add to queue');
+    expect(said()).toBe('');
+  });
+
+  it('takes an album out of the library, and is told what became of it', async () => {
+    await show('library', [], <ChangeNotice />);
+    answers['/api/library/keep'] = { library: null };
+    await onTile('In Rainbows', rightClick());
+    answers['/api/library/saved'] = { albums: [], artists: [] };
+    await choose('Remove from your library');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'Removed In Rainbows from your library',
+    );
+    await act(async () => hideNotice());
+    expect(tiles()).toEqual(['Liked Songs', 'night', 'golden']);
   });
 
   it('has the pins first in the big record, which has no panel for them', async () => {

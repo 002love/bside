@@ -7,6 +7,7 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { usePlayerState } from '@/headless';
+import { placesOfRecord } from '@/lib/songPlaces';
 import type { ListenRecord } from '@/types/api';
 
 /** How far from the end more is asked for. */
@@ -56,8 +57,7 @@ function OwnHistory({ selfUri }: { selfUri: string }) {
         artistNames: record.artist_name,
         coverUrl: record.cover_url,
         spotifyUrl: record.spotify_url,
-        artists: record.artist_uri ? [{ uri: record.artist_uri, name: record.artist_name }] : [],
-        album: record.album_uri ? { uri: record.album_uri, name: record.album_name ?? '' } : null,
+        ...placesOfRecord(record),
         contextUri: record.context_uri,
         contextType: record.context_type,
         contextLabel: record.context_name,

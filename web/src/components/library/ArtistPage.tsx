@@ -63,14 +63,18 @@ function Artist({ artist }: { artist: ArtistDetails }) {
       'artist',
     ),
     people.own && `You have ${playCount(people.own.plays)}.`,
-    artist.is_saved && 'Following.',
   ];
 
   return (
     <ThingPage>
       <ThingTop
-        uri={uri}
-        name={name}
+        thing={{
+          uri,
+          name,
+          imageUrl: artist.image_url,
+          isKept: artist.is_saved,
+          isPage: true,
+        }}
         front={
           artist.image_url ? (
             <ThingArt kind="album" imageUrl={artist.image_url} className="h-full w-full" />

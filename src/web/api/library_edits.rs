@@ -36,6 +36,19 @@ pub(in crate::web) struct SaveSongs {
 }
 
 #[derive(Debug, Deserialize)]
+pub(in crate::web) struct Keep {
+    /// The address of an album, of an artist or of a playlist of somebody.
+    uri: String,
+    kept: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::web) struct KeepAnswer {
+    /// Only for a playlist.
+    library: Option<LibraryView>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(in crate::web) struct SongQuery {
     uri: String,
 }
@@ -161,6 +174,15 @@ pub(in crate::web) async fn api_save_songs(
     Ok(Json(LikedAnswer {
         saved: if body.saved { body.uris } else { Vec::new() },
     }))
+}
+
+pub(in crate::web) async fn api_keep(
+    State(state): State<AppState>,
+    Json(body): Json<Keep>,
+) -> Answer<KeepAnswer> {
+    let library = state.library.keep(&body.uri, body.kept).await;
+    let library = library.map_err(library_error_response)?;
+    Ok(Json(KeepAnswer { library }))
 }
 
 pub(in crate::web) async fn api_holding(

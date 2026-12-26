@@ -29,6 +29,7 @@ import {
   isResourceFresh,
   loadResource,
 } from '@/lib/resourceCache';
+import { placesOfRecord } from '@/lib/songPlaces';
 import { SPOTIFY_HISTORY_LABEL } from '@/lib/spotifyHistory';
 import {
   cn,
@@ -163,11 +164,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
           contextUri: item.context_uri,
           contextType: item.context_type,
           contextLabel,
-          artists: item.artist_uri ? [{ uri: item.artist_uri, name: item.artist_name }] : [],
-          album:
-            item.album_uri && item.album_name
-              ? { uri: item.album_uri, name: item.album_name }
-              : null,
+          ...placesOfRecord(item),
           onOpenFriend,
           onSelectPlaylist,
         })

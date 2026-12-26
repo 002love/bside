@@ -60,11 +60,8 @@ mod tests {
         let song = |uri: &&str| PlayerQueueItem {
             uri: uri.to_string(),
             name: uri.to_string(),
-            artist_name: String::new(),
-            album_name: None,
-            cover_url: None,
-            duration_ms: None,
             item_type: "track".to_string(),
+            ..Default::default()
         };
         songs.iter().map(song).collect()
     }

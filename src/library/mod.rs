@@ -117,6 +117,8 @@ pub trait LibrarySource: Send + Sync {
 
     /// Puts songs into Liked Songs, or takes them out.
     fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()>;
+    /// Puts an album, an artist or somebody's playlist into the library, or takes it out.
+    fn keep(&self, uri: String, kept: bool) -> Answer<'_, ()>;
     /// The playlists one can change that have the song in them. Changes nothing itself.
     fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>>;
     fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard>;

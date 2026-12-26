@@ -9,11 +9,12 @@ use futures_util::stream::Stream;
 use serde::{Deserialize, Serialize};
 
 use super::stream::{Events, answer, now_and_changes};
+use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::{
-    LyricsQuery, PlayRequest, PlayerDevice, PlayerSnapshot, RepeatMode, TrackLyrics, TrackMood,
+    LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, RepeatMode, TrackLyrics, TrackMood,
     fetch_track_lyrics, fetch_track_mood, track_id_from_uri,
 };
-use crate::web::error::{ApiError, player_error_response};
+use crate::web::error::{ApiError, library_error_response, player_error_response};
 use crate::web::router::AppState;
 
 #[derive(Debug, Serialize)]
@@ -55,6 +56,27 @@ pub(in crate::web) struct RepeatCommandBody {
 pub(in crate::web) struct QueueCommandBody {
     track_uri: String,
     device_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct RemoveFromQueueBody {
+    queue_id: String,
+    track_uri: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct QueueAllBody {
+    /// The address of an album, of a playlist or of Liked Songs.
+    uri: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::web) struct QueueAllResponse {
+    ok: bool,
+    player: PlayerSnapshot,
+    added: usize,
+    /// How many songs there are to play. More than `added` if there were too many.
+    total: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -507,6 +529,48 @@ pub(in crate::web) async fn api_player_queue(
         enabled: None,
         mode: None,
         track_uri: Some(track_uri),
+    }))
+}
+
+pub(in crate::web) async fn api_player_queue_remove(
+    State(state): State<AppState>,
+    Json(body): Json<RemoveFromQueueBody>,
+) -> Result<Json<PlayerCommandResponse>, (StatusCode, Json<ApiError>)> {
+    let player = state
+        .player
+        .remove_from_queue(&body.queue_id, &body.track_uri)
+        .await
+        .map_err(player_error_response)?;
+    Ok(Json(PlayerCommandResponse {
+        ok: true,
+        device_id: player.active_device_id.clone().unwrap_or_default(),
+        player,
+        action: None,
+        position_ms: None,
+        volume_percent: None,
+        enabled: None,
+        mode: None,
+        track_uri: Some(body.track_uri),
+    }))
+}
+
+/// Puts a whole album or playlist into the queue, or as much of it as goes in at once.
+pub(in crate::web) async fn api_player_queue_all(
+    State(state): State<AppState>,
+    Json(body): Json<QueueAllBody>,
+) -> Result<Json<QueueAllResponse>, (StatusCode, Json<ApiError>)> {
+    let songs = state.library.playable_songs(body.uri.trim(), MAX_QUEUED_AT_ONCE);
+    let (songs, total) = songs.await.map_err(library_error_response)?;
+    if songs.is_empty() {
+        let err = PlayerError::invalid_input("There is nothing to play in it");
+        return Err(player_error_response(err));
+    }
+    let player = state.player.queue_songs(&songs).await;
+    Ok(Json(QueueAllResponse {
+        ok: true,
+        player: player.map_err(player_error_response)?,
+        added: songs.len(),
+        total,
     }))
 }
 

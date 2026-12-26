@@ -121,6 +121,10 @@ impl LibrarySource for SpotifySource {
         )
     }
 
+    fn keep(&self, uri: String, kept: bool) -> Answer<'_, ()> {
+        Box::pin(async move { Ok(changes::keep(&self.session().await?, &uri, kept).await?) })
+    }
+
     fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>> {
         Box::pin(async move { Ok(catalog::holding(&self.session().await?, &song_uri).await?) })
     }

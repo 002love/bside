@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react';
+import { useEntryMenu } from '@/components/library/edit/folderMenu';
 import { SaveButton } from '@/components/library/edit/SaveButton';
+import { KeepButton } from '@/components/library/KeepButton';
 import { albumDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { TileFaces } from '@/components/library/LibraryTileParts';
 import type { FriendMatch } from '@/components/library/SearchFriends';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
+import type { Thing } from '@/components/library/useThingEntries';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { UserAvatar } from '@/components/UserAvatar';
 import type { SearchHit } from '@/types/library';
 
@@ -57,6 +61,48 @@ function describe(hit: SearchHit): string {
 
 /** The best match: large, to be opened anywhere on it, with a button that plays it. */
 export function SearchBest({ hit }: { hit: SearchHit }) {
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+  const { menuOf, menu } = useEntryMenu();
+  if (hit.type === 'song') {
+    return (
+      <>
+        <div
+          onContextMenu={(event) =>
+            openTrackMenu(event, {
+              trackUri: hit.uri,
+              trackName: hit.name,
+              coverUrl: hit.cover_url,
+              artists: hit.artists,
+              album: hit.album,
+              isSaved: hit.is_saved,
+            })
+          }
+        >
+          <Best hit={hit} thing={null} />
+        </div>
+        {contextMenu}
+      </>
+    );
+  }
+  const thing: Thing = {
+    uri: hit.uri,
+    name: hit.name,
+    detail: describe(hit),
+    imageUrl: hit.type === 'album' ? hit.cover_url : hit.image_url,
+    artists: hit.type === 'album' ? hit.artists : undefined,
+    playlist: hit.type === 'playlist' ? hit : undefined,
+  };
+  return (
+    <>
+      <div {...menuOf(() => thing)}>
+        <Best hit={hit} thing={thing} />
+      </div>
+      {menu}
+    </>
+  );
+}
+
+function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
   const { open } = useLibraryNav();
   const { isPlaying, isFrom, isSong, playThing, playSong } = usePlay();
   const isASong = hit.type === 'song';
@@ -111,6 +157,12 @@ export function SearchBest({ hit }: { hit: SearchHit }) {
               isSaved={hit.is_saved}
               className="[&_svg]:h-6 [&_svg]:w-6"
             />
+          )}
+          {thing && (
+            // Above the match as a whole, which opens. As far away as the plus of a song.
+            <span className="relative -ml-2.5">
+              <KeepButton thing={thing} />
+            </span>
           )}
         </div>
       </div>

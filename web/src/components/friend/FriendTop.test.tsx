@@ -25,6 +25,7 @@ const TRACK: HeroTrack = {
   trackUri: 'spotify:track:one',
   trackName: 'Video Games',
   artists: 'Lana Del Rey',
+  places: { artists: [], album: null },
   albumName: 'Born To Die',
   coverUrl: null,
   spotifyUrl: null,

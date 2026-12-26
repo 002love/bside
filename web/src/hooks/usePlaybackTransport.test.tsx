@@ -70,6 +70,8 @@ function makeMockPlayer(overrides: Partial<UsePlayerResult> = {}): UsePlayerResu
     setRepeat: vi.fn(),
     cycleRepeat: vi.fn(),
     addToQueue: vi.fn(),
+    queueAll: vi.fn(),
+    removeFromQueue: vi.fn(),
     transferDevice: vi.fn(),
     clearError: vi.fn(),
     ...overrides,

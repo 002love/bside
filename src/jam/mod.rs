@@ -670,7 +670,7 @@ impl JamManager {
                 "next" | "previous" | "seek" | "play" if is_on_a_break && member.may_control() => {
                     member.come_back();
                 }
-                "queue" if is_on_a_break => {}
+                "queue" | "queue/all" if is_on_a_break => {}
                 // Whoever left has a player of their own.
                 _ if is_apart => return None,
                 _ => {}
@@ -686,6 +686,11 @@ impl JamManager {
                 let hint = GuestTrackMetadataHint::default();
                 let queued = self.queue(track_uri.unwrap_or_default(), hint, false);
                 return Some(queued.await.map(|()| Effect::Other));
+            }
+            "queue/all" => {
+                let error = "In a Jam you can add single songs, not whole albums or playlists.";
+                let error = PartyError::new(PartyErrorCode::InvalidInput, error);
+                return Some(Err(error));
             }
             // What the host plays, everyone hears anyway.
             _ if !is_member => return None,

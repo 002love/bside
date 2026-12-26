@@ -21,6 +21,8 @@ import {
   isPlayerSnapshot,
   pause as apiPause,
   play as apiPlay,
+  queueAll as apiQueueAll,
+  removeFromQueue as apiRemoveFromQueue,
   resume as apiResume,
   seekTo as apiSeekTo,
   setRepeat as apiSetRepeat,
@@ -42,6 +44,8 @@ import type {
   PlayerRestrictions,
   PlayerSnapshot,
   PlayerTrack,
+  QueueAllResponse,
+  RemoveFromQueuePayload,
   RepeatMode,
 } from '@/types/player';
 
@@ -124,6 +128,9 @@ export interface UsePlayerStateResult {
     trackUri: string,
     deviceId?: string,
   ) => Promise<PlayerCommandResponse | null>;
+  /** Puts all songs of an album, a playlist or Liked Songs into the queue. */
+  queueAll: (uri: string) => Promise<QueueAllResponse | null>;
+  removeFromQueue: (song: RemoveFromQueuePayload) => Promise<PlayerCommandResponse | null>;
   transferDevice: (
     deviceId: string,
     play?: boolean,
@@ -415,10 +422,10 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   }, [enabled, fetchSnapshot]);
 
   const runCommand = useCallback(
-    async (
+    async <T extends { player: PlayerSnapshot }>(
       actionName: string,
-      executor: () => Promise<PlayerCommandResponse>,
-    ): Promise<PlayerCommandResponse | null> => {
+      executor: () => Promise<T>,
+    ): Promise<T | null> => {
       const seq = ++actionSeqRef.current;
       setPendingAction(actionName);
       setError(null);
@@ -642,6 +649,17 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     [runCommand],
   );
 
+  const queueAll = useCallback(
+    (uri: string) => runCommand('queueAll', () => apiQueueAll(uri)),
+    [runCommand],
+  );
+
+  const removeFromQueue = useCallback(
+    (song: RemoveFromQueuePayload) =>
+      runCommand('removeFromQueue', () => apiRemoveFromQueue(song)),
+    [runCommand],
+  );
+
   const transferDevice = useCallback(
     (deviceId: string, playOnTransfer?: boolean) =>
       runCommand('transferDevice', () =>
@@ -708,6 +726,8 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       setRepeat,
       cycleRepeat,
       addToQueue,
+      queueAll,
+      removeFromQueue,
       transferDevice,
       clearError,
     }),
@@ -733,6 +753,8 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       setRepeat,
       cycleRepeat,
       addToQueue,
+      queueAll,
+      removeFromQueue,
       transferDevice,
       clearError,
     ],

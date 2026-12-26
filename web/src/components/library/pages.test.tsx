@@ -473,6 +473,37 @@ describe('PlaylistPage', () => {
     expect(menu.target?.onRemoveFromPlaylist).toBeUndefined();
   });
 
+  it('has a plus that keeps a playlist of somebody else, and none for own ones', async () => {
+    let shown = details;
+    let isRefused = false;
+    const kept: unknown[] = [];
+    answers({
+      '/api/playlist': () => ({ body: shown }),
+      '/api/playlist/songs': () => ({ body: { items: [testSong('1')], offset: 0, total: 1 } }),
+      '/api/library': () => ({ body: { entries: [], pins: [], liked_total: 0, is_current: true } }),
+      '/api/library/keep': () => {
+        kept.push(shown.uri);
+        if (isRefused) return { status: 403, body: { code: 'not_allowed' } };
+        shown = { ...shown, is_saved: !shown.is_saved };
+        return { body: { library: null } };
+      },
+    });
+    await show(<PlaylistPage uri={uri} />);
+    expect(button('Save to your library')).toBeUndefined();
+    expect(button('Remove from your library')).toBeUndefined();
+
+    shown = { ...details, can_edit: false, is_own: false, is_saved: false };
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    await fire(button('Save to your library'), 'click');
+    expect(button('Remove from your library')).toBeDefined();
+
+    isRefused = true;
+    await fire(button('Remove from your library'), 'click');
+    expect(button('Remove from your library')).toBeDefined();
+    expect(kept).toEqual([uri, uri]);
+  });
+
   it('just says that a playlist of somebody else is empty', async () => {
     answers({
       '/api/playlist': () => ({ body: { ...details, can_edit: false, is_own: false } }),

@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast};
 
 use super::MIN_POLL_INTERVAL_SECS;
 use crate::notify::NotificationHub;
-use crate::spotify::FriendActivity;
+use crate::spotify::{FriendActivity, NamedUri};
 
 pub(super) use poll::spawn_live_stream;
 
@@ -37,7 +37,10 @@ pub struct LiveFriendItem {
     pub track_uri: String,
     pub track_name: String,
     pub all_artists: String,
+    /// The artists with their addresses, as far as they are known.
+    pub artists: Vec<NamedUri>,
     pub album_name: Option<String>,
+    pub album_uri: Option<String>,
     pub cover_url: Option<String>,
     pub duration_ms: Option<i64>,
     pub popularity: Option<i32>,
@@ -71,7 +74,17 @@ impl From<&FriendActivity> for LiveFriendItem {
             track_uri: a.track.uri.clone(),
             track_name: a.track.name.clone(),
             all_artists: a.all_artists_display(),
+            artists: match a.track.artists.is_empty() {
+                true => a.track.artist.iter().cloned().collect(),
+                false => a.track.artists.clone(),
+            },
             album_name: a.album_name().map(str::to_string),
+            album_uri: a
+                .track
+                .album
+                .as_ref()
+                .map(|album| album.uri.clone())
+                .filter(|uri| !uri.is_empty()),
             cover_url,
             duration_ms: a.duration_ms(),
             popularity: a.track.popularity,

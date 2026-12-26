@@ -12,9 +12,9 @@ import {
   TileShade,
 } from '@/components/library/LibraryTileParts';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
-import { thingEntries } from '@/components/library/ThingMenu';
 import { usePlay } from '@/components/library/usePlay';
 import { cn } from '@/lib/utils';
+import type { NamedUri, PlaylistCard } from '@/types/library';
 
 export interface TileProps {
   uri: string;
@@ -23,17 +23,31 @@ export interface TileProps {
   /** Under the name: who made it, the year, how many songs. */
   detail?: ReactNode;
   imageUrl: string | null;
+  /** Who made an album, for its menu. */
+  artists?: readonly NamedUri[];
+  /** What is known of a playlist, for its menu. */
+  playlist?: PlaylistCard;
 }
 
 /** Something to open or play in a grid: a cover with its name below. */
-export function Tile({ uri, kind, name, detail, imageUrl }: TileProps) {
-  const { open, showRebuilt } = useLibraryNav();
+export function Tile({ uri, kind, name, detail, imageUrl, artists, playlist }: TileProps) {
+  const { open } = useLibraryNav();
   const { menuOf, menu } = useEntryMenu();
   const { isFrom, isPlaying, playThing } = usePlay();
   const isPlayingThis = isPlaying && isFrom(uri);
   const isRound = kind === 'artist';
   const tile = (
-    <div className={TILE} {...menuOf(() => thingEntries(uri, showRebuilt))}>
+    <div
+      className={TILE}
+      {...menuOf(() => ({
+        uri,
+        name,
+        imageUrl,
+        artists,
+        playlist,
+        detail: typeof detail === 'string' ? detail : undefined,
+      }))}
+    >
       <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
         <span className={cn('relative block rounded-[4px]', isRound && 'rounded-full', COVER_FOCUS)}>
           <ThingArt kind={kind} imageUrl={imageUrl} isStill className="aspect-square w-full" />

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   addedAgo,
+  keepLabel,
+  keptText,
   knowSongs,
   nameWidth,
   playingNow,
+  queuedText,
   releaseDay,
   songCount,
   songLength,
@@ -20,6 +23,17 @@ describe('words of the library', () => {
     expect(totalLength(20_000)).toBe('1 min');
     expect(totalLength(7_680_000)).toBe('2 h 8 min');
     expect(totalLength(7_200_000)).toBe('2 h');
+  });
+
+  it('says what went into the queue and into the library', () => {
+    expect(queuedText({ added: 1, total: 1 })).toBe('Added 1 song to the queue');
+    expect(queuedText({ added: 100, total: 1204 })).toBe(
+      'Added the first 100 of 1,204 songs to the queue',
+    );
+    expect(keepLabel('spotify:artist:r', false)).toBe('Follow');
+    expect(keepLabel('spotify:album:r', true)).toBe('Remove from your library');
+    expect(keptText('spotify:artist:r', 'Radiohead', true)).toBe('You follow Radiohead now');
+    expect(keptText('spotify:album:r', 'Kid A', true)).toBe('Saved Kid A to your library');
   });
 
   it('says who plays songs of a playlist', () => {
