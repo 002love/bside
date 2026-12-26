@@ -19,6 +19,7 @@ import {
   getNextRepeatMode,
   getPlayerState,
   isPlayerSnapshot,
+  moveInQueue as apiMoveInQueue,
   pause as apiPause,
   play as apiPlay,
   queueAll as apiQueueAll,
@@ -36,6 +37,7 @@ import {
 } from '@/lib/playerApi';
 import { CLOCK_CHECK_MS, measureClockAhead, toBrowserClock } from '@/lib/serverClock';
 import type {
+  MoveInQueuePayload,
   PlayCommandPayload,
   PlayerCommandResponse,
   PlayerContext,
@@ -131,6 +133,7 @@ export interface UsePlayerStateResult {
   /** Puts all songs of an album, a playlist or Liked Songs into the queue. */
   queueAll: (uri: string) => Promise<QueueAllResponse | null>;
   removeFromQueue: (song: RemoveFromQueuePayload) => Promise<PlayerCommandResponse | null>;
+  moveInQueue: (move: MoveInQueuePayload) => Promise<PlayerCommandResponse | null>;
   transferDevice: (
     deviceId: string,
     play?: boolean,
@@ -660,6 +663,12 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     [runCommand],
   );
 
+  const moveInQueue = useCallback(
+    (move: MoveInQueuePayload) =>
+      runCommand('moveInQueue', () => apiMoveInQueue(move)),
+    [runCommand],
+  );
+
   const transferDevice = useCallback(
     (deviceId: string, playOnTransfer?: boolean) =>
       runCommand('transferDevice', () =>
@@ -728,6 +737,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       addToQueue,
       queueAll,
       removeFromQueue,
+      moveInQueue,
       transferDevice,
       clearError,
     }),
@@ -755,6 +765,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       addToQueue,
       queueAll,
       removeFromQueue,
+      moveInQueue,
       transferDevice,
       clearError,
     ],

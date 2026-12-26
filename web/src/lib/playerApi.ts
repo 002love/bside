@@ -1,6 +1,7 @@
 import { wordsOf } from '@/lib/noAnswer';
 import type {
   DeviceCommandPayload,
+  MoveInQueuePayload,
   PlayCommandPayload,
   PlayerCommandResponse,
   PlayerDevicesResponse,
@@ -310,6 +311,12 @@ export function removeFromQueue(
   payload: RemoveFromQueuePayload,
 ): Promise<PlayerCommandResponse> {
   return postJson<PlayerCommandResponse>('/api/player/queue/remove', payload);
+}
+
+export function moveInQueue(
+  payload: MoveInQueuePayload,
+): Promise<PlayerCommandResponse> {
+  return postJson<PlayerCommandResponse>('/api/player/queue/move', payload);
 }
 
 export function transferPlayback(

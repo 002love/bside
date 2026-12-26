@@ -723,6 +723,29 @@ async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
     assert_eq!(left["player"]["queue_next"][0], next[0]);
     assert_eq!(left["player"]["queue_next"][1], next[2]);
 
+    // Move the second remaining song in front of the first, then move it to the end of the queue.
+    let second = &left["player"]["queue_next"][1];
+    let first_left = &left["player"]["queue_next"][0];
+    let move_up = json!({
+        "queue_id": second["queue_id"],
+        "track_uri": second["uri"],
+        "before_queue_id": first_left["queue_id"],
+        "before_track_uri": first_left["uri"],
+    });
+    let (status, moved) = post(&app, "/api/player/queue/move", move_up).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["player"]["queue_next"][0], *second);
+    assert_eq!(moved["player"]["queue_next"][1], *first_left);
+
+    let move_end = json!({
+        "queue_id": second["queue_id"],
+        "track_uri": second["uri"],
+    });
+    let (status, at_end) = post(&app, "/api/player/queue/move", move_end).await;
+    assert_eq!(status, StatusCode::OK, "{at_end}");
+    assert_eq!(at_end["player"]["queue_next"][0], *first_left);
+    assert_eq!(at_end["player"]["queue_next"][songs - 1], *second);
+
     let nothing = json!({ "uri": "spotify:album:nothing" });
     let (status, _) = post(&app, "/api/player/queue/all", nothing).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

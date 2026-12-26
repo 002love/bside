@@ -25,6 +25,8 @@ export interface QueuedSong {
   addedBy: Adder | null;
   /** How to take it out. Null for what follows by itself, and for what others added to their Jam. */
   removal: { jamId: number } | { queueId: string } | null;
+  /** How to move it in the queue. Null when this queue or song cannot be reordered. */
+  move: { jamId: number } | { queueId: string } | null;
 }
 
 export interface QueueParts {
@@ -61,7 +63,6 @@ function guestsOf(requests: readonly PartyQueueEntry[]) {
 }
 
 function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null): QueueParts {
-  const keyOf = keysByUri();
   const imageOf = (name: string, isMine: boolean) => {
     const person = jam.people.find((one) => (isMine ? one.is_you : !one.is_you && one.name === name));
     return person?.image_url ?? (isMine ? lookupAvatar(avatarMap, selfUri) : null);
@@ -69,7 +70,7 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
   return {
     isShared: true,
     added: jam.queue.map((song) => ({
-      key: keyOf(song.uri),
+      key: `jam:${song.id}`,
       uri: song.uri,
       name: song.name,
       artist: song.artist_name,
@@ -77,6 +78,7 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
       artists: [],
       album: null,
       removal: jam.can_control || song.is_mine ? { jamId: song.id } : null,
+      move: jam.can_control ? { jamId: song.id } : null,
       addedBy: { name: song.added_by, imageUrl: imageOf(song.added_by, song.is_mine) },
     })),
     next: [],
@@ -106,17 +108,21 @@ export function queueParts({
 
   const keyOf = keysByUri();
   const guestOf = guestsOf(requests);
-  const songs = queueNext.map((item, index) => ({
-    key: keyOf(item.uri),
-    uri: item.uri,
-    name: item.name,
-    artist: item.artist_name,
-    coverUrl: item.cover_url,
-    artists: item.artists ?? [],
-    album:
-      item.album_uri && item.album_name ? { uri: item.album_uri, name: item.album_name } : null,
-    removal: item.queue_id ? { queueId: item.queue_id } : null,
-    addedBy: index < queued ? guestOf(item.uri) : null,
-  }));
+  const songs = queueNext.map((item, index) => {
+    const isQueued = index < queued;
+    return {
+      key: isQueued && item.queue_id ? `q:${item.queue_id}` : keyOf(item.uri),
+      uri: item.uri,
+      name: item.name,
+      artist: item.artist_name,
+      coverUrl: item.cover_url,
+      artists: item.artists ?? [],
+      album:
+        item.album_uri && item.album_name ? { uri: item.album_uri, name: item.album_name } : null,
+      removal: item.queue_id ? { queueId: item.queue_id } : null,
+      move: isQueued && item.queue_id ? { queueId: item.queue_id } : null,
+      addedBy: isQueued ? guestOf(item.uri) : null,
+    };
+  });
   return { isShared: false, added: songs.slice(0, queued), next: songs.slice(queued) };
 }

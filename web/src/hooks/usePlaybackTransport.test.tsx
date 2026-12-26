@@ -72,6 +72,7 @@ function makeMockPlayer(overrides: Partial<UsePlayerResult> = {}): UsePlayerResu
     addToQueue: vi.fn(),
     queueAll: vi.fn(),
     removeFromQueue: vi.fn(),
+    moveInQueue: vi.fn(),
     transferDevice: vi.fn(),
     clearError: vi.fn(),
     ...overrides,
