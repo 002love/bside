@@ -87,6 +87,29 @@ export function ShuffleIcon(props: ModeIconProps) {
   );
 }
 
+/** The upper left line is a star here: Spotify puts songs of its own in between. */
+export function SmartShuffleIcon(props: ModeIconProps) {
+  return (
+    <Glyph {...props}>
+      <Line d="M2.8 17.2h2.4c1.8 0 3.4-.9 4.4-2.4l3.5-5.6c1-1.5 2.6-2.4 4.4-2.4h.7M13.6 15.4c1 1.1 2.4 1.8 3.9 1.8h.7" />
+      <Solid d="M18 4v5.6l3.7-2.8zM18 14.4V20l3.7-2.8z" soften={1.4} />
+      <Solid d="M5.8 2.6c.4 2.4 1.6 3.6 4 4-2.4.4-3.6 1.6-4 4-.4-2.4-1.6-3.6-4-4 2.4-.4 3.6-1.6 4-4z" soften={0.8} />
+    </Glyph>
+  );
+}
+
+/** Next to a song that Smart Shuffle put there. */
+export function PickIcon(props: PlayerIconProps) {
+  return (
+    <Glyph {...props}>
+      <Solid
+        d="M12 3.4c.9 5.2 3.4 7.7 8.6 8.6-5.2.9-7.7 3.4-8.6 8.6-.9-5.2-3.4-7.7-8.6-8.6 5.2-.9 7.7-3.4 8.6-8.6z"
+        soften={1.2}
+      />
+    </Glyph>
+  );
+}
+
 const REPEAT_LOOP = 'M3.4 12.2v-1.4a4.4 4.4 0 0 1 4.4-4.4h7.8M20.6 11.8v1.4a4.4 4.4 0 0 1-4.4 4.4H8.4';
 const REPEAT_HEADS = 'M15.6 3.6v5.6l3.7-2.8zM8.4 14.8v5.6l-3.7-2.8z';
 

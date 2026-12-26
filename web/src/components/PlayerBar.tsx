@@ -45,6 +45,7 @@ import {
   RepeatIcon,
   RepeatOneIcon,
   ShuffleIcon,
+  SmartShuffleIcon,
   TextSizeIcon,
   SlidersIcon,
   SyncIcon,
@@ -67,6 +68,7 @@ import { jamButtons } from '@/lib/jamApi';
 import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
+import { getNextShuffleMode } from '@/lib/playerApi';
 import { canSave } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
@@ -76,7 +78,14 @@ import {
 } from '@/lib/listenAlongUi';
 import { cn, formatDuration, isDjVoiceClip } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
-import type { RepeatMode } from '@/types/player';
+import type { RepeatMode, ShuffleMode } from '@/types/player';
+
+/** What the button does next. */
+const SHUFFLE_LABELS: Record<ShuffleMode, string> = {
+  off: 'Disable shuffle',
+  on: 'Enable shuffle',
+  smart: 'Enable Smart Shuffle',
+};
 
 const PREVIOUS_RESTART_THRESHOLD_MS = 3_000;
 const SEEK_STEP_MS = 5_000;
@@ -1067,7 +1076,12 @@ export const PlayerBar = memo(function PlayerBar({
 
   const isDjContext = player.context?.context_type === 'dj';
   // The DJ chooses what comes next, so no player can shuffle it.
-  const isShuffled = player.shuffle && !isDjContext;
+  const shuffleMode = isDjContext ? 'off' : player.shuffleMode;
+  const isShuffled = shuffleMode !== 'off';
+  const nextShuffleMode = getNextShuffleMode(
+    shuffleMode,
+    player.restrictions.can_smart_shuffle ?? false,
+  );
   const canDjJump = Boolean(
     canChangeModes && isDjContext && isActivelyPlaying && player.restrictions.can_dj_jump,
   );
@@ -1485,17 +1499,21 @@ export const PlayerBar = memo(function PlayerBar({
           >
             <button
               type="button"
-              onClick={() => void player.toggleShuffle()}
+              onClick={() => void player.cycleShuffle()}
               disabled={
                 !canChangeModes ||
                 isDjContext ||
                 (!player.restrictions.can_toggle_shuffle && !activeDevice)
               }
-              aria-label={isShuffled ? 'Disable shuffle' : 'Enable shuffle'}
+              aria-label={SHUFFLE_LABELS[nextShuffleMode]}
               aria-pressed={isShuffled}
               {...modeButton(isShuffled)}
             >
-              <ShuffleIcon className={modeIcon} bold={isShuffled} />
+              {shuffleMode === 'smart' ? (
+                <SmartShuffleIcon className={modeIcon} bold />
+              ) : (
+                <ShuffleIcon className={modeIcon} bold={isShuffled} />
+              )}
             </button>
 
             <button

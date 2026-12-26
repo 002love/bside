@@ -1,0 +1,214 @@
+//! Small facts that Spotify keeps next to a song or a playlist: how fast a song is and in which
+//! key, and whether there is a Smart Shuffle for a playlist.
+//!
+//! One request asks about many things at once. What Spotify has no answer for is left out.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use librespot_core::session::Session;
+use librespot_protocol::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
+use protobuf::EnumOrUnknown;
+
+use super::play_history::{Value, read_fields};
+use crate::library::model::SongKey;
+
+/// `ExtensionKind.SMART_SHUFFLE`.
+const SMART_SHUFFLE: i32 = 86;
+/// `ExtensionKind.AUDIO_ATTRIBUTES_V2`, newer than the list that librespot has.
+const AUDIO_ATTRIBUTES: i32 = 222;
+/// Neither is worth waiting for longer.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Whether Spotify can mix songs of its own into a playlist.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SmartShuffle {
+    pub is_offered: bool,
+    /// The playlist that is played instead. Liked Songs have one, because they are none.
+    pub plays_as: Option<String>,
+}
+
+/// How a song sounds next to others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Tuning {
+    pub bpm: Option<u16>,
+    pub key: Option<SongKey>,
+}
+
+pub async fn fetch_smart_shuffle(session: &Session, context_uri: &str) -> Result<SmartShuffle> {
+    let asked = [context_uri.to_string()];
+    let answers = fetch(session, SMART_SHUFFLE, &asked).await?;
+    answers
+        .get(context_uri)
+        .map_or_else(|| Ok(SmartShuffle::default()), |answer| parse_smart_shuffle(answer))
+}
+
+pub(super) async fn fetch_tunings(
+    session: &Session,
+    song_uris: &[String],
+) -> Result<HashMap<String, Tuning>> {
+    let answers = fetch(session, AUDIO_ATTRIBUTES, song_uris).await?;
+    Ok(answers
+        .into_iter()
+        .filter_map(|(uri, answer)| Some((uri, parse_tuning(&answer).ok()?)))
+        .collect())
+}
+
+async fn fetch(session: &Session, kind: i32, uris: &[String]) -> Result<HashMap<String, Vec<u8>>> {
+    let entity_request = uris
+        .iter()
+        .map(|uri| EntityRequest {
+            entity_uri: uri.clone(),
+            query: vec![ExtensionQuery {
+                extension_kind: EnumOrUnknown::from_i32(kind),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .collect();
+    let request = BatchedEntityRequest {
+        entity_request,
+        ..Default::default()
+    };
+    let answer = session.spclient().get_extended_metadata(request);
+    let answer = tokio::time::timeout(REQUEST_TIMEOUT, answer)
+        .await
+        .map_err(|_| anyhow!("Spotify did not answer in time"))??;
+    Ok(answer
+        .extended_metadata
+        .into_iter()
+        .filter(|list| list.extension_kind.value() == kind)
+        .flat_map(|list| list.extension_data)
+        .filter(|one| matches!(one.header.status_code, 0 | 200))
+        .filter_map(|one| Some((one.entity_uri, one.extension_data.into_option()?.value)))
+        .collect())
+}
+
+/// `SmartShuffle { enabled = 1, uri = 2 }`.
+fn parse_smart_shuffle(body: &[u8]) -> Result<SmartShuffle> {
+    let mut found = SmartShuffle::default();
+    read_fields(body, |field, value| {
+        match (field, value) {
+            (1, Value::Varint(value)) => found.is_offered = value != 0,
+            (2, Value::Bytes(uri)) if !uri.is_empty() => {
+                found.plays_as = Some(String::from_utf8(uri)?);
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// `AudioAttributes { double bpm = 1, Key key = 2 { key = 1, mode = 2, CamelotKey = 3 } }`.
+fn parse_tuning(body: &[u8]) -> Result<Tuning> {
+    let mut found = Tuning::default();
+    read_fields(body, |field, value| {
+        match (field, value) {
+            (1, Value::Double(bpm)) => {
+                found.bpm = Some(bpm.round() as u16).filter(|bpm| *bpm > 0);
+            }
+            (2, Value::Bytes(key)) => found.key = parse_key(&key)?,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn parse_key(body: &[u8]) -> Result<Option<SongKey>> {
+    const MINOR: u64 = 1;
+    let (mut note, mut is_minor) = (String::new(), false);
+    let (mut camelot, mut color) = (String::new(), String::new());
+    read_fields(body, |field, value| {
+        match (field, value) {
+            (1, Value::Bytes(text)) => note = String::from_utf8(text)?,
+            (2, Value::Varint(mode)) => is_minor = mode == MINOR,
+            // `CamelotKey { value = 1, color = 2 }`.
+            (3, Value::Bytes(place)) => read_fields(&place, |field, value| {
+                match (field, value) {
+                    (1, Value::Bytes(text)) => camelot = String::from_utf8(text)?,
+                    (2, Value::Bytes(text)) => color = String::from_utf8(text)?,
+                    _ => {}
+                }
+                Ok(())
+            })?,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    let is_color = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|letter| letter.is_ascii_hexdigit());
+    // The page puts the color into a style.
+    if note.is_empty() || camelot.is_empty() || !is_color {
+        return Ok(None);
+    }
+    let note = note.replace('#', "♯").replace('b', "♭");
+    Ok(Some(SongKey {
+        name: if is_minor { format!("{note}m") } else { note },
+        camelot,
+        color,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bytes(hex: &str) -> Vec<u8> {
+        let digits = hex.as_bytes().chunks(2);
+        digits
+            .map(|pair| {
+                let pair = std::str::from_utf8(pair).expect("text");
+                u8::from_str_radix(pair, 16).expect("hex")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_song_has_a_tempo_and_a_key() {
+        // As Spotify answered it.
+        let song = parse_tuning(&bytes(
+            "0900000040a340524012150a02432310021a0d0a023342120723383666323465",
+        ))
+        .expect("readable");
+        assert_eq!(song.bpm, Some(73));
+        assert_eq!(
+            song.key,
+            Some(SongKey {
+                name: "C♯".to_string(),
+                camelot: "3B".to_string(),
+                color: "#86f24e".to_string(),
+            })
+        );
+        assert_eq!(parse_tuning(&[]).expect("readable"), Tuning::default());
+    }
+
+    #[test]
+    fn a_key_can_be_minor_or_flat() {
+        let key = |note: &str, mode: u8, color: &str| {
+            let mut place = vec![0x0a, 2, b'1', b'A', 0x12, color.len() as u8];
+            place.extend(color.as_bytes());
+            let mut body = vec![0x0a, note.len() as u8];
+            body.extend(note.as_bytes());
+            body.extend([0x10, mode, 0x1a, place.len() as u8]);
+            body.extend(place);
+            parse_key(&body).expect("readable").map(|key| key.name)
+        };
+        assert_eq!(key("Ab", 1, "#56f1da").as_deref(), Some("A♭m"));
+        assert_eq!(key("F", 2, "#56f1da").as_deref(), Some("F"));
+        assert_eq!(key("F", 2, "red;x:y"), None);
+    }
+
+    #[test]
+    fn liked_songs_are_played_as_a_playlist() {
+        let mut body = vec![0x08, 1, 0x12, 17];
+        body.extend(b"spotify:playlist:");
+        let liked = parse_smart_shuffle(&body).expect("readable");
+        assert!(liked.is_offered);
+        assert_eq!(liked.plays_as.as_deref(), Some("spotify:playlist:"));
+        assert_eq!(parse_smart_shuffle(&[]).expect("readable"), SmartShuffle::default());
+    }
+}

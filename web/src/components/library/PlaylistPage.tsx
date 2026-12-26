@@ -7,9 +7,10 @@ import { FansSection, SongFansLine } from '@/components/library/FansSection';
 import { fansOf, type Fan } from '@/components/library/peopleNow';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
+import { SongFilter } from '@/components/library/SongFilter';
 import { SongList } from '@/components/library/SongList';
 import { SongOrderMenu } from '@/components/library/SongOrderMenu';
-import { sortSongs, type SongOrder } from '@/components/library/songParts';
+import { findSongs, sortSongs, type SongOrder } from '@/components/library/songParts';
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
 import {
@@ -57,7 +58,8 @@ export function PlaylistPage({ uri }: { uri: string }) {
     showRebuilt(uri, { instead: true });
   }, [isRebuilt, uri, showRebuilt]);
 
-  if (data) return <Playlist playlist={data} />;
+  // The order and what is looked for belong to one playlist.
+  if (data) return <Playlist key={data.uri} playlist={data} />;
   return (
     <ThingPage>
       {error && !isRebuilt && !played.isLoading ? (
@@ -79,22 +81,33 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const canEdit = playlist.can_edit && !isLiked;
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
+  const [typed, setTyped] = useState('');
+  const isFinding = typed.trim() !== '';
   // The page is there without it, and says more as soon as it comes.
   const { data: blend } = useAnswer(isBlend ? blendUrl(uri) : null, isBlendAnswer);
   const { isFrom, isPlaying, playThing } = usePlay();
   const [now] = useState(Date.now);
 
   const { isComplete, needAll } = list;
-  const isSorting = order !== 'own' && !isComplete;
+  const isWaiting = (order !== 'own' || isFinding) && !isComplete;
   useEffect(() => {
-    if (isSorting) needAll();
-  }, [isSorting, needAll]);
-  const songs = useMemo(
+    if (isWaiting) needAll();
+  }, [isWaiting, needAll]);
+  const ordered = useMemo(
     () =>
       list.songs && isComplete && order !== 'own'
         ? sortSongs(list.songs as readonly Song[], order)
         : list.songs,
     [list.songs, isComplete, order],
+  );
+  // What is there already shows at once, the rest as it comes.
+  const songs = useMemo(
+    () => (ordered && isFinding ? findSongs(ordered, typed) : ordered),
+    [ordered, isFinding, typed],
+  );
+  const hasTuning = useMemo(
+    () => list.songs?.some((song) => song?.bpm || song?.key) ?? false,
+    [list.songs],
   );
 
   // A blend is about the people in it. Friends who play it as well have nothing to do with it.
@@ -193,13 +206,24 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         }
         end={
           total !== 0 && (
-            <SongOrderMenu
-              order={order}
-              isLiked={isLiked}
-              isBlend={isBlend}
-              isWaiting={isSorting}
-              onChange={setOrder}
-            />
+            <div className="flex items-center gap-x-3">
+              {isWaiting && (
+                <span
+                  role="status"
+                  className="animate-fade-up text-[13px] whitespace-nowrap text-[var(--ink-muted)] [animation-delay:400ms]"
+                >
+                  Loading all songs
+                </span>
+              )}
+              <SongFilter label={`Find in ${name}`} text={typed} onChange={setTyped} />
+              <SongOrderMenu
+                order={order}
+                isLiked={isLiked}
+                isBlend={isBlend}
+                hasTuning={hasTuning}
+                onChange={setOrder}
+              />
+            </div>
           )
         }
         people={
@@ -219,6 +243,10 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           ) : (
             <RowsSkeleton count={8} className="mt-12" />
           )
+        ) : songs.length === 0 && isFinding ? (
+          <p role="status" className="text-[14px] text-[var(--ink-secondary)]">
+            {!isWaiting && 'No song here is called like that.'}
+          </p>
         ) : songs.length === 0 ? (
           <p className="text-[14px] text-[var(--ink-secondary)]">
             {isLiked
@@ -233,9 +261,10 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
               songs={songs}
               contextUri={uri}
               layout={isBlend ? 'blend' : 'playlist'}
+              isByTuning={order === 'tempo' || order === 'key'}
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}
-              onMove={canEdit && order === 'own' ? list.move : undefined}
+              onMove={canEdit && order === 'own' && !isFinding ? list.move : undefined}
             />
           </div>
         )}

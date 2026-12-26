@@ -170,7 +170,7 @@ function About({
           <KeepButton thing={thing} />
           <ThingMenu thing={thing} art={front} />
         </div>
-        {end && <div className="ml-auto">{end}</div>}
+        {end && <div className="ml-auto max-w-full min-w-0">{end}</div>}
       </div>
     </>
   );

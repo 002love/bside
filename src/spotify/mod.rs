@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod changes;
 mod crossfade;
 mod dj;
+mod extensions;
 mod feed;
 mod genres;
 pub mod lyrics;
@@ -36,6 +37,7 @@ pub use auth::{
 };
 pub use crossfade::Crossfade;
 pub use dj::{DjBlock, DjNow, dj_uri, fetch_dj_blocks, fetch_dj_ideas};
+pub use extensions::{SmartShuffle, fetch_smart_shuffle};
 #[allow(unused_imports)]
 pub use feed::{
     WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
@@ -71,7 +73,8 @@ pub use playback_settings::fetch_crossfade_ms;
 #[allow(unused_imports)]
 pub use player::{
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueuedSong, RepeatMode, TrackSource,
+    PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueuedSong, RepeatMode, ShuffleMode,
+    TrackSource,
 };
 pub use playlists::fetch_liked_track_uris;
 pub use premium::NEEDS_PREMIUM;

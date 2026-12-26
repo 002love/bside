@@ -151,8 +151,8 @@ impl DjSource for DemoDj {
             let (songs, intro) = pick(&self.cat, &words);
             let reaction = REACTIONS[words.chars().count() % REACTIONS.len()];
             tokio::time::sleep(THINKS_FOR).await;
-            self.remember(&songs, Some(intro), None);
-            self.player.play_answer(songs, reaction.to_string()).await;
+            self.remember(&songs, Some(intro.clone()), None);
+            self.player.play_answer(songs, reaction.to_string(), &intro).await;
             Ok(())
         })
     }
@@ -180,8 +180,9 @@ impl DjSource for DemoDj {
                     break;
                 }
             }
-            self.remember(&chosen, None, Some(format!("OK, changing it. {announced}")));
-            self.player.jump_dj(chosen).await;
+            let announced = format!("OK, changing it. {announced}");
+            self.remember(&chosen, None, Some(announced.clone()));
+            self.player.jump_dj(chosen, &announced).await;
             Ok(())
         })
     }

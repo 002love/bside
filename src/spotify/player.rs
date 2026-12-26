@@ -20,7 +20,7 @@ use protobuf::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
+use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms, skipped_intro_ms};
 use super::dj::{DjNow, dj_now, dj_uri, fetch_session_url, jump_json, request_json};
 use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
@@ -37,6 +37,12 @@ const MAX_QUEUE_NEXT_ITEMS: usize = 20;
 pub const MAX_QUEUED_AT_ONCE: usize = 100;
 /// How long after the expected end of a song the news of the next one may take.
 const NEWS_MS: i64 = 2_000;
+
+/// The player option that Smart Shuffle is, and its value when it is on.
+pub(crate) const CONTEXT_ENHANCEMENT: &str = "context_enhancement";
+pub(crate) const WITH_PICKS: &str = "RECOMMENDATION";
+/// Where the player says that a song came from.
+const SMART_SHUFFLE_PROVIDER: &str = "enhanced_recommendation";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,6 +67,30 @@ impl RepeatMode {
 impl fmt::Display for RepeatMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// What the shuffle button can be set to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ShuffleMode {
+    #[default]
+    Off,
+    On,
+    /// Songs from Spotify that go with the playlist come in between.
+    Smart,
+}
+
+impl ShuffleMode {
+    pub fn new(is_on: bool, is_smart: bool) -> Self {
+        match (is_on, is_smart) {
+            (false, _) => Self::Off,
+            (true, false) => Self::On,
+            (true, true) => Self::Smart,
+        }
+    }
+
+    pub fn is_on(self) -> bool {
+        self != Self::Off
     }
 }
 
@@ -100,6 +130,17 @@ pub struct PlayerContext {
     pub image_url: Option<String>,
 }
 
+impl PlayerContext {
+    pub fn liked_songs() -> Self {
+        Self {
+            uri: LIKED_SONGS_URI.to_string(),
+            name: Some("Liked Songs".to_string()),
+            context_type: "liked_songs".to_string(),
+            image_url: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerQueueItem {
     pub uri: String,
@@ -117,6 +158,9 @@ pub struct PlayerQueueItem {
     /// Its place in the queue, to move it or take it out again. Only for what somebody put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_id: Option<String>,
+    /// Smart Shuffle put it in between, it is not in the playlist.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_pick: bool,
 }
 
 /// How Spotify got to a track.
@@ -129,6 +173,8 @@ pub enum TrackSource {
     Queue,
     /// Spotify's own idea of what goes with the last songs.
     Autoplay,
+    /// The same, but in the middle of a playlist: Smart Shuffle.
+    SmartShuffle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +185,9 @@ pub struct PlayerRestrictions {
     pub can_skip_next: bool,
     pub can_skip_prev: bool,
     pub can_toggle_shuffle: bool,
+    /// Spotify has songs that go with what plays. Only for playlists and Liked Songs.
+    #[serde(default)]
+    pub can_smart_shuffle: bool,
     pub can_toggle_repeat_context: bool,
     pub can_toggle_repeat_track: bool,
     pub can_add_to_queue: bool,
@@ -157,6 +206,7 @@ impl Default for PlayerRestrictions {
             can_skip_next: true,
             can_skip_prev: true,
             can_toggle_shuffle: true,
+            can_smart_shuffle: false,
             can_toggle_repeat_context: true,
             can_toggle_repeat_track: true,
             can_add_to_queue: true,
@@ -181,7 +231,13 @@ pub struct PlayerSnapshot {
     pub duration_ms: i64,
     /// Where Spotify goes on to the next song, if we expect that before the end.
     pub plays_until_ms: Option<i64>,
+    /// How much of its beginning a planned mix left out.
+    #[serde(skip)]
+    pub skipped_intro_ms: i64,
     pub shuffle: bool,
+    /// Only together with `shuffle`.
+    #[serde(default)]
+    pub smart_shuffle: bool,
     pub repeat_mode: RepeatMode,
     pub track: Option<PlayerTrack>,
     #[serde(skip)]
@@ -213,7 +269,9 @@ impl Default for PlayerSnapshot {
             position_timestamp_ms: 0,
             duration_ms: 0,
             plays_until_ms: None,
+            skipped_intro_ms: 0,
             shuffle: false,
+            smart_shuffle: false,
             repeat_mode: RepeatMode::Off,
             track: None,
             source: TrackSource::default(),
@@ -256,6 +314,15 @@ impl PlayerSnapshot {
         } else {
             pos.max(0)
         }
+    }
+
+    /// Whether `position_ms`, which the built-in player says at `now_ms`, is without the beginning
+    /// that a mix left out. It counts from 0 when the song comes in, and does not always correct
+    /// that before the speed changes. Spotify knows the place from the start.
+    pub fn forgets_the_intro(&self, position_ms: i64, now_ms: i64) -> bool {
+        let behind_ms = self.estimated_position_ms(now_ms) - position_ms;
+        let tolerance_ms = NEWS_MS.min(self.skipped_intro_ms / 2);
+        (behind_ms - self.skipped_intro_ms).abs() < tolerance_ms
     }
 
     /// What to ask `device_id` for so that this goes on there, if the device forgot about it.
@@ -623,6 +690,8 @@ fn parse_restrictions(restrictions: Option<&Restrictions>) -> PlayerRestrictions
         can_skip_next: r.disallow_skipping_next_reasons.is_empty(),
         can_skip_prev: r.disallow_skipping_prev_reasons.is_empty(),
         can_toggle_shuffle: r.disallow_toggling_shuffle_reasons.is_empty(),
+        // Spotify only says so when asked about the playlist.
+        can_smart_shuffle: false,
         can_toggle_repeat_context: r.disallow_toggling_repeat_context_reasons.is_empty(),
         can_toggle_repeat_track: r.disallow_toggling_repeat_track_reasons.is_empty(),
         can_add_to_queue: r.disallow_add_to_queue_reasons.is_empty(),
@@ -709,6 +778,9 @@ fn track_source(track: &ProvidedTrack) -> TrackSource {
         _ if is_flagged("is_queued") => TrackSource::Queue,
         "autoplay" => TrackSource::Autoplay,
         _ if is_flagged("autoplay.is_autoplay") => TrackSource::Autoplay,
+        _ if track.metadata.get("provider").is_some_and(|it| it == SMART_SHUFFLE_PROVIDER) => {
+            TrackSource::SmartShuffle
+        }
         _ => TrackSource::Context,
     }
 }
@@ -765,6 +837,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         duration_ms,
         item_type,
         queue_id: some(track.uid.trim()).filter(|_| track_source(track) == TrackSource::Queue),
+        is_pick: track_source(track) == TrackSource::SmartShuffle,
     })
 }
 
@@ -845,15 +918,16 @@ pub fn cluster_to_player_snapshot(
         .iter()
         .find(|track| is_valid_playable_track_uri(track.uri.trim()));
     let announced_ms = player_state.duration.max(0);
-    let (duration_ms, plays_until_ms) = match player_state.track.as_ref() {
+    let (duration_ms, plays_until_ms, skipped_intro_ms) = match player_state.track.as_ref() {
         Some(track) => (
             full_duration_ms(track, announced_ms),
             planned_end_ms(track, next_track, announced_ms),
+            skipped_intro_ms(track, position_ms),
         ),
-        None => (announced_ms, None),
+        None => (announced_ms, None, 0),
     };
 
-    let (shuffle, repeat_mode) = match player_state.options.as_ref() {
+    let (shuffle, smart_shuffle, repeat_mode) = match player_state.options.as_ref() {
         Some(opts) => {
             let mode = if opts.repeating_track {
                 RepeatMode::Track
@@ -862,9 +936,11 @@ pub fn cluster_to_player_snapshot(
             } else {
                 RepeatMode::Off
             };
-            (opts.shuffling_context, mode)
+            let is_smart = opts.modes.get(CONTEXT_ENHANCEMENT).is_some_and(|it| it == WITH_PICKS)
+                || player_state.context_metadata.get("enhanced_context").is_some_and(|it| it == "true");
+            (opts.shuffling_context, opts.shuffling_context && is_smart, mode)
         }
-        None => (false, RepeatMode::Off),
+        None => (false, false, RepeatMode::Off),
     };
 
     let mut track = player_state
@@ -893,13 +969,12 @@ pub fn cluster_to_player_snapshot(
         let is_dj = is_spotify_dj_context(Some(&ctx_uri), None);
 
         if is_liked_songs {
-            Some(PlayerContext {
-                // Players have several addresses for it, and its page has one.
-                uri: if is_a_part { ctx_uri } else { LIKED_SONGS_URI.to_string() },
-                name: Some("Liked Songs".to_string()),
-                context_type: "liked_songs".to_string(),
-                image_url: None,
-            })
+            // Players have several addresses for it, and its page has one.
+            let mut liked_songs = PlayerContext::liked_songs();
+            if is_a_part {
+                liked_songs.uri = ctx_uri;
+            }
+            Some(liked_songs)
         } else if is_dj {
             Some(PlayerContext {
                 uri: ctx_uri,
@@ -1005,7 +1080,9 @@ pub fn cluster_to_player_snapshot(
         position_timestamp_ms,
         duration_ms,
         plays_until_ms,
+        skipped_intro_ms,
         shuffle,
+        smart_shuffle,
         repeat_mode,
         track,
         source,
@@ -1140,14 +1217,25 @@ pub fn build_seek_command_json(position_ms: u32, now_ms: i64) -> Value {
     })
 }
 
-pub fn build_shuffle_command_json(enabled: bool, now_ms: i64) -> Value {
+pub fn build_shuffle_command_json(mode: ShuffleMode, was_smart: bool, now_ms: i64) -> Value {
+    let logging = json!({ "command_initiated_time": now_ms });
+    // Older devices only know this one.
+    if mode != ShuffleMode::Smart && !was_smart {
+        return json!({
+            "command": {
+                "endpoint": "set_shuffling_context",
+                "value": mode.is_on(),
+                "logging_params": logging,
+            }
+        });
+    }
+    let picks = if mode == ShuffleMode::Smart { WITH_PICKS } else { "NONE" };
     json!({
         "command": {
-            "endpoint": "set_shuffling_context",
-            "value": enabled,
-            "logging_params": {
-                "command_initiated_time": now_ms
-            }
+            "endpoint": "set_options",
+            "shuffling_context": mode.is_on(),
+            "modes": { CONTEXT_ENHANCEMENT: picks },
+            "logging_params": logging,
         }
     })
 }
@@ -1580,12 +1668,14 @@ pub async fn set_volume(
     send_volume_command(session, target_device_id, volume_percent).await
 }
 
+/// `was_smart` says that Smart Shuffle is on, which has to be turned off by itself.
 pub async fn set_shuffle(
     session: &Session,
     target_device_id: &str,
-    enabled: bool,
+    mode: ShuffleMode,
+    was_smart: bool,
 ) -> Result<(), PlayerError> {
-    let payload = build_shuffle_command_json(enabled, Utc::now().timestamp_millis());
+    let payload = build_shuffle_command_json(mode, was_smart, Utc::now().timestamp_millis());
     send_connect_command(session, target_device_id, &payload).await
 }
 
@@ -2078,6 +2168,96 @@ mod tests {
 
         let whole = cluster_to_player_snapshot(&state(200_000), "self", 1);
         assert_eq!((whole.duration_ms, whole.plays_until_ms), (200_000, None));
+    }
+
+    #[test]
+    fn a_song_that_came_in_late_knows_how_much_was_left_out() {
+        let mut track = sample_provided_track("spotify:track:now", "Now", "Somebody");
+        track
+            .metadata
+            .insert("audio.fade_in_start_time".to_string(), "9000".to_string());
+        let left_out = |position_as_of_timestamp: i64| {
+            let cluster = Cluster {
+                player_state: MessageField::some(PlayerState {
+                    position_as_of_timestamp,
+                    track: MessageField::some(track.clone()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            cluster_to_player_snapshot(&cluster, "self", 1).skipped_intro_ms
+        };
+        assert_eq!(left_out(9_000), 9_000);
+        assert_eq!(left_out(0), 0, "somebody picked it");
+    }
+
+    #[test]
+    fn a_place_without_the_intro_is_told_apart_from_other_places() {
+        let snap = PlayerSnapshot {
+            position_ms: 12_000,
+            skipped_intro_ms: 9_000,
+            duration_ms: 200_000,
+            ..PlayerSnapshot::default()
+        };
+        assert!(snap.forgets_the_intro(3_000, 1));
+        assert!(snap.forgets_the_intro(3_400, 1));
+        assert!(!snap.forgets_the_intro(12_100, 1));
+        assert!(!snap.forgets_the_intro(60_000, 1));
+        let whole = PlayerSnapshot { skipped_intro_ms: 0, ..snap };
+        assert!(!whole.forgets_the_intro(12_000, 1));
+    }
+
+    #[test]
+    fn smart_shuffle_is_read_with_its_picks() {
+        let from = |provider: &str, own: &str, name: &str| {
+            let mut track = sample_provided_track(&format!("spotify:track:{name}"), name, "Somebody");
+            track.provider = provider.to_string();
+            track.metadata.insert("provider".to_string(), own.to_string());
+            track
+        };
+        let state = |is_on: bool, mode: &str| Cluster {
+            player_state: MessageField::some(PlayerState {
+                track: MessageField::some(from("context", SMART_SHUFFLE_PROVIDER, "now")),
+                next_tracks: vec![
+                    from("queue", SMART_SHUFFLE_PROVIDER, "queued"),
+                    from("context", "context", "own"),
+                    from("context", SMART_SHUFFLE_PROVIDER, "pick"),
+                ],
+                options: MessageField::some(ContextPlayerOptions {
+                    shuffling_context: is_on,
+                    modes: [(CONTEXT_ENHANCEMENT.to_string(), mode.to_string())].into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let smart = cluster_to_player_snapshot(&state(true, WITH_PICKS), "self", 1);
+        assert!(smart.shuffle && smart.smart_shuffle);
+        assert_eq!(smart.source, TrackSource::SmartShuffle);
+        let picks: Vec<bool> = smart.queue_next.iter().map(|song| song.is_pick).collect();
+        assert_eq!(picks, [false, false, true]);
+        assert_eq!(smart.queued, 1);
+
+        assert!(!cluster_to_player_snapshot(&state(true, "NONE"), "self", 1).smart_shuffle);
+        assert!(!cluster_to_player_snapshot(&state(false, WITH_PICKS), "self", 1).smart_shuffle);
+    }
+
+    #[test]
+    fn smart_shuffle_is_an_option_of_its_own() {
+        let ask = |mode, was_smart| build_shuffle_command_json(mode, was_smart, 5)["command"].take();
+        assert_eq!(ask(ShuffleMode::On, false)["endpoint"], "set_shuffling_context");
+        assert_eq!(ask(ShuffleMode::On, false)["value"], true);
+        assert_eq!(ask(ShuffleMode::Off, false)["value"], false);
+
+        let smart = ask(ShuffleMode::Smart, false);
+        assert_eq!(smart["endpoint"], "set_options");
+        assert_eq!(smart["shuffling_context"], true);
+        assert_eq!(smart["modes"], json!({ "context_enhancement": "RECOMMENDATION" }));
+
+        let off = ask(ShuffleMode::Off, true);
+        assert_eq!(off["shuffling_context"], false);
+        assert_eq!(off["modes"], json!({ "context_enhancement": "NONE" }));
     }
 
     #[test]

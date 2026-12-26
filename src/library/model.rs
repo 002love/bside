@@ -36,6 +36,23 @@ pub struct Song {
     /// Only in a blend: who of its people it is there for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blended_for: Vec<BlendedFor>,
+    /// Beats per minute. Only for songs in a playlist or in Liked Songs, like the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SongKey>,
+}
+
+/// The key a song is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SongKey {
+    /// `C♯m`.
+    pub name: String,
+    /// Its place on the Camelot wheel, `12A`. Songs from the same place or the one next to it
+    /// sound well together.
+    pub camelot: String,
+    /// The color of that place, `#56f1da`.
+    pub color: String,
 }
 
 /// Somebody whose taste a blend is made of.
@@ -243,7 +260,7 @@ pub enum ReleaseGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SearchHit {
-    Song(Song),
+    Song(Box<Song>),
     Artist(ArtistCard),
     Album(AlbumCard),
     Playlist(PlaylistCard),

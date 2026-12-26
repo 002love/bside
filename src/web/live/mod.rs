@@ -1,6 +1,7 @@
 mod crossfade_watch;
 mod liked_sync;
 mod poll;
+mod smart_shuffle_watch;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

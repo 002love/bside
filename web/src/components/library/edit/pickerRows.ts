@@ -1,4 +1,5 @@
 import type { ThingArtKind } from '@/components/library/ThingArt';
+import { plainText } from '@/lib/plainText';
 import { LIKED_SONGS_URI, type LibraryEntry, type LibraryPlaylist } from '@/types/library';
 
 /** One line of the picker: Liked Songs, a playlist or a folder. */
@@ -79,18 +80,14 @@ export function pickerRows(
   return rows;
 }
 
-/** Small letters without accents, so that "cafe" finds "Café". */
-const plain = (text: string): string =>
-  text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-
 /** What is called like `typed`, without folders: each says which one it is in. */
 export function foundRows(entries: readonly LibraryEntry[], typed: string): PickerRow[] {
-  const text = plain(typed);
-  const rows = plain(LIKED.name).includes(text) ? [LIKED] : [];
+  const text = plainText(typed);
+  const rows = plainText(LIKED.name).includes(text) ? [LIKED] : [];
   const add = (inside: readonly LibraryEntry[], folder: { id: string; name: string } | null) => {
     for (const entry of inside) {
       if (entry.type === 'folder') add(entry.entries, entry);
-      else if (entry.can_edit && plain(entry.name).includes(text)) {
+      else if (entry.can_edit && plainText(entry.name).includes(text)) {
         rows.push(playlistRow(entry, folder?.id ?? null, 0, folder?.name ?? null));
       }
     }

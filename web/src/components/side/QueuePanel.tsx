@@ -15,6 +15,7 @@ import { AudioLines, QrCode, X } from 'lucide-react';
 import { tell } from '@/components/library/edit/notice';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
+import { PickIcon } from '@/components/playerIcons';
 import { Caption, EmptyLine, SONG_ROW_PX, Scroller, SongRow } from '@/components/side/parts';
 import { playsFrom } from '@/components/side/playsFrom';
 import { queueLanding, reorderKeys, useQueueDrag } from '@/components/side/queueDrag';
@@ -310,7 +311,7 @@ const QueueSong = memo(
     onRemove,
     onMenu,
   }: QueueSongProps) {
-    const { uri, name, artist, coverUrl, artists, album, addedBy, removal } = song;
+    const { uri, name, artist, coverUrl, artists, album, addedBy, isPick, removal } = song;
     const remove = removal ? () => onRemove(song) : undefined;
     return (
       <SongRow
@@ -346,6 +347,12 @@ const QueueSong = memo(
                   className="h-[22px] w-[22px]"
                 />
                 <span className="sr-only">Added by {addedBy.name}</span>
+              </span>
+            )}
+            {isPick && (
+              <span title="Picked by Smart Shuffle" className="shrink-0 text-[var(--ink-muted)]">
+                <PickIcon className="h-[18px] w-[18px]" />
+                <span className="sr-only">Picked by Smart Shuffle</span>
               </span>
             )}
             {remove && (

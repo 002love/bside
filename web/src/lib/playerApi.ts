@@ -13,6 +13,7 @@ import type {
   RepeatMode,
   SeekCommandPayload,
   ShuffleCommandPayload,
+  ShuffleMode,
   TrackLyrics,
   TrackMood,
   TransferCommandPayload,
@@ -211,6 +212,22 @@ export function computeInterpolatedPositionMs(
 
   const rounded = Math.max(0, Math.round(estimated));
   return maxDuration > 0 ? Math.min(rounded, maxDuration) : rounded;
+}
+
+export function getShuffleMode(snapshot: PlayerSnapshot | null): ShuffleMode {
+  if (!snapshot?.shuffle) return 'off';
+  return snapshot.smart_shuffle ? 'smart' : 'on';
+}
+
+export function getNextShuffleMode(current: ShuffleMode, hasSmartShuffle: boolean): ShuffleMode {
+  switch (current) {
+    case 'off':
+      return 'on';
+    case 'on':
+      return hasSmartShuffle ? 'smart' : 'off';
+    case 'smart':
+      return 'off';
+  }
 }
 
 export function getNextRepeatMode(current: RepeatMode): RepeatMode {

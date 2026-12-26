@@ -189,7 +189,7 @@ pub(in crate::web) async fn api_search(
         .await
         .map_err(library_error_response)?;
     let top = match &mut results.top {
-        Some(SearchHit::Song(song)) => Some(song),
+        Some(SearchHit::Song(song)) => Some(&mut **song),
         _ => None,
     };
     let songs = results.songs.items.iter_mut().chain(top).collect();
@@ -264,6 +264,8 @@ fn as_library_song(song: FriendsSong, is_saved: bool) -> Song {
         is_saved,
         listeners: song.listeners,
         blended_for: Vec::new(),
+        bpm: None,
+        key: None,
     }
 }
 

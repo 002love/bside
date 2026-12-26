@@ -1,8 +1,10 @@
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { DjCoverArt } from '@/components/DjCoverArt';
 import { newMood } from '@/components/dj/moodRequest';
 import { SideScroll } from '@/components/dj/SideScroll';
 import { moodOfTurn, tellDj } from '@/components/dj/useDj';
+import { useVoice, type Voice } from '@/components/dj/useVoice';
+import { namedAt, wordsOf, type Said } from '@/components/dj/voice';
 import { askNewPlaylist } from '@/components/library/edit/dialogs';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { TextButton } from '@/components/library/Section';
@@ -14,7 +16,7 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cn } from '@/lib/utils';
 import type { DjMood, DjTurn } from '@/types/dj';
-import type { Song } from '@/types/library';
+import { DJ_URI, type Song } from '@/types/library';
 
 const SAYS = 'font-display font-bold tracking-[-0.03em] text-balance break-words';
 const SAID = 'text-[20px] leading-[1.3] text-[var(--ink-muted)]';
@@ -47,8 +49,21 @@ export function DjTurnView({
   const isSearching = isWaiting && says === null && songs.length === 0;
   const isLoadingSongs = isWaiting && songs.length === 0;
   const isSpeaking = isLast && (isWaiting || isDjSpeaking);
-  const words = announces ?? says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
-  const wordsBefore = announces !== null ? says : null;
+  const spoken = useVoice(turn);
+  const voice = isLast ? spoken.voice : null;
+  // Between two clips, and before the first song, nothing goes dark that was said already.
+  const [saidLast, setSaidLast] = useState<Said | null>(null);
+  if (voice && voice.said !== saidLast) setSaidLast(voice.said);
+  // One thing at a time: the next one comes up when the DJ gets to it.
+  const announced = voice?.said === 'says' ? null : announces;
+  const words = announced ?? says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
+  const wordsBefore = announced !== null ? says : null;
+  const isSaying = voice !== null && voice.said !== 'closes';
+  const isAboutToSay =
+    isLast &&
+    isWaiting &&
+    voice === null &&
+    (announced !== null ? saidLast !== 'announces' : says !== null && saidLast === null);
   const problemNote = says !== null && songs.length === 0 ? problem : null;
   return (
     <article className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 gap-y-4">
@@ -86,7 +101,16 @@ export function DjTurnView({
                   : SAID,
               )}
             >
-              {words}
+              {isLast ? (
+                <SpokenWords
+                  key={words}
+                  text={words}
+                  voice={isSaying ? voice : null}
+                  isAhead={isAboutToSay}
+                />
+              ) : (
+                words
+              )}
             </p>
           )}
           {problemNote !== null && (
@@ -96,11 +120,25 @@ export function DjTurnView({
         {isLoadingSongs ? (
           <EmptyCovers />
         ) : (
-          songs.length > 0 && <Covers songs={songs} isLarge={isLast} hasWords={words !== null} />
+          songs.length > 0 && (
+            <Covers
+              songs={songs}
+              isLarge={isLast}
+              hasWords={words !== null}
+              voice={voice}
+              isDimmed={isAboutToSay || (isLast && spoken.isTalking)}
+            />
+          )
         )}
         <div aria-live={isLast ? 'polite' : undefined}>
           {closes !== null && (
-            <p className={cn(SAYS, SAID, isLast ? 'mt-5 text-white' : 'mt-3')}>{closes}</p>
+            <p className={cn(SAYS, SAID, isLast ? 'mt-5 text-white' : 'mt-3')}>
+              {isLast ? (
+                <SpokenWords text={closes} voice={voice?.said === 'closes' ? voice : null} />
+              ) : (
+                closes
+              )}
+            </p>
           )}
         </div>
         {isLast && !isLoadingSongs && (
@@ -130,18 +168,59 @@ export function DjTurnView({
   );
 }
 
+/** Words that light up one after another while the DJ says them. */
+function SpokenWords({
+  text,
+  voice,
+  isAhead = false,
+}: {
+  text: string;
+  voice: Voice | null;
+  /** The DJ is about to say it. */
+  isAhead?: boolean;
+}) {
+  return (
+    <span className={cn('transition-colors duration-300', isAhead && 'dj-ahead')}>
+      {wordsOf(text).map((word, index) => (
+        <Fragment key={index}>
+          {index > 0 && ' '}
+          <span
+            className={voice ? 'dj-word' : undefined}
+            style={voice ? startsIn(voice, index) : undefined}
+          >
+            {word}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+const startsIn = (voice: Voice, word: number): CSSProperties => ({
+  animationDelay: `${voice.startsIn[word]}ms`,
+  animationPlayState: voice.isPaused ? 'paused' : 'running',
+});
+
 const COVER = 104;
+/** The covers come up again one after another, but nobody waits for the last one. */
+const WAVE_MS = 60;
+const LONGEST_WAVE = 10;
 
 function Covers({
   songs,
   isLarge,
   hasWords,
+  voice,
+  isDimmed,
 }: {
   songs: readonly Song[];
   isLarge: boolean;
   hasWords: boolean;
+  voice: Voice | null;
+  /** The DJ speaks, or is about to. */
+  isDimmed: boolean;
 }) {
-  const { isSong, isPlaying, playSong } = usePlay();
+  const { isSong, isFrom, isPlaying, playSong } = usePlay();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const scroller = useRef<HTMLUListElement>(null);
   const current = songs.findIndex((song) => isSong(song.uri));
@@ -152,6 +231,20 @@ function Covers({
     if (!isLarge || current < 0 || !cover) return;
     scroller.current?.scrollTo?.({ left: cover.offsetLeft, behavior: 'smooth' });
   }, [isLarge, current]);
+
+  /** While the DJ speaks, only what it names is bright. After that, all but what has played. */
+  const light = (song: Song, index: number) => {
+    const named = voice ? namedAt(voice.words, song) : -1;
+    const hasPlayed = isLarge && index < current && isFrom(DJ_URI);
+    const isDim = named < 0 && (isDimmed || hasPlayed);
+    return {
+      className: cn('dj-cover', named >= 0 && 'dj-cover-named', isDim && 'dj-cover-dim'),
+      style: {
+        '--wave': `${Math.min(index, LONGEST_WAVE) * WAVE_MS}ms`,
+        ...(voice && named >= 0 ? startsIn(voice, named) : null),
+      } as CSSProperties,
+    };
+  };
 
   const openMenu = (event: MouseEvent, song: Song) =>
     openTrackMenu(event, {
@@ -166,18 +259,21 @@ function Covers({
     <>
       <div className={cn(isLarge ? hasWords && 'mt-5' : 'mt-3')}>
         <SideScroll label="Songs" scrollerRef={scroller} className="relative gap-2">
-          {songs.map((song, index) => (
-            <li key={`${song.uri} ${index}`} className="shrink-0">
-              <Cover
-                song={song}
-                isLarge={isLarge}
-                isOn={index === current}
-                isPlaying={isPlaying}
-                onPlay={() => playSong(song.uri, null)}
-                onMenu={(event) => openMenu(event, song)}
-              />
-            </li>
-          ))}
+          {songs.map((song, index) => {
+            const { className, style } = light(song, index);
+            return (
+              <li key={`${song.uri} ${index}`} className={cn('shrink-0', className)} style={style}>
+                <Cover
+                  song={song}
+                  isLarge={isLarge}
+                  isOn={index === current}
+                  isPlaying={isPlaying}
+                  onPlay={() => playSong(song.uri, null)}
+                  onMenu={(event) => openMenu(event, song)}
+                />
+              </li>
+            );
+          })}
         </SideScroll>
       </div>
       {contextMenu}

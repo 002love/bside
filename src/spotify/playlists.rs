@@ -12,6 +12,7 @@ use librespot_protocol::metadata::{Restriction, Track as ProtoTrack};
 use serde_json::{Value, json};
 
 use super::blend::{blended_for, is_blend};
+use super::extensions::fetch_tunings;
 use super::metadata::{
     ItemMetadata, build_episode_from_proto, build_track_from_proto, fetch_items_metadata,
 };
@@ -201,11 +202,20 @@ pub async fn fetch_songs(
         .collect();
     let mut songs = HashMap::with_capacity(asked.len());
     for batch in asked.chunks(SONG_BATCH) {
-        let items = tokio::time::timeout(SONGS_TIMEOUT, fetch_items_metadata(session, batch))
-            .await
+        let (items, tunings) = tokio::join!(
+            tokio::time::timeout(SONGS_TIMEOUT, fetch_items_metadata(session, batch)),
+            fetch_tunings(session, batch),
+        );
+        let items = items
             .map_err(|_| ServiceError::NoAnswer("it took too long".to_string()))?
             .map_err(|err| ServiceError::NoAnswer(err.to_string()))?;
+        // The list is good without them.
+        let mut tunings = tunings.unwrap_or_else(|err| {
+            log::warn!("Could not ask Spotify for tempo and key: {err:#}");
+            HashMap::new()
+        });
         for (uri, item) in items {
+            let tuning = tunings.remove(&uri).unwrap_or_default();
             let song = match item {
                 ItemMetadata::Track(track) => {
                     let playable = plays_in(&track, &country);
@@ -214,6 +224,11 @@ pub async fn fetch_songs(
                 ItemMetadata::Episode(episode) => {
                     song_from(build_episode_from_proto(&uri, &episode), true)
                 }
+            };
+            let song = Song {
+                bpm: tuning.bpm,
+                key: tuning.key,
+                ..song
             };
             songs.insert(uri, song);
         }
@@ -260,6 +275,8 @@ fn empty_song(uri: &str) -> Song {
         is_saved: false,
         listeners: Vec::new(),
         blended_for: Vec::new(),
+        bpm: None,
+        key: None,
     }
 }
 

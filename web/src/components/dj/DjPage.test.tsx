@@ -274,6 +274,95 @@ describe('the talk', () => {
     );
   });
 
+  it('lights up words and covers while the DJ says them, one thing at a time', async () => {
+    const named = { ...song('2'), name: 'Kill Bill' };
+    const other = { ...song('3'), artists: [{ uri: '', name: 'Mitski' }] };
+    talk.turns = [
+      turn(1, {
+        says: "Alright, let's move on.",
+        announces: 'Loud ones. SZA goes first.',
+        songs: [song('1'), named, other],
+      }),
+    ];
+    player.context = { uri: DJ_URI };
+    const says = async (uri: string) => {
+      player.track = { uri };
+      await show();
+      const covers = [...host.querySelectorAll('.dj-cover')];
+      return {
+        text: host.querySelector('article')!.textContent!,
+        spoken: [...host.querySelectorAll<HTMLElement>('.dj-word')],
+        dim: covers.map((cover) => cover.classList.contains('dj-cover-dim')),
+        named: covers.map((cover) => cover.classList.contains('dj-cover-named')),
+      };
+    };
+
+    const first = await says('spotify:media:0000000000000000000000');
+    expect(first.spoken.map((word) => word.textContent).join(' ')).toBe("Alright, let's move on.");
+    expect(first.text).not.toContain('Loud ones.');
+    expect(first.dim).toEqual([true, true, true]);
+
+    const second = await says('spotify:media:1');
+    expect(second.spoken.map((word) => word.textContent)).toEqual(
+      ['Loud', 'ones.', 'SZA', 'goes', 'first.'],
+    );
+    const delays = second.spoken.map((word) => parseInt(word.style.animationDelay));
+    expect(delays).toEqual([...delays].sort((a, b) => a - b));
+    expect(second.named).toEqual([true, true, false]);
+    expect(second.dim).toEqual([false, false, true]);
+    const cover = host.querySelector<HTMLElement>('.dj-cover-named')!;
+    expect(cover.style.animationDelay).toBe(second.spoken[2].style.animationDelay);
+
+    player.isPaused = true;
+    await show();
+    expect(cover.style.animationPlayState).toBe('paused');
+    player.isPaused = false;
+
+    // Then the songs: what has played goes dark.
+    const song2 = await says(named.uri);
+    expect(song2.spoken).toEqual([]);
+    expect(song2.text).toContain('Loud ones.');
+    expect(song2.dim).toEqual([true, false, false]);
+  });
+
+  it('is dark until the DJ says it, and not once more when the songs start', async () => {
+    const asked = turn(1, { announces: 'SZA goes first.', is_waiting: true });
+    const isAhead = () => host.querySelector('.dj-ahead') !== null;
+    const isDim = () => host.querySelector('.dj-cover-dim') !== null;
+    talk.turns = [asked];
+    await show();
+    expect([isAhead(), isDim()]).toEqual([true, true]);
+    player.track = { uri: 'spotify:media:1a' };
+    await show();
+    expect(isAhead()).toBe(false);
+    // The song is on before the answer counts as complete.
+    player.track = { uri: song('1a').uri };
+    await show();
+    expect([isAhead(), isDim()]).toEqual([false, false]);
+  });
+
+  it('does not say its first words twice while the next ones are on their way', async () => {
+    const jumped = turn(1, { asked: null, says: "Alright, let's move on.", songs: [] });
+    const words = () => [...host.querySelectorAll('.dj-word')].map((word) => word.textContent);
+    const isDim = () => host.querySelector('.dj-cover-dim') !== null;
+    talk.turns = [jumped];
+    player.track = { uri: 'spotify:media:0000000000000000000000' };
+    await show();
+    expect(words()).toHaveLength(4);
+
+    // The next clip is on, first without its songs, then without its words.
+    player.track = { uri: 'spotify:media:1a' };
+    await show();
+    expect(words()).toEqual([]);
+    talk.turns = [{ ...jumped, songs: [song('1a'), song('1b')] }];
+    await act(async () => putStreamedTalk({ ...talk }));
+    expect(words()).toEqual([]);
+    expect(isDim()).toBe(true);
+    talk.turns = [{ ...talk.turns[0], announces: 'SZA goes first.' }];
+    await act(async () => putStreamedTalk({ ...talk }));
+    expect(words()).toEqual(['SZA', 'goes', 'first.']);
+  });
+
   it('offers Let DJ pick in the mood shelf and calls /api/dj/jump', async () => {
     talk.turns = [turn(1)];
     await show();

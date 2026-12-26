@@ -17,7 +17,9 @@ import {
   computeInterpolatedPositionMs,
   expectedEndMs,
   getNextRepeatMode,
+  getNextShuffleMode,
   getPlayerState,
+  getShuffleMode,
   isPlayerSnapshot,
   moveInQueue as apiMoveInQueue,
   pause as apiPause,
@@ -49,6 +51,7 @@ import type {
   QueueAllResponse,
   RemoveFromQueuePayload,
   RepeatMode,
+  ShuffleMode,
 } from '@/types/player';
 
 const DEFAULT_TICK_MS = 250;
@@ -96,7 +99,7 @@ export interface UsePlayerStateResult {
   activeDevice: PlayerDevice | null;
   queueNext: PlayerQueueItem[];
   restrictions: PlayerRestrictions;
-  shuffle: boolean;
+  shuffleMode: ShuffleMode;
   repeatMode: RepeatMode;
   volumePercent: number | null;
   durationMs: number;
@@ -118,10 +121,10 @@ export interface UsePlayerStateResult {
     deviceId?: string,
   ) => Promise<PlayerCommandResponse | null>;
   setShuffle: (
-    enabled: boolean,
+    mode: ShuffleMode,
     deviceId?: string,
   ) => Promise<PlayerCommandResponse | null>;
-  toggleShuffle: (deviceId?: string) => Promise<PlayerCommandResponse | null>;
+  cycleShuffle: (deviceId?: string) => Promise<PlayerCommandResponse | null>;
   setRepeat: (
     mode: RepeatMode,
     deviceId?: string,
@@ -605,20 +608,22 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   );
 
   const setShuffle = useCallback(
-    (nextEnabled: boolean, deviceId?: string) =>
+    (mode: ShuffleMode, deviceId?: string) =>
       runCommand('setShuffle', () =>
         apiSetShuffle({
-          enabled: nextEnabled,
+          enabled: mode !== 'off',
+          smart: mode === 'smart',
           ...(deviceId ? { device_id: deviceId } : {}),
         }),
       ),
     [runCommand],
   );
 
-  const toggleShuffle = useCallback(
+  const cycleShuffle = useCallback(
     (deviceId?: string) => {
-      const current = snapshotRef.current?.shuffle ?? false;
-      return setShuffle(!current, deviceId);
+      const current = snapshotRef.current;
+      const hasSmartShuffle = current?.restrictions.can_smart_shuffle ?? false;
+      return setShuffle(getNextShuffleMode(getShuffleMode(current), hasSmartShuffle), deviceId);
     },
     [setShuffle],
   );
@@ -716,7 +721,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       activeDevice,
       queueNext: snapshot?.queue_next ?? EMPTY_QUEUE,
       restrictions: snapshot?.restrictions ?? DEFAULT_RESTRICTIONS,
-      shuffle: snapshot?.shuffle ?? false,
+      shuffleMode: getShuffleMode(snapshot),
       repeatMode: snapshot?.repeat_mode ?? 'off',
       volumePercent: activeDevice ? activeDevice.volume_percent : null,
       durationMs,
@@ -732,7 +737,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       seek,
       setVolume,
       setShuffle,
-      toggleShuffle,
+      cycleShuffle,
       setRepeat,
       cycleRepeat,
       addToQueue,
@@ -760,7 +765,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       seek,
       setVolume,
       setShuffle,
-      toggleShuffle,
+      cycleShuffle,
       setRepeat,
       cycleRepeat,
       addToQueue,

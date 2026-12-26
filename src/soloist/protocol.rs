@@ -14,6 +14,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::quality::{LogStream, StreamInfo};
 use crate::spotify::RepeatMode;
+use crate::spotify::player::{CONTEXT_ENHANCEMENT, WITH_PICKS};
 use crate::spotify::server_clock::ServerClock;
 
 pub type WsSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -114,6 +115,9 @@ pub struct SoloistPlaybackSnapshot {
     pub playback_speed: f64,
     pub volume_percent: Option<u8>,
     pub shuffle: bool,
+    /// `None` from a player that does not say so.
+    #[serde(default)]
+    pub smart_shuffle: Option<bool>,
     pub repeat_mode: RepeatMode,
     pub stream: Option<StreamInfo>,
 }
@@ -207,6 +211,10 @@ impl SoloistPlaybackSnapshot {
                 if let Some(shuffle) = opts["shuffle"].as_bool() {
                     self.shuffle = shuffle;
                 }
+                if let Some(modes) = opts["modes"].as_object() {
+                    let enhancement = modes.get(CONTEXT_ENHANCEMENT);
+                    self.smart_shuffle = Some(enhancement.is_some_and(|it| it == WITH_PICKS));
+                }
                 if let Some(repeat) = opts["repeat"].as_str() {
                     self.repeat_mode = parse_repeat(repeat);
                 }
@@ -235,6 +243,10 @@ impl SoloistPlaybackSnapshot {
                 let opts = &ev["options"];
                 if let Some(shuffle) = opts["shuffle"].as_bool() {
                     self.shuffle = shuffle;
+                }
+                if let Some(modes) = opts["modes"].as_object() {
+                    let enhancement = modes.get(CONTEXT_ENHANCEMENT);
+                    self.smart_shuffle = Some(enhancement.is_some_and(|it| it == WITH_PICKS));
                 }
                 if let Some(repeat) = opts["repeat"].as_str() {
                     self.repeat_mode = parse_repeat(repeat);
@@ -677,6 +689,21 @@ mod tests {
         let stream = snap.stream.as_ref().unwrap();
         assert!(stream.lossless);
         assert_eq!(stream.label, "FLAC 24-bit / 44.1 kHz");
+    }
+
+    #[test]
+    fn smart_shuffle_goes_on_and_off_with_the_options() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        let mut says = |options: Value| {
+            snap.apply_event(&json!({ "type": "options_changed", "options": options }), 1);
+            snap.smart_shuffle
+        };
+        assert_eq!(says(json!({ "shuffle": true })), None);
+        let on = json!({ "shuffle": true, "modes": { "context_enhancement": "RECOMMENDATION" } });
+        assert_eq!(says(on), Some(true));
+        assert_eq!(says(json!({ "shuffle": true, "modes": {} })), Some(false));
+        let off = json!({ "shuffle": true, "modes": { "context_enhancement": "NONE" } });
+        assert_eq!(says(off), Some(false));
     }
 
     fn position(position_ms: i64, timestamp_ms: i64) -> Value {

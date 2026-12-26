@@ -1,7 +1,8 @@
 import { SONGS_PER_REQUEST } from '@/lib/libraryApi';
+import { plainText } from '@/lib/plainText';
 import type { ListPart, Song } from '@/types/library';
 
-export type SongOrder = 'own' | 'added' | 'title' | 'artist';
+export type SongOrder = 'own' | 'added' | 'title' | 'artist' | 'tempo' | 'key';
 
 const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 
@@ -18,7 +19,31 @@ export function sortSongs(songs: readonly Song[], order: SongOrder): readonly So
       const artist = (song: Song) => song.artists[0]?.name ?? '';
       return [...songs].sort((a, b) => collator.compare(artist(a), artist(b)));
     }
+    case 'tempo':
+      return [...songs].sort((a, b) => tempo(a) - tempo(b));
+    case 'key':
+      return [...songs].sort((a, b) => keyPlace(a) - keyPlace(b) || tempo(a) - tempo(b));
   }
+}
+
+/** Behind all others if it is not known. */
+const LAST = 10_000;
+const tempo = (song: Song) => song.bpm ?? LAST;
+
+/** Where the key of a song is on the Camelot wheel: 1A, 1B, 2A and so on. */
+function keyPlace({ key }: Song): number {
+  return key ? parseInt(key.camelot, 10) * 2 + Number(key.camelot.endsWith('B')) : LAST;
+}
+
+/** The songs in which every typed word is somewhere in the title, the artists or the album. */
+export function findSongs(songs: readonly (Song | null)[], typed: string): readonly Song[] {
+  const words = plainText(typed).split(/\s+/);
+  return songs.filter((song): song is Song => {
+    if (!song) return false;
+    const names = [song.name, ...song.artists.map((artist) => artist.name), song.album?.name ?? ''];
+    const text = plainText(names.join('\n'));
+    return words.every((word) => text.includes(word));
+  });
 }
 
 /** Where the parts start that have the songs from `start` up to `end`. */
