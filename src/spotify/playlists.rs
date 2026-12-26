@@ -3,7 +3,7 @@
 //! Rows are bare: the address of a song, and who added it when. Everything else about the songs
 //! is asked for separately, only for the part that is shown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use http::Method;
@@ -63,38 +63,80 @@ pub async fn fetch_rows(session: &Session, uri: &str) -> Result<Vec<Row>, Servic
     let id = playlist_id_from_uri(uri)
         .filter(|id| id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
         .ok_or(ServiceError::NotFound)?;
-    let mut rows = Vec::new();
-    for _ in 0..MAX_PAGES {
-        let from = if rows.is_empty() {
+    let id = id.as_str();
+    playlist_rows(|offset| async move {
+        let from = if offset == 0 {
             String::new()
         } else {
-            format!("&from={}&length={LIST_PAGE}", rows.len())
+            format!("&from={offset}&length={LIST_PAGE}")
         };
         let path = format!("/playlist/v2/playlist/{id}?decorate=revision,length{from}");
-        let answer = get_json(session, &path).await?;
+        get_json(session, &path).await
+    })
+    .await
+}
+
+/// A partial playlist cannot establish that a song is absent. Do not mix pages across revisions.
+async fn playlist_rows<F>(fetch: impl Fn(usize) -> F) -> Result<Vec<Row>, ServiceError>
+where
+    F: Future<Output = Result<Value, ServiceError>>,
+{
+    let mut rows = Vec::new();
+    let mut revision = None;
+    for _ in 0..MAX_PAGES {
+        let answer = fetch(rows.len()).await?;
+        if let Some(id) = answer["revision"].as_str() {
+            if revision.as_deref().is_some_and(|first| first != id) {
+                return Err(ServiceError::Unreadable(
+                    "Playlist changed while loading".into(),
+                ));
+            }
+            revision = Some(id.to_string());
+        }
         let page = parse_rows(&answer);
-        let total = number(&answer["length"]).unwrap_or(0);
-        let done = page.is_empty();
-        rows.extend(page);
-        if done || rows.len() as i64 >= total {
+        let total = number(&answer["length"]).and_then(|n| usize::try_from(n).ok());
+        let contents = &answer["contents"];
+        let next = rows.len() + page.len();
+        if contents["items"]
+            .as_array()
+            .is_some_and(|items| items.len() != page.len())
+            || number(&contents["pos"]).is_some_and(|pos| pos != rows.len() as i64)
+        {
             break;
         }
+        let complete = match total {
+            Some(count) => next == count,
+            None if contents["truncated"].is_boolean() => contents["truncated"] == false,
+            None => break,
+        };
+        if complete {
+            rows.extend(page);
+            return Ok(rows);
+        }
+        if page.is_empty() || total.is_some_and(|count| next > count) {
+            break;
+        }
+        rows.extend(page);
     }
-    Ok(rows)
+    Err(ServiceError::Unreadable("Incomplete playlist".into()))
+}
+
+/// Sync the same collection the library shows. A playback context can omit saved tracks.
+pub async fn fetch_liked_track_uris(session: &Session) -> anyhow::Result<Vec<String>> {
+    let rows = fetch_liked_rows(session).await?;
+    Ok(rows.into_iter().map(|row| row.uri).collect())
 }
 
 /// Liked Songs, the latest first.
 pub async fn fetch_liked_rows(session: &Session) -> Result<Vec<Row>, ServiceError> {
-    let mut rows: Vec<Row> = Vec::new();
-    let mut next = String::new();
-    for _ in 0..MAX_PAGES {
+    liked_rows(|next| async move {
         let body = json!({
             "username": session.username(),
             "set": "collection",
             "limit": LIKED_PAGE,
             "pagination_token": next,
         });
-        let answer = read_json(
+        read_json(
             &send_to_path(
                 session,
                 Method::POST,
@@ -102,15 +144,41 @@ pub async fn fetch_liked_rows(session: &Session) -> Result<Vec<Row>, ServiceErro
                 Payload::Json(body.to_string().into_bytes()),
             )
             .await?,
-        )?;
-        rows.extend(parse_liked_rows(&answer));
-        match answer["next_page_token"].as_str() {
-            Some(token) if !token.is_empty() && token != next => next = token.to_string(),
-            _ => break,
+        )
+    })
+    .await
+}
+
+/// Only a complete collection may replace the last successful sync.
+async fn liked_rows<F>(fetch: impl Fn(String) -> F) -> Result<Vec<Row>, ServiceError>
+where
+    F: Future<Output = Result<Value, ServiceError>>,
+{
+    let mut rows = Vec::new();
+    let mut next = String::new();
+    let mut visited = HashSet::new();
+    for _ in 0..MAX_PAGES {
+        let answer = fetch(next).await?;
+        if !answer["items"].is_array() {
+            return Err(ServiceError::Unreadable("Missing Liked Songs items".into()));
         }
+        rows.extend(parse_liked_rows(&answer));
+        let token = &answer["next_page_token"];
+        if token.is_null() || token == "" {
+            rows.sort_by_key(|row| std::cmp::Reverse(row.added_at_ms));
+            let mut seen = HashSet::new();
+            rows.retain(|row| seen.insert(row.uri.clone()));
+            return Ok(rows);
+        }
+        next = token
+            .as_str()
+            .filter(|token| visited.insert(token.to_string()))
+            .ok_or_else(|| ServiceError::Unreadable("Invalid Liked Songs page token".into()))?
+            .to_string();
     }
-    rows.sort_by_key(|row| std::cmp::Reverse(row.added_at_ms));
-    Ok(rows)
+    Err(ServiceError::Unreadable(
+        "Too many Liked Songs pages".into(),
+    ))
 }
 
 /// What is known about songs and episodes. The ones Spotify no longer has are missing.
@@ -442,6 +510,77 @@ fn read_json(body: &[u8]) -> Result<Value, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_playlist_check_requires_all_rows_from_one_revision() {
+        let first = json!({
+            "revision": "A", "length": 2,
+            "contents": { "pos": 0, "items": [{ "uri": "spotify:track:a" }] }
+        });
+        let second = json!({
+            "revision": "A", "length": 2,
+            "contents": { "pos": 1, "items": [{ "uri": "spotify:track:b" }] }
+        });
+        let read = async |last: Value| {
+            playlist_rows(|offset| {
+                let page = if offset == 0 { &first } else { &last };
+                std::future::ready(Ok(page.clone()))
+            })
+            .await
+        };
+        assert_eq!(
+            read(second.clone()).await.unwrap()[1].uri,
+            "spotify:track:b"
+        );
+        let mut changed = second;
+        changed["revision"] = json!("B");
+        assert!(read(changed).await.is_err());
+        assert!(
+            read(json!({ "length": 2, "contents": { "items": [] } }))
+                .await
+                .is_err()
+        );
+        assert!(read(first.clone()).await.is_err());
+        let empty = playlist_rows(async |_| Ok(json!({ "length": 0 }))).await;
+        assert!(empty.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn liked_songs_include_every_page_once_with_the_latest_addition_first() {
+        let rows = liked_rows(async |token: String| match token.as_str() {
+            "" => Ok(json!({
+                "items": [
+                    { "uri": "spotify:track:a", "added_at": 2 },
+                    { "uri": "spotify:track:b", "added_at": 1 }
+                ],
+                "next_page_token": "more"
+            })),
+            "more" => Ok(json!({ "items": [
+                { "uri": "spotify:track:b", "added_at": 3 },
+                { "uri": "spotify:track:c", "added_at": 4, "is_removed": true },
+                { "uri": "spotify:track:d", "added_at": 5 }
+            ] })),
+            _ => panic!("unexpected page"),
+        })
+        .await
+        .expect("liked songs");
+        let songs: Vec<_> = rows.iter().map(|row| row.uri.as_str()).collect();
+        assert_eq!(
+            songs,
+            ["spotify:track:d", "spotify:track:b", "spotify:track:a"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_collection_is_not_a_successful_sync() {
+        let repeated = liked_rows(async |_| {
+            Ok(json!({ "items": [{ "uri": "spotify:track:a" }], "next_page_token": "same" }))
+        });
+        assert!(repeated.await.is_err());
+        assert!(liked_rows(async |_| Ok(json!({}))).await.is_err());
+        let empty = liked_rows(async |_| Ok(json!({ "items": [] }))).await;
+        assert!(empty.unwrap().is_empty());
+    }
 
     fn library(items: Value, details: Value) -> Vec<LibraryEntry> {
         let length = items.as_array().map_or(0, Vec::len);

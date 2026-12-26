@@ -413,4 +413,49 @@ describe('PlayerBar', () => {
     act(() => setupBtn!.click());
     expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
   });
+
+  it('closes an open tooltip when the fullscreen bar hides', () => {
+    vi.useFakeTimers();
+    try {
+      const topSlot = document.createElement('div');
+      document.body.appendChild(topSlot);
+      try {
+        render({ immersive: true, immersiveHidden: false, immersiveTopSlot: topSlot });
+
+        const muteTrigger = byLabel('Mute')!.parentElement!;
+        act(() => {
+          const event = new MouseEvent('pointermove', { bubbles: true });
+          Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+          muteTrigger.dispatchEvent(event);
+        });
+        act(() => vi.advanceTimersByTime(200));
+        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Mute (60%)');
+
+        // Bar fades out while cursor is still on the button: tooltip must not hang on screen.
+        render({ immersive: true, immersiveHidden: true, immersiveTopSlot: topSlot });
+        expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+        // Showing the bar again must not resurrect the dismissed tooltip on its own.
+        render({ immersive: true, immersiveHidden: false, immersiveTopSlot: topSlot });
+        expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+        // Same for tooltips on top-right actions portaled into the fullscreen header.
+        const lyricsTrigger = topSlot.querySelector('[aria-label="Show lyrics"]')!.parentElement!;
+        act(() => {
+          const event = new MouseEvent('pointermove', { bubbles: true });
+          Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+          lyricsTrigger.dispatchEvent(event);
+        });
+        act(() => vi.advanceTimersByTime(200));
+        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('Show lyrics');
+
+        render({ immersive: true, immersiveHidden: true, immersiveTopSlot: topSlot });
+        expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+      } finally {
+        topSlot.remove();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

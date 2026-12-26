@@ -15,6 +15,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, ArrowUpRight, Check, ExternalLink, Loader2 } from 'lucide-react';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
+import { TooltipSuppressed } from '@/components/ui/tooltip';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -1074,20 +1075,23 @@ export const PlayerBar = memo(function PlayerBar({
     canMove && (player.restrictions.can_skip_prev || canSeek || Boolean(track));
   const canSkipNext = canMove && (player.restrictions.can_skip_next || Boolean(track));
 
+  const isBarHidden = immersiveHidden && !anyPopoverOpen;
+
   return (
-    <footer
-      aria-label="Playback controls"
-      className={cn(
-        // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
-        'edge-x @container/bar relative w-full shrink-0 select-none transition-opacity duration-500 [contain:layout_style_paint]',
-        immersive
-          ? 'edge-b z-[46] bg-gradient-to-t from-black/45 to-transparent'
-          : // Below it are the sections, except on wide screens.
-            'lg:edge-b z-30 border-t border-[var(--hairline)] bg-[#050507]',
-        // Never fade out from under an open popover.
-        immersiveHidden && !anyPopoverOpen && 'pointer-events-none opacity-0',
-      )}
-    >
+    <TooltipSuppressed suppressed={isBarHidden}>
+      <footer
+        aria-label="Playback controls"
+        className={cn(
+          // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
+          'edge-x @container/bar relative w-full shrink-0 select-none transition-opacity duration-500 [contain:layout_style_paint]',
+          immersive
+            ? 'edge-b z-[46] bg-gradient-to-t from-black/45 to-transparent'
+            : // Below it are the sections, except on wide screens.
+              'lg:edge-b z-30 border-t border-[var(--hairline)] bg-[#050507]',
+          // Never fade out from under an open popover.
+          isBarHidden && 'pointer-events-none opacity-0',
+        )}
+      >
       <AnimatePresence initial={false}>
         {jam && jamState && !jamOpen && onOpenJam && (
           <JamStrip
@@ -2141,6 +2145,7 @@ export const PlayerBar = memo(function PlayerBar({
           </>
         )}
       </PopoverSurface>
-    </footer>
+      </footer>
+    </TooltipSuppressed>
   );
 });

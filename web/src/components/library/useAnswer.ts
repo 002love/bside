@@ -34,9 +34,13 @@ interface Known<T> {
 /**
  * Asks for `url` and keeps it current. `null` asks nothing. Changes made in bside show right away:
  * `changeResource` and `putResource` reach everyone who shows the address, `touchResources` makes
- * them ask again.
+ * them ask again. Use `requireFresh` for answers that decide whether a press adds or removes something.
  */
-export function useAnswer<T>(url: string | null, isValid: Validator<T>): Answer<T> {
+export function useAnswer<T>(
+  url: string | null,
+  isValid: Validator<T>,
+  { requireFresh = false }: { requireFresh?: boolean } = {},
+): Answer<T> {
   const { selfUri, refreshTick } = useLibraryNav();
   const [known, setKnown] = useState<Known<T> | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -58,17 +62,16 @@ export function useAnswer<T>(url: string | null, isValid: Validator<T>): Answer<
         (err: unknown) => {
           if (signal.aborted) return;
           const error = libraryErrorOf(err);
-          // What was deleted does not stay on the page.
-          const isGone = error === 'not_found';
-          if (isGone) forgetResource(url);
+          const discard = requireFresh || error === 'not_found';
+          if (discard) forgetResource(url);
           setKnown((prev) =>
-            prev?.key === key && prev.data && !isGone ? prev : { key, data: null, error },
+            prev?.key === key && prev.data && !discard ? prev : { key, data: null, error },
           );
         },
       );
     // Another attempt and a touch ask the same anew.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, url, isValid, attempt, touched]);
+  }, [key, url, isValid, attempt, touched, requireFresh]);
   useAsking(ask, refreshTick);
 
   const retry = useCallback(() => {
@@ -78,7 +81,7 @@ export function useAnswer<T>(url: string | null, isValid: Validator<T>): Answer<
 
   const own = known?.key === key ? known : null;
   // The cache has changes made here before the server confirms them, but it does not keep all.
-  const data = cached ?? own?.data ?? null;
+  const data = requireFresh && !own?.data ? null : (cached ?? own?.data ?? null);
   const error = data === null ? (own?.error ?? null) : null;
   return { data, error, isLoading: url !== null && data === null && error === null, retry };
 }

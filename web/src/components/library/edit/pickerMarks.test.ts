@@ -106,6 +106,17 @@ describe('a playlist that was pressed', () => {
     expect(sent).toHaveLength(1);
     expect(mark()).toBe(true);
   });
+
+  it('does not undo a song added on another device when an old unchecked row is pressed twice', async () => {
+    know();
+    const done = pickSong(song, LIST, true, false);
+    void pickSong(song, LIST, false, true);
+    await settle();
+    await sent[0].answer({ added: 0, total_songs: 2 });
+    expect(sent).toHaveLength(1);
+    expect(await done).toBe('was-there');
+    expect(mark()).toBe(true);
+  });
 });
 
 describe('while nobody knows where the song is', () => {
