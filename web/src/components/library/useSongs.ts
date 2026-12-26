@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,7 +33,8 @@ import {
   subscribeResources,
   touchedTimes,
 } from '@/lib/resourceCache';
-import type { LibraryErrorCode, Song } from '@/types/library';
+import { showLikedSongs } from '@/lib/savedSongs';
+import { LIKED_SONGS_URI, type LibraryErrorCode, type Song } from '@/types/library';
 
 export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 'retry'> {
   /** As long as the list is, `null` for what is not loaded. `null` before the first answer. */
@@ -153,6 +155,11 @@ export function useSongs(uri: string): Songs {
     () => songsOf({ shown: held.shown, next: null, edits: held.edits }),
     [held.shown, held.edits],
   );
+  const isCurrent = held.shown?.touched === touched;
+  useLayoutEffect(() => {
+    if (uri === LIKED_SONGS_URI && songs) return showLikedSongs(songs, isCurrent);
+  }, [uri, songs, isCurrent]);
+
   const total = held.shown?.first.total ?? 0;
   const shift = held.edits.length;
   const need = useCallback(

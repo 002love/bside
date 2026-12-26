@@ -51,30 +51,26 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
         self.get_with(key, false, ask).await
     }
 
-    /// The same, for whom a guess will do.
-    pub async fn get_or_guess<F, A>(&self, key: K, ask: F) -> Result<Found<V>, LibraryError>
+    /// A write needs a fresh answer. Keep an older one for display only if the check fails.
+    pub async fn refresh<F, A>(&self, key: K, ask: F) -> Result<Arc<V>, LibraryError>
     where
         F: FnOnce() -> A,
         A: Future<Output = Result<V, LibraryError>>,
     {
-        self.get_with(key, true, ask).await
+        Ok(self.get_with(key, true, ask).await?.value)
     }
 
-    async fn get_with<F, A>(
-        &self,
-        key: K,
-        guess_will_do: bool,
-        ask: F,
-    ) -> Result<Found<V>, LibraryError>
+    async fn get_with<F, A>(&self, key: K, refresh: bool, ask: F) -> Result<Found<V>, LibraryError>
     where
         F: FnOnce() -> A,
         A: Future<Output = Result<V, LibraryError>>,
     {
         let place = self.place(key);
         let mut kept = place.lock().await;
-        if let Some(kept) = kept
-            .as_ref()
-            .filter(|kept| Instant::now() < kept.until && (guess_will_do || !kept.is_guess))
+        if !refresh
+            && let Some(kept) = kept
+                .as_ref()
+                .filter(|kept| Instant::now() < kept.until && !kept.is_guess)
         {
             return Ok(Found {
                 value: Arc::clone(&kept.value),
@@ -101,6 +97,7 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
                 *kept = None;
                 Err(ServiceError::NotFound.into())
             }
+            Err(err) if refresh => Err(err),
             Err(err) => kept
                 .as_ref()
                 .map(|kept| Found {
@@ -132,6 +129,14 @@ impl<K: Hash + Eq + Clone, V> Remembered<K, V> {
         change(Arc::make_mut(&mut kept.value));
         kept.is_guess |= is_guess;
         Some(Arc::clone(&kept.value))
+    }
+
+    /// Includes changes made here that are still missing details like row ids.
+    pub fn current_or_guess(&self, key: &K) -> Option<Arc<V>> {
+        let places = self.places.lock().expect("remembered answers");
+        let kept = places.get(key)?.0.try_lock().ok()?;
+        let kept = kept.as_ref()?;
+        (Instant::now() < kept.until).then(|| Arc::clone(&kept.value))
     }
 
     /// Whether there is an answer that is still good, or somebody waits for one right now.

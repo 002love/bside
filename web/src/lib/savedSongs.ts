@@ -19,9 +19,13 @@ interface Known {
   isSaved: boolean;
   /** When it was changed or asked for. */
   at: number;
+  /** An explicit removal wins even while the old list is still on screen. */
+  edited?: boolean;
 }
 
 const known = new Map<string, Known>();
+/** Loaded rows of Liked Songs, including those outside the visible part of a long list. */
+const likedLists = new Set<ReadonlySet<string>>();
 /** Songs with a change on its way to the server, each with the number of its last one. */
 const changing = new Map<string, number>();
 let changes = 0;
@@ -42,6 +46,34 @@ function notify(): void {
   for (const listener of [...listeners]) listener();
 }
 
+function inLikedSongs(uri: string): boolean {
+  for (const list of likedLists) if (list.has(uri)) return true;
+  return false;
+}
+
+/** Share membership with the player and menus. The background sync can lag behind this list. */
+export function showLikedSongs(
+  songs: readonly ({ uri: string } | null)[],
+  isCurrent: boolean,
+): () => void {
+  const list = new Set<string>();
+  const saved = { isSaved: true, at: Date.now() };
+  let changed = false;
+  for (const song of songs) {
+    if (!song || !canSave(song.uri)) continue;
+    list.add(song.uri);
+    const previous = known.get(song.uri);
+    if (changing.has(song.uri) || (!isCurrent && previous?.edited)) continue;
+    if (!previous?.isSaved) changed = true;
+    known.set(song.uri, saved);
+  }
+  likedLists.add(list);
+  if (changed) notify();
+  return () => {
+    likedLists.delete(list);
+  };
+}
+
 const isLiked = (value: unknown): value is { saved: string[] } =>
   value !== null &&
   typeof value === 'object' &&
@@ -52,7 +84,7 @@ function ask(uris: readonly string[]): void {
   if (waiting.size === 0) return;
   gathering ??= setTimeout(() => {
     gathering = null;
-    const all = [...waiting];
+    const all = [...waiting].filter((uri) => !inLikedSongs(uri));
     waiting = new Set();
     for (let start = 0; start < all.length; start += MOST_AT_ONCE) {
       void lookUp(all.slice(start, start + MOST_AT_ONCE));
@@ -69,7 +101,7 @@ async function lookUp(uris: readonly string[]): Promise<void> {
   const saved = new Set(answer.saved);
   for (const uri of uris) {
     // Changed while the answer was on its way, or the server does not have the change yet.
-    if (changing.has(uri) || (known.get(uri)?.at ?? 0) > at) continue;
+    if (inLikedSongs(uri) || changing.has(uri) || (known.get(uri)?.at ?? 0) > at) continue;
     known.set(uri, { isSaved: saved.has(uri), at });
   }
   notify();
@@ -95,7 +127,7 @@ export function endSaving(uris: readonly string[], number: number): string[] {
 
 /** Takes over what is true from now on. */
 export function noteSaved(uris: readonly string[], isSaved: boolean): void {
-  for (const uri of uris) known.set(uri, { isSaved, at: Date.now() });
+  for (const uri of uris) known.set(uri, { isSaved, at: Date.now(), edited: true });
   notify();
 }
 
@@ -107,7 +139,10 @@ export const lookAgain = (uris: readonly string[]): void =>
 export function clearSavedSongs(): void {
   generation += 1;
   known.clear();
+  likedLists.clear();
   changing.clear();
+  if (gathering !== null) clearTimeout(gathering);
+  gathering = null;
   waiting.clear();
   notify();
   ask([...watched.keys()]);

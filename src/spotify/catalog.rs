@@ -4,6 +4,8 @@
 //! ever drops one of them the answer is `ServiceError::Outdated`, and the hash of the current web
 //! player has to be taken over.
 
+use std::collections::{HashSet, VecDeque};
+
 use futures_util::future::try_join_all;
 use http::Method;
 use librespot_core::session::Session;
@@ -67,8 +69,8 @@ const ALBUM_SONGS: usize = 50;
 const LIBRARY_PAGE: usize = 50;
 /// Ends a list that never gets to its own total.
 const MAX_PAGES: usize = 40;
-/// Folders are asked about one by one. Whoever has more of them does without the last ones.
-const MAX_FOLDERS: usize = 40;
+/// Limit concurrent Spotify requests, even for an account with many folders.
+const FOLDERS_AT_ONCE: usize = 4;
 
 /// What the library page of Spotify adds to the bare list of playlists.
 #[derive(Debug, Clone, Default)]
@@ -209,40 +211,9 @@ pub async fn playlist_looks(session: &Session) -> Result<PlaylistLooks, ServiceE
 
 /// The playlists one can change that have the song in them.
 pub async fn holding(session: &Session, song_uri: &str) -> Result<Vec<String>, ServiceError> {
-    let mut held = Vec::new();
-    let mut folders = vec![None];
-    let mut next = 0;
-    while next < folders.len() {
-        let level = &folders[next..];
-        let answers = try_join_all(
-            level
-                .iter()
-                .map(|folder| editable_items(session, song_uri, folder.as_deref())),
-        )
-        .await?;
-        next = folders.len();
-        for item in answers.iter().flatten() {
-            match editable_item(item) {
-                Some(Editable::Holding(uri)) => held.push(uri),
-                Some(Editable::Folder(uri)) if folders.len() <= MAX_FOLDERS => {
-                    folders.push(Some(uri));
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(held)
-}
-
-async fn editable_items(
-    session: &Session,
-    song_uri: &str,
-    folder_uri: Option<&str>,
-) -> Result<Vec<Value>, ServiceError> {
-    let mut found_items: Vec<Value> = Vec::new();
-    for _ in 0..MAX_PAGES {
+    holding_in_folders(|folder_uri, offset| async move {
         let mut variables = json!({
-            "offset": found_items.len(),
+            "offset": offset,
             "limit": LIBRARY_PAGE,
             "textFilter": "",
             "uris": [song_uri],
@@ -250,15 +221,59 @@ async fn editable_items(
         if let Some(folder_uri) = folder_uri {
             variables["folderUri"] = json!(folder_uri);
         }
-        let data = ask(session, EDITABLE, variables).await?;
-        let playlists = found(&data, "/me/editablePlaylists")?;
-        let page = items(playlists, "/items");
-        found_items.extend_from_slice(page);
-        if page.is_empty() || found_items.len() >= total(playlists, found_items.len()) {
-            break;
+        ask(session, EDITABLE, variables).await
+    })
+    .await
+}
+
+/// Visit each folder once. A failed page must not turn the remaining playlists into unchecked rows.
+async fn holding_in_folders<F>(
+    fetch: impl Fn(Option<String>, usize) -> F,
+) -> Result<Vec<String>, ServiceError>
+where
+    F: Future<Output = Result<Value, ServiceError>>,
+{
+    let mut held = Vec::new();
+    let mut seen = HashSet::new();
+    let mut pending = VecDeque::from([(None, 0)]);
+    while !pending.is_empty() {
+        let batch: Vec<_> = pending
+            .drain(..pending.len().min(FOLDERS_AT_ONCE))
+            .collect();
+        let requests = batch
+            .iter()
+            .map(|(uri, offset)| fetch(uri.clone(), *offset));
+        let answers = try_join_all(requests).await?;
+        for ((folder, offset), data) in batch.into_iter().zip(answers) {
+            let playlists = found(&data, "/me/editablePlaylists")?;
+            let page = playlists["items"]
+                .as_array()
+                .ok_or_else(|| ServiceError::Unreadable("Missing editable playlists".into()))?;
+            for item in page {
+                match editable_item(item) {
+                    Some(Editable::Holding(uri)) => held.push(uri),
+                    Some(Editable::Folder(uri)) if seen.insert(uri.clone()) => {
+                        pending.push_back((Some(uri), 0));
+                    }
+                    _ => {}
+                }
+            }
+            let next = offset + page.len();
+            let count = total(playlists, next + usize::from(page.len() == LIBRARY_PAGE));
+            if next < count {
+                if page.is_empty() {
+                    return Err(ServiceError::Unreadable(
+                        "Incomplete editable playlists".into(),
+                    ));
+                }
+                if next >= MAX_PAGES * LIBRARY_PAGE && !playlists["totalCount"].is_u64() {
+                    return Err(ServiceError::Unreadable("Missing playlist count".into()));
+                }
+                pending.push_back((folder, next));
+            }
         }
     }
-    Ok(found_items)
+    Ok(held)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -339,9 +354,10 @@ fn answer_data(body: &[u8]) -> Result<Value, ServiceError> {
         serde_json::from_slice(body).map_err(|err| ServiceError::Unreadable(err.to_string()))?;
     let data = answer["data"].take();
     let problem = text(&answer, "/errors/0/message");
-    // An empty answer without a problem means that there is no such thing. With one it only means
-    // that Spotify could not say.
-    if !data.is_null() && (problem.is_none() || !is_empty(&data)) {
+    // Missing artwork can be ignored. An incomplete list of editable playlists, however,
+    // would make missing entries look like playlists without the song.
+    let partial_ok = data.pointer("/me/editablePlaylists").is_none() && !is_empty(&data);
+    if !data.is_null() && (problem.is_none() || partial_ok) {
         return Ok(data);
     }
     let problem = problem.unwrap_or("it is empty");
@@ -729,6 +745,49 @@ mod tests {
         );
         assert_eq!(item("PseudoPlaylist", "spotify:collection:tracks", true), None);
         assert_eq!(editable_item(&Value::Null), None);
+    }
+
+    #[tokio::test]
+    async fn holding_visits_every_folder_and_page_once_even_with_a_cycle() {
+        let folder = |id: usize| json!({ "item": { "data": { "__typename": "Folder", "uri": format!("folder:{id}") } } });
+        let song = json!({
+            "item": { "data": { "__typename": "Playlist", "uri": "spotify:playlist:last" } },
+            "curates": true
+        });
+        let calls = std::cell::RefCell::new(HashSet::new());
+        let held = holding_in_folders(|uri, offset| {
+            assert!(calls.borrow_mut().insert((uri.clone(), offset)));
+            let (items, count) = match (uri.as_deref(), offset) {
+                (None, 0) => ((0..50).map(folder).collect(), 51),
+                (None, 50) => (vec![folder(50)], 51),
+                (Some("folder:50"), 0) => (vec![folder(51), folder(50)], 2),
+                (Some("folder:51"), 0) => (vec![folder(0), song.clone()], 2),
+                _ => (vec![], 0),
+            };
+            std::future::ready(Ok(json!({
+                "me": { "editablePlaylists": { "items": items, "totalCount": count } }
+            })))
+        })
+        .await
+        .unwrap();
+        assert_eq!(held, ["spotify:playlist:last"]);
+        assert_eq!(calls.borrow().len(), 54);
+    }
+
+    #[tokio::test]
+    async fn incomplete_playlist_checks_are_not_returned_as_empty() {
+        let partial = br#"{"data":{"me":{"editablePlaylists":{"items":[]}}},"errors":[{"message":"timeout"}]}"#;
+        assert!(matches!(
+            answer_data(partial),
+            Err(ServiceError::Unreadable(_))
+        ));
+        for page in [json!({}), json!({ "items": [], "totalCount": 1 })] {
+            let answer = holding_in_folders(|_, _| {
+                std::future::ready(Ok(json!({ "me": { "editablePlaylists": page } })))
+            })
+            .await;
+            assert!(matches!(answer, Err(ServiceError::Unreadable(_))));
+        }
     }
 
     #[test]

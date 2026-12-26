@@ -4,6 +4,7 @@
 //! If it worked, bside takes it over into what it remembers instead of reading everything again;
 //! if it did not, or nobody knows, what it remembers is forgotten and read again.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -58,9 +59,10 @@ impl LibraryHub {
             .await
             .inspect_err(|_| self.rows.forget(&liked))?;
         let now_ms = chrono::Utc::now().timestamp_millis();
-        let changed = self.note_liked(uris.clone(), saved, now_ms).await;
+        let mut changed = self.note_liked(uris.clone(), saved, now_ms).await;
         self.rows
             .change(&liked, false, |rows| {
+                let before = rows.len();
                 if saved {
                     let new = uris
                         .iter()
@@ -70,6 +72,8 @@ impl LibraryHub {
                 } else {
                     rows.retain(|row| !uris.contains(&row.uri));
                 }
+                // A song may already be on the page but not in the last background sync.
+                changed = before.abs_diff(rows.len()) as i64;
             })
             .await;
         self.change_library(&account, |library| {
@@ -210,11 +214,18 @@ impl LibraryHub {
     pub async fn holding(&self, song_uri: &str) -> Result<Vec<String>, LibraryError> {
         check_uri(song_uri, "track").or_else(|_| check_uri(song_uri, "episode"))?;
         self.connected().await?;
+        let asked_at = Instant::now();
         let mut held = self.ask(self.source.holding(song_uri.to_string())).await?;
         held.sort();
         held.dedup();
         let mut moved = self.moved_songs.lock().expect("moved songs");
-        moved.retain(|moved| moved.at.elapsed() < SETTLES_IN);
+        // Once Spotify confirms a change, subsequent edits on another device count right away.
+        moved.retain(|moved| {
+            moved.at.elapsed() < SETTLES_IN
+                && !(moved.song_uri == song_uri
+                    && moved.at <= asked_at
+                    && held.contains(&moved.playlist_uri) == moved.is_in)
+        });
         for moved in moved.iter().filter(|moved| moved.song_uri == song_uri) {
             held.retain(|uri| *uri != moved.playlist_uri);
             if moved.is_in {
@@ -328,21 +339,34 @@ impl LibraryHub {
         check_songs(&songs)?;
         let account = self.connected().await?;
         let _changing = self.changing.lock().await;
-        let rows = self
-            .rows
-            .get_or_guess(uri.to_string(), || {
-                self.ask(self.source.rows(uri.to_string()))
-            })
-            .await?
-            .value;
-        let mut new: Vec<String> = Vec::new();
-        for song in songs {
-            if !new.contains(&song) && rows.iter().all(|row| row.uri != song) {
-                new.push(song);
-            }
+        // A second press can arrive before Spotify shows our own successful addition.
+        let recent: HashSet<_> = self
+            .moved_songs
+            .lock()
+            .expect("moved songs")
+            .iter()
+            .filter(|m| m.playlist_uri == uri && m.is_in && m.at.elapsed() < SETTLES_IN)
+            .map(|m| m.song_uri.clone())
+            .collect();
+        if songs.iter().all(|song| recent.contains(song))
+            && let Some(rows) = self.rows.current_or_guess(&uri.to_string())
+        {
+            return Ok(Added {
+                added: 0,
+                total_songs: rows.len(),
+            });
         }
+        let rows = self.fresh_rows(uri).await?;
+        let mut present: HashSet<_> = rows.iter().map(|row| row.uri.as_str()).collect();
+        let new: Vec<_> = songs
+            .iter()
+            .filter(|song| !recent.contains(*song) && present.insert(song.as_str()))
+            .cloned()
+            .collect();
         let total_songs = rows.len() + new.len();
         if new.is_empty() {
+            self.note_songs(&account, uri, &songs, true, total_songs)
+                .await;
             return Ok(Added {
                 added: 0,
                 total_songs,
@@ -379,11 +403,20 @@ impl LibraryHub {
         let is_picked = |row: &Row| {
             row.uri == song_uri && (row_id.is_none() || row.row_id.as_deref() == row_id)
         };
-        let rows = self
-            .rows_with(uri, |rows| rows.iter().any(is_picked))
-            .await?;
+        let rows = if row_id.is_none() {
+            // The picker means every copy, including rows added on another device.
+            self.fresh_rows(uri).await?
+        } else {
+            self.rows_with(uri, |rows| rows.iter().any(is_picked))
+                .await?
+        };
         let picked: Vec<Row> = rows.iter().filter(|row| is_picked(row)).cloned().collect();
+        let song = [song_uri.to_string()];
         if picked.is_empty() {
+            if row_id.is_none() {
+                self.note_songs(&account, uri, &song, false, rows.len())
+                    .await;
+            }
             return Ok(rows.len());
         }
         self.ask(self.source.remove_rows(uri.to_string(), picked))
@@ -396,7 +429,6 @@ impl LibraryHub {
             .await;
         let left: Vec<&Row> = rows.iter().filter(|row| !is_picked(row)).collect();
         let is_still_in = left.iter().any(|row| row.uri == song_uri);
-        let song = [song_uri.to_string()];
         self.note_songs(&account, uri, &song, is_still_in, left.len())
             .await;
         Ok(left.len())
@@ -590,6 +622,14 @@ impl LibraryHub {
         Ok(answer)
     }
 
+    async fn fresh_rows(&self, uri: &str) -> Result<Arc<Vec<Row>>, LibraryError> {
+        self.rows
+            .refresh(uri.to_string(), || {
+                self.ask(self.source.rows(uri.to_string()))
+            })
+            .await
+    }
+
     /// The rows of a playlist, read again if what is remembered does not fit any more.
     async fn rows_with(
         &self,
@@ -621,7 +661,10 @@ impl LibraryHub {
     ) {
         {
             let mut moved = self.moved_songs.lock().expect("moved songs");
-            moved.retain(|moved| moved.at.elapsed() < SETTLES_IN);
+            moved.retain(|moved| {
+                moved.at.elapsed() < SETTLES_IN
+                    && !(moved.playlist_uri == uri && songs.contains(&moved.song_uri))
+            });
             moved.extend(songs.iter().map(|song| MovedSong {
                 song_uri: song.clone(),
                 playlist_uri: uri.to_string(),

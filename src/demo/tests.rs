@@ -390,6 +390,40 @@ async fn demo_api_endpoints_return_rich_wellformed_data() {
 }
 
 #[tokio::test]
+async fn player_checks_follow_the_loaded_collection_while_the_sync_is_behind() {
+    let (dir, rt) = start_runtime("liked-lookup").await;
+    let app = rt.router(AllowedHosts::default());
+    let db = Database::open(&rt.db_path).unwrap();
+    db.replace_liked_tracks(&["spotify:track:old".into()], 1)
+        .unwrap();
+    let total = get(&app, "/api/library").await["liked_total"]
+        .as_i64()
+        .unwrap();
+    let old = get(&app, "/api/library/liked?uris=spotify:track:old").await;
+    assert_eq!(old["saved"], json!(["spotify:track:old"]));
+    let liked = get(
+        &app,
+        "/api/playlist/songs?uri=spotify:collection:tracks&limit=1",
+    )
+    .await;
+    let song = liked["items"][0]["uri"].as_str().unwrap();
+    let lookup = format!("/api/library/liked?uris={song},spotify:track:old");
+    assert_eq!(get(&app, &lookup).await["saved"], json!([song]));
+    let removed = post(
+        &app,
+        "/api/library/liked",
+        json!({ "uris": [song], "saved": false }),
+    )
+    .await;
+    assert_eq!(removed.0, StatusCode::OK);
+    assert_eq!(get(&app, &lookup).await["saved"], json!([]));
+    assert_eq!(get(&app, "/api/library").await["liked_total"], total - 1);
+    drop(db);
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn the_demo_has_a_library_and_pages_to_go_to() {
     let (dir, rt) = start_runtime("library").await;
     let app = rt.router(AllowedHosts::default());
