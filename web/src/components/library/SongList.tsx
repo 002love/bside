@@ -22,7 +22,7 @@ import { useSongDrag } from '@/components/library/songDrag';
 import { landing } from '@/components/library/songEdits';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
-import { addedAgo, songLength } from '@/components/library/words';
+import { addedAgo, songLength, spotifyPlays } from '@/components/library/words';
 import { PixelEq } from '@/components/PixelEq';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
@@ -38,9 +38,9 @@ export interface SongListProps {
   /**
    * What the rows say.
    * `playlist`: cover, title and artists, album, friends, added, length, under a header line.
-   * `album`: number, title and artists, friends, length, under a header line.
-   * `short`: cover, title, friends, length. For the popular songs of an artist and for search,
-   * where `hasArtists` adds the artists.
+   * `album`: number, title and artists, friends, plays, length, under a header line.
+   * `short`: cover, title, friends, plays, length. For the popular songs of an artist and for
+   * search, where `hasArtists` adds the artists and leaves out the numbers and plays.
    */
   layout: 'playlist' | 'album' | 'short';
   hasArtists?: boolean;
@@ -70,19 +70,36 @@ const COLUMNS = {
     'grid-cols-[24px_minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
     '@min-[420px]/songs:grid-cols-[24px_minmax(0,1fr)_64px_20px_44px] @min-[420px]/songs:gap-4 @min-[420px]/songs:px-3 @min-[420px]/songs:mx-0',
   ),
+  albumPlays: cn(
+    'grid-cols-[24px_minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
+    '@min-[420px]/songs:grid-cols-[24px_minmax(0,1fr)_64px_20px_44px] @min-[420px]/songs:gap-4 @min-[420px]/songs:px-3 @min-[420px]/songs:mx-0',
+    '@min-[500px]/songs:grid-cols-[24px_minmax(0,1fr)_64px_104px_20px_44px]',
+  ),
   ranked: cn(
     'grid-cols-[20px_minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
     '@min-[420px]/songs:grid-cols-[20px_minmax(0,1fr)_64px_20px_44px] @min-[420px]/songs:gap-4 @min-[420px]/songs:px-3 @min-[420px]/songs:-mx-3',
+  ),
+  rankedPlays: cn(
+    'grid-cols-[20px_minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
+    '@min-[420px]/songs:grid-cols-[20px_minmax(0,1fr)_64px_20px_44px] @min-[420px]/songs:gap-4 @min-[420px]/songs:px-3 @min-[420px]/songs:-mx-3',
+    '@min-[500px]/songs:grid-cols-[20px_minmax(0,1fr)_64px_104px_20px_44px]',
   ),
   found: cn(
     'grid-cols-[minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
     '@min-[420px]/songs:grid-cols-[minmax(0,1fr)_64px_20px_44px] @min-[420px]/songs:gap-4 @min-[420px]/songs:px-3 @min-[420px]/songs:-mx-3',
   ),
-} satisfies Record<RowKind, string>;
+};
 
-/** Narrow lists leave these out, in this order: added, album, friends, number. */
+const columnsOf = (kind: RowKind, hasPlays: boolean): string => {
+  if (hasPlays && kind === 'album') return COLUMNS.albumPlays;
+  if (hasPlays && kind === 'ranked') return COLUMNS.rankedPlays;
+  return COLUMNS[kind];
+};
+
+/** Narrow lists leave these out, in this order: added, album, plays, friends, number. */
 const ADDED = 'hidden @min-[820px]/songs:block';
 const ALBUM = 'hidden @min-[640px]/songs:block';
+const PLAYS = 'hidden @min-[500px]/songs:block';
 const FRIENDS = {
   playlist: 'hidden @min-[480px]/songs:flex',
   album: 'hidden @min-[420px]/songs:flex',
@@ -206,6 +223,12 @@ export function SongList({
   const onWait = useWaitingRows(onNeed);
   const [now] = useState(Date.now);
   const kind: RowKind = layout !== 'short' ? layout : hasArtists ? 'found' : 'ranked';
+  const hasPlays = useMemo(
+    () =>
+      (kind === 'album' || kind === 'ranked') &&
+      songs.some((song) => song !== null && song.spotify_plays !== null && song.spotify_plays > 0),
+    [kind, songs],
+  );
   const rowHeight = ROW_HEIGHT[layout];
   const { dragged, rowsRef, onPointerDown, lineRef, labelRef } = useSongDrag({
     songs,
@@ -253,7 +276,7 @@ export function SongList({
 
   return (
     <div className="@container/songs">
-      {layout !== 'short' && <HeaderLine kind={kind} />}
+      {layout !== 'short' && <HeaderLine kind={kind} hasPlays={hasPlays} />}
       <div
         role="list"
         aria-describedby={onMove && hintId}
@@ -276,13 +299,16 @@ export function SongList({
             }}
             renderRow={(index) => {
               const song = songs[index] ?? null;
-              if (!song) return <WaitingRow kind={kind} index={index} onWait={onWait} />;
+              if (!song) {
+                return <WaitingRow kind={kind} hasPlays={hasPlays} index={index} onWait={onWait} />;
+              }
               const isCurrent = isSong(song.uri);
               return (
                 <SongRow
                   song={song}
                   index={index}
                   kind={kind}
+                  hasPlays={hasPlays}
                   now={now}
                   isCurrent={isCurrent}
                   isOn={isCurrent && isPlaying}
@@ -316,19 +342,20 @@ export function SongList({
   );
 }
 
-function HeaderLine({ kind }: { kind: RowKind }) {
+function HeaderLine({ kind, hasPlays }: { kind: RowKind; hasPlays: boolean }) {
   return (
     <div
       aria-hidden="true"
       className={cn(
         'grid h-9 items-center border-b border-white/[0.075] text-[13px] text-[var(--ink-secondary)]',
-        COLUMNS[kind],
+        columnsOf(kind, hasPlays),
       )}
     >
       <span className={cn('justify-center', NUMBER[kind])}>#</span>
       <span>Title</span>
       {kind === 'playlist' && <span className={ALBUM}>Album</span>}
       <span className={FRIENDS[kind]}>Friends</span>
+      {hasPlays && <span className={cn('text-right', PLAYS)}>Plays</span>}
       {kind === 'playlist' && <span className={ADDED}>Added</span>}
       <span />
       {/* Without a pointer there are dots below it instead of lengths. */}
@@ -340,16 +367,18 @@ function HeaderLine({ kind }: { kind: RowKind }) {
 /** The place of a song that is not loaded. */
 function WaitingRow({
   kind,
+  hasPlays,
   index,
   onWait,
 }: {
   kind: RowKind;
+  hasPlays: boolean;
   index: number;
   onWait: (index: number) => () => void;
 }) {
   useEffect(() => onWait(index), [index, onWait]);
   return (
-    <div aria-hidden="true" className={cn('grid h-full items-center', COLUMNS[kind])}>
+    <div aria-hidden="true" className={cn('grid h-full items-center', columnsOf(kind, hasPlays))}>
       <span
         className={cn(
           'justify-center text-[14px] text-[var(--ink-muted)] tabular-nums',
@@ -372,6 +401,7 @@ interface SongRowProps {
   song: Song;
   index: number;
   kind: RowKind;
+  hasPlays: boolean;
   now: number;
   /** In the player, playing or not. */
   isCurrent: boolean;
@@ -390,6 +420,7 @@ const SongRow = memo(function SongRow({
   song,
   index,
   kind,
+  hasPlays,
   now,
   isCurrent,
   isOn,
@@ -429,7 +460,7 @@ const SongRow = memo(function SongRow({
       onContextMenu={hasMenu ? (event) => onMenu(event, song) : undefined}
       className={cn(
         'group/song grid h-full items-center rounded-[8px] text-[14px] select-none',
-        COLUMNS[kind],
+        columnsOf(kind, hasPlays),
         hasMenu
           ? 'has-[:focus-visible]:bg-white/[0.07] hover:bg-white/[0.07]'
           : 'cursor-default opacity-40',
@@ -520,6 +551,19 @@ const SongRow = memo(function SongRow({
       >
         <SongFaces song={song} />
       </span>
+
+      {hasPlays && (
+        <span
+          className={cn(
+            'truncate text-right text-[13px] text-[var(--ink-secondary)] tabular-nums',
+            PLAYS,
+          )}
+        >
+          {song.spotify_plays !== null &&
+            song.spotify_plays > 0 &&
+            spotifyPlays(song.spotify_plays)}
+        </span>
+      )}
 
       {kind === 'playlist' && (
         <span className={cn('min-w-0 text-[13px] text-[var(--ink-secondary)]', ADDED)}>

@@ -9,6 +9,11 @@ export const songCount = (count: number): string =>
 export const playCount = (count: number): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'play' : 'plays'}`;
 
+export const monthlyListeners = (count: number): string =>
+  `${count.toLocaleString('en-US')} monthly ${count === 1 ? 'listener' : 'listeners'}`;
+
+export const spotifyPlays = (count: number): string => count.toLocaleString('en-US');
+
 /** What went into the queue. Of long playlists only the first songs do. */
 export const queuedText = ({ added, total }: { added: number; total: number }): string =>
   added < total

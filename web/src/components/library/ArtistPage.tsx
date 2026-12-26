@@ -11,7 +11,7 @@ import { ThingArt } from '@/components/library/ThingArt';
 import { ThingPage, ThingTop, ThingTopSkeleton } from '@/components/library/ThingTop';
 import { Tile, TileGrid } from '@/components/library/Tile';
 import { useAnswer } from '@/components/library/useAnswer';
-import { playCount, playingNow } from '@/components/library/words';
+import { monthlyListeners, playCount, playingNow } from '@/components/library/words';
 import { artistUrl, isArtistDetails } from '@/lib/libraryApi';
 import type { ArtistDetails } from '@/types/library';
 
@@ -58,6 +58,9 @@ function Artist({ artist }: { artist: ArtistDetails }) {
   );
 
   const line = [
+    artist.monthly_listeners !== null &&
+      artist.monthly_listeners > 0 &&
+      `${monthlyListeners(artist.monthly_listeners)}.`,
     playingNow(
       fans.filter((fan) => fan.live).map((fan) => fan.name),
       'artist',

@@ -2,6 +2,8 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AlbumPage } from '@/components/library/AlbumPage';
+import { ArtistPage } from '@/components/library/ArtistPage';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
@@ -14,7 +16,14 @@ import type { TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { clearResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import type { AvatarMap } from '@/types/api';
-import { LIKED_SONGS_URI, type AlbumCard, type PlaylistDetails, type Song } from '@/types/library';
+import {
+  LIKED_SONGS_URI,
+  type AlbumCard,
+  type AlbumDetails,
+  type ArtistDetails,
+  type PlaylistDetails,
+  type Song,
+} from '@/types/library';
 
 const player = vi.hoisted(() => ({
   track: null as { uri: string } | null,
@@ -209,6 +218,26 @@ describe('SongList', () => {
     )!;
     await fire(go, 'click');
     expect(open.mock.calls).toEqual([['spotify:album:a']]);
+  });
+
+  it('shows play counts only in ranked and album lists that have them', async () => {
+    const withPlays = [testSong('1', { spotify_plays: 1_026_996_905 }), testSong('2')];
+
+    await show(<SongList songs={withPlays} contextUri="spotify:artist:a" layout="short" />);
+    expect(rows()[0].textContent).toContain('1,026,996,905');
+
+    await show(<SongList songs={withPlays} contextUri={ALBUM} layout="album" />);
+    expect(box.textContent).toContain('Plays');
+    expect(rows()[0].textContent).toContain('1,026,996,905');
+
+    await show(<SongList songs={[testSong('1')]} contextUri={ALBUM} layout="album" />);
+    expect(box.textContent).not.toContain('Plays');
+
+    await show(<SongList songs={withPlays} contextUri="spotify:playlist:p" layout="playlist" />);
+    expect(box.textContent).not.toContain('1,026,996,905');
+
+    await show(<SongList songs={withPlays} contextUri={null} layout="short" hasArtists />);
+    expect(box.textContent).not.toContain('1,026,996,905');
   });
 });
 
@@ -630,6 +659,62 @@ describe('PlaylistPage', () => {
     });
     await show(<PlaylistPage uri={uri} />);
     expect(box.textContent).toContain('This playlist is empty.');
+  });
+});
+
+describe('ArtistPage and AlbumPage', () => {
+  const emptyPart = { items: [], offset: 0, total: 0 };
+  const artist: ArtistDetails = {
+    uri: 'spotify:artist:dp',
+    name: 'Daft Punk',
+    image_url: null,
+    monthly_listeners: 28_544_257,
+    is_saved: false,
+    popular: [testSong('1', { name: 'One More Time', spotify_plays: 1_026_996_905 })],
+    albums: emptyPart,
+    singles: emptyPart,
+    compilations: emptyPart,
+    related: [],
+    people: { friends: [], own: null },
+  };
+  const album: AlbumDetails = {
+    uri: 'spotify:album:disc',
+    name: 'Discovery',
+    kind: 'album',
+    artists: [{ uri: 'spotify:artist:dp', name: 'Daft Punk' }],
+    cover_url: null,
+    year: 2001,
+    release_date: '2001-03-12',
+    label: null,
+    copyright: null,
+    artist_image_url: null,
+    songs: [testSong('1', { name: 'One More Time', spotify_plays: 1_026_996_905 })],
+    total_songs: 1,
+    is_saved: false,
+    more_by_artist: [],
+    people: { friends: [], own: null },
+  };
+
+  it('shows monthly listeners and track plays on an artist page, and skips zero or missing listeners', async () => {
+    let shown = artist;
+    vi.stubGlobal('fetch', async () => Response.json(shown));
+
+    await show(<ArtistPage uri={artist.uri} />);
+    expect(box.querySelector('header p')?.textContent).toBe('28,544,257 monthly listeners.');
+    expect(rows()[0].textContent).toContain('1,026,996,905');
+
+    shown = { ...artist, monthly_listeners: 0 };
+    refreshTick += 1;
+    await show(<ArtistPage uri={artist.uri} />);
+    expect(box.querySelector('header p')?.textContent).toBe('');
+  });
+
+  it('shows the plays column on an album page', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(album));
+
+    await show(<AlbumPage uri={album.uri} />);
+    expect(box.textContent).toContain('Plays');
+    expect(rows()[0].textContent).toContain('1,026,996,905');
   });
 });
 
