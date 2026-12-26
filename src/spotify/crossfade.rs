@@ -220,11 +220,9 @@ mod tests {
             queue_next: vec![PlayerQueueItem {
                 uri: next.to_string(),
                 name: next.to_string(),
-                artist_name: String::new(),
-                album_name: None,
-                cover_url: None,
                 duration_ms: Some(LENGTH_MS),
                 item_type: "track".to_string(),
+                ..Default::default()
             }],
             ..PlayerSnapshot::default()
         }

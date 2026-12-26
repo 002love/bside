@@ -69,6 +69,7 @@ function albumTiles(albums: readonly AlbumCard[], artistName: string) {
         name={album.name}
         detail={albumDetail(album)}
         imageUrl={album.cover_url}
+        artists={album.artists}
       />
       <AlbumListener album={album} artistName={artistName} />
     </div>

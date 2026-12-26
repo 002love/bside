@@ -104,15 +104,19 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
     playlist.is_shared && 'Several people add songs.',
     isPlayedNow ??
       (!playlist.is_own && people.own && `You have ${playCount(people.own.plays)} from it.`),
-    !playlist.is_own && playlist.is_saved && 'In your library.',
   ];
 
   return (
     <ThingPage>
       <ThingTop
-        uri={uri}
-        name={name}
-        playlist={playlist}
+        thing={{
+          uri,
+          name,
+          playlist,
+          imageUrl: playlist.image_url,
+          isKept: playlist.is_saved,
+          isPage: true,
+        }}
         front={
           <ThingArt
             kind={isDj ? 'dj' : isLiked ? 'liked' : 'playlist'}

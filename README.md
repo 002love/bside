@@ -5,7 +5,7 @@
 <h1 align="center">bside</h1>
 
 <p align="center">
-  See what your friends play on Spotify, and listen along with one click.<br />
+  A Spotify player built around your friends.<br />
   Free, open source, runs on your own computer.
 </p>
 
@@ -16,37 +16,49 @@
   <a href="https://github.com/002love/bside/discussions"><b>Discussions</b></a>
 </p>
 
+https://github.com/user-attachments/assets/5cf2d92c-1dfc-4c8f-a84b-3a9d02138f18
+
 <p align="center">
-  <img src="docs/assets/screenshots/on-air.png" alt="Five friends playing music right now. Each one is a record with a Listen along button, and the player at the bottom follows maya." />
+  <img src="docs/assets/screenshots/album.png" alt="An album in bside. Four friends who listen to it sit on the rim of its record, and maya, who is playing it right now, has a ring around her picture." />
 </p>
 
-Spotify shows you the one song a friend is on. bside remembers all of them: who played what, when and how often. The [live demo](https://bside.dentry.rocks) runs in your browser with made-up friends, so you can click around before you install anything.
+Your whole Spotify library, and your friends in it. Every album, artist and playlist shows who else listens to it, and who does right now. The [live demo](https://bside.dentry.rocks) runs in your browser with made-up friends, so you can click around before you install anything.
 
 ## Listen along
 
-Press the button under a friend and your Spotify jumps to the same song at the same second. When they skip or pause, so do you.
+See what everyone is playing. Press the button under a friend, and you hear the same song at the same second. When they skip or pause, so do you.
+
+<img src="docs/assets/screenshots/friends.png" alt="Six friends playing music right now. Each one is a record with a Listen along button." />
 
 ## Hear it together
 
-Start a Jam, send a friend the link, and you both hear the same song at the same time, each in your own Spotify. Everyone can skip and add songs to one queue. [How a Jam works](docs/jam.md)
+Start a Jam, send a friend the link, and you both hear the same song at the same time, each with your own Spotify. Everyone can skip and add songs to one queue. [How a Jam works](docs/jam.md)
 
 <img src="docs/assets/screenshots/jam.png" alt="A Jam with three people in sync: the cover of the song, the people who listen, and the songs they added" />
 
-## Rebuild private playlists
+## Your whole library
 
-Spotify won't show you what is in a friend's private playlist. bside collects the songs they play from it, and their Liked Songs too. Export the result as Spotify links, M3U8, CSV or JSON.
+Liked Songs, playlists with folders, albums, artists, search and the DJ. Save songs and make your own playlists, and you find them in Spotify's apps too. There are two looks: with your library on the left, like here, or with a big record, like at the top.
 
-<img src="docs/assets/screenshots/playlists-rebuild.png" alt="A friend's private playlist called do not disturb, put together from 141 plays" />
+<img src="docs/assets/screenshots/library.png" alt="The library with Liked Songs, the DJ, playlists, folders and albums" />
 
-## Find out who shares your taste
+## Lyrics that move with the song
 
-You get a match score with every friend, songs of theirs you haven't heard yet, and a list of who found the good stuff first.
+The light behind the words follows the drums, the chords and the drops, in the colors of the cover. Too much? There is a calm version, and you can turn it off.
 
-<img src="docs/assets/screenshots/overlap.png" alt="Friends ranked by how well their taste matches yours, and a list of trendsetters" />
+<img src="docs/assets/screenshots/lyrics.jpg" alt="The fullscreen player with the cover on the left and the lyrics on the right. The line that is being sung fills up with white." />
 
-## See your own habits
+## Play without the Spotify app
 
-Top songs and artists, streaks, skips, and the hours when you really listen. Over the last week, month or all time.
+The desktop app can play music by itself, up to lossless. It uses Soloist, Spotify's own player for Macs with an Apple chip, Windows and Linux. bside gets it from Spotify and shows you where to find the key it needs. Without it, bside controls the Spotify you have open. [More about it](docs/features.md#music-from-bside-itself)
+
+## Every play, kept
+
+Spotify shows you the one song a friend is on. bside remembers all of them, and builds a playlist out of what they played, even from their private playlists and Liked Songs. Export it as Spotify links, M3U8, CSV or JSON.
+
+<img src="docs/assets/screenshots/playlists-rebuild.png" alt="A friend's private playlist called focus mode, put together from 305 plays" />
+
+It keeps your own plays too: top songs and artists, streaks, skips, and the hours when you really listen. And it tells you how well your taste matches that of every friend.
 
 <img src="docs/assets/screenshots/heatmap.png" alt="Listening statistics for the last seven days with a heatmap by day and hour" />
 
@@ -105,6 +117,7 @@ sudo pacman -U bside-x86_64-linux.pkg.tar.zst
 - Your history stays in one file on your computer. There is no telemetry. A few features do talk to other servers, and [this page](docs/privacy.md) lists every one of them.
 - You sign in on Spotify's own page. No cookies to copy, no developer app to register.
 - bside uses Spotify's internal interfaces through [librespot](https://github.com/librespot-org/librespot). They are not official and can change at any time.
+- bside is an independent project. It is not made, supported or approved by Spotify.
 
 ## Guides
 

@@ -271,12 +271,17 @@ export interface TrackContextMenuTarget {
   /** Where "Go to" leads. Entries without an address are left out. */
   artists?: readonly { uri: string; name: string }[];
   album?: { uri: string; name: string } | null;
-  /** How to play it, where something follows after it. Otherwise it is played alone. */
-  onPlay?: () => void;
+  /**
+   * How to play it, where something follows after it. Otherwise it is played alone. Null for the
+   * queue of a Jam, where it has its turn and nobody can play it by itself.
+   */
+  onPlay?: (() => void) | null;
   /** What the list says that the song comes from. Without it the menu looks it up. */
   isSaved?: boolean | null;
   /** Only in lists of a playlist the account may change. */
   onRemoveFromPlaylist?: () => void;
+  /** Only for songs in the queue that somebody put there. */
+  onRemoveFromQueue?: () => void;
   onOpenFriend?: (userUri: string) => void;
   onSelectPlaylist?: (contextUri: string) => void;
 }
@@ -329,7 +334,7 @@ export function TrackContextMenu({
     const isThisTrack = Boolean(trackUri && player.track?.uri === trackUri);
     const isThisPlaying = isThisTrack && player.isPlaying && !player.isPaused;
 
-    if (trackUri) {
+    if (trackUri && target.onPlay !== null) {
       songItems.push({
         type: 'item',
         id: 'play-pause',
@@ -397,6 +402,16 @@ export function TrackContextMenu({
         label: 'Remove from this playlist',
         icon: <CircleMinus />,
         onSelect: target.onRemoveFromPlaylist,
+      });
+    }
+
+    if (target.onRemoveFromQueue) {
+      songItems.push({
+        type: 'item',
+        id: 'remove-from-queue',
+        label: 'Remove from queue',
+        icon: <CircleMinus />,
+        onSelect: target.onRemoveFromQueue,
       });
     }
 

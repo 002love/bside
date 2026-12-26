@@ -14,7 +14,7 @@ use librespot_core::{
 use librespot_protocol::{
     connect::{Cluster, DeviceInfo, SetVolumeCommand},
     devices::DeviceType,
-    player::{ProvidedTrack, Restrictions},
+    player::{PlayerState, ProvidedTrack, Restrictions},
 };
 use protobuf::Message;
 use serde::{Deserialize, Serialize};
@@ -26,12 +26,15 @@ use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
     normalize_context_uri,
 };
+use super::own_observer::read_cluster;
 use super::realtime::percent_encode_path_segment;
 use super::service::ServiceError;
 use crate::library::model::LIKED_SONGS_URI;
 
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
 const MAX_QUEUE_NEXT_ITEMS: usize = 20;
+/// The whole queue goes to the player with every change of it.
+pub const MAX_QUEUED_AT_ONCE: usize = 100;
 /// How long after the expected end of a song the news of the next one may take.
 const NEWS_MS: i64 = 2_000;
 
@@ -97,15 +100,23 @@ pub struct PlayerContext {
     pub image_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerQueueItem {
     pub uri: String,
     pub name: String,
     pub artist_name: String,
+    /// The artists with their addresses, as far as they are known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<NamedUri>,
     pub album_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_uri: Option<String>,
     pub cover_url: Option<String>,
     pub duration_ms: Option<i64>,
     pub item_type: String,
+    /// Its place in the queue, to take it out again. Only for what somebody put there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_id: Option<String>,
 }
 
 /// How Spotify got to a track.
@@ -597,14 +608,7 @@ fn parse_current_track(track: &ProvidedTrack, state_duration_ms: i64) -> Option<
         .map(String::as_str)
         .map(str::trim)
         .unwrap_or_default();
-    let album_uri = if !track.album_uri.trim().is_empty() {
-        track.album_uri.trim()
-    } else {
-        meta.get("album_uri")
-            .map(String::as_str)
-            .map(str::trim)
-            .unwrap_or_default()
-    };
+    let album_uri = album_uri_of(track);
     let album = if !album_name.is_empty() || !album_uri.is_empty() {
         Some(NamedUri {
             uri: album_uri.to_string(),
@@ -641,6 +645,15 @@ fn parse_current_track(track: &ProvidedTrack, state_duration_ms: i64) -> Option<
         item_type,
         spotify_url,
     })
+}
+
+/// Empty if it is not known.
+fn album_uri_of(track: &ProvidedTrack) -> &str {
+    let in_metadata = || track.metadata.get("album_uri").map_or("", |uri| uri.trim());
+    match track.album_uri.trim() {
+        "" => in_metadata(),
+        uri => uri,
+    }
 }
 
 fn track_source(track: &ProvidedTrack) -> TrackSource {
@@ -694,14 +707,18 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         "track".to_string()
     };
 
+    let some = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
     Some(PlayerQueueItem {
         uri: uri.to_string(),
         name,
         artist_name,
+        artists,
         album_name,
+        album_uri: some(album_uri_of(track)),
         cover_url,
         duration_ms,
         item_type,
+        queue_id: some(track.uid.trim()).filter(|_| track_source(track) == TrackSource::Queue),
     })
 }
 
@@ -1091,6 +1108,67 @@ pub fn build_add_to_queue_command_json(track_uri: &str, now_ms: i64) -> Value {
     })
 }
 
+/// A song in the queue: its place there and its address.
+pub type QueuedSong = (String, String);
+
+/// The player is told its whole queue. Without the revision it would not know which one is meant.
+fn build_set_queue_command_json(state: &PlayerState, next: Vec<Value>, now_ms: i64) -> Value {
+    let prev: Vec<Value> = state.prev_tracks.iter().map(queue_track_json).collect();
+    json!({
+        "command": {
+            "endpoint": "set_queue",
+            "next_tracks": next,
+            "prev_tracks": prev,
+            "queue_revision": state.queue_revision,
+            "logging_params": {
+                "command_initiated_time": now_ms
+            }
+        }
+    })
+}
+
+fn queue_track_json(track: &ProvidedTrack) -> Value {
+    json!({
+        "uri": track.uri,
+        "uid": track.uid,
+        "provider": track.provider,
+        "metadata": track.metadata,
+    })
+}
+
+fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
+    track_source(track) == TrackSource::Queue
+        && songs.iter().any(|(id, uri)| *id == track.uid && *uri == track.uri)
+}
+
+/// The queue without `unwanted` and with `new` behind the songs that somebody put there before.
+/// `None` if that is what it is already.
+fn build_queue_change_json(
+    state: &PlayerState,
+    unwanted: &[QueuedSong],
+    new: &[String],
+    now_ms: i64,
+) -> Option<Value> {
+    let left: Vec<&ProvidedTrack> = state
+        .next_tracks
+        .iter()
+        .filter(|track| !is_among(track, unwanted))
+        .collect();
+    if left.len() == state.next_tracks.len() && new.is_empty() {
+        return None;
+    }
+    let queued = left
+        .iter()
+        .take_while(|track| track_source(track) == TrackSource::Queue)
+        .count();
+    let mut next: Vec<Value> = left.into_iter().map(queue_track_json).collect();
+    let new = new.iter().map(|uri| {
+        json!({ "uri": uri, "provider": "queue", "metadata": { "is_queued": "true" } })
+    });
+    next.splice(queued..queued, new);
+    Some(build_set_queue_command_json(state, next, now_ms))
+}
+
 fn map_librespot_error(context: &str, err: LibrespotError) -> PlayerError {
     let code = match err.kind {
         ErrorKind::Unauthenticated => PlayerErrorCode::Unauthenticated,
@@ -1421,6 +1499,42 @@ pub async fn add_to_queue(
     send_connect_command(session, target_device_id, &payload).await
 }
 
+/// Takes `unwanted` out of the queue of the active device and puts `new` into it.
+pub async fn change_queue(
+    session: &Session,
+    unwanted: &[QueuedSong],
+    new: &[String],
+) -> Result<(), PlayerError> {
+    let cluster = read_cluster(session)
+        .await
+        .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    let state = cluster.player_state.as_ref();
+    let Some(state) = state.filter(|state| {
+        !cluster.active_device_id.trim().is_empty() && state.track.is_some()
+    }) else {
+        // An empty player has nothing in its queue either.
+        if new.is_empty() {
+            return Ok(());
+        }
+        return Err(PlayerError::command_failed(
+            "Nothing plays right now, so there is no queue yet. Play something first.",
+        ));
+    };
+    let Some(payload) =
+        build_queue_change_json(state, unwanted, new, Utc::now().timestamp_millis())
+    else {
+        return Ok(());
+    };
+    if let Some(restrictions) = state.restrictions.as_ref()
+        && !restrictions.disallow_set_queue_reasons.is_empty()
+    {
+        return Err(PlayerError::command_failed(
+            "Spotify does not let the queue be changed right now",
+        ));
+    }
+    send_connect_command(session, &cluster.active_device_id, &payload).await
+}
+
 pub async fn transfer(
     session: &Session,
     target_device_id: &str,
@@ -1686,6 +1800,83 @@ mod tests {
             let snap = cluster_to_player_snapshot(&playing(provider), "self", 1);
             assert_eq!(snap.source, source, "{provider}");
         }
+    }
+
+    /// `[("queue", "a")]` is a song called `a` that somebody put into the queue.
+    fn state_with(songs: &[(&str, &str)]) -> PlayerState {
+        let tracks = songs.iter().map(|(provider, name)| ProvidedTrack {
+            provider: provider.to_string(),
+            uid: format!("id-{name}"),
+            ..sample_provided_track(&format!("spotify:track:{name}"), name, "Somebody")
+        });
+        PlayerState {
+            next_tracks: tracks.collect(),
+            prev_tracks: vec![sample_provided_track("spotify:track:before", "Before", "Somebody")],
+            queue_revision: "123".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn songs_go_into_the_queue_and_out_of_it_and_the_rest_stays() {
+        let state = state_with(&[
+            ("queue", "a"),
+            ("queue", "b"),
+            ("context", "c"),
+            ("context", "d"),
+        ]);
+        let song = |name: &str| (format!("id-{name}"), format!("spotify:track:{name}"));
+        let after = |unwanted: &[QueuedSong], new: &[String]| {
+            let command = build_queue_change_json(&state, unwanted, new, 1)?;
+            assert_eq!(command["command"]["endpoint"], "set_queue");
+            assert_eq!(command["command"]["queue_revision"], "123");
+            assert_eq!(
+                command["command"]["prev_tracks"][0]["uri"],
+                "spotify:track:before"
+            );
+            let next = command["command"]["next_tracks"].as_array()?.iter();
+            let names = next.map(|track| {
+                let name = track["uri"].as_str().unwrap().rsplit(':').next().unwrap();
+                format!("{name} {}", track["provider"].as_str().unwrap())
+            });
+            Some(names.collect::<Vec<_>>())
+        };
+        assert_eq!(
+            after(&[song("a")], &[]).unwrap(),
+            ["b queue", "c context", "d context"]
+        );
+        // New ones come behind those that wait already, and before the playlist.
+        let new = ["spotify:track:x", "spotify:track:y"].map(str::to_string);
+        assert_eq!(
+            after(&[song("b")], &new).unwrap(),
+            ["a queue", "x queue", "y queue", "c context", "d context"]
+        );
+        // The playlist itself is not a queue, and a place that has another song now is not meant.
+        assert!(after(&[song("c")], &[]).is_none());
+        let another = ("id-a".to_string(), "spotify:track:b".to_string());
+        assert!(after(&[another], &[]).is_none());
+
+        let kept = &build_queue_change_json(&state, &[], &new, 1).unwrap()["command"]["next_tracks"];
+        assert_eq!(kept[0]["uid"], "id-a");
+        assert_eq!(kept[0]["metadata"]["title"], "a");
+        assert_eq!(kept[2]["metadata"]["is_queued"], "true");
+    }
+
+    #[test]
+    fn a_song_in_the_queue_knows_its_place_and_where_it_comes_from() {
+        let cluster = Cluster {
+            player_state: MessageField::some(state_with(&[("queue", "a"), ("context", "b")])),
+            ..Default::default()
+        };
+        let snap = cluster_to_player_snapshot(&cluster, "self", 1);
+        let [queued, planned] = &snap.queue_next[..] else {
+            panic!("{:?}", snap.queue_next);
+        };
+        assert_eq!(queued.queue_id.as_deref(), Some("id-a"));
+        assert_eq!(planned.queue_id, None);
+        assert_eq!(queued.artists[0].name, "Somebody");
+        assert!(queued.artists[0].uri.starts_with("spotify:artist:"));
+        assert!(queued.album_uri.as_ref().unwrap().starts_with("spotify:album:"));
     }
 
     #[test]

@@ -5,7 +5,20 @@ import {
   removeEntry,
   renameEntry,
 } from '@/lib/arrange';
-import { isLibrary, LIBRARY_URL, playlistSongsUrl, playlistUrl } from '@/lib/libraryApi';
+import {
+  albumUrl,
+  allPlaylists,
+  artistUrl,
+  isAlbumDetails,
+  isArtistDetails,
+  isLibrary,
+  isPlaylistDetails,
+  isSaved,
+  LIBRARY_URL,
+  playlistSongsUrl,
+  playlistUrl,
+  SAVED_URL,
+} from '@/lib/libraryApi';
 import {
   changeResource,
   forgetResource,
@@ -15,10 +28,17 @@ import {
   touchResources,
 } from '@/lib/resourceCache';
 import { beginSaving, endSaving, lookAgain, noteSaved, savedSong } from '@/lib/savedSongs';
-import { LIKED_SONGS_URI, type Library, type PlaylistCard } from '@/types/library';
+import {
+  LIKED_SONGS_URI,
+  type Library,
+  type NamedUri,
+  type PlaylistCard,
+  type Saved,
+} from '@/types/library';
 
 /*
- * Every change of Liked Songs, playlists, folders and pins. All of them show in the whole app at
+ * Every change of Liked Songs, playlists, folders and pins, and of the albums, artists and playlists
+ * of others that the account keeps. All of them show in the whole app at
  * once, and what the server refuses goes back to what is true. They reject then, so whoever calls
  * one ends it with `.catch(tellProblem)` or says it in place.
  */
@@ -39,6 +59,7 @@ let line: Promise<unknown> = Promise.resolve();
 /** Changes that are running or waiting for their turn. */
 let pending = 0;
 let isLibraryDue = false;
+let isSavedDue = false;
 
 /** Runs changes one after another, in the order they were made. */
 function inTurn<T>(run: () => Promise<T>): Promise<T> {
@@ -50,6 +71,7 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
     if (pending > 0) return;
     holdResource(LIBRARY_URL, false);
     if (isLibraryDue) refreshLibrary();
+    if (isSavedDue) refreshSaved();
   });
   line = result.catch(() => {});
   return result;
@@ -62,6 +84,12 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
 function refreshLibrary(): void {
   isLibraryDue = pending > 0;
   if (!isLibraryDue) touchResources(LIBRARY_URL);
+}
+
+/** The same for saved albums and followed artists. */
+function refreshSaved(): void {
+  isSavedDue = pending > 0;
+  if (!isSavedDue) touchResources(SAVED_URL);
 }
 
 const changeLibrary = (change: (library: Library) => Library): void =>
@@ -154,6 +182,93 @@ export async function deletePlaylist(uri: string): Promise<void> {
   }));
   forgetResource(playlistUrl(uri));
   forgetResource(playlistSongsUrl(uri, 0));
+}
+
+/** An album, an artist or a playlist of somebody, with what is known of it where it was shown. */
+export interface Keepable {
+  uri: string;
+  name: string;
+  imageUrl: string | null;
+  /** Who made it, if it is an album. */
+  artists?: readonly NamedUri[];
+  playlist?: PlaylistCard;
+}
+
+/** A playlist of somebody, as far as it is known. Nobody asks for one's own like that. */
+export const plainCard = ({ uri, name, imageUrl }: Keepable): PlaylistCard => ({
+  uri,
+  name,
+  image_url: imageUrl,
+  owner: null,
+  total_songs: null,
+  is_own: false,
+  can_edit: false,
+  added_at_ms: null,
+});
+
+/** Puts an album, an artist or a playlist of somebody into the library, or takes it out. */
+export const keepThing = (thing: Keepable, isKept: boolean): Promise<void> =>
+  thing.uri.startsWith('spotify:playlist:')
+    ? keepPlaylist(thing, isKept)
+    : keepInSaved(thing, isKept);
+
+async function keepPlaylist(thing: Keepable, isKept: boolean): Promise<void> {
+  const { uri } = thing;
+  changeResource(playlistUrl(uri), isPlaylistDetails, (page) => ({ ...page, is_saved: isKept }));
+  try {
+    await arrange<{ library: Library | null }>(
+      '/api/library/keep',
+      { uri, kept: isKept },
+      ({ library }) => library,
+      (library) => {
+        if (!isKept) return { ...library, entries: removeEntry(library.entries, uri) };
+        if (allPlaylists(library.entries).some((card) => card.uri === uri)) return library;
+        const card = thing.playlist ?? plainCard(thing);
+        return { ...library, entries: [{ ...card, type: 'playlist' }, ...library.entries] };
+      },
+    );
+  } finally {
+    touchResources(playlistUrl(uri));
+  }
+}
+
+async function keepInSaved(thing: Keepable, isKept: boolean): Promise<void> {
+  const { uri } = thing;
+  const isArtist = uri.startsWith('spotify:artist:');
+  const pageUrl = isArtist ? artistUrl(uri) : albumUrl(uri);
+  if (isArtist) {
+    changeResource(pageUrl, isArtistDetails, (page) => ({ ...page, is_saved: isKept }));
+  } else {
+    changeResource(pageUrl, isAlbumDetails, (page) => ({ ...page, is_saved: isKept }));
+  }
+  changeResource(SAVED_URL, isSaved, (saved) => withThing(saved, thing, isKept));
+  try {
+    await inTurn(() => sendChange('/api/library/keep', { uri, kept: isKept }));
+  } finally {
+    touchResources(pageUrl);
+    refreshSaved();
+  }
+}
+
+/** What was saved last comes first. */
+function withThing(saved: Saved, thing: Keepable, isKept: boolean): Saved {
+  const { uri, name, imageUrl, artists = [] } = thing;
+  if (uri.startsWith('spotify:artist:')) {
+    const others = saved.artists.filter((card) => card.uri !== uri);
+    const card = { uri, name, image_url: imageUrl };
+    return { ...saved, artists: isKept ? [card, ...others] : others };
+  }
+  const others = saved.albums.filter((card) => card.uri !== uri);
+  // The rest comes with the next answer.
+  const card = {
+    uri,
+    name,
+    kind: 'album' as const,
+    artists: [...artists],
+    cover_url: imageUrl,
+    year: null,
+  };
+  return { ...saved, albums: isKept ? [card, ...others] : others };
 }
 
 /** Says how many were added: songs the playlist has are left out. */

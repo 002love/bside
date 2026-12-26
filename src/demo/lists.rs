@@ -38,6 +38,8 @@ pub struct State {
     pub lists: Vec<OwnList>,
     /// The latest first, with the moment they were saved.
     pub liked: Vec<(usize, i64)>,
+    /// Albums, artists and playlists of others that were kept or taken out here, the latest first.
+    kept: Vec<(String, bool)>,
     next_id: usize,
     changed_at: Option<Instant>,
     /// How often everything started over.
@@ -102,6 +104,27 @@ impl OwnLists {
                 true => {}
             }
         }
+    }
+
+    pub fn keep(&self, uri: String, kept: bool) {
+        let mut state = self.change();
+        state.kept.retain(|(known, _)| *known != uri);
+        state.kept.insert(0, (uri, kept));
+    }
+
+    pub fn is_changed(&self, uri: &str) -> bool {
+        self.read().kept.iter().any(|(changed, _)| changed == uri)
+    }
+
+    /// What was kept here, the latest first, and then what is still there of `before`.
+    pub fn kept(&self, before: Vec<String>) -> Vec<String> {
+        let before: Vec<String> = before
+            .into_iter()
+            .filter(|uri| !self.is_changed(uri))
+            .collect();
+        let state = self.read();
+        let new = state.kept.iter().filter(|(_, kept)| *kept);
+        new.map(|(uri, _)| uri.clone()).chain(before).collect()
     }
 
     pub fn create(&self, name: String) -> Result<OwnList, ServiceError> {
@@ -189,6 +212,7 @@ impl State {
         let mut state = Self {
             lists: Vec::new(),
             liked: Vec::new(),
+            kept: Vec::new(),
             next_id: 0,
             changed_at: None,
             round: 0,
@@ -200,6 +224,7 @@ impl State {
     fn start_over(&mut self, cat: &Catalog) {
         self.round += 1;
         self.changed_at = None;
+        self.kept.clear();
         self.fill(cat);
     }
 

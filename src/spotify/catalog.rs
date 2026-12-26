@@ -181,14 +181,14 @@ pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, S
 
 /// The albums and artists the account keeps.
 pub async fn saved(session: &Session) -> Result<Saved, ServiceError> {
-    let mut saved = Saved::default();
-    for item in library_items(session, "Albums").await? {
-        saved.albums.extend(album_card(&item));
-    }
-    for item in library_items(session, "Artists").await? {
-        saved.artists.extend(artist_card(&item));
-    }
-    Ok(saved)
+    let (albums, artists) = tokio::try_join!(
+        library_items(session, "Albums"),
+        library_items(session, "Artists")
+    )?;
+    Ok(Saved {
+        albums: albums.iter().filter_map(album_card).collect(),
+        artists: artists.iter().filter_map(artist_card).collect(),
+    })
 }
 
 /// Pictures and names of owners, which the list of playlists itself does not have.

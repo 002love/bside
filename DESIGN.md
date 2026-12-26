@@ -6,7 +6,7 @@
 ### Structure
 - Four sections, defined in `web/src/components/shell/sections.ts`: **Home**, **Friends** (Everyone, Activity), **Library** (All, Playlists, Albums, Artists, From friends, History), **You** (Stats, Taste match). They are in the left panel on a computer and in the bottom tabs on phones. New features go into one of them, not next to them. Artists, albums and playlists have pages of their own, which belong to Library.
 - **Home** is one's own music to go on with, one row of friends who play, and what they all play this week. It has no numbers and no feed: those are in Friends and You.
-- **Friends** is everyone at once, those who play as records on top. A person has a page like an artist, with their picture on the record (`friend/FriendTop.tsx`).
+- **Friends** is everyone at once, those who play as records on top. A person has a page like an artist, with their picture on the record (`friend/FriendTop.tsx`). Next to the record are two groups and nothing on a line of its own: who they are, then the song with what it is played from. How much of it has played runs down the free half of the rim, not in a bar. Their profile in Spotify is behind the three dots, and a line without anything to say is not there at all.
 - Listen along, Jam and Party queue are actions. They start from a friend, from Home or from the player, and appear in the left panel only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press.
 - A room shows people and music. Everything that can be set about it, and its end, waits behind three dots (`room/RoomMenu.tsx`). Its start page has no settings either.
 - A link from outside, such as the invitation to a Jam (`/jam?link=…`, `bside://jam?link=…`), opens a question with one main button over the page. Any website can open such a link, so it never does anything by itself, asks no server that this bside does not use anyway, and ignores a click in its first moments.
@@ -40,6 +40,8 @@
 
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
+- The same plus is on the page of an album, an artist and somebody else's playlist (`KeepButton`). It keeps the thing in the library, and a press on the check takes it out again. No words on the page repeat what the sign says.
+- A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`.
 - Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
 - Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
 - Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).

@@ -26,6 +26,7 @@ const song = (id: string) => ({
 
 const play = vi.fn();
 const refresh = vi.fn(() => Promise.resolve(null));
+const removeFromQueue = vi.fn();
 let player: Record<string, unknown>;
 const listenAlong = {
   isFollowing: (uri: string) => uri === 'spotify:user:maya',
@@ -123,6 +124,8 @@ const rightClick = (el: Element | undefined) =>
   act(async () => void el!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
 const menu = () =>
   [...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent!.trim());
+const choose = (label: string) =>
+  click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === label));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -135,6 +138,7 @@ beforeEach(() => {
     track: null,
     play,
     refresh,
+    removeFromQueue,
   };
   people = { liveFriends: [], friends: [], avatarMap: {} };
   history = [record(2, 4), record(1, 90)];
@@ -211,6 +215,39 @@ describe('the queue', () => {
     expect(play).not.toHaveBeenCalled();
   });
 
+  it('takes out what somebody added, with the cross and from the menu', async () => {
+    const nights = {
+      ...song('Nights'),
+      queue_id: 'q7',
+      artists: [{ uri: 'spotify:artist:f', name: 'Frank Ocean' }],
+      album_name: 'Blonde',
+      album_uri: 'spotify:album:b',
+    };
+    player = { ...player, queueNext: [nights, song('Myth')] };
+    await render('queue');
+    // It follows by itself.
+    expect(named('Remove Myth from the queue')).toBeNull();
+    await click(named('Remove Nights from the queue'));
+    const gone = { queue_id: 'q7', track_uri: 'spotify:track:Nights' };
+    expect(removeFromQueue).toHaveBeenLastCalledWith(gone);
+
+    await rightClick(button('Nights'));
+    expect(menu()).toEqual([
+      'Play',
+      'Add to queue',
+      'Add to playlist',
+      'Save to Liked Songs',
+      'Remove from queue',
+      'Go to Frank Ocean',
+      'Go to Blonde',
+      'Open in Spotify',
+      'Copy Spotify link',
+    ]);
+    await choose('Remove from queue');
+    expect(removeFromQueue).toHaveBeenCalledTimes(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it('looks for news whenever it is shown', async () => {
     await render('friends');
     expect(refresh).not.toHaveBeenCalled();
@@ -256,17 +293,30 @@ describe('the queue', () => {
       role: 'member',
       sync: 'in_sync',
       people: [],
-      queue: [{ ...song('For everyone'), id: 1, added_by: 'Maya', is_mine: false }],
+      queue: [
+        { ...song('For everyone'), id: 1, added_by: 'Maya', is_mine: false },
+        { ...song('Mine'), id: 2, added_by: 'Robin', is_mine: true },
+      ],
     } as unknown as JamState;
+    const removeSong = vi.fn(() => Promise.resolve(true));
     const jam = (more: Partial<JamState>) =>
-      ({ state: { ...state, ...more }, isOn: true }) as unknown as UseJamResult;
+      ({ state: { ...state, ...more }, isOn: true, removeSong }) as unknown as UseJamResult;
     await render('queue', { jam: jam({}) });
     expect(text()).toContain('For everyone');
     expect(text()).toContain('Added by Maya');
     expect(text()).not.toContain('Nights');
     expect(button('For everyone')).toBeUndefined();
     await rightClick(shown().querySelector('[title^="For everyone"]')!);
-    expect(menu()).toEqual([]);
+    expect(menu()).toEqual([
+      'Add to playlist',
+      'Save to Liked Songs',
+      'Open in Spotify',
+      'Copy Spotify link',
+    ]);
+    expect(named('Remove For everyone from the queue')).toBeNull();
+    await click(named('Remove Mine from the queue'));
+    expect(removeSong).toHaveBeenCalledExactlyOnceWith(2);
+    expect(removeFromQueue).not.toHaveBeenCalled();
     await lookUp();
     expect(named('Save For everyone to Liked Songs')).not.toBeNull();
     expect(button('Let guests')).toBeUndefined();
@@ -304,7 +354,10 @@ describe('friends', () => {
   });
 
   it('opens their page, and has the menu with a right click', async () => {
-    const kiki = friend('kiki', true, 2);
+    const kiki = {
+      ...friend('kiki', true, 2),
+      artists: [{ uri: 'spotify:artist:s', name: 'Somebody' }],
+    };
     people = { ...people, liveFriends: [kiki], friends: [kiki] };
     await render('friends');
     await click(button('kiki'));
@@ -318,6 +371,8 @@ describe('friends', () => {
       'Listen along with kiki',
       'Open kiki',
     ]);
+    await choose('Go to Somebody');
+    expect(open).toHaveBeenLastCalledWith('spotify:artist:s');
   });
 
   it('says so in one line when nobody is there', async () => {

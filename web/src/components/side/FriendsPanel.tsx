@@ -1,10 +1,10 @@
-import { memo, useCallback, useId, useMemo, type MouseEvent } from 'react';
+import { memo, useId, useMemo, type MouseEvent } from 'react';
+import { useFriendMenu } from '@/components/friends/useFriendMenu';
 import { HeadphonesIcon } from '@/components/playerIcons';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { useAgo } from '@/components/side/ago';
 import { earlierFriends } from '@/components/side/friendGroups';
 import { Caption, EmptyLine, ROW, Scroller } from '@/components/side/parts';
-import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
@@ -28,35 +28,16 @@ export function FriendsPanel() {
   const { open } = useLibraryNav();
   const { liveFriends, friends, avatarMap } = useLibraryPeople();
   const listenAlong = useListenAlongState();
-  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+  const { onMenu, menu } = useFriendMenu();
   const earlier = useMemo(() => earlierFriends(friends), [friends]);
   const earlierId = useId();
 
-  const openMenu = useCallback(
-    (event: MouseEvent, friend: LiveFriendItem) =>
-      openTrackMenu(event, {
-        trackUri: friend.track_uri,
-        trackName: friend.track_name,
-        artistNames: friend.all_artists,
-        coverUrl: friend.cover_url,
-        spotifyUrl: friend.spotify_url,
-        userUri: friend.user_uri,
-        userName: friend.user_name,
-        isSelf: false,
-        contextUri: friend.context_uri,
-        contextType: friend.context_type,
-        contextLabel: friend.context_name,
-        onOpenFriend: open,
-        onSelectPlaylist: open,
-      }),
-    [openTrackMenu, open],
-  );
   const rowOf = (friend: LiveFriendItem): FriendRowProps => ({
     friend,
     imageUrl:
       friend.user_image_url ?? lookupAvatar(avatarMap, friend.user_uri, friend.user_name),
     onOpen: open,
-    onMenu: openMenu,
+    onMenu,
   });
 
   return (
@@ -89,7 +70,7 @@ export function FriendsPanel() {
           </section>
         )}
       </Scroller>
-      {contextMenu}
+      {menu}
     </>
   );
 }

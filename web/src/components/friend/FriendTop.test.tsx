@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FriendTop } from '@/components/friend/FriendTop';
+import type { FriendPerson, HeroTrack } from '@/components/friend/people';
+import { LibraryProvider } from '@/components/library/LibraryNav';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { fallbackPaletteForSeed } from '@/lib/extractColor';
+import type { StoredProfile } from '@/types/api';
+
+vi.mock('@/headless', () => ({
+  usePlayerState: () => ({ track: null, isPlaying: false, isPaused: false }),
+  useListenAlongState: () => ({ isFollowing: () => false, toggle: vi.fn() }),
+}));
+vi.mock('@/components/library/edit/playlistActions', () => ({
+  usePlaylistActions: () => () => [],
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const NOW = 1_800_000_000_000;
+const TRACK: HeroTrack = {
+  playing: true,
+  trackUri: 'spotify:track:one',
+  trackName: 'Video Games',
+  artists: 'Lana Del Rey',
+  places: { artists: [], album: null },
+  albumName: 'Born To Die',
+  coverUrl: null,
+  spotifyUrl: null,
+  durationMs: 200_000,
+  startedMs: NOW - 50_000,
+  contextName: 'golden hour',
+  contextUri: 'spotify:playlist:golden',
+  contextType: 'playlist',
+  contextImageUrl: null,
+  contextIsPrivate: false,
+};
+
+const person = (followers: number | null, following: number | null): FriendPerson => ({
+  uri: 'spotify:user:maya',
+  name: 'maya',
+  imageUrl: null,
+  color: null,
+  isSelf: false,
+  live: null,
+  profile: { followers_count: followers, following_count: following } as StoredProfile,
+});
+
+let root: Root;
+let box: HTMLDivElement;
+
+const show = (who: FriendPerson, track: HeroTrack | null) =>
+  act(async () =>
+    root.render(
+      <LibraryProvider
+        nav={{ selfUri: 'spotify:user:me', refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() }}
+        people={{ liveFriends: [], friends: [], avatarMap: {} }}
+      >
+        <TooltipProvider>
+          <FriendTop
+            person={who}
+            track={track}
+            loadingTrack={false}
+            palette={fallbackPaletteForSeed('maya')}
+            onOpenConnections={vi.fn()}
+            onOpenFriend={vi.fn()}
+            onSelectPlaylist={vi.fn()}
+          />
+        </TooltipProvider>
+      </LibraryProvider>,
+    ),
+  );
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+  box = document.createElement('div');
+  document.body.append(box);
+  root = createRoot(box);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  box.remove();
+  vi.useRealTimers();
+});
+
+describe('FriendTop', () => {
+  it('has no line under the name of somebody who hides both numbers', async () => {
+    await show(person(16, 15), TRACK);
+    expect(box.querySelector('h1')!.nextElementSibling!.textContent).toBe('16followers15following');
+    await show(person(null, null), TRACK);
+    expect(box.querySelector('h1')!.nextElementSibling!.textContent).toBe('Playing now fromgolden hour');
+  });
+
+  it('has the profile in Spotify behind the three dots', async () => {
+    await show(person(null, null), TRACK);
+    expect(box.querySelector('a[href*="/user/"]')).toBeNull();
+    await act(async () =>
+      box.querySelector<HTMLElement>('button[aria-label="More about maya"]')!.click(),
+    );
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual([
+      'Open profile in Spotify',
+      'Copy link to profile',
+    ]);
+  });
+
+  it('says in words where the profile is when there is no song', async () => {
+    await show(person(null, null), null);
+    expect(box.querySelector('a[href*="/user/"]')!.textContent).toBe('Open in Spotify');
+  });
+
+  it('shows on the rim and next to the song how much has played', async () => {
+    await show(person(null, null), TRACK);
+    expect(box.textContent).toContain('Lana Del Rey · Born To Die · 00:50 / 03:20');
+    expect(box.querySelector('path[stroke-dashoffset]')!.getAttribute('stroke-dashoffset')).toBe('75');
+    await show(person(null, null), { ...TRACK, playing: false });
+    expect(box.querySelector('path[stroke-dashoffset]')).toBeNull();
+    expect(box.textContent).not.toContain('/ 03:20');
+  });
+});

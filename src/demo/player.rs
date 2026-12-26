@@ -26,7 +26,7 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
-use crate::spotify::player::percent_to_spotify_volume;
+use crate::spotify::player::{MAX_QUEUED_AT_ONCE, percent_to_spotify_volume};
 use crate::spotify::{
     ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions,
@@ -53,13 +53,20 @@ enum PlaysFrom {
     New(String),
 }
 
+struct Queued {
+    id: usize,
+    track: usize,
+}
+
 struct PlayerState {
     devices: Vec<PlayerDevice>,
     active_device: Option<String>,
     track: Option<usize>,
     context: Option<PlaysFrom>,
     context_queue: VecDeque<usize>,
-    user_queue: VecDeque<usize>,
+    user_queue: VecDeque<Queued>,
+    /// How many songs were ever put into the queue.
+    queued_ever: usize,
     history: Vec<usize>,
     is_playing: bool,
     position_ms: i64,
@@ -67,6 +74,14 @@ struct PlayerState {
     shuffle: bool,
     repeat: RepeatMode,
     rng: Rng,
+}
+
+impl PlayerState {
+    fn queue(&mut self, track: usize) {
+        self.queued_ever += 1;
+        let id = self.queued_ever;
+        self.user_queue.push_back(Queued { id, track });
+    }
 }
 
 pub struct DemoPlayer {
@@ -129,6 +144,7 @@ impl DemoPlayer {
             context: Some(PlaysFrom::Catalog(ctx)),
             context_queue: queue,
             user_queue: VecDeque::new(),
+            queued_ever: 0,
             history: Vec::new(),
             is_playing: first.is_some(),
             position_ms: position,
@@ -286,18 +302,29 @@ impl DemoPlayer {
         let queue_next = st
             .user_queue
             .iter()
-            .chain(st.context_queue.iter())
+            .map(|queued| (queued.track, Some(queued.id)))
+            .chain(st.context_queue.iter().map(|&track| (track, None)))
             .take(QUEUE_PREVIEW)
-            .map(|t| {
-                let tr = &cat.tracks[*t];
+            .map(|(t, queue_id)| {
+                let tr = &cat.tracks[t];
+                let album = &cat.albums[tr.album];
+                let artists = std::iter::once(tr.artist).chain(tr.featured.iter().copied());
                 PlayerQueueItem {
                     uri: tr.uri.clone(),
                     name: tr.name.clone(),
-                    artist_name: cat.all_artists_display(*t),
-                    album_name: Some(cat.albums[tr.album].name.clone()),
-                    cover_url: Some(cat.track_cover_url(*t)),
+                    artist_name: cat.all_artists_display(t),
+                    artists: artists
+                        .map(|artist| NamedUri {
+                            uri: cat.artists[artist].uri.clone(),
+                            name: cat.artists[artist].name.clone(),
+                        })
+                        .collect(),
+                    album_name: Some(album.name.clone()),
+                    album_uri: Some(album.uri.clone()),
+                    cover_url: Some(cat.track_cover_url(t)),
                     duration_ms: Some(tr.duration_ms),
                     item_type: "track".to_string(),
+                    queue_id: queue_id.map(|id| format!("q{id}")),
                 }
             })
             .collect();
@@ -523,7 +550,8 @@ impl DemoPlayer {
             st.position_ts = start_ts;
             return;
         }
-        let next = st.user_queue.pop_front().or_else(|| {
+        let queued = st.user_queue.pop_front().map(|queued| queued.track);
+        let next = queued.or_else(|| {
             self.refill_queue(st);
             st.context_queue.pop_front()
         });
@@ -826,10 +854,31 @@ impl DemoPlayer {
         let device = {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, device_id)?;
-            st.user_queue.push_back(track);
+            st.queue(track);
             device
         };
         Ok((uri.to_string(), device, self.publish().await))
+    }
+
+    /// Says how many songs went in and how many there are.
+    async fn queue_all(&self, uri: &str) -> Result<(usize, usize, PlayerSnapshot), PlayerError> {
+        let tracks = self.context_from_uri(uri).map(|from| self.context_track_list(&from));
+        let tracks = tracks.unwrap_or_default();
+        if tracks.is_empty() {
+            return Err(PlayerError::invalid_input("There is nothing to play in it"));
+        }
+        let added = tracks.len().min(MAX_QUEUED_AT_ONCE);
+        {
+            let mut st = self.state.lock().await;
+            tracks[..added].iter().for_each(|&track| st.queue(track));
+        }
+        Ok((added, tracks.len(), self.publish().await))
+    }
+
+    async fn remove_from_queue(&self, queue_id: &str) -> PlayerSnapshot {
+        let is_it = |queued: &Queued| format!("q{}", queued.id) == queue_id;
+        self.state.lock().await.user_queue.retain(|queued| !is_it(queued));
+        self.publish().await
     }
 
     pub async fn transfer(
@@ -1066,6 +1115,16 @@ struct QueueBody {
 }
 
 #[derive(Debug, Deserialize)]
+struct QueueAllBody {
+    uri: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RemoveFromQueueBody {
+    queue_id: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct TransferBody {
     device_id: String,
     #[serde(default)]
@@ -1074,7 +1133,7 @@ struct TransferBody {
 
 const PLAYER_COMMANDS: &[&str] = &[
     "play", "pause", "resume", "toggle", "next", "previous", "seek", "volume", "shuffle", "repeat",
-    "queue", "transfer",
+    "queue", "queue/all", "queue/remove", "transfer",
 ];
 
 fn bad_body(err: impl std::fmt::Display) -> Response {
@@ -1197,6 +1256,23 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                     .add_to_queue(&b.track_uri, b.device_id.as_deref())
                     .await?;
                 command_response(d, s, &[("track_uri", json!(uri))])
+            }
+            "queue/all" => {
+                let b: QueueAllBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let (added, total, s) = player.queue_all(&b.uri).await?;
+                let songs = [("added", json!(added)), ("total", json!(total))];
+                command_response(s.active_device_id.clone().unwrap_or_default(), s, &songs)
+            }
+            "queue/remove" => {
+                let b: RemoveFromQueueBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let s = player.remove_from_queue(&b.queue_id).await;
+                command_response(s.active_device_id.clone().unwrap_or_default(), s, &[])
             }
             _ => {
                 let b: TransferBody = match parse_body(body) {

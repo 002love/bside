@@ -2,6 +2,7 @@ import { lookupAvatar } from '@/components/UserAvatar';
 import { jamButtons } from '@/lib/jamApi';
 import type { AvatarMap } from '@/types/api';
 import type { JamState } from '@/types/jam';
+import type { NamedUri } from '@/types/library';
 import type { PartyQueueEntry } from '@/types/party';
 import type { PlayerQueueItem } from '@/types/player';
 
@@ -17,8 +18,13 @@ export interface QueuedSong {
   name: string;
   artist: string;
   coverUrl: string | null;
+  /** The pages it leads to, as far as they are known. */
+  artists: readonly NamedUri[];
+  album: NamedUri | null;
   /** Who added it, if that is known. */
   addedBy: Adder | null;
+  /** How to take it out. Null for what follows by itself, and for what others added to their Jam. */
+  removal: { jamId: number } | { queueId: string } | null;
 }
 
 export interface QueueParts {
@@ -68,6 +74,9 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
       name: song.name,
       artist: song.artist_name,
       coverUrl: song.cover_url,
+      artists: [],
+      album: null,
+      removal: jam.can_control || song.is_mine ? { jamId: song.id } : null,
       addedBy: { name: song.added_by, imageUrl: imageOf(song.added_by, song.is_mine) },
     })),
     next: [],
@@ -103,6 +112,10 @@ export function queueParts({
     name: item.name,
     artist: item.artist_name,
     coverUrl: item.cover_url,
+    artists: item.artists ?? [],
+    album:
+      item.album_uri && item.album_name ? { uri: item.album_uri, name: item.album_name } : null,
+    removal: item.queue_id ? { queueId: item.queue_id } : null,
     addedBy: index < queued ? guestOf(item.uri) : null,
   }));
   return { isShared: false, added: songs.slice(0, queued), next: songs.slice(queued) };

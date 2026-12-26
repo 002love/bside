@@ -8,11 +8,14 @@
 
 pub mod audio_devices;
 pub mod install;
+pub mod media;
 pub mod owned;
 pub mod pairing;
 pub mod protocol;
 pub mod quality;
 mod resume;
+
+pub use media::{MediaCommand, MediaPlaybackStatus, SystemMediaState};
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -250,6 +253,7 @@ pub struct SoloistManager {
     http: reqwest::Client,
     demo: bool,
     state: RwLock<SoloistStateSnapshot>,
+    state_tx: watch::Sender<SoloistStateSnapshot>,
     session: RwLock<Option<Session>>,
     player_hub: RwLock<Option<Arc<PlayerHub>>>,
     client: LocalClient,
@@ -319,12 +323,14 @@ impl SoloistManager {
         demo: bool,
         state: SoloistStateSnapshot,
     ) -> Self {
+        let (state_tx, _) = watch::channel(state.clone());
         Self {
             root_dir,
             db_path,
             http,
             demo,
             state: RwLock::new(state),
+            state_tx,
             session: RwLock::new(None),
             player_hub: RwLock::new(None),
             client: LocalClient::default(),
@@ -361,9 +367,109 @@ impl SoloistManager {
 
     pub async fn snapshot(&self) -> SoloistStateSnapshot {
         if self.demo && self.is_left_alone() {
-            *self.state.write().await = demo_state();
+            let fresh = demo_state();
+            *self.state.write().await = fresh.clone();
+            self.state_tx.send_replace(fresh);
         }
         self.state.read().await.clone()
+    }
+
+    /// Subscribes to Soloist state and playback transitions (used by OS media controls).
+    pub fn subscribe(&self) -> watch::Receiver<SoloistStateSnapshot> {
+        self.state_tx.subscribe()
+    }
+
+    pub async fn player_hub(&self) -> Option<Arc<PlayerHub>> {
+        self.player_hub.read().await.clone()
+    }
+
+    /// Current playback state formatted for OS media controls, or `None` when Soloist is idle.
+    pub async fn media_state(&self) -> Option<SystemMediaState> {
+        let soloist = self.snapshot().await;
+        let hub_snap = match self.player_hub.read().await.clone() {
+            Some(hub) => Some(hub.snapshot().await),
+            None => None,
+        };
+        SystemMediaState::from_snapshots(&soloist, hub_snap.as_ref())
+    }
+
+    /// Executes a playback command coming from OS media controls (media keys, Control Center,
+    /// SMTC, MPRIS) against the built-in Soloist player.
+    pub async fn handle_media_command(&self, cmd: MediaCommand) {
+        if self.demo {
+            return;
+        }
+        let snap = self.snapshot().await;
+        if snap.playback.is_idle() {
+            return;
+        }
+
+        let resolved = match cmd {
+            MediaCommand::TogglePlayPause => {
+                if snap.playback.is_playing && !snap.playback.is_paused {
+                    MediaCommand::Pause
+                } else {
+                    MediaCommand::Play
+                }
+            }
+            MediaCommand::Stop => MediaCommand::Pause,
+            MediaCommand::SeekBy(delta_ms) => {
+                let current = snap.playback.estimated_position_ms(now_ms());
+                let raw = current.saturating_add(delta_ms).max(0);
+                let target = if snap.playback.duration_ms > 0 {
+                    raw.min(snap.playback.duration_ms)
+                } else {
+                    raw
+                };
+                MediaCommand::SeekTo(target)
+            }
+            other => other,
+        };
+
+        let hub = self.player_hub.read().await.clone();
+        let dev_id = self.client.device_id().or(snap.device_id);
+
+        if let (Some(hub), Some(dev_id)) = (hub, dev_id.as_deref()) {
+            let res = match resolved {
+                MediaCommand::Play => hub.resume(Some(dev_id)).await.map(drop),
+                MediaCommand::Pause => hub.pause(Some(dev_id)).await.map(drop),
+                MediaCommand::Next => hub.next(Some(dev_id)).await.map(drop),
+                MediaCommand::Previous => hub.previous(Some(dev_id)).await.map(drop),
+                MediaCommand::SeekTo(pos) => hub.seek(pos.max(0), Some(dev_id)).await.map(drop),
+                MediaCommand::SetVolume(pct) => {
+                    hub.set_volume(u16::from(pct.min(100)), Some(dev_id))
+                        .await
+                        .map(drop)
+                }
+                MediaCommand::SetShuffle(on) => hub.set_shuffle(on, Some(dev_id)).await.map(drop),
+                MediaCommand::SetRepeat(mode) => hub.set_repeat(mode, Some(dev_id)).await.map(drop),
+                MediaCommand::TogglePlayPause | MediaCommand::Stop | MediaCommand::SeekBy(_) => {
+                    unreachable!("normalized above")
+                }
+            };
+            if res.is_ok() {
+                return;
+            }
+        }
+
+        // Direct fallback for remote-server desktop mode (no local PlayerHub) or when
+        // PlayerHub has no active Spotify session yet.
+        let res = match resolved {
+            MediaCommand::Play => self.client.resume().await,
+            MediaCommand::Pause => self.client.pause().await,
+            MediaCommand::Next => self.client.skip_next().await,
+            MediaCommand::Previous => self.client.skip_prev().await,
+            MediaCommand::SeekTo(pos) => self.client.seek(pos.max(0)).await,
+            MediaCommand::SetVolume(pct) => self.client.set_volume(pct.min(100)).await,
+            MediaCommand::SetShuffle(on) => self.client.set_shuffle(on).await,
+            MediaCommand::SetRepeat(mode) => self.client.set_repeat(mode).await,
+            MediaCommand::TogglePlayPause | MediaCommand::Stop | MediaCommand::SeekBy(_) => {
+                unreachable!("normalized above")
+            }
+        };
+        if let Err(err) = res {
+            log::debug!("Soloist media command {resolved:?} failed: {err:#}");
+        }
     }
 
     /// Whether a visitor of the demo changed something and is gone by now.
@@ -573,6 +679,7 @@ impl SoloistManager {
             } else {
                 SoloistPhase::Disabled
             };
+            self.state_tx.send_replace(s.clone());
             s.settings.clone()
         };
         save_settings(&self.db_path, &next_settings)?;
@@ -628,6 +735,7 @@ impl SoloistManager {
             s.playback = SoloistPlaybackSnapshot::default();
             s.error = None;
             s.error_code = None;
+            self.state_tx.send_replace(s.clone());
             s.settings.clone()
         };
         save_settings(&self.db_path, &next_settings)?;
@@ -670,6 +778,7 @@ impl SoloistManager {
             {
                 s.settings.cache_limit_mb = limit;
             }
+            self.state_tx.send_replace(s.clone());
             (prev, s.settings.clone(), s.has_key, s.supported)
         };
 
@@ -877,6 +986,10 @@ impl SoloistManager {
         // for that. Nothing starts any more, so it is safe without the lock too.
         let _guard = tokio::time::timeout(Duration::from_secs(2), self.lifecycle.lock()).await;
         self.stop_supervisor_locked().await;
+        self.mutate(|s| {
+            s.playback = SoloistPlaybackSnapshot::default();
+        })
+        .await;
     }
 
     /// Returns `true` only when Spotify's server-side `WriteDeviceValue` succeeded.
@@ -973,7 +1086,9 @@ impl SoloistManager {
         }
         let mut guard = self.state.write().await;
         f(&mut guard);
-        guard.clone()
+        let snap = guard.clone();
+        self.state_tx.send_replace(snap.clone());
+        snap
     }
 
     /// Remembers what plays here, before the player goes away.
@@ -2288,5 +2403,78 @@ mod tests {
         }
         let outcome = ended(&[], Some(1), false).await;
         assert!(matches!(outcome, ChildOutcome::Crashed { early: false }));
+    }
+
+    #[tokio::test]
+    async fn media_commands_reach_local_soloist_and_state_notifies_subscribers() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (dir, manager) = turned_off_with_a_key();
+        let mut rx = manager.subscribe();
+
+        manager.client.set_port(Some(port));
+        manager.client.set_active(true);
+        manager
+            .mutate(|s| {
+                s.playback.is_active = true;
+                s.playback.status = "playing".to_string();
+                s.playback.is_playing = true;
+                s.playback.track_uri = Some("spotify:track:test".to_string());
+                s.playback.track_name = Some("Test Song".to_string());
+                s.playback.duration_ms = 180_000;
+                s.playback.position_ms = 30_000;
+                s.playback.position_timestamp_ms = 0;
+            })
+            .await;
+
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(
+            rx.borrow_and_update().playback.track_name.as_deref(),
+            Some("Test Song")
+        );
+        let media = manager.media_state().await.unwrap();
+        assert_eq!(media.title, "Test Song");
+        assert_eq!(media.status, MediaPlaybackStatus::Playing);
+
+        let received = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let recorded = Arc::clone(&received);
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+                if let Some(Ok(Message::Text(txt))) = ws.next().await {
+                    let val: serde_json::Value = serde_json::from_str(&txt).unwrap();
+                    let cmd = val["command"].as_str().unwrap_or_default().to_string();
+                    recorded.lock().unwrap().push(val);
+                    let reply = json!({ "type": "command_result", "command": cmd });
+                    ws.send(Message::Text(reply.to_string().into()))
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+
+        // Toggle while playing -> sends "pause".
+        manager
+            .handle_media_command(MediaCommand::TogglePlayPause)
+            .await;
+        // Next -> sends "skip_next".
+        manager.handle_media_command(MediaCommand::Next).await;
+        // SeekBy(+10s) from 30s -> sends "seek" to 40_000 ms.
+        manager
+            .handle_media_command(MediaCommand::SeekBy(10_000))
+            .await;
+
+        server.await.unwrap();
+        let cmds = received.lock().unwrap();
+        assert_eq!(cmds[0]["command"], "pause");
+        assert_eq!(cmds[1]["command"], "skip_next");
+        assert_eq!(cmds[2]["command"], "seek");
+        assert_eq!(cmds[2]["position_ms"], 40_000);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

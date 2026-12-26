@@ -1,3 +1,4 @@
+import { placesOfFriend, placesOfRecord, type SongPlaces } from '@/lib/songPlaces';
 import type {
   AvatarMap,
   LiveFriendItem,
@@ -137,6 +138,8 @@ export interface HeroTrack {
   trackUri: string;
   trackName: string;
   artists: string;
+  /** The pages of its artists and its album, as far as they are known. */
+  places: SongPlaces;
   albumName: string | null;
   coverUrl: string | null;
   spotifyUrl: string | null;
@@ -160,6 +163,7 @@ export function resolveHeroTrack(
       trackUri: live.track_uri,
       trackName: live.track_name,
       artists: live.all_artists,
+      places: placesOfFriend(live),
       albumName: live.album_name,
       coverUrl: live.cover_url,
       spotifyUrl: live.spotify_url || null,
@@ -180,6 +184,7 @@ export function resolveHeroTrack(
       trackUri: recent.track_uri,
       trackName: recent.track_name,
       artists: recent.all_artists || recent.artist_name,
+      places: placesOfRecord(recent),
       albumName: recent.album_name,
       coverUrl: recent.cover_url,
       spotifyUrl: recent.spotify_url || null,
@@ -201,6 +206,7 @@ export function resolveHeroTrack(
       trackUri: summary.latest_track_uri,
       trackName: summary.latest_track_name,
       artists: summary.latest_artist_name,
+      places: { artists: [], album: null },
       albumName: null,
       coverUrl: summary.latest_cover_url,
       spotifyUrl: summary.latest_spotify_url || null,

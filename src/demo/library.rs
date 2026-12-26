@@ -210,9 +210,15 @@ impl DemoLibrary {
     }
 
     fn read_entries(&self) -> Vec<LibraryEntry> {
+        let playlists = &self.cat.playlists;
+        let card = |playlist: usize| Some(LibraryEntry::Playlist(self.playlist_card(playlist)?));
+        let kept = self.lists.kept(Vec::new());
+        let kept = kept
+            .iter()
+            .filter_map(|uri| card(playlists.iter().position(|item| item.uri == *uri)?));
         let entry = |name: &str| {
-            let playlist = self.cat.playlists.iter().position(|item| item.name == name)?;
-            Some(LibraryEntry::Playlist(self.playlist_card(playlist)?))
+            let playlist = playlists.iter().position(|item| item.name == name)?;
+            card(playlist).filter(|_| !self.lists.is_changed(&playlists[playlist].uri))
         };
         let new: Vec<LibraryEntry> = {
             let state = self.lists.read();
@@ -220,6 +226,7 @@ impl DemoLibrary {
             new.map(|list| LibraryEntry::Playlist(self.own_card(list))).collect()
         };
         new.into_iter()
+            .chain(kept)
             .chain(LIBRARY.iter().filter_map(|shelf| match shelf {
                 Shelf::Playlist(name) => entry(name),
                 Shelf::Folder(name, playlists) => Some(LibraryEntry::Folder {
@@ -239,11 +246,18 @@ impl DemoLibrary {
             albums[track.album] += love;
             artists[track.artist] += love;
         }
+        let albums = highest(&albums, SAVED_ALBUMS).map(|album| cat.albums[album].uri.clone());
+        let artists =
+            highest(&artists, SAVED_ARTISTS).map(|artist| cat.artists[artist].uri.clone());
+        let albums = self.lists.kept(albums.collect()).into_iter();
+        let artists = self.lists.kept(artists.collect()).into_iter();
         Saved {
-            albums: highest(&albums, SAVED_ALBUMS)
+            albums: albums
+                .filter_map(|uri| cat.albums.iter().position(|album| album.uri == uri))
                 .map(|album| self.album_card(album))
                 .collect(),
-            artists: highest(&artists, SAVED_ARTISTS)
+            artists: artists
+                .filter_map(|uri| cat.artists.iter().position(|artist| artist.uri == uri))
                 .map(|artist| self.artist_card(artist))
                 .collect(),
         }
@@ -280,16 +294,19 @@ impl DemoLibrary {
         }
         let index = self.open_playlist(uri)?;
         let item = &self.cat.playlists[index];
+        let is_in_library = || {
+            let mut library = Vec::new();
+            let entries = self.read_entries();
+            LibraryEntry::playlists(&entries, &mut library);
+            library.iter().any(|playlist| playlist.uri == item.uri)
+        };
         Ok(PlaylistDetails {
             card: self.playlist_card(index).ok_or(ServiceError::NotFound)?,
             description: None,
             owner_image_url: Some(self.cat.avatar_url(item.owner)),
             is_public: item.public,
             is_shared: item.name == SHARED_PLAYLIST,
-            is_saved: item.owner == OWNER
-                || LIBRARY
-                    .iter()
-                    .any(|shelf| matches!(shelf, Shelf::Playlist(name) if *name == item.name)),
+            is_saved: item.owner == OWNER || is_in_library(),
             followers: item.public.then_some(item.followers),
         })
     }
@@ -630,6 +647,11 @@ impl LibrarySource for DemoLibrary {
 
     fn save_songs(&self, uris: Vec<String>, saved: bool) -> Answer<'_, ()> {
         ready(self.tracks_of(&uris).map(|tracks| self.lists.save(&tracks, saved)))
+    }
+
+    fn keep(&self, uri: String, kept: bool) -> Answer<'_, ()> {
+        self.lists.keep(uri, kept);
+        ready(Ok(()))
     }
 
     fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>> {

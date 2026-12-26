@@ -241,27 +241,45 @@ describe('the keyboard in the panel', () => {
     await show();
     await press('End');
     await press('F10', { shiftKey: true });
-    expect(menu()).toEqual(['Pin to the panel', 'Move to folder', 'Rename', 'Delete']);
-    expect(document.activeElement?.textContent).toBe('Pin to the panel');
+    expect(menu()).toEqual([
+      'Play',
+      'Add to queue',
+      'Pin to the panel',
+      'Move to folder',
+      'Rename',
+      'What friends played from it',
+      'Delete',
+    ]);
+    expect(document.activeElement?.textContent).toBe('Play');
   });
 });
 
 describe('the menus of the rows', () => {
   const rightClick = (name: string) => point('contextmenu', rowOf(name), 10, 10, { button: 2 });
 
+  /** Pinned, but not in the library. */
+  const OF_MAYA = [
+    'Play',
+    'Add to queue',
+    'Save to your library',
+    'Unpin',
+    'What friends played from it',
+  ];
+
   it('has what is possible with a playlist or a folder', async () => {
     await show();
     await rightClick('brat');
-    expect(menu()).toEqual(['Unpin']);
+    expect(menu()).toEqual(OF_MAYA);
     await rightClick('F');
     expect(menu()).toEqual(['New playlist here', 'Rename', 'Move to folder', 'Delete folder']);
   });
 
-  it('has nothing for Liked Songs and the DJ', async () => {
+  it('has nothing for the DJ, and only little for Liked Songs', async () => {
     await show();
-    await rightClick('Liked Songs');
     await rightClick('DJ');
     expect(menu()).toEqual([]);
+    await rightClick('Liked Songs');
+    expect(menu()).toEqual(['Play', 'Add to queue', 'Open in Spotify']);
   });
 
   it('is there in the strip as well, with the pins', async () => {
@@ -269,6 +287,6 @@ describe('the menus of the rows', () => {
     const names = rows().map((row) => row.getAttribute('aria-label'));
     expect(names).toEqual(['Liked Songs', 'Play DJ', 'brat, pinned', 'golden', 'F', 'd']);
     await point('contextmenu', rows()[2], 10, 10, { button: 2 });
-    expect(menu()).toEqual(['Unpin']);
+    expect(menu()).toEqual(OF_MAYA);
   });
 });

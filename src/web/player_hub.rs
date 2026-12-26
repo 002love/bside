@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use librespot_core::session::Session;
@@ -14,8 +15,8 @@ use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::soloist::protocol::NoAnswer;
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
-    Crossfade, PlayRequest, PlayerError, PlayerErrorCode, PlayerSnapshot, RepeatMode, SearchTrackItem,
-    lookup_track_by_uri, player as spotify_player, search_tracks,
+    Crossfade, PlayRequest, PlayerError, PlayerErrorCode, PlayerQueueItem, PlayerSnapshot,
+    QueuedSong, RepeatMode, SearchTrackItem, lookup_track_by_uri, player as spotify_player, search_tracks,
 };
 
 pub struct PlayerHub {
@@ -29,8 +30,17 @@ pub struct PlayerHub {
     has_own_player: AtomicBool,
     crossfade: Mutex<Crossfade>,
     crossfade_surprise: Notify,
+    /// Held while the queue is read and written, and says when that happened last.
+    queue_changed: tokio::sync::Mutex<Option<Instant>>,
+    /// Songs that were just taken out of the queue. Spotify may show them for a moment longer.
+    unwanted: Mutex<Vec<(QueuedSong, Instant)>>,
     offline: bool,
 }
+
+/// How long a player takes to show a queue that was changed. Read too early, it is the old one.
+const QUEUE_SETTLES_IN: Duration = Duration::from_millis(1_500);
+/// After this a song with the same place in the queue is another one.
+const UNWANTED_FOR: Duration = Duration::from_secs(15);
 
 impl PlayerHub {
     pub fn new(offline: bool) -> Self {
@@ -45,6 +55,8 @@ impl PlayerHub {
             has_own_player: AtomicBool::new(false),
             crossfade: Mutex::default(),
             crossfade_surprise: Notify::new(),
+            queue_changed: tokio::sync::Mutex::default(),
+            unwanted: Mutex::default(),
             offline,
         }
     }
@@ -166,6 +178,10 @@ impl PlayerHub {
                 snapshot.position_timestamp_ms = s.playback.position_timestamp_ms;
                 snapshot.playback_speed = s.playback.playback_speed;
             }
+        }
+        let unwanted = self.unwanted_songs();
+        if !unwanted.is_empty() {
+            leave_out(&mut snapshot, &unwanted);
         }
         {
             let mut guard = self.latest.write().await;
@@ -560,7 +576,68 @@ impl PlayerHub {
         }
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
+        *self.queue_changed.lock().await = Some(Instant::now());
         Ok((uri.to_string(), target_device_id, self.snapshot().await))
+    }
+
+    /// Takes a song out of the queue that somebody put there. It is gone from the screen at once.
+    pub async fn remove_from_queue(
+        &self,
+        queue_id: &str,
+        track_uri: &str,
+    ) -> Result<PlayerSnapshot, PlayerError> {
+        let session = self.resolve_session_only().await?;
+        let song: QueuedSong = (queue_id.to_string(), track_uri.to_string());
+        self.lock_unwanted().push((song.clone(), Instant::now()));
+        let before = self.snapshot().await;
+        let place = before.queued().iter().position(|item| is_queued_as(item, &song));
+        let shown = self
+            .update_optimistic(|snap, _| leave_out(snap, std::slice::from_ref(&song)))
+            .await;
+        let Err(err) = self.change_queue(&session, &[]).await else {
+            return Ok(shown);
+        };
+        self.lock_unwanted().retain(|(unwanted, _)| *unwanted != song);
+        if let Some(place) = place {
+            let item = before.queue_next[place].clone();
+            self.update_optimistic(|snap, _| {
+                if !snap.queued().iter().any(|item| is_queued_as(item, &song)) {
+                    snap.queue_next.insert(place.min(snap.queued), item);
+                    snap.queued += 1;
+                }
+            })
+            .await;
+        }
+        Err(err)
+    }
+
+    /// Puts several songs into the queue at once, behind what is there already.
+    pub async fn queue_songs(&self, uris: &[String]) -> Result<PlayerSnapshot, PlayerError> {
+        let session = self.resolve_session_only().await?;
+        self.change_queue(&session, uris).await?;
+        Ok(self.snapshot().await)
+    }
+
+    /// One change after the other, and each one with all the songs that are unwanted by then:
+    /// otherwise the second of two quick ones would bring back what the first took out.
+    async fn change_queue(&self, session: &Session, new: &[String]) -> Result<(), PlayerError> {
+        let mut changed = self.queue_changed.lock().await;
+        if let Some(at) = *changed {
+            tokio::time::sleep(QUEUE_SETTLES_IN.saturating_sub(at.elapsed())).await;
+        }
+        spotify_player::change_queue(session, &self.unwanted_songs(), new).await?;
+        *changed = Some(Instant::now());
+        Ok(())
+    }
+
+    fn lock_unwanted(&self) -> std::sync::MutexGuard<'_, Vec<(QueuedSong, Instant)>> {
+        self.unwanted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn unwanted_songs(&self) -> Vec<QueuedSong> {
+        let mut unwanted = self.lock_unwanted();
+        unwanted.retain(|(_, at)| at.elapsed() < UNWANTED_FOR);
+        unwanted.iter().map(|(song, _)| song.clone()).collect()
     }
 
     pub async fn transfer(
@@ -576,6 +653,17 @@ impl PlayerHub {
         spotify_player::transfer(&session, target_device_id, play).await?;
         Ok((target_device_id.to_string(), self.snapshot().await))
     }
+}
+
+fn is_queued_as(item: &PlayerQueueItem, (id, uri): &QueuedSong) -> bool {
+    item.queue_id.as_ref() == Some(id) && item.uri == *uri
+}
+
+fn leave_out(snapshot: &mut PlayerSnapshot, songs: &[QueuedSong]) {
+    let is_out = |item: &PlayerQueueItem| songs.iter().any(|song| is_queued_as(item, song));
+    let gone = snapshot.queued().iter().filter(|item| is_out(item)).count();
+    snapshot.queue_next.retain(|item| !is_out(item));
+    snapshot.queued -= gone;
 }
 
 /// Also `true` if there is no answer. Skipping once more would skip two songs.
@@ -813,7 +901,7 @@ impl PartyPlayerAdapter for HubPartyAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spotify::{PlayerQueueItem, PlayerTrack};
+    use crate::spotify::PlayerTrack;
 
     /// Song number `song` starts, five seconds before the last one is over.
     fn fades_in(song: i64) -> PlayerSnapshot {
@@ -838,11 +926,8 @@ mod tests {
             queue_next: vec![PlayerQueueItem {
                 uri: uri(song + 1),
                 name: "Next".to_string(),
-                artist_name: String::new(),
-                album_name: None,
-                cover_url: None,
-                duration_ms: None,
                 item_type: "track".to_string(),
+                ..Default::default()
             }],
             ..PlayerSnapshot::default()
         }
@@ -864,6 +949,39 @@ mod tests {
         hub.set_session(None).await;
         hub.publish(fades_in(3)).await;
         assert_eq!(hub.snapshot().await.plays_until_ms, None);
+    }
+
+    #[tokio::test]
+    async fn a_song_that_was_taken_out_of_the_queue_does_not_come_back() {
+        let hub = PlayerHub::new(false);
+        let with_queue = |ids: &[&str]| {
+            let mut snapshot = fades_in(0);
+            let queued = ids.iter().map(|id| PlayerQueueItem {
+                uri: "spotify:track:twice".to_string(),
+                queue_id: Some(id.to_string()),
+                ..Default::default()
+            });
+            snapshot.queue_next.splice(0..0, queued);
+            snapshot.queued = ids.len();
+            snapshot
+        };
+        let ids = async || {
+            let snapshot = hub.snapshot().await;
+            let queued = snapshot.queued().iter();
+            let ids: Vec<String> = queued.filter_map(|item| item.queue_id.clone()).collect();
+            (ids.join(" "), snapshot.queue_next.len())
+        };
+        hub.publish(with_queue(&["a", "b"])).await;
+        let song = ("a".to_string(), "spotify:track:twice".to_string());
+        hub.lock_unwanted().push((song, Instant::now()));
+        // The news from before the change is still on its way.
+        hub.publish(with_queue(&["a", "b"])).await;
+        assert_eq!(ids().await, ("b".to_string(), 2));
+
+        // Without Spotify nothing can be taken out, so nothing looks as if it was.
+        let refused = hub.remove_from_queue("b", "spotify:track:twice").await;
+        assert_eq!(refused.unwrap_err().code, PlayerErrorCode::Unauthenticated);
+        assert_eq!(ids().await, ("b".to_string(), 2));
     }
 
     #[tokio::test]

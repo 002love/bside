@@ -11,6 +11,7 @@ use serde::Serialize;
 use url::Url;
 
 use super::model::{LIKED_SONGS_URI, Library, LibraryEntry, PlaylistCard};
+use super::remembered::Found;
 use super::shelf::{Shelf, clean_name};
 use super::{LibraryError, LibraryHub, LibraryView, SHELF_KEY, check_uri, sizes_of};
 use crate::db::Database;
@@ -77,6 +78,132 @@ impl LibraryHub {
         })
         .await;
         Ok(())
+    }
+
+    /// Puts an album, an artist or somebody's playlist into the library, or takes it out. The
+    /// library is only another one afterwards if it was a playlist.
+    pub async fn keep(&self, uri: &str, kept: bool) -> Result<Option<LibraryView>, LibraryError> {
+        if check_uri(uri, "playlist").is_ok() {
+            return self.keep_playlist(uri, kept).await.map(Some);
+        }
+        let is_album = check_uri(uri, "album").is_ok();
+        if !is_album {
+            check_uri(uri, "artist")?;
+        }
+        let account = self.connected().await?;
+        // Its card goes into the list of what is saved, and says that there is such a thing.
+        let (album, artist) = match is_album {
+            true => (Some(self.fresh_album(uri).await?.card), None),
+            false => (None, Some(self.fresh_artist(uri).await?.card)),
+        };
+        let _changing = self.changing.lock().await;
+        let key = uri.to_string();
+        self.ask(self.source.keep(key.clone(), kept))
+            .await
+            .inspect_err(|_| {
+                self.saved.forget(&());
+                self.albums.forget(&key);
+                self.artists.forget(&key);
+            })?;
+        self.saved
+            .change(&(), false, |saved| {
+                saved.albums.retain(|album| album.uri != uri);
+                saved.artists.retain(|artist| artist.uri != uri);
+                if kept {
+                    saved.albums.splice(0..0, album);
+                    saved.artists.splice(0..0, artist);
+                }
+            })
+            .await;
+        // The page is on the disk as well.
+        fn new<T>(value: Arc<T>) -> Found<T> {
+            Found {
+                value,
+                is_new: true,
+                is_old: false,
+            }
+        }
+        if is_album {
+            let page = self
+                .albums
+                .change(&key, false, |album| album.is_saved = kept);
+            if let Some(page) = page.await {
+                self.keep_page(&account, uri, Ok(new(page))).await?;
+            }
+        } else {
+            let page = self
+                .artists
+                .change(&key, false, |artist| artist.is_saved = kept);
+            if let Some(page) = page.await {
+                self.keep_page(&account, uri, Ok(new(page))).await?;
+            }
+        }
+        Ok(None)
+    }
+
+    /// Only those of others: own ones are made and deleted.
+    async fn keep_playlist(&self, uri: &str, kept: bool) -> Result<LibraryView, LibraryError> {
+        let changing = self.changing.lock().await;
+        let mut known = self.known_library().await?;
+        let known_card = card_of(&mut known.library.entries, uri).cloned();
+        let is_in = known_card.is_some();
+        let card = match known_card {
+            Some(card) => card,
+            None => self.playlist(uri).await?.card,
+        };
+        if card.is_own {
+            return Err(LibraryError::InvalidInput("This playlist is your own"));
+        }
+        // A second time it would be in there twice.
+        if is_in != kept {
+            self.ask(self.source.keep(uri.to_string(), kept))
+                .await
+                .inspect_err(|_| self.forget_playlist(uri))?;
+            self.playlists
+                .change(&uri.to_string(), false, |playlist| playlist.is_saved = kept)
+                .await;
+            let new = LibraryEntry::Playlist(PlaylistCard {
+                added_at_ms: Some(chrono::Utc::now().timestamp_millis()),
+                ..card
+            });
+            self.change_library(&known.account, |library| {
+                remove_card(&mut library.entries, uri);
+                if kept {
+                    library.entries.insert(0, new);
+                }
+            })
+            .await;
+        }
+        drop(changing);
+        self.library().await
+    }
+
+    /// The songs of an album, a playlist or Liked Songs that can be played, at most `limit`, and
+    /// how many there are.
+    pub async fn playable_songs(
+        &self,
+        uri: &str,
+        limit: usize,
+    ) -> Result<(Vec<String>, usize), LibraryError> {
+        let all: Vec<String> = if check_uri(uri, "album").is_ok() {
+            let songs = self.fresh_album(uri).await?.songs.into_iter();
+            songs
+                .filter(|song| song.playable)
+                .map(|song| song.uri)
+                .collect()
+        } else {
+            if uri != LIKED_SONGS_URI {
+                check_uri(uri, "playlist")?;
+            }
+            let rows = self.all_rows(uri).await?;
+            // Files from somebody's computer are there as well.
+            let songs = rows.iter().filter(|row| {
+                check_uri(&row.uri, "track").is_ok() || check_uri(&row.uri, "episode").is_ok()
+            });
+            songs.map(|row| row.uri.clone()).collect()
+        };
+        let total = all.len();
+        Ok((all.into_iter().take(limit).collect(), total))
     }
 
     /// The own playlists with the song in them.

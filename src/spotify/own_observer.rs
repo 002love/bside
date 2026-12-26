@@ -263,6 +263,14 @@ fn build_put_state_request(
     }
 }
 
+/// What Spotify says about the player right now, with everything a change of the queue needs.
+pub(super) async fn read_cluster(session: &Session) -> Result<Cluster, LibrespotError> {
+    let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+    let request = build_put_state_request(session.device_id(), PutStateReason::NEW_DEVICE, now_ms);
+    let answer = session.spclient().put_connect_state_request(&request).await?;
+    Ok(Cluster::parse_from_bytes(&answer)?)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_cluster_update(
     cluster: &Cluster,

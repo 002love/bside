@@ -94,7 +94,7 @@ export function SongRow({
     <div
       // The whole name, which the column often has no room for.
       title={`${name}, ${artist}`}
-      onContextMenu={onPlay && onMenu}
+      onContextMenu={onMenu}
       className={cn(
         'group relative flex h-[50px] items-center gap-2 rounded-[8px] px-2',
         onPlay && 'hover:bg-white/[0.055]',

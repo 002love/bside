@@ -172,6 +172,7 @@ fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
                 cover_url: Some(COVER.to_string()),
                 duration_ms: Some(SONG_MS),
                 item_type: "track".to_string(),
+                ..Default::default()
             })
             .collect(),
         ..Default::default()
@@ -636,6 +637,13 @@ async fn a_break_is_not_the_end_of_the_jam() {
     let both = |jam: &Value| names(jam, "queue") == ["Song 10", "Song 11"];
     host.sees("both songs", both).await;
     assert!(on_a_break(&friend.jam().await));
+    // Whole albums would drown the songs of the others.
+    let album = json!({ "uri": "spotify:album:4aawyAB9vmqN3uQ7FjRGTy" });
+    for person in [&host, &friend] {
+        let path = "/api/player/queue/all";
+        let (status, answer) = person.call(Method::POST, path, album.clone()).await;
+        assert_eq!((status, &answer["code"]), (StatusCode::BAD_REQUEST, &json!("invalid_input")));
+    }
 }
 
 #[tokio::test]
@@ -932,6 +940,11 @@ async fn browsers_can_add_songs_to_a_jam_and_nothing_else() {
     let host = Bside::start(&relay.url, 41);
     host.spotify.play(1);
     let link = host.start_jam().await;
+    // Until bside knows that something plays, the first song that is added starts right away.
+    host.sees("that a song plays", |jam| {
+        jam["track"]["uri"] == uri(1) && jam["is_playing"] == true
+    })
+    .await;
     let guest = TestGuest::join(&link, "203.0.113.9", "Phone").await;
     let mut events = guest.watch().await;
     let room = events.next("party_room", |_| true).await;

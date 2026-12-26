@@ -57,16 +57,19 @@ function Album({ album }: { album: AlbumDetails }) {
     fans.filter((fan) => fan.live).map((fan) => fan.name),
     'album',
   );
-  const sentences = [
-    isPlayedNow ?? (people.own && `You have ${playCount(people.own.plays)}.`),
-    album.is_saved && 'In your library.',
-  ];
+  const sentence = isPlayedNow ?? (people.own && `You have ${playCount(people.own.plays)}.`);
 
   return (
     <ThingPage>
       <ThingTop
-        uri={uri}
-        name={name}
+        thing={{
+          uri,
+          name,
+          artists,
+          imageUrl: album.cover_url,
+          isKept: album.is_saved,
+          isPage: true,
+        }}
         front={<ThingArt kind="album" imageUrl={album.cover_url} className="h-full w-full" />}
         label={<CoverLabel imageUrl={album.cover_url} />}
         fans={fans}
@@ -83,7 +86,7 @@ function Album({ album }: { album: AlbumDetails }) {
                 {', '}
               </Fragment>
             ))}
-            {facts.filter(Boolean).join(', ')}. {sentences.filter(Boolean).join(' ')}
+            {facts.filter(Boolean).join(', ')}. {sentence}
           </>
         }
         people={fans.length > 0 && <FansSection fans={fans} few={isStage ? 3 : undefined} />}

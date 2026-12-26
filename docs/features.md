@@ -57,6 +57,8 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 
 - **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
 - **The plus** next to a song saves it to Liked Songs and turns into a check. Pressing the check opens a list of your playlists where you put the song in or take it out.
+- **Save an album, follow an artist or keep somebody's playlist** with the plus on its page. This also changes your library in Spotify. Another press takes it out again.
+- **Right-click a cover, a row on the left or the best match of a search** to play it, add all of it to the queue (up to 100 songs at once), save it, pin it, go to the artist or copy the link. On phones, hold a row of the library.
 - **Your own playlists**: create, rename and delete them, add and remove songs, and drag songs into another order. These changes are made in your Spotify account, so you see them in Spotify's apps too. New playlists are private.
 - **Folders, order and pins** are bside's own. They start out as they are in Spotify. Once you change something, bside keeps its own arrangement and leaves the one in Spotify alone. It is stored on the computer that runs bside, so the desktop app, the browser and your phone show the same. You can pin anyone's playlist to the panel on the left. On phones and with **Big record**, pins come first in the Library.
 - Playlists you make in Spotify show up by themselves, and deleted ones disappear. While Spotify doesn't answer, the last known library stays.
@@ -116,7 +118,7 @@ Three more pages open from what they act on: **Listen along** (sync status, drif
 
 **Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle, repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
 **Pictures and songs on your computer.** Covers and profile pictures are kept next to your archive, so pages with many of them fill faster. The [player inside bside](#music-from-bside-itself) keeps the songs it has played. **Settings → bside** shows how much room both take, limits them (256 MB for pictures and 512 MB for songs unless you choose otherwise) and clears them. Clearing never touches your history, your account or your settings.
 
@@ -131,6 +133,7 @@ If bside already runs on a server, the app can show that one instead of running 
 The desktop app can play music by itself, without Spotify open. It uses Soloist, a player that Spotify publishes for Macs with an Apple chip, for Windows and for Linux. **Settings → Player** says where to get the key for it, which everybody with Premium can have. bside downloads the player from Spotify, signs it in with your account and keeps it up to date.
 
 - You choose the quality, up to lossless, whether all songs are about as loud, and the speakers.
+- While it plays, bside shares the song, cover and progress with macOS Now Playing, Windows media controls and Linux MPRIS, so media keys and system widgets control it.
 - The player has to start again for some settings and for a new version. The song then goes on where it was, with your queue. If the player stops by itself, bside starts it again, three times at most.
 - An update waits until nothing is loaded in the player, so a paused song keeps its place.
 - The key and the sign-in are in the folder `soloist` next to your archive, and only you can read them. Signing out of Spotify also signs the player out. When another account signs in, the key is removed, because it belongs to a person. `player.log` in that folder says what happened to the player.

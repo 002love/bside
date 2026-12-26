@@ -98,7 +98,8 @@ pub struct EmbeddedServerHandle {
     pub updates: Arc<UpdateHub>,
     /// Which bside the desktop app shows. `None` if this is not the desktop app.
     pub server_choice: Option<Arc<ServerChoice>>,
-    soloist: Option<Arc<SoloistManager>>,
+    pub soloist: Option<Arc<SoloistManager>>,
+    pub pictures: Arc<PictureStore>,
     shutdown_tx: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
@@ -263,12 +264,13 @@ async fn show_bside_of(
         Arc::clone(&notifications),
         shutdown_rx.clone(),
     ));
+    let pictures = PictureStore::beside(&config.db_path);
     let app = build_proxy_router(
         proxy,
         Arc::clone(&updates),
         config.autostart.clone(),
         Some(Arc::clone(&soloist)),
-        PictureStore::beside(&config.db_path),
+        Arc::clone(&pictures),
     );
     let task = serve(listener, app, shutdown_rx, Some(notices));
     Ok(EmbeddedServerHandle {
@@ -277,6 +279,7 @@ async fn show_bside_of(
         updates,
         server_choice: Some(choice),
         soloist: Some(soloist),
+        pictures,
         shutdown_tx,
         task,
     })
@@ -368,6 +371,7 @@ async fn start_own_bside(
     let embeds = Arc::new(EmbedHub::load_from_db(&config.db_path));
     let api_token = ApiToken::load_with_db(config.api_token.clone(), &config.db_path);
     let updates = look_for_updates(&config, &shutdown_rx);
+    let pictures = PictureStore::beside(&config.db_path);
     let password = config
         .password
         .then(|| DashboardPassword::load(&config.db_path).map(Arc::new))
@@ -391,7 +395,7 @@ async fn start_own_bside(
             server_choice: server_choice.clone(),
             autostart: config.autostart,
             soloist: soloist.clone(),
-            pictures: None,
+            pictures: Some(Arc::clone(&pictures)),
             library: None,
             relay_until: Some(shutdown_rx.clone()),
         },
@@ -404,6 +408,7 @@ async fn start_own_bside(
         updates,
         server_choice,
         soloist,
+        pictures,
         shutdown_tx,
         task,
     })
