@@ -86,6 +86,7 @@ export function FriendTop({
       userUri: person.uri,
       userName: person.name,
       isSelf: person.isSelf,
+      ...track.places,
       contextUri: track.contextUri,
       contextType: track.contextType,
       contextLabel,
@@ -469,8 +470,7 @@ function Actions({
         </>
       )}
       <ThingMenu
-        uri={person.uri}
-        name={person.name}
+        thing={{ uri: person.uri, name: person.name, imageUrl: person.imageUrl, isPage: true }}
         art={
           <UserAvatar
             name={person.name}

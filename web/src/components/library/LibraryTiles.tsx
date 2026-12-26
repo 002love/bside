@@ -23,14 +23,14 @@ import { DJ_URI, LIKED_SONGS_URI, type LibraryFolder, type PlaylistCard } from '
 const NEWEST_LIKED = playlistSongsUrl(LIKED_SONGS_URI, 0, 1);
 
 /** Liked Songs, as wide as two covers. */
-export function LikedTile({ total }: { total: number | null }) {
+export function LikedTile({ total, menu }: { total: number | null; menu: MenuHandlers }) {
   const { open } = useLibraryNav();
   const { isFrom, isPlaying, playThing } = usePlay();
   const newest = useAnswer(NEWEST_LIKED, isSongList).data?.items[0];
   const isPlayingThis = isPlaying && isFrom(LIKED_SONGS_URI);
   const by = newest?.artists.map((artist) => artist.name).join(', ');
   return (
-    <div className={TILE}>
+    <div className={TILE} {...menu}>
       <button type="button" onClick={() => open(LIKED_SONGS_URI)} className={TILE_OPEN}>
         <span
           className={cn(

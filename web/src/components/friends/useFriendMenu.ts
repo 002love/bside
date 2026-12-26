@@ -1,6 +1,7 @@
 import { useCallback, type MouseEvent, type ReactNode } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
+import { placesOfFriend } from '@/lib/songPlaces';
 import type { LiveFriendItem } from '@/types/api';
 
 /** The menu for the song a friend plays or played last. Put `menu` anywhere on the page. */
@@ -21,6 +22,7 @@ export function useFriendMenu(): {
         userUri: friend.user_uri,
         userName: friend.user_name,
         isSelf: false,
+        ...placesOfFriend(friend),
         contextUri: friend.context_uri,
         contextType: friend.context_type,
         contextLabel: friend.context_name,

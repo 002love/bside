@@ -111,11 +111,11 @@ function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
         <LibraryGrid items={SOON} getKey={itself} renderTile={() => <EmptyTile />} rows={1} />
       ) : (
         <TileGrid rows={1}>
-          {things.map(({ uri, kind, name, detail, imageUrl }) =>
+          {things.map(({ kind, ...thing }) =>
             kind === 'dj' ? (
-              <DjTile key={uri} />
+              <DjTile key={thing.uri} />
             ) : (
-              <Tile key={uri} uri={uri} kind={kind} name={name} detail={detail} imageUrl={imageUrl} />
+              <Tile key={thing.uri} kind={kind} {...thing} />
             ),
           )}
         </TileGrid>

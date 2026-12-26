@@ -1391,6 +1391,7 @@ mod tests {
         // None of them gets to the library of the owner.
         let library = [
             "/api/library/liked",
+            "/api/library/keep",
             "/api/library/folders/create",
             "/api/library/folders/rename",
             "/api/library/folders/delete",

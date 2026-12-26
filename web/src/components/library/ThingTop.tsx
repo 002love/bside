@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
+import { KeepButton } from '@/components/library/KeepButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import type { Fan } from '@/components/library/peopleNow';
 import { Sleeve, SLEEVE_WIDTH } from '@/components/library/Sleeve';
 import { useStage } from '@/components/library/stage';
 import { ThingMenu } from '@/components/library/ThingMenu';
 import { usePlay } from '@/components/library/usePlay';
+import type { Thing } from '@/components/library/useThingEntries';
 import { nameWidth } from '@/components/library/words';
 import { cn } from '@/lib/utils';
-import type { PlaylistCard } from '@/types/library';
 
 /** Next to each other, or under each other where the page is narrow. */
 const HEADER =
@@ -40,10 +41,7 @@ export function ThingPage({ children }: { children: ReactNode }) {
 }
 
 export interface ThingTopProps {
-  uri: string;
-  name: string;
-  /** If it is one, for what can be done with it. */
-  playlist?: PlaylistCard;
+  thing: Thing;
   front: ReactNode;
   label: ReactNode;
   fans: readonly Fan[];
@@ -61,7 +59,8 @@ export interface ThingTopProps {
 
 /** What a page is about: sleeve and record, its name, one line in plain words, playing it, its songs. */
 export function ThingTop(props: ThingTopProps) {
-  const { uri, name, front, label, fans, people, className, children } = props;
+  const { thing, front, label, fans, people, className, children } = props;
+  const { uri, name } = thing;
   const { open } = useLibraryNav();
   const { isPlaying, isFrom } = usePlay();
   const isStage = useStage();
@@ -133,15 +132,14 @@ function Standing({ children }: { children: ReactNode }) {
 }
 
 function About({
-  uri,
-  name,
-  playlist,
+  thing,
   front,
   line,
   canPlay = true,
   end,
   isOn,
 }: ThingTopProps & { isOn: boolean }) {
+  const { uri, name } = thing;
   const { playThing } = usePlay();
   const Icon = isOn ? PauseIcon : PlayIcon;
   return (
@@ -164,7 +162,10 @@ function About({
             {isOn ? 'Pause' : 'Play'}
           </button>
         )}
-        <ThingMenu uri={uri} name={name} playlist={playlist} art={front} />
+        <div className="flex items-center">
+          <KeepButton thing={thing} />
+          <ThingMenu thing={thing} art={front} />
+        </div>
         {end && <div className="ml-auto">{end}</div>}
       </div>
     </>

@@ -32,6 +32,7 @@ import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { buildApiUrl, isOverview, overviewUrl } from '@/lib/pageRequests';
 import { describeChange, playsChange } from '@/lib/periodChange';
 import { cachedResource, DEFAULT_STALE_TIME_MS, isResourceFresh, loadResource } from '@/lib/resourceCache';
+import { placesOfRecord } from '@/lib/songPlaces';
 import { spotifyHistoryShare } from '@/lib/spotifyHistory';
 import {
   cn,
@@ -985,6 +986,7 @@ function OverviewContent({
                           spotifyUrl: listen.spotify_url,
                           userUri: listen.user_uri,
                           userName: listen.user_name,
+                          ...placesOfRecord(listen),
                           contextUri: listen.context_uri,
                           contextType: listen.context_type,
                           contextLabel,

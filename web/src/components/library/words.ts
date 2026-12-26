@@ -9,6 +9,26 @@ export const songCount = (count: number): string =>
 export const playCount = (count: number): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'play' : 'plays'}`;
 
+/** What went into the queue. Of long playlists only the first songs do. */
+export const queuedText = ({ added, total }: { added: number; total: number }): string =>
+  added < total
+    ? `Added the first ${added.toLocaleString('en-US')} of ${songCount(total)} to the queue`
+    : `Added ${songCount(added)} to the queue`;
+
+const isArtist = (uri: string) => uri.startsWith('spotify:artist:');
+
+/** What a press does with an album, an artist or a playlist of somebody. */
+export function keepLabel(uri: string, isKept: boolean): string {
+  if (isArtist(uri)) return isKept ? 'Unfollow' : 'Follow';
+  return isKept ? 'Remove from your library' : 'Save to your library';
+}
+
+/** What it did. */
+export function keptText(uri: string, name: string, isKept: boolean): string {
+  if (isArtist(uri)) return isKept ? `You follow ${name} now` : `You no longer follow ${name}`;
+  return isKept ? `Saved ${name} to your library` : `Removed ${name} from your library`;
+}
+
 /** Length of one song, as in `3:42`. */
 export const songLength = (ms: number): string => formatDuration(ms).replace(/^0(?=\d:)/, '');
 

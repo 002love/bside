@@ -49,10 +49,12 @@ function tileOf(card: Card): TileProps {
   const { uri, name } = card;
   if ('kind' in card) {
     const detail = albumDetail(card, { isMixed: false });
-    return { uri, name, kind: 'album', detail, imageUrl: card.cover_url };
+    const { artists, cover_url: imageUrl } = card;
+    return { uri, name, kind: 'album', detail, imageUrl, artists };
   }
   if ('owner' in card) {
-    return { uri, name, kind: 'playlist', detail: playlistDetail(card), imageUrl: card.image_url };
+    const detail = playlistDetail(card);
+    return { uri, name, kind: 'playlist', detail, imageUrl: card.image_url, playlist: card };
   }
   return { uri, name, kind: 'artist', imageUrl: card.image_url };
 }

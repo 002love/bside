@@ -57,6 +57,11 @@ export interface PlayerQueueItem {
   cover_url: string | null;
   duration_ms: number | null;
   item_type: string;
+  /** With their addresses, if the player knows them. */
+  artists?: PlayerNamedUri[];
+  album_uri?: string;
+  /** Only what somebody put into the queue has one, and only that can be taken out. */
+  queue_id?: string;
 }
 
 export interface PlayerRestrictions {
@@ -142,6 +147,11 @@ export interface QueueCommandPayload {
   device_id?: string;
 }
 
+export interface RemoveFromQueuePayload {
+  queue_id: string;
+  track_uri: string;
+}
+
 export interface TransferCommandPayload {
   device_id: string;
   play?: boolean;
@@ -157,6 +167,15 @@ export interface PlayerCommandResponse {
   enabled?: boolean;
   mode?: RepeatMode;
   track_uri?: string;
+}
+
+/** The answer to a whole album or playlist that goes into the queue. */
+export interface QueueAllResponse {
+  ok: boolean;
+  player: PlayerSnapshot;
+  added: number;
+  /** How many songs it has. The queue only takes the first hundred. */
+  total: number;
 }
 
 export type LyricsSyncType = 'synced' | 'unsynced' | 'instrumental' | 'none';

@@ -40,6 +40,8 @@
 
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). The first press saves the song to Liked Songs and turns it into a check in the color of the cover, a press on the check opens the list of playlists (`SongPicker`). There is no heart.
+- The same plus is on the page of an album, an artist and somebody else's playlist (`KeepButton`). It keeps the thing in the library, and a press on the check takes it out again. No words on the page repeat what the sign says.
+- A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`.
 - Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
 - Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
 - Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).

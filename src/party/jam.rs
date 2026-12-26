@@ -458,6 +458,7 @@ impl PartyInner {
                 cover_url: entry.cover_url.clone(),
                 duration_ms: entry.duration_ms,
                 item_type: "track".to_string(),
+                ..Default::default()
             });
         let mut upcoming: Vec<PlayerQueueItem> = waiting.collect();
         // What Spotify has queued is among those already, unless it was removed here.
@@ -1159,6 +1160,7 @@ mod tests {
                 cover_url: None,
                 duration_ms: Some(SONG_MS),
                 item_type: "track".to_string(),
+                ..Default::default()
             }],
             ..Default::default()
         }

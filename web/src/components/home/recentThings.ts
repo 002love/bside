@@ -2,7 +2,14 @@ import { albumDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { thingKeyOf } from '@/hooks/useAppRouter';
 import { allPlaylists, libraryUri } from '@/lib/libraryApi';
 import type { ContextSummary } from '@/types/api';
-import { DJ_URI, LIKED_SONGS_URI, type Library, type Saved } from '@/types/library';
+import {
+  DJ_URI,
+  LIKED_SONGS_URI,
+  type Library,
+  type NamedUri,
+  type PlaylistCard,
+  type Saved,
+} from '@/types/library';
 
 export interface RecentThing {
   uri: string;
@@ -10,6 +17,9 @@ export interface RecentThing {
   name: string;
   detail: string;
   imageUrl: string | null;
+  /** Who made it, and what is known of it as a playlist, for its menu. */
+  artists?: readonly NamedUri[];
+  playlist?: PlaylistCard;
 }
 
 export interface RecentSources {
@@ -37,11 +47,13 @@ function known({ library, saved }: RecentSources): Map<string, RecentThing> {
       name: card.name,
       detail: playlistDetail(card),
       imageUrl: card.image_url,
+      playlist: card,
     });
   }
   for (const card of saved?.albums ?? []) {
+    const { uri, name, artists, cover_url: imageUrl } = card;
     const detail = albumDetail(card, { isMixed: true });
-    add({ uri: card.uri, kind: 'album', name: card.name, detail, imageUrl: card.cover_url });
+    add({ uri, kind: 'album', name, detail, imageUrl, artists });
   }
   return things;
 }

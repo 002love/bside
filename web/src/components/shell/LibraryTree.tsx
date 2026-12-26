@@ -11,10 +11,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { folderActions } from '@/components/library/edit/folderActions';
-import { isMenuKey, useEntryMenu } from '@/components/library/edit/folderMenu';
+import { isMenuKey, useEntryMenu, type MenuContent } from '@/components/library/edit/folderMenu';
 import { moveInto } from '@/components/library/edit/folderMoves';
 import { tellProblem } from '@/components/library/edit/notice';
-import { usePlaylistActions } from '@/components/library/edit/playlistActions';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { PinSign } from '@/components/library/LibraryTileParts';
 import { useLibrary } from '@/components/library/useLibrary';
@@ -32,7 +31,6 @@ import {
   type TreeMove,
 } from '@/components/shell/treeMoves';
 import { TreeRow } from '@/components/shell/TreeRow';
-import type { ContextMenuEntry } from '@/components/ui/ContextMenu';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import { cn } from '@/lib/utils';
@@ -65,6 +63,13 @@ export const LibraryTree = memo(function LibraryTree(props: LibraryTreeProps) {
 
 const keyOf = (row: PanelRow) => row.key;
 
+/** Nothing for the DJ, which a press on its row plays. */
+function menuContent({ kind, uri, folderId, name, detail, imageUrl, card }: PanelRow): MenuContent {
+  if (folderId) return folderActions({ id: folderId, name });
+  if (!uri || kind === 'dj') return [];
+  return { uri, name, detail, imageUrl, playlist: card ?? undefined };
+}
+
 /**
  * The DJ has no page, so its row plays it. The focus stays on the list as a whole and the keys move
  * a mark in it, because rows that are out of sight are not there to be focused.
@@ -79,7 +84,6 @@ function Tree({
 }: LibraryTreeProps & { library: Library }) {
   const { open } = useLibraryNav();
   const { isFrom, isPlaying, playThing } = usePlay();
-  const playlistActions = usePlaylistActions();
   const { openAt, openNextTo, isOpen: isMenuOpen, menu } = useEntryMenu();
   const listId = useId();
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -128,19 +132,12 @@ function Tree({
     },
     [open, playThing, isStrip, onExpand, onToggleFolder],
   );
-  const actionsOf = useCallback(
-    (row: PanelRow): ContextMenuEntry[] => {
-      if (row.folderId) return folderActions({ id: row.folderId, name: row.name });
-      return row.card ? playlistActions(row.card) : [];
-    },
-    [playlistActions],
-  );
   const handleMenu = useCallback(
     (event: MouseEvent, row: PanelRow) => {
       setMenuKey(row.key);
-      openAt(event, actionsOf(row));
+      openAt(event, menuContent(row));
     },
-    [openAt, actionsOf],
+    [openAt],
   );
 
   const indexOf = (key: string | null) => rows.findIndex((row) => row.key === key);
@@ -175,7 +172,7 @@ function Tree({
       const row = document.getElementById(rowId(marked));
       if (!row) return;
       setMenuKey(rows[marked].key);
-      openNextTo(row, actionsOf(rows[marked]));
+      openNextTo(row, menuContent(rows[marked]));
       return;
     }
     if (event.metaKey || event.ctrlKey || held) return;

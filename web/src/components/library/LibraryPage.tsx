@@ -5,7 +5,6 @@ import { folderActions } from '@/components/library/edit/folderActions';
 import { useEntryMenu } from '@/components/library/edit/folderMenu';
 import { NewButton } from '@/components/library/edit/FolderNew';
 import { tellProblem } from '@/components/library/edit/notice';
-import { usePlaylistActions } from '@/components/library/edit/playlistActions';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import {
   albumItems,
@@ -40,10 +39,17 @@ import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
 import { Tile } from '@/components/library/Tile';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
+import type { Thing } from '@/components/library/useThingEntries';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import { useIsPhone } from '@/hooks/useIsPhone';
 import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
-import { DJ_URI, type Library, type LibraryFolder, type Saved } from '@/types/library';
+import {
+  DJ_URI,
+  LIKED_SONGS_URI,
+  type Library,
+  type LibraryFolder,
+  type Saved,
+} from '@/types/library';
 
 const EMPTY: Record<LibraryKey, string> = {
   library: '',
@@ -60,6 +66,7 @@ const ORDERED: Record<LibraryKey, string> = {
 };
 
 const DJ = { type: 'dj', key: DJ_URI } as const;
+const LIKED: Thing = { uri: LIKED_SONGS_URI, name: 'Liked Songs', imageUrl: null };
 const NEVER = new Map<string, number>();
 const SOON = Array.from({ length: 24 }, (_, index) => index);
 const itself = (index: number) => index;
@@ -80,6 +87,15 @@ function itemsOf(view: LibraryKey, library: Library | null, saved: Saved | null)
       return artistItems(saved?.artists ?? []);
   }
 }
+
+const thingOf = (item: Extract<LibraryItem, { type: 'thing' }>): Thing => ({
+  uri: item.key,
+  name: item.name,
+  detail: item.detail,
+  imageUrl: item.imageUrl,
+  artists: item.artists,
+  playlist: item.card ?? undefined,
+});
 
 const PATH = 'libraryFolder';
 
@@ -118,7 +134,6 @@ function Kept({ view }: { view: LibraryKey }) {
   const playedAt = usePlayedAt();
   const [path, setPath] = useFolderPath();
   const top = useRef<HTMLDivElement>(null);
-  const playlistActions = usePlaylistActions();
   const { menuOf, openAt, menu } = useEntryMenu();
   const openFolders = useOpenFolders();
   // There is no panel with the playlists on phones, so this page is that as well.
@@ -210,13 +225,14 @@ function Kept({ view }: { view: LibraryKey }) {
           likedTotal={library.data?.liked_total ?? null}
           onMenu={(row, place) => {
             const { item } = row;
-            const { kind, name, detail, imageUrl } = rowWords(row, null);
-            const art = <ThingArt kind={kind} imageUrl={imageUrl} className="h-full w-full" />;
-            const subject = { name, detail, art };
             if (item.type === 'folder') {
-              openAt(place, folderActions(item.folder), subject);
-            } else if (item.type === 'thing' && item.card) {
-              openAt(place, playlistActions(item.card), subject);
+              const { kind, name, detail } = rowWords(row, null);
+              const art = <ThingArt kind={kind} className="h-full w-full" />;
+              openAt(place, folderActions(item.folder), { name, detail, art });
+            } else if (item.type === 'liked') {
+              openAt(place, LIKED);
+            } else if (item.type === 'thing') {
+              openAt(place, thingOf(item));
             }
           }}
         />
@@ -224,7 +240,11 @@ function Kept({ view }: { view: LibraryKey }) {
         <LibraryGrid
           items={shown}
           getKey={keyOf}
-          lead={hasLiked && <LikedTile total={library.data?.liked_total ?? null} />}
+          lead={
+            hasLiked && (
+              <LikedTile total={library.data?.liked_total ?? null} menu={menuOf(() => LIKED)} />
+            )
+          }
           renderTile={(item) => {
             if (item.type === 'dj') return <DjTile />;
             if (item.type === 'folder') {
@@ -247,7 +267,7 @@ function Kept({ view }: { view: LibraryKey }) {
                   onPin={() => {
                     (isPinned ? unpinPlaylist(card.uri) : pinPlaylist(card)).catch(tellProblem);
                   }}
-                  menu={menuOf(() => playlistActions(card))}
+                  menu={menuOf(() => thingOf(item))}
                 />
               );
             }
@@ -258,6 +278,7 @@ function Kept({ view }: { view: LibraryKey }) {
                 name={item.name}
                 detail={item.detail}
                 imageUrl={item.imageUrl}
+                artists={item.artists}
               />
             );
           }}

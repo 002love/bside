@@ -24,7 +24,7 @@ use super::api::library::{
 };
 use super::api::library_edits::{
     api_add_songs, api_create_folder, api_create_playlist, api_delete_folder, api_delete_playlist,
-    api_holding, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
+    api_holding, api_keep, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
     api_rename_folder, api_rename_playlist, api_save_songs, api_unpin,
 };
 use super::api::listen_along::{
@@ -47,7 +47,8 @@ use super::api::password::{
 };
 use super::api::player::{
     api_player_clock, api_player_devices, api_player_lyrics, api_player_mood, api_player_next, api_player_pause, api_player_play,
-    api_player_previous, api_player_queue, api_player_repeat, api_player_resume, api_player_seek,
+    api_player_previous, api_player_queue, api_player_queue_all, api_player_queue_remove,
+    api_player_repeat, api_player_resume, api_player_seek,
     api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
     api_player_transfer, api_player_volume,
 };
@@ -382,6 +383,7 @@ pub fn build_router_with_options(
         .route("/library", get(api_library))
         .route("/library/saved", get(api_library_saved))
         .route("/library/liked", get(api_liked).post(api_save_songs))
+        .route("/library/keep", post(api_keep))
         .route("/library/holding", get(api_holding))
         .route("/library/folders/create", post(api_create_folder))
         .route("/library/folders/rename", post(api_rename_folder))
@@ -433,6 +435,8 @@ pub fn build_router_with_options(
         .route("/player/shuffle", post(api_player_shuffle))
         .route("/player/repeat", post(api_player_repeat))
         .route("/player/queue", post(api_player_queue))
+        .route("/player/queue/all", post(api_player_queue_all))
+        .route("/player/queue/remove", post(api_player_queue_remove))
         .route("/player/transfer", post(api_player_transfer))
         .route("/listen-along", get(api_listen_along_state))
         .route("/listen-along/stream", get(api_listen_along_stream))

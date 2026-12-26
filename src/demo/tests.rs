@@ -566,6 +566,85 @@ async fn the_library_of_the_demo_can_be_changed() {
 }
 
 #[tokio::test]
+async fn albums_artists_and_playlists_of_others_can_be_kept_in_the_demo() {
+    let (dir, rt) = start_runtime("library-keep").await;
+    let app = rt.router(AllowedHosts::default());
+    let keep = async |uri: &str, kept: bool| {
+        let body = json!({ "uri": uri, "kept": kept });
+        let (status, answer) = post(&app, "/api/library/keep", body).await;
+        assert_eq!(status, StatusCode::OK, "{uri} -> {answer}");
+        answer["library"].clone()
+    };
+    let is_saved = async |page: &str, uri: &str| {
+        get(&app, &format!("/api/{page}?uri={uri}")).await["is_saved"] == true
+    };
+    let saved = async || get(&app, "/api/library/saved").await;
+    let before = saved().await;
+    let has = |list: &Value, uri: &str| list.to_string().contains(&format!("\"{uri}\""));
+
+    let albums = rt.catalog.albums.iter().map(|album| album.uri.as_str());
+    let album = albums.clone().find(|uri| !has(&before["albums"], uri)).unwrap();
+    let artists = rt.catalog.artists.iter().map(|artist| artist.uri.as_str());
+    let artist = artists.clone().find(|uri| !has(&before["artists"], uri)).unwrap();
+    for (page, list, uri) in [("album", "albums", album), ("artist", "artists", artist)] {
+        assert!(!is_saved(page, uri).await);
+        assert!(keep(uri, true).await.is_null());
+        assert!(is_saved(page, uri).await);
+        assert_eq!(saved().await[list][0]["uri"], uri);
+        keep(uri, false).await;
+        assert!(!is_saved(page, uri).await);
+        assert!(!has(&saved().await[list], uri));
+    }
+
+    let library = get(&app, "/api/library").await;
+    let theirs = |is_in: bool| {
+        let mut playlists = rt.catalog.playlists.iter();
+        let fits = |uri: &str| has(&library["entries"], uri) == is_in;
+        playlists.find(|p| p.owner != 0 && p.public && fits(&p.uri)).unwrap().uri.as_str()
+    };
+    let (new, old) = (theirs(false), theirs(true));
+    assert_eq!(keep(new, true).await["entries"][0]["uri"], new);
+    assert!(is_saved("playlist", new).await);
+    assert!(!has(&keep(old, false).await["entries"], old));
+    assert!(!is_saved("playlist", old).await);
+
+    let own = &rt.catalog.playlists.iter().find(|p| p.owner == 0).unwrap().uri;
+    let (status, _) = post(&app, "/api/library/keep", json!({ "uri": own, "kept": false })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
+    let (dir, rt) = start_runtime("queue").await;
+    let app = rt.router(AllowedHosts::default());
+    let album = rt.catalog.albums.iter().find(|album| album.tracks.len() > 2).unwrap();
+    let songs = album.tracks.len();
+    let first = json!({ "track_uri": rt.catalog.tracks[5].uri });
+    post(&app, "/api/player/queue", first).await;
+    let (status, queued) = post(&app, "/api/player/queue/all", json!({ "uri": album.uri })).await;
+    assert_eq!(status, StatusCode::OK, "{queued}");
+    assert_eq!((&queued["added"], &queued["total"]), (&json!(songs), &json!(songs)));
+    let next = &queued["player"]["queue_next"];
+    assert_eq!(next[1]["uri"], rt.catalog.tracks[album.tracks[0]].uri.as_str());
+    assert_eq!(next[1]["album_uri"], album.uri.as_str());
+    assert_eq!(queued["player"]["queued"], songs + 1);
+
+    let gone = json!({ "queue_id": next[1]["queue_id"], "track_uri": next[1]["uri"] });
+    let (_, left) = post(&app, "/api/player/queue/remove", gone).await;
+    assert_eq!(left["player"]["queued"], songs);
+    assert_eq!(left["player"]["queue_next"][0], next[0]);
+    assert_eq!(left["player"]["queue_next"][1], next[2]);
+
+    let nothing = json!({ "uri": "spotify:album:nothing" });
+    let (status, _) = post(&app, "/api/player/queue/all", nothing).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn folders_of_a_visitor_go_when_the_demo_starts_over() {
     let (dir, rt) = start_runtime("library-starts-over").await;
     let app = rt.router(AllowedHosts::default());
