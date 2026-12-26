@@ -1,6 +1,6 @@
 // Captures the README media from `bside demo` (synthetic, fictional data only):
 //
-//   docs/assets/screenshots/{on-air,jam,overlap,playlists-rebuild,heatmap}.png
+//   docs/assets/screenshots/{friends,jam,library,dj,blend,playlists-rebuild,heatmap}.png
 //   docs/assets/demo.gif          (~20 s guided tour)
 //   scripts/media/out/demo.mp4    (same tour in full quality, git-ignored)
 //
@@ -31,7 +31,9 @@ const base = `http://127.0.0.1:${port}`;
 const seed = process.env.DEMO_SEED ?? '1';
 const only = process.env.ONLY ?? '';
 
-const SHOT_VIEWPORT = { width: 1600, height: 1000 };
+// A small window, drawn larger, so that its text can be read in the README.
+const SHOT_VIEWPORT = { width: 1280, height: 800 };
+const SHOT_SCALE = 1.25;
 const VIDEO_VIEWPORT = { width: 1280, height: 800 };
 const GIF_WIDTH = 960;
 const GIF_FPS = 12;
@@ -120,8 +122,14 @@ const CURSOR_SCRIPT = `
     }, true);
   });`;
 
-async function newPage(viewport, withCursor = false) {
-  const context = await browser.newContext({ viewport, deviceScaleFactor: 1, colorScheme: 'dark' });
+async function newPage(viewport, { withCursor = false, scale = 1 } = {}) {
+  const context = await browser.newContext({
+    viewport,
+    deviceScaleFactor: scale,
+    colorScheme: 'dark',
+  });
+  // Without it, a question about the look lies over the page.
+  await context.addInitScript(() => localStorage.setItem('bside:look', 'panels'));
   if (withCursor) await context.addInitScript(CURSOR_SCRIPT);
   const page = await context.newPage();
   page.on('pageerror', (e) => console.warn('page error:', String(e)));
@@ -212,56 +220,60 @@ const privatePlaylist =
   contexts.find((c) => c.context_is_private && c.context_type === 'playlist') ??
   contexts[0];
 
+const DJ_REQUEST = 'something warm for a slow evening';
+
 // ---------------------------------------------------------------------------
 // Screenshots
 // ---------------------------------------------------------------------------
 async function captureScreenshots() {
   mkdirSync(shotsDir, { recursive: true });
-  const page = await newPage(SHOT_VIEWPORT);
+  const page = await newPage(SHOT_VIEWPORT, { scale: SHOT_SCALE });
   const save = async (name) => {
+    await page.mouse.move(SHOT_VIEWPORT.width - 5, 5);
+    await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(shotsDir, `${name}.png`) });
     console.log(`saved docs/assets/screenshots/${name}.png`);
   };
+  const show = async (address) => {
+    await page.goto(base + address);
+    await settle(page);
+  };
 
-  // On Air + Listen Along: follow a friend from the Now page.
-  await page.goto(`${base}/live`);
-  await settle(page);
-  await (await followButton(page)).click();
-  await page.waitForTimeout(2500);
-  await page.mouse.move(SHOT_VIEWPORT.width - 5, 5);
-  await save('on-air');
-  await api('/api/listen-along/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  await show('/friends');
+  await save('friends');
+
+  await playSongOf('lou');
+  await show('/library');
+  await save('library');
 
   // Heatmap: 7d timeframe shows the 7×24 weekday-by-hour grid.
   await playSongOf('Theo');
-  await page.goto(`${base}/overview`);
-  await settle(page);
+  await show('/overview');
   await page.getByRole('radio', { name: '7 days' }).click();
   await page.waitForTimeout(1200);
   await page.getByRole('tab', { name: 'Heatmap' }).first().click();
   await page.waitForTimeout(1200);
   await save('heatmap');
 
-  // Hidden playlist rebuild: a friend's private playlist, library filtered to private contexts.
+  // Hidden playlist rebuild: a friend's private playlist.
   await playSongOf('lou');
-  await page.goto(`${base}/playlists?context=${encodeURIComponent(privatePlaylist.context_uri)}`);
-  await settle(page);
-  await page.waitForFunction(() => !document.body.innerText.includes('Loading tracklist'), null, { timeout: 30000 });
-  await (await byText(page, 'Private')).click();
+  await show(`/playlists?context=${encodeURIComponent(privatePlaylist.context_uri)}`);
+  await page.waitForFunction(() => !document.body.innerText.includes('Loading tracklist'), null, {
+    timeout: 30000,
+  });
   await page.waitForTimeout(1500);
   await save('playlists-rebuild');
 
-  // Taste overlap.
+  const { entries } = await api('/api/library');
+  const blend = entries.find((entry) => entry.is_blend);
   await playSongOf('mira');
-  await page.goto(`${base}/overlap`);
-  await settle(page);
-  await save('overlap');
+  await show(`/playlist/${blend.uri.split(':')[2]}`);
+  await save('blend');
 
   // A Jam: two friends come by themselves and add songs.
   const { items } = await api('/api/jam/search?q=let+it+happen');
   await playSong(items[0].uri);
-  await page.goto(`${base}/jam`);
-  await settle(page);
+  await show('/jam');
   await page.getByRole('button', { name: 'Start a Jam' }).click();
   for (let i = 0; ; i += 1) {
     const jam = await api('/api/jam');
@@ -270,10 +282,15 @@ async function captureScreenshots() {
     await sleep(250);
   }
   await settle(page);
-  await page.mouse.move(SHOT_VIEWPORT.width - 5, 5);
   await save('jam');
   await post('/api/jam/leave');
 
+  // The DJ, after somebody asked it for something.
+  await show('/playlist/37i9dQZF1EYkqdzj48dyYq');
+  await page.getByRole('textbox', { name: 'Tell the DJ what to play' }).fill(DJ_REQUEST);
+  await page.keyboard.press('Enter');
+  await settle(page, 6000);
+  await save('dj');
   await page.context().close();
 }
 
@@ -283,7 +300,7 @@ async function captureScreenshots() {
 async function captureVideo() {
   rmSync(framesDir, { recursive: true, force: true });
   mkdirSync(framesDir, { recursive: true });
-  const page = await newPage(VIDEO_VIEWPORT, true);
+  const page = await newPage(VIDEO_VIEWPORT, { withCursor: true });
   await page.goto(`${base}/live`);
   await settle(page, 3000);
   await page.mouse.move(cursor.x, cursor.y);
