@@ -198,6 +198,9 @@ pub struct PlaylistDetails {
     /// In the library of the account.
     pub is_saved: bool,
     pub followers: Option<i64>,
+    /// Whether the songs flow into each other. Missing where the account cannot change that.
+    #[serde(default)]
+    pub is_mixed: Option<bool>,
 }
 
 /// A part of a long list.

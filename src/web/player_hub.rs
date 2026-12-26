@@ -19,7 +19,7 @@ use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
     Crossfade, PlayRequest, PlayerContext, PlayerError, PlayerErrorCode, PlayerQueueItem,
     PlayerSnapshot, QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle,
-    lookup_track_by_uri, player as spotify_player, search_tracks,
+    TrackSource, lookup_track_by_uri, player as spotify_player, search_tracks,
 };
 
 pub struct PlayerHub {
@@ -449,6 +449,29 @@ impl PlayerHub {
         let (session, device_id) = self.resolve_session_and_device(None).await?;
         self.changes_song_by_hand();
         spotify_player::jump_dj(&session, &device_id).await
+    }
+
+    /// Makes the player follow after Mix was switched for a playlist. By itself, it only looks at
+    /// that when the playlist is played the next time. Does nothing if something else is on.
+    pub async fn follow_mix(&self, playlist_uri: &str, is_mixed: bool) -> Result<(), PlayerError> {
+        let mut snap = self.snapshot().await;
+        let Some(device_id) = has_loaded(&snap, playlist_uri) else {
+            return Ok(());
+        };
+        let session = self.resolve_session_only().await?;
+        if !is_mixed {
+            return spotify_player::stop_mixing(&session, &device_id).await;
+        }
+        let now_ms = || Utc::now().timestamp_millis();
+        if snap.shuffle && mixing_now(&snap, playlist_uri, now_ms()).is_some() {
+            // A mix is made for the songs as they follow each other in the playlist.
+            (_, _, snap) = self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await?;
+        }
+        let Some(request) = mixing_now(&snap, playlist_uri, now_ms()) else {
+            return Ok(());
+        };
+        self.changes_song_by_hand();
+        spotify_player::load_again(&session, &device_id, &request).await
     }
 
     pub async fn pause(
@@ -973,6 +996,23 @@ fn play_instead(
     snap.going_on(device_id, now_ms).filter(|_| is_its_song && is_worth_it)
 }
 
+/// The player that has the playlist loaded, playing or not.
+fn has_loaded(snap: &PlayerSnapshot, playlist_uri: &str) -> Option<String> {
+    let context = snap.context.as_ref()?;
+    snap.active_device_id.clone().filter(|_| context.uri == playlist_uri)
+}
+
+/// What to load so that the playlist goes on mixed, exactly where it is. `None` while there is a
+/// song on that is not from the playlist: there is no place in it to go on from.
+fn mixing_now(snap: &PlayerSnapshot, playlist_uri: &str, now_ms: i64) -> Option<PlayRequest> {
+    let device_id = has_loaded(snap, playlist_uri)?;
+    let is_in_it = snap.source == TrackSource::Context;
+    Some(PlayRequest {
+        initially_paused: Some(!snap.is_playing || snap.is_paused),
+        ..snap.going_on(&device_id, now_ms).filter(|_| is_in_it)?
+    })
+}
+
 /// Spotify says that the built-in player plays, but that has only just started and has no song. It
 /// means the one before the restart.
 fn is_left_over(snap: &PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
@@ -1262,6 +1302,41 @@ mod tests {
         // Spotify had said so before, as it does during ads.
         assert!(is_paused_already(refused(), false).is_err());
         assert!(is_paused_already(Err(PlayerError::offline("No answer")), true).is_err());
+    }
+
+    #[test]
+    fn a_playlist_goes_on_mixed_from_where_it_is() {
+        const MINE: &str = "spotify:playlist:mine";
+        let mut snap = fades_in(1);
+        snap.context = Some(PlayerContext {
+            uri: MINE.to_string(),
+            name: None,
+            context_type: "playlist".to_string(),
+            image_url: None,
+        });
+        let now_ms = snap.position_timestamp_ms + 30_000;
+        let request = mixing_now(&snap, MINE, now_ms).expect("a request");
+        assert_eq!(request.context_uri.as_deref(), Some(MINE));
+        assert_eq!(request.track_uri.as_deref(), Some("spotify:track:1"));
+        assert_eq!(request.position_ms, Some(30_000));
+        assert_eq!(request.device_id.as_deref(), Some("laptop"));
+        assert_eq!(request.initially_paused, Some(false));
+
+        // What was paused stays paused.
+        pause_shown(&mut snap, false, now_ms);
+        let request = mixing_now(&snap, MINE, now_ms + 60_000).expect("a request");
+        assert_eq!((request.position_ms, request.initially_paused), (Some(30_000), Some(true)));
+
+        // Another playlist, a song from the queue, or nothing at all: the music is left alone.
+        assert_eq!(mixing_now(&snap, "spotify:playlist:other", now_ms), None);
+        for source in [TrackSource::Queue, TrackSource::SmartShuffle] {
+            let snap = PlayerSnapshot { source, smart_shuffle: true, ..snap.clone() };
+            assert_eq!(mixing_now(&snap, MINE, now_ms), None);
+            // No longer mixing works in the middle of any song.
+            assert_eq!(has_loaded(&snap, MINE).as_deref(), Some("laptop"));
+        }
+        snap.active_device_id = None;
+        assert_eq!(has_loaded(&snap, MINE), None);
     }
 
     #[test]

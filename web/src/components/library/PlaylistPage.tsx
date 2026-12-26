@@ -5,6 +5,7 @@ import { BlendTaste } from '@/components/library/blend/BlendTaste';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { FansSection, SongFansLine } from '@/components/library/FansSection';
 import { fansOf, type Fan } from '@/components/library/peopleNow';
+import { MixButton } from '@/components/library/MixButton';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
 import { SongFilter } from '@/components/library/SongFilter';
@@ -223,6 +224,9 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                   songs &&
                   (songs.length > 0 ? songCount(songs.length) : NOTHING_FOUND)}
               </span>
+              {typeof playlist.is_mixed === 'boolean' && (
+                <MixButton uri={uri} isMixed={playlist.is_mixed} />
+              )}
               <SongOrderMenu
                 order={order}
                 isLiked={isLiked}

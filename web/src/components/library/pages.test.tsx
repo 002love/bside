@@ -407,6 +407,7 @@ describe('PlaylistPage', () => {
     is_shared: false,
     is_saved: true,
     followers: null,
+    is_mixed: null,
     people: { friends: [], own: null },
   };
 
@@ -499,6 +500,37 @@ describe('PlaylistPage', () => {
     refreshTick += 1;
     await show(likedPage);
     expect(button('Choose playlists for Playing')).toBeDefined();
+  });
+
+  it('can mix a playlist only where Spotify allows it', async () => {
+    let is_mixed: boolean | null = null;
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/playlist/mix') {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        is_mixed = body.mixed;
+        return Response.json({ ok: true });
+      }
+      if (url.startsWith('/api/playlist/songs')) {
+        return Response.json({ items: [song], offset: 0, total: 1 });
+      }
+      return Response.json({ ...details, is_mixed });
+    });
+    const mix = () => [...box.querySelectorAll('button')].find((el) => el.textContent === 'Mix');
+    await show(<PlaylistPage uri={uri} />);
+    expect(rows()).toHaveLength(1);
+    expect(mix()).toBeUndefined();
+
+    is_mixed = false;
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(mix()?.getAttribute('aria-pressed')).toBe('false');
+    await fire(mix()!, 'click');
+    expect(mix()?.getAttribute('aria-pressed')).toBe('true');
+    await fire(mix()!, 'click');
+    expect(mix()?.getAttribute('aria-pressed')).toBe('false');
+    expect(sent).toEqual([true, false].map((mixed) => ({ uri, mixed })));
   });
 
   it('leads once to what friends played from a playlist that Spotify does not show', async () => {

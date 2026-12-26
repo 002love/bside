@@ -138,6 +138,8 @@ pub trait LibrarySource: Send + Sync {
     fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>>;
     fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard>;
     fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()>;
+    /// Lets its songs flow into each other, or no longer.
+    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()>;
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()>;
     /// To the end of the playlist.
     fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()>;
@@ -888,6 +890,7 @@ fn liked_songs(total: usize) -> PlaylistDetails {
         is_shared: false,
         is_saved: true,
         followers: None,
+        is_mixed: None,
     }
 }
 

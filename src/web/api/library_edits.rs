@@ -89,6 +89,12 @@ pub(in crate::web) struct RenamePlaylist {
 }
 
 #[derive(Debug, Deserialize)]
+pub(in crate::web) struct MixPlaylist {
+    uri: String,
+    mixed: bool,
+}
+
+#[derive(Debug, Deserialize)]
 pub(in crate::web) struct OnePlaylist {
     uri: String,
 }
@@ -233,6 +239,21 @@ pub(in crate::web) async fn api_rename_playlist(
 ) -> Answer<LibraryView> {
     let library = state.library.rename_playlist(&body.uri, &body.name).await;
     library.map(Json).map_err(library_error_response)
+}
+
+pub(in crate::web) async fn api_mix_playlist(
+    State(state): State<AppState>,
+    Json(MixPlaylist { uri, mixed }): Json<MixPlaylist>,
+) -> Answer<Value> {
+    let done = state.library.mix_playlist(&uri, mixed).await;
+    done.map_err(library_error_response)?;
+    // In a Jam of somebody else, their player decides. Mix itself is switched whatever ours says.
+    if !state.jam.is_member()
+        && let Err(err) = state.player.follow_mix(&uri, mixed).await
+    {
+        log::warn!("The player only follows Mix the next time the playlist starts: {err}");
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub(in crate::web) async fn api_delete_playlist(

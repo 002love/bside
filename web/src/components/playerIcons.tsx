@@ -98,6 +98,15 @@ export function SmartShuffleIcon(props: ModeIconProps) {
   );
 }
 
+/** One song goes while the next one comes. */
+export function MixIcon(props: ModeIconProps) {
+  return (
+    <Glyph {...props}>
+      <Line d="M3.6 6.2v11.6L20.4 6.2v11.6z" />
+    </Glyph>
+  );
+}
+
 /** Next to a song that Smart Shuffle put there. */
 export function PickIcon(props: PlayerIconProps) {
   return (

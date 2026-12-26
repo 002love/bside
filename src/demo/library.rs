@@ -354,6 +354,7 @@ impl DemoLibrary {
                 is_shared: false,
                 is_saved: true,
                 followers: None,
+                is_mixed: self.lists.is_mixed(uri),
             });
         }
         let is_in_library = || {
@@ -371,6 +372,7 @@ impl DemoLibrary {
                 is_shared: false,
                 is_saved: is_in_library(),
                 followers: None,
+                is_mixed: None,
             });
         }
         let index = self.open_playlist(uri)?;
@@ -383,6 +385,7 @@ impl DemoLibrary {
             is_shared: item.name == SHARED_PLAYLIST,
             is_saved: item.owner == OWNER || is_in_library(),
             followers: item.public.then_some(item.followers),
+            is_mixed: self.lists.is_mixed(uri),
         })
     }
 
@@ -778,6 +781,10 @@ impl LibrarySource for DemoLibrary {
 
     fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()> {
         ready(self.lists.rename(&uri, name).map_err(Into::into))
+    }
+
+    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+        ready(self.lists.mix(&uri, is_mixed).map_err(Into::into))
     }
 
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {

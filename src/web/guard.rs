@@ -1400,6 +1400,7 @@ mod tests {
             "/api/library/unpin",
             "/api/playlist/create",
             "/api/playlist/rename",
+            "/api/playlist/mix",
             "/api/playlist/delete",
             "/api/playlist/songs/add",
             "/api/playlist/songs/remove",

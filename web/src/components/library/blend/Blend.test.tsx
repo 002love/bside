@@ -47,6 +47,7 @@ const details: PlaylistDetails = {
   is_shared: false,
   is_saved: true,
   followers: null,
+  is_mixed: null,
   people: {
     friends: [
       {
