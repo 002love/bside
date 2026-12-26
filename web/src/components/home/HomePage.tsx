@@ -123,7 +123,7 @@ function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
 /** On a phone: as much as fits next to the friends, with just the name. */
 function SmallThing({ uri, kind, name, imageUrl }: RecentThing) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying } = usePlay();
+  const { isFrom, isPlaying, isDjSpeaking } = usePlay();
   return (
     <li className="min-w-0">
       <button
@@ -131,7 +131,13 @@ function SmallThing({ uri, kind, name, imageUrl }: RecentThing) {
         onClick={() => open(uri)}
         className="tactile-press flex h-14 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-[6px] bg-[#16161b] pr-2.5 text-left focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none"
       >
-        <ThingArt kind={kind} imageUrl={imageUrl} isStill className="h-14 w-14 rounded-none" />
+        <ThingArt
+          kind={kind}
+          imageUrl={imageUrl}
+          isStill
+          speaking={kind === 'dj' && isDjSpeaking}
+          className="h-14 w-14 rounded-none"
+        />
         <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[17px] font-medium break-words text-white">
           {name}
         </span>

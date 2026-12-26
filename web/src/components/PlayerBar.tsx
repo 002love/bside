@@ -18,6 +18,7 @@ import { PopoverSurface } from '@/components/ui/popover';
 import { TooltipSuppressed } from '@/components/ui/tooltip';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
+import { DjCoverArt } from '@/components/DjCoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
 import { useOpenedPicker } from '@/components/library/edit/picker';
@@ -72,7 +73,7 @@ import {
   formatListenAlongError,
   formatListenAlongStatus,
 } from '@/lib/listenAlongUi';
-import { cn, formatDuration } from '@/lib/utils';
+import { cn, formatDuration, isDjVoiceClip } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 import type { RepeatMode } from '@/types/player';
 
@@ -1369,13 +1370,22 @@ export const PlayerBar = memo(function PlayerBar({
             )}
             {track ? (
               <>
-                <CoverArt
-                  src={track.cover_url}
-                  alt={track.name}
-                  size="md"
-                  hoverZoom
-                  className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
-                />
+                {isDjVoiceClip(track.uri) ? (
+                  <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[6px] ring-1 ring-inset ring-white/10 @dock/bar:h-14 @dock/bar:w-14">
+                    <DjCoverArt
+                      speaking={player.isPlaying && !player.isPaused}
+                      className="h-full w-full"
+                    />
+                  </div>
+                ) : (
+                  <CoverArt
+                    src={track.cover_url}
+                    alt={track.name}
+                    size="md"
+                    hoverZoom
+                    className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
+                  />
+                )}
 
                 <div className="min-w-0">
                   <div
