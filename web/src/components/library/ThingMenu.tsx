@@ -25,7 +25,7 @@ interface ThingMenuProps {
   art?: ReactNode;
 }
 
-/** What else can be done with an artist, an album or a playlist, behind three dots. */
+/** What else can be done with an artist, an album, a playlist or a person, behind three dots. */
 export function ThingMenu({ uri, name, playlist, art }: ThingMenuProps) {
   const entries = useEntries(uri, playlist);
   const isPhone = useIsPhone();
@@ -85,9 +85,10 @@ function useEntries(uri: string, playlist: PlaylistCard | undefined): ContextMen
 export function thingEntries(uri: string, showRebuilt: (uri: string) => void): ContextMenuEntry[] {
   const isLiked = uri === LIKED_SONGS_URI;
   const url = isLiked ? LIKED_SONGS_URL : spotifyUriToUrl(uri);
+  const isPerson = uri.startsWith('spotify:user:');
   const entries: ContextMenuEntry[] = [];
-  // Nobody else can play from one's own Liked Songs, and an artist has all plays on the page.
-  if (!isLiked && !uri.startsWith('spotify:artist:')) {
+  // Nobody else can play from one's own Liked Songs, and artists and people have all plays on their page.
+  if (!isLiked && !isPerson && !uri.startsWith('spotify:artist:')) {
     entries.push({
       type: 'item',
       id: 'rebuilt',
@@ -100,7 +101,7 @@ export function thingEntries(uri: string, showRebuilt: (uri: string) => void): C
     entries.push({
       type: 'item',
       id: 'open-spotify',
-      label: 'Open in Spotify',
+      label: isPerson ? 'Open profile in Spotify' : 'Open in Spotify',
       icon: <ExternalLink />,
       onSelect: () => window.open(url, '_blank', 'noopener,noreferrer'),
     });
@@ -109,7 +110,7 @@ export function thingEntries(uri: string, showRebuilt: (uri: string) => void): C
     entries.push({
       type: 'item',
       id: 'copy-link',
-      label: 'Copy link',
+      label: isPerson ? 'Copy link to profile' : 'Copy link',
       icon: <Copy />,
       onSelect: () => void copyText(url),
     });
