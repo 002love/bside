@@ -171,6 +171,14 @@ export interface People {
   own: Listener | null;
 }
 
+/** Somebody who may add songs to a shared playlist. */
+export interface Collaborator {
+  uri: string;
+  name: string;
+  image_url: string | null;
+  is_owner: boolean;
+}
+
 export interface PlaylistDetails extends PlaylistCard {
   description: string | null;
   owner_image_url: string | null;
@@ -181,6 +189,10 @@ export interface PlaylistDetails extends PlaylistCard {
   /** In the library of the account. */
   is_saved: boolean;
   followers: number | null;
+  /** People who may edit it, owner first. Omitted if only the owner edits it. */
+  collaborators?: Collaborator[];
+  /** Total number of people who may edit it, when several can. */
+  collaborator_count?: number | null;
   people: People;
 }
 

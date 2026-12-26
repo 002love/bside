@@ -781,6 +781,45 @@ describe('ArtistPage and AlbumPage', () => {
   });
 });
 
+describe('shared playlists', () => {
+  it('shows collaborator links and the total number of authors in the header', async () => {
+    const shared: PlaylistDetails = {
+      uri: 'spotify:playlist:shared',
+      name: 'Road trip',
+      image_url: null,
+      owner: { uri: 'spotify:user:me', name: 'robin' },
+      total_songs: 1,
+      is_own: true,
+      can_edit: true,
+      added_at_ms: null,
+      description: null,
+      owner_image_url: null,
+      is_public: false,
+      is_shared: true,
+      is_saved: true,
+      followers: null,
+      collaborators: [
+        { uri: 'spotify:user:me', name: 'robin', image_url: null, is_owner: true },
+        { uri: 'spotify:user:kiki', name: 'kiki', image_url: null, is_owner: false },
+        { uri: 'spotify:user:sam', name: 'sam', image_url: null, is_owner: false },
+      ],
+      collaborator_count: 5,
+      people: { friends: [], own: null },
+    };
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/api/playlist/songs')) {
+        return Response.json({ items: [testSong('1')], offset: 0, total: 1 });
+      }
+      return Response.json(shared);
+    });
+
+    await show(<PlaylistPage uri={shared.uri} />);
+    expect(box.querySelector('header p')?.textContent).toBe(
+      'by you, kiki and 3 others, 1 song, 4 min. 5 people add songs.',
+    );
+  });
+});
+
 describe('useReleases', () => {
   it('loads the rest part by part, and shows none twice when a new one moves the others on', async () => {
     const album = (n: number): AlbumCard => ({
