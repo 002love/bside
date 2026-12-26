@@ -726,7 +726,7 @@ const SongRow = memo(function SongRow({
         )}
       </span>
 
-      <span className="relative flex h-full items-center justify-end font-mono text-[13px] text-[var(--ink-secondary)]">
+      <span className="relative flex h-full items-center justify-end text-[13px] text-[var(--ink-secondary)] tabular-nums">
         <span
           className={cn(
             hasMenu && !canPlay && 'opacity-40',

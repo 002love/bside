@@ -174,7 +174,7 @@ const SocialChangeRow = memo(function SocialChangeRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <span className="font-mono text-[12px] text-[var(--ink-secondary)] tabular-nums">
+        <span className="text-[12px] text-[var(--ink-secondary)] tabular-nums">
           {formatRelativeTime(item.timestampMs)}
         </span>
         {spotifyUrl && (

@@ -1853,7 +1853,7 @@ export const PlayerBar = memo(function PlayerBar({
                             className="h-2.5 shrink-0"
                           />
                         ) : (
-                          <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+                          <span className="shrink-0 text-[12px] tabular-nums text-[var(--ink-muted)]">
                             {device.supports_volume ? `${device.volume_percent}%` : ''}
                           </span>
                         )}
@@ -1963,7 +1963,7 @@ export const PlayerBar = memo(function PlayerBar({
                         </div>
                         <span
                           className={cn(
-                            'shrink-0 font-mono text-[12px] tabular-nums',
+                            'shrink-0 text-[12px] tabular-nums',
                             laStatusInfo.tone === 'accent' && 'text-white/85',
                             laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
                             laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
@@ -2063,7 +2063,7 @@ export const PlayerBar = memo(function PlayerBar({
                     <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-[var(--ink-muted)]">
                       <span>Live friends</span>
                       {liveHosts.length > 0 && (
-                        <span className="font-mono tabular-nums">{liveHosts.length}</span>
+                        <span className="tabular-nums">{liveHosts.length}</span>
                       )}
                     </div>
 
@@ -2174,7 +2174,7 @@ export const PlayerBar = memo(function PlayerBar({
                         Stop &amp; pause playback
                       </button>
                       {listenAlong.syncCount > 0 && (
-                        <span className="inline-flex items-center gap-1 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+                        <span className="inline-flex items-center gap-1 text-[12px] tabular-nums text-[var(--ink-muted)]">
                           <Check className="h-3 w-3 text-[var(--accent-sage)]" />
                           {listenAlong.syncCount}
                         </span>
