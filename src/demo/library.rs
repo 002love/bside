@@ -575,6 +575,7 @@ impl LibrarySource for DemoLibrary {
         ready(Ok(PlaylistLooks {
             playlists: Vec::new(),
             liked_total: i64::try_from(self.lists.read().liked.len()).ok(),
+            pinned_uris: Vec::new(),
         }))
     }
 

@@ -259,7 +259,7 @@ impl LibraryHub {
             playlist
         };
         let library = match folder {
-            Some(folder) => self.move_entry(&playlist.uri, Some(folder), None).await,
+            Some(folder) => self.move_entry(&playlist.uri, Some(folder), None, false).await,
             None => self.library().await,
         };
         // The playlist is made. Where it stands is not worth an error.
@@ -488,13 +488,13 @@ impl LibraryHub {
         name: &str,
         before: Option<&str>,
     ) -> Result<(String, LibraryView), LibraryError> {
-        self.rearrange(|shelf, entries| shelf.create_folder(entries, name, before))
+        self.rearrange(|shelf, entries, _| shelf.create_folder(entries, name, before))
             .await
     }
 
     pub async fn rename_folder(&self, id: &str, name: &str) -> Result<LibraryView, LibraryError> {
         let ((), library) = self
-            .rearrange(|shelf, entries| shelf.rename_folder(entries, id, name))
+            .rearrange(|shelf, entries, _| shelf.rename_folder(entries, id, name))
             .await?;
         Ok(library)
     }
@@ -502,21 +502,29 @@ impl LibraryHub {
     /// The playlists in it stay in the library.
     pub async fn delete_folder(&self, id: &str) -> Result<LibraryView, LibraryError> {
         let ((), library) = self
-            .rearrange(|shelf, entries| shelf.delete_folder(entries, id))
+            .rearrange(|shelf, entries, _| shelf.delete_folder(entries, id))
             .await?;
         Ok(library)
     }
 
     /// Puts a playlist (by its address) or a folder (by its id) into `folder` or onto the top
-    /// level, in front of `before` or at the end.
+    /// level, in front of `before` or at the end. When `unpin` is true, also takes the pin off
+    /// atomically in the same arrangement write.
     pub async fn move_entry(
         &self,
         item: &str,
         folder: Option<&str>,
         before: Option<&str>,
+        unpin: bool,
     ) -> Result<LibraryView, LibraryError> {
         let ((), library) = self
-            .rearrange(|shelf, entries| shelf.move_to(entries, item, folder, before))
+            .rearrange(|shelf, entries, spotify_pins| {
+                shelf.move_to(entries, item, folder, before)?;
+                if unpin {
+                    shelf.unpin(entries, spotify_pins, item);
+                }
+                Ok(())
+            })
             .await?;
         Ok(library)
     }
@@ -540,14 +548,16 @@ impl LibraryHub {
                 (Err(err), None) => return Err(err),
             },
         };
-        let ((), library) = self.rearrange(|shelf, _| shelf.pin(card, before)).await?;
+        let ((), library) = self
+            .rearrange(|shelf, entries, spotify_pins| shelf.pin(entries, spotify_pins, card, before))
+            .await?;
         Ok(library)
     }
 
     pub async fn unpin(&self, uri: &str) -> Result<LibraryView, LibraryError> {
         let ((), library) = self
-            .rearrange(|shelf, _| {
-                shelf.unpin(uri);
+            .rearrange(|shelf, entries, spotify_pins| {
+                shelf.unpin(entries, spotify_pins, uri);
                 Ok(())
             })
             .await?;
@@ -574,12 +584,12 @@ impl LibraryHub {
     /// Changes the arrangement and shows the library in it.
     async fn rearrange<T>(
         &self,
-        change: impl FnOnce(&mut Shelf, &[LibraryEntry]) -> Result<T, LibraryError>,
+        change: impl FnOnce(&mut Shelf, &[LibraryEntry], &[String]) -> Result<T, LibraryError>,
     ) -> Result<(T, LibraryView), LibraryError> {
         let known = self.known_library().await?;
         let (answer, shelf) = self
             .change_shelf(&known.account, |shelf| {
-                let answer = change(shelf, &known.library.entries)?;
+                let answer = change(shelf, &known.library.entries, &known.spotify_pins)?;
                 Ok((answer, shelf.clone()))
             })
             .await?;
@@ -687,9 +697,14 @@ impl LibraryHub {
     }
 
     async fn change_library(&self, account: &str, change: impl FnOnce(&mut Library)) {
-        if let Some(library) = self.library.change(&(), false, change).await {
-            *self.sizes.lock().expect("library sizes") = sizes_of(&library);
-            self.keep_library(account, &library).await;
+        if let Some(fetched) = self
+            .library
+            .change(&(), false, |fetched| change(&mut fetched.library))
+            .await
+        {
+            *self.sizes.lock().expect("library sizes") = sizes_of(&fetched.library);
+            self.keep_library(account, &fetched.library, &fetched.spotify_pins)
+                .await;
         }
     }
 

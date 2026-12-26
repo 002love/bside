@@ -25,6 +25,10 @@ pub(super) struct Shelf {
     /// The first one is on top. The cards are kept because not all of them are in the library.
     #[serde(default)]
     pins: Vec<PlaylistCard>,
+    /// `true` once pins were changed in bside (even if all were later unpinned). Until then, an
+    /// empty `pins` mirrors what is pinned in Spotify.
+    #[serde(default)]
+    pins_own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,9 +65,31 @@ impl Shelf {
         show(places, &mut cards)
     }
 
+    fn has_own_pins(&self) -> bool {
+        self.pins_own || !self.pins.is_empty()
+    }
+
+    /// Takes over Spotify's pins so subsequent pin/unpin edits belong to bside.
+    fn own_pins(&mut self, entries: &[LibraryEntry], spotify_pins: &[String]) {
+        if self.has_own_pins() {
+            self.pins_own = true;
+            return;
+        }
+        self.pins = resolve_spotify_pins(entries, spotify_pins);
+        self.pins_own = true;
+    }
+
     /// The pinned playlists, as the library knows them now. `is_current` says that `entries` are
     /// what Spotify has right now: then an own playlist that is not there has been deleted.
-    pub fn pinned(&self, entries: &[LibraryEntry], is_current: bool) -> Vec<PlaylistCard> {
+    pub fn pinned(
+        &self,
+        entries: &[LibraryEntry],
+        spotify_pins: &[String],
+        is_current: bool,
+    ) -> Vec<PlaylistCard> {
+        if !self.has_own_pins() {
+            return resolve_spotify_pins(entries, spotify_pins);
+        }
         let mut playlists = Vec::new();
         LibraryEntry::playlists(entries, &mut playlists);
         self.pins
@@ -174,11 +200,18 @@ impl Shelf {
     }
 
     /// Pinning one again moves it.
-    pub fn pin(&mut self, card: PlaylistCard, before: Option<&str>) -> Result<(), LibraryError> {
+    pub fn pin(
+        &mut self,
+        entries: &[LibraryEntry],
+        spotify_pins: &[String],
+        card: PlaylistCard,
+        before: Option<&str>,
+    ) -> Result<(), LibraryError> {
+        self.own_pins(entries, spotify_pins);
         if before == Some(card.uri.as_str()) {
             return Ok(());
         }
-        let was_pinned = self.unpin(&card.uri);
+        let was_pinned = self.remove_pin(&card.uri);
         if !was_pinned && self.pins.len() >= MAX_PINS {
             return Err(LibraryError::InvalidInput(
                 "There are too many pinned playlists",
@@ -192,7 +225,17 @@ impl Shelf {
     }
 
     /// Whether it was pinned.
-    pub fn unpin(&mut self, uri: &str) -> bool {
+    pub fn unpin(
+        &mut self,
+        entries: &[LibraryEntry],
+        spotify_pins: &[String],
+        uri: &str,
+    ) -> bool {
+        self.own_pins(entries, spotify_pins);
+        self.remove_pin(uri)
+    }
+
+    fn remove_pin(&mut self, uri: &str) -> bool {
         let before = self.pins.len();
         self.pins.retain(|pin| pin.uri != uri);
         self.pins.len() < before
@@ -211,7 +254,7 @@ impl Shelf {
 
     /// Forgets a playlist that was deleted here.
     pub fn forget(&mut self, uri: &str) {
-        self.unpin(uri);
+        self.remove_pin(uri);
         if let Some(places) = &mut self.places
             && let Some(list) = list_with(places, uri)
         {
@@ -361,6 +404,28 @@ fn show(places: Vec<Place>, cards: &mut HashMap<String, PlaylistCard>) -> Vec<Li
                 entries: show(places, cards),
             }),
         })
+        .collect()
+}
+
+fn resolve_spotify_pins(entries: &[LibraryEntry], spotify_pins: &[String]) -> Vec<PlaylistCard> {
+    if spotify_pins.is_empty() {
+        return Vec::new();
+    }
+    let mut playlists = Vec::new();
+    LibraryEntry::playlists(entries, &mut playlists);
+    let mut seen = HashSet::new();
+    spotify_pins
+        .iter()
+        .filter_map(|uri| {
+            if !seen.insert(uri.as_str()) {
+                return None;
+            }
+            playlists
+                .iter()
+                .find(|playlist| playlist.uri == *uri)
+                .map(|card| (*card).clone())
+        })
+        .take(MAX_PINS)
         .collect()
 }
 
@@ -520,27 +585,57 @@ mod tests {
             can_edit: false,
             ..card("theirs")
         };
-        shelf.pin(friend.clone(), None).expect("pin");
-        shelf.pin(card("a"), None).expect("pin");
-        shelf.pin(card("d"), Some(&uri("theirs"))).expect("pin");
+        let entries = spotify();
+        shelf.pin(&entries, &[], friend.clone(), None).expect("pin");
+        shelf.pin(&entries, &[], card("a"), None).expect("pin");
+        shelf
+            .pin(&entries, &[], card("d"), Some(&uri("theirs")))
+            .expect("pin");
         let names = |pins: Vec<PlaylistCard>| {
             let names: Vec<String> = pins.into_iter().map(|pin| pin.name).collect();
             names.join(" ")
         };
-        assert_eq!(names(shelf.pinned(&spotify(), true)), "d theirs a");
-        shelf.pin(card("a"), Some(&uri("d"))).expect("pin");
-        assert_eq!(names(shelf.pinned(&spotify(), true)), "a d theirs");
+        assert_eq!(names(shelf.pinned(&entries, &[], true)), "d theirs a");
+        shelf
+            .pin(&entries, &[], card("a"), Some(&uri("d")))
+            .expect("pin");
+        assert_eq!(names(shelf.pinned(&entries, &[], true)), "a d theirs");
         // Where they stand in the library does not change.
         assert_eq!(text(&shelf.arrange(spotify())), "a WORK(b c) d");
 
-        assert_eq!(names(shelf.pinned(&[playlist("a")], false)), "a d theirs");
-        assert_eq!(names(shelf.pinned(&[playlist("a")], true)), "a theirs");
+        assert_eq!(
+            names(shelf.pinned(&[playlist("a")], &[], false)),
+            "a d theirs"
+        );
+        assert_eq!(names(shelf.pinned(&[playlist("a")], &[], true)), "a theirs");
 
         assert!(shelf.update_pin(&PlaylistCard {
             name: "New name".to_string(),
             ..friend
         }));
-        assert!(shelf.unpin(&uri("a")) && !shelf.unpin(&uri("a")));
-        assert_eq!(names(shelf.pinned(&spotify(), true)), "d New name");
+        assert!(shelf.unpin(&entries, &[], &uri("a")) && !shelf.unpin(&entries, &[], &uri("a")));
+        assert_eq!(names(shelf.pinned(&entries, &[], true)), "d New name");
+    }
+
+    #[test]
+    fn spotify_pins_are_shown_until_pins_are_changed_in_bside() {
+        let mut shelf = Shelf::default();
+        let entries = spotify();
+        let sp_pins = vec![uri("d"), uri("b")];
+        let names = |pins: Vec<PlaylistCard>| {
+            pins.into_iter()
+                .map(|pin| pin.name)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(names(shelf.pinned(&entries, &sp_pins, true)), "d b");
+
+        // Unpinning one takes over Spotify's pins and keeps the other.
+        assert!(shelf.unpin(&entries, &sp_pins, &uri("d")));
+        assert_eq!(names(shelf.pinned(&entries, &sp_pins, true)), "b");
+
+        // Unpinning the last one keeps pins empty instead of reverting to Spotify's pins.
+        assert!(shelf.unpin(&entries, &sp_pins, &uri("b")));
+        assert_eq!(names(shelf.pinned(&entries, &sp_pins, true)), "");
     }
 }

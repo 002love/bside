@@ -43,9 +43,9 @@ describe('folderChoices', () => {
 });
 
 describe('isLeftOut', () => {
-  it('knows what the panel does not show outside of folders', () => {
+  it('returns false for kept playlists now that the panel shows all playlists', () => {
     const library: Library = { entries: ENTRIES, liked_total: 0, pins: [], is_current: true };
-    expect(isLeftOut(library, 'theirs', null)).toBe(true);
+    expect(isLeftOut(library, 'theirs', null)).toBe(false);
     expect(isLeftOut(library, 'theirs', 'F')).toBe(false);
     expect(isLeftOut(library, 'b', null)).toBe(false);
     expect(isLeftOut(library, 'G', null)).toBe(false);

@@ -34,7 +34,7 @@ import {
 } from '@/components/shell/treeMoves';
 import { TreeRow } from '@/components/shell/TreeRow';
 import { VirtualList } from '@/components/ui/VirtualList';
-import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
+import { pinPlaylist } from '@/lib/libraryEdits';
 import { cn } from '@/lib/utils';
 import type { DjMood } from '@/types/dj';
 import type { Library } from '@/types/library';
@@ -104,8 +104,18 @@ function Tree({
     if (move.kind === 'pin') {
       pinPlaylist(row.card!, move.before).catch(tellProblem);
     } else {
-      moveInto(library, { item: row.folderId ?? row.uri!, name: row.name }, move.folder, move.before);
-      if (row.isPinned) unpinPlaylist(row.uri!).catch(tellProblem);
+      const shouldUnpin =
+        row.isPinned ||
+        (move.folder === null &&
+          row.uri !== null &&
+          library.pins.some((pin) => pin.uri === row.uri));
+      moveInto(
+        library,
+        { item: row.folderId ?? row.uri!, name: row.name },
+        move.folder,
+        move.before,
+        shouldUnpin,
+      );
     }
     if (!moved) return;
     setMarkedKey(moved.key);
@@ -224,6 +234,14 @@ function Tree({
     scrollTo(step.index);
   };
 
+  const pinEnd = useMemo(() => {
+    let last = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i].isPinned) last = i;
+    }
+    return last >= 0 && last + 1 < rows.length ? last + 1 : null;
+  }, [rows]);
+
   return (
     <>
       <div
@@ -270,7 +288,21 @@ function Tree({
               />
             )}
           />
-          {held?.drop?.line && <LandingLine {...held.drop.line} />}
+          {!isStrip && pinEnd !== null && (
+            <div
+              data-pin-divider=""
+              aria-hidden="true"
+              style={{ transform: `translateY(${pinEnd * TREE_ROW_HEIGHT - 1}px)` }}
+              className="pointer-events-none absolute top-0 right-2.5 left-2.5 h-px bg-white/[0.07]"
+            />
+          )}
+          {held?.drop?.line && (
+            <LandingLine
+              {...held.drop.line}
+              isPin={held.drop.move.kind === 'pin'}
+              pinEnd={pinEnd}
+            />
+          )}
         </div>
       </div>
       {menu}
@@ -288,13 +320,19 @@ function Tree({
 }
 
 /** Where the row lands that is held, as far in as it will stand. */
-function LandingLine({ index, depth }: NonNullable<TreeDrop['line']>) {
+function LandingLine({
+  index,
+  depth,
+  isPin,
+  pinEnd,
+}: NonNullable<TreeDrop['line']> & { isPin: boolean; pinEnd: number | null }) {
+  const offset = pinEnd !== null && index === pinEnd ? (isPin ? -4 : 1) : -2;
   return (
     <div
       data-tree-line=""
       aria-hidden="true"
       style={{
-        transform: `translateY(${index * TREE_ROW_HEIGHT - 2}px)`,
+        transform: `translateY(${index * TREE_ROW_HEIGHT + offset}px)`,
         left: treeIndent(depth) + 10,
       }}
       className="pointer-events-none absolute top-0 right-2 h-0.5 rounded-full bg-[var(--accent-ember)]"
@@ -321,7 +359,11 @@ function HeldLabel({
       style={{ borderRadius: 8 }}
       className="bside-popover pointer-events-none fixed top-0 left-0 z-[100] flex max-w-[220px] items-center gap-2 px-2.5 py-1.5 text-[13px] will-change-transform"
     >
-      {isPin && <PinSign />}
+      {isPin && (
+        <span className="shrink-0 [&_svg]:text-[var(--accent-ember)]">
+          <PinSign />
+        </span>
+      )}
       <span className="truncate">{name}</span>
     </div>,
     document.body,

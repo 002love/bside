@@ -55,6 +55,7 @@ export const TreeRow = memo(function TreeRow({
   const item = {
     id,
     role: 'treeitem',
+    'data-row-key': row.key,
     'aria-level': row.depth + 1,
     'aria-selected': isOnScreen,
     'aria-expanded': row.toggle ? row.isOpen : undefined,
@@ -114,6 +115,7 @@ export const TreeRow = memo(function TreeRow({
         // The row itself has a page to open. The arrow keys do the same as this.
         <span
           title={row.isOpen ? 'Hide moods' : 'Show moods'}
+          data-tree-toggle=""
           onClick={(event) => {
             event.stopPropagation();
             onToggle(row);

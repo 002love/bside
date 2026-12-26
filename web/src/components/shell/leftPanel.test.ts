@@ -52,12 +52,13 @@ const brief = (rows: ReturnType<typeof panelRows>) =>
   rows.map((r) => `${'  '.repeat(r.depth)}${r.name}: ${r.detail}${r.isPinned ? ', pinned' : ''}`);
 
 describe('panelRows', () => {
-  it('shows own playlists and closed folders below Liked Songs and the DJ', () => {
+  it('shows all library playlists and closed folders below Liked Songs and the DJ', () => {
     expect(brief(panelRows(library(ENTRIES, { liked_total: 1204 }), new Set()))).toEqual([
       'Liked Songs: 1,204 songs',
       'DJ: Picks songs for you',
       'Folder night: 2 playlists',
       'golden: 28 songs',
+      'not mine: by maya',
     ]);
   });
 
@@ -70,11 +71,12 @@ describe('panelRows', () => {
       '  Folder deep: 1 playlist',
       '    walk: 28 songs',
       'golden: 28 songs',
+      'not mine: by maya',
     ]);
   });
 
   it('keeps an open folder in a closed one out of sight', () => {
-    expect(panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['deep']))).toHaveLength(4);
+    expect(panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['deep']))).toHaveLength(5);
   });
 
   it('has a different key for the same playlist in two folders', () => {
@@ -97,13 +99,21 @@ describe('panelRows', () => {
       '  Folder deep: 1 playlist',
       // In a folder it stays as well.
       '    walk: 28 songs',
+      'not mine: by maya',
     ]);
     expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
   });
 
   it('knows the folder something is in', () => {
     const rows = panelRows(library(ENTRIES), new Set(['night', 'deep']));
-    expect(rows.slice(2).map((row) => row.parentId)).toEqual([null, 'night', 'night', 'deep', null]);
+    expect(rows.slice(2).map((row) => row.parentId)).toEqual([
+      null,
+      'night',
+      'night',
+      'deep',
+      null,
+      null,
+    ]);
   });
 
   it('says that a folder has nothing in it', () => {
@@ -122,7 +132,13 @@ describe('panelRows', () => {
 describe('stripRows', () => {
   it('leaves out what is in folders', () => {
     const rows = stripRows(panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['night'])));
-    expect(rows.map((row) => row.name)).toEqual(['Liked Songs', 'DJ', 'Folder night', 'golden']);
+    expect(rows.map((row) => row.name)).toEqual([
+      'Liked Songs',
+      'DJ',
+      'Folder night',
+      'golden',
+      'not mine',
+    ]);
     expect(rows[0].uri).toBe(LIKED_SONGS_URI);
   });
 
@@ -135,20 +151,21 @@ describe('stripRows', () => {
       'theirs',
       'Folder night',
       'golden',
+      'not mine',
     ]);
   });
 });
 
 describe('stepInTree', () => {
   const rows = panelRows(library(ENTRIES, { liked_total: 1 }), new Set(['night']));
-  // Liked Songs, DJ, night (open), drive, deep (closed), golden
+  // Liked Songs, DJ, night (open), drive, deep (closed), golden, not mine
 
   it('walks up and down and stops at the ends', () => {
     expect(stepInTree(rows, 0, 'ArrowDown')).toEqual({ index: 1 });
     expect(stepInTree(rows, 0, 'ArrowUp')).toEqual({ index: 0 });
-    expect(stepInTree(rows, 5, 'ArrowDown')).toEqual({ index: 5 });
+    expect(stepInTree(rows, 6, 'ArrowDown')).toEqual({ index: 6 });
     expect(stepInTree(rows, 2, 'Home')).toEqual({ index: 0 });
-    expect(stepInTree(rows, 2, 'End')).toEqual({ index: 5 });
+    expect(stepInTree(rows, 2, 'End')).toEqual({ index: 6 });
   });
 
   it('opens a folder and goes into it, goes out of it and closes it', () => {

@@ -137,7 +137,8 @@ afterEach(async () => {
 describe('dragging in the panel', () => {
   it('shows where it lands, and moves it there when it is let go', async () => {
     await show();
-    expect(names()).toEqual(['Liked Songs', 'DJ', 'brat', 'golden', 'F', 'b', 'c', 'd']);
+    expect(names()).toEqual(['Liked Songs', 'DJ', 'brat', 'x', 'golden', 'F', 'b', 'c', 'd']);
+    expect(host.querySelector('[data-pin-divider]')).not.toBeNull();
     await point('pointerdown', rowOf('d'), 100, on('d'));
     await point('pointermove', tree(), 102, on('d') - 1);
     expect(label()).toBeNull();
@@ -182,24 +183,48 @@ describe('dragging in the panel', () => {
     });
   });
 
-  it('takes the pin off what goes into a folder', async () => {
+  it('takes the pin off atomically when dropped into a folder', async () => {
     library = { ...library, pins: [list('d')] };
     await show();
     await point('pointerdown', rowOf('d'), 100, on('d'));
     await point('pointermove', tree(), 100, on('F'));
     expect(rowOf('F').dataset.takesIn).toBe('true');
     await point('pointerup', tree(), 100, on('F'));
-    expect(sent.map(({ path }) => path)).toEqual(['/api/library/move', '/api/library/unpin']);
+    expect(sent).toEqual([
+      { path: '/api/library/move', body: { item: 'd', folder: 'F', before: null, unpin: true } },
+    ]);
   });
 
-  it('stops with Escape', async () => {
+  it('stops with Escape and does not open a row when the button is released', async () => {
     await show();
     await point('pointerdown', rowOf('d'), 100, on('d'));
     await point('pointermove', tree(), 100, on('golden', 0.1));
     await press('Escape', {}, document.body);
     expect(label()).toBeNull();
-    await point('pointerup', tree(), 100, on('golden', 0.1));
+    await act(async () => {
+      tree().dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 100, clientY: on('golden', 0.1) }));
+      rowOf('golden').click();
+    });
     expect(sent).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('ignores pointerdown on the scroller itself (e.g. scrollbar)', async () => {
+    await show();
+    await point('pointerdown', tree(), 244, on('d'));
+    await point('pointermove', tree(), 244, on('golden'));
+    expect(label()).toBeNull();
+  });
+
+  it('does not jump out of a folder on a diagonal vertical drag', async () => {
+    await show();
+    // Click near the right side of d and drag diagonally up-left onto c inside folder F.
+    await point('pointerdown', rowOf('d'), 210, on('d'));
+    await point('pointermove', tree(), 60, on('c', 0.9));
+    await point('pointerup', tree(), 60, on('c', 0.9));
+    expect(sent).toEqual([
+      { path: '/api/library/move', body: { item: 'd', folder: 'F', before: null } },
+    ]);
   });
 
   it('leaves fingers and other buttons alone', async () => {
@@ -290,7 +315,7 @@ describe('the menus of the rows', () => {
   it('is there in the strip as well, with the pins', async () => {
     await show([], true);
     const names = rows().map((row) => row.getAttribute('aria-label'));
-    expect(names).toEqual(['Liked Songs', 'DJ', 'brat, pinned', 'golden', 'F', 'd']);
+    expect(names).toEqual(['Liked Songs', 'DJ', 'brat, pinned', 'x', 'golden', 'F', 'd']);
     await point('contextmenu', rows()[2], 10, 10, { button: 2 });
     expect(menu()).toEqual(OF_MAYA);
   });
