@@ -585,6 +585,15 @@ impl SoloistManager {
         self.reclaim_on_start.store(false, Ordering::SeqCst);
     }
 
+    fn has_pending_reclaim(&self) -> bool {
+        self.reclaim_on_start.load(Ordering::SeqCst)
+            || self
+                .interrupted
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
     /// Starts Soloist automatically on app launch if it was previously enabled with a key.
     pub async fn start_if_enabled(self: &Arc<Self>) {
         if self.demo {
@@ -1138,28 +1147,15 @@ impl SoloistManager {
         hub_active
     }
 
-    /// After Soloist logs in, automatically selects it when no other device is active (or when
-    /// reclaiming after a restart), restores any interrupted music, and keeps watching in case
-    /// another active device later goes away leaving Soloist as the only available device.
-    async fn claim_and_resume(self: Arc<Self>, device_id: String) {
-        let music = self
-            .claim_on_login(&device_id, Duration::from_secs(5), Duration::from_secs(2))
-            .await;
-        if let (Some(mut music), Some(hub)) = (music, self.player_hub.read().await.clone()) {
-            self.resume_interrupted(hub, &device_id, &mut music).await;
-        }
-        self.watch_sole_device(device_id, Duration::from_millis(1_500))
+    /// After a restart, restores what was playing (or paused) here before the restart, or
+    /// re-selects the player if it was active without a loaded track. Never steals playback if
+    /// another device became active in the meantime, and never activates on a cold start.
+    async fn reclaim_after_restart(self: Arc<Self>, device_id: String) {
+        self.reclaim_on_login(&device_id, Duration::from_secs(2))
             .await;
     }
 
-    /// Decides whether to activate Soloist right after login, activates it if appropriate, and
-    /// returns any interrupted music that still needs to be restored.
-    async fn claim_on_login(
-        &self,
-        device_id: &str,
-        connect_wait: Duration,
-        active_wait: Duration,
-    ) -> Option<Interrupted> {
+    async fn reclaim_on_login(&self, device_id: &str, active_wait: Duration) {
         let reclaim = self.reclaim_on_start.load(Ordering::SeqCst);
         let music = self
             .interrupted
@@ -1168,38 +1164,22 @@ impl SoloistManager {
             .clone();
         let hub = self.player_hub.read().await.clone();
 
-        let should_activate = match &hub {
+        let (should_reclaim, wanted_music) = match &hub {
             Some(hub) => {
-                let mut snap = hub.snapshot().await;
-                let has_wanted_music = music
-                    .as_ref()
-                    .is_some_and(|m| m.is_wanted(&snap, now_ms()));
-                let want_reclaim = reclaim || has_wanted_music;
-                if !want_reclaim && !snap.connected {
-                    // On a cold start before Spotify's cluster arrives, wait briefly so we don't
-                    // steal playback from another device that is already active.
-                    let mut rx = hub.subscribe();
-                    let _ = tokio::time::timeout(connect_wait, async {
-                        while !snap.connected {
-                            match rx.recv().await {
-                                Ok(next) => snap = next,
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                    snap = hub.snapshot().await;
-                                }
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                            }
-                        }
-                    })
-                    .await;
-                }
-                resume::should_activate_on_login(&snap, device_id, want_reclaim)
+                let snap = hub.snapshot().await;
+                let wanted = music.filter(|m| m.is_wanted(&snap, now_ms()));
+                let want = reclaim || wanted.is_some();
+                (
+                    resume::should_reclaim_on_login(&snap, device_id, want),
+                    wanted,
+                )
             }
             // Remote-server desktop mode has no local PlayerHub: only reclaim if Soloist was
             // active right before this restart.
-            None => reclaim,
+            None => (reclaim, None),
         };
 
-        if !should_activate {
+        if !should_reclaim {
             self.reclaim_on_start.store(false, Ordering::SeqCst);
             if let Some(hub) = &hub
                 && resume::another_device_is_active(&hub.snapshot().await, device_id)
@@ -1207,55 +1187,71 @@ impl SoloistManager {
                 *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             self.finish_starting().await;
-            return None;
+            return;
         }
 
-        if !self.client.is_active() {
-            match self.client.activate().await {
-                Ok(()) => {
-                    // Give the main WS a moment to apply `device_changed { is_active: true }`
-                    // before flipping `phase` to `Ready` so "Play here" does not flicker.
-                    let mut rx = self.state_tx.subscribe();
-                    let _ = tokio::time::timeout(active_wait, async {
-                        let _ = rx
-                            .wait_for(|s| s.playback.is_active || !s.playback.logged_in)
-                            .await;
-                    })
-                    .await;
-                }
-                Err(err) => {
-                    self.note(&format!(
-                        "Could not select the player automatically: {err:#}"
-                    ));
+        // If a track was loaded before the restart, restore it BEFORE calling bare `activate`,
+        // because `activate` alone may restore Soloist's last track paused and prevent resuming
+        // playback at the right state and position.
+        let resumed = match (wanted_music, hub.as_ref()) {
+            (Some(mut music), Some(hub)) => {
+                self.resume_interrupted(Arc::clone(hub), device_id, &mut music)
+                    .await
+            }
+            _ => false,
+        };
+
+        if !resumed && !self.client.is_active() {
+            let another_took_over = match hub.as_ref() {
+                Some(hub) => resume::another_device_is_active(&hub.snapshot().await, device_id),
+                None => false,
+            };
+            if !another_took_over {
+                match self.client.activate().await {
+                    Ok(()) => {
+                        // Give the main WS a moment to apply `device_changed { is_active: true }`
+                        // before flipping `phase` to `Ready`.
+                        let mut rx = self.state_tx.subscribe();
+                        let _ = tokio::time::timeout(active_wait, async {
+                            let _ = rx
+                                .wait_for(|s| s.playback.is_active || !s.playback.logged_in)
+                                .await;
+                        })
+                        .await;
+                    }
+                    Err(err) => {
+                        self.note(&format!(
+                            "Could not re-select the player after restart: {err:#}"
+                        ));
+                    }
                 }
             }
         }
+
         self.reclaim_on_start.store(false, Ordering::SeqCst);
         self.finish_starting().await;
-        music
     }
 
     /// Goes on with what played (or was paused) before the restart.
+    /// Returns `true` if playback was restored (or already loaded).
     async fn resume_interrupted(
         &self,
         hub: Arc<PlayerHub>,
         device_id: &str,
         music: &mut Interrupted,
-    ) {
+    ) -> bool {
         music.play.device_id = Some(device_id.to_string());
         // Spotify has to know the player again before it can send it anything.
-        for attempt in 0..12 {
-            let delay = if attempt == 0 {
-                Duration::from_millis(250)
-            } else {
-                Duration::from_millis(700)
-            };
-            tokio::time::sleep(delay).await;
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_millis(700)).await;
             let snap = hub.snapshot().await;
-            let is_loaded = self.state.read().await.playback.track_uri.is_some();
-            if is_loaded || !music.is_wanted(&snap, now_ms()) {
+            if self.state.read().await.playback.track_uri.is_some() {
                 *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                return;
+                return true;
+            }
+            if !music.is_wanted(&snap, now_ms()) {
+                *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return false;
             }
             let is_known = snap.active_device_id.as_deref() == Some(device_id)
                 || snap
@@ -1282,58 +1278,12 @@ impl SoloistManager {
                 for uri in &music.queued {
                     let _ = hub.add_to_queue(uri, here).await;
                 }
-                return;
+                return true;
             }
         }
         *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.note("Could not go on with the music after the restart.");
-    }
-
-    /// If another device was active when Soloist started and later disconnects, leaving Soloist
-    /// as the only available device with nothing active, select Soloist automatically.
-    async fn watch_sole_device(self: Arc<Self>, device_id: String, settle: Duration) {
-        let Some(hub) = self.player_hub.read().await.clone() else {
-            return;
-        };
-        let mut rx = hub.subscribe();
-        let mut last_try: Option<Instant> = None;
-        loop {
-            match rx.recv().await {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-            }
-            if !self.state.read().await.playback.logged_in {
-                return;
-            }
-            if self.client.is_active() {
-                continue;
-            }
-            let snap = hub.snapshot().await;
-            if !resume::should_activate_as_sole_device(&snap, &device_id) {
-                continue;
-            }
-            if last_try.is_some_and(|at| at.elapsed() < Duration::from_secs(15)) {
-                continue;
-            }
-            // Wait briefly so a transient mid-transfer empty state can settle.
-            tokio::time::sleep(settle).await;
-            if self.closing.load(Ordering::SeqCst) || !self.state.read().await.playback.logged_in {
-                return;
-            }
-            if self.client.is_active() {
-                continue;
-            }
-            let snap = hub.snapshot().await;
-            if !resume::should_activate_as_sole_device(&snap, &device_id) {
-                continue;
-            }
-            last_try = Some(Instant::now());
-            if let Err(err) = self.client.activate().await {
-                self.note(&format!(
-                    "Could not select the player automatically: {err:#}"
-                ));
-            }
-        }
+        false
     }
 
     /// The next start is as loud as this one was at the end.
@@ -1835,9 +1785,9 @@ impl SoloistManager {
                         self.mutate(|s| {
                             s.device_id = Some(dev_id.clone());
                         }).await;
-                        if logged_in && !claim_spawned {
+                        if logged_in && !claim_spawned && self.has_pending_reclaim() {
                             claim_spawned = true;
-                            helpers.spawn(Arc::clone(self).claim_and_resume(dev_id));
+                            helpers.spawn(Arc::clone(self).reclaim_after_restart(dev_id));
                         }
                     }
                 }
@@ -1923,6 +1873,9 @@ impl SoloistManager {
                             None
                         };
 
+                        let will_reclaim =
+                            known_device_id.is_some() && self.has_pending_reclaim();
+
                         let snap = self.mutate(|s| {
                             s.playback.apply_event(&ev, now);
                             if let Some(log) = heard.take_if(|log| s.playback.is_playing_uri(&log.uri)) {
@@ -1939,10 +1892,9 @@ impl SoloistManager {
                                     if let Some(dev_id) = known_device_id.as_ref() {
                                         s.device_id = Some(dev_id.clone());
                                     }
-                                    // Stay in `Starting` while `claim_and_resume` decides whether
-                                    // to select this player automatically, so "Play here" never
-                                    // flashes during a restart.
-                                    s.phase = if !active && known_device_id.is_some() {
+                                    // Stay in `Starting` while reclaiming after a restart so the
+                                    // UI transitions straight back to active without flickering.
+                                    s.phase = if !active && will_reclaim {
                                         SoloistPhase::Starting
                                     } else {
                                         SoloistPhase::Ready
@@ -1987,8 +1939,10 @@ impl SoloistManager {
                         if became_logged_in {
                             if let Some(dev_id) = known_device_id {
                                 self.client.set_device_id(Some(dev_id.clone()));
-                                claim_spawned = true;
-                                helpers.spawn(Arc::clone(self).claim_and_resume(dev_id));
+                                if will_reclaim {
+                                    claim_spawned = true;
+                                    helpers.spawn(Arc::clone(self).reclaim_after_restart(dev_id));
+                                }
                             }
                             reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_state"})).await?;
                         } else if became_logged_out {
@@ -2756,7 +2710,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn claim_on_login_auto_activates_only_when_no_other_device_is_active() {
+    async fn reclaim_on_login_only_activates_after_restart_when_no_other_device_is_active() {
         let (port, commands, server) = spawn_mock_activate_server().await;
         let (dir, manager) = turned_off_with_a_key();
         let hub = Arc::new(PlayerHub::new(false));
@@ -2764,7 +2718,29 @@ mod tests {
         manager.client.set_port(Some(port));
         manager.client.set_device_id(Some("here".to_string()));
 
-        // 1. Another device is active -> must NOT steal playback.
+        // 1. Cold start with no active device -> stays passive (no background stealing).
+        hub.publish(crate::spotify::PlayerSnapshot {
+            connected: true,
+            active_device_id: None,
+            devices: vec![mock_player_device("here", false)],
+            ..Default::default()
+        })
+        .await;
+        manager
+            .mutate(|s| {
+                s.phase = SoloistPhase::Starting;
+                s.playback.logged_in = true;
+                s.playback.is_active = false;
+            })
+            .await;
+
+        manager
+            .reclaim_on_login("here", Duration::from_millis(20))
+            .await;
+        assert!(commands.lock().unwrap().is_empty());
+        assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
+
+        // 2. Restart while another device took over -> must NOT steal playback.
         hub.publish(crate::spotify::PlayerSnapshot {
             connected: true,
             active_device_id: Some("phone".to_string()),
@@ -2785,13 +2761,13 @@ mod tests {
         manager.reclaim_on_start.store(true, Ordering::SeqCst);
 
         manager
-            .claim_on_login("here", Duration::from_millis(50), Duration::from_millis(20))
+            .reclaim_on_login("here", Duration::from_millis(20))
             .await;
         assert!(commands.lock().unwrap().is_empty());
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
         assert!(!manager.reclaim_on_start.load(Ordering::SeqCst));
 
-        // 2. No device is active -> automatically activates Soloist.
+        // 3. Restart from active-idle state with no other active device -> reclaims cleanly.
         hub.publish(crate::spotify::PlayerSnapshot {
             connected: true,
             active_device_id: None,
@@ -2806,11 +2782,13 @@ mod tests {
                 s.playback.is_active = false;
             })
             .await;
+        manager.reclaim_on_start.store(true, Ordering::SeqCst);
 
         manager
-            .claim_on_login("here", Duration::from_millis(50), Duration::from_millis(20))
+            .reclaim_on_login("here", Duration::from_millis(20))
             .await;
         assert_eq!(*commands.lock().unwrap(), vec!["activate".to_string()]);
+        assert!(!manager.reclaim_on_start.load(Ordering::SeqCst));
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
 
         server.abort();
@@ -2833,7 +2811,7 @@ mod tests {
 
         // Cold start without PlayerHub -> stays passive.
         manager
-            .claim_on_login("here", Duration::from_millis(20), Duration::from_millis(20))
+            .reclaim_on_login("here", Duration::from_millis(20))
             .await;
         assert!(commands.lock().unwrap().is_empty());
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
@@ -2846,55 +2824,12 @@ mod tests {
             })
             .await;
         manager
-            .claim_on_login("here", Duration::from_millis(20), Duration::from_millis(20))
+            .reclaim_on_login("here", Duration::from_millis(20))
             .await;
         assert_eq!(*commands.lock().unwrap(), vec!["activate".to_string()]);
         assert!(!manager.reclaim_on_start.load(Ordering::SeqCst));
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
 
-        server.abort();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[tokio::test]
-    async fn watch_sole_device_activates_when_other_device_disappears() {
-        let (port, commands, server) = spawn_mock_activate_server().await;
-        let (dir, manager) = turned_off_with_a_key();
-        let hub = Arc::new(PlayerHub::new(false));
-        manager.attach_player_hub(Arc::clone(&hub)).await;
-        manager.client.set_port(Some(port));
-        manager.client.set_device_id(Some("here".to_string()));
-        manager
-            .mutate(|s| {
-                s.phase = SoloistPhase::Ready;
-                s.playback.logged_in = true;
-                s.playback.is_active = false;
-            })
-            .await;
-
-        let watcher = tokio::spawn(
-            Arc::clone(&manager).watch_sole_device("here".to_string(), Duration::from_millis(30)),
-        );
-        tokio::task::yield_now().await;
-
-        // Phone goes away, leaving Soloist as the only available device with nothing active.
-        hub.publish(crate::spotify::PlayerSnapshot {
-            connected: true,
-            active_device_id: None,
-            devices: vec![mock_player_device("here", false)],
-            ..Default::default()
-        })
-        .await;
-
-        for _ in 0..20 {
-            if !commands.lock().unwrap().is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(*commands.lock().unwrap(), vec!["activate".to_string()]);
-
-        watcher.abort();
         server.abort();
         let _ = std::fs::remove_dir_all(dir);
     }

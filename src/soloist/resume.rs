@@ -1,5 +1,5 @@
 //! What was playing here before the player had to start again, so that it can go on,
-//! plus pure rules for automatically selecting the built-in player as the active device.
+//! plus pure rules for reclaiming the built-in player after a restart.
 
 use super::protocol::SoloistPlaybackSnapshot;
 use crate::spotify::{PlayRequest, PlayerSnapshot, RepeatMode, TrackSource, is_spotify_dj_context};
@@ -16,35 +16,16 @@ pub(super) fn another_device_is_active(snap: &PlayerSnapshot, device_id: &str) -
         .is_some_and(|active| active != device_id)
 }
 
-/// Whether another online, controllable Spotify Connect device (not `device_id`) is available.
-pub(super) fn another_device_is_available(snap: &PlayerSnapshot, device_id: &str) -> bool {
-    snap.devices
-        .iter()
-        .any(|d| d.id != device_id && !d.is_offline && !d.is_restricted)
-}
-
-/// Whether Soloist should automatically become the active playback device right after logging in.
+/// Whether Soloist should reclaim active playback right after logging in.
 ///
-/// - Never steals playback when another device is already active.
-/// - Reclaims after a restart if Soloist was active before (even before `PlayerHub` reconnects).
-/// - Once `PlayerHub` is connected, activates automatically whenever no other device is active.
-pub(super) fn should_activate_on_login(
+/// Only reclaims after a restart if Soloist was already active before it (`reclaim == true`),
+/// and never steals playback when another device became active in the meantime.
+pub(super) fn should_reclaim_on_login(
     snap: &PlayerSnapshot,
     device_id: &str,
     reclaim: bool,
 ) -> bool {
-    if another_device_is_active(snap, device_id) {
-        return false;
-    }
-    reclaim || snap.connected
-}
-
-/// Whether an already-running, inactive Soloist should automatically become active because no
-/// device is active anywhere and Soloist is the only available device.
-pub(super) fn should_activate_as_sole_device(snap: &PlayerSnapshot, device_id: &str) -> bool {
-    snap.connected
-        && snap.active_device_id.is_none()
-        && !another_device_is_available(snap, device_id)
+    reclaim && !another_device_is_active(snap, device_id)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -278,28 +259,20 @@ mod tests {
     }
 
     #[test]
-    fn auto_activates_on_login_unless_another_device_is_active() {
+    fn reclaims_on_login_only_after_restart_and_never_steals() {
         let disconnected = PlayerSnapshot::default();
-        assert!(!should_activate_on_login(&disconnected, HERE, false));
-        assert!(should_activate_on_login(&disconnected, HERE, true));
+        assert!(!should_reclaim_on_login(&disconnected, HERE, false));
+        assert!(should_reclaim_on_login(&disconnected, HERE, true));
 
         let idle_connected = PlayerSnapshot {
             connected: true,
             devices: vec![device(HERE, false, false, false)],
             ..PlayerSnapshot::default()
         };
-        assert!(should_activate_on_login(&idle_connected, HERE, false));
-
-        // Even with another idle device present, nothing is active so claiming is safe.
-        let other_idle = PlayerSnapshot {
-            connected: true,
-            devices: vec![
-                device(HERE, false, false, false),
-                device("phone", false, false, false),
-            ],
-            ..PlayerSnapshot::default()
-        };
-        assert!(should_activate_on_login(&other_idle, HERE, false));
+        // Cold start stays passive even when connected and idle.
+        assert!(!should_reclaim_on_login(&idle_connected, HERE, false));
+        // Restart from an active state reclaims cleanly.
+        assert!(should_reclaim_on_login(&idle_connected, HERE, true));
 
         // Never steal from an active other device, even after a restart.
         let other_active = PlayerSnapshot {
@@ -311,39 +284,7 @@ mod tests {
             ],
             ..PlayerSnapshot::default()
         };
-        assert!(!should_activate_on_login(&other_active, HERE, false));
-        assert!(!should_activate_on_login(&other_active, HERE, true));
-    }
-
-    #[test]
-    fn auto_activates_when_soloist_becomes_the_only_available_device() {
-        let only_here = PlayerSnapshot {
-            connected: true,
-            active_device_id: None,
-            devices: vec![
-                device(HERE, false, false, false),
-                device("offline-phone", false, true, false),
-                device("restricted-tv", false, false, true),
-            ],
-            ..PlayerSnapshot::default()
-        };
-        assert!(should_activate_as_sole_device(&only_here, HERE));
-
-        let with_online_phone = PlayerSnapshot {
-            connected: true,
-            active_device_id: None,
-            devices: vec![
-                device(HERE, false, false, false),
-                device("phone", false, false, false),
-            ],
-            ..PlayerSnapshot::default()
-        };
-        assert!(!should_activate_as_sole_device(&with_online_phone, HERE));
-
-        let disconnected = PlayerSnapshot {
-            connected: false,
-            ..only_here
-        };
-        assert!(!should_activate_as_sole_device(&disconnected, HERE));
+        assert!(!should_reclaim_on_login(&other_active, HERE, false));
+        assert!(!should_reclaim_on_login(&other_active, HERE, true));
     }
 }

@@ -5,6 +5,7 @@ import { usePlayerState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
   formatBytes,
+  isPlayingElsewhere,
   qualityOption,
   type AudioOutputDevice,
   type SoloistStateSnapshot,
@@ -20,6 +21,7 @@ function outputName(status: SoloistStateSnapshot, devices: readonly AudioOutputD
 function stageText(
   status: SoloistStateSnapshot,
   devices: readonly AudioOutputDevice[],
+  elsewhere: boolean,
 ): { title: string; text: string } {
   const sound =
     status.playback.stream?.label ?? `Up to ${qualityOption(status.settings.quality).spec}`;
@@ -47,19 +49,19 @@ function stageText(
           }
         : { title: 'Signing in', text: 'bside does this with your account.' };
     case 'ready':
-      if (!status.playback.is_active) {
+      if (elsewhere) {
         return {
           title: 'Ready',
           text: `Press Play here, or pick “${status.settings.device_name}” in Spotify.`,
         };
       }
-      if (status.playback.is_playing) {
+      if (status.playback.is_active && status.playback.is_playing) {
         return {
           title: 'Playing here',
           text: `${sound}, on ${outputName(status, devices)}`,
         };
       }
-      if (status.playback.is_paused || status.playback.track_uri) {
+      if (status.playback.is_active && (status.playback.is_paused || status.playback.track_uri)) {
         return {
           title: 'Paused here',
           text: `${sound}, on ${outputName(status, devices)}`,
@@ -87,7 +89,10 @@ export function PlayerStage({
   status: SoloistStateSnapshot;
   devices: readonly AudioOutputDevice[];
 }) {
-  const { track } = usePlayerState();
+  const player = usePlayerState();
+  const { track } = player;
+  const activeDeviceId = player.activeDevice?.id ?? player.snapshot?.active_device_id ?? null;
+  const elsewhere = isPlayingElsewhere(status, activeDeviceId);
   const isHere = status.phase === 'ready' && status.playback.is_active;
   const cover = isHere ? (track?.cover_url ?? status.playback.cover_url) : null;
   const palette = useCoverAccent(cover, track?.uri ?? status.playback.track_uri);
@@ -95,7 +100,7 @@ export function PlayerStage({
     status.phase === 'downloading' && status.download_total > 0
       ? Math.min(1, status.download_received / status.download_total)
       : null;
-  const { title, text } = stageText(status, devices);
+  const { title, text } = stageText(status, devices, elsewhere);
 
   return (
     <div className="w-[min(72vw,300px)] self-center justify-self-center max-lg:my-5 lg:mb-10 lg:w-[min(70%,60vh)]">

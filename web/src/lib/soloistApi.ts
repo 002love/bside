@@ -112,6 +112,16 @@ export function builtInPlayerActionLabel(status: SoloistStateSnapshot): string {
   return 'Player settings';
 }
 
+/** Whether music is currently active on another Spotify device rather than the built-in player. */
+export function isPlayingElsewhere(
+  status: SoloistStateSnapshot,
+  activeDeviceId: string | null | undefined,
+): boolean {
+  if (status.phase !== 'ready' || status.playback.is_active) return false;
+  if (!activeDeviceId) return false;
+  return activeDeviceId !== status.device_id;
+}
+
 export interface QualityOption {
   value: AudioQuality;
   label: string;

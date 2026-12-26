@@ -272,6 +272,14 @@ impl PlayerSnapshot {
     }
 
     pub fn resolve_target_device_id(&self, requested: Option<&str>) -> Option<String> {
+        self.resolve_target_device_id_preferring(requested, None)
+    }
+
+    pub fn resolve_target_device_id_preferring(
+        &self,
+        requested: Option<&str>,
+        preferred: Option<&str>,
+    ) -> Option<String> {
         if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty()) {
             return Some(req.to_string());
         }
@@ -282,6 +290,14 @@ impl PlayerSnapshot {
             .filter(|s| !s.is_empty())
         {
             return Some(active.to_string());
+        }
+        if let Some(pref) = preferred.map(str::trim).filter(|s| !s.is_empty())
+            && let Some(device) = self
+                .devices
+                .iter()
+                .find(|d| d.id == pref && !d.is_offline && !d.is_restricted)
+        {
+            return Some(device.id.clone());
         }
         if let Some(device) = self
             .devices
@@ -2189,6 +2205,44 @@ mod tests {
         // 5. Only offline devices -> None
         snap.devices.retain(|d| d.id != "restricted-dev");
         assert_eq!(snap.resolve_target_device_id(None), None);
+
+        // 6. Preferred built-in device beats alphabetical order when nothing is active,
+        //    but never overrides an explicit request or an already-active device.
+        let mut with_pref = PlayerSnapshot {
+            active_device_id: Some("phone".to_string()),
+            devices: vec![
+                mk("airpods-iphone", false, false),
+                mk("bside-local", false, false),
+            ],
+            ..PlayerSnapshot::default()
+        };
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(None, Some("bside-local"))
+                .as_deref(),
+            Some("phone")
+        );
+        with_pref.active_device_id = None;
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(None, Some("bside-local"))
+                .as_deref(),
+            Some("bside-local")
+        );
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(Some("explicit"), Some("bside-local"))
+                .as_deref(),
+            Some("explicit")
+        );
+        // Offline preferred device is ignored.
+        with_pref.devices[1].is_offline = true;
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(None, Some("bside-local"))
+                .as_deref(),
+            Some("airpods-iphone")
+        );
     }
 
     #[test]

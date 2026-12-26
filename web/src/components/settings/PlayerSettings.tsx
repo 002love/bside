@@ -20,10 +20,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { usePlayerState } from '@/headless';
 import { useSoloist, type UseSoloistResult } from '@/hooks/useSoloist';
 import {
   AUDIO_QUALITY_OPTIONS,
   NORMALIZATION_OPTIONS,
+  isPlayingElsewhere,
   qualityOption,
   type AudioQuality,
   type LoudnessNormalization,
@@ -218,13 +220,14 @@ function PlayerSetup({
   );
 }
 
-function switchDescription(status: SoloistStateSnapshot): string {
+function switchDescription(status: SoloistStateSnapshot, elsewhere: boolean): string {
   switch (status.phase) {
     case 'ready':
-      if (!status.playback.is_active) return 'On, the music is elsewhere';
-      return status.playback.is_playing ||
-        status.playback.is_paused ||
-        Boolean(status.playback.track_uri)
+      if (elsewhere) return 'On, the music is elsewhere';
+      return status.playback.is_active &&
+        (status.playback.is_playing ||
+          status.playback.is_paused ||
+          Boolean(status.playback.track_uri))
         ? 'On, and the music is here'
         : 'On, ready here';
     case 'downloading':
@@ -264,8 +267,11 @@ function PlayerControls({
   status: SoloistStateSnapshot;
 }) {
   const { track } = useSettingsSave();
+  const player = usePlayerState();
   const { devices, devicesLoading, busy, actionError } = soloist;
   const { settings } = status;
+  const activeDeviceId = player.activeDevice?.id ?? player.snapshot?.active_device_id ?? null;
+  const elsewhere = isPlayingElsewhere(status, activeDeviceId);
   const nameInputId = useId();
   const [isEditingKey, setIsEditingKey] = useState(false);
   const [isAskingToRemove, setIsAskingToRemove] = useState(false);
@@ -340,12 +346,12 @@ function PlayerControls({
       <SettingsGroup>
         <SettingsSwitchRow
           label="Play in bside"
-          description={switchDescription(status)}
+          description={switchDescription(status, elsewhere)}
           checked={settings.enabled}
           disabled={busy}
           onCheckedChange={(enabled) => save({ enabled })}
         >
-          {status.phase === 'ready' && !status.playback.is_active && (
+          {elsewhere && (
             <SettingsButton onClick={() => void soloist.activate()} disabled={busy}>
               <Play className="h-3.5 w-3.5 fill-current" />
               Play here
