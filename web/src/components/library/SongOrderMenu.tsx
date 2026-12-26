@@ -45,8 +45,8 @@ export function SongOrderMenu({
         className="flex h-10 min-w-6 shrink-0 cursor-pointer items-center justify-end gap-2 rounded-[4px] text-[14px] whitespace-nowrap text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none data-[state=open]:text-white"
       >
         <ArrowDownUp aria-hidden="true" className="h-4 w-4" />
-        {/* On a phone there is no room for what goes without saying. */}
-        <span className={cn(order === 'own' && 'hidden @min-[420px]/page:inline')}>
+        {/* On a narrow page there is no room for what goes without saying. */}
+        <span className={cn(order === 'own' && 'hidden @min-[720px]/page:inline')}>
           {label(order)}
         </span>
       </RadixSelect.Trigger>

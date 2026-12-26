@@ -446,6 +446,9 @@ async fn the_demo_has_a_library_and_pages_to_go_to() {
     let uri = shared["uri"].as_str().unwrap();
     let details = get(&app, &format!("/api/playlist?uri={uri}")).await;
     assert_eq!(details["is_shared"], true);
+    assert_eq!(details["collaborator_count"], 4);
+    assert_eq!(details["collaborators"][0]["is_owner"], true);
+    assert!(details["is_mixed"].is_boolean());
     let songs = get(&app, &format!("/api/playlist/songs?uri={uri}&limit=20&offset=10")).await;
     assert_eq!(songs["total"], shared["total_songs"]);
     assert_eq!(songs["items"].as_array().unwrap().len(), 20);
@@ -630,6 +633,11 @@ async fn the_library_of_the_demo_can_be_changed() {
     assert_eq!(played["player"]["context"]["name"], "Day train");
     assert_eq!(played["player"]["track"]["uri"], songs[2]);
 
+    let page = format!("/api/playlist?uri={uri}");
+    assert_eq!(get(&app, &page).await["is_mixed"], false);
+    ok("/api/playlist/mix", json!({ "uri": uri, "mixed": true })).await;
+    assert_eq!(get(&app, &page).await["is_mixed"], true);
+
     let gone = json!({ "uri": uri, "song_uri": songs[2], "row_id": rows[2]["row_id"] });
     assert_eq!(ok("/api/playlist/songs/remove", gone).await["total_songs"], 2);
 
@@ -656,6 +664,10 @@ async fn the_library_of_the_demo_can_be_changed() {
     let (status, refused) = post(&app, "/api/playlist/songs/add", refused).await;
     assert_eq!((status, &refused["code"]), (StatusCode::FORBIDDEN, &json!("not_allowed")));
     assert_eq!(refused["error"], "Spotify does not let you change this");
+    assert!(get(&app, &format!("/api/playlist?uri={}", theirs.uri)).await["is_mixed"].is_null());
+    let mix = json!({ "uri": theirs.uri, "mixed": true });
+    let (status, _) = post(&app, "/api/playlist/mix", mix).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     ok("/api/library/folders/delete", json!({ "id": folder_id })).await;
     let left = ok("/api/playlist/delete", json!({ "uri": uri })).await;

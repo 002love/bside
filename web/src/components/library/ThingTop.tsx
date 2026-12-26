@@ -45,6 +45,8 @@ export interface ThingTopProps {
   front: ReactNode;
   label: ReactNode;
   fans: readonly Fan[];
+  rimLabel?: string;
+  showRimMore?: boolean;
   line: ReactNode;
   /** Something of its own that leads further, between the line and the buttons. */
   lead?: ReactNode;
@@ -61,7 +63,7 @@ export interface ThingTopProps {
 
 /** What a page is about: sleeve and record, its name, one line in plain words, playing it, its songs. */
 export function ThingTop(props: ThingTopProps) {
-  const { thing, front, label, fans, people, className, children } = props;
+  const { thing, front, label, fans, rimLabel, showRimMore, people, className, children } = props;
   const { uri, name } = thing;
   const { open } = useLibraryNav();
   const { isPlaying, isFrom } = usePlay();
@@ -69,7 +71,15 @@ export function ThingTop(props: ThingTopProps) {
   const isOn = isPlaying && isFrom(uri);
   const sizes = { '--with-record': SLEEVE_WIDTH, '--em': nameWidth(name) } as CSSProperties;
   const sleeve = (
-    <Sleeve front={front} label={label} isTurning={isOn} fans={fans} onOpenFan={open} />
+    <Sleeve
+      front={front}
+      label={label}
+      isTurning={isOn}
+      fans={fans}
+      rimLabel={rimLabel}
+      showMore={showRimMore}
+      onOpenFan={open}
+    />
   );
 
   if (isStage) {

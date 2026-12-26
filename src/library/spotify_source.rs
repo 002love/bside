@@ -153,6 +153,12 @@ impl LibrarySource for SpotifySource {
         )
     }
 
+    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+        Box::pin(async move {
+            Ok(changes::mix_playlist(&self.session().await?, &uri, is_mixed).await?)
+        })
+    }
+
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {
         Box::pin(async move { Ok(changes::delete_playlist(&self.session().await?, &uri).await?) })
     }

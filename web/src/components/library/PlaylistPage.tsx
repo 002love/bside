@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BlendLabel } from '@/components/library/blend/BlendLabel';
 import { BlendLine } from '@/components/library/blend/BlendLine';
 import { BlendTaste } from '@/components/library/blend/BlendTaste';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { FansSection, SongFansLine } from '@/components/library/FansSection';
 import { fansOf, type Fan } from '@/components/library/peopleNow';
+import { MixButton } from '@/components/library/MixButton';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
 import { SongFilter } from '@/components/library/SongFilter';
@@ -33,7 +33,12 @@ import { UserAvatar } from '@/components/UserAvatar';
 import { blendUrl, isBlend as isBlendAnswer, isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
 import { cn } from '@/lib/utils';
-import { LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
+import {
+  LIKED_SONGS_URI,
+  type Collaborator,
+  type PlaylistDetails,
+  type Song,
+} from '@/types/library';
 
 const NO_SONGS: readonly (Song | null)[] = [];
 const NO_FANS: readonly Fan[] = [];
@@ -117,8 +122,26 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
       isBlend ? NO_FANS : fansOf({ kind: 'playlist', uri }, people.friends, liveFriends),
     [isBlend, uri, people, liveFriends],
   );
+  const rimPeople = useMemo<readonly Fan[]>(() => {
+    if (!isBlend) return fans;
+    return (blend?.people ?? []).map((person) => {
+      const live =
+        liveFriends.find((friend) => friend.user_uri === person.uri && friend.context_uri === uri) ??
+        null;
+      return {
+        uri: person.uri,
+        name: person.uri === selfUri ? 'you' : person.name,
+        imageUrl: person.image_url ?? avatarMap[person.uri]?.imageUrl ?? null,
+        plays: 0,
+        topSong: null,
+        live,
+      };
+    });
+  }, [isBlend, fans, blend, liveFriends, uri, selfUri, avatarMap]);
   const maker = owner ?? (selfUri && isLiked ? { uri: selfUri, name: '' } : null);
   const makerFace = maker ? avatarMap[maker.uri] : undefined;
+  const collaborators = playlist.collaborators ?? [];
+  const collaboratorCount = Math.max(playlist.collaborator_count ?? 0, collaborators.length);
 
   const total = list.songs?.length ?? playlist.total_songs;
   const length = useMemo(
@@ -134,7 +157,10 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const sentences = [
     updatedAt && `Updated ${addedAgo(updatedAt, now)}.`,
     playlist.is_own && !playlist.is_public && !playlist.is_shared && 'Only you can see it.',
-    playlist.is_shared && 'Several people add songs.',
+    playlist.is_shared &&
+      (collaboratorCount > 1
+        ? `${collaboratorCount} people add songs.`
+        : 'Several people add songs.'),
     isPlayedNow ??
       (!playlist.is_own && !isBlend && people.own && `You have ${playCount(people.own.plays)} from it.`),
   ];
@@ -158,8 +184,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           />
         }
         label={
-          blend && blend.people.length > 0 ? (
-            <BlendLabel people={blend.people} />
+          isBlend ? (
+            <ThingArt kind="playlist" imageUrl={playlist.image_url} className="h-full w-full" />
           ) : (
             <UserAvatar
               name={maker?.name || makerFace?.name || 'bside'}
@@ -169,7 +195,9 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
             />
           )
         }
-        fans={fans}
+        fans={rimPeople}
+        rimLabel={isBlend ? 'In this blend' : undefined}
+        showRimMore={isBlend}
         canPlay={total !== 0}
         line={
           <>
@@ -179,7 +207,13 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                 {', '}
               </>
             )}
-            {!isBlend && !playlist.is_own && owner && (
+            {!isBlend && playlist.is_shared && collaborators.length > 0 && (
+              <>
+                <CollaboratorsLine people={collaborators} total={collaboratorCount} />
+                {', '}
+              </>
+            )}
+            {!isBlend && (!playlist.is_shared || collaborators.length === 0) && !playlist.is_own && owner && (
               <>
                 by{' '}
                 <span className="text-white">
@@ -207,11 +241,12 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         }
         end={
           total !== 0 && (
-            <div className="flex items-center gap-x-3">
+            <div className="relative flex items-center gap-x-3">
               {isWaiting && (
+                // Below the field, which has little room as it is.
                 <span
                   role="status"
-                  className="animate-fade-up text-[13px] whitespace-nowrap text-[var(--ink-muted)] [animation-delay:400ms]"
+                  className="animate-fade-up absolute top-full right-0 text-[13px] whitespace-nowrap text-[var(--ink-muted)] [animation-delay:400ms]"
                 >
                   Loading all songs
                 </span>
@@ -223,6 +258,9 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                   songs &&
                   (songs.length > 0 ? songCount(songs.length) : NOTHING_FOUND)}
               </span>
+              {typeof playlist.is_mixed === 'boolean' && (
+                <MixButton uri={uri} isMixed={playlist.is_mixed} />
+              )}
               <SongOrderMenu
                 order={order}
                 isLiked={isLiked}
@@ -278,5 +316,34 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         )}
       </ThingTop>
     </ThingPage>
+  );
+}
+
+/** Who adds songs to a shared playlist, as in `by you, kiki and 2 others`. */
+function CollaboratorsLine({
+  people,
+  total,
+}: {
+  people: readonly Collaborator[];
+  total: number;
+}) {
+  const { open, selfUri } = useLibraryNav();
+  const shown = total > 3 ? people.slice(0, 2) : people.slice(0, 3);
+  const others = Math.max(0, total - shown.length);
+  return (
+    <>
+      by{' '}
+      {shown.map((person, index) => (
+        <span key={person.uri}>
+          {index > 0 && (others === 0 && index === shown.length - 1 ? ' and ' : ', ')}
+          <span className="text-white">
+            <PageLink uri={person.uri} onOpen={open}>
+              {person.uri === selfUri ? 'you' : person.name}
+            </PageLink>
+          </span>
+        </span>
+      ))}
+      {others > 0 && ` and ${others} ${others === 1 ? 'other' : 'others'}`}
+    </>
   );
 }

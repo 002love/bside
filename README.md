@@ -44,7 +44,7 @@ Liked Songs, playlists with folders, albums, artists and search. Save songs and 
 
 A Blend shows whose song each one is, how well your tastes match, and the stories Spotify tells about it on the phone.
 
-<img src="docs/assets/screenshots/blend.png" alt="A Blend of two people. Both are on the label of the record and next to their songs, and their taste match is 76 percent." />
+<img src="docs/assets/screenshots/blend.png" alt="A Blend of two people. Both are on the rim of the record and next to their songs, and their taste match is 76 percent." />
 
 ## Tell the DJ what to play
 

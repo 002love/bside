@@ -8,8 +8,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use librespot_core::session::Session;
 use librespot_protocol::playlist4_external::{
     Add, ChangeInfo, Delta, Item, ItemAttributes, ListAttributes, ListAttributesPartialState,
-    ListChanges, Mov, Op, Rem, SourceInfo, UpdateListAttributes, op, source_info,
+    ListChanges, ListSignals, Mov, Op, Rem, SourceInfo, UpdateListAttributes, op, source_info,
 };
+use librespot_protocol::signal_model::Signal;
 use protobuf::{Message, MessageField};
 use serde_json::{Value, json};
 
@@ -130,13 +131,25 @@ pub async fn move_row(
     change_playlist(session, uri, moved(row, before)?).await
 }
 
+/// Lets the songs of a playlist flow into each other, or no longer.
+pub async fn mix_playlist(session: &Session, uri: &str, is_mixed: bool) -> Result<(), ServiceError> {
+    // Without the lens Spotify answers that there is nothing to change.
+    let path = format!("{}/signals?spotify-apply-lenses=mix", playlist_path(uri)?);
+    send_change(session, &path, protobuf(&mixing(is_mixed))?).await?;
+    Ok(())
+}
+
 async fn change_playlist(session: &Session, uri: &str, op: Op) -> Result<(), ServiceError> {
+    let path = format!("{}/changes", playlist_path(uri)?);
+    send_change(session, &path, protobuf(&changes(op))?).await?;
+    Ok(())
+}
+
+fn playlist_path(uri: &str) -> Result<String, ServiceError> {
     let id = playlist_id_from_uri(uri)
         .filter(|id| id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
         .ok_or(ServiceError::NotFound)?;
-    let path = format!("/playlist/v2/playlist/{id}/changes");
-    send_change(session, &path, protobuf(&changes(op))?).await?;
-    Ok(())
+    Ok(format!("/playlist/v2/playlist/{id}"))
 }
 
 async fn change_library(session: &Session, op: Op) -> Result<(), ServiceError> {
@@ -169,6 +182,20 @@ fn changes(op: Op) -> ListChanges {
         deltas: vec![Delta {
             ops: vec![op],
             info: from_web_player(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+/// `data` is `{ lens = 1 }` and `client_payload` is `{ is_mixed = 1 }`. librespot knows neither.
+fn mixing(is_mixed: bool) -> ListSignals {
+    const LENS: &[u8] = b"\x0a\x03mix";
+    ListSignals {
+        emitted_signals: vec![Signal {
+            identifier: "mix-state".to_string(),
+            data: LENS.to_vec(),
+            client_payload: vec![0x08, u8::from(is_mixed)],
             ..Default::default()
         }],
         ..Default::default()
@@ -318,6 +345,23 @@ mod tests {
         let new = &op.update_list_attributes.new_attributes;
         assert_eq!(new.values.name(), "Late night");
         assert!(!new.values.has_description() && new.no_value.is_empty());
+    }
+
+    #[test]
+    fn mix_is_switched_with_the_bytes_that_spotify_took() {
+        let hex = |is_mixed: bool| -> String {
+            let bytes = mixing(is_mixed).write_to_bytes().expect("bytes");
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        };
+        let sent = |last: &str| format!("12160a096d69782d737461746512050a036d69781a02{last}");
+        assert_eq!(hex(true), sent("0801"));
+        assert_eq!(hex(false), sent("0800"));
+
+        assert_eq!(
+            playlist_path("spotify:playlist:7Kh6").as_deref(),
+            Ok("/playlist/v2/playlist/7Kh6")
+        );
+        assert!(playlist_path("spotify:playlist:a/b?c").is_err());
     }
 
     #[test]

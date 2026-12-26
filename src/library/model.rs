@@ -184,6 +184,15 @@ pub struct Saved {
     pub artists: Vec<ArtistCard>,
 }
 
+/// Somebody who may add songs to a shared playlist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collaborator {
+    pub uri: String,
+    pub name: String,
+    pub image_url: Option<String>,
+    pub is_owner: bool,
+}
+
 /// Everything about a playlist but its songs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistDetails {
@@ -198,6 +207,19 @@ pub struct PlaylistDetails {
     /// In the library of the account.
     pub is_saved: bool,
     pub followers: Option<i64>,
+    /// People who may edit it, owner first. Empty if only the owner edits it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collaborators: Vec<Collaborator>,
+    /// Total number of people who may edit it, when several can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collaborator_count: Option<i64>,
+    /// Whether the songs flow into each other. Missing where the account cannot change that, and
+    /// while nobody knows.
+    #[serde(default)]
+    pub is_mixed: Option<bool>,
+    /// Whether the account can change that.
+    #[serde(skip)]
+    pub can_mix: bool,
 }
 
 /// A part of a long list.
