@@ -24,10 +24,11 @@ export interface DjMoodForm extends Omit<DjMood, 'id'> {
   picture: string | null;
 }
 
-/** A request and what the DJ made of it. */
+/** A request (or an unprompted DJ set) and what the DJ made of it. */
 export interface DjTurn {
   id: number;
-  asked: string;
+  /** Null when the DJ picked songs on its own without a request. */
+  asked: string | null;
   asked_at_ms: number;
   /** The mood it came from. */
   mood_id: string | null;

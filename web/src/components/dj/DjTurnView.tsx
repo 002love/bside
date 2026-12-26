@@ -45,20 +45,24 @@ export function DjTurnView({
   const words = says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
   return (
     <article className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 gap-y-4">
-      <UserAvatar
-        name={face?.name ?? 'You'}
-        imageUrl={face?.imageUrl ?? null}
-        size="sm"
-        className="h-7 w-7"
-      />
-      <p
-        className={cn(
-          'flex min-h-7 items-center text-[15px] leading-[22px] break-words',
-          isLast ? 'text-white' : 'text-[var(--ink-secondary)]',
-        )}
-      >
-        <span className="min-w-0">{asked}</span>
-      </p>
+      {asked !== null && (
+        <>
+          <UserAvatar
+            name={face?.name ?? 'You'}
+            imageUrl={face?.imageUrl ?? null}
+            size="sm"
+            className="h-7 w-7"
+          />
+          <p
+            className={cn(
+              'flex min-h-7 items-center text-[15px] leading-[22px] break-words',
+              isLast ? 'text-white' : 'text-[var(--ink-secondary)]',
+            )}
+          >
+            <span className="min-w-0">{asked}</span>
+          </p>
+        </>
+      )}
       <DjCoverArt simplified speaking={isSpeaking} className="mt-1 h-7 w-7 rounded-[4px]" />
       <div className="min-w-0">
         {words !== null && (
@@ -84,15 +88,17 @@ export function DjTurnView({
         )}
         {isLast && !isSearching && (
           <div className="mt-4 flex flex-wrap gap-x-7 gap-y-2">
-            {problem && (
+            {problem && asked !== null && (
               <TextButton onClick={() => tellDj(asked, turn.mood_id)}>Try again</TextButton>
             )}
-            {!mood && <TextButton onClick={() => newMood(asked)}>Keep as a mood</TextButton>}
+            {!mood && asked !== null && (
+              <TextButton onClick={() => newMood(asked)}>Keep as a mood</TextButton>
+            )}
             {songs.length > 0 && (
               <TextButton
                 onClick={() =>
                   askNewPlaylist({
-                    name: mood?.name ?? asked.slice(0, LONGEST_NAME),
+                    name: mood?.name ?? (asked ?? says ?? 'DJ').slice(0, LONGEST_NAME),
                     mix: songs.map((song) => song.uri),
                   })
                 }

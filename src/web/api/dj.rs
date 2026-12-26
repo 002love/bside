@@ -84,6 +84,11 @@ pub(in crate::web) async fn api_dj_ask(
     Ok(Json(view.await.map_err(library_error_response)?))
 }
 
+pub(in crate::web) async fn api_dj_clear(State(state): State<AppState>) -> Answer<DjView> {
+    let view = state.dj.clear().await.map_err(library_error_response)?;
+    Ok(Json(view))
+}
+
 pub(in crate::web) async fn api_mood_save(
     State(state): State<AppState>,
     Json(form): Json<MoodForm>,

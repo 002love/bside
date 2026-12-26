@@ -80,6 +80,10 @@ beforeEach(() => {
     if (!init?.method) return Response.json(path.startsWith('/api/dj') ? talk : {});
     sent.push({ path, body: JSON.parse(init.body as string) });
     if (refusal) return Response.json(refusal.body, { status: refusal.status });
+    if (path === '/api/dj/clear') {
+      talk = { ...talk, turns: [] };
+      return Response.json(talk);
+    }
     if (path === '/api/dj/moods/save') {
       const mood = ready('Dinner');
       return Response.json({ mood, dj: { ...talk, moods: [mood, ...talk.moods] } });
@@ -197,6 +201,24 @@ describe('the talk', () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain('It starts with 2 songs.');
     expect(dialog.querySelector('input')?.value).toBe('request 1');
+  });
+
+  it('shows unprompted DJ monologues without a prompt and clears the talk', async () => {
+    talk.turns = [turn(1, { asked: null, says: 'Some favorites from your library.' })];
+    await show();
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Some favorites from your library.');
+    expect(button('Keep as a mood')).toBeUndefined();
+    await press('Save as a playlist');
+    expect(document.querySelector('[role="dialog"] input')?.getAttribute('value')).toBe(
+      'Some favorites from your library.',
+    );
+    await act(async () => question.close());
+
+    await press('Clear');
+    expect(sent.at(-1)).toEqual({ path: '/api/dj/clear', body: {} });
+    expect(host.querySelector('h2')?.textContent).toBe('What do you want to hear?');
+    expect(button('Clear')).toBeUndefined();
   });
 });
 

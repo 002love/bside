@@ -6,13 +6,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { MOODS_AWAY } from '@/components/library/openFolders';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { putStreamedTalk } from '@/lib/djApi';
 import { clearResourceCache } from '@/lib/resourceCache';
-import { ready } from '@/components/dj/testTalk';
-import { DJ_URI, type Library, type LibraryEntry, type LibraryPlaylist } from '@/types/library';
+import { ready, song, turn } from '@/components/dj/testTalk';
+import {
+  DJ_URI,
+  LIKED_SONGS_URI,
+  type Library,
+  type LibraryEntry,
+  type LibraryPlaylist,
+} from '@/types/library';
 import type { DjTalk } from '@/types/dj';
 import { LibraryTree } from './LibraryTree';
 
-const player = vi.hoisted(() => ({ isPlaying: false, isPaused: false, track: null, context: null }));
+const player = vi.hoisted(() => ({
+  isPlaying: false,
+  isPaused: false,
+  track: null as { uri: string } | null,
+  context: null as { uri: string } | null,
+  play: vi.fn(),
+  togglePlay: vi.fn(),
+  addToQueue: vi.fn(),
+}));
 vi.mock('@/headless', () => ({
   usePlayerState: () => player,
   useListenAlongState: () => ({ isFollowing: () => false }),
@@ -104,6 +119,10 @@ const press = (key: string, more: KeyboardEventInit = {}, target: EventTarget = 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  player.isPlaying = false;
+  player.isPaused = false;
+  player.track = null;
+  player.context = null;
   MotionGlobalConfig.skipAnimations = true;
   Element.prototype.setPointerCapture = vi.fn();
   Element.prototype.releasePointerCapture = vi.fn();
@@ -378,5 +397,119 @@ describe('the moods of the DJ', () => {
     expect(sent).toEqual([
       { path: '/api/library/move', body: { item: 'd', folder: 'F', before: 'c' } },
     ]);
+  });
+});
+
+describe('playing from the cover', () => {
+  const coverPlay = (name: string) => rowOf(name).querySelector<HTMLElement>('[data-tree-play]');
+
+  it('plays or pauses a playlist and Liked Songs without opening their page', async () => {
+    await show();
+    await act(async () => coverPlay('golden')!.click());
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({ context_uri: 'golden' });
+    expect(open).not.toHaveBeenCalled();
+
+    await act(async () => coverPlay('Liked Songs')!.click());
+    expect(player.play).toHaveBeenLastCalledWith({ context_uri: LIKED_SONGS_URI });
+    expect(open).not.toHaveBeenCalled();
+
+    player.isPlaying = true;
+    player.context = { uri: 'golden' };
+    await show();
+    expect(coverPlay('golden')?.getAttribute('title')).toBe('Pause golden');
+    await act(async () => coverPlay('golden')!.click());
+    expect(player.togglePlay).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('starts the DJ default mode from its cover, even while a mood plays', async () => {
+    talk.moods = [ready('Workout')];
+    await show([]);
+    await act(async () => coverPlay('DJ')!.click());
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({ context_uri: DJ_URI });
+    expect(open).not.toHaveBeenCalled();
+    expect(toggle).not.toHaveBeenCalled();
+
+    // While a mood is playing and shown below the DJ, DJ's cover still starts its default mode.
+    talk = { ...talk, turns: [turn(1, { mood_id: 'Workout' })] };
+    player.isPlaying = true;
+    player.context = { uri: DJ_URI };
+    player.track = { uri: song('1a').uri };
+    await act(async () => putStreamedTalk(talk));
+    await show([]);
+    expect(coverPlay('DJ')?.getAttribute('title')).toBe('Play DJ');
+    await act(async () => coverPlay('DJ')!.click());
+    expect(player.play).toHaveBeenCalledTimes(2);
+    expect(player.play).toHaveBeenLastCalledWith({ context_uri: DJ_URI });
+    expect(player.togglePlay).not.toHaveBeenCalled();
+
+    // When moods are collapsed, the DJ row stands for its playing mood and pauses it.
+    await show([MOODS_AWAY]);
+    expect(coverPlay('DJ')?.getAttribute('title')).toBe('Pause DJ');
+    await act(async () => coverPlay('DJ')!.click());
+    expect(player.togglePlay).toHaveBeenCalledOnce();
+  });
+
+  it('leaves folders, moods, empty lists, strip mode and dragging alone', async () => {
+    talk.moods = [ready('Workout')];
+    library = {
+      ...library,
+      liked_total: 0,
+      entries: [{ ...list('empty'), total_songs: 0 }, ...library.entries],
+    };
+    await show([]);
+    expect(coverPlay('F')).toBeNull();
+    expect(coverPlay('Workout')).toBeNull();
+    expect(coverPlay('empty')).toBeNull();
+    expect(coverPlay('Liked Songs')).toBeNull();
+
+    // Pressing on the cover play button does not start dragging the playlist.
+    await point('pointerdown', coverPlay('golden')!, 20, on('golden'));
+    await point('pointermove', tree(), 20, on('x'));
+    expect(label()).toBeNull();
+    await point('pointerup', tree(), 20, on('x'));
+
+    // In strip mode clicking a cover opens its page instead of playing.
+    await show([], true);
+    expect(host.querySelector('[data-tree-play]')).toBeNull();
+  });
+
+  it('plays on double click of a row (and in strip mode), ignoring its own sub-controls', async () => {
+    talk.moods = [ready('Workout')];
+    await show([]);
+    await act(async () => {
+      rowOf('golden').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({ context_uri: 'golden' });
+
+    // Double-clicking DJ starts its default mode; double-clicking its chevron or cover play does not.
+    await act(async () => {
+      rowOf('DJ')
+        .querySelector<HTMLElement>('[data-tree-toggle]')!
+        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      coverPlay('DJ')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(player.play).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      rowOf('DJ').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(player.play).toHaveBeenLastCalledWith({ context_uri: DJ_URI });
+
+    // Folders and moods do not double-click into play.
+    await act(async () => {
+      rowOf('F').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      rowOf('Workout').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(player.play).toHaveBeenCalledTimes(2);
+
+    // Strip mode also plays on double-click of a playable cover.
+    await show([], true);
+    const stripGolden = rows().find((row) => row.getAttribute('aria-label') === 'golden')!;
+    await act(async () => {
+      stripGolden.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(player.play).toHaveBeenCalledTimes(3);
+    expect(player.play).toHaveBeenLastCalledWith({ context_uri: 'golden' });
   });
 });

@@ -637,8 +637,21 @@ impl DemoPlayer {
                             Some(pos) => list[pos + 1..].to_vec(),
                             None => Vec::new(),
                         };
+                        let is_dj = matches!(c, PlaysFrom::Catalog(PlayContext::Dj(_)));
                         st.context = Some(c);
-                        st.dj = DjNow::default();
+                        st.dj = if is_dj {
+                            let artist = &self.cat.artists[self.cat.tracks[track].artist].name;
+                            DjNow {
+                                listens: true,
+                                is_answer: false,
+                                mix: format!("dj-{now_ms}"),
+                                says: Some(format!(
+                                    "A few favorites from your library. {artist} goes first."
+                                )),
+                            }
+                        } else {
+                            DjNow::default()
+                        };
                         st.context_queue = after.into();
                     }
                     None if st.context_queue.contains(&track) => {

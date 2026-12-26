@@ -4,7 +4,15 @@ import { useAnswer, type Answer } from '@/components/library/useAnswer';
 import { usePlay } from '@/components/library/usePlay';
 import { usePlayerState } from '@/headless';
 import { listenToServer } from '@/lib/appStream';
-import { askDj, DJ_IDEAS_URL, DJ_URL, isDjIdeas, isDjTalk, putStreamedTalk } from '@/lib/djApi';
+import {
+  askDj,
+  clearDjTalk,
+  DJ_IDEAS_URL,
+  DJ_URL,
+  isDjIdeas,
+  isDjTalk,
+  putStreamedTalk,
+} from '@/lib/djApi';
 import { cachedResource, loadResource, ResourceError, touchResources } from '@/lib/resourceCache';
 import type { DjMood, DjTalk, DjTurn } from '@/types/dj';
 import { DJ_URI } from '@/types/library';
@@ -23,6 +31,11 @@ const tellAskProblem = (err: unknown): void => tellTrouble(askProblem(err));
 /** Asks the DJ from anywhere. What goes wrong right away shows in the line above the player. */
 export function tellDj(words: string, moodId: string | null = null): void {
   askDj(words, moodId).catch(tellAskProblem);
+}
+
+/** Clears the talk. What goes wrong right away shows in the line above the player. */
+export function clearTalk(): void {
+  clearDjTalk().catch(tellAskProblem);
 }
 
 /**
@@ -59,7 +72,9 @@ export function useDjNews(isConnected: boolean, isOnPage: boolean): void {
 /** The mood a request came from, or the one that says the same. */
 export const moodOfTurn = (turn: DjTurn, moods: readonly DjMood[]): DjMood | null =>
   moods.find((mood) => mood.id === turn.mood_id) ??
-  moods.find((mood) => turn.mood_id === null && mood.words === turn.asked) ??
+  (turn.asked !== null
+    ? moods.find((mood) => turn.mood_id === null && mood.words === turn.asked)
+    : undefined) ??
   null;
 
 export interface OnAir {
