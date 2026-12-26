@@ -27,6 +27,7 @@ const song = (id: string) => ({
 const play = vi.fn();
 const refresh = vi.fn(() => Promise.resolve(null));
 const removeFromQueue = vi.fn();
+const moveInQueue = vi.fn(() => Promise.resolve({ ok: true }));
 let player: Record<string, unknown>;
 const listenAlong = {
   isFollowing: (uri: string) => uri === 'spotify:user:maya',
@@ -139,6 +140,7 @@ beforeEach(() => {
     play,
     refresh,
     removeFromQueue,
+    moveInQueue,
   };
   people = { liveFriends: [], friends: [], avatarMap: {} };
   history = [record(2, 4), record(1, 90)];
@@ -327,6 +329,155 @@ describe('the queue', () => {
     await render('queue', { jam: jam({ sync: 'stepped_out' }) });
     expect(text()).not.toContain('For everyone');
     expect(button('Nights')).toBeDefined();
+  });
+
+  it('drags songs added by hand to reorder them, without playing on drop', async () => {
+    const queued = (id: string) => ({ ...song(id), queue_id: `q-${id}` });
+    let finishMove!: (value: { ok: true }) => void;
+    moveInQueue.mockImplementationOnce(
+      () => new Promise((resolve) => { finishMove = resolve; }),
+    );
+    player = {
+      ...player,
+      snapshot: { queued: 3 },
+      queueNext: [queued('First'), queued('Second'), queued('Third'), song('FromPlaylist')],
+    };
+    await render('queue');
+
+    const list = shown().querySelector('ol')!;
+    const scroller = shown().firstElementChild as HTMLElement;
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 150));
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
+
+    const pointer = (type: string, y: number, buttons = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: 60, clientY: y, button: 0, buttons });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      return event;
+    };
+
+    // Drag Third (row 2, y=125) above First (gap 0, y=5).
+    await act(async () => {
+      button('Third')!.dispatchEvent(pointer('pointerdown', 125));
+      window.dispatchEvent(pointer('pointermove', 80));
+      window.dispatchEvent(pointer('pointermove', 5));
+      window.dispatchEvent(pointer('pointerup', 5, 0));
+      // A stray synthetic click right after pointerup must not play the song.
+      button('Third')!.click();
+    });
+
+    expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      queue_id: 'q-Third',
+      track_uri: 'spotify:track:Third',
+      before_queue_id: 'q-First',
+      before_track_uri: 'spotify:track:First',
+    });
+    expect(play).not.toHaveBeenCalled();
+    // Optimistically reordered immediately while the request is in flight.
+    const names = [...list.querySelectorAll('li')].map((li) => li.textContent);
+    expect(names[0]).toContain('Third');
+    expect(names[1]).toContain('First');
+    expect(names[2]).toContain('Second');
+
+    await act(async () => finishMove({ ok: true }));
+
+    // Dragging the first row to the end omits before_*.
+    moveInQueue.mockClear();
+    await act(async () => {
+      button('First')!.dispatchEvent(pointer('pointerdown', 25));
+      window.dispatchEvent(pointer('pointermove', 90));
+      window.dispatchEvent(pointer('pointermove', 148));
+      window.dispatchEvent(pointer('pointerup', 148, 0));
+    });
+    expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      queue_id: 'q-First',
+      track_uri: 'spotify:track:First',
+    });
+
+    // Escape cancels an active drag without calling moveInQueue.
+    moveInQueue.mockClear();
+    await act(async () => {
+      button('Second')!.dispatchEvent(pointer('pointerdown', 75));
+      window.dispatchEvent(pointer('pointermove', 10));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      window.dispatchEvent(pointer('pointerup', 10, 0));
+    });
+    expect(moveInQueue).not.toHaveBeenCalled();
+  });
+
+  it('reorders queued songs with Alt and the arrow keys', async () => {
+    const queued = (id: string) => ({ ...song(id), queue_id: `q-${id}` });
+    player = {
+      ...player,
+      snapshot: { queued: 3 },
+      queueNext: [queued('One'), queued('Two'), queued('Three')],
+    };
+    await render('queue');
+
+    const two = button('Two')!;
+    two.focus();
+    await act(async () => {
+      two.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }));
+    });
+    expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      queue_id: 'q-Two',
+      track_uri: 'spotify:track:Two',
+      before_queue_id: 'q-One',
+      before_track_uri: 'spotify:track:One',
+    });
+  });
+
+  it('drags songs in a Jam queue only when allowed to control', async () => {
+    const moveSong = vi.fn(() => Promise.resolve(true));
+    const state = {
+      role: 'host',
+      sync: 'in_sync',
+      can_control: true,
+      people: [],
+      queue: [
+        { ...song('Alpha'), id: 10, added_by: 'Maya', is_mine: true },
+        { ...song('Beta'), id: 20, added_by: 'Robin', is_mine: false },
+      ],
+    } as unknown as JamState;
+    const jam = (canControl: boolean) =>
+      ({
+        state: { ...state, can_control: canControl },
+        isOn: true,
+        moveSong,
+        removeSong: vi.fn(() => Promise.resolve(true)),
+      }) as unknown as UseJamResult;
+
+    await render('queue', { jam: jam(false) });
+    let list = shown().querySelector('ol')!;
+    let scroller = shown().firstElementChild as HTMLElement;
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 100));
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
+    const pointer = (type: string, y: number, buttons = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: 60, clientY: y, button: 0, buttons });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      return event;
+    };
+
+    await act(async () => {
+      list.querySelectorAll('li')[1].firstElementChild!.dispatchEvent(pointer('pointerdown', 75));
+      window.dispatchEvent(pointer('pointermove', 5));
+      window.dispatchEvent(pointer('pointerup', 5, 0));
+    });
+    expect(moveSong).not.toHaveBeenCalled();
+
+    await render('queue', { jam: jam(true) });
+    list = shown().querySelector('ol')!;
+    scroller = shown().firstElementChild as HTMLElement;
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 100));
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
+
+    await act(async () => {
+      list.querySelectorAll('li')[1].firstElementChild!.dispatchEvent(pointer('pointerdown', 75));
+      window.dispatchEvent(pointer('pointermove', 5));
+      window.dispatchEvent(pointer('pointerup', 5, 0));
+    });
+    expect(moveSong).toHaveBeenCalledExactlyOnceWith(20, 10);
   });
 });
 

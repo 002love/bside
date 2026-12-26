@@ -153,6 +153,7 @@ impl LibrarySource for FakeSource {
                 ..playlist("one")
             }],
             liked_total: Some(2),
+            pinned_uris: Vec::new(),
         })
     }
 
@@ -448,7 +449,7 @@ async fn nothing_is_kept_after_signing_out() {
     let library = hub.library().await.expect("library").library;
     hub.forget_account().await;
     // An answer that was still on its way.
-    hub.keep_library("sam", &library).await;
+    hub.keep_library("sam", &library, &[]).await;
     assert!(hub.last_library(None).await.is_none());
 }
 
@@ -949,13 +950,24 @@ async fn the_arrangement_outlives_silence_restarts_and_signing_out() {
     let (folder, _) = hub.create_folder("Night", None).await.expect("folder");
     let two = "spotify:playlist:two";
     let arranged = hub
-        .move_entry(two, Some(&folder), None)
+        .move_entry(two, Some(&folder), None, false)
         .await
         .expect("moved");
     hub.pin(two, None, None).await.expect("pinned");
     assert!(matches!(&arranged.library.entries[..], [
         LibraryEntry::Folder { entries, .. }, LibraryEntry::Playlist(_)
     ] if entries.len() == 1));
+    // Atomic move + unpin puts it back on top and clears the pin in one step.
+    let unpinned = hub
+        .move_entry(two, None, None, true)
+        .await
+        .expect("moved and unpinned");
+    assert!(unpinned.pins.is_empty());
+    let arranged = hub
+        .move_entry(two, Some(&folder), None, false)
+        .await
+        .expect("moved");
+    hub.pin(two, None, None).await.expect("pinned");
 
     setup
         .source

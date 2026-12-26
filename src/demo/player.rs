@@ -913,6 +913,36 @@ impl DemoPlayer {
         self.publish().await
     }
 
+    async fn move_in_queue(
+        &self,
+        queue_id: &str,
+        before_queue_id: Option<&str>,
+    ) -> PlayerSnapshot {
+        {
+            let mut st = self.state.lock().await;
+            let find = |st: &PlayerState, id: &str| {
+                st.user_queue
+                    .iter()
+                    .position(|queued| format!("q{}", queued.id) == id)
+            };
+            if let Some(from) = find(&st, queue_id) {
+                let to = match before_queue_id {
+                    Some(before) => find(&st, before),
+                    None => Some(st.user_queue.len()),
+                };
+                if let Some(to) = to
+                    && to != from
+                    && to != from + 1
+                    && let Some(moved) = st.user_queue.remove(from)
+                {
+                    let dest = if to > from { to - 1 } else { to };
+                    st.user_queue.insert(dest, moved);
+                }
+            }
+        }
+        self.publish().await
+    }
+
     pub async fn transfer(
         &self,
         device_id: &str,
@@ -1157,6 +1187,13 @@ struct RemoveFromQueueBody {
 }
 
 #[derive(Debug, Deserialize)]
+struct MoveInQueueBody {
+    queue_id: String,
+    #[serde(default)]
+    before_queue_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct TransferBody {
     device_id: String,
     #[serde(default)]
@@ -1165,7 +1202,7 @@ struct TransferBody {
 
 const PLAYER_COMMANDS: &[&str] = &[
     "play", "pause", "resume", "toggle", "next", "previous", "seek", "volume", "shuffle", "repeat",
-    "queue", "queue/all", "queue/remove", "transfer",
+    "queue", "queue/all", "queue/move", "queue/remove", "transfer",
 ];
 
 fn bad_body(err: impl std::fmt::Display) -> Response {
@@ -1297,6 +1334,16 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                 let (added, total, s) = player.queue_all(&b.uri).await?;
                 let songs = [("added", json!(added)), ("total", json!(total))];
                 command_response(s.active_device_id.clone().unwrap_or_default(), s, &songs)
+            }
+            "queue/move" => {
+                let b: MoveInQueueBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                let s = player
+                    .move_in_queue(&b.queue_id, b.before_queue_id.as_deref())
+                    .await;
+                command_response(s.active_device_id.clone().unwrap_or_default(), s, &[])
             }
             "queue/remove" => {
                 let b: RemoveFromQueueBody = match parse_body(body) {

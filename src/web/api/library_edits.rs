@@ -131,6 +131,8 @@ pub(in crate::web) struct MoveEntry {
     item: String,
     folder: Option<String>,
     before: Option<String>,
+    #[serde(default)]
+    unpin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -287,7 +289,10 @@ pub(in crate::web) async fn api_move_entry(
     Json(body): Json<MoveEntry>,
 ) -> Answer<LibraryView> {
     let (folder, before) = (body.folder.as_deref(), body.before.as_deref());
-    let library = state.library.move_entry(&body.item, folder, before).await;
+    let library = state
+        .library
+        .move_entry(&body.item, folder, before, body.unpin)
+        .await;
     library.map(Json).map_err(library_error_response)
 }
 

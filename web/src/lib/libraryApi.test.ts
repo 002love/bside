@@ -53,12 +53,12 @@ describe('libraryApi', () => {
     ]);
   });
 
-  it('keeps playlists of others out of the panel unless they are in a folder', () => {
-    expect(panelEntries(entries).map((entry) => entry.name)).toEqual([
-      'own',
-      'together',
-      'late night',
-    ]);
+  it('shows all library playlists and folders in the panel, without the DJ', () => {
+    expect(
+      panelEntries([...entries, playlist('DJ', { uri: DJ_URI, is_own: false, can_edit: false })]).map(
+        (entry) => entry.name,
+      ),
+    ).toEqual(['own', 'theirs', 'together', 'late night']);
   });
 
   it('escapes what goes into an address', () => {

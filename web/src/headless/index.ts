@@ -28,6 +28,7 @@ import {
 
 export type {
   DeviceCommandPayload,
+  MoveInQueuePayload,
   PlayCommandPayload,
   PlayerCommandResponse,
   PlayerContext,
@@ -71,6 +72,7 @@ export {
   getPlayerDevices,
   getPlayerState,
   isPlayerSnapshot,
+  moveInQueue,
   pause,
   play,
   queueAll,

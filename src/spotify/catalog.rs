@@ -11,7 +11,7 @@ use http::Method;
 use librespot_core::session::Session;
 use serde_json::{Value, json};
 
-use super::models::NamedUri;
+use super::models::{NamedUri, SPOTIFY_DJ_PLAYLIST_ID};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{
     AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Page, PlaylistCard,
@@ -77,6 +77,8 @@ const FOLDERS_AT_ONCE: usize = 4;
 pub struct PlaylistLooks {
     pub playlists: Vec<PlaylistCard>,
     pub liked_total: Option<i64>,
+    /// Playlist URIs pinned in Spotify's library, in their pinned order.
+    pub pinned_uris: Vec<String>,
 }
 
 pub async fn search(
@@ -193,20 +195,36 @@ pub async fn saved(session: &Session) -> Result<Saved, ServiceError> {
     })
 }
 
-/// Pictures and names of owners, which the list of playlists itself does not have.
+/// Pictures, owner names and pins, which the bare list of playlists does not have.
 pub async fn playlist_looks(session: &Session) -> Result<PlaylistLooks, ServiceError> {
     let username = session.username();
+    let entries = library_entries(session, "Playlists").await?;
+    Ok(parse_playlist_looks(&entries, &username))
+}
+
+fn parse_playlist_looks(entries: &[Value], username: &str) -> PlaylistLooks {
     let mut looks = PlaylistLooks::default();
-    for item in library_items(session, "Playlists").await? {
+    let mut seen_pins = HashSet::new();
+    for entry in entries {
+        let item = at(entry, "/item/data");
         if let Some(count) = item.get("count").and_then(Value::as_i64)
-            && text(&item, "/uri").is_some_and(|uri| uri.contains(":collection"))
+            && text(item, "/uri").is_some_and(|uri| uri.contains(":collection"))
         {
             looks.liked_total = Some(count);
-        } else {
-            looks.playlists.extend(playlist_card(&item, &username));
+        } else if let Some(card) = playlist_card(item, username) {
+            if at(entry, "/pinned") == true
+                && card
+                    .uri
+                    .strip_prefix("spotify:playlist:")
+                    .is_some_and(|id| id != SPOTIFY_DJ_PLAYLIST_ID)
+                && seen_pins.insert(card.uri.clone())
+            {
+                looks.pinned_uris.push(card.uri.clone());
+            }
+            looks.playlists.push(card);
         }
     }
-    Ok(looks)
+    looks
 }
 
 /// The playlists one can change that have the song in them.
@@ -294,6 +312,14 @@ fn editable_item(item: &Value) -> Option<Editable> {
 }
 
 async fn library_items(session: &Session, filter: &str) -> Result<Vec<Value>, ServiceError> {
+    Ok(library_entries(session, filter)
+        .await?
+        .into_iter()
+        .map(|entry| at(&entry, "/item/data").clone())
+        .collect())
+}
+
+async fn library_entries(session: &Session, filter: &str) -> Result<Vec<Value>, ServiceError> {
     let mut found_items = Vec::new();
     let mut offset = 0;
     for _ in 0..MAX_PAGES {
@@ -317,7 +343,7 @@ async fn library_items(session: &Session, filter: &str) -> Result<Vec<Value>, Se
         let library = found(&data, "/me/libraryV3")?;
         let page = items(library, "/items");
         offset += page.len();
-        found_items.extend(page.iter().map(|item| at(item, "/item/data").clone()));
+        found_items.extend(page.iter().cloned());
         if page.is_empty() || offset >= total(library, offset) {
             break;
         }
@@ -906,5 +932,35 @@ mod tests {
             plain_text("With <a href=\"spotify:artist:1\">Ashe</a> &amp; friends, it&#x27;s &lt;3"),
             "With Ashe & friends, it's <3"
         );
+    }
+
+    #[test]
+    fn playlist_looks_reads_liked_total_and_spotify_pins() {
+        let entries = vec![
+            json!({
+                "pinned": true,
+                "item": { "data": { "uri": "spotify:user:sam:collection", "count": 42 } }
+            }),
+            json!({
+                "pinned": true,
+                "item": { "data": { "uri": "spotify:playlist:one", "name": "One" } }
+            }),
+            json!({
+                "pinned": true,
+                "item": { "data": { "uri": format!("spotify:playlist:{SPOTIFY_DJ_PLAYLIST_ID}"), "name": "DJ" } }
+            }),
+            json!({
+                "pinned": false,
+                "item": { "data": { "uri": "spotify:playlist:two", "name": "Two" } }
+            }),
+            json!({
+                "pinned": true,
+                "item": { "data": { "uri": "spotify:playlist:one", "name": "One" } }
+            }),
+        ];
+        let looks = parse_playlist_looks(&entries, "sam");
+        assert_eq!(looks.liked_total, Some(42));
+        assert_eq!(looks.pinned_uris, ["spotify:playlist:one"]);
+        assert_eq!(looks.playlists.len(), 4);
     }
 }

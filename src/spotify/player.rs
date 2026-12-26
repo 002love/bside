@@ -114,7 +114,7 @@ pub struct PlayerQueueItem {
     pub cover_url: Option<String>,
     pub duration_ms: Option<i64>,
     pub item_type: String,
-    /// Its place in the queue, to take it out again. Only for what somebody put there.
+    /// Its place in the queue, to move it or take it out again. Only for what somebody put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_id: Option<String>,
 }
@@ -272,6 +272,14 @@ impl PlayerSnapshot {
     }
 
     pub fn resolve_target_device_id(&self, requested: Option<&str>) -> Option<String> {
+        self.resolve_target_device_id_preferring(requested, None)
+    }
+
+    pub fn resolve_target_device_id_preferring(
+        &self,
+        requested: Option<&str>,
+        preferred: Option<&str>,
+    ) -> Option<String> {
         if let Some(req) = requested.map(str::trim).filter(|s| !s.is_empty()) {
             return Some(req.to_string());
         }
@@ -282,6 +290,14 @@ impl PlayerSnapshot {
             .filter(|s| !s.is_empty())
         {
             return Some(active.to_string());
+        }
+        if let Some(pref) = preferred.map(str::trim).filter(|s| !s.is_empty())
+            && let Some(device) = self
+                .devices
+                .iter()
+                .find(|d| d.id == pref && !d.is_offline && !d.is_restricted)
+        {
+            return Some(device.id.clone());
         }
         if let Some(device) = self
             .devices
@@ -1150,26 +1166,41 @@ fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
         && songs.iter().any(|(id, uri)| *id == track.uid && *uri == track.uri)
 }
 
-/// The queue without `unwanted` and with `new` behind the songs that somebody put there before.
-/// `None` if that is what it is already.
+/// The queue without `unwanted`, ordered by `order`, and with `new` behind the songs that somebody
+/// put there before. `None` if that is what it is already.
 fn build_queue_change_json(
     state: &PlayerState,
     unwanted: &[QueuedSong],
+    order: &[QueuedSong],
     new: &[String],
     now_ms: i64,
 ) -> Option<Value> {
-    let left: Vec<&ProvidedTrack> = state
+    let mut left: Vec<&ProvidedTrack> = state
         .next_tracks
         .iter()
         .filter(|track| !is_among(track, unwanted))
         .collect();
-    if left.len() == state.next_tracks.len() && new.is_empty() {
-        return None;
-    }
     let queued = left
         .iter()
         .take_while(|track| track_source(track) == TrackSource::Queue)
         .count();
+    if !order.is_empty() {
+        left[..queued].sort_by_key(|track| {
+            order
+                .iter()
+                .position(|(id, uri)| *id == track.uid && *uri == track.uri)
+                .unwrap_or(order.len())
+        });
+    }
+    let unchanged = new.is_empty()
+        && left.len() == state.next_tracks.len()
+        && left
+            .iter()
+            .zip(&state.next_tracks)
+            .all(|(after, before)| after.uid == before.uid && after.uri == before.uri);
+    if unchanged {
+        return None;
+    }
     let mut next: Vec<Value> = left.into_iter().map(queue_track_json).collect();
     let new = new.iter().map(|uri| {
         json!({ "uri": uri, "provider": "queue", "metadata": { "is_queued": "true" } })
@@ -1515,10 +1546,12 @@ pub async fn add_to_queue(
     send_connect_command(session, target_device_id, &payload).await
 }
 
-/// Takes `unwanted` out of the queue of the active device and puts `new` into it.
+/// Takes `unwanted` out of the queue of the active device, reorders queued songs by `order`, and
+/// puts `new` into it.
 pub async fn change_queue(
     session: &Session,
     unwanted: &[QueuedSong],
+    order: &[QueuedSong],
     new: &[String],
 ) -> Result<(), PlayerError> {
     let cluster = read_cluster(session)
@@ -1537,7 +1570,7 @@ pub async fn change_queue(
         ));
     };
     let Some(payload) =
-        build_queue_change_json(state, unwanted, new, Utc::now().timestamp_millis())
+        build_queue_change_json(state, unwanted, order, new, Utc::now().timestamp_millis())
     else {
         return Ok(());
     };
@@ -1842,8 +1875,8 @@ mod tests {
             ("context", "d"),
         ]);
         let song = |name: &str| (format!("id-{name}"), format!("spotify:track:{name}"));
-        let after = |unwanted: &[QueuedSong], new: &[String]| {
-            let command = build_queue_change_json(&state, unwanted, new, 1)?;
+        let after = |unwanted: &[QueuedSong], order: &[QueuedSong], new: &[String]| {
+            let command = build_queue_change_json(&state, unwanted, order, new, 1)?;
             assert_eq!(command["command"]["endpoint"], "set_queue");
             assert_eq!(command["command"]["queue_revision"], "123");
             assert_eq!(
@@ -1858,24 +1891,75 @@ mod tests {
             Some(names.collect::<Vec<_>>())
         };
         assert_eq!(
-            after(&[song("a")], &[]).unwrap(),
+            after(&[song("a")], &[], &[]).unwrap(),
             ["b queue", "c context", "d context"]
         );
+        // Reordering only moves what was queued and leaves the context untouched.
+        assert_eq!(
+            after(&[], &[song("b"), song("a")], &[]).unwrap(),
+            ["b queue", "a queue", "c context", "d context"]
+        );
+        // Already in the wanted order sends nothing.
+        assert!(after(&[], &[song("a"), song("b")], &[]).is_none());
         // New ones come behind those that wait already, and before the playlist.
         let new = ["spotify:track:x", "spotify:track:y"].map(str::to_string);
         assert_eq!(
-            after(&[song("b")], &new).unwrap(),
+            after(&[song("b")], &[], &new).unwrap(),
             ["a queue", "x queue", "y queue", "c context", "d context"]
         );
         // The playlist itself is not a queue, and a place that has another song now is not meant.
-        assert!(after(&[song("c")], &[]).is_none());
+        assert!(after(&[song("c")], &[], &[]).is_none());
+        assert!(after(&[], &[song("d"), song("c")], &[]).is_none());
         let another = ("id-a".to_string(), "spotify:track:b".to_string());
-        assert!(after(&[another], &[]).is_none());
+        assert!(after(&[another], &[], &[]).is_none());
 
-        let kept = &build_queue_change_json(&state, &[], &new, 1).unwrap()["command"]["next_tracks"];
+        let kept =
+            &build_queue_change_json(&state, &[], &[], &new, 1).unwrap()["command"]["next_tracks"];
         assert_eq!(kept[0]["uid"], "id-a");
         assert_eq!(kept[0]["metadata"]["title"], "a");
         assert_eq!(kept[2]["metadata"]["is_queued"], "true");
+    }
+
+    #[test]
+    fn reordering_keeps_unknown_queued_songs_at_the_end_and_separates_duplicates() {
+        let state = PlayerState {
+            next_tracks: vec![
+                ProvidedTrack {
+                    provider: "queue".to_string(),
+                    uid: "q1".to_string(),
+                    ..sample_provided_track("spotify:track:same", "Same", "Somebody")
+                },
+                ProvidedTrack {
+                    provider: "queue".to_string(),
+                    uid: "q2".to_string(),
+                    ..sample_provided_track("spotify:track:same", "Same", "Somebody")
+                },
+                ProvidedTrack {
+                    provider: "queue".to_string(),
+                    uid: "q3".to_string(),
+                    ..sample_provided_track("spotify:track:fresh", "Fresh", "Somebody")
+                },
+                ProvidedTrack {
+                    provider: "context".to_string(),
+                    uid: "c1".to_string(),
+                    ..sample_provided_track("spotify:track:ctx", "Ctx", "Somebody")
+                },
+            ],
+            queue_revision: "9".to_string(),
+            ..Default::default()
+        };
+        let order = [
+            ("q2".to_string(), "spotify:track:same".to_string()),
+            ("q1".to_string(), "spotify:track:same".to_string()),
+        ];
+        let command = build_queue_change_json(&state, &[], &order, &[], 1).unwrap();
+        let uids: Vec<&str> = command["command"]["next_tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["uid"].as_str().unwrap())
+            .collect();
+        assert_eq!(uids, ["q2", "q1", "q3", "c1"]);
     }
 
     #[test]
@@ -2189,6 +2273,44 @@ mod tests {
         // 5. Only offline devices -> None
         snap.devices.retain(|d| d.id != "restricted-dev");
         assert_eq!(snap.resolve_target_device_id(None), None);
+
+        // 6. Preferred built-in device beats alphabetical order when nothing is active,
+        //    but never overrides an explicit request or an already-active device.
+        let mut with_pref = PlayerSnapshot {
+            active_device_id: Some("phone".to_string()),
+            devices: vec![
+                mk("airpods-iphone", false, false),
+                mk("bside-local", false, false),
+            ],
+            ..PlayerSnapshot::default()
+        };
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(None, Some("bside-local"))
+                .as_deref(),
+            Some("phone")
+        );
+        with_pref.active_device_id = None;
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(None, Some("bside-local"))
+                .as_deref(),
+            Some("bside-local")
+        );
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(Some("explicit"), Some("bside-local"))
+                .as_deref(),
+            Some("explicit")
+        );
+        // Offline preferred device is ignored.
+        with_pref.devices[1].is_offline = true;
+        assert_eq!(
+            with_pref
+                .resolve_target_device_id_preferring(None, Some("bside-local"))
+                .as_deref(),
+            Some("airpods-iphone")
+        );
     }
 
     #[test]

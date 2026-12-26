@@ -69,7 +69,9 @@ function behind(
   heldId: string,
 ): string | null {
   const ids = (entriesIn(entries, folder) ?? []).map(entryId).filter((id) => id !== heldId);
-  return ids[prev ? ids.indexOf(idOf(prev)) + 1 : 0] ?? null;
+  if (!prev) return ids[0] ?? null;
+  const at = ids.indexOf(idOf(prev));
+  return at < 0 ? null : (ids[at + 1] ?? null);
 }
 
 /** The rows of `row` itself and of all that is in it, wherever it is shown in the tree. */
@@ -124,9 +126,14 @@ export function dropAt(
   const pins = rows.filter((row) => row.isPinned).length;
   const treeFrom = top + pins;
 
-  if (index < treeFrom && !isFolder(held)) {
-    const gap = part < 0.5 ? index : index + 1;
-    return pinAt(rows, held, Math.max(gap, top));
+  if (pins > 0 && !isFolder(held)) {
+    if (index < treeFrom) {
+      const gap = part < 0.5 ? index : index + 1;
+      return pinAt(rows, held, Math.max(gap, top));
+    }
+    if (held.isPinned && treeFrom === rows.length) {
+      return pinAt(rows, held, treeFrom);
+    }
   }
   if (!holds(entries, idOf(held))) return null;
 
@@ -141,7 +148,9 @@ export function dropAt(
     gap = rows.indexOf(self) + own.size;
     wanted = self.depth;
   } else if (over && isFolder(over) && part >= 0.25 && part < 0.75) {
-    if (entriesIn(entries, over.folderId)?.map(entryId).at(-1) === idOf(held)) return null;
+    if (!held.isPinned && entriesIn(entries, over.folderId)?.map(entryId).at(-1) === idOf(held)) {
+      return null;
+    }
     return {
       move: { kind: 'move', folder: over.folderId, before: null },
       line: null,
@@ -222,10 +231,11 @@ export function arranged(library: Library, row: PanelRow, move: TreeMove): Libra
   if (move.kind === 'pin') {
     return { ...library, pins: pinCard(library.pins, row.card!, move.before) };
   }
+  const unpin = row.isPinned || (move.folder === null && row.uri !== null);
   return {
     ...library,
     entries: moveEntry(library.entries, idOf(row), move.folder, move.before),
-    pins: row.isPinned ? library.pins.filter(({ uri }) => uri !== row.uri) : library.pins,
+    pins: unpin ? library.pins.filter(({ uri }) => uri !== row.uri) : library.pins,
   };
 }
 

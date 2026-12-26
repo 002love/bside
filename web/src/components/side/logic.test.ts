@@ -6,6 +6,7 @@ import type { PlayerContext, PlayerQueueItem } from '@/types/player';
 import { agoText } from './ago';
 import { earlierFriends } from './friendGroups';
 import { canOpenContext, playsFrom } from './playsFrom';
+import { queueLanding, reorderKeys } from './queueDrag';
 import { queueParts, type QueuedSong } from './queueParts';
 
 const SELF = 'spotify:user:robin';
@@ -108,9 +109,43 @@ describe('the queue', () => {
     expect(canGo(JAM)).toEqual(['jam2']);
     expect(canGo({ ...JAM, can_control: true })).toHaveLength(4);
 
+    // Only whoever has the say can reorder the Jam queue.
+    const canMove = (jam: JamState) =>
+      queueParts({ ...NOTHING, jam }).added.filter((song) => song.move).map((song) => song.name);
+    expect(canMove(JAM)).toEqual([]);
+    expect(canMove({ ...JAM, can_control: true })).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
+
     const left = queueParts({ ...NOTHING, jam: { ...JAM, sync: 'stepped_out' } });
     expect(left.isShared).toBe(false);
     expect(names(left.next)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('computes landing targets and reordered keys for queued songs only', () => {
+    const queued = (id: string) => ({ ...item(id), queue_id: `q-${id}` });
+    const { added, next } = queueParts({
+      ...NOTHING,
+      queueNext: [queued('a'), queued('b'), queued('c'), item('d')],
+      queued: 3,
+    });
+    expect(added.map((s) => s.move)).toEqual([
+      { queueId: 'q-a' },
+      { queueId: 'q-b' },
+      { queueId: 'q-c' },
+    ]);
+    expect(next[0].move).toBeNull();
+
+    // Same place is a no-op; moving before another song or to the end lands cleanly.
+    expect(queueLanding(added, added[0].key, 0)).toBeNull();
+    expect(queueLanding(added, added[0].key, 1)).toBeNull();
+    expect(queueLanding(added, added[0].key, 2)).toEqual({ before: added[2] });
+    expect(queueLanding(added, added[0].key, 3)).toEqual({ before: null });
+    expect(queueLanding(added, added[2].key, 0)).toEqual({ before: added[0] });
+    expect(queueLanding(next, next[0].key, 0)).toBeNull();
+
+    const keys = added.map((s) => s.key);
+    expect(reorderKeys(keys, keys[2], keys[0])).toEqual([keys[2], keys[0], keys[1]]);
+    expect(reorderKeys(keys, keys[0], null)).toEqual([keys[1], keys[2], keys[0]]);
+    expect(reorderKeys(keys, keys[1], keys[1])).toEqual(keys);
   });
 });
 
