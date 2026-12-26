@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use librespot_core::session::Session;
-use librespot_protocol::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
+use librespot_protocol::extended_metadata::{
+    BatchedEntityRequest, BatchedExtensionResponse, EntityRequest, ExtensionQuery,
+};
 use protobuf::EnumOrUnknown;
 
 use super::play_history::{Value, read_fields};
@@ -75,14 +77,35 @@ async fn fetch(session: &Session, kind: i32, uris: &[String]) -> Result<HashMap<
     let answer = tokio::time::timeout(REQUEST_TIMEOUT, answer)
         .await
         .map_err(|_| anyhow!("Spotify did not answer in time"))??;
-    Ok(answer
-        .extended_metadata
-        .into_iter()
-        .filter(|list| list.extension_kind.value() == kind)
-        .flat_map(|list| list.extension_data)
-        .filter(|one| matches!(one.header.status_code, 0 | 200))
-        .filter_map(|one| Some((one.entity_uri, one.extension_data.into_option()?.value)))
-        .collect())
+    read_answers(answer, kind)
+}
+
+/// Fails if nothing came because something went wrong at Spotify, which is not the same as Spotify
+/// knowing nothing.
+fn read_answers(answer: BatchedExtensionResponse, kind: i32) -> Result<HashMap<String, Vec<u8>>> {
+    let mut found = HashMap::new();
+    let mut failure = None;
+    let mut look_at = |status: i32| {
+        if status == 429 || status >= 500 {
+            failure = Some(status);
+        }
+        matches!(status, 0 | 200)
+    };
+    let lists = answer.extended_metadata.into_iter();
+    for list in lists.filter(|list| list.extension_kind.value() == kind) {
+        look_at(list.header.provider_error_status);
+        for one in list.extension_data {
+            if let (true, Some(answer)) =
+                (look_at(one.header.status_code), one.extension_data.into_option())
+            {
+                found.insert(one.entity_uri, answer.value);
+            }
+        }
+    }
+    match failure {
+        Some(status) if found.is_empty() => Err(anyhow!("Spotify answered with {status}")),
+        _ => Ok(found),
+    }
 }
 
 /// `SmartShuffle { enabled = 1, uri = 2 }`.
@@ -155,6 +178,9 @@ fn parse_key(body: &[u8]) -> Result<Option<SongKey>> {
 
 #[cfg(test)]
 mod tests {
+    use librespot_protocol::entity_extension_data::EntityExtensionData;
+    use librespot_protocol::extended_metadata::EntityExtensionDataArray;
+
     use super::*;
 
     fn bytes(hex: &str) -> Vec<u8> {
@@ -200,6 +226,41 @@ mod tests {
         assert_eq!(key("Ab", 1, "#56f1da").as_deref(), Some("A♭m"));
         assert_eq!(key("F", 2, "#56f1da").as_deref(), Some("F"));
         assert_eq!(key("F", 2, "red;x:y"), None);
+    }
+
+    #[test]
+    fn a_failure_is_not_an_answer() {
+        let answer = |provider: i32, songs: &[(&str, i32)]| {
+            let mut list = EntityExtensionDataArray {
+                extension_kind: EnumOrUnknown::from_i32(AUDIO_ATTRIBUTES),
+                ..Default::default()
+            };
+            list.header.mut_or_insert_default().provider_error_status = provider;
+            for (uri, status) in songs {
+                let mut song = EntityExtensionData {
+                    entity_uri: uri.to_string(),
+                    ..Default::default()
+                };
+                song.header.mut_or_insert_default().status_code = *status;
+                if *status == 200 {
+                    song.extension_data.mut_or_insert_default().value = vec![1];
+                }
+                list.extension_data.push(song);
+            }
+            let answer = BatchedExtensionResponse {
+                extended_metadata: vec![list],
+                ..Default::default()
+            };
+            read_answers(answer, AUDIO_ATTRIBUTES).ok().map(|found| found.len())
+        };
+        assert_eq!(answer(0, &[("a", 200), ("b", 404)]), Some(1));
+        assert_eq!(answer(0, &[("a", 404)]), Some(0));
+        assert_eq!(answer(0, &[]), Some(0));
+        // What came is good, whatever happened to the rest.
+        assert_eq!(answer(0, &[("a", 200), ("b", 503)]), Some(1));
+        assert_eq!(answer(0, &[("a", 503)]), None);
+        assert_eq!(answer(0, &[("a", 429), ("b", 404)]), None);
+        assert_eq!(answer(500, &[]), None);
     }
 
     #[test]

@@ -175,6 +175,8 @@ pub struct LibraryView {
 #[derive(Default)]
 struct KnownTunings {
     of: HashMap<String, Tuning>,
+    /// Songs that Spotify said nothing about, and until when that is good enough.
+    unknown: HashMap<String, Instant>,
     /// Spotify did not answer, so nothing is asked until then.
     pause_until: Option<Instant>,
 }
@@ -610,6 +612,10 @@ impl LibraryHub {
             uris.iter()
                 .filter(|_| !is_paused)
                 .filter(|uri| uri.starts_with("spotify:track:") && !known.of.contains_key(*uri))
+                .filter(|uri| {
+                    let until = known.unknown.get(*uri);
+                    until.is_none_or(|until| Instant::now() >= *until)
+                })
                 .cloned()
                 .collect()
         };
@@ -623,14 +629,21 @@ impl LibraryHub {
         let mut known = self.tunings.lock().expect("library tunings");
         match answer {
             Ok(Ok(mut fetched)) => {
-                if known.of.len() + missing.len() > MAX_SONGS {
+                if known.of.len() + known.unknown.len() + missing.len() > MAX_SONGS {
                     known.of.clear();
+                    known.unknown.clear();
                 }
-                // What Spotify does not know is not asked again.
-                known.of.extend(missing.into_iter().map(|uri| {
-                    let tuning = fetched.remove(&uri).unwrap_or_default();
-                    (uri, tuning)
-                }));
+                let until = Instant::now() + HOUR;
+                for uri in missing {
+                    match fetched.remove(&uri).filter(|it| *it != Tuning::default()) {
+                        Some(tuning) => {
+                            known.of.insert(uri, tuning);
+                        }
+                        None => {
+                            known.unknown.insert(uri, until);
+                        }
+                    }
+                }
             }
             Ok(Err(_)) | Err(_) => {
                 log::warn!("Spotify did not say the tempo and key of songs");
@@ -639,7 +652,6 @@ impl LibraryHub {
         }
         uris.iter()
             .filter_map(|uri| Some((uri.clone(), known.of.get(uri)?.clone())))
-            .filter(|(_, tuning)| *tuning != Tuning::default())
             .collect()
     }
 

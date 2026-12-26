@@ -1505,7 +1505,9 @@ export const PlayerBar = memo(function PlayerBar({
                 isDjContext ||
                 (!player.restrictions.can_toggle_shuffle && !activeDevice)
               }
-              aria-label={SHUFFLE_LABELS[nextShuffleMode]}
+              aria-label={
+                shuffleMode === 'smart' ? 'Disable Smart Shuffle' : SHUFFLE_LABELS[nextShuffleMode]
+              }
               aria-pressed={isShuffled}
               {...modeButton(isShuffled)}
             >

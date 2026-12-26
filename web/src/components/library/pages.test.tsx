@@ -645,15 +645,18 @@ describe('PlaylistPage', () => {
     await find('song 242');
     await act(() => vi.waitFor(() => expect(names()).toEqual(['Song 242'])));
     expect(rows()[0].getAttribute('aria-keyshortcuts')).toBeNull();
+    const said = () => box.querySelector('[role="status"]')?.textContent;
+    expect(said()).toBe('1 song');
     await fire(button('Play Song 242'), 'click');
     expect(player.play).toHaveBeenCalledWith(
       expect.objectContaining({ context_uri: uri, skip_to_uri: 'spotify:track:242' }),
     );
     await find('nowhere');
     expect(rows()).toHaveLength(0);
-    expect(box.textContent).toContain('No song here is called like that.');
+    expect(said()).toBe('No song here is called like that.');
 
     await fire(button('Show all songs'), 'click');
+    expect(said()).toBe('');
     expect(names()[0]).toBe('Song 1');
     expect(document.activeElement).toBe(button('Find in 3am drive'));
   });
@@ -678,6 +681,7 @@ describe('PlaylistPage', () => {
     expect(box.textContent).toContain('BPM');
     expect(rows()[0].textContent).toContain('12412A');
     expect(rows()[0].querySelector('[title="C♯m"]')).not.toBeNull();
+    expect(rows()[0].textContent).toContain('124 beats per minute, key C sharp minor');
   });
 
   it('has a plus that keeps a playlist of somebody else, and none for own ones', async () => {

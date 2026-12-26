@@ -157,7 +157,7 @@ describe('PlayerBar', () => {
 
     player = { ...player, shuffleMode: 'smart' };
     render();
-    expect(byLabel('Disable shuffle')?.getAttribute('aria-pressed')).toBe('true');
+    expect(byLabel('Disable Smart Shuffle')?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('opens one popover at a time and closes it when its button is gone at a new width', () => {

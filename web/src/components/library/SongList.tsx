@@ -21,6 +21,7 @@ import { PageLink } from '@/components/library/PageLink';
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
 import { useSongDrag } from '@/components/library/songDrag';
 import { landing } from '@/components/library/songEdits';
+import { tuningInWords } from '@/components/library/songParts';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
 import { addedAgo, songLength, spotifyPlays } from '@/components/library/words';
@@ -692,9 +693,13 @@ const SongRow = memo(function SongRow({
             TUNING[tuning],
           )}
         >
-          <span className="text-right">{song.bpm}</span>
+          <span className="sr-only">{tuningInWords(song)}</span>
+          <span aria-hidden="true" className="text-right">
+            {song.bpm}
+          </span>
           {song.key && (
             <span
+              aria-hidden="true"
               title={song.key.name}
               // Neighbors on the wheel have similar colors, which only says something in order.
               style={tuning === 'main' ? { color: song.key.color } : undefined}

@@ -37,6 +37,7 @@ import { LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/librar
 
 const NO_SONGS: readonly (Song | null)[] = [];
 const NO_FANS: readonly Fan[] = [];
+const NOTHING_FOUND = 'No song here is called like that.';
 
 /** The page of a playlist, and of Liked Songs. Scrolls inside the frame it is put into. */
 export function PlaylistPage({ uri }: { uri: string }) {
@@ -216,6 +217,12 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                 </span>
               )}
               <SongFilter label={`Find in ${name}`} text={typed} onChange={setTyped} />
+              <span role="status" className="sr-only">
+                {isFinding &&
+                  !isWaiting &&
+                  songs &&
+                  (songs.length > 0 ? songCount(songs.length) : NOTHING_FOUND)}
+              </span>
               <SongOrderMenu
                 order={order}
                 isLiked={isLiked}
@@ -244,8 +251,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
             <RowsSkeleton count={8} className="mt-12" />
           )
         ) : songs.length === 0 && isFinding ? (
-          <p role="status" className="text-[14px] text-[var(--ink-secondary)]">
-            {!isWaiting && 'No song here is called like that.'}
+          <p aria-hidden="true" className="text-[14px] text-[var(--ink-secondary)]">
+            {!isWaiting && NOTHING_FOUND}
           </p>
         ) : songs.length === 0 ? (
           <p className="text-[14px] text-[var(--ink-secondary)]">

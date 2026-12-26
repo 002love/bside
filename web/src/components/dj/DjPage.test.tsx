@@ -18,6 +18,7 @@ const player = vi.hoisted(() => ({
   isPlaying: true,
   isPaused: false,
   isBuffering: false,
+  snapshot: null as { position_ms: number } | null,
   track: null as { uri: string } | null,
   context: null as { uri: string } | null,
   play: vi.fn(),
@@ -71,6 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   player.isPlaying = true;
   player.isPaused = false;
+  player.snapshot = null;
   player.track = null;
   player.context = null;
   talk = { turns: [], moods: [ready('Night drive'), ready('Workout')], takes_pictures: true };
@@ -346,6 +348,27 @@ describe('the talk', () => {
     player.track = { uri: song('1a').uri };
     await show();
     expect([isAhead(), isDim()]).toEqual([false, false]);
+  });
+
+  it('lights up a cover in time that comes in the middle of a sentence', async () => {
+    const waiting = turn(1, { asked: null, says: null, announces: 'Loud ones. SZA goes first.' });
+    const starts = (selector: string) =>
+      [...host.querySelectorAll<HTMLElement>(selector)].map((it) =>
+        parseInt(it.style.animationDelay),
+      );
+    talk.turns = [{ ...waiting, songs: [song('1a')] }];
+    player.track = { uri: 'spotify:media:1a' };
+    player.snapshot = { position_ms: 0 };
+    await show();
+    const words = starts('.dj-word');
+    expect(starts('.dj-cover-named')).toEqual([words[2]]);
+
+    player.snapshot = { position_ms: 700 };
+    talk.turns = [{ ...waiting, songs: [song('1a'), song('1b')] }];
+    await act(async () => putStreamedTalk({ ...talk }));
+    // What is there already goes on by itself.
+    expect(starts('.dj-word')).toEqual(words);
+    expect(starts('.dj-cover-named')).toEqual([words[2], words[2] - 700]);
   });
 
   it('does not say its first words twice while the next ones are on their way', async () => {

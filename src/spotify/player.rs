@@ -331,9 +331,10 @@ impl PlayerSnapshot {
         let context = self.context.as_ref();
         let is_dj =
             context.is_some_and(|it| is_spotify_dj_context(Some(&it.uri), Some(&it.context_type)));
-        // A song from the queue is in no playlist, so there is no place to go on from. Spotify
-        // finds one of Smart Shuffle again, or goes on with another song of the playlist.
-        let is_in_it = matches!(self.source, TrackSource::Context | TrackSource::SmartShuffle);
+        // A song from the queue is in no playlist, so there is no place to go on from. Spotify only
+        // finds one of Smart Shuffle again while that is on.
+        let is_in_it = self.source == TrackSource::Context
+            || self.source == TrackSource::SmartShuffle && self.smart_shuffle;
         let context = context.filter(|_| is_dj || is_in_it);
         Some(PlayRequest {
             // The DJ always starts with something new.

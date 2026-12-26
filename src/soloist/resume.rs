@@ -209,6 +209,12 @@ mod tests {
         assert_eq!(it.play.track_uri, Some(song(0)));
         assert_eq!(it.shuffle, ShuffleMode::Smart);
         assert_eq!(it.queued, [song(1), song(2)]);
+
+        // Once it is off, Spotify would play another song there.
+        let off = PlayerSnapshot { smart_shuffle: false, ..snap };
+        let it = Interrupted::of(&off, HERE, 6_000).unwrap();
+        assert_eq!(it.play.context_uri, None);
+        assert_eq!(it.play.track_uri, Some(song(0)));
     }
 
     #[test]

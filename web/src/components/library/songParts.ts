@@ -35,6 +35,17 @@ function keyPlace({ key }: Song): number {
   return key ? parseInt(key.camelot, 10) * 2 + Number(key.camelot.endsWith('B')) : LAST;
 }
 
+/** How `124 12A` is read out loud: `124 beats per minute, key C sharp minor`. */
+export function tuningInWords({ bpm, key }: Song): string {
+  const words: string[] = [];
+  if (bpm) words.push(`${bpm} beats per minute`);
+  if (key) {
+    const note = key.name.replace('♯', ' sharp').replace('♭', ' flat');
+    words.push(`key ${note.endsWith('m') ? `${note.slice(0, -1)} minor` : `${note} major`}`);
+  }
+  return words.join(', ');
+}
+
 /** The songs in which every typed word is somewhere in the title, the artists or the album. */
 export function findSongs(songs: readonly (Song | null)[], typed: string): readonly Song[] {
   const words = plainText(typed).split(/\s+/);

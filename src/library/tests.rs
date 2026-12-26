@@ -744,6 +744,13 @@ async fn songs_are_shown_without_a_tempo_that_does_not_come_and_get_it_later() {
     assert_eq!(asked().len(), 2);
     assert_eq!(tempos().await, [Some(120), None]);
     assert!(asked().is_empty());
+
+    // It may know the second song later.
+    for until in hub.tunings.lock().expect("tunings").unknown.values_mut() {
+        *until = Instant::now();
+    }
+    assert_eq!(tempos().await, [Some(120), None]);
+    assert_eq!(asked(), ["spotify:track:b"]);
 }
 
 #[tokio::test]

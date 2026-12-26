@@ -1,4 +1,13 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { DjCoverArt } from '@/components/DjCoverArt';
 import { newMood } from '@/components/dj/moodRequest';
 import { SideScroll } from '@/components/dj/SideScroll';
@@ -179,6 +188,7 @@ function SpokenWords({
   /** The DJ is about to say it. */
   isAhead?: boolean;
 }) {
+  const at = usePlaceInClip(voice);
   return (
     <span className={cn('transition-colors duration-300', isAhead && 'dj-ahead')}>
       {wordsOf(text).map((word, index) => (
@@ -186,7 +196,7 @@ function SpokenWords({
           {index > 0 && ' '}
           <span
             className={voice ? 'dj-word' : undefined}
-            style={voice ? startsIn(voice, index) : undefined}
+            style={voice ? startsIn(voice, index, at) : undefined}
           >
             {word}
           </span>
@@ -196,8 +206,16 @@ function SpokenWords({
   );
 }
 
-const startsIn = (voice: Voice, word: number): CSSProperties => ({
-  animationDelay: `${voice.startsIn[word]}ms`,
+/** Where the clip is when this comes up. From there on the page counts by itself. */
+function usePlaceInClip(voice: Voice | null): number {
+  // Everything else about the voice changes while it speaks.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => voice?.at() ?? 0, [voice?.starts]);
+}
+
+/** Less than 0 for what was said before it came up. */
+const startsIn = (voice: Voice, word: number, at: number): CSSProperties => ({
+  animationDelay: `${voice.starts[word] - at}ms`,
   animationPlayState: voice.isPaused ? 'paused' : 'running',
 });
 
@@ -232,20 +250,6 @@ function Covers({
     scroller.current?.scrollTo?.({ left: cover.offsetLeft, behavior: 'smooth' });
   }, [isLarge, current]);
 
-  /** While the DJ speaks, only what it names is bright. After that, all but what has played. */
-  const light = (song: Song, index: number) => {
-    const named = voice ? namedAt(voice.words, song) : -1;
-    const hasPlayed = isLarge && index < current && isFrom(DJ_URI);
-    const dark = hasPlayed ? 'dj-cover-played' : isDimmed && 'dj-cover-dim';
-    return {
-      className: cn('dj-cover', named >= 0 ? 'dj-cover-named' : dark),
-      style: {
-        '--wave': `${Math.min(index, LONGEST_WAVE) * WAVE_MS}ms`,
-        ...(voice && named >= 0 ? startsIn(voice, named) : null),
-      } as CSSProperties,
-    };
-  };
-
   const openMenu = (event: MouseEvent, song: Song) =>
     openTrackMenu(event, {
       trackUri: song.uri,
@@ -259,25 +263,59 @@ function Covers({
     <>
       <div className={cn(isLarge ? hasWords && 'mt-5' : 'mt-3')}>
         <SideScroll label="Songs" scrollerRef={scroller} className="relative gap-2">
-          {songs.map((song, index) => {
-            const { className, style } = light(song, index);
-            return (
-              <li key={`${song.uri} ${index}`} className={cn('shrink-0', className)} style={style}>
-                <Cover
-                  song={song}
-                  isLarge={isLarge}
-                  isOn={index === current}
-                  isPlaying={isPlaying}
-                  onPlay={() => playSong(song.uri, null)}
-                  onMenu={(event) => openMenu(event, song)}
-                />
-              </li>
-            );
-          })}
+          {songs.map((song, index) => (
+            <Light
+              key={`${song.uri} ${index}`}
+              index={index}
+              voice={voice}
+              named={voice ? namedAt(voice.words, song) : -1}
+              isDimmed={isDimmed}
+              hasPlayed={isLarge && index < current && isFrom(DJ_URI)}
+            >
+              <Cover
+                song={song}
+                isLarge={isLarge}
+                isOn={index === current}
+                isPlaying={isPlaying}
+                onPlay={() => playSong(song.uri, null)}
+                onMenu={(event) => openMenu(event, song)}
+              />
+            </Light>
+          ))}
         </SideScroll>
       </div>
       {contextMenu}
     </>
+  );
+}
+
+/** While the DJ speaks, only what it names is bright. After that, all but what has played. */
+function Light({
+  index,
+  voice,
+  named,
+  isDimmed,
+  hasPlayed,
+  children,
+}: {
+  index: number;
+  voice: Voice | null;
+  /** The word that names the song. -1 if there is none. */
+  named: number;
+  isDimmed: boolean;
+  hasPlayed: boolean;
+  children: ReactNode;
+}) {
+  const at = usePlaceInClip(voice);
+  const dark = hasPlayed ? 'dj-cover-played' : isDimmed && 'dj-cover-dim';
+  const style = {
+    '--wave': `${Math.min(index, LONGEST_WAVE) * WAVE_MS}ms`,
+    ...(voice && named >= 0 ? startsIn(voice, named, at) : null),
+  } as CSSProperties;
+  return (
+    <li className={cn('dj-cover shrink-0', named >= 0 ? 'dj-cover-named' : dark)} style={style}>
+      {children}
+    </li>
   );
 }
 

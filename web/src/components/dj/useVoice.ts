@@ -9,8 +9,10 @@ import type { DjTurn } from '@/types/dj';
 export interface Voice {
   said: Said;
   words: readonly string[];
-  /** In how many milliseconds each word begins. Less than 0 for what was said already. */
-  startsIn: readonly number[];
+  /** When each word begins in the clip, in milliseconds. */
+  starts: readonly number[];
+  /** Where the clip is right now. */
+  at: () => number;
   isPaused: boolean;
 }
 
@@ -28,13 +30,18 @@ export function useVoice(turn: DjTurn): { isTalking: boolean; voice: Voice | nul
   const spoken = useMemo(() => {
     if (text === null) return null;
     const words = wordsOf(text);
-    const at = computeInterpolatedPositionMs(snapshot);
-    return { words, startsIn: wordStarts(words, durationMs).map((start) => start - at) };
-    // Only where the clip is when its words come up: from there on the page counts by itself.
+    return { words, starts: wordStarts(words, durationMs) };
+    // A length that comes later would shift words that are lit already.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipUri, text]);
   return {
     isTalking: clipUri !== null,
-    voice: said && spoken && { said, ...spoken, isPaused: !isPlaying || isPaused || isBuffering },
+    voice: said &&
+      spoken && {
+        said,
+        ...spoken,
+        at: () => computeInterpolatedPositionMs(snapshot),
+        isPaused: !isPlaying || isPaused || isBuffering,
+      },
   };
 }
