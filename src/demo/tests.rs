@@ -539,7 +539,7 @@ async fn one_can_talk_to_the_dj_of_the_demo() {
     let answer = async {
         loop {
             let talk = get(&app, "/api/dj").await;
-            if talk["turns"][0]["is_waiting"] == false {
+            if talk["turns"][0]["is_waiting"] == false && talk["turns"][0]["announces"].is_string() {
                 return talk["turns"][0].clone();
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -548,7 +548,8 @@ async fn one_can_talk_to_the_dj_of_the_demo() {
     let answer = tokio::time::timeout(std::time::Duration::from_secs(20), answer);
     let answer = answer.await.expect("an answer");
     assert_eq!(answer["problem"], Value::Null);
-    assert!(answer["says"].as_str().unwrap().ends_with("goes first."));
+    assert!(answer["says"].is_string());
+    assert!(answer["announces"].as_str().unwrap().ends_with("goes first."));
     let songs = answer["songs"].as_array().unwrap();
     assert_eq!(songs.len(), 12);
     let player = get(&app, "/api/player").await;

@@ -36,7 +36,7 @@ When you open the library, search or a page of an artist, album or playlist, bsi
 
 ### The DJ
 
-What you write to the DJ goes to Spotify over your existing sign-in, like a request from its own app, and so does the request of a mood when you play it. Names, colors and pictures of moods stay in `history.db`.
+What you write to the DJ goes to Spotify over your existing sign-in, like a request from its own app, and so does the request of a mood when you play it. When the DJ puts on new songs, bside also reads from Spotify what it says around them, for the talk. Names, colors and pictures of moods stay in `history.db`.
 
 ### Your Crossfade setting
 
