@@ -20,6 +20,7 @@ import {
 } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
+import { useRecentActivity } from '@/hooks/useRecentActivity';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -36,8 +37,6 @@ import type { AccountProfile, AvatarMap } from '@/types/api';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
 const CHROME_IDLE_MS = 3_000;
-/** Minimum interval between pointermove idle-timer resets while chrome is already visible. */
-const ACTIVITY_THROTTLE_MS = 250;
 
 type Arrangement = 'cover' | 'split' | 'text';
 
@@ -187,50 +186,6 @@ function useDocumentFullscreen(onExit: () => void) {
  */
 function shouldAutoHide(): boolean {
   return typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches;
-}
-
-/** True while the user has recently moved the pointer or pressed a key. */
-function useRecentActivity(idleMs: number): boolean {
-  const [active, setActive] = useState(true);
-
-  useEffect(() => {
-    let isCurrentlyActive = true;
-    let lastWakeAt = performance.now();
-    let timer = window.setTimeout(() => {
-      isCurrentlyActive = false;
-      setActive(false);
-    }, idleMs);
-
-    const wake = () => {
-      if (!isCurrentlyActive) {
-        isCurrentlyActive = true;
-        setActive(true);
-      }
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        isCurrentlyActive = false;
-        setActive(false);
-      }, idleMs);
-      lastWakeAt = performance.now();
-    };
-
-    const onPointerMove = () => {
-      if (isCurrentlyActive && performance.now() - lastWakeAt < ACTIVITY_THROTTLE_MS) return;
-      wake();
-    };
-
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerdown', wake, { passive: true });
-    window.addEventListener('keydown', wake);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerdown', wake);
-      window.removeEventListener('keydown', wake);
-    };
-  }, [idleMs]);
-
-  return active;
 }
 
 const ON_TOP = '.bside-popover, [role="dialog"]:not(.lyrics-fullscreen)';
