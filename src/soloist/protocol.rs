@@ -102,6 +102,10 @@ pub struct SoloistPlaybackSnapshot {
     pub track_uri: Option<String>,
     pub track_name: Option<String>,
     pub artists: Option<String>,
+    #[serde(default)]
+    pub artists_list: Vec<String>,
+    #[serde(default)]
+    pub album_name: Option<String>,
     pub cover_url: Option<String>,
     pub duration_ms: i64,
     pub position_ms: i64,
@@ -118,6 +122,32 @@ impl SoloistPlaybackSnapshot {
     /// Nobody would notice if the player started again now. A paused song has a place in a queue.
     pub fn is_idle(&self) -> bool {
         !self.is_active || matches!(self.status.as_str(), "" | "idle")
+    }
+
+    /// Estimated playback position at `now_ms`, advancing only while actively playing.
+    pub fn estimated_position_ms(&self, now_ms: i64) -> i64 {
+        let base = if self.is_playing
+            && !self.is_paused
+            && !self.is_buffering
+            && self.position_timestamp_ms > 0
+        {
+            let elapsed = (now_ms - self.position_timestamp_ms).max(0) as f64;
+            let speed = if self.playback_speed > 0.0 {
+                self.playback_speed
+            } else {
+                1.0
+            };
+            self.position_ms
+                .saturating_add((elapsed * speed) as i64)
+                .max(0)
+        } else {
+            self.position_ms.max(0)
+        };
+        if self.duration_ms > 0 {
+            base.min(self.duration_ms)
+        } else {
+            base
+        }
     }
 
     /// `true` for no address at all, too: then nothing says that it is another song.
@@ -279,17 +309,30 @@ impl SoloistPlaybackSnapshot {
         } else if changed_track {
             self.track_name = None;
         }
-        let artists: Vec<&str> = dec["creators"]
+        let artists: Vec<String> = dec["creators"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|c| c["entity"]["decorations"]["identity"]["name"].as_str())
             .filter(|s| !s.is_empty())
+            .map(str::to_string)
             .collect();
         if !artists.is_empty() {
             self.artists = Some(artists.join(", "));
+            self.artists_list = artists;
         } else if changed_track {
             self.artists = None;
+            self.artists_list.clear();
+        }
+        let album = dec["parent"]["entity"]["decorations"]["identity"]["name"]
+            .as_str()
+            .or_else(|| dec["album"]["name"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(album) = album {
+            self.album_name = Some(album.to_string());
+        } else if changed_track {
+            self.album_name = None;
         }
         if let Some(cover) = dec["visual_identity"]["cover"]
             .as_array()

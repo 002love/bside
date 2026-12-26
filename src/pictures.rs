@@ -145,6 +145,23 @@ impl PictureStore {
         .ok()?
     }
 
+    /// Returns the cached picture or downloads and caches it from Spotify's image servers.
+    pub async fn get_or_fetch(self: &Arc<Self>, url: &Url) -> Option<Picture> {
+        if let Some(picture) = self.get(url).await {
+            return Some(picture);
+        }
+        if !self.fetches {
+            return None;
+        }
+        let bytes = self.download(url.clone()).await?;
+        let kind = kind_of(&bytes)?;
+        let store = Arc::clone(self);
+        let name = file_name(url);
+        let to_keep = bytes.clone();
+        let _ = tokio::task::spawn_blocking(move || store.keep(&name, &to_keep)).await;
+        Some(Picture { bytes, kind })
+    }
+
     /// Gets the picture for the next time somebody asks.
     pub fn fetch(self: &Arc<Self>, url: Url) {
         if !self.fetches {
