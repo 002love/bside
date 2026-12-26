@@ -16,6 +16,7 @@ use super::remembered::Found;
 use super::shelf::{Shelf, clean_name};
 use super::{LibraryError, LibraryHub, LibraryView, SHELF_KEY, check_uri, sizes_of};
 use crate::db::Database;
+use crate::spotify::ServiceError;
 use crate::spotify::playlists::Row;
 
 const MAX_SONGS_AT_ONCE: usize = 100;
@@ -307,6 +308,24 @@ impl LibraryHub {
             .await;
         }
         self.library().await
+    }
+
+    /// Turns Mix on or off.
+    pub async fn mix_playlist(&self, uri: &str, is_mixed: bool) -> Result<(), LibraryError> {
+        // Spotify also says yes to those who may not, and then nothing changes.
+        if !self.playlist(uri).await?.can_mix {
+            return Err(ServiceError::NotAllowed.into());
+        }
+        let _changing = self.changing.lock().await;
+        self.ask(self.source.mix_playlist(uri.to_string(), is_mixed))
+            .await
+            .inspect_err(|_| self.playlists.forget(&uri.to_string()))?;
+        self.playlists
+            .change(&uri.to_string(), false, |playlist| {
+                playlist.is_mixed = Some(is_mixed);
+            })
+            .await;
+        Ok(())
     }
 
     /// Only own ones: for those of others it would mean to stop following them.

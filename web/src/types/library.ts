@@ -181,6 +181,8 @@ export interface PlaylistDetails extends PlaylistCard {
   /** In the library of the account. */
   is_saved: boolean;
   followers: number | null;
+  /** Whether the songs flow into each other. `null` where the account cannot change that. */
+  is_mixed: boolean | null;
   people: People;
 }
 

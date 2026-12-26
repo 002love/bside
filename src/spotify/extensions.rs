@@ -1,5 +1,5 @@
 //! Small facts that Spotify keeps next to a song or a playlist: how fast a song is and in which
-//! key, and whether there is a Smart Shuffle for a playlist.
+//! key, whether there is a Smart Shuffle for a playlist, and whether its songs are mixed.
 //!
 //! One request asks about many things at once.
 
@@ -20,7 +20,9 @@ use crate::library::model::SongKey;
 const SMART_SHUFFLE: i32 = 86;
 /// `ExtensionKind.AUDIO_ATTRIBUTES_V2`, newer than the list that librespot has.
 const AUDIO_ATTRIBUTES: i32 = 222;
-/// Neither is worth waiting for longer.
+/// `ExtensionKind` of `MixState`, which is newer as well.
+const MIX_STATE: i32 = 225;
+/// None of them is worth waiting for longer.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Whether Spotify can mix songs of its own into a playlist.
@@ -57,6 +59,13 @@ pub(super) async fn fetch_tunings(
         .into_iter()
         .filter_map(|(uri, answer)| Some((uri, parse_tuning(&answer).ok()?)))
         .collect())
+}
+
+/// Whether the songs of a playlist flow into each other.
+pub(super) async fn fetch_is_mixed(session: &Session, playlist_uri: &str) -> Result<bool> {
+    let asked = [playlist_uri.to_string()];
+    let answers = fetch(session, MIX_STATE, &asked).await?;
+    answers.get(playlist_uri).map_or(Ok(false), |answer| parse_is_mixed(answer))
 }
 
 /// What Spotify says about each of them. See `read_answers`.
@@ -130,6 +139,18 @@ fn parse_smart_shuffle(body: &[u8]) -> Result<SmartShuffle> {
         Ok(())
     })?;
     Ok(found)
+}
+
+/// `MixState { is_mixed = 1 }`.
+fn parse_is_mixed(body: &[u8]) -> Result<bool> {
+    let mut is_mixed = false;
+    read_fields(body, |field, value| {
+        if let (1, Value::Varint(value)) = (field, value) {
+            is_mixed = value != 0;
+        }
+        Ok(())
+    })?;
+    Ok(is_mixed)
 }
 
 /// `AudioAttributes { double bpm = 1, Key key = 2 { key = 1, mode = 2, CamelotKey = 3 } }`.
@@ -271,6 +292,13 @@ mod tests {
         assert_eq!(answer(0, &[("a", 429), ("b", 404)]), Some([None, Some(0)]));
         assert_eq!(answer(0, &[("a", 503), ("b", 503)]), None);
         assert_eq!(answer(500, &[]), None);
+    }
+
+    #[test]
+    fn a_playlist_is_only_mixed_if_spotify_says_so() {
+        assert!(parse_is_mixed(&[0x08, 1]).expect("readable"));
+        assert!(!parse_is_mixed(&[0x08, 0]).expect("readable"));
+        assert!(!parse_is_mixed(&[]).expect("readable"));
     }
 
     #[test]

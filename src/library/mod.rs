@@ -138,6 +138,8 @@ pub trait LibrarySource: Send + Sync {
     fn holding(&self, song_uri: String) -> Answer<'_, Vec<String>>;
     fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard>;
     fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()>;
+    /// Lets its songs flow into each other, or no longer.
+    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()>;
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()>;
     /// To the end of the playlist.
     fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()>;
@@ -227,7 +229,7 @@ impl LibraryHub {
             pause_until: Mutex::new(None),
             library: Remembered::new(|_| 2 * MINUTE, 1),
             saved: Remembered::new(|_| 5 * MINUTE, 1),
-            playlists: Remembered::new(|_| 5 * MINUTE, 200),
+            playlists: Remembered::new(playlist_is_good_for, 200),
             rows: Remembered::new(|rows| rows_are_good_for(rows.len()), 20),
             // The stories may only have been late.
             blends: Remembered::new(
@@ -869,6 +871,15 @@ fn rows_are_good_for(rows: usize) -> Duration {
     MINUTE * u32::try_from(questions).unwrap_or(1)
 }
 
+/// The switch for Mix is missing while nobody knows its state, so that is asked again soon.
+fn playlist_is_good_for(playlist: &PlaylistDetails) -> Duration {
+    if playlist.can_mix && playlist.is_mixed.is_none() {
+        MINUTE / 4
+    } else {
+        5 * MINUTE
+    }
+}
+
 fn liked_songs(total: usize) -> PlaylistDetails {
     PlaylistDetails {
         card: PlaylistCard {
@@ -888,6 +899,8 @@ fn liked_songs(total: usize) -> PlaylistDetails {
         is_shared: false,
         is_saved: true,
         followers: None,
+        is_mixed: None,
+        can_mix: false,
     }
 }
 

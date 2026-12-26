@@ -29,7 +29,7 @@ use super::api::library::{
 use super::api::library_edits::{
     api_add_songs, api_create_folder, api_create_playlist, api_delete_folder, api_delete_playlist,
     api_held, api_holding, api_keep, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
-    api_rename_folder, api_rename_playlist, api_save_songs, api_unpin,
+    api_mix_playlist, api_rename_folder, api_rename_playlist, api_save_songs, api_unpin,
 };
 use super::api::listen_along::{
     api_listen_along_resync, api_listen_along_settings, api_listen_along_start,
@@ -413,6 +413,7 @@ pub fn build_router_with_options(
         .route("/playlist/blend", get(api_playlist_blend))
         .route("/playlist/create", post(api_create_playlist))
         .route("/playlist/rename", post(api_rename_playlist))
+        .route("/playlist/mix", post(api_mix_playlist))
         .route("/playlist/delete", post(api_delete_playlist))
         .route("/playlist/songs", get(api_playlist_songs))
         .route("/playlist/songs/add", post(api_add_songs))

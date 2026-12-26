@@ -109,10 +109,9 @@ async function arrange<T>(
       const answer = await sendChange<T>(path, body);
       const library = libraryOf(answer);
       if (library) {
-        if (pending === 1) {
-          isLibraryDue = false;
-          putResource(LIBRARY_URL, library);
-        }
+        // While another change waits, the answer lacks that one, so the library is asked for later.
+        isLibraryDue = pending > 1;
+        if (!isLibraryDue) putResource(LIBRARY_URL, library);
       } else {
         refreshLibrary();
       }
@@ -179,6 +178,29 @@ export async function renamePlaylist(uri: string, name: string): Promise<void> {
     );
   } finally {
     touchResources(playlistUrl(uri));
+  }
+}
+
+/** Which press of the switch was the last one of a playlist. */
+const lastMix = new Map<string, number>();
+let mixes = 0;
+
+/** Lets the songs of a playlist flow into each other, or no longer. */
+export async function mixPlaylist(uri: string, isMixed: boolean): Promise<void> {
+  const url = playlistUrl(uri);
+  const number = (mixes += 1);
+  lastMix.set(uri, number);
+  // What the server says in the meantime is from before the last press.
+  holdResource(url, true);
+  changeResource(url, isPlaylistDetails, (page) => ({ ...page, is_mixed: isMixed }));
+  try {
+    await inTurn(() => sendChange('/api/playlist/mix', { uri, mixed: isMixed }));
+  } finally {
+    if (lastMix.get(uri) === number) {
+      lastMix.delete(uri);
+      holdResource(url, false);
+      touchResources(url);
+    }
   }
 }
 

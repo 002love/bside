@@ -13,6 +13,8 @@ struct FakeSource {
     /// Spotify wants a pause when it is asked for the covers of the playlists.
     plain: AtomicBool,
     nameless: AtomicBool,
+    /// Spotify does not say in time whether a playlist is mixed.
+    mixless: AtomicBool,
     /// What Spotify has. Without lists of its own it is the little one of the other tests.
     lists: Mutex<Vec<(PlaylistCard, Vec<Row>)>>,
     /// Every change that was sent, in words.
@@ -177,6 +179,8 @@ impl LibrarySource for FakeSource {
                 ..playlist(if is_own { "one" } else { "theirs" })
             },
             is_saved: is_own,
+            is_mixed: (is_own && !self.mixless.load(Ordering::SeqCst)).then_some(false),
+            can_mix: is_own,
             ..liked_songs(3)
         })
     }
@@ -356,6 +360,10 @@ impl LibrarySource for FakeSource {
                 card.name = name;
             }
         })
+    }
+
+    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+        self.take(format!("mix {uri} {is_mixed}"), |_| {})
     }
 
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {
@@ -1029,10 +1037,11 @@ async fn after_a_refused_change_everything_is_as_spotify_has_it() {
     assert_eq!(hub.move_song(one, "one2", None).await, Ok(()));
     assert_eq!(hub.move_song(one, "one0", None).await, Err(refused.clone()));
     assert_eq!(hub.rename_playlist(one, "New").await, Err(refused.clone()));
+    assert_eq!(hub.mix_playlist(one, true).await, Err(refused.clone()));
     assert_eq!(hub.delete_playlist(one).await, Err(refused.clone()));
     assert_eq!(hub.save_songs(songs("a"), true).await, Err(refused));
     // Each of them was sent once.
-    assert_eq!(setup.source.sent().len(), 5);
+    assert_eq!(setup.source.sent().len(), 6);
 
     // An answer that did not come may have been a yes.
     setup.source.fill(&[("one", "a b c z")]);
@@ -1097,6 +1106,51 @@ async fn playlists_are_made_renamed_and_deleted() {
         hub.library().await.expect("library").library.entries,
         view.library.entries
     );
+}
+
+#[tokio::test]
+async fn mix_is_switched_without_reading_the_playlist_again() {
+    let setup = Setup::new("mix");
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    let is_mixed = async || hub.playlist(one).await.expect("playlist").is_mixed;
+    assert_eq!(is_mixed().await, Some(false));
+    let asked = setup.source.asked();
+    hub.mix_playlist(one, true).await.expect("mixed");
+    assert_eq!(is_mixed().await, Some(true));
+    hub.mix_playlist(one, false).await.expect("no longer mixed");
+    assert_eq!(is_mixed().await, Some(false));
+    assert_eq!(setup.source.asked(), asked);
+    assert_eq!(
+        setup.source.sent(),
+        [format!("mix {one} true"), format!("mix {one} false")]
+    );
+
+    // If Spotify did not say yes, nobody knows, so it is asked.
+    setup.source.refuse(ServiceError::NotAllowed);
+    assert!(hub.mix_playlist(one, true).await.is_err());
+    assert_eq!(is_mixed().await, Some(false));
+    assert_eq!(setup.source.asked(), asked + 1);
+
+    // Not to know it is no reason to refuse it.
+    let setup = Setup::new("mix-unknown");
+    let hub = setup.hub();
+    setup.source.mixless.store(true, Ordering::SeqCst);
+    let unknown = hub.playlist(one).await.expect("playlist");
+    assert_eq!(unknown.is_mixed, None);
+    hub.mix_playlist(one, true).await.expect("mixed");
+    let known = hub.playlist(one).await.expect("playlist");
+    assert_eq!(known.is_mixed, Some(true));
+    assert!(playlist_is_good_for(&unknown) < playlist_is_good_for(&known));
+
+    // It also says yes for playlists of others, and changes nothing.
+    let setup = Setup::new("mix-theirs");
+    let hub = setup.hub();
+    let theirs = "spotify:playlist:theirs";
+    let refused = LibraryError::Spotify(ServiceError::NotAllowed);
+    assert_eq!(hub.mix_playlist(theirs, true).await, Err(refused));
+    assert_eq!(hub.playlist(theirs).await.expect("playlist").is_mixed, None);
+    assert!(setup.source.sent().is_empty());
 }
 
 #[tokio::test]
