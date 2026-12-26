@@ -96,6 +96,10 @@ where
         let page = parse_rows(&answer);
         let total = number(&answer["length"]).and_then(|n| usize::try_from(n).ok());
         let contents = &answer["contents"];
+        // The DJ has no list of songs at all. That is not a list with a part missing.
+        if rows.is_empty() && revision.is_some() && total.is_none() && contents.is_null() {
+            return Ok(rows);
+        }
         let next = rows.len() + page.len();
         if contents["items"]
             .as_array()
@@ -543,6 +547,12 @@ mod tests {
         assert!(read(first.clone()).await.is_err());
         let empty = playlist_rows(async |_| Ok(json!({ "length": 0 }))).await;
         assert!(empty.unwrap().is_empty());
+        let dj = playlist_rows(async |_| Ok(json!({ "revision": "A" }))).await;
+        assert!(dj.unwrap().is_empty());
+        assert!(playlist_rows(async |_| Ok(json!({}))).await.is_err());
+        let without_songs = json!({ "revision": "A", "length": 2 });
+        assert!(read(without_songs.clone()).await.is_err());
+        assert!(playlist_rows(async |_| Ok(without_songs.clone())).await.is_err());
     }
 
     #[tokio::test]
