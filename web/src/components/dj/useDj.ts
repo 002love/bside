@@ -11,6 +11,7 @@ import {
   DJ_URL,
   isDjIdeas,
   isDjTalk,
+  jumpDj,
   putStreamedTalk,
 } from '@/lib/djApi';
 import { cachedResource, loadResource, ResourceError, touchResources } from '@/lib/resourceCache';
@@ -36,6 +37,15 @@ export function tellDj(words: string, moodId: string | null = null): void {
 /** Clears the talk. What goes wrong right away shows in the line above the player. */
 export function clearTalk(): void {
   clearDjTalk().catch(tellAskProblem);
+}
+
+/** Switches the DJ to a different vibe, or starts it if it is not on. */
+export async function rerouteDj(): Promise<void> {
+  try {
+    await jumpDj();
+  } catch (err) {
+    tellAskProblem(err);
+  }
 }
 
 /**

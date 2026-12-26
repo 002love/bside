@@ -349,6 +349,13 @@ impl PlayerHub {
         spotify_player::tell_dj(&session, &device_id, words).await
     }
 
+    /// Tells the DJ to switch to a different vibe, on the player where it is on.
+    pub async fn jump_dj(&self) -> Result<(), PlayerError> {
+        let (session, device_id) = self.resolve_session_and_device(None).await?;
+        self.changes_song_by_hand();
+        spotify_player::jump_dj(&session, &device_id).await
+    }
+
     pub async fn pause(
         &self,
         device_id: Option<&str>,

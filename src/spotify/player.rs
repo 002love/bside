@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms};
-use super::dj::{DjNow, dj_now, dj_uri, fetch_session_url, request_json};
+use super::dj::{DjNow, dj_now, dj_uri, fetch_session_url, jump_json, request_json};
 use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
     normalize_context_uri,
@@ -143,6 +143,9 @@ pub struct PlayerRestrictions {
     pub can_toggle_repeat_track: bool,
     pub can_add_to_queue: bool,
     pub can_transfer: bool,
+    /// The DJ can switch to a different vibe right now (`jump` signal).
+    #[serde(default)]
+    pub can_dj_jump: bool,
 }
 
 impl Default for PlayerRestrictions {
@@ -158,6 +161,7 @@ impl Default for PlayerRestrictions {
             can_toggle_repeat_track: true,
             can_add_to_queue: true,
             can_transfer: true,
+            can_dj_jump: false,
         }
     }
 }
@@ -602,6 +606,7 @@ fn parse_restrictions(restrictions: Option<&Restrictions>) -> PlayerRestrictions
         can_toggle_repeat_track: r.disallow_toggling_repeat_track_reasons.is_empty(),
         can_add_to_queue: r.disallow_add_to_queue_reasons.is_empty(),
         can_transfer: r.disallow_transferring_playback_reasons.is_empty(),
+        can_dj_jump: false,
     }
 }
 
@@ -934,11 +939,12 @@ pub fn cluster_to_player_snapshot(
         .as_ref()
         .map_or(TrackSource::Context, track_source);
 
-    let restrictions = parse_restrictions(player_state.restrictions.as_ref());
+    let mut restrictions = parse_restrictions(player_state.restrictions.as_ref());
     let dj = context
         .as_ref()
         .filter(|context| context.context_type == "dj")
         .map(|_| dj_now(player_state));
+    restrictions.can_dj_jump = dj.as_ref().is_some_and(|dj| dj.can_jump);
 
     PlayerSnapshot {
         connected: true,
@@ -1450,6 +1456,12 @@ fn no_dj(err: ServiceError) -> PlayerError {
 pub async fn tell_dj(session: &Session, target_device_id: &str, words: &str) -> Result<(), PlayerError> {
     let request = request_json(words, Utc::now().timestamp_millis())
         .map_err(|err| PlayerError::command_failed(err.to_string()))?;
+    send_connect_command(session, target_device_id, &request).await
+}
+
+/// Tells the DJ to switch to a different vibe (`jump` signal).
+pub async fn jump_dj(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
+    let request = jump_json(Utc::now().timestamp_millis());
     send_connect_command(session, target_device_id, &request).await
 }
 
