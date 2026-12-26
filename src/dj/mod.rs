@@ -172,22 +172,13 @@ struct Kept {
     moods: Vec<Mood>,
 }
 
+#[derive(Default)]
 struct HeardState {
     heard: Heard,
     /// The monologue turn currently being updated as its songs arrive.
     turn_id: Option<u64>,
     /// Turn id of an active `ask()` while `follow()` is running.
     in_flight: Option<u64>,
-}
-
-impl Default for HeardState {
-    fn default() -> Self {
-        Self {
-            heard: Heard::default(),
-            turn_id: None,
-            in_flight: None,
-        }
-    }
 }
 
 pub struct DjHub {

@@ -72,6 +72,8 @@ export const TreeRow = memo(function TreeRow({
     onClick: () => onPress(row),
     onDoubleClick: canPlay
       ? (event: MouseEvent) => {
+          // It only ever starts the music. What plays already goes on.
+          if (isOn) return;
           if (
             !(event.target instanceof Element) ||
             !event.target.closest('[data-tree-toggle], [data-tree-play]')

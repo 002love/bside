@@ -512,4 +512,22 @@ describe('playing from the cover', () => {
     expect(player.play).toHaveBeenCalledTimes(3);
     expect(player.play).toHaveBeenLastCalledWith({ context_uri: 'golden' });
   });
+
+  it('does not pause what plays already on double click, and goes on with what is paused', async () => {
+    const press = () =>
+      act(async () => {
+        rowOf('golden').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      });
+    player.isPlaying = true;
+    player.context = { uri: 'golden' };
+    await show();
+    await press();
+    expect(player.togglePlay).not.toHaveBeenCalled();
+    expect(player.play).not.toHaveBeenCalled();
+
+    player.isPlaying = false;
+    await show();
+    await press();
+    expect(player.togglePlay).toHaveBeenCalledOnce();
+  });
 });
