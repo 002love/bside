@@ -4,12 +4,14 @@ import {
   keepLabel,
   keptText,
   knowSongs,
+  monthlyListeners,
   nameWidth,
   playingNow,
   queuedText,
   releaseDay,
   songCount,
   songLength,
+  spotifyPlays,
   totalLength,
 } from '@/components/library/words';
 
@@ -17,6 +19,9 @@ describe('words of the library', () => {
   it('counts and measures', () => {
     expect(songCount(1)).toBe('1 song');
     expect(songCount(1204)).toBe('1,204 songs');
+    expect(monthlyListeners(1)).toBe('1 monthly listener');
+    expect(monthlyListeners(28_544_257)).toBe('28,544,257 monthly listeners');
+    expect(spotifyPlays(1_026_996_905)).toBe('1,026,996,905');
     expect(songLength(217_000)).toBe('3:37');
     expect(songLength(45_000)).toBe('0:45');
     expect(songLength(754_000)).toBe('12:34');
