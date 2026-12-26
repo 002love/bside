@@ -8,7 +8,7 @@ export interface NamedUri {
 /** Address of the account's own Liked Songs. They are a playlist like any other to the API. */
 export const LIKED_SONGS_URI = 'spotify:collection:tracks';
 
-/** Spotify's DJ: a playlist without songs of its own. It can be played, but there is nothing to open. */
+/** Spotify's DJ: a playlist without songs of its own. Its page is a talk with it. */
 export const DJ_URI = 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq';
 
 export interface Song {

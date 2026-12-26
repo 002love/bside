@@ -4,9 +4,12 @@ import { MotionGlobalConfig } from 'motion/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
+import { MOODS_AWAY } from '@/components/library/openFolders';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { clearResourceCache } from '@/lib/resourceCache';
-import type { Library, LibraryEntry, LibraryPlaylist } from '@/types/library';
+import { ready } from '@/components/dj/testTalk';
+import { DJ_URI, type Library, type LibraryEntry, type LibraryPlaylist } from '@/types/library';
+import type { DjTalk } from '@/types/dj';
 import { LibraryTree } from './LibraryTree';
 
 const player = vi.hoisted(() => ({ isPlaying: false, isPaused: false, track: null, context: null }));
@@ -39,6 +42,7 @@ const folder = (id: string, ...entries: LibraryEntry[]): LibraryEntry => ({
 let root: Root;
 let host: HTMLDivElement;
 let library: Library;
+let talk: DjTalk;
 let sent: { path: string; body: unknown }[];
 const open = vi.fn();
 const toggle = vi.fn();
@@ -113,10 +117,11 @@ beforeEach(() => {
     pins: [list('brat', false)],
     is_current: true,
   };
+  talk = { turns: [], moods: [], takes_pictures: true };
   sent = [];
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (init?.method) sent.push({ path, body: JSON.parse(init.body as string) });
-    return Response.json(library);
+    return Response.json(path.startsWith('/api/dj') ? talk : library);
   });
   host = document.createElement('div');
   document.body.append(host);
@@ -274,10 +279,10 @@ describe('the menus of the rows', () => {
     expect(menu()).toEqual(['New playlist here', 'Rename', 'Move to folder', 'Delete folder']);
   });
 
-  it('has nothing for the DJ, and only little for Liked Songs', async () => {
+  it('has only little for the DJ and for Liked Songs', async () => {
     await show();
     await rightClick('DJ');
-    expect(menu()).toEqual([]);
+    expect(menu()).toEqual(['Play', 'What friends played from it', 'Open in Spotify', 'Copy link']);
     await rightClick('Liked Songs');
     expect(menu()).toEqual(['Play', 'Add to queue', 'Open in Spotify']);
   });
@@ -285,8 +290,68 @@ describe('the menus of the rows', () => {
   it('is there in the strip as well, with the pins', async () => {
     await show([], true);
     const names = rows().map((row) => row.getAttribute('aria-label'));
-    expect(names).toEqual(['Liked Songs', 'Play DJ', 'brat, pinned', 'golden', 'F', 'd']);
+    expect(names).toEqual(['Liked Songs', 'DJ', 'brat, pinned', 'golden', 'F', 'd']);
     await point('contextmenu', rows()[2], 10, 10, { button: 2 });
     expect(menu()).toEqual(OF_MAYA);
+  });
+});
+
+describe('the moods of the DJ', () => {
+  beforeEach(() => {
+    talk.moods = [ready('Night drive'), ready('Workout')];
+  });
+
+  it('stand below it and play, while its own row opens its page', async () => {
+    await show([]);
+    expect(names().slice(0, 5)).toEqual(['Liked Songs', 'DJ', 'Night drive', 'Workout', 'brat']);
+    await act(async () => rowOf('Workout').click());
+    expect(sent).toEqual([
+      { path: '/api/dj/ask', body: { words: 'Workout, please', mood_id: 'Workout' } },
+    ]);
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => rowOf('DJ').click());
+    expect(open).toHaveBeenCalledExactlyOnceWith(DJ_URI);
+  });
+
+  it('can be put away, with the sign on the row or with a key', async () => {
+    await show([]);
+    await act(async () => rowOf('DJ').querySelector<HTMLElement>('[title="Hide moods"]')!.click());
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(MOODS_AWAY);
+    expect(open).not.toHaveBeenCalled();
+    await press('ArrowLeft');
+    expect(toggle).toHaveBeenCalledTimes(2);
+
+    await show([MOODS_AWAY]);
+    expect(names().slice(0, 3)).toEqual(['Liked Songs', 'DJ', 'brat']);
+    expect(rowOf('DJ').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('have a menu of their own and are not in the strip', async () => {
+    await show([]);
+    await point('contextmenu', rowOf('Workout'), 10, 10, { button: 2 });
+    expect(menu()).toEqual(['Play', 'Edit', 'Delete mood']);
+    await show([], true);
+    expect(rows().map((row) => row.getAttribute('aria-label'))).not.toContain('Play Workout');
+    expect(rows()[1].hasAttribute('aria-expanded')).toBe(false);
+  });
+
+  it('do not get in the way of moving things', async () => {
+    await show(['F']);
+    await point('pointerdown', rowOf('Workout'), 100, on('Workout'));
+    await point('pointermove', tree(), 100, on('golden'));
+    expect(label()).toBeNull();
+    await point('pointerup', tree(), 100, on('golden'));
+
+    await point('pointerdown', rowOf('d'), 100, on('d'));
+    await point('pointermove', tree(), 102, on('d') - 1);
+    await point('pointermove', tree(), 100, on('c', 0.1));
+    await act(async () => {
+      tree().dispatchEvent(
+        new PointerEvent('pointerup', { bubbles: true, clientX: 100, clientY: on('c', 0.1) }),
+      );
+    });
+    expect(sent).toEqual([
+      { path: '/api/library/move', body: { item: 'd', folder: 'F', before: 'c' } },
+    ]);
   });
 });

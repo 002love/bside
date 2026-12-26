@@ -1,5 +1,6 @@
 import { memo, useState, type MouseEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { MoodRecord } from '@/components/dj/MoodRecord';
 import { PinSign } from '@/components/library/LibraryTileParts';
 import { ThingArt } from '@/components/library/ThingArt';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
@@ -27,6 +28,8 @@ export interface TreeRowProps {
   /** Something held over it goes into this folder. */
   takesIn: boolean;
   onPress: (row: PanelRow) => void;
+  /** Opens or closes what is below it. */
+  onToggle: (row: PanelRow) => void;
   onMenu: (event: MouseEvent, row: PanelRow) => void;
 }
 
@@ -42,18 +45,19 @@ export const TreeRow = memo(function TreeRow({
   isHeld,
   takesIn,
   onPress,
+  onToggle,
   onMenu,
 }: TreeRowProps) {
-  const isDj = row.kind === 'dj';
+  const isMood = row.kind === 'mood';
   const isOn = isSource && isPlaying;
-  const label = isDj ? `${isOn ? 'Pause' : 'Play'} DJ` : isStrip ? row.name : null;
+  const label = isMood ? `${isOn ? 'Pause' : 'Play'} ${row.name}` : isStrip ? row.name : null;
   const pinned = row.isPinned ? ', pinned' : '';
   const item = {
     id,
     role: 'treeitem',
     'aria-level': row.depth + 1,
     'aria-selected': isOnScreen,
-    'aria-expanded': row.folderId ? row.kind === 'folder-open' : undefined,
+    'aria-expanded': row.toggle ? row.isOpen : undefined,
     'aria-label': label === null ? undefined : `${label}${pinned}`,
     onClick: () => onPress(row),
     onContextMenu: (event: MouseEvent) => onMenu(event, row),
@@ -77,7 +81,7 @@ export const TreeRow = memo(function TreeRow({
           className="group/row relative flex h-full cursor-pointer items-center justify-center"
         >
           <span className={cn('rounded-[9px] p-1', plate)}>
-            <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className="h-[42px] w-[42px]" />
+            <RowArt row={row} className="h-[42px] w-[42px]" />
           </span>
           {isSource && <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />}
         </div>
@@ -95,7 +99,7 @@ export const TreeRow = memo(function TreeRow({
         isHeld && 'opacity-40',
       )}
     >
-      <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className="h-[38px] w-[38px]" />
+      <RowArt row={row} className="h-[38px] w-[38px]" />
       <span className="min-w-0 flex-1 leading-[1.4]">
         <span className="block truncate text-[14px] text-white">{row.name}</span>
         {row.detail && (
@@ -103,12 +107,30 @@ export const TreeRow = memo(function TreeRow({
         )}
       </span>
       {isSource && <PixelEq active={isPlaying} className="h-3 shrink-0" />}
-      {isDj && <PlaySign isOn={isOn} />}
+      {isMood && <PlaySign isOn={isOn} />}
       {row.isPinned && <PinSign />}
-      {row.folderId && <FolderSign isOpen={row.kind === 'folder-open'} />}
+      {row.folderId && <FolderSign isOpen={row.isOpen} />}
+      {row.toggle && !row.folderId && (
+        // The row itself has a page to open. The arrow keys do the same as this.
+        <span
+          title={row.isOpen ? 'Hide moods' : 'Show moods'}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle(row);
+          }}
+          className="-my-2 -mr-2.5 flex h-[50px] w-9 shrink-0 items-center justify-center [&:hover>svg]:text-white"
+        >
+          <FolderSign isOpen={row.isOpen} />
+        </span>
+      )}
     </div>
   );
 });
+
+function RowArt({ row, className }: { row: PanelRow; className: string }) {
+  if (row.kind === 'mood') return <MoodRecord mood={row.mood} isSmall className={className} />;
+  return <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className={className} />;
+}
 
 /** Tells under the pointer that the row plays instead of opening a page. */
 function PlaySign({ isOn }: { isOn: boolean }) {

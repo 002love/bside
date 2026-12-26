@@ -10,6 +10,8 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { moodActions } from '@/components/dj/moodMenu';
+import { useDjTalk, useMoodPlay } from '@/components/dj/useDj';
 import { folderActions } from '@/components/library/edit/folderActions';
 import { isMenuKey, useEntryMenu, type MenuContent } from '@/components/library/edit/folderMenu';
 import { moveInto } from '@/components/library/edit/folderMoves';
@@ -34,6 +36,7 @@ import { TreeRow } from '@/components/shell/TreeRow';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import { cn } from '@/lib/utils';
+import type { DjMood } from '@/types/dj';
 import type { Library } from '@/types/library';
 
 export interface LibraryTreeProps {
@@ -47,7 +50,7 @@ export interface LibraryTreeProps {
   onExpand: (folderId: string) => void;
 }
 
-/** Liked Songs, the DJ, pinned playlists, and the own ones in their folders. */
+/** Liked Songs, the DJ and its moods, pinned playlists, and the own ones in their folders. */
 export const LibraryTree = memo(function LibraryTree(props: LibraryTreeProps) {
   const { data, error, retry } = useLibrary();
   if (data) return <Tree {...props} library={data} />;
@@ -63,15 +66,10 @@ export const LibraryTree = memo(function LibraryTree(props: LibraryTreeProps) {
 
 const keyOf = (row: PanelRow) => row.key;
 
-/** Nothing for the DJ, which a press on its row plays. */
-function menuContent({ kind, uri, folderId, name, detail, imageUrl, card }: PanelRow): MenuContent {
-  if (folderId) return folderActions({ id: folderId, name });
-  if (!uri || kind === 'dj') return [];
-  return { uri, name, detail, imageUrl, playlist: card ?? undefined };
-}
+const NO_MOODS: DjMood[] = [];
 
 /**
- * The DJ has no page, so its row plays it. The focus stays on the list as a whole and the keys move
+ * A mood has no page, so its row plays it. The focus stays on the list as a whole and the keys move
  * a mark in it, because rows that are out of sight are not there to be focused.
  */
 function Tree({
@@ -83,7 +81,10 @@ function Tree({
   onExpand,
 }: LibraryTreeProps & { library: Library }) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying, playThing } = usePlay();
+  const { isFrom, isPlaying } = usePlay();
+  const { data: talk } = useDjTalk();
+  const { mood: moodOn, playMood } = useMoodPlay(talk);
+  const moods = talk?.moods ?? NO_MOODS;
   const { openAt, openNextTo, isOpen: isMenuOpen, menu } = useEntryMenu();
   const listId = useId();
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -93,12 +94,12 @@ function Tree({
   const [said, setSaid] = useState('');
 
   const rows = useMemo(() => {
-    const all = panelRows(library, openFolders);
+    const all = panelRows(library, openFolders, moods);
     return isStrip ? stripRows(all) : all;
-  }, [library, openFolders, isStrip]);
+  }, [library, openFolders, moods, isStrip]);
 
   const change = (row: PanelRow, move: TreeMove, shown: ReadonlySet<string> = openFolders) => {
-    const after = panelRows(arranged(library, row, move), shown);
+    const after = panelRows(arranged(library, row, move), shown, moods);
     const moved = rowAfter(after, row, move);
     if (move.kind === 'pin') {
       pinPlaylist(row.card!, move.before).catch(tellProblem);
@@ -125,20 +126,43 @@ function Tree({
   const activate = useCallback(
     (row: PanelRow) => {
       setMarkedKey(row.key);
-      if (row.kind === 'dj') playThing(row.uri!);
+      if (row.mood) playMood(row.mood);
       else if (row.uri) open(row.uri);
       else if (isStrip) onExpand(row.folderId!);
       else onToggleFolder(row.folderId!);
     },
-    [open, playThing, isStrip, onExpand, onToggleFolder],
+    [open, playMood, isStrip, onExpand, onToggleFolder],
+  );
+  const handleToggle = useCallback(
+    (row: PanelRow) => {
+      setMarkedKey(row.key);
+      onToggleFolder(row.toggle!);
+    },
+    [onToggleFolder],
+  );
+  const menuContent = useCallback(
+    ({ uri, folderId, name, detail, imageUrl, card, mood }: PanelRow): MenuContent => {
+      if (folderId) return folderActions({ id: folderId, name });
+      if (mood) {
+        return moodActions(mood, isPlaying && mood.id === moodOn?.id, () => playMood(mood));
+      }
+      return { uri: uri!, name, detail, imageUrl, playlist: card ?? undefined };
+    },
+    [isPlaying, moodOn, playMood],
   );
   const handleMenu = useCallback(
     (event: MouseEvent, row: PanelRow) => {
       setMenuKey(row.key);
       openAt(event, menuContent(row));
     },
-    [openAt],
+    [openAt, menuContent],
   );
+  // The row of the DJ stands for its moods while they are put away.
+  const isSource = ({ kind, uri, mood, isOpen }: PanelRow) =>
+    mood
+      ? mood.id === moodOn?.id
+      : uri !== null && isFrom(uri) && !(kind === 'dj' && isOpen && moodOn);
+
 
   const indexOf = (key: string | null) => rows.findIndex((row) => row.key === key);
   const current = rows.findIndex((row) => row.uri !== null && row.uri === currentUri);
@@ -236,11 +260,12 @@ function Tree({
                 isOnScreen={index === current}
                 isMarked={isKeyboard && index === marked}
                 hasMenu={isMenuOpen && row.key === menuKey}
-                isSource={row.uri !== null && isFrom(row.uri)}
+                isSource={isSource(row)}
                 isPlaying={isPlaying}
                 isHeld={held !== null && `${row.key}/`.startsWith(`${held.key}/`)}
                 takesIn={held?.drop?.intoKey === row.key}
                 onPress={activate}
+                onToggle={handleToggle}
                 onMenu={handleMenu}
               />
             )}

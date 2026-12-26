@@ -45,9 +45,12 @@ export function changeProblem(err: unknown): string {
 /** Says something the page does not show by itself. */
 export const tell = (text: string): void => show({ id: (lastId += 1), text, isProblem: false });
 
+/** The same about something that did not work. */
+export const tellTrouble = (text: string): void =>
+  show({ id: (lastId += 1), text, isProblem: true });
+
 /** Says why a change did not work. For the end of every change: `.catch(tellProblem)`. */
-export const tellProblem = (err: unknown): void =>
-  show({ id: (lastId += 1), text: changeProblem(err), isProblem: true });
+export const tellProblem = (err: unknown): void => tellTrouble(changeProblem(err));
 
 /** Takes the notice away. With an `id` only if it is still that one. */
 export function hideNotice(id?: number): void {

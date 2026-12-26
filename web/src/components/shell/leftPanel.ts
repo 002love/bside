@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
-import { setFolderOpen, useOpenFolders } from '@/components/library/openFolders';
+import { MOODS_AWAY, setFolderOpen, useOpenFolders } from '@/components/library/openFolders';
 import type { ThingArtKind } from '@/components/library/ThingArt';
 import { allPlaylists, panelEntries } from '@/lib/libraryApi';
+import type { DjMood } from '@/types/dj';
 import {
   DJ_URI,
   LIKED_SONGS_URI,
@@ -12,12 +13,12 @@ import {
 
 const PANEL_KEY = 'bside:left-panel';
 
-/** Liked Songs, the DJ, a playlist or a folder in the panel on the left. */
+/** Liked Songs, the DJ, one of its moods, a playlist or a folder in the panel on the left. */
 export interface PanelRow {
   /** Where it is in the tree. A playlist can be in several folders. */
   key: string;
-  kind: Extract<ThingArtKind, 'liked' | 'dj' | 'playlist' | 'folder' | 'folder-open'>;
-  /** Null for a folder, which has no page. */
+  kind: Extract<ThingArtKind, 'liked' | 'dj' | 'playlist' | 'folder' | 'folder-open'> | 'mood';
+  /** Null for a folder and for a mood, which have no page. */
   uri: string | null;
   /** Null for everything else. */
   folderId: string | null;
@@ -31,6 +32,12 @@ export interface PanelRow {
   isPinned: boolean;
   /** Null for everything that is not a playlist. */
   card: PlaylistCard | null;
+  /** What opens and closes what is below it. Null for everything that has nothing. */
+  toggle: string | null;
+  /** Whether that is there. */
+  isOpen: boolean;
+  /** Null for everything that is not a mood. */
+  mood: DjMood | null;
 }
 
 function count(n: number, one: string, many: string): string {
@@ -47,6 +54,8 @@ function playlistDetail({ is_own, owner, total_songs }: PlaylistCard): string {
   return is_own || !owner?.name ? countSongs(total_songs) : `by ${owner.name}`;
 }
 
+const NOTHING_BELOW = { toggle: null, isOpen: false } as const;
+
 const playlistRow = (
   card: PlaylistCard,
   place: Pick<PanelRow, 'key' | 'depth' | 'parentId' | 'isPinned'>,
@@ -59,6 +68,8 @@ const playlistRow = (
   detail: playlistDetail(card),
   imageUrl: card.image_url,
   card,
+  ...NOTHING_BELOW,
+  mood: null,
 });
 
 function rowsOf(
@@ -87,6 +98,9 @@ function rowsOf(
       parentId,
       isPinned: false,
       card: null,
+      toggle: entry.id,
+      isOpen,
+      mood: null,
     };
     return isOpen
       ? [folder, ...rowsOf(entry.entries, openFolders, key, entry.id, depth + 1)]
@@ -94,13 +108,37 @@ function rowsOf(
   });
 }
 
-const ON_TOP = { imageUrl: null, depth: 0, parentId: null, isPinned: false, card: null } as const;
+const ON_TOP = {
+  imageUrl: null,
+  depth: 0,
+  parentId: null,
+  isPinned: false,
+  card: null,
+  mood: null,
+} as const;
+
+const moodRow = (mood: DjMood): PanelRow => ({
+  ...ON_TOP,
+  ...NOTHING_BELOW,
+  key: `${DJ_URI}/${mood.id}`,
+  kind: 'mood',
+  uri: null,
+  folderId: null,
+  name: mood.name,
+  detail: mood.words,
+  depth: 1,
+  mood,
+});
 
 /**
- * What the panel shows from top to bottom. Open folders are followed by what they hold. A pinned
- * playlist is not on the top level a second time, but stays in its folder.
+ * What the panel shows from top to bottom. The DJ is followed by its moods, and open folders by what
+ * they hold. A pinned playlist is not on the top level a second time, but stays in its folder.
  */
-export function panelRows(library: Library, openFolders: ReadonlySet<string>): PanelRow[] {
+export function panelRows(
+  library: Library,
+  openFolders: ReadonlySet<string>,
+  moods: readonly DjMood[] = [],
+): PanelRow[] {
   const liked: PanelRow = {
     key: LIKED_SONGS_URI,
     kind: 'liked',
@@ -109,7 +147,9 @@ export function panelRows(library: Library, openFolders: ReadonlySet<string>): P
     name: 'Liked Songs',
     detail: countSongs(library.liked_total),
     ...ON_TOP,
+    ...NOTHING_BELOW,
   };
+  const areMoodsOpen = !openFolders.has(MOODS_AWAY);
   const dj: PanelRow = {
     key: DJ_URI,
     kind: 'dj',
@@ -118,6 +158,8 @@ export function panelRows(library: Library, openFolders: ReadonlySet<string>): P
     name: 'DJ',
     detail: 'Picks songs for you',
     ...ON_TOP,
+    toggle: moods.length > 0 ? MOODS_AWAY : null,
+    isOpen: moods.length > 0 && areMoodsOpen,
   };
   const pins = library.pins.map((card) =>
     playlistRow(card, { key: `pin/${card.uri}`, depth: 0, parentId: null, isPinned: true }),
@@ -126,12 +168,20 @@ export function panelRows(library: Library, openFolders: ReadonlySet<string>): P
   const others = panelEntries(library.entries).filter(
     (entry) => entry.type === 'folder' || !pinned.has(entry.uri),
   );
-  return [liked, dj, ...pins, ...rowsOf(others, openFolders, '', null, 0)];
+  return [
+    liked,
+    dj,
+    ...(areMoodsOpen ? moods.map(moodRow) : []),
+    ...pins,
+    ...rowsOf(others, openFolders, '', null, 0),
+  ];
 }
 
-/** The shrunk panel has no room for what is in a folder. */
+/** The shrunk panel has no room for what is in a folder, nor for moods. */
 export const stripRows = (rows: readonly PanelRow[]): PanelRow[] =>
-  rows.filter((row) => row.depth === 0);
+  rows
+    .filter((row) => row.depth === 0)
+    .map((row) => (row.kind === 'dj' ? { ...row, ...NOTHING_BELOW } : row));
 
 /**
  * Where a key leads from row `index`, and the folder it opens or closes: the keys every tree of
@@ -154,10 +204,10 @@ export function stepInTree(
     case 'End':
       return { index: rows.length - 1 };
     case 'ArrowRight':
-      if (row.kind === 'folder') return { index, toggle: row.folderId! };
+      if (row.toggle && !row.isOpen) return { index, toggle: row.toggle };
       return { index: (rows[index + 1]?.depth ?? 0) > row.depth ? index + 1 : index };
     case 'ArrowLeft': {
-      if (row.kind === 'folder-open') return { index, toggle: row.folderId! };
+      if (row.toggle && row.isOpen) return { index, toggle: row.toggle };
       let parent = index;
       while (parent > 0 && rows[parent].depth >= row.depth && row.depth > 0) parent -= 1;
       return { index: parent };

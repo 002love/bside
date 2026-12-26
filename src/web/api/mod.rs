@@ -1,5 +1,6 @@
 pub(super) mod auth;
 pub(super) mod autostart;
+pub(super) mod dj;
 pub(super) mod jam;
 pub(super) mod library;
 pub(super) mod library_edits;

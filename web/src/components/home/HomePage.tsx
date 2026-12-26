@@ -5,7 +5,7 @@ import { recentThings, type RecentThing } from '@/components/home/recentThings';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { useOwnContexts } from '@/components/library/LibraryPlayed';
-import { DjTile, EmptyTile } from '@/components/library/LibraryTiles';
+import { EmptyTile } from '@/components/library/LibraryTiles';
 import { Section, TextButton } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { ThingArt } from '@/components/library/ThingArt';
@@ -111,13 +111,9 @@ function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
         <LibraryGrid items={SOON} getKey={itself} renderTile={() => <EmptyTile />} rows={1} />
       ) : (
         <TileGrid rows={1}>
-          {things.map(({ kind, ...thing }) =>
-            kind === 'dj' ? (
-              <DjTile key={thing.uri} />
-            ) : (
-              <Tile key={thing.uri} kind={kind} {...thing} />
-            ),
-          )}
+          {things.map((thing) => (
+            <Tile key={thing.uri} {...thing} />
+          ))}
         </TileGrid>
       )}
     </Section>
@@ -127,15 +123,12 @@ function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
 /** On a phone: as much as fits next to the friends, with just the name. */
 function SmallThing({ uri, kind, name, imageUrl }: RecentThing) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying, playThing } = usePlay();
-  const isDj = kind === 'dj';
+  const { isFrom, isPlaying } = usePlay();
   return (
     <li className="min-w-0">
       <button
         type="button"
-        // The DJ has no page.
-        onClick={() => (isDj ? playThing(uri) : open(uri))}
-        aria-label={isDj ? 'Play DJ' : undefined}
+        onClick={() => open(uri)}
         className="tactile-press flex h-14 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-[6px] bg-[#16161b] pr-2.5 text-left focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none"
       >
         <ThingArt kind={kind} imageUrl={imageUrl} isStill className="h-14 w-14 rounded-none" />

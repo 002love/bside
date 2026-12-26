@@ -1,0 +1,317 @@
+use std::collections::VecDeque;
+use std::sync::Mutex as StdMutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::answer::tests::{dj, playing};
+use super::*;
+use crate::spotify::PlayerErrorCode;
+
+/// Plays a prepared answer, one snapshot after the other.
+struct Stage {
+    now: StdMutex<PlayerSnapshot>,
+    changes: broadcast::Sender<PlayerSnapshot>,
+    account: StdMutex<Option<String>>,
+    /// What the player shows once the DJ is started.
+    greeting: Vec<PlayerSnapshot>,
+    answers: StdMutex<VecDeque<Vec<PlayerSnapshot>>>,
+    started: AtomicUsize,
+    heard: StdMutex<Vec<String>>,
+    is_silent: bool,
+}
+
+impl Stage {
+    fn new(now: PlayerSnapshot, greeting: Vec<PlayerSnapshot>, answers: Vec<Vec<PlayerSnapshot>>) -> Self {
+        Self {
+            now: StdMutex::new(now),
+            changes: broadcast::channel(32).0,
+            account: StdMutex::new(Some("robin".to_string())),
+            greeting,
+            answers: StdMutex::new(answers.into()),
+            started: AtomicUsize::new(0),
+            heard: StdMutex::default(),
+            is_silent: false,
+        }
+    }
+
+    fn show(&self, players: Vec<PlayerSnapshot>) {
+        for player in players {
+            *self.now.lock().unwrap() = player.clone();
+            let _ = self.changes.send(player);
+        }
+    }
+
+    fn heard(&self) -> Vec<String> {
+        self.heard.lock().unwrap().clone()
+    }
+}
+
+impl DjSource for Stage {
+    fn account(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(self.account.lock().unwrap().clone()))
+    }
+
+    fn player(&self) -> BoxFuture<'_, PlayerSnapshot> {
+        Box::pin(std::future::ready(self.now.lock().unwrap().clone()))
+    }
+
+    fn changes(&self) -> broadcast::Receiver<PlayerSnapshot> {
+        self.changes.subscribe()
+    }
+
+    fn start(&self) -> BoxFuture<'_, Result<(), PlayerError>> {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        if self.is_silent {
+            let error = PlayerError::new(PlayerErrorCode::NoActiveDevice, "Spotify is not open");
+            return Box::pin(std::future::ready(Err(error)));
+        }
+        self.show(self.greeting.clone());
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>> {
+        self.heard.lock().unwrap().push(words);
+        let answer = self.answers.lock().unwrap().pop_front();
+        self.show(answer.unwrap_or_default());
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn ideas(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(std::future::ready(Vec::new()))
+    }
+}
+
+struct TempDb(PathBuf);
+
+impl TempDb {
+    fn new(label: &str) -> Self {
+        let name = format!("bside-dj-test-{label}-{}.db", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        Database::open(&path).expect("open db");
+        Self(path)
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{end}", self.0.display()));
+        }
+    }
+}
+
+fn hub(stage: Stage, db: &TempDb) -> (Arc<DjHub>, Arc<Stage>) {
+    let stage = Arc::new(stage);
+    let source: Arc<dyn DjSource> = stage.clone();
+    (Arc::new(DjHub::new(source, db.0.clone())), stage)
+}
+
+/// Not the DJ.
+fn an_album() -> PlayerSnapshot {
+    let mut player = playing(DjNow::default(), &["album"]);
+    player.dj = None;
+    player
+}
+
+fn answer(mix: &str, says: &str, songs: &[&str]) -> Vec<PlayerSnapshot> {
+    let now = dj(mix, Some(says), true);
+    vec![
+        playing(now.clone(), &["clip:0000000000000000000000"]),
+        playing(now, songs),
+    ]
+}
+
+/// The talk as soon as the DJ has answered.
+async fn answered(hub: &DjHub, changes: &mut broadcast::Receiver<DjView>) -> DjView {
+    loop {
+        let view = hub.view().await.expect("view");
+        if view.turns.last().is_some_and(|turn| !turn.is_waiting) {
+            return view;
+        }
+        let _ = changes.recv().await;
+    }
+}
+
+fn form(name: &str) -> MoodForm {
+    MoodForm {
+        id: None,
+        name: name.to_string(),
+        words: "Slow jazz".to_string(),
+        color: "#112233".to_string(),
+        label: "#445566".to_string(),
+        picture: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mood_starts_the_dj_and_tells_it_what_to_play() {
+    let db = TempDb::new("start");
+    let mut greeting = dj("one", None, false);
+    greeting.listens = false;
+    let greeting = vec![
+        playing(greeting, &["clip:0000000000000000000000"]),
+        playing(dj("one", None, false), &["clip:x", "x", "clip:x"]),
+    ];
+    let answers = vec![answer("two", "Synths it is.", &["a", "b", "clip:b"])];
+    let (hub, stage) = hub(Stage::new(an_album(), greeting, answers), &db);
+    let mut changes = hub.subscribe();
+
+    let view = hub.ask(None, Some("night-drive".to_string())).await.expect("ask");
+    let turn = &view.turns[0];
+    assert!(turn.is_waiting);
+    assert_eq!(turn.asked, view.moods[0].words);
+    assert_eq!(turn.mood_id.as_deref(), Some("night-drive"));
+
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns[0].says.as_deref(), Some("Synths it is."));
+    assert_eq!(view.turns[0].songs.len(), 2);
+    assert_eq!(view.turns[0].problem, None);
+    assert_eq!(stage.started.load(Ordering::SeqCst), 1);
+    assert_eq!(stage.heard(), [view.moods[0].words.clone()]);
+
+    // It is all there after a restart, but not for somebody else.
+    let again = Stage::new(an_album(), Vec::new(), Vec::new());
+    let (hub, stage) = super::tests::hub(again, &db);
+    assert_eq!(hub.view().await.expect("view"), view);
+    *stage.account.lock().unwrap() = Some("alex".to_string());
+    assert!(hub.view().await.expect("view").turns.is_empty());
+    *stage.account.lock().unwrap() = None;
+    assert_eq!(hub.view().await, Err(LibraryError::NotConnected));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_dj_is_not_started_again_while_it_listens() {
+    let db = TempDb::new("listens");
+    let on = playing(dj("one", None, false), &["x", "clip:x"]);
+    let answers = vec![
+        answer("two", "Rap then.", &["a", "clip:a"]),
+        answer("three", "Slower.", &["b", "clip:b"]),
+    ];
+    let (hub, stage) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = hub.subscribe();
+    hub.ask(Some(" Hard rap "), None).await.expect("ask");
+    answered(&hub, &mut changes).await;
+    hub.ask(Some("Slower"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    let said: Vec<_> = view.turns.iter().filter_map(|turn| turn.says.as_deref()).collect();
+    assert_eq!(said, ["Rap then.", "Slower."]);
+    assert_eq!(stage.heard(), ["Hard rap", "Slower"]);
+    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn says_why_there_is_no_answer() {
+    let db = TempDb::new("problems");
+    let silent = Stage {
+        is_silent: true,
+        ..Stage::new(an_album(), Vec::new(), Vec::new())
+    };
+    let (silent_hub, _) = hub(silent, &db);
+    let mut changes = silent_hub.subscribe();
+    silent_hub.ask(Some("Jazz"), None).await.expect("ask");
+    let view = answered(&silent_hub, &mut changes).await;
+    assert_eq!(view.turns[0].problem.as_deref(), Some("Spotify is not open"));
+
+    // A player that does not pass requests on.
+    let mut deaf = dj("one", None, false);
+    deaf.listens = false;
+    let deaf = vec![playing(deaf, &["x"])];
+    let (deaf_hub, stage) = hub(Stage::new(an_album(), deaf, Vec::new()), &db);
+    let mut changes = deaf_hub.subscribe();
+    deaf_hub.ask(Some("Jazz"), None).await.expect("ask");
+    let view = answered(&deaf_hub, &mut changes).await;
+    // The try that failed is not part of the talk any more.
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].problem.as_deref(), Some(DOES_NOT_LISTEN));
+    assert!(stage.heard().is_empty());
+
+    let on = playing(dj("one", None, false), &["x"]);
+    let (quiet_hub, stage) = hub(Stage::new(on, Vec::new(), Vec::new()), &db);
+    let mut changes = quiet_hub.subscribe();
+    quiet_hub.ask(Some("Jazz"), None).await.expect("ask");
+    let view = answered(&quiet_hub, &mut changes).await;
+    assert_eq!(view.turns[0].problem.as_deref(), Some(NO_ANSWER));
+    assert_eq!(stage.heard().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_request_counts() {
+    let db = TempDb::new("last");
+    let on = playing(dj("one", None, false), &["x"]);
+    let answers = vec![Vec::new(), answer("two", "Jazz it is.", &["a"])];
+    let (hub, stage) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = hub.subscribe();
+    hub.ask(Some("Rock"), None).await.expect("ask");
+    while stage.heard().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    hub.ask(Some("Jazz"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].asked, "Jazz");
+    assert_eq!(view.turns[0].says.as_deref(), Some("Jazz it is."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_talk_is_over_after_a_night() {
+    let db = TempDb::new("over");
+    let answers = vec![answer("two", "Good night.", &["a"]), answer("three", "Morning.", &["b"])];
+    let on = playing(dj("one", None, false), &["x"]);
+    let (hub, _) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = hub.subscribe();
+    hub.ask(Some("Lullabies"), None).await.expect("ask");
+    answered(&hub, &mut changes).await;
+    hub.change(|kept| {
+        kept.turns[0].asked_at_ms -= TALK_LASTS_MS;
+        Ok(())
+    })
+    .await
+    .expect("change");
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert!(hub.view().await.expect("view").turns.is_empty());
+    hub.ask(Some("Coffee"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Morning."));
+}
+
+#[tokio::test]
+async fn moods_can_be_made_changed_and_deleted() {
+    let db = TempDb::new("moods");
+    let (hub, _) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let with_picture = MoodForm {
+        picture: Some(picture.to_string()),
+        ..form("Rain")
+    };
+    let (rain, view) = hub.save_mood(with_picture).await.expect("save");
+    assert_eq!(view.moods[0], rain);
+    assert_eq!(view.moods.len(), 8);
+    let id = rain.picture.clone().expect("picture");
+    assert!(hub.picture(&id).await.is_some_and(|jpeg| jpeg.starts_with(&[0xff, 0xd8])));
+
+    // The picture stays while other things change.
+    let renamed = MoodForm {
+        id: Some(rain.id.clone()),
+        picture: Some(id.clone()),
+        ..form("Storm")
+    };
+    let (storm, _) = hub.save_mood(renamed.clone()).await.expect("rename");
+    assert_eq!((storm.name.as_str(), &storm.picture), ("Storm", &Some(id.clone())));
+    assert!(hub.picture(&id).await.is_some());
+    let borrowed = MoodForm { picture: Some(id.clone()), ..form("Other") };
+    assert!(hub.save_mood(borrowed).await.is_err());
+
+    let plain = MoodForm { picture: None, ..renamed };
+    hub.save_mood(plain).await.expect("without a picture");
+    assert!(hub.picture(&id).await.is_none());
+
+    let view = hub.delete_mood(&rain.id).await.expect("delete");
+    assert_eq!(view.moods, ready_made());
+    assert_eq!(hub.delete_mood(&rain.id).await, Err(GONE));
+    for mood in ready_made() {
+        hub.delete_mood(&mood.id).await.expect("delete");
+    }
+    assert!(hub.view().await.expect("view").moods.is_empty());
+}

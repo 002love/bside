@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { MotionGlobalConfig } from 'motion/react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { moodRequest } from '@/components/dj/moodRequest';
+import { ready, song, turn } from '@/components/dj/testTalk';
+import { question } from '@/components/library/edit/dialogs';
+import { EditLayer } from '@/components/library/edit/EditLayer';
+import { LibraryProvider } from '@/components/library/LibraryNav';
+import { clearResourceCache } from '@/lib/resourceCache';
+import { DJ_URI } from '@/types/library';
+import type { DjTalk } from '@/types/dj';
+import { DjPage } from './DjPage';
+
+const player = vi.hoisted(() => ({
+  isPlaying: true,
+  isPaused: false,
+  track: null as { uri: string } | null,
+  context: null as { uri: string } | null,
+  play: vi.fn(),
+  togglePlay: vi.fn(),
+  addToQueue: vi.fn(),
+}));
+vi.mock('@/headless', () => ({
+  usePlayerState: () => player,
+  useListenAlongState: () => ({ isFollowing: () => false }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let host: HTMLDivElement;
+let talk: DjTalk;
+let refusal: { status: number; body: unknown } | null;
+let sent: { path: string; body: Record<string, unknown> }[];
+
+const show = () =>
+  act(async () =>
+    root.render(
+      <LibraryProvider
+        nav={{ selfUri: 'me', refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() }}
+        people={{ liveFriends: [], friends: [], avatarMap: {} }}
+      >
+        <DjPage />
+        <EditLayer />
+      </LibraryProvider>,
+    ),
+  );
+const button = (name: string) =>
+  [...document.querySelectorAll('button')].find(
+    (it) => (it.getAttribute('aria-label') ?? it.textContent) === name,
+  );
+const press = (name: string) => act(async () => button(name)!.click());
+const fill = (selector: string, text: string) =>
+  act(async () => {
+    const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    const kind = field instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(kind.prototype, 'value')!.set!.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const send = () =>
+  act(async () => {
+    host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+
+beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+  vi.clearAllMocks();
+  player.track = null;
+  player.context = null;
+  talk = { turns: [], moods: [ready('Night drive'), ready('Workout')], takes_pictures: true };
+  refusal = null;
+  sent = [];
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (path === '/api/dj/ideas') return Response.json({ ideas: ['Lo-fi for the evening'] });
+    if (!init?.method) return Response.json(path.startsWith('/api/dj') ? talk : {});
+    sent.push({ path, body: JSON.parse(init.body as string) });
+    if (refusal) return Response.json(refusal.body, { status: refusal.status });
+    if (path === '/api/dj/moods/save') {
+      const mood = ready('Dinner');
+      return Response.json({ mood, dj: { ...talk, moods: [mood, ...talk.moods] } });
+    }
+    return Response.json(talk);
+  });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => {
+    question.close();
+    moodRequest.close();
+  });
+  await act(async () => root.unmount());
+  host.remove();
+  clearResourceCache();
+});
+
+describe('without a talk', () => {
+  it('asks what one wants to hear, with moods, ideas and the DJ as it is', async () => {
+    await show();
+    expect(host.querySelector('h2')?.textContent).toBe('What do you want to hear?');
+    await press('Play Workout');
+    await press('Lo-fi for the evening');
+    expect(sent.map(({ body }) => body)).toEqual([
+      { words: 'Workout, please', mood_id: 'Workout' },
+      { words: 'Lo-fi for the evening', mood_id: null },
+    ]);
+    await press('Surprise me');
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({ context_uri: DJ_URI });
+  });
+});
+
+describe('the field', () => {
+  const FIELD = 'input[aria-label="Tell the DJ what to play"]';
+  const field = () => document.querySelector<HTMLInputElement>(FIELD)!;
+
+  it('sends what was written and is empty again', async () => {
+    await show();
+    await send();
+    expect(sent).toEqual([]);
+    talk = { ...talk, turns: [turn(1, { says: null, songs: [], is_waiting: true })] };
+    await fill(FIELD, '  dinner with friends ');
+    await send();
+    expect(sent[0]).toEqual({
+      path: '/api/dj/ask',
+      body: { words: 'dinner with friends', mood_id: null },
+    });
+    expect(field().value).toBe('');
+    expect(host.textContent).toContain('Looking for songs');
+  });
+
+  it('keeps the words if they did not get there, and says why', async () => {
+    refusal = { status: 403, body: { error: 'Only the host picks the music', code: 'not_allowed' } };
+    await show();
+    await fill(FIELD, 'rain');
+    await send();
+    expect(field().value).toBe('rain');
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Only the host picks the music.');
+  });
+});
+
+describe('the talk', () => {
+  it('shows what plays, and pauses it with the record of its mood', async () => {
+    talk.turns = [turn(1), turn(2, { mood_id: 'Workout' })];
+    player.context = { uri: DJ_URI };
+    player.track = { uri: song('2a').uri };
+    await show();
+    expect(host.querySelectorAll('article')).toHaveLength(2);
+    expect(button('Pause 2a by SZA')).toBeDefined();
+    // It came from a mood, so there is nothing to keep.
+    expect(button('Keep as a mood')).toBeUndefined();
+    await press('Pause Workout');
+    expect(player.togglePlay).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+    await press('Play 1b by SZA');
+    expect(player.play).toHaveBeenCalledWith({ track_uri: song('1b').uri });
+  });
+
+  it('says why there is no answer, and asks once more', async () => {
+    talk.turns = [
+      turn(1, { mood_id: 'Workout', says: null, songs: [], problem: 'The DJ did not answer.' }),
+    ];
+    await show();
+    expect(host.querySelector('article')?.textContent).toContain('The DJ did not answer.');
+    await press('Try again');
+    expect(sent[0].body).toEqual({ words: 'request 1', mood_id: 'Workout' });
+  });
+
+  it('makes a playlist of the songs', async () => {
+    talk.turns = [turn(1)];
+    await show();
+    await press('Save as a playlist');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('It starts with 2 songs.');
+    expect(dialog.querySelector('input')?.value).toBe('request 1');
+  });
+});
+
+describe('making a mood', () => {
+  it('starts with the request and a color nobody has, and keeps what was written', async () => {
+    talk.turns = [turn(1, { asked: 'dinner' })];
+    await show();
+    await press('Keep as a mood');
+    const words = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
+    expect(words.value).toBe('dinner');
+    expect(button('Red')!.getAttribute('aria-pressed')).toBe('true');
+    // Without a name it only goes to where one is written.
+    await press('Save');
+    expect(sent).toEqual([]);
+    await fill('[role="dialog"] input[aria-label="Name"]', ' Dinner ');
+    await press('Teal');
+    await press('Save');
+    expect(sent[0]).toEqual({
+      path: '/api/dj/moods/save',
+      body: {
+        id: null,
+        name: 'Dinner',
+        words: 'dinner',
+        color: '#0f5a56',
+        label: '#e6f3c5',
+        picture: null,
+      },
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button('Play Dinner')).toBeDefined();
+  });
+
+  it('puts a picture aside for a color, and takes it back', async () => {
+    talk.moods = [ready('Cat', { picture: 'p1' })];
+    await show();
+    await press('More about Cat');
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (it) => it.textContent === 'Edit',
+    )!;
+    await act(async () => item.click());
+    await press('Red');
+    await press('Your picture');
+    await press('Save');
+    expect(sent[0].body).toMatchObject({ id: 'Cat', picture: 'p1' });
+  });
+
+  it('has no place for pictures where they are not kept', async () => {
+    talk.takes_pictures = false;
+    await show();
+    await press('New mood');
+    expect(button('Add a picture')).toBeUndefined();
+  });
+});

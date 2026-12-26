@@ -78,7 +78,7 @@ export function LibraryList({
   onMenu: (row: ListRow, place: { x: number; y: number }) => void;
 }) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying, playThing } = usePlay();
+  const { isFrom, isPlaying } = usePlay();
   return (
     <VirtualList
       items={rows}
@@ -96,7 +96,6 @@ export function LibraryList({
             likedTotal={likedTotal}
             isOn={isSource && isPlaying}
             onOpen={open}
-            onPlay={playThing}
             onMenu={onMenu}
           />
         );
@@ -110,7 +109,6 @@ const Row = memo(function Row({
   likedTotal,
   isOn,
   onOpen,
-  onPlay,
   onMenu,
 }: {
   row: ListRow;
@@ -118,7 +116,6 @@ const Row = memo(function Row({
   /** Music comes from it right now. */
   isOn: boolean;
   onOpen: (uri: string) => void;
-  onPlay: (uri: string) => void;
   onMenu: (row: ListRow, place: { x: number; y: number }) => void;
 }) {
   const { item } = row;
@@ -127,8 +124,6 @@ const Row = memo(function Row({
   const Chevron = row.isOpen ? ChevronDown : ChevronRight;
   const handleClick = () => {
     if (item.type === 'folder') setFolderOpen(item.folder.id);
-    // It has no page.
-    else if (item.type === 'dj') onPlay(DJ_URI);
     else onOpen(uri!);
   };
   return (
@@ -136,7 +131,6 @@ const Row = memo(function Row({
       type="button"
       {...longPress}
       onClick={handleClick}
-      aria-label={item.type === 'dj' ? `${isOn ? 'Pause' : 'Play'} DJ` : undefined}
       aria-expanded={row.isOpen}
       style={{ paddingLeft: Math.min(row.depth, MOST_INDENTS) * INDENT }}
       className="flex h-full w-full cursor-pointer items-center gap-3.5 text-left select-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none focus-visible:ring-inset active:opacity-70"
