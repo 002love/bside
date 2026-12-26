@@ -221,7 +221,12 @@ function PlayerSetup({
 function switchDescription(status: SoloistStateSnapshot): string {
   switch (status.phase) {
     case 'ready':
-      return status.playback.is_active ? 'On, and the music is here' : 'On, the music is elsewhere';
+      if (!status.playback.is_active) return 'On, the music is elsewhere';
+      return status.playback.is_playing ||
+        status.playback.is_paused ||
+        Boolean(status.playback.track_uri)
+        ? 'On, and the music is here'
+        : 'On, ready here';
     case 'downloading':
       return 'Downloading';
     case 'starting':

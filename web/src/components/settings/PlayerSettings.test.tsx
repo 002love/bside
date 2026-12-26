@@ -267,4 +267,33 @@ describe('PlayerSettings', () => {
     await settle();
     expect(button('Up to date')).toBeTruthy();
   });
+
+  it('shows ready state without Play here when active and idle', async () => {
+    const status = baseSnapshot({
+      has_key: true,
+      phase: 'ready',
+      settings: {
+        enabled: true,
+        device_name: 'bside (MacBook)',
+        quality: 'very_high',
+        normalization: 'normal',
+        audio_device: null,
+        exclusive: false,
+        initial_volume: 50,
+      },
+      playback: {
+        ...baseSnapshot().playback,
+        logged_in: true,
+        is_active: true,
+        status: 'idle',
+      },
+    });
+    mockUseSoloist.mockReturnValue(makeHook({ status }));
+    await act(async () => root.render(<PlayerSettings />));
+    await settle();
+
+    expect(container.textContent).toContain('Ready here');
+    expect(container.textContent).toContain('On, ready here');
+    expect(container.textContent).not.toContain('Play here');
+  });
 });

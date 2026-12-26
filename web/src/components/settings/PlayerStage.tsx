@@ -53,8 +53,20 @@ function stageText(
           text: `Press Play here, or pick “${status.settings.device_name}” in Spotify.`,
         };
       }
+      if (status.playback.is_playing) {
+        return {
+          title: 'Playing here',
+          text: `${sound}, on ${outputName(status, devices)}`,
+        };
+      }
+      if (status.playback.is_paused || status.playback.track_uri) {
+        return {
+          title: 'Paused here',
+          text: `${sound}, on ${outputName(status, devices)}`,
+        };
+      }
       return {
-        title: status.playback.is_playing ? 'Playing here' : 'Paused here',
+        title: 'Ready here',
         text: `${sound}, on ${outputName(status, devices)}`,
       };
     case 'error':
