@@ -1638,6 +1638,16 @@ pub async fn stop_mixing(session: &Session, target_device_id: &str) -> Result<()
     send_connect_command(session, target_device_id, &request).await
 }
 
+/// What is on right now, and the time it is at Spotify. Whoever is about to load it once more must
+/// not rely on what was last heard: that is old after a sleep, and right after a skip.
+pub async fn read_player(session: &Session) -> Result<(PlayerSnapshot, i64), PlayerError> {
+    let cluster = read_cluster(session)
+        .await
+        .map_err(|err| map_librespot_error("Failed to read the player", err))?;
+    let now_ms = cluster.server_timestamp_ms;
+    Ok((cluster_to_player_snapshot(&cluster, session.device_id(), now_ms), now_ms))
+}
+
 /// Loads what plays once more, in the same place, so that the player looks at how its songs belong
 /// together now. If it does not want to, the music just goes on.
 pub async fn load_again(

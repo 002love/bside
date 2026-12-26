@@ -313,7 +313,7 @@ impl LibraryHub {
     /// Turns Mix on or off.
     pub async fn mix_playlist(&self, uri: &str, is_mixed: bool) -> Result<(), LibraryError> {
         // Spotify also says yes to those who may not, and then nothing changes.
-        if self.playlist(uri).await?.is_mixed.is_none() {
+        if !self.playlist(uri).await?.can_mix {
             return Err(ServiceError::NotAllowed.into());
         }
         let _changing = self.changing.lock().await;

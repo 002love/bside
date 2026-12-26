@@ -109,10 +109,9 @@ async function arrange<T>(
       const answer = await sendChange<T>(path, body);
       const library = libraryOf(answer);
       if (library) {
-        if (pending === 1) {
-          isLibraryDue = false;
-          putResource(LIBRARY_URL, library);
-        }
+        // While another change waits, the answer lacks that one, so the library is asked for later.
+        isLibraryDue = pending > 1;
+        if (!isLibraryDue) putResource(LIBRARY_URL, library);
       } else {
         refreshLibrary();
       }

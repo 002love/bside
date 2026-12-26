@@ -355,6 +355,7 @@ impl DemoLibrary {
                 is_saved: true,
                 followers: None,
                 is_mixed: self.lists.is_mixed(uri),
+                can_mix: self.lists.is_mixed(uri).is_some(),
             });
         }
         let is_in_library = || {
@@ -373,6 +374,7 @@ impl DemoLibrary {
                 is_saved: is_in_library(),
                 followers: None,
                 is_mixed: None,
+                can_mix: false,
             });
         }
         let index = self.open_playlist(uri)?;
@@ -386,6 +388,7 @@ impl DemoLibrary {
             is_saved: item.owner == OWNER || is_in_library(),
             followers: item.public.then_some(item.followers),
             is_mixed: self.lists.is_mixed(uri),
+            can_mix: self.lists.is_mixed(uri).is_some(),
         })
     }
 

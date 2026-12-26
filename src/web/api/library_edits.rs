@@ -1,5 +1,7 @@
 //! Changes in the library: Liked Songs, own playlists, folders and pins.
 
+use std::time::Duration;
+
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -13,6 +15,8 @@ use crate::web::error::{ApiError, library_error_response};
 use crate::web::router::AppState;
 
 const MAX_ASKED: usize = 200;
+/// The other changes of the library wait for as long.
+const PLAYER_FOLLOWS_IN: Duration = Duration::from_secs(5);
 
 type Answer<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
 
@@ -248,10 +252,15 @@ pub(in crate::web) async fn api_mix_playlist(
     let done = state.library.mix_playlist(&uri, mixed).await;
     done.map_err(library_error_response)?;
     // In a Jam of somebody else, their player decides. Mix itself is switched whatever ours says.
-    if !state.jam.is_member()
-        && let Err(err) = state.player.follow_mix(&uri, mixed).await
-    {
-        log::warn!("The player only follows Mix the next time the playlist starts: {err}");
+    if !state.jam.is_member() {
+        let following = state.player.follow_mix(&uri, mixed);
+        let problem = match tokio::time::timeout(PLAYER_FOLLOWS_IN, following).await {
+            Ok(done) => done.err().map(|err| err.to_string()),
+            Err(_) => Some("it did not answer".to_string()),
+        };
+        if let Some(problem) = problem {
+            log::warn!("The player only follows Mix the next time the playlist starts: {problem}");
+        }
     }
     Ok(Json(json!({ "ok": true })))
 }

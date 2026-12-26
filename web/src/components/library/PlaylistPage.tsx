@@ -208,11 +208,12 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         }
         end={
           total !== 0 && (
-            <div className="flex items-center gap-x-3">
+            <div className="relative flex items-center gap-x-3">
               {isWaiting && (
+                // Below the field, which has little room as it is.
                 <span
                   role="status"
-                  className="animate-fade-up text-[13px] whitespace-nowrap text-[var(--ink-muted)] [animation-delay:400ms]"
+                  className="animate-fade-up absolute top-full right-0 text-[13px] whitespace-nowrap text-[var(--ink-muted)] [animation-delay:400ms]"
                 >
                   Loading all songs
                 </span>

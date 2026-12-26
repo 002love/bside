@@ -10,7 +10,7 @@ import {
   playlistUrl,
   SAVED_URL,
 } from '@/lib/libraryApi';
-import { keepThing, mixPlaylist } from '@/lib/libraryEdits';
+import { createPlaylist, keepThing, mixPlaylist } from '@/lib/libraryEdits';
 import {
   cachedResource,
   clearResourceCache,
@@ -121,6 +121,29 @@ describe('mixing a playlist', () => {
     expect(isResourceFresh(url)).toBe(false);
     await askAgain(false);
     expect(isMixed()).toBe(false);
+  });
+});
+
+describe('making a playlist', () => {
+  it('asks for the library if another change waited behind it', async () => {
+    const made = createPlaylist('new');
+    await sending();
+    const mixed = mixPlaylist(list('mine').uri, true);
+    answer({ playlist: list('new'), library: { ...LIBRARY, entries: [list('new')] } });
+    await made;
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    answer({ ok: true });
+    await mixed;
+    expect(isResourceFresh(LIBRARY_URL)).toBe(false);
+  });
+
+  it('takes the library from the answer otherwise', async () => {
+    const made = createPlaylist('new');
+    await sending();
+    answer({ playlist: list('new'), library: { ...LIBRARY, entries: [list('new')] } });
+    await made;
+    expect(playlists()).toEqual(['new']);
+    expect(isResourceFresh(LIBRARY_URL)).toBe(true);
   });
 });
 

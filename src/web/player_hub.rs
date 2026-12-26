@@ -38,6 +38,8 @@ pub struct PlayerHub {
     smart_shuffles: Mutex<HashMap<String, (SmartShuffle, Instant)>>,
     /// Held while the queue is read and written, and says when that happened last.
     queue_changed: tokio::sync::Mutex<Option<Instant>>,
+    /// When a player was last told something.
+    told_at: Mutex<Option<Instant>>,
     /// Songs that were just taken out of the queue. Spotify may show them for a moment longer.
     unwanted: Mutex<Vec<(QueuedSong, Instant)>>,
     /// The order somebody just dragged the queue into, until Spotify shows it too.
@@ -53,8 +55,8 @@ struct QueueOrder {
     sent: bool,
 }
 
-/// How long a player takes to show a queue that was changed. Read too early, it is the old one.
-const QUEUE_SETTLES_IN: Duration = Duration::from_millis(1_500);
+/// How long a player takes to show what it was told. Read too early, it is as before.
+const SETTLES_IN: Duration = Duration::from_millis(1_500);
 /// After this a song with the same place in the queue is another one.
 const UNWANTED_FOR: Duration = Duration::from_secs(15);
 /// So long we believe that there is no Smart Shuffle for a playlist.
@@ -75,6 +77,7 @@ impl PlayerHub {
             crossfade_surprise: Notify::new(),
             smart_shuffles: Mutex::default(),
             queue_changed: tokio::sync::Mutex::default(),
+            told_at: Mutex::default(),
             unwanted: Mutex::default(),
             queue_order: Mutex::default(),
             offline,
@@ -411,6 +414,7 @@ impl PlayerHub {
             .resolve_target_device_id_preferring(requested_device_id, soloist_dev.as_deref())
             .or(soloist_dev)
             .ok_or_else(|| PlayerError::no_active_device(self.nothing_plays_text()))?;
+        *self.told_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         Ok((session, device_id))
     }
 
@@ -454,20 +458,31 @@ impl PlayerHub {
     /// Makes the player follow after Mix was switched for a playlist. By itself, it only looks at
     /// that when the playlist is played the next time. Does nothing if something else is on.
     pub async fn follow_mix(&self, playlist_uri: &str, is_mixed: bool) -> Result<(), PlayerError> {
-        let mut snap = self.snapshot().await;
-        let Some(device_id) = has_loaded(&snap, playlist_uri) else {
+        let Some(session) = self.active_session().await else {
             return Ok(());
         };
-        let session = self.resolve_session_only().await?;
+        let told_at = *self.told_at.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(told_at) = told_at {
+            // Or a song that was just skipped would come back.
+            tokio::time::sleep(SETTLES_IN.saturating_sub(told_at.elapsed())).await;
+        }
+        let (now, server_ms) = spotify_player::read_player(&session).await?;
+        let read = Instant::now();
+        let Some(device_id) = has_loaded(&now, playlist_uri) else {
+            return Ok(());
+        };
         if !is_mixed {
             return spotify_player::stop_mixing(&session, &device_id).await;
         }
-        let now_ms = || Utc::now().timestamp_millis();
-        if snap.shuffle && mixing_now(&snap, playlist_uri, now_ms()).is_some() {
-            // A mix is made for the songs as they follow each other in the playlist.
-            (_, _, snap) = self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await?;
+        if mixing_now(&now, playlist_uri, server_ms).is_none() {
+            return Ok(());
         }
-        let Some(request) = mixing_now(&snap, playlist_uri, now_ms()) else {
+        if now.shuffle {
+            // A mix is made for the songs as they follow each other in the playlist.
+            self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await?;
+        }
+        let later_ms = i64::try_from(read.elapsed().as_millis()).unwrap_or_default();
+        let Some(request) = mixing_now(&now, playlist_uri, server_ms + later_ms) else {
             return Ok(());
         };
         self.changes_song_by_hand();
@@ -830,7 +845,7 @@ impl PlayerHub {
     async fn change_queue(&self, session: &Session, new: &[String]) -> Result<(), PlayerError> {
         let mut changed = self.queue_changed.lock().await;
         if let Some(at) = *changed {
-            tokio::time::sleep(QUEUE_SETTLES_IN.saturating_sub(at.elapsed())).await;
+            tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
         spotify_player::change_queue(session, &self.unwanted_songs(), &self.wanted_order(), new)
             .await?;

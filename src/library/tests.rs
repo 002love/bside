@@ -13,6 +13,8 @@ struct FakeSource {
     /// Spotify wants a pause when it is asked for the covers of the playlists.
     plain: AtomicBool,
     nameless: AtomicBool,
+    /// Spotify does not say in time whether a playlist is mixed.
+    mixless: AtomicBool,
     /// What Spotify has. Without lists of its own it is the little one of the other tests.
     lists: Mutex<Vec<(PlaylistCard, Vec<Row>)>>,
     /// Every change that was sent, in words.
@@ -177,7 +179,8 @@ impl LibrarySource for FakeSource {
                 ..playlist(if is_own { "one" } else { "theirs" })
             },
             is_saved: is_own,
-            is_mixed: is_own.then_some(false),
+            is_mixed: (is_own && !self.mixless.load(Ordering::SeqCst)).then_some(false),
+            can_mix: is_own,
             ..liked_songs(3)
         })
     }
@@ -1128,6 +1131,17 @@ async fn mix_is_switched_without_reading_the_playlist_again() {
     assert!(hub.mix_playlist(one, true).await.is_err());
     assert_eq!(is_mixed().await, Some(false));
     assert_eq!(setup.source.asked(), asked + 1);
+
+    // Not to know it is no reason to refuse it.
+    let setup = Setup::new("mix-unknown");
+    let hub = setup.hub();
+    setup.source.mixless.store(true, Ordering::SeqCst);
+    let unknown = hub.playlist(one).await.expect("playlist");
+    assert_eq!(unknown.is_mixed, None);
+    hub.mix_playlist(one, true).await.expect("mixed");
+    let known = hub.playlist(one).await.expect("playlist");
+    assert_eq!(known.is_mixed, Some(true));
+    assert!(playlist_is_good_for(&unknown) < playlist_is_good_for(&known));
 
     // It also says yes for playlists of others, and changes nothing.
     let setup = Setup::new("mix-theirs");

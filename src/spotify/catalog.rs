@@ -5,8 +5,10 @@
 //! player has to be taken over.
 
 use std::collections::{HashSet, VecDeque};
+use std::pin::pin;
 use std::time::Duration;
 
+use anyhow::anyhow;
 use futures_util::future::try_join_all;
 use http::Method;
 use librespot_core::session::Session;
@@ -22,7 +24,8 @@ use crate::library::model::{
 };
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
-const MIX_TIMEOUT: Duration = Duration::from_secs(2);
+/// How much longer than for the page itself to wait for whether a playlist is mixed.
+const MIX_GRACE: Duration = Duration::from_millis(1_500);
 
 type Question = (&'static str, &'static str);
 
@@ -190,11 +193,31 @@ pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, S
         PLAYLIST,
         json!({ "uri": uri, "offset": 0, "limit": 1, "enableWatchFeedEntrypoint": false }),
     );
-    // The page is not worth waiting for that much longer.
-    let is_mixed = tokio::time::timeout(MIX_TIMEOUT, fetch_is_mixed(session, uri));
-    let (data, is_mixed) = tokio::join!(ask, is_mixed);
-    let is_mixed = is_mixed.ok().and_then(Result::ok);
-    parse_playlist(&data?, &session.username(), is_mixed)
+    let mut mix = pin!(fetch_is_mixed(session, uri));
+    let mut early = None;
+    let data = {
+        let mut ask = pin!(ask);
+        loop {
+            tokio::select! {
+                data = &mut ask => break data?,
+                answer = &mut mix, if early.is_none() => early = Some(answer),
+            }
+        }
+    };
+    let mut playlist = parse_playlist(&data, &session.username())?;
+    if playlist.can_mix {
+        let answer = match early {
+            Some(answer) => answer,
+            None => match tokio::time::timeout(MIX_GRACE, mix).await {
+                Ok(answer) => answer,
+                Err(_) => Err(anyhow!("Spotify did not answer in time")),
+            },
+        };
+        playlist.is_mixed = answer
+            .inspect_err(|err| log::warn!("Could not find out whether a playlist is mixed: {err}"))
+            .ok();
+    }
+    Ok(playlist)
 }
 
 /// The albums and artists the account keeps.
@@ -571,12 +594,8 @@ fn parse_album(data: &Value) -> Result<AlbumDetails, ServiceError> {
     })
 }
 
-/// `is_mixed` is `None` if nobody knows. Then there is nothing to switch.
-fn parse_playlist(
-    data: &Value,
-    username: &str,
-    is_mixed: Option<bool>,
-) -> Result<PlaylistDetails, ServiceError> {
+/// Everything but whether it is mixed, which is not in there.
+fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, ServiceError> {
     let playlist = found(data, "/playlistV2")?;
     let mut card = playlist_card(playlist, username).ok_or(ServiceError::NotFound)?;
     card.total_songs = at(playlist, "/content/totalCount").as_i64();
@@ -588,8 +607,8 @@ fn parse_playlist(
         is_public: text(playlist, "/basePermission") != Some("BLOCKED"),
         is_shared: at(playlist, "/members/totalCount").as_i64().unwrap_or(1) > 1,
         followers: at(playlist, "/followers").as_i64(),
-        is_mixed: is_mixed
-            .filter(|_| at(playlist, "/currentUserCapabilities/canMixPlaylist") == true),
+        is_mixed: None,
+        can_mix: at(playlist, "/currentUserCapabilities/canMixPlaylist") == true,
     })
 }
 
@@ -957,27 +976,23 @@ mod tests {
     #[test]
     fn a_playlist_says_whose_it_is() {
         let data = sample(include_str!("samples/playlist.json"));
-        let playlist = parse_playlist(&data, "someone", Some(true)).expect("playlist");
+        let playlist = parse_playlist(&data, "someone").expect("playlist");
         assert_eq!(playlist.card.total_songs, Some(50));
         assert!(!playlist.card.is_own && !playlist.card.can_edit);
         assert!(playlist.is_public && !playlist.is_shared);
         assert_eq!(playlist.followers, Some(33_377_509));
         assert_eq!(playlist.description.as_deref(), Some("The hottest 50. Cover: ASHE"));
 
-        assert!(parse_playlist(&data, "sam", None).expect("playlist").card.is_own);
+        assert!(parse_playlist(&data, "sam").expect("playlist").card.is_own);
     }
 
     #[test]
     fn mix_can_only_be_switched_where_spotify_allows_it() {
         let mut data = sample(include_str!("samples/playlist.json"));
-        let read = |data: &Value, is_mixed| {
-            parse_playlist(data, "sam", is_mixed).expect("playlist").is_mixed
-        };
-        assert_eq!(read(&data, Some(true)), None);
+        let can_mix = |data: &Value| parse_playlist(data, "sam").expect("playlist").can_mix;
+        assert!(!can_mix(&data));
         data["playlistV2"]["currentUserCapabilities"]["canMixPlaylist"] = json!(true);
-        assert_eq!(read(&data, Some(true)), Some(true));
-        assert_eq!(read(&data, Some(false)), Some(false));
-        assert_eq!(read(&data, None), None);
+        assert!(can_mix(&data));
     }
 
     #[test]
