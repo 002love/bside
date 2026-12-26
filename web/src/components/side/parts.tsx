@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { CoverArt } from '@/components/CoverArt';
+import { DjCoverArt } from '@/components/DjCoverArt';
 import { RowSaveButton } from '@/components/library/edit/SaveButton';
-import { cn } from '@/lib/utils';
+import { cn, isDjVoiceClip } from '@/lib/utils';
 
 export const SONG_ROW_PX = 50;
 
@@ -84,13 +85,17 @@ export function SongRow({
 }) {
   const content = (
     <>
-      <CoverArt
-        src={coverUrl}
-        alt=""
-        size="sm"
-        disableCrossfade
-        className="h-[38px] w-[38px] rounded-[4px]"
-      />
+      {isDjVoiceClip(uri) && !coverUrl ? (
+        <DjCoverArt simplified className="h-[38px] w-[38px] shrink-0 rounded-[4px]" />
+      ) : (
+        <CoverArt
+          src={coverUrl}
+          alt=""
+          size="sm"
+          disableCrossfade
+          className="h-[38px] w-[38px] rounded-[4px]"
+        />
+      )}
       <span className="min-w-0 flex-1 text-[14px] leading-[1.35]">
         <span className="block truncate text-white">{name}</span>
         <span className="block truncate text-[13px] text-[var(--ink-body)]">{artist}</span>

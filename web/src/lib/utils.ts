@@ -114,6 +114,11 @@ export function formatContextLabel(type: string | null | undefined): string {
 }
 
 const SPOTIFY_DJ_PLAYLIST_ID = '37i9dqzf1eykqdzj48dyyq';
+const SPOTIFY_VOICE_CLIP_PREFIX = 'spotify:media:';
+
+export function isDjVoiceClip(uri?: string | null): boolean {
+  return (uri ?? '').trim().toLowerCase().startsWith(SPOTIFY_VOICE_CLIP_PREFIX);
+}
 
 export function isLikedSongsContext(
   contextType?: string | null,

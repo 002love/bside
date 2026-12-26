@@ -23,6 +23,8 @@ export interface TreeRowProps {
   /** The player plays from it. */
   isSource: boolean;
   isPlaying: boolean;
+  /** The DJ is actively speaking a voice break. */
+  isSpeaking?: boolean;
   /** Pressing its cover starts or pauses playback. */
   canPlay: boolean;
   /** It is in the hand, or in the folder that is. */
@@ -46,6 +48,7 @@ export const TreeRow = memo(function TreeRow({
   hasMenu,
   isSource,
   isPlaying,
+  isSpeaking = false,
   canPlay,
   isHeld,
   takesIn,
@@ -98,7 +101,7 @@ export const TreeRow = memo(function TreeRow({
           className="group/row relative flex h-full cursor-pointer items-center justify-center"
         >
           <span className={cn('rounded-[9px] p-1', plate)}>
-            <RowArt row={row} className="h-[42px] w-[42px]" />
+            <RowArt row={row} isSpeaking={isSpeaking} className="h-[42px] w-[42px]" />
           </span>
           {isSource && <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />}
         </div>
@@ -116,7 +119,13 @@ export const TreeRow = memo(function TreeRow({
         isHeld && 'opacity-40',
       )}
     >
-      <RowCover row={row} isOn={isOn} canPlay={canPlay} onPlay={onPlay} />
+      <RowCover
+        row={row}
+        isOn={isOn}
+        isSpeaking={isSpeaking}
+        canPlay={canPlay}
+        onPlay={onPlay}
+      />
       <span className="min-w-0 flex-1 leading-[1.4]">
         <span className="block truncate text-[14px] text-white">{row.name}</span>
         {row.detail && (
@@ -145,24 +154,42 @@ export const TreeRow = memo(function TreeRow({
   );
 });
 
-function RowArt({ row, className }: { row: PanelRow; className: string }) {
+function RowArt({
+  row,
+  isSpeaking,
+  className,
+}: {
+  row: PanelRow;
+  isSpeaking: boolean;
+  className: string;
+}) {
   if (row.kind === 'mood') return <MoodRecord mood={row.mood} isSmall className={className} />;
-  return <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className={className} />;
+  return (
+    <ThingArt
+      kind={row.kind}
+      imageUrl={row.imageUrl}
+      isSmall
+      speaking={row.kind === 'dj' && isSpeaking}
+      className={className}
+    />
+  );
 }
 
 /** The cover, with a play sign over it under the pointer when pressing it starts playback. */
 function RowCover({
   row,
   isOn,
+  isSpeaking,
   canPlay,
   onPlay,
 }: {
   row: PanelRow;
   isOn: boolean;
+  isSpeaking: boolean;
   canPlay: boolean;
   onPlay: (row: PanelRow) => void;
 }) {
-  const art = <RowArt row={row} className="h-[38px] w-[38px]" />;
+  const art = <RowArt row={row} isSpeaking={isSpeaking} className="h-[38px] w-[38px]" />;
   if (!canPlay) return art;
   const Icon = isOn ? PauseIcon : PlayIcon;
   const label = `${isOn ? 'Pause' : 'Play'} ${row.name}`;

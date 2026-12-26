@@ -36,10 +36,12 @@ export function DjTurnView({
 }) {
   const { selfUri } = useLibraryNav();
   const { avatarMap } = useLibraryPeople();
+  const { isDjSpeaking } = usePlay();
   const face = selfUri ? avatarMap[selfUri] : undefined;
   const { asked, says, songs, problem, is_waiting: isWaiting } = turn;
   const mood = moodOfTurn(turn, moods);
   const isSearching = isWaiting && says === null && songs.length === 0;
+  const isSpeaking = isLast && (isWaiting || isDjSpeaking);
   const words = says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
   return (
     <article className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 gap-y-4">
@@ -61,7 +63,7 @@ export function DjTurnView({
           </p>
         </>
       )}
-      <DjCoverArt simplified className="mt-1 h-7 w-7 rounded-[4px]" />
+      <DjCoverArt simplified speaking={isSpeaking} className="mt-1 h-7 w-7 rounded-[4px]" />
       <div className="min-w-0">
         {words !== null && (
           <p

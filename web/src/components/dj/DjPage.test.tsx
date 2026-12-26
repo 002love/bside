@@ -9,6 +9,7 @@ import { question } from '@/components/library/edit/dialogs';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { clearResourceCache } from '@/lib/resourceCache';
+import { putStreamedTalk } from '@/lib/djApi';
 import { DJ_URI } from '@/types/library';
 import type { DjTalk } from '@/types/dj';
 import { DjPage } from './DjPage';
@@ -67,6 +68,8 @@ const send = () =>
 beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
   vi.clearAllMocks();
+  player.isPlaying = true;
+  player.isPaused = false;
   player.track = null;
   player.context = null;
   talk = { turns: [], moods: [ready('Night drive'), ready('Workout')], takes_pictures: true };
@@ -160,6 +163,25 @@ describe('the talk', () => {
     expect(sent).toEqual([]);
     await press('Play 1b by SZA');
     expect(player.play).toHaveBeenCalledWith({ track_uri: song('1b').uri });
+  });
+
+  it('animates the DJ icon on the latest turn while waiting or speaking a voice clip', async () => {
+    talk.turns = [turn(1), turn(2, { is_waiting: true, says: null, songs: [] })];
+    await show();
+    const icons = () => [...host.querySelectorAll('article svg.dj-orb')];
+    expect(icons().map((svg) => svg.getAttribute('data-speaking'))).toEqual([null, 'true']);
+
+    talk.turns = [turn(1), turn(2)];
+    player.track = { uri: 'spotify:media:dj-intro' };
+    player.isPlaying = true;
+    player.isPaused = false;
+    await act(async () => putStreamedTalk(talk));
+    await show();
+    expect(icons().map((svg) => svg.getAttribute('data-speaking'))).toEqual([null, 'true']);
+
+    player.isPaused = true;
+    await show();
+    expect(icons().map((svg) => svg.getAttribute('data-speaking'))).toEqual([null, null]);
   });
 
   it('says why there is no answer, and asks once more', async () => {

@@ -78,7 +78,7 @@ export function LibraryList({
   onMenu: (row: ListRow, place: { x: number; y: number }) => void;
 }) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying } = usePlay();
+  const { isFrom, isPlaying, isDjSpeaking } = usePlay();
   return (
     <VirtualList
       items={rows}
@@ -95,6 +95,7 @@ export function LibraryList({
             row={row}
             likedTotal={likedTotal}
             isOn={isSource && isPlaying}
+            isSpeaking={item.type === 'dj' && isDjSpeaking}
             onOpen={open}
             onMenu={onMenu}
           />
@@ -108,6 +109,7 @@ const Row = memo(function Row({
   row,
   likedTotal,
   isOn,
+  isSpeaking,
   onOpen,
   onMenu,
 }: {
@@ -115,6 +117,7 @@ const Row = memo(function Row({
   likedTotal: number | null;
   /** Music comes from it right now. */
   isOn: boolean;
+  isSpeaking: boolean;
   onOpen: (uri: string) => void;
   onMenu: (row: ListRow, place: { x: number; y: number }) => void;
 }) {
@@ -135,7 +138,14 @@ const Row = memo(function Row({
       style={{ paddingLeft: Math.min(row.depth, MOST_INDENTS) * INDENT }}
       className="flex h-full w-full cursor-pointer items-center gap-3.5 text-left select-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none focus-visible:ring-inset active:opacity-70"
     >
-      <ThingArt kind={kind} imageUrl={imageUrl} isStill isSmall className="h-12 w-12" />
+      <ThingArt
+        kind={kind}
+        imageUrl={imageUrl}
+        isStill
+        isSmall
+        speaking={isSpeaking}
+        className="h-12 w-12"
+      />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[16px] leading-[22px] text-white">{name}</span>
         <span className="block truncate text-[14px] leading-[19px] text-[var(--ink-secondary)]">

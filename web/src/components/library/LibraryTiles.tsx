@@ -14,6 +14,7 @@ import {
 import { ThingArt } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
 import { usePlay } from '@/components/library/usePlay';
+import { LikedHeart, LIKED_TILE_GRADIENT } from '@/components/LikedCoverArt';
 import { PixelEq } from '@/components/PixelEq';
 import { allPlaylists, isSongList, playlistSongsUrl } from '@/lib/libraryApi';
 import { cn } from '@/lib/utils';
@@ -33,7 +34,8 @@ export function LikedTile({ total, menu }: { total: number | null; menu: MenuHan
       <button type="button" onClick={() => open(LIKED_SONGS_URI)} className={TILE_OPEN}>
         <span
           className={cn(
-            'relative flex h-[var(--tile)] items-end justify-between gap-4 rounded-[4px] bg-[#4a3a86] p-5 @3xl:p-6',
+            'relative flex h-[var(--tile)] items-end justify-between gap-4 rounded-[4px] p-5 @3xl:p-6',
+            LIKED_TILE_GRADIENT,
             COVER_FOCUS,
           )}
         >
@@ -50,10 +52,7 @@ export function LikedTile({ total, menu }: { total: number | null; menu: MenuHan
               </span>
             )}
           </span>
-          <ThingArt
-            kind="liked"
-            className="h-10 w-10 bg-transparent @3xl:h-12 @3xl:w-12 [&_svg]:h-full [&_svg]:w-full"
-          />
+          <LikedHeart className="h-10 w-10 shrink-0 text-white @3xl:h-12 @3xl:w-12" />
           <TileShade />
         </span>
         <span className="mt-3 block h-10 truncate text-[14px] leading-5 text-[var(--ink-secondary)]">

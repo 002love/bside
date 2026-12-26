@@ -33,7 +33,7 @@ export interface TileProps {
 export function Tile({ uri, kind, name, detail, imageUrl, artists, playlist }: TileProps) {
   const { open } = useLibraryNav();
   const { menuOf, menu } = useEntryMenu();
-  const { isFrom, isPlaying, playThing } = usePlay();
+  const { isFrom, isPlaying, isDjSpeaking, playThing } = usePlay();
   const isPlayingThis = isPlaying && isFrom(uri);
   const isRound = kind === 'artist';
   const tile = (
@@ -50,7 +50,13 @@ export function Tile({ uri, kind, name, detail, imageUrl, artists, playlist }: T
     >
       <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
         <span className={cn('relative block rounded-[4px]', isRound && 'rounded-full', COVER_FOCUS)}>
-          <ThingArt kind={kind} imageUrl={imageUrl} isStill className="aspect-square w-full" />
+          <ThingArt
+            kind={kind}
+            imageUrl={imageUrl}
+            isStill
+            speaking={kind === 'dj' && isDjSpeaking}
+            className="aspect-square w-full"
+          />
           <TileShade className={isRound ? 'rounded-full' : undefined} />
           <TileFaces uri={uri} />
         </span>
