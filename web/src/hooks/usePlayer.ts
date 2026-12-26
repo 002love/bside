@@ -883,6 +883,18 @@ export function usePlayerClockSnapshot(): PlayerSnapshot | null {
 }
 
 /**
+ * Says where the song is at the moment it is called. For whoever only needs that now and then: it
+ * NEVER re-renders, and is exact, which the `snapshot` of `usePlayerState` is not.
+ */
+export function usePlayerPositionNow(): () => number {
+  const source = useContext(PlayerClockSourceContext);
+  if (!source) {
+    throw new Error('usePlayerPositionNow must be used within a PlayerProvider');
+  }
+  return useCallback(() => computeInterpolatedPositionMs(source.getSnapshot()), [source]);
+}
+
+/**
  * Subscribe ONLY to the interpolated playback clock (`positionMs`, `durationMs`, `progress`).
  */
 export function usePlayerProgress(): PlayerProgress {

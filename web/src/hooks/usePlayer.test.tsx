@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PlayerProvider,
   usePlayerClockSnapshot,
+  usePlayerPositionNow,
   usePlayerProgress,
   usePlayerState,
 } from './usePlayer';
@@ -373,9 +374,11 @@ describe('PlayerProvider context split', () => {
       activeIndex: -1,
     };
     let seekFn!: (ms: number) => Promise<unknown>;
+    let positionNow!: () => number;
 
     function StateConsumer() {
       const state = usePlayerState();
+      positionNow = usePlayerPositionNow();
       stateRenders += 1;
       latest.stateSnapshot = state.snapshot;
       seekFn = state.seek;
@@ -476,6 +479,7 @@ describe('PlayerProvider context split', () => {
     expect(stateRenders).toBe(stateRendersBeforeSse);
     expect(clockRenders).toBe(clockRendersBeforeSse + 1);
     expect(latest.clockSnapshot?.position_ms).toBe(21_000);
+    expect(positionNow()).toBe(21_000);
     expect(latest.activeIndex).toBe(1);
 
     // 4. Same-track restart to 0:00 via SSE (even if followed by playing forward and restarting at 0:00 again):

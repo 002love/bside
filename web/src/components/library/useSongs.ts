@@ -19,6 +19,7 @@ import {
   readFirst,
   readPart,
   songsOf,
+  untunedParts,
   type Readings,
 } from '@/components/library/songReadings';
 import type { Answer } from '@/components/library/useAnswer';
@@ -65,6 +66,9 @@ function begin(owner: string, url: string): Held {
   const readings = first ? readFirst(NO_READINGS, first, EARLIER) : NO_READINGS;
   return { ...readings, owner, error: null };
 }
+
+/** By then the server asks Spotify again for a tempo and key that did not come. */
+const TUNINGS_LATER_MS = 20_000;
 
 /** After so long without another key, a row has arrived. */
 const ARRIVED_MS = 450;
@@ -150,6 +154,15 @@ export function useSongs(uri: string): Songs {
     loader.current?.want([...wanted.current.offsets].filter(isMissing).reverse());
   }, [reading, owner]);
   useEffect(loadWanted, [loadWanted]);
+
+  // Once for the same parts: there are songs that Spotify knows nothing about.
+  const untuned = useMemo(() => (reading ? untunedParts(reading).join() : ''), [reading]);
+  useEffect(() => {
+    if (untuned === '') return;
+    const readAgain = () => loader.current?.want(untuned.split(',').map(Number));
+    const timer = window.setTimeout(readAgain, TUNINGS_LATER_MS);
+    return () => window.clearTimeout(timer);
+  }, [untuned, readingId]);
 
   const songs = useMemo(
     () => songsOf({ shown: held.shown, next: null, edits: held.edits }),

@@ -18,15 +18,17 @@ const player = vi.hoisted(() => ({
   isPlaying: true,
   isPaused: false,
   isBuffering: false,
-  snapshot: null as { position_ms: number } | null,
+  position: 0,
   track: null as { uri: string } | null,
   context: null as { uri: string } | null,
   play: vi.fn(),
   togglePlay: vi.fn(),
   addToQueue: vi.fn(),
 }));
+const positionNow = vi.hoisted(() => () => player.position);
 vi.mock('@/headless', () => ({
   usePlayerState: () => player,
+  usePlayerPositionNow: () => positionNow,
   useListenAlongState: () => ({ isFollowing: () => false }),
 }));
 
@@ -72,7 +74,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   player.isPlaying = true;
   player.isPaused = false;
-  player.snapshot = null;
+  player.position = 0;
   player.track = null;
   player.context = null;
   talk = { turns: [], moods: [ready('Night drive'), ready('Workout')], takes_pictures: true };
@@ -358,12 +360,11 @@ describe('the talk', () => {
       );
     talk.turns = [{ ...waiting, songs: [song('1a')] }];
     player.track = { uri: 'spotify:media:1a' };
-    player.snapshot = { position_ms: 0 };
     await show();
     const words = starts('.dj-word');
     expect(starts('.dj-cover-named')).toEqual([words[2]]);
 
-    player.snapshot = { position_ms: 700 };
+    player.position = 700;
     talk.turns = [{ ...waiting, songs: [song('1a'), song('1b')] }];
     await act(async () => putStreamedTalk({ ...talk }));
     // What is there already goes on by itself.

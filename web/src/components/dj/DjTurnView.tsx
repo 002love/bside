@@ -23,6 +23,7 @@ import { PixelEq } from '@/components/PixelEq';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { UserAvatar } from '@/components/UserAvatar';
+import { usePlayerPositionNow } from '@/headless';
 import { cn } from '@/lib/utils';
 import type { DjMood, DjTurn } from '@/types/dj';
 import { DJ_URI, type Song } from '@/types/library';
@@ -208,9 +209,9 @@ function SpokenWords({
 
 /** Where the clip is when this comes up. From there on the page counts by itself. */
 function usePlaceInClip(voice: Voice | null): number {
-  // Everything else about the voice changes while it speaks.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => voice?.at() ?? 0, [voice?.starts]);
+  const positionNow = usePlayerPositionNow();
+  const starts = voice?.starts;
+  return useMemo(() => (starts ? positionNow() : 0), [starts, positionNow]);
 }
 
 /** Less than 0 for what was said before it came up. */

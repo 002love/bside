@@ -53,6 +53,8 @@ const SHELF_KEY: &str = "library_shelf:";
 const MAX_SONGS: usize = 20_000;
 /// Longer than this no list waits for the tempo and key of its songs.
 const TUNINGS_TIMEOUT: Duration = Duration::from_secs(3);
+/// After a failure they are left out for so long. The page asks again a little later than that.
+const TUNINGS_PAUSE: Duration = Duration::from_secs(15);
 /// Names of people who added songs are only looked up while there are few of them.
 const MAX_NAMES: usize = 20;
 
@@ -99,7 +101,8 @@ pub trait LibrarySource: Send + Sync {
     /// All rows of a playlist, or of Liked Songs with the latest first.
     fn rows(&self, uri: String) -> Answer<'_, Vec<Row>>;
     fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>>;
-    /// The tempo and key of songs, if `songs` do not have them already.
+    /// The tempo and key of songs, if `songs` do not have them already. Empty where Spotify knows
+    /// nothing, and without the songs for which something went wrong.
     fn tunings(&self, _uris: Vec<String>) -> Answer<'_, HashMap<String, Tuning>> {
         Box::pin(std::future::ready(Ok(HashMap::new())))
     }
@@ -175,7 +178,7 @@ pub struct LibraryView {
 #[derive(Default)]
 struct KnownTunings {
     of: HashMap<String, Tuning>,
-    /// Songs that Spotify said nothing about, and until when that is good enough.
+    /// Songs without an answer, and when to ask about them again.
     unknown: HashMap<String, Instant>,
     /// Spotify did not answer, so nothing is asked until then.
     pause_until: Option<Instant>,
@@ -633,21 +636,23 @@ impl LibraryHub {
                     known.of.clear();
                     known.unknown.clear();
                 }
-                let until = Instant::now() + HOUR;
+                let now = Instant::now();
                 for uri in missing {
-                    match fetched.remove(&uri).filter(|it| *it != Tuning::default()) {
-                        Some(tuning) => {
+                    let pause = match fetched.remove(&uri) {
+                        Some(tuning) if tuning != Tuning::default() => {
                             known.of.insert(uri, tuning);
+                            continue;
                         }
-                        None => {
-                            known.unknown.insert(uri, until);
-                        }
-                    }
+                        // Spotify does not know it.
+                        Some(_) => HOUR,
+                        None => TUNINGS_PAUSE,
+                    };
+                    known.unknown.insert(uri, now + pause);
                 }
             }
             Ok(Err(_)) | Err(_) => {
                 log::warn!("Spotify did not say the tempo and key of songs");
-                known.pause_until = Some(Instant::now() + MINUTE);
+                known.pause_until = Some(Instant::now() + TUNINGS_PAUSE);
             }
         }
         uris.iter()

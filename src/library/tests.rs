@@ -225,10 +225,13 @@ impl LibrarySource for FakeSource {
         let Some(bpm) = *self.tempo.lock().expect("tempo") else {
             return Box::pin(std::future::pending());
         };
-        // It does not know the second song.
-        let known = uris.into_iter().filter(|uri| !uri.ends_with(":b"));
-        let tuning = Tuning { bpm: Some(bpm), key: None };
-        let tunings = known.map(|uri| (uri, tuning.clone())).collect();
+        // It does not know the second song, and fails at a third one.
+        let answered = uris.into_iter().filter(|uri| !uri.ends_with(":gone"));
+        let tuning = |uri: &str| Tuning {
+            bpm: (!uri.ends_with(":b")).then_some(bpm),
+            key: None,
+        };
+        let tunings = answered.map(|uri| (uri.clone(), tuning(&uri))).collect();
         Box::pin(std::future::ready(Ok(tunings)))
     }
 
@@ -751,6 +754,12 @@ async fn songs_are_shown_without_a_tempo_that_does_not_come_and_get_it_later() {
     }
     assert_eq!(tempos().await, [Some(120), None]);
     assert_eq!(asked(), ["spotify:track:b"]);
+
+    // One that failed has not to wait as long as one that Spotify does not know.
+    hub.playlist_songs("spotify:playlist:shared", 0, 2).await.expect("songs");
+    let known = hub.tunings.lock().expect("tunings");
+    let asks_soon = |uri: &str| known.unknown[uri] < Instant::now() + MINUTE;
+    assert!(asks_soon("spotify:track:gone") && !asks_soon("spotify:track:b"));
 }
 
 #[tokio::test]

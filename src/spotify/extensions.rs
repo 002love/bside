@@ -1,9 +1,9 @@
 //! Small facts that Spotify keeps next to a song or a playlist: how fast a song is and in which
 //! key, and whether there is a Smart Shuffle for a playlist.
 //!
-//! One request asks about many things at once. What Spotify has no answer for is left out.
+//! One request asks about many things at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -46,6 +46,8 @@ pub async fn fetch_smart_shuffle(session: &Session, context_uri: &str) -> Result
         .map_or_else(|| Ok(SmartShuffle::default()), |answer| parse_smart_shuffle(answer))
 }
 
+/// Without the songs for which something went wrong at Spotify. Those it does not know have an empty
+/// tuning.
 pub(super) async fn fetch_tunings(
     session: &Session,
     song_uris: &[String],
@@ -57,6 +59,7 @@ pub(super) async fn fetch_tunings(
         .collect())
 }
 
+/// What Spotify says about each of them. See `read_answers`.
 async fn fetch(session: &Session, kind: i32, uris: &[String]) -> Result<HashMap<String, Vec<u8>>> {
     let entity_request = uris
         .iter()
@@ -77,35 +80,40 @@ async fn fetch(session: &Session, kind: i32, uris: &[String]) -> Result<HashMap<
     let answer = tokio::time::timeout(REQUEST_TIMEOUT, answer)
         .await
         .map_err(|_| anyhow!("Spotify did not answer in time"))??;
-    read_answers(answer, kind)
+    read_answers(answer, kind, uris)
 }
 
-/// Fails if nothing came because something went wrong at Spotify, which is not the same as Spotify
-/// knowing nothing.
-fn read_answers(answer: BatchedExtensionResponse, kind: i32) -> Result<HashMap<String, Vec<u8>>> {
+/// The answers about `uris`. Empty where Spotify knows nothing, and left out where something went
+/// wrong there, so that nobody takes that for an answer. It fails if that is so for all of them.
+fn read_answers(
+    answer: BatchedExtensionResponse,
+    kind: i32,
+    uris: &[String],
+) -> Result<HashMap<String, Vec<u8>>> {
+    let is_failure = |status: i32| status == 429 || status >= 500;
     let mut found = HashMap::new();
-    let mut failure = None;
-    let mut look_at = |status: i32| {
-        if status == 429 || status >= 500 {
-            failure = Some(status);
-        }
-        matches!(status, 0 | 200)
-    };
+    let mut failed = HashSet::new();
     let lists = answer.extended_metadata.into_iter();
     for list in lists.filter(|list| list.extension_kind.value() == kind) {
-        look_at(list.header.provider_error_status);
+        if is_failure(list.header.provider_error_status) {
+            failed.extend(uris.iter().cloned());
+        }
         for one in list.extension_data {
-            if let (true, Some(answer)) =
-                (look_at(one.header.status_code), one.extension_data.into_option())
-            {
+            let status = one.header.status_code;
+            if is_failure(status) {
+                failed.insert(one.entity_uri);
+            } else if let (0 | 200, Some(answer)) = (status, one.extension_data.into_option()) {
                 found.insert(one.entity_uri, answer.value);
             }
         }
     }
-    match failure {
-        Some(status) if found.is_empty() => Err(anyhow!("Spotify answered with {status}")),
-        _ => Ok(found),
+    for uri in uris.iter().filter(|uri| !failed.contains(*uri)) {
+        found.entry(uri.clone()).or_default();
     }
+    if found.is_empty() && !failed.is_empty() {
+        return Err(anyhow!("Something went wrong at Spotify"));
+    }
+    Ok(found)
 }
 
 /// `SmartShuffle { enabled = 1, uri = 2 }`.
@@ -251,15 +259,17 @@ mod tests {
                 extended_metadata: vec![list],
                 ..Default::default()
             };
-            read_answers(answer, AUDIO_ATTRIBUTES).ok().map(|found| found.len())
+            let asked = ["a", "b"].map(str::to_string);
+            let found = read_answers(answer, AUDIO_ATTRIBUTES, &asked).ok()?;
+            Some(asked.map(|uri| found.get(&uri).map(Vec::len)))
         };
-        assert_eq!(answer(0, &[("a", 200), ("b", 404)]), Some(1));
-        assert_eq!(answer(0, &[("a", 404)]), Some(0));
-        assert_eq!(answer(0, &[]), Some(0));
+        assert_eq!(answer(0, &[("a", 200), ("b", 404)]), Some([Some(1), Some(0)]));
+        assert_eq!(answer(0, &[]), Some([Some(0), Some(0)]));
         // What came is good, whatever happened to the rest.
-        assert_eq!(answer(0, &[("a", 200), ("b", 503)]), Some(1));
-        assert_eq!(answer(0, &[("a", 503)]), None);
-        assert_eq!(answer(0, &[("a", 429), ("b", 404)]), None);
+        assert_eq!(answer(0, &[("a", 200), ("b", 503)]), Some([Some(1), None]));
+        assert_eq!(answer(500, &[("a", 200)]), Some([Some(1), None]));
+        assert_eq!(answer(0, &[("a", 429), ("b", 404)]), Some([None, Some(0)]));
+        assert_eq!(answer(0, &[("a", 503), ("b", 503)]), None);
         assert_eq!(answer(500, &[]), None);
     }
 

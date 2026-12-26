@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { saidIn, wordsOf, wordStarts, type Said } from '@/components/dj/voice';
 import { usePlayerState } from '@/headless';
-import { computeInterpolatedPositionMs } from '@/lib/playerApi';
 import { isDjVoiceClip } from '@/lib/utils';
 import type { DjTurn } from '@/types/dj';
 
@@ -11,14 +10,12 @@ export interface Voice {
   words: readonly string[];
   /** When each word begins in the clip, in milliseconds. */
   starts: readonly number[];
-  /** Where the clip is right now. */
-  at: () => number;
   isPaused: boolean;
 }
 
 /** Whether the DJ talks right now, and what of a turn it says if that is known already. */
 export function useVoice(turn: DjTurn): { isTalking: boolean; voice: Voice | null } {
-  const { track, snapshot, durationMs, isPlaying, isPaused, isBuffering } = usePlayerState();
+  const { track, durationMs, isPlaying, isPaused, isBuffering } = usePlayerState();
   const clipUri = track && isDjVoiceClip(track.uri) ? track.uri : null;
   const heard = clipUri === null ? null : saidIn(clipUri, turn);
   // Its next words can be a moment late. The first ones are not said twice because of that.
@@ -36,12 +33,6 @@ export function useVoice(turn: DjTurn): { isTalking: boolean; voice: Voice | nul
   }, [clipUri, text]);
   return {
     isTalking: clipUri !== null,
-    voice: said &&
-      spoken && {
-        said,
-        ...spoken,
-        at: () => computeInterpolatedPositionMs(snapshot),
-        isPaused: !isPlaying || isPaused || isBuffering,
-      },
+    voice: said && spoken && { said, ...spoken, isPaused: !isPlaying || isPaused || isBuffering },
   };
 }

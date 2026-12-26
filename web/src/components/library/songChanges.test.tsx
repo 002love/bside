@@ -18,6 +18,8 @@ const START = '400 401 402 403 404 405 406 407 408 409 410 411';
 
 let rows: string[];
 let refused: string | null;
+/** The songs whose tempo Spotify says. */
+let tuned: (id: string) => boolean;
 let asked: string[];
 let list: Songs;
 /** Every order that was on the screen, without repetitions. */
@@ -62,6 +64,7 @@ beforeEach(async () => {
   clearResourceCache();
   rows = Array.from({ length: 450 }, (_, index) => String(index));
   refused = null;
+  tuned = () => false;
   asked = [];
   seen = [];
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -69,7 +72,9 @@ beforeEach(async () => {
     if (init?.method !== 'POST') {
       const offset = Number(searchParams.get('offset'));
       asked.push(String(offset));
-      const items = rows.slice(offset, offset + 200).map((id) => testSong(id));
+      const items = rows
+        .slice(offset, offset + 200)
+        .map((id) => testSong(id, { bpm: tuned(id) ? 120 : undefined }));
       const body = { items, offset, total: rows.length };
       await new Promise((resolve) => setTimeout(resolve, SLOW));
       init?.signal?.throwIfAborted();
@@ -132,6 +137,21 @@ describe('changing a long playlist', () => {
     expect(seen).toEqual([START]);
     await wait(SLOW);
     expect(seen).toEqual([START, '401 402 403 404 405 406 407 408 409 410 411 412']);
+  });
+
+  it('reads parts again once whose tempo came too late', async () => {
+    tuned = (id) => Number(id) < 200;
+    await act(async () => list.retry());
+    await wait(SLOW);
+    asked = [];
+    tuned = (id) => id !== '405';
+    await wait(20_000 + SLOW);
+    expect(asked).toEqual(['400']);
+    expect(list.songs?.[400]?.bpm).toBe(120);
+    // The last one has none.
+    await wait(60_000);
+    expect(asked).toEqual(['400']);
+    expect(seen).toEqual([START]);
   });
 
   it('goes back when a change is refused, and says why', async () => {
