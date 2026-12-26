@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use serde::Deserialize;
 
-use crate::update::{InstallRefused, UpdateHub, UpdateSettingsPatch, UpdateStatus};
+use crate::update::{
+    InstallRefused, UpdateHub, UpdateNotesResponse, UpdateSettingsPatch, UpdateStatus,
+};
 use crate::web::error::{ApiError, internal_error};
 
 type ApiResult = Result<Json<UpdateStatus>, (StatusCode, Json<ApiError>)>;
@@ -52,7 +55,7 @@ pub(in crate::web) async fn api_update_check(State(updates): State<Arc<UpdateHub
 }
 
 pub(in crate::web) async fn api_update_install(State(updates): State<Arc<UpdateHub>>) -> ApiResult {
-    match updates.request_install() {
+    match updates.begin_install().await {
         Ok(()) | Err(InstallRefused::AlreadyRunning) => Ok(Json(updates.status())),
         Err(InstallRefused::NothingNew) => Err(refused(
             StatusCode::CONFLICT,
@@ -65,4 +68,19 @@ pub(in crate::web) async fn api_update_install(State(updates): State<Arc<UpdateH
             "This bside cannot replace itself",
         )),
     }
+}
+
+#[derive(Default, Deserialize)]
+pub(in crate::web) struct UpdateNotesQuery {
+    #[serde(default)]
+    pub passive: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub(in crate::web) async fn api_update_notes(
+    State(updates): State<Arc<UpdateHub>>,
+    Query(query): Query<UpdateNotesQuery>,
+) -> Json<UpdateNotesResponse> {
+    Json(updates.notes(query.passive, query.force).await)
 }

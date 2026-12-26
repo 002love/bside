@@ -238,3 +238,170 @@ fn only_an_installed_desktop_app_replaces_itself() {
     });
     assert_eq!(app.request_install(), Ok(()), "can be tried again");
 }
+
+#[test]
+fn reconcile_startup_distinguishes_fresh_upgrade_app_update_and_downgrade() {
+    let current = Version::parse("0.38.0").unwrap();
+    let now = 1_000_000;
+
+    // Fresh install: nothing stored -> marked seen, no notice.
+    let mut fresh = Stored::default();
+    assert!(reconcile_startup(&mut fresh, current, now));
+    assert_eq!(fresh.last_run_version.as_deref(), Some("0.38.0"));
+    assert_eq!(fresh.seen_notes_version.as_deref(), Some("0.38.0"));
+    assert_eq!(fresh.updated_at_ms, None);
+    assert!(!fresh.updated_by_app);
+
+    // First release with this feature: earlier check existed, no last_run_version -> quiet notice.
+    let mut legacy = Stored {
+        checked_at_ms: Some(500_000),
+        latest: Some("0.37.0".into()),
+        ..Stored::default()
+    };
+    assert!(reconcile_startup(&mut legacy, current, now));
+    assert_eq!(legacy.last_run_version.as_deref(), Some("0.38.0"));
+    assert_eq!(legacy.updated_from, None);
+    assert_eq!(legacy.updated_at_ms, Some(now));
+    assert!(!legacy.updated_by_app);
+    assert_eq!(legacy.seen_notes_version, None);
+
+    // Upgrade after pressing Update in desktop app -> auto-open eligible, flag consumed.
+    let mut app_upgrade = Stored {
+        last_run_version: Some("0.37.0".into()),
+        update_pressed: true,
+        ..Stored::default()
+    };
+    assert!(reconcile_startup(&mut app_upgrade, current, now));
+    assert_eq!(app_upgrade.updated_from.as_deref(), Some("0.37.0"));
+    assert_eq!(app_upgrade.updated_at_ms, Some(now));
+    assert!(app_upgrade.updated_by_app);
+    assert!(!app_upgrade.update_pressed);
+
+    // CLI/Docker upgrade (update_pressed false) -> quiet notice only.
+    let mut cli_upgrade = Stored {
+        last_run_version: Some("0.37.0".into()),
+        ..Stored::default()
+    };
+    assert!(reconcile_startup(&mut cli_upgrade, current, now));
+    assert_eq!(cli_upgrade.updated_from.as_deref(), Some("0.37.0"));
+    assert!(!cli_upgrade.updated_by_app);
+
+    // Downgrade -> clears notice state.
+    let mut downgrade = Stored {
+        last_run_version: Some("0.39.0".into()),
+        updated_from: Some("0.38.0".into()),
+        updated_at_ms: Some(now),
+        updated_by_app: true,
+        ..Stored::default()
+    };
+    assert!(reconcile_startup(&mut downgrade, current, now));
+    assert_eq!(downgrade.updated_from, None);
+    assert_eq!(downgrade.updated_at_ms, None);
+    assert!(!downgrade.updated_by_app);
+}
+
+#[tokio::test]
+async fn post_update_notice_expires_after_seven_days_and_clears_when_seen() {
+    let current = Version::current().to_string();
+    let now = Utc::now().timestamp_millis();
+    let hub = UpdateHub::new(
+        None,
+        Distribution::DesktopBundle,
+        false,
+        Stored {
+            last_run_version: Some(current.clone()),
+            updated_from: Some("0.0.1".into()),
+            updated_at_ms: Some(now),
+            updated_by_app: true,
+            ..Stored::default()
+        },
+    );
+    let fresh = hub.status_at(now + 1000);
+    assert!(fresh.has_unseen_notes);
+    assert!(fresh.auto_open_notes);
+
+    let expired = hub.status_at(now + NOTES_NOTICE_TTL_MS + 1);
+    assert!(!expired.has_unseen_notes);
+    assert!(!expired.auto_open_notes);
+
+    hub.apply(UpdateSettingsPatch {
+        seen_notes_version: Some(current),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let after = hub.status_at(now + 2000);
+    assert!(!after.has_unseen_notes);
+    assert!(!after.auto_open_notes);
+}
+
+#[test]
+fn detects_pr_list_only_release_bodies() {
+    assert!(is_only_pr_list(""));
+    assert!(is_only_pr_list(
+        "## What's Changed\n* fix: something by @user in https://example.com\n\n**Full Changelog**: https://example.com"
+    ));
+    assert!(is_only_pr_list("**Full Changelog**: https://example.com"));
+    assert!(!is_only_pr_list(
+        "## Talk to the DJ\n\nSpotify's DJ has a page of its own.\n\n## What's Changed\n* pr"
+    ));
+}
+
+#[tokio::test]
+async fn notes_fetches_filters_caches_and_respects_passive_setting() {
+    let current = Version::current().to_string();
+    let body = Box::leak(
+        serde_json::json!([
+            {
+                "tag_name": format!("v{current}"),
+                "name": format!("bside v{current}"),
+                "body": "## Feature\n\nReal notes here.\n\n## What's Changed\n* pr",
+                "published_at": "2026-12-26T00:00:00Z",
+                "html_url": format!("https://github.com/002love/bside/releases/tag/v{current}"),
+                "draft": false,
+                "prerelease": false
+            },
+            {
+                "tag_name": "v999.0.0",
+                "name": "draft",
+                "body": "## Draft",
+                "draft": true,
+                "prerelease": false
+            },
+            {
+                "tag_name": "v998.0.0",
+                "name": "pre",
+                "body": "## Pre",
+                "draft": false,
+                "prerelease": true
+            }
+        ])
+        .to_string()
+        .into_boxed_str(),
+    );
+
+    let mut hub = hub(Distribution::DesktopBundle, None);
+    hub.notes_api_url = serve(200, body).await;
+
+    // Automatic checks off: passive request does not hit GitHub.
+    hub.inner().stored.check_enabled = false;
+    let passive = hub.notes(true, false).await;
+    assert!(passive.releases.is_empty() && !passive.failed);
+
+    // Explicit open (passive = false) asks GitHub even when automatic checks are off.
+    let loaded = hub.notes(false, false).await;
+    assert!(!loaded.failed);
+    assert_eq!(loaded.releases.len(), 1);
+    assert_eq!(loaded.releases[0].version, current);
+
+    // Now cached: even if GitHub goes down, non-forced read returns the cache without error.
+    hub.notes_api_url = serve(503, "down").await;
+    let cached = hub.notes(false, false).await;
+    assert!(!cached.failed);
+    assert_eq!(cached.releases.len(), 1);
+
+    // Forced refresh hits GitHub and reports failure while keeping cached releases.
+    let forced = hub.notes(false, true).await;
+    assert!(forced.failed);
+    assert_eq!(forced.releases.len(), 1);
+}

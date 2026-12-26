@@ -11,8 +11,10 @@ import { UpdateNotice } from './UpdateNotice';
 
 const updates = vi.hoisted(() => ({
   status: null as UpdateStatus | null,
+  quietNotesVersion: null as string | null,
   install: vi.fn(async () => {}),
   dismiss: vi.fn(async () => true),
+  markNotesSeen: vi.fn(async () => true),
 }));
 vi.mock('@/hooks/useUpdates', () => ({
   useUpdates: () => updates as unknown as UseUpdatesResult,
@@ -35,20 +37,28 @@ const OUT: UpdateStatus = {
 let container: HTMLDivElement;
 let root: Root;
 const onOpenAbout = vi.fn();
+const onOpenNotes = vi.fn();
 
 beforeEach(() => {
   container = document.createElement('div');
   root = createRoot(container);
   onOpenAbout.mockReset();
+  onOpenNotes.mockReset();
+  updates.quietNotesVersion = null;
   updates.install.mockClear();
   updates.dismiss.mockClear();
+  updates.markNotesSeen.mockClear();
 });
 
 afterEach(() => act(() => root.unmount()));
 
 async function show(patch: Partial<UpdateStatus> | null) {
   updates.status = patch && { ...OUT, ...patch };
-  await act(async () => root.render(<UpdateNotice layout="sidebar" onOpenAbout={onOpenAbout} />));
+  await act(async () =>
+    root.render(
+      <UpdateNotice layout="sidebar" onOpenAbout={onOpenAbout} onOpenNotes={onOpenNotes} />,
+    ),
+  );
 }
 
 const controls = () => [...container.querySelectorAll<HTMLElement>('button, a')];
@@ -133,5 +143,38 @@ describe('UpdateNotice', () => {
     expect(labels()).toEqual(['Try again', HIDE]);
     controls()[0].click();
     expect(updates.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the quiet New in line after an update and opens the notes directly', async () => {
+    updates.quietNotesVersion = '0.38.0';
+    await show({ current: '0.38.0', latest: '0.38.0', available: false });
+    expect(announced()).toBe('bside was updated to 0.38.0');
+    expect(labels()).toEqual(['New in 0.38.0', 'Hide']);
+    controls()[0].click();
+    expect(onOpenNotes).toHaveBeenCalledWith('0.38.0');
+    expect(onOpenAbout).not.toHaveBeenCalled();
+    controls()[1].click();
+    expect(updates.markNotesSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a newer version win over the post-update line', async () => {
+    updates.quietNotesVersion = '0.18.0';
+    await show({});
+    expect(labels()).toEqual(['Update', HIDE]);
+  });
+
+  it('shows a Newspaper icon in the strip and row for post-update notes', async () => {
+    updates.status = { ...OUT, current: '0.38.0', latest: '0.38.0', available: false };
+    updates.quietNotesVersion = '0.38.0';
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <UpdateNotice layout="row" onOpenAbout={onOpenAbout} onOpenNotes={onOpenNotes} />
+        </TooltipProvider>,
+      ),
+    );
+    expect(labels()).toEqual(['New in 0.38.0']);
+    controls()[0].click();
+    expect(onOpenNotes).toHaveBeenCalledWith('0.38.0');
   });
 });
