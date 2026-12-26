@@ -56,6 +56,31 @@ function RimFace({ fan, degrees, onOpen }: { fan: Fan; degrees: number; onOpen: 
   );
 }
 
+function RimMore({ extra, degrees }: { extra: readonly Fan[]; degrees: number }) {
+  const { x, y } = rimPlace(degrees);
+  const left = RECORD_LEFT + x * RECORD - FACE / 2;
+  const top = (y - 0.5) * RECORD + 0.5 - FACE / 2;
+  const names = extra.map((fan) => fan.name).join(', ');
+  return (
+    <li
+      className="absolute top-0 left-0 transition-transform duration-500 ease-out motion-reduce:transition-none"
+      style={{
+        width: of(FACE),
+        height: of(FACE),
+        transform: `translate(${of(left)}, ${of(top)})`,
+      }}
+    >
+      <span
+        title={names}
+        aria-label={`${extra.length} more: ${names}`}
+        className="flex h-full w-full items-center justify-center rounded-full bg-[var(--surface-raised)] text-[13px] font-semibold text-white shadow-[0_0_0_4px_var(--bg-canvas)] tabular-nums"
+      >
+        +{extra.length}
+      </span>
+    </li>
+  );
+}
+
 /** The sleeve with the record coming out of it. Friends who listen sit on the rim. */
 export function Sleeve({
   front,
@@ -64,6 +89,8 @@ export function Sleeve({
   fans,
   onOpenFan,
   rim,
+  rimLabel = 'Friends who listen',
+  showMore = false,
 }: {
   front: ReactNode;
   label: ReactNode;
@@ -72,9 +99,14 @@ export function Sleeve({
   onOpenFan: (uri: string) => void;
   /** Something as large as the record, over its rim. */
   rim?: ReactNode;
+  rimLabel?: string;
+  /** Show a `+N` badge on the last seat when more people than fit are given. */
+  showMore?: boolean;
 }) {
-  const seated = fans.slice(0, SEATS);
-  const angles = rimAngles(seated.length);
+  const hasMore = showMore && fans.length > SEATS;
+  const seated = hasMore ? fans.slice(0, SEATS - 1) : fans.slice(0, SEATS);
+  const extra = hasMore ? fans.slice(SEATS - 1) : [];
+  const angles = rimAngles(seated.length + (hasMore ? 1 : 0));
   const recordStyle: CSSProperties = {
     left: of(RECORD_LEFT),
     top: of((1 - RECORD) / 2),
@@ -106,7 +138,7 @@ export function Sleeve({
         </div>
       )}
       {seated.length > 0 && (
-        <ul aria-label="Friends who listen">
+        <ul aria-label={rimLabel}>
           {seated.map((fan, index) => (
             <RimFace
               key={fan.uri}
@@ -115,6 +147,7 @@ export function Sleeve({
               onOpen={() => onOpenFan(fan.uri)}
             />
           ))}
+          {hasMore && <RimMore extra={extra} degrees={angles[seated.length]} />}
         </ul>
       )}
     </div>

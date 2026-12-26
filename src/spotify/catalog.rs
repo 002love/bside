@@ -19,7 +19,7 @@ use super::extensions::fetch_is_mixed;
 use super::models::{NamedUri, SPOTIFY_DJ_PLAYLIST_ID};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{
-    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Page, PlaylistCard,
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Collaborator, Page, PlaylistCard,
     PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
 };
 
@@ -599,17 +599,62 @@ fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, Servi
     let playlist = found(data, "/playlistV2")?;
     let mut card = playlist_card(playlist, username).ok_or(ServiceError::NotFound)?;
     card.total_songs = at(playlist, "/content/totalCount").as_i64();
+    let (members, collaborator_count) = parse_collaborators(playlist);
     Ok(PlaylistDetails {
         is_saved: card.is_own || at(playlist, "/following") == true,
         card,
         description: text(playlist, "/description").map(plain_text),
         owner_image_url: largest_picture(at(playlist, "/ownerV2/data/avatar/sources")),
         is_public: text(playlist, "/basePermission") != Some("BLOCKED"),
-        is_shared: at(playlist, "/members/totalCount").as_i64().unwrap_or(1) > 1,
+        is_shared: collaborator_count.is_some(),
         followers: at(playlist, "/followers").as_i64(),
+        collaborators: members,
+        collaborator_count,
         is_mixed: None,
         can_mix: at(playlist, "/currentUserCapabilities/canMixPlaylist") == true,
     })
+}
+
+fn parse_collaborators(playlist: &Value) -> (Vec<Collaborator>, Option<i64>) {
+    // Spotify can return only the first few members. Keep the total, excluding known viewers.
+    let mut viewers = 0;
+    let mut seen = HashSet::new();
+    let mut people: Vec<Collaborator> = items(playlist, "/members/items")
+        .iter()
+        .filter_map(|item| {
+            let is_owner = at(item, "/isOwner") == true;
+            let level = text(item, "/permissionLevel");
+            if !is_owner && level.is_some_and(|level| level != "CONTRIBUTOR") {
+                viewers += 1;
+                return None;
+            }
+            let user = at(item, "/user/data");
+            let uri = text(user, "/uri")?;
+            if !seen.insert(uri.to_string()) {
+                return None;
+            }
+            let name = text(user, "/name")
+                .or_else(|| text(user, "/username"))
+                .unwrap_or_default()
+                .to_string();
+            Some(Collaborator {
+                uri: uri.to_string(),
+                name,
+                image_url: largest_picture(at(user, "/avatar/sources")),
+                is_owner,
+            })
+        })
+        .collect();
+    let total = at(playlist, "/members/totalCount")
+        .as_i64()
+        .unwrap_or_default()
+        .saturating_sub(viewers)
+        .max(people.len() as i64);
+    if total < 2 {
+        return (Vec::new(), None);
+    }
+    people.sort_by_key(|person| !person.is_owner);
+    (people, Some(total))
 }
 
 /// Descriptions are written in a little HTML: links, and the usual escapes.
@@ -980,10 +1025,50 @@ mod tests {
         assert_eq!(playlist.card.total_songs, Some(50));
         assert!(!playlist.card.is_own && !playlist.card.can_edit);
         assert!(playlist.is_public && !playlist.is_shared);
+        assert!(playlist.collaborators.is_empty());
+        assert_eq!(playlist.collaborator_count, None);
         assert_eq!(playlist.followers, Some(33_377_509));
         assert_eq!(playlist.description.as_deref(), Some("The hottest 50. Cover: ASHE"));
 
         assert!(parse_playlist(&data, "sam").expect("playlist").card.is_own);
+    }
+
+    #[test]
+    fn a_shared_playlist_lists_its_collaborators_with_the_owner_first() {
+        let mut data = sample(include_str!("samples/playlist.json"));
+        data["playlistV2"]["members"] = json!({
+            "totalCount": 4,
+            "items": [
+                {
+                    "isOwner": false,
+                    "permissionLevel": "CONTRIBUTOR",
+                    "user": { "data": { "uri": "spotify:user:kiki", "name": "Kiki" } }
+                },
+                {
+                    "isOwner": true,
+                    "permissionLevel": "CONTRIBUTOR",
+                    "user": { "data": { "uri": "spotify:user:sam", "name": "Sam" } }
+                },
+                {
+                    "isOwner": false,
+                    "permissionLevel": "VIEWER",
+                    "user": { "data": { "uri": "spotify:user:lurker", "name": "Lurker" } }
+                }
+            ]
+        });
+        let playlist = parse_playlist(&data, "sam").expect("playlist");
+        assert!(playlist.is_shared);
+        assert_eq!(playlist.collaborator_count, Some(3));
+        let names: Vec<&str> = playlist.collaborators.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Sam", "Kiki"]);
+        assert!(playlist.collaborators[0].is_owner && !playlist.collaborators[1].is_owner);
+
+        // Only the owner and a viewer remain.
+        data["playlistV2"]["members"]["items"].as_array_mut().unwrap().remove(0);
+        data["playlistV2"]["members"]["totalCount"] = json!(2);
+        let playlist = parse_playlist(&data, "sam").expect("playlist");
+        assert!(!playlist.is_shared && playlist.collaborators.is_empty());
+        assert_eq!(playlist.collaborator_count, None);
     }
 
     #[test]

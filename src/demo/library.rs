@@ -15,9 +15,9 @@ use super::player::demo_bpm;
 use super::rng::fnv1a;
 use crate::db::Database;
 use crate::library::model::{
-    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Blend, LIKED_SONGS_URI,
-    LibraryEntry, Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
-    SearchResults, Song, SongKey,
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Blend, Collaborator,
+    LIKED_SONGS_URI, LibraryEntry, Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved,
+    SearchHit, SearchKind, SearchResults, Song, SongKey,
 };
 use crate::library::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
@@ -354,6 +354,8 @@ impl DemoLibrary {
                 is_shared: false,
                 is_saved: true,
                 followers: None,
+                collaborators: Vec::new(),
+                collaborator_count: None,
                 is_mixed: self.lists.is_mixed(uri),
                 can_mix: self.lists.is_mixed(uri).is_some(),
             });
@@ -373,20 +375,42 @@ impl DemoLibrary {
                 is_shared: false,
                 is_saved: is_in_library(),
                 followers: None,
+                collaborators: Vec::new(),
+                collaborator_count: None,
                 is_mixed: None,
                 can_mix: false,
             });
         }
         let index = self.open_playlist(uri)?;
         let item = &self.cat.playlists[index];
+        let is_shared = item.name == SHARED_PLAYLIST;
+        let collaborators = if is_shared {
+            [OWNER, 1, 4, 7]
+                .into_iter()
+                .map(|who| {
+                    let person = &self.cat.people[who];
+                    Collaborator {
+                        uri: person.uri.clone(),
+                        name: person.name.clone(),
+                        image_url: Some(self.cat.avatar_url(who)),
+                        is_owner: who == item.owner,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let collaborator_count = is_shared.then_some(collaborators.len() as i64);
         Ok(PlaylistDetails {
             card: self.playlist_card(index).ok_or(ServiceError::NotFound)?,
             description: None,
             owner_image_url: Some(self.cat.avatar_url(item.owner)),
             is_public: item.public,
-            is_shared: item.name == SHARED_PLAYLIST,
+            is_shared,
             is_saved: item.owner == OWNER || is_in_library(),
             followers: item.public.then_some(item.followers),
+            collaborators,
+            collaborator_count,
             is_mixed: self.lists.is_mixed(uri),
             can_mix: self.lists.is_mixed(uri).is_some(),
         })

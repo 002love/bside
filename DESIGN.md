@@ -52,7 +52,7 @@
 
 ### Blends (`web/src/components/library/blend/`)
 - A blend is about the people it is made of and nobody else. Its page has no friends column, no line about friends who listen and no such entry in its menu, and its cover has no faces of friends in lists, tiles and the search.
-- Its people are on the label of the record, each with a part of it, and **Added by** shows whose song each one is, with one face or several. The faces have no rings: a ring means that somebody plays right now.
+- The cover sits in the center of the record. Faces on the rim open profiles, with a ring when someone is playing the blend. For more than four people, the last spot shows how many others there are. **Added by** shows whose song each one is.
 - The taste match stands next to the faces above the play button and opens Spotify's story cards (`BlendStories`). Those are the one place with colors that Spotify picked. They fill a phone and are a tall card on a black screen elsewhere. Holding one stops the time.
 
 ### Changing the Library (`web/src/components/library/edit/`)

@@ -899,6 +899,8 @@ fn liked_songs(total: usize) -> PlaylistDetails {
         is_shared: false,
         is_saved: true,
         followers: None,
+        collaborators: Vec::new(),
+        collaborator_count: None,
         is_mixed: None,
         can_mix: false,
     }

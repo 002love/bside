@@ -446,6 +446,9 @@ async fn the_demo_has_a_library_and_pages_to_go_to() {
     let uri = shared["uri"].as_str().unwrap();
     let details = get(&app, &format!("/api/playlist?uri={uri}")).await;
     assert_eq!(details["is_shared"], true);
+    assert_eq!(details["collaborator_count"], 4);
+    assert_eq!(details["collaborators"][0]["is_owner"], true);
+    assert!(details["is_mixed"].is_boolean());
     let songs = get(&app, &format!("/api/playlist/songs?uri={uri}&limit=20&offset=10")).await;
     assert_eq!(songs["total"], shared["total_songs"]);
     assert_eq!(songs["items"].as_array().unwrap().len(), 20);

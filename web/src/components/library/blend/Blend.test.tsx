@@ -91,12 +91,13 @@ const songs = [
 
 let root: Root;
 let box: HTMLDivElement;
+const openProfile = vi.fn();
 let blendAnswer: () => Response;
 const show = () =>
   act(async () =>
     root.render(
       <LibraryProvider
-        nav={{ selfUri: me.uri, refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() }}
+        nav={{ selfUri: me.uri, refreshTick: 0, open: openProfile, showRebuilt: vi.fn() }}
         people={{
           liveFriends: [
             {
@@ -164,8 +165,27 @@ describe('the page of a blend', () => {
     expect(box.textContent).toContain('Added by');
     expect(box.textContent).not.toMatch(/Friends|Your friends|leo/);
     expect(box.querySelector('[aria-label="Friends who listen"]')).toBeNull();
+    const rim = box.querySelector('[aria-label="In this blend"]');
+    expect(rim?.querySelectorAll('li')).toHaveLength(2);
+    await press(rim?.querySelector<HTMLButtonElement>('[aria-label="Open kiki"]') ?? undefined);
+    expect(openProfile).toHaveBeenCalledWith(kiki.uri);
     await press(button('More about kiki + robin') ?? button('More'));
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('friends');
+  });
+
+  it('shows +N on the rim when more than four people are in the blend', async () => {
+    const group = [
+      me,
+      kiki,
+      { uri: 'spotify:user:sam', name: 'sam', image_url: null },
+      { uri: 'spotify:user:nora', name: 'nora', image_url: null },
+      { uri: 'spotify:user:eli', name: 'eli', image_url: null },
+    ];
+    blendAnswer = () => Response.json({ ...blend, people: group, taste_match: null });
+    await show();
+    const rim = box.querySelector('[aria-label="In this blend"]');
+    expect(rim?.querySelectorAll('li')).toHaveLength(4);
+    expect(rim?.textContent).toContain('+2');
   });
 
   it('shows who each song is there for, oneself first', async () => {
