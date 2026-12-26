@@ -23,6 +23,8 @@ export interface TreeRowProps {
   /** The player plays from it. */
   isSource: boolean;
   isPlaying: boolean;
+  /** The DJ is actively speaking a voice break. */
+  isSpeaking?: boolean;
   /** It is in the hand, or in the folder that is. */
   isHeld: boolean;
   /** Something held over it goes into this folder. */
@@ -42,6 +44,7 @@ export const TreeRow = memo(function TreeRow({
   hasMenu,
   isSource,
   isPlaying,
+  isSpeaking = false,
   isHeld,
   takesIn,
   onPress,
@@ -82,7 +85,7 @@ export const TreeRow = memo(function TreeRow({
           className="group/row relative flex h-full cursor-pointer items-center justify-center"
         >
           <span className={cn('rounded-[9px] p-1', plate)}>
-            <RowArt row={row} className="h-[42px] w-[42px]" />
+            <RowArt row={row} isSpeaking={isSpeaking} className="h-[42px] w-[42px]" />
           </span>
           {isSource && <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />}
         </div>
@@ -100,7 +103,7 @@ export const TreeRow = memo(function TreeRow({
         isHeld && 'opacity-40',
       )}
     >
-      <RowArt row={row} className="h-[38px] w-[38px]" />
+      <RowArt row={row} isSpeaking={isSpeaking} className="h-[38px] w-[38px]" />
       <span className="min-w-0 flex-1 leading-[1.4]">
         <span className="block truncate text-[14px] text-white">{row.name}</span>
         {row.detail && (
@@ -129,9 +132,25 @@ export const TreeRow = memo(function TreeRow({
   );
 });
 
-function RowArt({ row, className }: { row: PanelRow; className: string }) {
+function RowArt({
+  row,
+  isSpeaking,
+  className,
+}: {
+  row: PanelRow;
+  isSpeaking: boolean;
+  className: string;
+}) {
   if (row.kind === 'mood') return <MoodRecord mood={row.mood} isSmall className={className} />;
-  return <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className={className} />;
+  return (
+    <ThingArt
+      kind={row.kind}
+      imageUrl={row.imageUrl}
+      isSmall
+      speaking={row.kind === 'dj' && isSpeaking}
+      className={className}
+    />
+  );
 }
 
 /** Tells under the pointer that the row plays instead of opening a page. */

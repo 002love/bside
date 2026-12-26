@@ -2,10 +2,13 @@ import { useMemo } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { usePlayerState } from '@/headless';
 import { samePlace } from '@/lib/libraryApi';
+import { isDjVoiceClip } from '@/lib/utils';
 
 export interface Play {
   /** Music comes from this account's player right now. */
   isPlaying: boolean;
+  /** Spotify's DJ is actively speaking a voice break right now. */
+  isDjSpeaking: boolean;
   /** The song in the player, playing or not. */
   isSong: (songUri: string) => boolean;
   /** The player goes through this album, playlist or artist. */
@@ -25,12 +28,14 @@ export function usePlay(): Play {
   const isPlaying = player.isPlaying && !player.isPaused;
   const currentUri = player.track?.uri ?? null;
   const contextUri = player.context?.uri ?? null;
+  const isDjSpeaking = isPlaying && isDjVoiceClip(currentUri);
 
   return useMemo(() => {
     const isSong = (uri: string) => uri !== '' && uri === currentUri;
     const isFrom = (uri: string) => contextUri !== null && samePlace(uri, contextUri, selfUri);
     return {
       isPlaying,
+      isDjSpeaking,
       isSong,
       isFrom,
       playThing: (uri) => {
@@ -46,5 +51,5 @@ export function usePlay(): Play {
       },
       addToQueue: (uri) => void addToQueue(uri),
     };
-  }, [isPlaying, currentUri, contextUri, selfUri, play, togglePlay, addToQueue]);
+  }, [isPlaying, isDjSpeaking, currentUri, contextUri, selfUri, play, togglePlay, addToQueue]);
 }

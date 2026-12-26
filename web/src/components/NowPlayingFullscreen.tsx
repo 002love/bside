@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
+import { DjCoverArt } from '@/components/DjCoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
@@ -34,7 +35,7 @@ import {
   textSizeStep,
 } from '@/lib/nowPlaying';
 import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
-import { cn } from '@/lib/utils';
+import { cn, isDjVoiceClip } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
@@ -453,7 +454,11 @@ function NowPlayingView({
               style={{ borderRadius: 4 }}
               className="w-11 shrink-0 overflow-hidden"
             >
-              <CoverArt src={track.cover_url} alt="" size="fluid" className="rounded-none" />
+              {isDjVoiceClip(track.uri) ? (
+                <DjCoverArt speaking={isActivelyPlaying} className="aspect-square w-full" />
+              ) : (
+                <CoverArt src={track.cover_url} alt="" size="fluid" className="rounded-none" />
+              )}
             </motion.div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-white">
@@ -542,12 +547,19 @@ function NowPlayingView({
                         style={{ borderRadius: 4 }}
                         className="overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
                       >
-                        <CoverArt
-                          src={track.cover_url}
-                          alt={track.name}
-                          size="fluid"
-                          className="rounded-none"
-                        />
+                        {isDjVoiceClip(track.uri) ? (
+                          <DjCoverArt
+                            speaking={isActivelyPlaying}
+                            className="aspect-square w-full"
+                          />
+                        ) : (
+                          <CoverArt
+                            src={track.cover_url}
+                            alt={track.name}
+                            size="fluid"
+                            className="rounded-none"
+                          />
+                        )}
                       </motion.div>
                     </div>
 

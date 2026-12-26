@@ -81,7 +81,7 @@ function Tree({
   onExpand,
 }: LibraryTreeProps & { library: Library }) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying } = usePlay();
+  const { isFrom, isPlaying, isDjSpeaking } = usePlay();
   const { data: talk } = useDjTalk();
   const { mood: moodOn, playMood } = useMoodPlay(talk);
   const moods = talk?.moods ?? NO_MOODS;
@@ -280,6 +280,7 @@ function Tree({
                 hasMenu={isMenuOpen && row.key === menuKey}
                 isSource={isSource(row)}
                 isPlaying={isPlaying}
+                isSpeaking={row.kind === 'dj' && isDjSpeaking}
                 isHeld={held !== null && `${row.key}/`.startsWith(`${held.key}/`)}
                 takesIn={held?.drop?.intoKey === row.key}
                 onPress={activate}
