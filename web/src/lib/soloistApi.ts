@@ -95,6 +95,23 @@ export interface AudioOutputDevice {
 
 export const SOLOIST_DASHBOARD_URL = 'https://developer.spotify.com/dashboard/soloist';
 
+/** Whether the built-in player can be set up or turned on to play music on this computer. */
+export function canOfferBuiltInPlayer(status: SoloistStateSnapshot | null | undefined): boolean {
+  if (!status?.available || !status.supported) return false;
+  return (
+    !status.has_key ||
+    status.phase === 'needs_key' ||
+    status.phase === 'disabled' ||
+    status.phase === 'error'
+  );
+}
+
+export function builtInPlayerActionLabel(status: SoloistStateSnapshot): string {
+  if (!status.has_key || status.phase === 'needs_key') return 'Set up player';
+  if (status.phase === 'disabled') return 'Play in bside';
+  return 'Player settings';
+}
+
 export interface QualityOption {
   value: AudioQuality;
   label: string;

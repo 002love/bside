@@ -1,4 +1,4 @@
-import { AudioLines } from 'lucide-react';
+import { AudioLines, Disc3 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { SyncIcon } from '@/components/playerIcons';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
@@ -15,12 +15,16 @@ export function JamStrip({
   accent,
   immersive,
   onOpen,
+  onOpenPlayerSettings,
+  playerActionLabel = 'Set up player',
 }: {
   jam: UseJamResult;
   state: JamState;
   accent: string;
   immersive: boolean;
   onOpen: () => void;
+  onOpenPlayerSettings?: () => void;
+  playerActionLabel?: string;
 }) {
   const status = jamStatus(state);
   const line = (
@@ -84,7 +88,7 @@ export function JamStrip({
           {line}
         </div>
         <div className="flex min-w-0 items-center justify-end">
-          {status.action && (
+          {status.action ? (
             <button
               type="button"
               onClick={() => void jam.rejoin()}
@@ -93,6 +97,18 @@ export function JamStrip({
               <SyncIcon className="h-[18px] w-[18px]" />
               {status.action}
             </button>
+          ) : (
+            state.sync === 'no_device' &&
+            onOpenPlayerSettings && (
+              <button
+                type="button"
+                onClick={onOpenPlayerSettings}
+                className={cn(STRIP_BUTTON, 'text-white')}
+              >
+                <Disc3 className="h-[18px] w-[18px]" />
+                {playerActionLabel}
+              </button>
+            )
           )}
         </div>
       </div>

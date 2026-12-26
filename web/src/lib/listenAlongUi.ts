@@ -126,10 +126,16 @@ export function formatListenAlongStatus(
   }
 }
 
-export function formatListenAlongError(code: string | null | undefined, message?: string | null): string {
+export function formatListenAlongError(
+  code: string | null | undefined,
+  message?: string | null,
+  offerBuiltInPlayer = false,
+): string {
   switch (code) {
     case 'no_active_device':
-      return 'No active Spotify device. Open Spotify on any device or choose one below.';
+      return offerBuiltInPlayer
+        ? 'No active Spotify device. Open Spotify on any device, or play right inside bside.'
+        : 'No active Spotify device. Open Spotify on any device or choose one below.';
     case 'unauthenticated':
       return 'Connect your Spotify account to use Listen Along.';
     case 'offline':

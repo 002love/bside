@@ -17,15 +17,22 @@ const player = vi.hoisted(() => ({
   devices: [{ id: 'mac', name: 'MacBook Pro' }],
   activeDevice: { id: 'mac', name: 'MacBook Pro' } as { id: string; name: string } | null,
 }));
+const soloist = vi.hoisted(() => ({
+  status: null as { available: boolean; supported: boolean; has_key: boolean; phase: string } | null,
+}));
 vi.mock('@/headless', () => ({
   usePlayerState: () => player,
   usePlayerProgress: () => ({ positionMs: 0, durationMs: 0, progress: 0 }),
+}));
+vi.mock('@/hooks/useSoloist', () => ({
+  useSoloist: () => soloist,
 }));
 
 let container: HTMLDivElement;
 let root: Root;
 let party: UsePartyHostResult;
 let onOpenLinks: ReturnType<typeof vi.fn<() => void>>;
+let onOpenPlayerSettings: ReturnType<typeof vi.fn<() => void>>;
 
 const song = (
   id: number,
@@ -106,7 +113,15 @@ const PARTY: PartyHostState = {
 
 const show = async (state: PartyHostState | null, more: Partial<UsePartyHostResult> = {}) => {
   party = { ...party, state, ...more };
-  await act(async () => root.render(<PartyTab party={party} onOpenLinks={onOpenLinks} />));
+  await act(async () =>
+    root.render(
+      <PartyTab
+        party={party}
+        onOpenLinks={onOpenLinks}
+        onOpenPlayerSettings={onOpenPlayerSettings}
+      />,
+    ),
+  );
 };
 const text = () => document.body.textContent ?? '';
 const find = (label: string) =>
@@ -123,7 +138,9 @@ const qrCode = () => container.querySelector('svg[role="img"]');
 beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
   player.activeDevice = player.devices[0];
+  soloist.status = null;
   onOpenLinks = vi.fn();
+  onOpenPlayerSettings = vi.fn();
   const answer = () => vi.fn(async () => null);
   party = {
     state: null,
@@ -276,5 +293,13 @@ describe('the room', () => {
     expect(text()).not.toContain('Spotify is not open anywhere.');
     await click('Enter it');
     expect(onOpenLinks).toHaveBeenCalled();
+  });
+
+  it('offers the built-in player when Spotify is not open anywhere', async () => {
+    player.activeDevice = null;
+    soloist.status = { available: true, supported: true, has_key: false, phase: 'needs_key' };
+    await show(PARTY);
+    await click('play right inside bside');
+    expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
   });
 });

@@ -14,6 +14,7 @@ export function PartyNotices({
   needsOwnAddress,
   problem,
   onOpenLinks,
+  onOpenPlayerSettings,
 }: {
   error: UsePartyHostResult['error'];
   onDismissError: () => void;
@@ -23,6 +24,7 @@ export function PartyNotices({
   /** Why most guests cannot open the link. */
   problem: ReactNode;
   onOpenLinks: () => void;
+  onOpenPlayerSettings?: () => void;
 }) {
   const isReconnecting = relay?.state === 'reconnecting';
   const hasRelayProblem = isReconnecting || relay?.state === 'unavailable';
@@ -32,8 +34,22 @@ export function PartyNotices({
       {error && <PartyError error={error} onDismiss={onDismissError} />}
       {needsDevice && (
         <p role="status" className={LINE}>
-          <Trouble>Spotify is not open anywhere.</Trouble> Open it on one of your devices, so songs
-          have somewhere to play.
+          <Trouble>Spotify is not open anywhere.</Trouble> Open it on one of your devices
+          {onOpenPlayerSettings ? (
+            <>
+              , or{' '}
+              <button
+                type="button"
+                onClick={onOpenPlayerSettings}
+                className="-my-2.5 min-h-10 cursor-pointer font-medium text-white underline decoration-white/40 underline-offset-4 hover:decoration-white"
+              >
+                play right inside bside
+              </button>
+              .
+            </>
+          ) : (
+            ', so songs have somewhere to play.'
+          )}
         </p>
       )}
       {hasRelayProblem && (

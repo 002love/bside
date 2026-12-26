@@ -197,7 +197,7 @@ function PlayerSetup({
       <SetupStep
         number={1}
         title="Get your key"
-        text="Spotify gives one to everybody with Premium. Copy it there."
+        text="Spotify gives one to everybody with Premium. Sign in there and copy the key. You do not need to create an app."
       >
         <SettingsButton onClick={() => void soloist.openDashboard()}>
           <ExternalLink className="h-4 w-4" />
