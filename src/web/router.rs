@@ -13,6 +13,9 @@ use super::api::auth::{
     api_auth_status,
 };
 use super::api::autostart::{api_autostart_change, api_autostart_status};
+use super::api::dj::{
+    api_dj, api_dj_ask, api_dj_ideas, api_mood_delete, api_mood_picture, api_mood_save,
+};
 use super::api::jam::{
     JamCommands, api_jam_join, api_jam_leave, api_jam_look, api_jam_move_song, api_jam_queue,
     api_jam_rejoin, api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings,
@@ -84,6 +87,7 @@ use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::relay;
 use super::remote::ServerChoice;
 use super::static_files::serve_static;
+use crate::dj::{DjHub, DjSource, SpotifyDj};
 use crate::jam::JamManager;
 use crate::library::{LibraryHub, LibrarySource, SpotifySource};
 use crate::listen_along::ListenAlongManager;
@@ -115,6 +119,7 @@ pub(super) struct AppState {
     pub(super) auth_in_progress: Arc<AtomicBool>,
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
     pub(super) library: Arc<LibraryHub>,
+    pub(super) dj: Arc<DjHub>,
     pub(super) lyrics_cache: Arc<LyricsCache>,
     pub(super) lrclib_client: reqwest::Client,
 }
@@ -235,6 +240,8 @@ pub struct RouterOptions {
     /// Where playlists, artists and search come from. Without one it is the connected Spotify
     /// account.
     pub library: Option<Arc<dyn LibrarySource>>,
+    /// Who talks to the DJ. Without one it is the connected Spotify account.
+    pub dj: Option<Arc<dyn DjSource>>,
     /// Starts the tasks that send cards to a relay, keep a party open there and look after a Jam,
     /// until this turns `true`.
     pub relay_until: Option<watch::Receiver<bool>>,
@@ -319,6 +326,10 @@ pub fn build_router_with_options(
         .library
         .unwrap_or_else(|| Arc::new(SpotifySource::new(Arc::clone(&player))));
     let library = LibraryHub::new(library_source, db_path.clone());
+    let dj_source = options
+        .dj
+        .unwrap_or_else(|| Arc::new(SpotifyDj::new(Arc::clone(&player))));
+    let dj = DjHub::new(dj_source, db_path.clone());
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
     let pictures = options
@@ -347,6 +358,7 @@ pub fn build_router_with_options(
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
         library: Arc::new(library),
+        dj: Arc::new(dj),
         lyrics_cache: Arc::new(LyricsCache::new()),
         lrclib_client: build_lrclib_client(),
     };
@@ -399,6 +411,12 @@ pub fn build_router_with_options(
         .route("/playlist/songs/add", post(api_add_songs))
         .route("/playlist/songs/remove", post(api_remove_song))
         .route("/playlist/songs/move", post(api_move_song))
+        .route("/dj", get(api_dj))
+        .route("/dj/ideas", get(api_dj_ideas))
+        .route("/dj/ask", post(api_dj_ask))
+        .route("/dj/moods/save", post(api_mood_save))
+        .route("/dj/moods/delete", post(api_mood_delete))
+        .route("/dj/moods/picture/{id}", get(api_mood_picture))
         .route("/artist", get(api_artist))
         .route("/artist/releases", get(api_artist_releases))
         .route("/album", get(api_album))

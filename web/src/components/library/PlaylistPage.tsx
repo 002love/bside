@@ -22,7 +22,7 @@ import { UserAvatar } from '@/components/UserAvatar';
 import { isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
 import { cn } from '@/lib/utils';
-import { DJ_URI, LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
+import { LIKED_SONGS_URI, type PlaylistDetails, type Song } from '@/types/library';
 
 const NO_SONGS: readonly (Song | null)[] = [];
 
@@ -64,8 +64,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const isStage = useStage();
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
-  const isDj = uri === DJ_URI;
-  const canEdit = playlist.can_edit && !isLiked && !isDj;
+  const canEdit = playlist.can_edit && !isLiked;
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
 
@@ -119,7 +118,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         }}
         front={
           <ThingArt
-            kind={isDj ? 'dj' : isLiked ? 'liked' : 'playlist'}
+            kind={isLiked ? 'liked' : 'playlist'}
             imageUrl={playlist.image_url}
             className="h-full w-full"
           />
@@ -133,7 +132,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           />
         }
         fans={fans}
-        canPlay={isDj || total !== 0}
+        canPlay={total !== 0}
         line={
           <>
             {!playlist.is_own && owner && (
@@ -147,7 +146,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                 {', '}
               </>
             )}
-            {!isDj && `${facts.filter(Boolean).join(', ')}. `}
+            {`${facts.filter(Boolean).join(', ')}. `}
             {sentences.filter(Boolean).join(' ')}
           </>
         }
@@ -179,13 +178,11 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           )
         ) : songs.length === 0 ? (
           <p className="text-[14px] text-[var(--ink-secondary)]">
-            {isDj
-              ? 'Press play, and the DJ picks the songs.'
-              : isLiked
-                ? 'Songs you like are kept here.'
-                : canEdit
-                  ? 'Nothing here yet. Press the plus next to a song, then the check, and choose this playlist.'
-                  : 'This playlist is empty.'}
+            {isLiked
+              ? 'Songs you like are kept here.'
+              : canEdit
+                ? 'Nothing here yet. Press the plus next to a song, then the check, and choose this playlist.'
+                : 'This playlist is empty.'}
           </p>
         ) : (
           <div className={cn('min-w-0', isStage && '-mx-3')}>

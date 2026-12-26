@@ -17,6 +17,7 @@
 
 pub mod art;
 pub mod dataset;
+mod dj;
 mod friends;
 mod library;
 mod lists;
@@ -55,6 +56,7 @@ use crate::web::{
 
 use art::{ArtRegistry, ArtState, RemoteImages, art_handler};
 use dataset::Catalog;
+use dj::DemoDj;
 use library::DemoLibrary;
 use lists::OwnLists;
 use live::LiveSim;
@@ -276,6 +278,11 @@ impl DemoRuntime {
                     Arc::clone(&self.catalog),
                     Arc::clone(&self.lists),
                     self.db_path.clone(),
+                ))),
+                dj: Some(Arc::new(DemoDj::new(
+                    Arc::clone(&self.catalog),
+                    Arc::clone(&self.lists),
+                    Arc::clone(&self.player),
                 ))),
                 relay_until,
             },

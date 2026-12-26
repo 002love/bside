@@ -66,6 +66,16 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - If Spotify refuses a change, bside says so and shows what is really there. It never sends a change twice.
 - Only the dashboard's owner can change anything. Party and Jam guests can't.
 
+## DJ
+
+Open the DJ in the panel on the left or in the Library and tell it what to play, in your own words, like on the phone. It says what it understood and plays songs for it.
+
+- **Moods** are requests you keep. Each is a record in its own colors, or with a picture of yours, and a press on it starts the DJ with that request. There are a few to begin with. Change them, delete them, or make your own: **Try it** plays what you wrote before you save it.
+- **Keep as a mood** and **Save as a playlist** stand below the DJ's last answer. The playlist is a normal one in your Spotify account.
+- The talk and the moods are stored on the computer that runs bside, for each Spotify account. After eight hours without a request the DJ starts with an empty page again.
+- Not every player can take a request to the DJ. bside says so when yours can't. The [player in the desktop app](#music-from-bside-itself) can.
+- In somebody else's Jam the DJ can't be asked.
+
 ## Hidden playlist rebuild and exports
 
 - Each logged play stores its context URI, type, owner and a private flag. Liked Songs appear as `spotify:user:<id>:collection`. A private playlist appears as a URI whose name and tracklist Spotify won't give you.

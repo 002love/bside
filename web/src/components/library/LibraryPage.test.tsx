@@ -135,12 +135,12 @@ describe('LibraryPage', () => {
   it('shows Liked Songs and then everything else in the chosen order', async () => {
     await show('library');
     expect(host.textContent).toContain('Last added: Nights, Frank Ocean');
-    expect(tiles()).toEqual(['Liked Songs', 'In Rainbows', 'night', 'golden']);
+    expect(tiles()).toEqual(['Liked Songs', 'DJ', 'In Rainbows', 'night', 'golden']);
     await act(async () => setLibraryOrder('name'));
-    expect(tiles()).toEqual(['Liked Songs', 'golden', 'In Rainbows', 'night']);
+    expect(tiles()).toEqual(['Liked Songs', 'DJ', 'golden', 'In Rainbows', 'night']);
   });
 
-  it('plays the DJ, and shows it once if it was saved as a playlist', async () => {
+  it('opens or plays the DJ, and shows it once if it was saved as a playlist', async () => {
     const saved = { ...playlist('dj'), uri: DJ_URI, name: 'DJ' };
     answers['/api/library'] = { entries: [saved], liked_total: 1, pins: [], is_current: true };
     await show('library');
@@ -149,6 +149,8 @@ describe('LibraryPage', () => {
     await press(labeled('Play DJ'));
     expect(player.play).toHaveBeenCalledWith({ context_uri: DJ_URI });
     expect(open).not.toHaveBeenCalled();
+    await press(tile('DJ'));
+    expect(open).toHaveBeenCalledWith(DJ_URI);
   });
 
   it('opens folders in place, and finds the open one again when one comes back', async () => {
@@ -164,7 +166,7 @@ describe('LibraryPage', () => {
     await press(labeled('Leave the folder'));
     expect(tiles()).toEqual(['drive', 'deep']);
     await press(labeled('Leave the folder'));
-    expect(tiles()).toHaveLength(4);
+    expect(tiles()).toHaveLength(5);
   });
 
   it('leaves the folder when the page is chosen once more', async () => {
@@ -172,10 +174,10 @@ describe('LibraryPage', () => {
     await press(tile('night'));
     await press(tile('deep'));
     await act(async () => startAnew());
-    expect(tiles()).toHaveLength(4);
+    expect(tiles()).toHaveLength(5);
     await act(async () => root.render(null));
     await show('library');
-    expect(tiles()).toHaveLength(4);
+    expect(tiles()).toHaveLength(5);
   });
 
   it('plays with the sign on the cover and opens with everything else', async () => {
@@ -213,7 +215,7 @@ describe('LibraryPage', () => {
     expect(host.textContent?.trim()).toBe('Spotify asks for a moment.Try again');
     answers = kept;
     await press((button) => button.textContent === 'Try again');
-    expect(tiles()).toHaveLength(4);
+    expect(tiles()).toHaveLength(5);
   });
 
   it('shows what there is when only the albums are missing', async () => {
@@ -310,7 +312,7 @@ describe('LibraryPage', () => {
       'Removed In Rainbows from your library',
     );
     await act(async () => hideNotice());
-    expect(tiles()).toEqual(['Liked Songs', 'night', 'golden']);
+    expect(tiles()).toEqual(['Liked Songs', 'DJ', 'night', 'golden']);
   });
 
   it('has the pins first in the big record, which has no panel for them', async () => {
@@ -330,7 +332,7 @@ describe('LibraryPage', () => {
         </LibraryProvider>,
       ),
     );
-    expect(tiles()).toEqual(['Liked Songs', 'sleep', 'golden', 'In Rainbows', 'night']);
+    expect(tiles()).toEqual(['Liked Songs', 'DJ', 'sleep', 'golden', 'In Rainbows', 'night']);
   });
 
   it('shows what is pinned, and pins with the sign on the cover', async () => {

@@ -331,6 +331,13 @@ impl PlayerHub {
         Ok((device_id, self.snapshot().await))
     }
 
+    /// Tells the DJ what to play, on the player where it is on.
+    pub async fn tell_dj(&self, words: &str) -> Result<(), PlayerError> {
+        let (session, device_id) = self.resolve_session_and_device(None).await?;
+        self.changes_song_by_hand();
+        spotify_player::tell_dj(&session, &device_id, words).await
+    }
+
     pub async fn pause(
         &self,
         device_id: Option<&str>,

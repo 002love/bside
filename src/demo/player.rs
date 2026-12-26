@@ -28,7 +28,7 @@ use crate::listen_along::{
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::player::{MAX_QUEUED_AT_ONCE, percent_to_spotify_volume};
 use crate::spotify::{
-    ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
+    DjNow, ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
     PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions,
     PlayerSnapshot, PlayerTrack, RepeatMode, SearchTrackItem, SongDrop, TrackLyrics, TrackMood,
     is_spotify_dj_context, parse_spotify_track_uri,
@@ -63,6 +63,8 @@ struct PlayerState {
     active_device: Option<String>,
     track: Option<usize>,
     context: Option<PlaysFrom>,
+    /// What the DJ said last, if somebody asked for something.
+    dj: DjNow,
     context_queue: VecDeque<usize>,
     user_queue: VecDeque<Queued>,
     /// How many songs were ever put into the queue.
@@ -142,6 +144,7 @@ impl DemoPlayer {
             active_device: Some("demo-dev-macbook".to_string()),
             track: first,
             context: Some(PlaysFrom::Catalog(ctx)),
+            dj: DjNow::default(),
             context_queue: queue,
             user_queue: VecDeque::new(),
             queued_ever: 0,
@@ -299,6 +302,11 @@ impl DemoPlayer {
             }
         });
         let context = st.context.as_ref().map(|from| self.describe(from));
+        let is_dj = matches!(st.context, Some(PlaysFrom::Catalog(PlayContext::Dj(_))));
+        let dj = is_dj.then(|| DjNow {
+            listens: st.is_playing,
+            ..st.dj.clone()
+        });
         let queue_next = st
             .user_queue
             .iter()
@@ -354,6 +362,7 @@ impl DemoPlayer {
             repeat_mode: st.repeat,
             track,
             context,
+            dj,
             queue_next,
             queued: st.user_queue.len(),
             restrictions: PlayerRestrictions::default(),
@@ -629,6 +638,7 @@ impl DemoPlayer {
                             None => Vec::new(),
                         };
                         st.context = Some(c);
+                        st.dj = DjNow::default();
                         st.context_queue = after.into();
                     }
                     None if st.context_queue.contains(&track) => {
@@ -653,6 +663,28 @@ impl DemoPlayer {
         }
         let snap = self.publish().await;
         Ok((snap.active_device_id.clone().unwrap_or_default(), snap))
+    }
+
+    /// What the DJ found for somebody who asked.
+    pub async fn play_answer(&self, songs: Vec<usize>, says: String) {
+        let Some((&first, others)) = songs.split_first() else {
+            return;
+        };
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut st = self.state.lock().await;
+            st.context = Some(PlaysFrom::Catalog(PlayContext::Dj(OWNER)));
+            st.context_queue = others.to_vec().into();
+            st.dj = DjNow {
+                listens: true,
+                is_answer: true,
+                mix: now_ms.to_string(),
+                says: Some(says),
+            };
+            Self::start_track(&mut st, first, 0, now_ms);
+            st.is_playing = true;
+        }
+        self.publish().await;
     }
 
     async fn set_playing(

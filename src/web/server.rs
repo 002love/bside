@@ -397,6 +397,7 @@ async fn start_own_bside(
             soloist: soloist.clone(),
             pictures: Some(Arc::clone(&pictures)),
             library: None,
+            dj: None,
             relay_until: Some(shutdown_rx.clone()),
         },
     );

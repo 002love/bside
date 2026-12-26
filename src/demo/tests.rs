@@ -523,6 +523,58 @@ async fn the_demo_has_a_library_and_pages_to_go_to() {
 }
 
 #[tokio::test]
+async fn one_can_talk_to_the_dj_of_the_demo() {
+    let (dir, rt) = start_runtime("dj").await;
+    let app = rt.router(AllowedHosts::default());
+    let talk = get(&app, "/api/dj").await;
+    assert_eq!(talk["turns"], json!([]));
+    assert_eq!(talk["moods"].as_array().unwrap().len(), 7);
+    assert_eq!(get(&app, "/api/dj/ideas").await["ideas"].as_array().unwrap().len(), 3);
+
+    let mood = &talk["moods"][1];
+    let (status, talk) = post(&app, "/api/dj/ask", json!({ "mood_id": mood["id"] })).await;
+    assert_eq!(status, StatusCode::OK, "{talk}");
+    assert_eq!(talk["turns"][0]["asked"], mood["words"]);
+    assert_eq!(talk["turns"][0]["is_waiting"], true);
+    let answer = async {
+        loop {
+            let talk = get(&app, "/api/dj").await;
+            if talk["turns"][0]["is_waiting"] == false {
+                return talk["turns"][0].clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), answer);
+    let answer = answer.await.expect("an answer");
+    assert_eq!(answer["problem"], Value::Null);
+    assert!(answer["says"].as_str().unwrap().ends_with("goes first."));
+    let songs = answer["songs"].as_array().unwrap();
+    assert_eq!(songs.len(), 12);
+    let player = get(&app, "/api/player").await;
+    assert_eq!(player["context"]["context_type"], "dj");
+    assert_eq!(player["track"]["uri"], songs[0]["uri"]);
+
+    let form = json!({ "name": "Storm", "words": "Loud guitars", "color": "#112233", "label": "#ffffff" });
+    let (status, saved) = post(&app, "/api/dj/moods/save", form.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["dj"]["moods"][0], saved["mood"]);
+    let mut with_picture = form;
+    with_picture["picture"] = json!("data:image/png;base64,AAAA");
+    let (status, _) = post(&app, "/api/dj/moods/save", with_picture).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let gone = json!({ "id": saved["mood"]["id"] });
+    let (status, talk) = post(&app, "/api/dj/moods/delete", gone.clone()).await;
+    assert_eq!((status, talk["moods"].as_array().unwrap().len()), (StatusCode::OK, 7));
+    let (status, _) = post(&app, "/api/dj/moods/delete", gone).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post(&app, "/api/dj/ask", json!({ "words": "  " })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn the_library_of_the_demo_can_be_changed() {
     let (dir, rt) = start_runtime("library-edits").await;
     let app = rt.router(AllowedHosts::default());

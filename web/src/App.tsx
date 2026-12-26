@@ -16,6 +16,8 @@ import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
 import { DemoWelcome } from '@/components/demo/DemoWelcome';
 import { DownloadDialog } from '@/components/demo/DownloadDialog';
+import { DjPage } from '@/components/dj/DjPage';
+import { useDjNews } from '@/components/dj/useDj';
 import { HomePage } from '@/components/home/HomePage';
 import { StartButtons } from '@/components/home/StartButtons';
 import { JamDoor, type JamInvite } from '@/components/jam/JamDoor';
@@ -120,6 +122,7 @@ import type {
   LiveFriendItem,
   TimeframeKey,
 } from '@/types/api';
+import { DJ_URI } from '@/types/library';
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 const NOBODY: string[] = [];
@@ -312,6 +315,8 @@ function AppShell() {
   }, [serverGone]);
   const partyHost = usePartyHost();
   const jam = useJam();
+  const isDjPage = thingUri === DJ_URI;
+  useDjNews(live.snapshot?.status === 'live', isDjPage);
   /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
   const [jamInvite, setJamInvite] = useState<JamInvite | null>(null);
 
@@ -1108,7 +1113,9 @@ function AppShell() {
         </SectionBar>
       )}
 
-      {(isLibraryKey(activeTab) || activeTab === 'search' || thingUri !== null) && (
+      {isDjPage && <DjPage />}
+
+      {(isLibraryKey(activeTab) || activeTab === 'search' || (thingUri !== null && !isDjPage)) && (
         <PagePlace key={thingUri ?? activeTab} stepKey={stepKey} subject={shownSearch}>
           {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
           {activeTab === 'search' && <SearchPage text={shownSearch} />}

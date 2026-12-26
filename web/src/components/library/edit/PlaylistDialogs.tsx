@@ -8,6 +8,8 @@ import {
   type DialogState,
 } from '@/components/library/edit/playlistDialogParts';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { songCount } from '@/components/library/words';
+import { deleteMood } from '@/lib/djApi';
 import { isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
 import {
   addSongs,
@@ -20,7 +22,7 @@ import {
 } from '@/lib/libraryEdits';
 import { changeResource } from '@/lib/resourceCache';
 
-/** Asks for the name of a playlist or a folder, and before one is deleted. See `dialogs.ts`. */
+/** Asks for the name of a playlist or a folder, and before something is deleted. See `dialogs.ts`. */
 export function PlaylistDialogs() {
   const asked = question.use();
   // Another question starts from the beginning, even while the last one is fading out.
@@ -80,25 +82,28 @@ function Asked({ asked }: { asked: Question }) {
 
   switch (asked.kind) {
     case 'new-playlist': {
-      const { folder, song } = asked;
+      const { folder, song, mix = [], name: nameBefore } = asked;
+      const songs = song ? [song.uri] : mix;
       const create = async (name: string) => {
         const playlist = made ?? (await createPlaylist(name, folder));
-        if (song) {
+        if (songs.length > 0) {
           setMade(playlist);
-          await addSongs(playlist.uri, [song.uri]);
-          tell(`Added to ${playlist.name}`);
+          await addSongs(playlist.uri, songs);
+          tell(song ? `Added to ${playlist.name}` : `Saved as ${playlist.name}`);
         } else if (isOpen.current) open(playlist.uri);
       };
+      const what = song ? song.name : songCount(mix.length);
       return (
         <NameDialog
           {...rest}
           title="New playlist"
+          name={nameBefore}
           hint={
-            song
-              ? made
-                ? `The playlist is there, but ${song.name} is not in it yet.`
-                : `It starts with ${song.name}.`
-              : undefined
+            songs.length === 0
+              ? undefined
+              : made
+                ? `The playlist is there, but ${song ? `${what} is` : 'the songs are'} not in it yet.`
+                : `It starts with ${what}.`
           }
           isFixed={made !== null}
           action={made ? 'Try again' : 'Create'}
@@ -171,6 +176,14 @@ function Asked({ asked }: { asked: Question }) {
       return (
         <DeleteDialog {...rest} name={name} onSend={() => void send(() => deleteFolder(id))}>
           The playlists in it stay, and nothing changes in Spotify.
+        </DeleteDialog>
+      );
+    }
+    case 'delete-mood': {
+      const { id, name } = asked.mood;
+      return (
+        <DeleteDialog {...rest} name={name} onSend={() => void send(() => deleteMood(id))}>
+          The DJ forgets what you wrote for it.
         </DeleteDialog>
       );
     }

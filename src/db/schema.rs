@@ -307,6 +307,14 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             PRIMARY KEY (account, uri)
         );
 
+        CREATE TABLE IF NOT EXISTS mood_pictures (
+            account TEXT NOT NULL,
+            mood TEXT NOT NULL,
+            id TEXT NOT NULL,
+            jpeg BLOB NOT NULL,
+            PRIMARY KEY (account, mood)
+        );
+
         CREATE TABLE IF NOT EXISTS own_liked_tracks (
             track_uri TEXT PRIMARY KEY,
             synced_at_ms INTEGER NOT NULL

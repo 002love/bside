@@ -2,6 +2,12 @@ import { useSyncExternalStore } from 'react';
 
 const STORAGE_KEY = 'bside:open-folders';
 
+/**
+ * Stands for the moods of the DJ, which are like in a folder. They can be seen until somebody puts
+ * them away, so it is among the open ones while they are not.
+ */
+export const MOODS_AWAY = 'dj:moods-away';
+
 export function readOpenFolders(saved: string | null): Set<string> {
   try {
     const ids: unknown = JSON.parse(saved ?? '[]');
