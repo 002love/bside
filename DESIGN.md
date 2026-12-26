@@ -17,6 +17,7 @@
 - A control changes only the page it is on, and is visible there. The Library filter does not affect other sections.
 - Every list row about a play names the listener, on phones too.
 - A new version of bside is one quiet line of text above the account in the left panel (`UpdateNotice`), an icon with a tooltip when that is shrunk or when there is no panel, or in the top bar of a narrow window. It never becomes a box, badge or dialog, and it can be hidden until the next version. Phones only show it in Settings, About: bside is updated on the computer it runs on.
+- After an update the same line says what is new, until it is opened or hidden. Only a press on Update opens the notes by itself, once, and only if they have a picture. They are a page over the whole window (`WhatsNew`), never a dialog.
 
 ### The Frame (`web/src/components/shell/PanelFrame.tsx`)
 - Three parts from left to right: the own library, the page, and a compact panel with queue, friends and history. Only the frame knows where a part is and how wide. The second look is another frame around the same parts (see below).

@@ -1,5 +1,10 @@
 import { requestPlaybackJson } from '@/lib/playerApi';
-import type { UpdateInstallState, UpdateSettingsPatch, UpdateStatus } from '@/types/updates';
+import type {
+  UpdateInstallState,
+  UpdateNotesResponse,
+  UpdateSettingsPatch,
+  UpdateStatus,
+} from '@/types/updates';
 
 const UPDATE_URL = '/api/update';
 
@@ -22,6 +27,20 @@ export function checkForUpdate(): Promise<UpdateStatus> {
 /** Answers as soon as the install has started; the status tells how far it is. */
 export function installUpdate(): Promise<UpdateStatus> {
   return requestPlaybackJson<UpdateStatus>(`${UPDATE_URL}/install`, { method: 'POST' });
+}
+
+/** Published release notes, cached by the server. */
+export function fetchUpdateNotes(options?: {
+  passive?: boolean;
+  force?: boolean;
+}): Promise<UpdateNotesResponse> {
+  const params = new URLSearchParams();
+  if (options?.passive) params.set('passive', 'true');
+  if (options?.force) params.set('force', 'true');
+  const query = params.toString();
+  return requestPlaybackJson<UpdateNotesResponse>(
+    query ? `${UPDATE_URL}/notes?${query}` : `${UPDATE_URL}/notes`,
+  );
 }
 
 /** "43%", or null while there is no number to show. */

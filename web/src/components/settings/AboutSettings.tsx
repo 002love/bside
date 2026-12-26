@@ -43,7 +43,11 @@ function ExternalTextLink({ href, children }: { href: string; children: string }
 }
 
 /** This bside: its version, the way to a newer one, and what does not belong to any other page. */
-export function AboutSettings() {
+export function AboutSettings({
+  onOpenNotes,
+}: {
+  onOpenNotes?: (version: string) => void;
+}) {
   const { status, refresh, update } = useUpdates();
   const { track } = useSettingsSave();
   const version = status?.current ?? __APP_VERSION__;
@@ -63,7 +67,10 @@ export function AboutSettings() {
     <SettingsScene
       title={<span role="status">{title}</span>}
       stageFirst
-      lead={status && !status.check_locked && <NewVersion status={status} />}
+      lead={
+        status &&
+        !status.check_locked && <NewVersion status={status} onOpenNotes={onOpenNotes} />
+      }
       stage={
         <div className="overflow-clip max-lg:relative max-lg:h-[230px] lg:absolute lg:inset-0">
           <StageRecord
@@ -138,11 +145,29 @@ export function AboutSettings() {
 }
 
 /** What there is to do about a newer version, or that there is none. */
-function NewVersion({ status }: { status: UpdateStatus }) {
+function NewVersion({
+  status,
+  onOpenNotes,
+}: {
+  status: UpdateStatus;
+  onOpenNotes?: (version: string) => void;
+}) {
   const { install } = useUpdates();
   const { method, command, latest, current, available, notes_url } = status;
   const { phase } = status.install;
-  const notes = notes_url && <ExternalTextLink href={notes_url}>Everything new</ExternalTextLink>;
+  const notesVersion = available && latest ? latest : current;
+  const notes = onOpenNotes ? (
+    <button
+      type="button"
+      onClick={() => onOpenNotes(notesVersion)}
+      aria-haspopup="dialog"
+      className={TEXT_LINK_CLASS}
+    >
+      Everything new
+    </button>
+  ) : (
+    notes_url && <ExternalTextLink href={notes_url}>Everything new</ExternalTextLink>
+  );
 
   let content: ReactNode;
   if (phase === 'downloading') {
@@ -154,7 +179,7 @@ function NewVersion({ status }: { status: UpdateStatus }) {
   } else if (phase === 'installing') {
     content = <SettingsHint className="text-[16px]">bside is back in a moment.</SettingsHint>;
   } else if (!available) {
-    content = <UpToDate status={status} notes={latest === current && notes} />;
+    content = <UpToDate status={status} notes={onOpenNotes ? notes : latest === current && notes} />;
   } else if (method === 'command' && command) {
     content = (
       <>
@@ -200,7 +225,7 @@ function NewVersion({ status }: { status: UpdateStatus }) {
               </a>
             )
           )}
-          {method === 'app' && notes}
+          {notes}
         </div>
       </>
     );

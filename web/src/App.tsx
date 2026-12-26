@@ -60,6 +60,7 @@ import {
 import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
+import { WhatsNew } from '@/components/whatsnew/WhatsNew';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { LyricsPage } from '@/components/lyrics/LyricsPage';
 import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
@@ -90,11 +91,13 @@ import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
 import { useLookQuestion } from '@/hooks/useLookQuestion';
+import { useAutoWhatsNew } from '@/hooks/useAutoWhatsNew';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { SoloistProvider } from '@/hooks/useSoloist';
 import { useSidePanel } from '@/hooks/useSidePanel';
 import { useStableOrder } from '@/hooks/useStableOrder';
-import { UpdatesProvider } from '@/hooks/useUpdates';
+import { UpdatesProvider, useUpdates } from '@/hooks/useUpdates';
+import { compareVersions } from '@/lib/releaseNotes';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { DESKTOP, useAppLook } from '@/lib/appLook';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
@@ -319,6 +322,26 @@ function AppShell() {
   useDjNews(live.snapshot?.status === 'live', isDjPage);
   /** The Jam whose link was pasted here. A link from outside is in the address (`jamLink`). */
   const [jamInvite, setJamInvite] = useState<JamInvite | null>(null);
+  const updates = useUpdates();
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [whatsNewVersion, setWhatsNewVersion] = useState<string>(__APP_VERSION__);
+
+  const openWhatsNew = useCallback(
+    (version: string) => {
+      setWhatsNewVersion(version);
+      setWhatsNewOpen(true);
+      void updates.loadNotes({ passive: false });
+      const current = updates.status?.current;
+      if (current && updates.status?.has_unseen_notes && compareVersions(version, current) <= 0) {
+        void updates.markNotesSeen(current);
+      }
+    },
+    [updates],
+  );
+
+  const handleRetryWhatsNew = useCallback(() => {
+    void updates.loadNotes({ passive: false, force: true });
+  }, [updates]);
 
   const lookQuestion = useLookQuestion(
     live.snapshot?.status === 'live' &&
@@ -327,6 +350,7 @@ function AppShell() {
       isDesktop &&
       !onboardingOpen &&
       !settingsOpen &&
+      !whatsNewOpen &&
       !nowPlayingOpen &&
       !lyricsPageOpen &&
       !jamInvite &&
@@ -334,6 +358,21 @@ function AppShell() {
   );
   const lookQuestionOpen = lookQuestion.isAsking && isDesktop;
   const startScreenOpen = onboardingOpen || demoWelcomeOpen || lookQuestionOpen;
+
+  useAutoWhatsNew(
+    live.snapshot?.status === 'live' &&
+      startSettled &&
+      publicDemo === false &&
+      !onboardingOpen &&
+      !settingsOpen &&
+      !whatsNewOpen &&
+      !nowPlayingOpen &&
+      !lyricsPageOpen &&
+      !jamInvite &&
+      !jamLink &&
+      !lookQuestionOpen,
+    openWhatsNew,
+  );
 
   // Every friend's current cover (the spotlight, the rows and Listen along switch
   // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
@@ -375,6 +414,7 @@ function AppShell() {
   const handleGetBside = useCallback(() => setDownloadOpen(true), []);
 
   const openSettings = useCallback((tab?: SettingsTab) => {
+    setWhatsNewOpen(false);
     setFiltersOpen(false);
     setNowPlayingOpen(false);
     if (tab) setSettingsTab(tab);
@@ -424,6 +464,7 @@ function AppShell() {
   /** Puts away what covers the search field and goes to it. The page stays until something is typed. */
   const goToSearchField = useCallback(() => {
     uncoverPage();
+    setWhatsNewOpen(false);
     setSettingsOpen(false);
     setFiltersOpen(false);
     const hasField = isWide || (isDesktop && !isRoom);
@@ -968,18 +1009,28 @@ function AppShell() {
   const sidebarFoot = useCallback(
     (layout: SidebarLayout) => (
       <>
-        <UpdateNotice layout={layout} onOpenAbout={handleOpenAboutSettings} />
+        <UpdateNotice
+          layout={layout}
+          onOpenAbout={handleOpenAboutSettings}
+          onOpenNotes={openWhatsNew}
+        />
         <div className={layout === 'sidebar' ? 'border-t border-white/[0.07] p-2.5' : undefined}>
           {accountBadge(layout)}
         </div>
       </>
     ),
-    [handleOpenAboutSettings, accountBadge],
+    [handleOpenAboutSettings, openWhatsNew, accountBadge],
   );
 
   const mobileUpdateNotice = useMemo(
-    () => <UpdateNotice layout="bar" onOpenAbout={handleOpenAboutSettings} />,
-    [handleOpenAboutSettings],
+    () => (
+      <UpdateNotice
+        layout="bar"
+        onOpenAbout={handleOpenAboutSettings}
+        onOpenNotes={openWhatsNew}
+      />
+    ),
+    [handleOpenAboutSettings, openWhatsNew],
   );
 
   const personTimeControl = useMemo(
@@ -1038,7 +1089,13 @@ function AppShell() {
       search={search}
       settingsOpen={settingsOpen}
       settingsShortcut={settingsShortcut}
-      updateNotice={<UpdateNotice layout="row" onOpenAbout={handleOpenAboutSettings} />}
+      updateNotice={
+        <UpdateNotice
+          layout="row"
+          onOpenAbout={handleOpenAboutSettings}
+          onOpenNotes={openWhatsNew}
+        />
+      }
       account={accountBadge('strip')}
       onSelectSection={handleSelectSection}
       onNavigate={handleNavigateTab}
@@ -1398,8 +1455,20 @@ function AppShell() {
               liveFriends={otherFriends}
               party={partyHost.state}
               onOpenParty={handleOpenPartyFromSettings}
+              onOpenNotes={openWhatsNew}
               onConnectSpotify={handleOpenConnectSpotify}
               onSignedOut={handleSignedOut}
+            />
+            <WhatsNew
+              open={whatsNewOpen}
+              onOpenChange={setWhatsNewOpen}
+              version={whatsNewVersion}
+              updatedFrom={updates.status?.updated_from}
+              currentVersion={updates.status?.current ?? __APP_VERSION__}
+              releases={updates.notes.releases}
+              loading={updates.notes.loading}
+              failed={updates.notes.failed}
+              onRetry={handleRetryWhatsNew}
             />
             <NowPlayingFullscreen
               open={nowPlayingOpen}

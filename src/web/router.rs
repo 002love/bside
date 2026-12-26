@@ -70,7 +70,8 @@ use super::api::stats::{
 use super::api::storage::{api_picture, api_storage, api_storage_clear, api_storage_limits};
 use super::api::stream::api_stream;
 use super::api::update::{
-    api_update_check, api_update_install, api_update_settings, api_update_status,
+    api_update_check, api_update_install, api_update_notes, api_update_settings,
+    api_update_status,
 };
 use super::autostart::Autostart;
 use super::embed::{
@@ -196,6 +197,7 @@ where
         .route("/update/settings", patch(api_update_settings))
         .route("/update/check", post(api_update_check))
         .route("/update/install", post(api_update_install))
+        .route("/update/notes", get(api_update_notes))
 }
 
 impl AppState {
