@@ -79,6 +79,7 @@ impl FakeSource {
                         added_at_ms: Some(1),
                         added_by: Some("sam".to_string()),
                         row_id: Some(format!("{name}{place}")),
+                        blended_for: Vec::new(),
                     })
                     .collect();
                 (playlist(name), rows)
@@ -97,6 +98,7 @@ fn song(uri: &str) -> Song {
         added_at_ms: None,
         added_by: None,
         row_id: None,
+        blended_for: Vec::new(),
     };
     Song {
         name: format!("Song {uri}"),
@@ -115,6 +117,7 @@ fn playlist(name: &str) -> PlaylistCard {
         is_own: true,
         can_edit: true,
         added_at_ms: None,
+        is_blend: false,
     }
 }
 
@@ -188,6 +191,7 @@ impl LibrarySource for FakeSource {
             added_at_ms: Some(1),
             added_by: Some(person.to_string()),
             row_id: Some(uri.to_string()),
+            blended_for: Vec::new(),
         };
         self.answer(if uri.ends_with(":shared") {
             vec![
@@ -210,6 +214,18 @@ impl LibrarySource for FakeSource {
                 .map(|uri| (uri.clone(), song(&uri)))
                 .collect(),
         )
+    }
+
+    fn blend(&self, uri: String) -> Answer<'_, Blend> {
+        self.sent.lock().expect("sent").push(format!("blend {uri}"));
+        self.answer(Blend::default())
+    }
+
+    fn curated(&self, uris: Vec<String>) -> Answer<'_, Vec<String>> {
+        let words = format!("curated {}", uris.join(" ").replace("spotify:track:", ""));
+        self.sent.lock().expect("sent").push(words);
+        // As slow to notice as Spotify.
+        self.answer(uris.into_iter().filter(|uri| uri.ends_with(":a")).collect())
     }
 
     fn artist(&self, uri: String) -> Answer<'_, ArtistDetails> {
@@ -342,6 +358,7 @@ impl LibrarySource for FakeSource {
                     added_at_ms: Some(2),
                     added_by: Some("sam".to_string()),
                     row_id: Some(format!("new{place}")),
+                    blended_for: Vec::new(),
                 });
             }
         })
@@ -496,6 +513,87 @@ async fn a_song_without_the_name_of_who_added_it_is_still_shown() {
         (person.uri.as_str(), person.name.as_str()),
         ("spotify:user:sam", "")
     );
+}
+
+#[tokio::test]
+async fn songs_that_are_in_some_playlist_are_known_without_asking_twice() {
+    let setup = Setup::new("held");
+    let hub = setup.hub();
+    let asked = |ids: &str| {
+        let mut uris = songs(ids);
+        uris.push("spotify:local:some:file::1".to_string());
+        hub.held_songs(uris)
+    };
+    assert_eq!(asked("a b a").await, Ok(songs("a")));
+    assert_eq!(setup.source.sent(), ["curated a b"]);
+    assert_eq!(asked("b c a").await, Ok(songs("a")));
+    assert_eq!(setup.source.sent(), ["curated c"]);
+
+    // The number of songs of a playlist changed on another device.
+    hub.library().await.expect("library");
+    setup.source.fill(&[("one", "a b c d")]);
+    hub.library.forget(&());
+    hub.library().await.expect("library");
+    assert_eq!(asked("b").await, Ok(Vec::new()));
+    assert_eq!(setup.source.sent(), ["curated b"]);
+
+    // Nothing of it is for the next account.
+    setup.source.sign_in("ines");
+    assert_eq!(asked("a").await, Ok(songs("a")));
+    assert_eq!(setup.source.sent(), ["curated a"]);
+}
+
+#[tokio::test]
+async fn songs_that_were_just_moved_are_not_left_to_the_slow_answer_of_spotify() {
+    let setup = Setup::new("held_moved");
+    setup.source.fill(&[("one", "a"), ("two", "")]);
+    let hub = setup.hub();
+    hub.library().await.expect("library");
+
+    // Spotify does not know yet that "b" is in a playlist now.
+    hub.add_songs("spotify:playlist:two", songs("b")).await.expect("added");
+    setup.source.sent();
+    assert_eq!(hub.held_songs(songs("b")).await, Ok(songs("b")));
+    assert!(setup.source.sent().is_empty());
+
+    // It would still say yes to "a", which is in no playlist any more.
+    hub.remove_song("spotify:playlist:one", "spotify:track:a", None).await.expect("removed");
+    setup.source.sent();
+    assert_eq!(hub.held_songs(songs("a b")).await, Ok(songs("b")));
+    assert!(setup.source.sent().is_empty());
+
+    // One that is still in another playlist stays.
+    hub.add_songs("spotify:playlist:one", songs("c")).await.expect("added");
+    hub.add_songs("spotify:playlist:two", songs("c")).await.expect("added");
+    hub.remove_song("spotify:playlist:one", "spotify:track:c", None).await.expect("removed");
+    assert_eq!(hub.held_songs(songs("c")).await, Ok(songs("c")));
+
+    hub.save_songs(songs("d"), true).await.expect("saved");
+    assert_eq!(hub.held_songs(songs("d")).await, Ok(songs("d")));
+    hub.save_songs(songs("d"), false).await.expect("taken out");
+    assert_eq!(hub.held_songs(songs("d")).await, Ok(Vec::new()));
+}
+
+#[tokio::test]
+async fn the_songs_of_a_blend_say_whose_they_are_and_not_who_added_them() {
+    use super::model::{BlendPerson, BlendReason, BlendedFor};
+    let blended_for = vec![BlendedFor {
+        person: BlendPerson {
+            uri: "spotify:user:ines".to_string(),
+            name: "Ines".to_string(),
+            image_url: None,
+        },
+        because: BlendReason::PlaysArtist,
+    }];
+    let row = Row {
+        uri: "spotify:track:a".to_string(),
+        added_at_ms: Some(1),
+        added_by: Some("ines".to_string()),
+        row_id: None,
+        blended_for: blended_for.clone(),
+    };
+    let shown = song_of_row(&row, None);
+    assert_eq!((shown.added_by, shown.blended_for), (None, blended_for));
 }
 
 #[tokio::test]

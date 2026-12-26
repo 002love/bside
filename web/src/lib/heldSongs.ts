@@ -1,0 +1,139 @@
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { heldUrl } from '@/lib/libraryApi';
+import { fetchResource } from '@/lib/resourceCache';
+import { canSave } from '@/lib/savedSongs';
+
+/*
+ * Which songs are in a playlist of one's own, for the sign next to them. bside does not know this
+ * itself like Liked Songs, Spotify is asked, so only songs that are on the screen and not in Liked
+ * Songs are looked up.
+ */
+
+/** Songs asked for in one request. Spotify answers for as many at once. */
+const MOST_AT_ONCE = 100;
+/** Rows that only fly past while somebody scrolls are gone by then. */
+const GATHER_MS = 150;
+/** Songs can be put into playlists in Spotify too. The server remembers its answers longer. */
+const ASK_AGAIN_MS = 60_000;
+
+interface Known {
+  /** Null after a change that nobody has asked about yet. */
+  isHeld: boolean | null;
+  at: number;
+}
+
+const known = new Map<string, Known>();
+/** How many places show a song and want to know about it. */
+const watched = new Map<string, number>();
+const listeners = new Set<() => void>();
+let waiting = new Set<string>();
+let gathering: ReturnType<typeof setTimeout> | null = null;
+let again: ReturnType<typeof setInterval> | null = null;
+/** Changes with the account. Answers about the one before do not count. */
+let generation = 0;
+
+function notify(): void {
+  for (const listener of [...listeners]) listener();
+}
+
+const isHeldAnswer = (value: unknown): value is { held: string[] } =>
+  value !== null &&
+  typeof value === 'object' &&
+  Array.isArray((value as { held?: unknown }).held);
+
+function ask(uris: Iterable<string>): void {
+  for (const uri of uris) waiting.add(uri);
+  if (waiting.size === 0) return;
+  gathering ??= setTimeout(() => {
+    gathering = null;
+    const all = [...waiting].filter((uri) => watched.has(uri));
+    waiting = new Set();
+    for (let start = 0; start < all.length; start += MOST_AT_ONCE) {
+      void lookUp(all.slice(start, start + MOST_AT_ONCE));
+    }
+  }, GATHER_MS);
+}
+
+async function lookUp(uris: readonly string[]): Promise<void> {
+  const askedIn = generation;
+  const at = Date.now();
+  // Without an answer the plus stays a plus. The next look comes by itself.
+  const answer = await fetchResource(heldUrl(uris), isHeldAnswer).catch(() => null);
+  if (!answer || askedIn !== generation) return;
+  const held = new Set(answer.held);
+  for (const uri of uris) {
+    // Changed while the answer was on its way.
+    if ((known.get(uri)?.at ?? 0) > at) continue;
+    known.set(uri, { isHeld: held.has(uri), at });
+  }
+  notify();
+}
+
+/** These songs are in a playlist from now on. */
+export function noteHeld(uris: readonly string[]): void {
+  for (const uri of uris) known.set(uri, { isHeld: true, at: Date.now() });
+  notify();
+}
+
+/**
+ * These songs were taken out of a list, and may still be in another one. The sign stays as it is
+ * until the answer.
+ */
+export function askHeldAgain(uris: Iterable<string>): void {
+  const changed = [...uris];
+  for (const uri of changed) {
+    known.set(uri, { isHeld: known.get(uri)?.isHeld ?? null, at: Date.now() });
+  }
+  ask(changed);
+}
+
+/** Any song may be in one list less. */
+export const askAllHeldAgain = (): void => {
+  for (const uri of [...known.keys()]) if (!watched.has(uri)) known.delete(uri);
+  askHeldAgain(watched.keys());
+};
+
+/** Forgets everything, e.g. when another account signs in, and asks again for what is shown. */
+export function clearHeldSongs(): void {
+  generation += 1;
+  known.clear();
+  if (gathering !== null) clearTimeout(gathering);
+  gathering = null;
+  waiting.clear();
+  notify();
+  ask(watched.keys());
+}
+
+function watch(uri: string): () => void {
+  watched.set(uri, (watched.get(uri) ?? 0) + 1);
+  const last = known.get(uri);
+  if (!last || last.isHeld === null || Date.now() - last.at > ASK_AGAIN_MS) ask([uri]);
+  again ??= setInterval(() => {
+    if (document.visibilityState !== 'hidden') ask(watched.keys());
+  }, ASK_AGAIN_MS);
+  return () => {
+    const left = watched.get(uri)! - 1;
+    if (left > 0) watched.set(uri, left);
+    else watched.delete(uri);
+    if (watched.size > 0 || again === null) return;
+    clearInterval(again);
+    again = null;
+  };
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Whether a song is in a playlist of one's own. False until that is known. Null asks nothing. */
+export function useHeldSong(uri: string | null): boolean {
+  const song = canSave(uri) ? uri : null;
+  useEffect(() => (song === null ? undefined : watch(song)), [song]);
+  return useSyncExternalStore(
+    subscribe,
+    useCallback(() => (song !== null && known.get(song)?.isHeld) || false, [song]),
+  );
+}

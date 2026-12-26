@@ -56,7 +56,8 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 ## Library
 
 - **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
-- **The plus** next to a song saves it to Liked Songs and turns into a check. Pressing the check opens a list of your playlists where you put the song in or take it out.
+- **The plus** next to a song saves it to Liked Songs and turns into a check. A song that is already in Liked Songs or in one of your playlists has the check from the start. Pressing the check opens a list of Liked Songs and your playlists where you put the song in or take it out.
+- **Blends** show the people they are made of: on the label of the record, and next to every song whose it is, sometimes more than one. Your taste match is above the songs, and a press on it opens the story cards Spotify's phone app has.
 - **Save an album, follow an artist or keep somebody's playlist** with the plus on its page. This also changes your library in Spotify. Another press takes it out again.
 - **Right-click a cover, a row on the left or the best match of a search** to play it, add all of it to the queue (up to 100 songs at once), save it, pin it, go to the artist or copy the link. On phones, hold a row of the library.
 - **Your own playlists**: create, rename and delete them, add and remove songs, and drag songs into another order. These changes are made in your Spotify account, so you see them in Spotify's apps too. New playlists are private.
@@ -75,6 +76,7 @@ Open the DJ in the panel on the left or in the Library and tell it what to play,
 - The talk and the moods are stored on the computer that runs bside, for each Spotify account. After eight hours without a request the DJ starts with an empty page again.
 - Not every player can take a request to the DJ. bside says so when yours can't. The [player in the desktop app](#music-from-bside-itself) can.
 - In somebody else's Jam the DJ can't be asked.
+- Shuffle is switched off while the DJ plays, because Spotify doesn't shuffle its songs.
 
 ## Hidden playlist rebuild and exports
 

@@ -405,6 +405,13 @@
   animation: bsideFadeUp 200ms var(--motion-ease) both;
 }
 
+/* How much of a story of a blend has gone by. */
+@keyframes bsideStory {
+  from {
+    transform: scaleX(0);
+  }
+}
+
 @keyframes bsideFadeIn {
   from {
     opacity: 0;

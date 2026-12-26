@@ -24,11 +24,11 @@ use super::api::jam::{
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
-    api_playlist_songs, api_search,
+    api_playlist_blend, api_playlist_songs, api_search,
 };
 use super::api::library_edits::{
     api_add_songs, api_create_folder, api_create_playlist, api_delete_folder, api_delete_playlist,
-    api_holding, api_keep, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
+    api_held, api_holding, api_keep, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
     api_rename_folder, api_rename_playlist, api_save_songs, api_unpin,
 };
 use super::api::listen_along::{
@@ -400,6 +400,7 @@ pub fn build_router_with_options(
         .route("/library", get(api_library))
         .route("/library/saved", get(api_library_saved))
         .route("/library/liked", get(api_liked).post(api_save_songs))
+        .route("/library/held", get(api_held))
         .route("/library/keep", post(api_keep))
         .route("/library/holding", get(api_holding))
         .route("/library/folders/create", post(api_create_folder))
@@ -409,6 +410,7 @@ pub fn build_router_with_options(
         .route("/library/pin", post(api_pin))
         .route("/library/unpin", post(api_unpin))
         .route("/playlist", get(api_playlist))
+        .route("/playlist/blend", get(api_playlist_blend))
         .route("/playlist/create", post(api_create_playlist))
         .route("/playlist/rename", post(api_rename_playlist))
         .route("/playlist/delete", post(api_delete_playlist))

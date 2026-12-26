@@ -654,6 +654,50 @@ async fn the_library_of_the_demo_can_be_changed() {
 }
 
 #[tokio::test]
+async fn the_demo_has_blends_with_their_people_and_stories() {
+    let (dir, rt) = start_runtime("blends").await;
+    let app = rt.router(AllowedHosts::default());
+    let library = get(&app, "/api/library").await;
+    let entries = library["entries"].as_array().unwrap();
+    let blends: Vec<&Value> = entries.iter().filter(|entry| entry["is_blend"] == true).collect();
+    assert_eq!(blends.len(), 2);
+    for (blend, people) in blends.iter().zip([2, 4]) {
+        let uri = blend["uri"].as_str().unwrap();
+        let details = get(&app, &format!("/api/playlist/blend?uri={uri}")).await;
+        assert_eq!(details["people"].as_array().unwrap().len(), people);
+        assert_eq!(details["people"][0]["uri"], json!(rt.catalog.owner().uri));
+        assert_eq!(details["taste_match"].is_u64(), people == 2);
+        assert!(details["stories"].as_array().unwrap().len() >= 2);
+
+        let songs = get(&app, &format!("/api/playlist/songs?uri={uri}")).await;
+        let songs = songs["items"].as_array().unwrap();
+        let shares = |song: &Value| song["blended_for"].as_array().map_or(0, Vec::len);
+        assert!(songs.iter().all(|song| shares(song) >= 1 && song["added_by"].is_null()));
+        assert!(songs.iter().any(|song| shares(song) >= 2));
+        assert!(songs.iter().any(|song| shares(song) == 1));
+
+        let (status, player) = post(&app, "/api/player/play", json!({ "context_uri": uri })).await;
+        assert_eq!(status, StatusCode::OK, "{player}");
+        let player = get(&app, "/api/player").await;
+        assert_eq!(player["context"]["uri"], json!(uri));
+        assert_eq!(player["context"]["name"], blend["name"]);
+    }
+    let own = "/api/playlist/blend?uri=".to_string() + &rt.catalog.playlists[0].uri;
+    let (status, _) = request(&app, Method::GET, &own, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A song in an own playlist is held without being in Liked Songs.
+    let in_playlist = &rt.catalog.playlists[0].tracks;
+    let liked = &rt.catalog.owner().liked;
+    let song = in_playlist.iter().find(|track| !liked.contains(track)).unwrap();
+    let song = &rt.catalog.tracks[*song].uri;
+    let held = get(&app, &format!("/api/library/held?uris={song},spotify:track:x")).await;
+    assert_eq!(held, json!({ "held": [song] }));
+    drop(rt);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn albums_artists_and_playlists_of_others_can_be_kept_in_the_demo() {
     let (dir, rt) = start_runtime("library-keep").await;
     let app = rt.router(AllowedHosts::default());

@@ -49,7 +49,7 @@ const QUEUE_PREVIEW: usize = 12;
 #[derive(Clone)]
 enum PlaysFrom {
     Catalog(PlayContext),
-    /// A playlist somebody made in the demo, by its address.
+    /// A blend or a playlist somebody made in the demo, by its address.
     New(String),
 }
 
@@ -405,12 +405,15 @@ impl DemoPlayer {
                     image_url: context.image_url,
                 }
             }
-            PlaysFrom::New(uri) => PlayerContext {
-                name: name_now(uri),
-                uri: uri.clone(),
-                context_type: "playlist".to_string(),
-                image_url: None,
-            },
+            PlaysFrom::New(uri) => {
+                let blend = self.lists.blend(uri);
+                PlayerContext {
+                    name: name_now(uri).or_else(|| Some(blend?.name.clone())),
+                    uri: uri.clone(),
+                    context_type: "playlist".to_string(),
+                    image_url: blend.and_then(|blend| blend.cover_url(&self.cat)),
+                }
+            }
         }
     }
 

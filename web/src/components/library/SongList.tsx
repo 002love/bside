@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { Clock3, Ellipsis } from 'lucide-react';
+import { BlendFaces } from '@/components/library/blend/BlendFaces';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { FaceStack } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
@@ -38,11 +39,12 @@ export interface SongListProps {
   /**
    * What the rows say.
    * `playlist`: cover, title and artists, album, friends, added, length, under a header line.
+   * `blend`: the same, but instead of friends and dates the people whose song it is.
    * `album`: number, title and artists, friends, plays, length, under a header line.
    * `short`: cover, title, friends, plays, length. For the popular songs of an artist and for
    * search, where `hasArtists` adds the artists and leaves out the numbers and plays.
    */
-  layout: 'playlist' | 'album' | 'short';
+  layout: 'playlist' | 'blend' | 'album' | 'short';
   hasArtists?: boolean;
   /** Rows from `start` up to `end` came near the screen, and some of them are not loaded. */
   onNeed?: (start: number, end: number) => void;
@@ -56,7 +58,7 @@ export interface SongListProps {
 }
 
 /** What search shows is no order, so its rows have no numbers. */
-type RowKind = 'playlist' | 'album' | 'ranked' | 'found';
+type RowKind = 'playlist' | 'blend' | 'album' | 'ranked' | 'found';
 
 /** The columns, which follow the width of the list. The last two are the check and the length. */
 const COLUMNS = {
@@ -65,6 +67,12 @@ const COLUMNS = {
     '@min-[480px]/songs:grid-cols-[24px_minmax(0,1fr)_64px_20px_44px] @min-[480px]/songs:gap-4 @min-[480px]/songs:px-3 @min-[480px]/songs:mx-0',
     '@min-[640px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_64px_20px_44px]',
     '@min-[820px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_84px_108px_20px_44px]',
+  ),
+  blend: cn(
+    'grid-cols-[minmax(0,1fr)_auto_20px_40px] gap-3 px-2 -mx-2',
+    '@min-[480px]/songs:grid-cols-[24px_minmax(0,1fr)_84px_20px_44px] @min-[480px]/songs:gap-4 @min-[480px]/songs:px-3 @min-[480px]/songs:mx-0',
+    '@min-[640px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_84px_20px_44px]',
+    '@min-[820px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_120px_20px_44px]',
   ),
   album: cn(
     'grid-cols-[24px_minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
@@ -102,12 +110,14 @@ const ALBUM = 'hidden @min-[640px]/songs:block';
 const PLAYS = 'hidden @min-[500px]/songs:block';
 const FRIENDS = {
   playlist: 'hidden @min-[480px]/songs:flex',
+  blend: 'hidden',
   album: 'hidden @min-[420px]/songs:flex',
   ranked: 'hidden @min-[420px]/songs:flex',
   found: 'hidden @min-[420px]/songs:flex',
 } satisfies Record<RowKind, string>;
 const NUMBER = {
   playlist: 'hidden @min-[480px]/songs:flex',
+  blend: 'hidden @min-[480px]/songs:flex',
   album: 'flex',
   ranked: 'flex',
   found: 'hidden',
@@ -115,12 +125,13 @@ const NUMBER = {
 /** Without a number, the cover is where one starts the song and sees that it plays. */
 const COVER_SIGN = {
   playlist: 'flex @min-[480px]/songs:hidden',
+  blend: 'flex @min-[480px]/songs:hidden',
   album: 'hidden',
   ranked: 'hidden',
   found: 'flex',
 } satisfies Record<RowKind, string>;
 
-const ROW_HEIGHT = { playlist: 56, album: 56, short: 58 } satisfies Record<
+const ROW_HEIGHT = { playlist: 56, blend: 56, album: 56, short: 58 } satisfies Record<
   SongListProps['layout'],
   number
 >;
@@ -153,6 +164,8 @@ function useWaitingRows(onNeed: SongListProps['onNeed']): (index: number) => () 
     return () => waiting.delete(index);
   }, []);
 }
+
+const hasAlbum = (kind: RowKind) => kind === 'playlist' || kind === 'blend';
 
 const canPlaySong = (song: Song) => song.playable && song.uri !== '';
 const nameOf = (song: Song) => song.name || 'This song is gone';
@@ -353,8 +366,12 @@ function HeaderLine({ kind, hasPlays }: { kind: RowKind; hasPlays: boolean }) {
     >
       <span className={cn('justify-center', NUMBER[kind])}>#</span>
       <span>Title</span>
-      {kind === 'playlist' && <span className={ALBUM}>Album</span>}
-      <span className={FRIENDS[kind]}>Friends</span>
+      {hasAlbum(kind) && <span className={ALBUM}>Album</span>}
+      {kind === 'blend' ? (
+        <span className="invisible @min-[480px]/songs:visible">Added by</span>
+      ) : (
+        <span className={FRIENDS[kind]}>Friends</span>
+      )}
       {hasPlays && <span className={cn('text-right', PLAYS)}>Plays</span>}
       {kind === 'playlist' && <span className={ADDED}>Added</span>}
       <span />
@@ -532,7 +549,7 @@ const SongRow = memo(function SongRow({
         </span>
       </span>
 
-      {kind === 'playlist' && (
+      {hasAlbum(kind) && (
         <span className={cn('truncate text-[var(--ink-secondary)]', ALBUM)}>
           {song.album && (
             <PageLink uri={song.album.uri} onOpen={onOpen}>
@@ -542,15 +559,21 @@ const SongRow = memo(function SongRow({
         </span>
       )}
 
-      <span
-        className={cn(
-          'min-w-0',
-          FRIENDS[kind],
-          (kind === 'ranked' || kind === 'found') && 'justify-end',
-        )}
-      >
-        <SongFaces song={song} />
-      </span>
+      {kind === 'blend' ? (
+        <span className="flex min-w-0 justify-end @min-[480px]/songs:justify-start">
+          <BlendFaces people={song.blended_for ?? []} />
+        </span>
+      ) : (
+        <span
+          className={cn(
+            'min-w-0',
+            FRIENDS[kind],
+            (kind === 'ranked' || kind === 'found') && 'justify-end',
+          )}
+        >
+          <SongFaces song={song} />
+        </span>
+      )}
 
       {hasPlays && (
         <span
@@ -593,6 +616,7 @@ const SongRow = memo(function SongRow({
               coverUrl: song.cover_url,
             }}
             isSaved={song.is_saved}
+            isInPlaylist={canRemove}
             plusClassName={PLUS}
           />
         )}

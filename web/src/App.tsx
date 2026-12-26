@@ -109,6 +109,7 @@ import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
+import { clearHeldSongs } from '@/lib/heldSongs';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import {
@@ -425,6 +426,7 @@ function AppShell() {
     setSignedOutLocally(false);
     clearResourceCache();
     clearSavedSongs();
+    clearHeldSongs();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -434,6 +436,7 @@ function AppShell() {
     setSignedOutLocally(true);
     clearResourceCache();
     clearSavedSongs();
+    clearHeldSongs();
     void live.pollNow();
   }, [live]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);

@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::blend::DemoBlend;
 use super::dataset::{Catalog, HISTORY_DAYS, OWNER, SHARED_PLAYLIST};
 use crate::spotify::ServiceError;
 
@@ -48,13 +49,20 @@ pub struct State {
 
 pub struct OwnLists {
     cat: Arc<Catalog>,
+    /// Nobody can change these, but they are in the library and can be played like the others.
+    pub blends: Vec<DemoBlend>,
     state: Mutex<State>,
 }
 
 impl OwnLists {
     pub fn new(cat: Arc<Catalog>) -> Arc<Self> {
         let state = Mutex::new(State::new(&cat));
-        Arc::new(Self { cat, state })
+        let blends = DemoBlend::all(&cat);
+        Arc::new(Self { cat, blends, state })
+    }
+
+    pub fn blend(&self, uri: &str) -> Option<&DemoBlend> {
+        self.blends.iter().find(|blend| blend.uri == uri)
     }
 
     pub fn read(&self) -> MutexGuard<'_, State> {
@@ -79,8 +87,11 @@ impl OwnLists {
         drop(self.change());
     }
 
-    /// The songs of an own playlist, in their order.
+    /// The songs of an own playlist or a blend, in their order.
     pub fn tracks(&self, uri: &str) -> Option<Vec<usize>> {
+        if let Some(blend) = self.blend(uri) {
+            return Some(blend.songs.iter().map(|song| song.track).collect());
+        }
         let state = self.read();
         let list = state
             .lists

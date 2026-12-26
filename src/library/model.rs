@@ -33,6 +33,56 @@ pub struct Song {
     /// Friends who play it, the ones who play it most first.
     #[serde(default)]
     pub listeners: Vec<String>,
+    /// Only in a blend: who of its people it is there for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blended_for: Vec<BlendedFor>,
+}
+
+/// Somebody whose taste a blend is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlendPerson {
+    pub uri: String,
+    pub name: String,
+    pub image_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlendedFor {
+    #[serde(flatten)]
+    pub person: BlendPerson,
+    pub because: BlendReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendReason {
+    PlaysSong,
+    PlaysArtist,
+    Added,
+}
+
+/// What is special about a blend. Its songs come like those of any playlist.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blend {
+    /// The account first.
+    pub people: Vec<BlendPerson>,
+    /// How much alike two people listen, in percent. Spotify has none for a group.
+    pub taste_match: Option<u8>,
+    /// What Spotify's phone app tells about it, one screen after the other.
+    pub stories: Vec<BlendStory>,
+}
+
+/// In the language of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlendStory {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub body: Option<String>,
+    pub image_url: Option<String>,
+    /// `#rrggbb`, like the colors of the text on it.
+    pub background: String,
+    pub title_color: String,
+    pub text_color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +124,9 @@ pub struct PlaylistCard {
     /// Own ones, and those of others that were shared for editing.
     pub can_edit: bool,
     pub added_at_ms: Option<i64>,
+    /// Made by Spotify out of what a few people listen to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_blend: bool,
 }
 
 /// One line of the library. The order is the one shown.

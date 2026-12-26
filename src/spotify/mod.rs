@@ -1,4 +1,5 @@
 mod auth;
+pub mod blend;
 pub mod catalog;
 pub mod changes;
 mod crossfade;

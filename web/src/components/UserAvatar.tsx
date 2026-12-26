@@ -72,6 +72,39 @@ export function lookupAvatar(
   return null;
 }
 
+/** Somebody's picture, or their initials, over all of the place it is in. */
+export function AvatarPicture({
+  name,
+  imageUrl,
+  textClassName,
+  disableCrossfade = false,
+}: {
+  name: string;
+  imageUrl?: string | null;
+  /** The size of the initials. */
+  textClassName: string;
+  disableCrossfade?: boolean;
+}) {
+  return (
+    <CrossfadeImage
+      src={imageUrl}
+      alt={name}
+      disableCrossfade={disableCrossfade}
+      fallback={
+        <span
+          className={cn(
+            'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
+            textClassName,
+            FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length],
+          )}
+        >
+          {getInitials(name)}
+        </span>
+      }
+    />
+  );
+}
+
 export const UserAvatar = memo(function UserAvatar({
   name,
   imageUrl,
@@ -83,8 +116,6 @@ export const UserAvatar = memo(function UserAvatar({
   disableCrossfade = false,
 }: UserAvatarProps) {
   const cfg = SIZE_CLASSES[size];
-  const paletteClass = FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length];
-  const initials = getInitials(name);
 
   const customRingStyle =
     isLive && ringColor
@@ -113,21 +144,11 @@ export const UserAvatar = memo(function UserAvatar({
           !isLive && !ringColor && isSelf && 'ring-white/25',
         )}
       >
-        <CrossfadeImage
-          src={imageUrl}
-          alt={name}
+        <AvatarPicture
+          name={name}
+          imageUrl={imageUrl}
+          textClassName={cfg.text}
           disableCrossfade={disableCrossfade}
-          fallback={
-            <span
-              className={cn(
-                'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
-                cfg.text,
-                paletteClass,
-              )}
-            >
-              {initials}
-            </span>
-          }
         />
       </span>
     </span>

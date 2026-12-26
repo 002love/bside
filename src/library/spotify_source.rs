@@ -6,14 +6,14 @@ use std::sync::Arc;
 use librespot_core::session::Session;
 
 use super::model::{
-    AlbumCard, AlbumDetails, ArtistDetails, LIKED_SONGS_URI, LibraryEntry, Page, PlaylistCard,
+    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, LibraryEntry, Page, PlaylistCard,
     PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
 use super::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
 use crate::spotify::catalog::{self, PlaylistLooks};
 use crate::spotify::playlists::{self, Row};
-use crate::spotify::{changes, fetch_user_profile};
+use crate::spotify::{blend, changes, fetch_user_profile};
 use crate::web::PlayerHub;
 
 pub struct SpotifySource {
@@ -71,6 +71,14 @@ impl LibrarySource for SpotifySource {
 
     fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>> {
         Box::pin(async move { Ok(playlists::fetch_songs(&self.session().await?, &uris).await?) })
+    }
+
+    fn blend(&self, uri: String) -> Answer<'_, Blend> {
+        Box::pin(async move { Ok(blend::blend(&self.session().await?, &uri).await?) })
+    }
+
+    fn curated(&self, uris: Vec<String>) -> Answer<'_, Vec<String>> {
+        Box::pin(async move { Ok(catalog::curated(&self.session().await?, &uris).await?) })
     }
 
     fn artist(&self, uri: String) -> Answer<'_, ArtistDetails> {

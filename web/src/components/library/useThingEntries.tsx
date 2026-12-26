@@ -132,8 +132,9 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
       icon: <MicVocal />,
       onSelect: () => open(artist.uri),
     }));
-  // Nobody else can play from one's own Liked Songs, and artists and people have all plays on their page.
-  if (!isLiked && !isArtist(uri) && !isPerson(uri)) {
+  // Nobody else can play from one's own Liked Songs, a blend is only for the people in it, and
+  // artists and people have all plays on their page.
+  if (!isLiked && !card?.is_blend && !isArtist(uri) && !isPerson(uri)) {
     leading.push({
       type: 'item',
       id: 'rebuilt',

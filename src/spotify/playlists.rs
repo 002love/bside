@@ -11,13 +11,14 @@ use librespot_core::session::Session;
 use librespot_protocol::metadata::{Restriction, Track as ProtoTrack};
 use serde_json::{Value, json};
 
+use super::blend::{blended_for, is_blend};
 use super::metadata::{
     ItemMetadata, build_episode_from_proto, build_track_from_proto, fetch_items_metadata,
 };
 use super::models::{FriendTrack, NamedUri, playlist_id_from_uri};
 use super::realtime::percent_encode_path_segment;
 use super::service::{Payload, ServiceError, send_to_path};
-use crate::library::model::{LibraryEntry, PlaylistCard, Song};
+use crate::library::model::{BlendedFor, LibraryEntry, PlaylistCard, Song};
 
 const LIST_PAGE: usize = 500;
 const LIKED_PAGE: usize = 300;
@@ -35,6 +36,8 @@ pub struct Row {
     /// User id, not a name.
     pub added_by: Option<String>,
     pub row_id: Option<String>,
+    /// Only in a blend.
+    pub blended_for: Vec<BlendedFor>,
 }
 
 /// Playlists and folders in the order of Spotify.
@@ -230,7 +233,10 @@ pub fn song_of_row(row: &Row, known: Option<&Song>) -> Song {
         });
     song.added_at_ms = row.added_at_ms;
     song.row_id.clone_from(&row.row_id);
-    song.added_by = row.added_by.as_ref().map(|id| NamedUri {
+    song.blended_for.clone_from(&row.blended_for);
+    // Spotify puts the songs into a blend. Whom it names for that says nothing.
+    let added_by = row.added_by.as_ref().filter(|_| row.blended_for.is_empty());
+    song.added_by = added_by.map(|id| NamedUri {
         uri: format!("spotify:user:{id}"),
         name: String::new(),
     });
@@ -253,6 +259,7 @@ fn empty_song(uri: &str) -> Song {
         row_id: None,
         is_saved: false,
         listeners: Vec::new(),
+        blended_for: Vec::new(),
     }
 }
 
@@ -386,6 +393,7 @@ fn library_line(item: &Value, detail: &Value, username: &str) -> Line {
             .as_bool()
             .unwrap_or(is_own),
         added_at_ms: number(&item["attributes"]["timestamp"]).filter(|&ms| ms > 0),
+        is_blend: is_blend(attributes["format"].as_str()),
     })
 }
 
@@ -450,6 +458,7 @@ fn parse_rows(answer: &Value) -> Vec<Row> {
                 added_at_ms: number(&attributes["timestamp"]).filter(|&ms| ms > 0),
                 added_by: text("addedBy"),
                 row_id: text("itemId"),
+                blended_for: blended_for(attributes),
             })
         })
         .collect()
@@ -470,6 +479,7 @@ fn parse_liked_rows(answer: &Value) -> Vec<Row> {
                 added_at_ms: moment_ms(&item["added_at"]),
                 added_by: None,
                 row_id: None,
+                blended_for: Vec::new(),
             })
         })
         .collect()
@@ -724,6 +734,7 @@ mod tests {
             added_at_ms: Some(5),
             added_by: Some("ines".to_string()),
             row_id: None,
+            blended_for: Vec::new(),
         };
         let gone = song_of_row(&row("spotify:track:gone"), None);
         assert!(!gone.playable && gone.name.is_empty());
