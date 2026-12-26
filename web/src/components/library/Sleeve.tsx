@@ -63,12 +63,15 @@ export function Sleeve({
   isTurning,
   fans,
   onOpenFan,
+  rim,
 }: {
   front: ReactNode;
   label: ReactNode;
   isTurning: boolean;
   fans: readonly Fan[];
   onOpenFan: (uri: string) => void;
+  /** Something as large as the record, over its rim. */
+  rim?: ReactNode;
 }) {
   const seated = fans.slice(0, SEATS);
   const angles = rimAngles(seated.length);
@@ -97,6 +100,11 @@ export function Sleeve({
       >
         {front}
       </div>
+      {rim && (
+        <div className="pointer-events-none absolute" style={recordStyle}>
+          {rim}
+        </div>
+      )}
       {seated.length > 0 && (
         <ul aria-label="Friends who listen">
           {seated.map((fan, index) => (
