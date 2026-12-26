@@ -11,11 +11,13 @@ use chrono::Datelike;
 use super::blend::DemoBlend;
 use super::dataset::{Catalog, LIBRARY, OWNER, SHARED_PLAYLIST, Shelf, art_url};
 use super::lists::{OwnList, OwnLists, days_ago};
+use super::player::demo_bpm;
+use super::rng::fnv1a;
 use crate::db::Database;
 use crate::library::model::{
     AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Blend, LIKED_SONGS_URI,
     LibraryEntry, Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind,
-    SearchResults, Song,
+    SearchResults, Song, SongKey,
 };
 use crate::library::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
@@ -26,6 +28,34 @@ use crate::spotify::{NamedUri, ServiceError};
 const POPULAR_SONGS: usize = 10;
 const SAVED_ALBUMS: usize = 24;
 const SAVED_ARTISTS: usize = 18;
+
+/// Every key with its place on the Camelot wheel and the color that Spotify gives it.
+const KEYS: [(&str, &str, &str); 24] = [
+    ("G♯m", "1A", "#55f2d8"),
+    ("B", "1B", "#05eccb"),
+    ("D♯m", "2A", "#7ff2a9"),
+    ("F♯", "2B", "#3ded82"),
+    ("A♯m", "3A", "#aff68e"),
+    ("C♯", "3B", "#86f24e"),
+    ("Fm", "4A", "#e7d9a3"),
+    ("G♯", "4B", "#deca73"),
+    ("Cm", "5A", "#fec0a3"),
+    ("D♯", "5B", "#fea181"),
+    ("Gm", "6A", "#ffadb9"),
+    ("A♯", "6B", "#ff8893"),
+    ("Dm", "7A", "#ffadcf"),
+    ("F", "7B", "#ff80b4"),
+    ("Am", "8A", "#f1ace7"),
+    ("C", "8B", "#ee82d9"),
+    ("Em", "9A", "#ddb4fb"),
+    ("G", "9B", "#cb90ff"),
+    ("Bm", "10A", "#beceff"),
+    ("D", "10B", "#a0b6ff"),
+    ("F♯m", "11A", "#89e3f9"),
+    ("A", "11B", "#56d9f8"),
+    ("C♯m", "12A", "#56eff2"),
+    ("E", "12B", "#04ebeb"),
+];
 
 pub struct DemoLibrary {
     cat: Arc<Catalog>,
@@ -97,6 +127,7 @@ impl DemoLibrary {
         let cat = &self.cat;
         let item = &cat.tracks[track];
         let album = &cat.albums[item.album];
+        let (key, camelot, color) = KEYS[fnv1a(&item.uri) as usize / 16 % KEYS.len()];
         Song {
             uri: item.uri.clone(),
             name: item.name.clone(),
@@ -119,6 +150,12 @@ impl DemoLibrary {
             is_saved: false,
             listeners: Vec::new(),
             blended_for: Vec::new(),
+            bpm: Some(demo_bpm(cat, track) as u16),
+            key: Some(SongKey {
+                name: key.to_string(),
+                camelot: camelot.to_string(),
+                color: color.to_string(),
+            }),
         }
     }
 
@@ -518,7 +555,7 @@ impl DemoLibrary {
         .max_by_key(|&(score, order, _)| (score, Reverse(order)))
         .map(|(_, kind, item)| match kind {
             0 => SearchHit::Artist(self.artist_card(item)),
-            1 => SearchHit::Song(self.song(item)),
+            1 => SearchHit::Song(Box::new(self.song(item))),
             _ => SearchHit::Album(self.album_card(item)),
         });
 

@@ -1225,7 +1225,7 @@ fn own(snapshot: &PlayerSnapshot) -> Own {
         }),
         is_playing: snapshot.is_playing && !snapshot.is_paused,
         is_buffering: snapshot.is_buffering,
-        came_by_itself: snapshot.source != TrackSource::Context,
+        came_by_itself: !matches!(snapshot.source, TrackSource::Context | TrackSource::SmartShuffle),
         next: snapshot.queue_next.first().map(|track| track.uri.clone()),
         position_ms: snapshot.position_ms,
         at_ms: snapshot.position_timestamp_ms,

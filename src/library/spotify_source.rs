@@ -13,7 +13,7 @@ use super::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
 use crate::spotify::catalog::{self, PlaylistLooks};
 use crate::spotify::playlists::{self, Row};
-use crate::spotify::{blend, changes, fetch_user_profile};
+use crate::spotify::{Tuning, blend, changes, fetch_user_profile};
 use crate::web::PlayerHub;
 
 pub struct SpotifySource {
@@ -71,6 +71,12 @@ impl LibrarySource for SpotifySource {
 
     fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>> {
         Box::pin(async move { Ok(playlists::fetch_songs(&self.session().await?, &uris).await?) })
+    }
+
+    fn tunings(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Tuning>> {
+        Box::pin(async move {
+            Ok(playlists::fetch_song_tunings(&self.session().await?, &uris).await?)
+        })
     }
 
     fn blend(&self, uri: String) -> Answer<'_, Blend> {

@@ -18,6 +18,10 @@ struct FakeSource {
     /// Every change that was sent, in words.
     sent: Mutex<Vec<String>>,
     refusal: Mutex<Option<ServiceError>>,
+    /// The songs whose tempo was asked for.
+    tuned: Mutex<Vec<String>>,
+    /// The tempo of every song, if Spotify says it at all.
+    tempo: Mutex<Option<u16>>,
 }
 
 impl FakeSource {
@@ -214,6 +218,21 @@ impl LibrarySource for FakeSource {
                 .map(|uri| (uri.clone(), song(&uri)))
                 .collect(),
         )
+    }
+
+    fn tunings(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Tuning>> {
+        self.tuned.lock().expect("tuned").extend(uris.iter().cloned());
+        let Some(bpm) = *self.tempo.lock().expect("tempo") else {
+            return Box::pin(std::future::pending());
+        };
+        // It does not know the second song, and fails at a third one.
+        let answered = uris.into_iter().filter(|uri| !uri.ends_with(":gone"));
+        let tuning = |uri: &str| Tuning {
+            bpm: (!uri.ends_with(":b")).then_some(bpm),
+            key: None,
+        };
+        let tunings = answered.map(|uri| (uri.clone(), tuning(&uri))).collect();
+        Box::pin(std::future::ready(Ok(tunings)))
     }
 
     fn blend(&self, uri: String) -> Answer<'_, Blend> {
@@ -705,6 +724,42 @@ async fn songs_come_in_parts_with_every_row_in_its_place() {
         .collect();
     assert_eq!(names, ["SAM", "INES"]);
     assert!(shared.items[0].playable && !shared.items[1].playable);
+}
+
+#[tokio::test(start_paused = true)]
+async fn songs_are_shown_without_a_tempo_that_does_not_come_and_get_it_later() {
+    let setup = Setup::new("tempo");
+    let hub = setup.hub();
+    let tempos = async || {
+        let page = hub.playlist_songs("spotify:playlist:one", 0, 2).await.expect("songs");
+        page.items.iter().map(|song| song.bpm).collect::<Vec<_>>()
+    };
+    let asked = || std::mem::take(&mut *setup.source.tuned.lock().expect("tuned"));
+    assert_eq!(tempos().await, [None, None]);
+    assert_eq!(asked().len(), 2);
+    // Nobody waits for it again right away.
+    *setup.source.tempo.lock().expect("tempo") = Some(120);
+    assert_eq!(tempos().await, [None, None]);
+    assert!(asked().is_empty());
+
+    hub.tunings.lock().expect("tunings").pause_until = None;
+    assert_eq!(tempos().await, [Some(120), None]);
+    assert_eq!(asked().len(), 2);
+    assert_eq!(tempos().await, [Some(120), None]);
+    assert!(asked().is_empty());
+
+    // It may know the second song later.
+    for until in hub.tunings.lock().expect("tunings").unknown.values_mut() {
+        *until = Instant::now();
+    }
+    assert_eq!(tempos().await, [Some(120), None]);
+    assert_eq!(asked(), ["spotify:track:b"]);
+
+    // One that failed has not to wait as long as one that Spotify does not know.
+    hub.playlist_songs("spotify:playlist:shared", 0, 2).await.expect("songs");
+    let known = hub.tunings.lock().expect("tunings");
+    let asks_soon = |uri: &str| known.unknown[uri] < Instant::now() + MINUTE;
+    assert!(asks_soon("spotify:track:gone") && !asks_soon("spotify:track:b"));
 }
 
 #[tokio::test]

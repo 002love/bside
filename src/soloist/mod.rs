@@ -35,7 +35,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::db::Database;
 use crate::pictures::{MB, empty_folder, folder_size};
-use crate::spotify::RepeatMode;
+use crate::spotify::{RepeatMode, ShuffleMode};
 use crate::spotify::server_clock::ServerClock;
 use crate::web::PlayerHub;
 
@@ -418,7 +418,11 @@ impl SoloistManager {
             }
             MediaCommand::Stop => MediaCommand::Pause,
             MediaCommand::SeekBy(delta_ms) => {
-                let current = snap.playback.estimated_position_ms(now_ms());
+                // What the system shows, which is right after a mix as well.
+                let current = match self.media_state().await {
+                    Some(shown) => shown.estimated_position_ms(now_ms()),
+                    None => snap.playback.estimated_position_ms(now_ms()),
+                };
                 let raw = current.saturating_add(delta_ms).max(0);
                 let target = if snap.playback.duration_ms > 0 {
                     raw.min(snap.playback.duration_ms)
@@ -445,7 +449,10 @@ impl SoloistManager {
                         .await
                         .map(drop)
                 }
-                MediaCommand::SetShuffle(on) => hub.set_shuffle(on, Some(dev_id)).await.map(drop),
+                MediaCommand::SetShuffle(on) => {
+                    let mode = ShuffleMode::new(on, false);
+                    hub.set_shuffle(mode, Some(dev_id)).await.map(drop)
+                }
                 MediaCommand::SetRepeat(mode) => hub.set_repeat(mode, Some(dev_id)).await.map(drop),
                 MediaCommand::TogglePlayPause | MediaCommand::Stop | MediaCommand::SeekBy(_) => {
                     unreachable!("normalized above")
@@ -1269,8 +1276,8 @@ impl SoloistManager {
                 *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 self.note("The music goes on where it was.");
                 let here = Some(device_id);
-                if music.shuffle {
-                    let _ = hub.set_shuffle(true, here).await;
+                if music.shuffle.is_on() {
+                    let _ = hub.set_shuffle(music.shuffle, here).await;
                 }
                 if music.repeat_mode != RepeatMode::Off {
                     let _ = hub.set_repeat(music.repeat_mode, here).await;

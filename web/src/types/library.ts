@@ -11,6 +11,19 @@ export const LIKED_SONGS_URI = 'spotify:collection:tracks';
 /** Spotify's DJ: a playlist without songs of its own. Its page is a talk with it. */
 export const DJ_URI = 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq';
 
+/** The key a song is in. */
+export interface SongKey {
+  /** `C♯m`. */
+  name: string;
+  /**
+   * Its place on the Camelot wheel, `12A`. Songs from the same place or the one next to it sound
+   * well together.
+   */
+  camelot: string;
+  /** The color of that place, `#56eff2`. */
+  color: string;
+}
+
 export interface Song {
   uri: string;
   /** Empty if Spotify no longer has the song. */
@@ -37,6 +50,9 @@ export interface Song {
   listeners: string[];
   /** Only in a blend: who of its people it is there for. */
   blended_for?: BlendedFor[];
+  /** Beats per minute. Only for songs in a playlist or in Liked Songs, like the key. */
+  bpm?: number;
+  key?: SongKey;
 }
 
 /** Somebody whose taste a blend is made of. */

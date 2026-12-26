@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::stream::{Events, answer, now_and_changes};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::{
-    LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, RepeatMode, TrackLyrics, TrackMood,
-    fetch_track_lyrics, fetch_track_mood, track_id_from_uri,
+    LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, RepeatMode, ShuffleMode,
+    TrackLyrics, TrackMood, fetch_track_lyrics, fetch_track_mood, track_id_from_uri,
 };
 use crate::web::error::{ApiError, library_error_response, player_error_response};
 use crate::web::router::AppState;
@@ -43,6 +43,9 @@ pub(in crate::web) struct VolumeCommandBody {
 #[derive(Debug, Deserialize)]
 pub(in crate::web) struct ShuffleCommandBody {
     enabled: bool,
+    /// Smart Shuffle.
+    #[serde(default)]
+    smart: bool,
     device_id: Option<String>,
 }
 
@@ -480,9 +483,10 @@ pub(in crate::web) async fn api_player_shuffle(
     State(state): State<AppState>,
     Json(body): Json<ShuffleCommandBody>,
 ) -> Result<Json<PlayerCommandResponse>, (StatusCode, Json<ApiError>)> {
-    let (enabled, device_id, player) = state
+    let mode = ShuffleMode::new(body.enabled, body.smart);
+    let (mode, device_id, player) = state
         .player
-        .set_shuffle(body.enabled, body.device_id.as_deref())
+        .set_shuffle(mode, body.device_id.as_deref())
         .await
         .map_err(player_error_response)?;
     Ok(Json(PlayerCommandResponse {
@@ -492,7 +496,7 @@ pub(in crate::web) async fn api_player_shuffle(
         action: None,
         position_ms: None,
         volume_percent: None,
-        enabled: Some(enabled),
+        enabled: Some(mode.is_on()),
         mode: None,
         track_uri: None,
     }))

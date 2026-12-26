@@ -140,7 +140,13 @@ impl SystemMediaState {
             MediaPlaybackStatus::Playing
         };
 
-        let (position_ms, position_timestamp_ms, playback_speed) = if pb.position_timestamp_ms > 0 {
+        let forgets_the_intro = hub.filter(|_| hub_track.is_some()).is_some_and(|snap| {
+            let at_ms = pb.position_timestamp_ms.max(snap.position_timestamp_ms);
+            snap.forgets_the_intro(pb.estimated_position_ms(at_ms), at_ms)
+        });
+        let (position_ms, position_timestamp_ms, playback_speed) = if pb.position_timestamp_ms > 0
+            && !forgets_the_intro
+        {
             (
                 pb.position_ms.max(0),
                 pb.position_timestamp_ms,
@@ -275,6 +281,7 @@ mod tests {
             playback_speed: 1.0,
             volume_percent: Some(80),
             shuffle: false,
+            smart_shuffle: None,
             repeat_mode: RepeatMode::Off,
             stream: None,
         };
@@ -294,6 +301,34 @@ mod tests {
         let mut no_track = base_soloist();
         no_track.playback.track_uri = None;
         assert!(SystemMediaState::from_snapshots(&no_track, None).is_none());
+    }
+
+    #[test]
+    fn a_mix_that_left_out_the_intro_shows_the_place_spotify_knows() {
+        let snap = base_soloist();
+        let hub = |skipped_intro_ms: i64| PlayerSnapshot {
+            is_playing: true,
+            track: Some(PlayerTrack {
+                uri: "spotify:track:abc".to_string(),
+                name: "Midnight City".to_string(),
+                artists: Vec::new(),
+                all_artists: String::new(),
+                album: None,
+                cover_url: None,
+                duration_ms: 243_000,
+                item_type: "track".to_string(),
+                spotify_url: String::new(),
+            }),
+            position_ms: 22_000,
+            position_timestamp_ms: 1_000_000,
+            skipped_intro_ms,
+            ..PlayerSnapshot::default()
+        };
+        let place = |hub: &PlayerSnapshot| {
+            SystemMediaState::from_snapshots(&snap, Some(hub)).unwrap().position_ms
+        };
+        assert_eq!(place(&hub(12_000)), 22_000);
+        assert_eq!(place(&hub(0)), 10_000);
     }
 
     #[test]

@@ -82,6 +82,12 @@ describe('the queue', () => {
     expect(adders(next)).toEqual([null]);
   });
 
+  it('knows what Smart Shuffle put between the songs of the playlist', () => {
+    const queueNext = [item('a'), { ...item('b'), is_pick: true }, item('c')];
+    const { next } = queueParts({ ...NOTHING, queueNext });
+    expect(next.map((song) => song.isPick)).toEqual([false, true, false]);
+  });
+
   it('gives every song a key that stays when the ones before it are gone', () => {
     const keys = (queue: string[]) =>
       queueParts({ ...NOTHING, queueNext: queue.map(item) }).next.map((song) => song.key);

@@ -22,7 +22,7 @@ use super::models::{
     FriendActivity, FriendTrack, FriendUser, NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, TrackContext,
     canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
-use super::player::{PlayerSnapshot, cluster_to_player_snapshot};
+use super::player::{PlayerSnapshot, cluster_to_player_snapshot, is_made_of_liked_songs};
 use super::server_clock::ServerClock;
 
 const PUSHER_CONNECTIONS_URI: &str = "hm://pusher/v1/connections/";
@@ -614,7 +614,7 @@ pub(crate) fn cluster_to_activity(
         let is_liked_songs = ctx_uri.eq_ignore_ascii_case("spotify:collection")
             || ctx_uri.ends_with(":collection")
             || ctx_uri.contains(":collection:")
-            || ctx_meta_title.is_some_and(|t| t.eq_ignore_ascii_case("liked songs"));
+            || is_made_of_liked_songs(player_state);
         let is_dj = is_spotify_dj_context(Some(&ctx_uri), None);
 
         if is_liked_songs || is_dj {
@@ -945,6 +945,23 @@ mod tests {
         assert_eq!(act.context_type(), Some("liked_songs"));
         assert_eq!(act.context_name(), Some("Liked Songs"));
         assert!(act.is_private_context());
+    }
+
+    #[test]
+    fn liked_songs_stay_liked_songs_while_a_playlist_stands_in_for_them() {
+        let mut cluster =
+            sample_cluster("spotify:track:1", true, false, 1_000, 0, "spotify:playlist:mirror");
+        let state = cluster.player_state.as_mut().expect("state");
+        for (key, value) in [("format_list_type", "liked-songs"), ("context_description", "Lieblingssongs")]
+        {
+            state.context_metadata.insert(key.to_string(), value.to_string());
+        }
+        let act = cluster_to_activity(&cluster, "spotify:user:roma", "Roma", None, None, 2_000)
+            .expect("activity");
+        assert_eq!(act.context_type(), Some("liked_songs"));
+        assert!(act.is_private_context());
+        let shown = crate::spotify::player::cluster_to_player_snapshot(&cluster, "self", 2_000);
+        assert_eq!(shown.context, Some(crate::spotify::PlayerContext::liked_songs()));
     }
 
     #[test]

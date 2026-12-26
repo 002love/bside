@@ -26,9 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::listen_along::BoxFuture;
-use crate::spotify::ServiceError;
 use crate::spotify::catalog::PlaylistLooks;
 use crate::spotify::playlists::{Row, song_of_row};
+use crate::spotify::{ServiceError, Tuning};
 
 pub use edits::{Added, NewPlaylist};
 use held::HeldSongs;
@@ -51,6 +51,10 @@ const LAST_LIBRARY_KEY: &str = "library_last_known";
 const SHELF_KEY: &str = "library_shelf:";
 /// Songs are remembered until there are this many of them.
 const MAX_SONGS: usize = 20_000;
+/// Longer than this no list waits for the tempo and key of its songs.
+const TUNINGS_TIMEOUT: Duration = Duration::from_secs(3);
+/// After a failure they are left out for so long. The page asks again a little later than that.
+const TUNINGS_PAUSE: Duration = Duration::from_secs(15);
 /// Names of people who added songs are only looked up while there are few of them.
 const MAX_NAMES: usize = 20;
 
@@ -97,6 +101,11 @@ pub trait LibrarySource: Send + Sync {
     /// All rows of a playlist, or of Liked Songs with the latest first.
     fn rows(&self, uri: String) -> Answer<'_, Vec<Row>>;
     fn songs(&self, uris: Vec<String>) -> Answer<'_, HashMap<String, Song>>;
+    /// The tempo and key of songs, if `songs` do not have them already. Empty where Spotify knows
+    /// nothing, and without the songs for which something went wrong.
+    fn tunings(&self, _uris: Vec<String>) -> Answer<'_, HashMap<String, Tuning>> {
+        Box::pin(std::future::ready(Ok(HashMap::new())))
+    }
     /// Whose taste a blend is made of, and what Spotify says about it.
     fn blend(&self, uri: String) -> Answer<'_, Blend>;
     /// The songs among `uris` that are in Liked Songs or in a playlist one can change.
@@ -166,6 +175,15 @@ pub struct LibraryView {
     pub is_current: bool,
 }
 
+#[derive(Default)]
+struct KnownTunings {
+    of: HashMap<String, Tuning>,
+    /// Songs without an answer, and when to ask about them again.
+    unknown: HashMap<String, Instant>,
+    /// Spotify did not answer, so nothing is asked until then.
+    pause_until: Option<Instant>,
+}
+
 pub struct LibraryHub {
     source: Arc<dyn LibrarySource>,
     db_path: PathBuf,
@@ -193,6 +211,7 @@ pub struct LibraryHub {
     searches: Remembered<(String, SearchKind, usize, usize), SearchResults>,
     names: Remembered<String, Option<String>>,
     songs: Mutex<HashMap<String, Song>>,
+    tunings: Mutex<KnownTunings>,
 }
 
 impl LibraryHub {
@@ -232,6 +251,7 @@ impl LibraryHub {
                 1000,
             ),
             songs: Mutex::new(HashMap::new()),
+            tunings: Mutex::default(),
         }
     }
 
@@ -540,25 +560,37 @@ impl LibraryHub {
         &self,
         uris: impl Iterator<Item = String>,
     ) -> Result<HashMap<String, Song>, LibraryError> {
+        let uris: BTreeSet<String> = uris.collect();
+        let (songs, tunings) = tokio::join!(self.known_songs(&uris), self.tunings(&uris));
+        let mut songs = songs?;
+        for (uri, tuning) in tunings {
+            if let Some(song) = songs.get_mut(&uri) {
+                song.bpm = tuning.bpm;
+                song.key = tuning.key;
+            }
+        }
+        Ok(songs)
+    }
+
+    async fn known_songs(
+        &self,
+        uris: &BTreeSet<String>,
+    ) -> Result<HashMap<String, Song>, LibraryError> {
         let mut found = HashMap::new();
-        let mut missing = BTreeSet::new();
+        let mut missing = Vec::new();
         {
             let known = self.songs.lock().expect("library songs");
             for uri in uris {
-                match known.get(&uri) {
+                match known.get(uri) {
                     Some(song) => {
-                        found.insert(uri, song.clone());
+                        found.insert(uri.clone(), song.clone());
                     }
-                    None => {
-                        missing.insert(uri);
-                    }
+                    None => missing.push(uri.clone()),
                 }
             }
         }
         if !missing.is_empty() {
-            let fetched = self
-                .ask(self.source.songs(missing.into_iter().collect()))
-                .await?;
+            let fetched = self.ask(self.source.songs(missing)).await?;
             let mut known = self.songs.lock().expect("library songs");
             if known.len() + fetched.len() > MAX_SONGS {
                 known.clear();
@@ -571,6 +603,61 @@ impl LibraryHub {
             found.extend(fetched);
         }
         Ok(found)
+    }
+
+    /// The tempo and key of songs, as far as Spotify says them. A list is good without them, so
+    /// nobody waits long for that, and after a failure they are left out for a while.
+    async fn tunings(&self, uris: &BTreeSet<String>) -> HashMap<String, Tuning> {
+        let missing: Vec<String> = {
+            let known = self.tunings.lock().expect("library tunings");
+            let is_paused = known.pause_until.is_some_and(|until| Instant::now() < until)
+                || self.check_pause().is_err();
+            uris.iter()
+                .filter(|_| !is_paused)
+                .filter(|uri| uri.starts_with("spotify:track:") && !known.of.contains_key(*uri))
+                .filter(|uri| {
+                    let until = known.unknown.get(*uri);
+                    until.is_none_or(|until| Instant::now() >= *until)
+                })
+                .cloned()
+                .collect()
+        };
+        let answer = match missing.is_empty() {
+            true => Ok(Ok(HashMap::new())),
+            false => {
+                let question = self.source.tunings(missing.clone());
+                tokio::time::timeout(TUNINGS_TIMEOUT, question).await
+            }
+        };
+        let mut known = self.tunings.lock().expect("library tunings");
+        match answer {
+            Ok(Ok(mut fetched)) => {
+                if known.of.len() + known.unknown.len() + missing.len() > MAX_SONGS {
+                    known.of.clear();
+                    known.unknown.clear();
+                }
+                let now = Instant::now();
+                for uri in missing {
+                    let pause = match fetched.remove(&uri) {
+                        Some(tuning) if tuning != Tuning::default() => {
+                            known.of.insert(uri, tuning);
+                            continue;
+                        }
+                        // Spotify does not know it.
+                        Some(_) => HOUR,
+                        None => TUNINGS_PAUSE,
+                    };
+                    known.unknown.insert(uri, now + pause);
+                }
+            }
+            Ok(Err(_)) | Err(_) => {
+                log::warn!("Spotify did not say the tempo and key of songs");
+                known.pause_until = Some(Instant::now() + TUNINGS_PAUSE);
+            }
+        }
+        uris.iter()
+            .filter_map(|uri| Some((uri.clone(), known.of.get(uri)?.clone())))
+            .collect()
     }
 
     /// Says who added a song, but only where that differs from song to song.

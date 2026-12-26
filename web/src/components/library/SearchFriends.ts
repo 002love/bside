@@ -1,3 +1,4 @@
+import { plainText } from '@/lib/plainText';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 
 export interface FriendMatch {
@@ -8,15 +9,6 @@ export interface FriendMatch {
   live: LiveFriendItem | null;
   /** The name starts with what was typed, so it is most likely them who is looked for. */
   isStart: boolean;
-}
-
-/** Small letters without accents, so that "zoe" finds "Zoë". */
-function plain(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .trim();
 }
 
 /** 0 if the name starts with the text, 1 if one of its words does, 2 if it is anywhere, else -1. */
@@ -32,7 +24,7 @@ export function matchFriends(
   friends: readonly LiveFriendItem[],
   avatarMap: AvatarMap,
 ): FriendMatch[] {
-  const text = plain(typed);
+  const text = plainText(typed);
   if (text === '') return [];
 
   const known = new Map<string, Omit<FriendMatch, 'isStart'>>();
@@ -51,7 +43,7 @@ export function matchFriends(
   }
 
   return [...known.values()]
-    .map((person) => ({ person, rank: closeness(plain(person.name), text) }))
+    .map((person) => ({ person, rank: closeness(plainText(person.name), text) }))
     .filter(({ rank }) => rank >= 0)
     .sort(
       (a, b) =>

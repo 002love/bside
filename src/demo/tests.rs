@@ -536,17 +536,29 @@ async fn one_can_talk_to_the_dj_of_the_demo() {
     assert_eq!(status, StatusCode::OK, "{talk}");
     assert_eq!(talk["turns"][0]["asked"], mood["words"]);
     assert_eq!(talk["turns"][0]["is_waiting"], true);
-    let answer = async {
-        loop {
-            let talk = get(&app, "/api/dj").await;
-            if talk["turns"][0]["is_waiting"] == false && talk["turns"][0]["announces"].is_string() {
-                return talk["turns"][0].clone();
+    let turn_once = async |is_there: fn(&Value) -> bool| {
+        let turn = async {
+            loop {
+                let turn = get(&app, "/api/dj").await["turns"][0].clone();
+                if is_there(&turn) {
+                    return turn;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        };
+        let turn = tokio::time::timeout(std::time::Duration::from_secs(20), turn);
+        turn.await.expect("an answer")
     };
-    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), answer);
-    let answer = answer.await.expect("an answer");
+    // First it speaks, twice, and only then the songs start.
+    let announced = turn_once(|turn| turn["announces"].is_string()).await;
+    assert_eq!(announced["is_waiting"], true);
+    let first = announced["songs"][0]["uri"].as_str().unwrap().rsplit(':').next().unwrap();
+    for clip in ["0000000000000000000000", first] {
+        let track = get(&app, "/api/player").await["track"].clone();
+        assert_eq!(track["uri"], format!("spotify:media:{clip}"));
+        rt.sim.step(chrono::Utc::now().timestamp_millis() + 60_000).await;
+    }
+    let answer = turn_once(|turn| turn["is_waiting"] == false).await;
     assert_eq!(answer["problem"], Value::Null);
     assert!(answer["says"].is_string());
     assert!(answer["announces"].as_str().unwrap().ends_with("goes first."));
@@ -745,6 +757,67 @@ async fn albums_artists_and_playlists_of_others_can_be_kept_in_the_demo() {
     let (status, _) = post(&app, "/api/library/keep", json!({ "uri": own, "kept": false })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn smart_shuffle_puts_songs_of_its_own_between_those_of_a_playlist() {
+    let (dir, rt) = start_runtime("smart_shuffle").await;
+    let app = rt.router(AllowedHosts::default());
+    let playlist = &rt.catalog.playlists[0];
+    let own: Vec<&str> =
+        playlist.tracks.iter().map(|track| rt.catalog.tracks[*track].uri.as_str()).collect();
+    let is_own = |song: &Value| own.contains(&song["uri"].as_str().unwrap());
+    let play = json!({ "context_uri": playlist.uri });
+    let (_, played) = post(&app, "/api/player/play", play).await;
+    assert_eq!(played["player"]["restrictions"]["can_smart_shuffle"], true);
+    assert_eq!(played["player"]["smart_shuffle"], false);
+
+    let smart = json!({ "enabled": true, "smart": true });
+    let (status, on) = post(&app, "/api/player/shuffle", smart.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{on}");
+    assert_eq!(on["player"]["shuffle"], true);
+    assert_eq!(on["player"]["smart_shuffle"], true);
+    let next = on["player"]["queue_next"].as_array().unwrap();
+    assert!(next.iter().any(|song| song["is_pick"] == true));
+    assert!(next.iter().all(|song| is_own(song) != (song["is_pick"] == true)));
+
+    let (_, off) = post(&app, "/api/player/shuffle", json!({ "enabled": false })).await;
+    assert_eq!(off["player"]["smart_shuffle"], false);
+    assert!(off["player"]["queue_next"].as_array().unwrap().iter().all(is_own));
+
+    // An album has none, and there it is a plain shuffle.
+    post(&app, "/api/player/shuffle", smart.clone()).await;
+    let play = json!({ "context_uri": rt.catalog.albums[0].uri });
+    let (_, album) = post(&app, "/api/player/play", play).await;
+    assert_eq!(album["player"]["shuffle"], true);
+    assert_eq!(album["player"]["smart_shuffle"], false);
+    assert_eq!(album["player"]["restrictions"]["can_smart_shuffle"], false);
+    let (status, _) = post(&app, "/api/player/shuffle", smart.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // An album has all of its songs, whatever was picked for the playlist before.
+    post(&app, "/api/player/play", json!({ "context_uri": playlist.uri })).await;
+    let (_, on) = post(&app, "/api/player/shuffle", smart).await;
+    let picked = on["player"]["queue_next"].as_array().unwrap().iter();
+    let picked = picked.filter(|song| song["is_pick"] == true);
+    let picked: Vec<&str> = picked.map(|song| song["uri"].as_str().unwrap()).collect();
+    let album = rt.catalog.albums.iter().find(|album| {
+        let uris = album.tracks.iter().map(|track| rt.catalog.tracks[*track].uri.as_str());
+        uris.skip(1).any(|uri| picked.contains(&uri))
+    });
+    let album = album.expect("an album with a pick");
+    let (_, played) = post(&app, "/api/player/play", json!({ "context_uri": album.uri })).await;
+    let next = played["player"]["queue_next"].as_array().unwrap();
+    for track in &album.tracks[1..] {
+        let uri = rt.catalog.tracks[*track].uri.as_str();
+        assert!(next.iter().any(|song| song["uri"] == uri), "{uri} is missing");
+    }
+
+    let songs = get(&app, &format!("/api/playlist/songs?uri={}", playlist.uri)).await;
+    let songs = songs["items"].as_array().unwrap();
+    assert!(songs.iter().all(|song| song["bpm"].as_u64().is_some_and(|bpm| bpm > 60)));
+    assert!(songs.iter().all(|song| song["key"]["camelot"].is_string()));
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -7,6 +8,7 @@ use librespot_core::session::Session;
 use tokio::sync::{Notify, RwLock, broadcast};
 
 use super::live::LiveFriendItem;
+use crate::library::model::LIKED_SONGS_URI;
 use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand,
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
@@ -15,8 +17,9 @@ use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::soloist::protocol::NoAnswer;
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
-    Crossfade, PlayRequest, PlayerError, PlayerErrorCode, PlayerQueueItem, PlayerSnapshot,
-    QueuedSong, RepeatMode, SearchTrackItem, lookup_track_by_uri, player as spotify_player, search_tracks,
+    Crossfade, PlayRequest, PlayerContext, PlayerError, PlayerErrorCode, PlayerQueueItem,
+    PlayerSnapshot, QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle,
+    lookup_track_by_uri, player as spotify_player, search_tracks,
 };
 
 pub struct PlayerHub {
@@ -30,6 +33,9 @@ pub struct PlayerHub {
     has_own_player: AtomicBool,
     crossfade: Mutex<Crossfade>,
     crossfade_surprise: Notify,
+    /// What Spotify said about Smart Shuffle, by playlist, and until when a no is good enough. A
+    /// playlist can be too short for it today.
+    smart_shuffles: Mutex<HashMap<String, (SmartShuffle, Instant)>>,
     /// Held while the queue is read and written, and says when that happened last.
     queue_changed: tokio::sync::Mutex<Option<Instant>>,
     /// Songs that were just taken out of the queue. Spotify may show them for a moment longer.
@@ -51,6 +57,8 @@ struct QueueOrder {
 const QUEUE_SETTLES_IN: Duration = Duration::from_millis(1_500);
 /// After this a song with the same place in the queue is another one.
 const UNWANTED_FOR: Duration = Duration::from_secs(15);
+/// So long we believe that there is no Smart Shuffle for a playlist.
+const NO_SMART_SHUFFLE_FOR: Duration = Duration::from_secs(60 * 60);
 
 impl PlayerHub {
     pub fn new(offline: bool) -> Self {
@@ -65,6 +73,7 @@ impl PlayerHub {
             has_own_player: AtomicBool::new(false),
             crossfade: Mutex::default(),
             crossfade_surprise: Notify::new(),
+            smart_shuffles: Mutex::default(),
             queue_changed: tokio::sync::Mutex::default(),
             unwanted: Mutex::default(),
             queue_order: Mutex::default(),
@@ -134,8 +143,15 @@ impl PlayerHub {
                 return;
             }
             if soloist.playback.position_timestamp_ms > 0 {
-                guard.position_ms = soloist.playback.position_ms;
-                guard.position_timestamp_ms = soloist.playback.position_timestamp_ms;
+                let position_ms = soloist.playback.estimated_position_ms(now_ms);
+                if guard.forgets_the_intro(position_ms, now_ms) {
+                    // It may have stopped, and then the place it stopped at is the one now.
+                    guard.position_ms = guard.estimated_position_ms(now_ms);
+                    guard.position_timestamp_ms = now_ms;
+                } else {
+                    guard.position_ms = soloist.playback.position_ms;
+                    guard.position_timestamp_ms = soloist.playback.position_timestamp_ms;
+                }
                 guard.playback_speed = soloist.playback.playback_speed;
             }
             if !soloist.playback.status.is_empty() {
@@ -144,6 +160,8 @@ impl PlayerHub {
                 guard.is_buffering = soloist.playback.is_buffering;
             }
             guard.shuffle = soloist.playback.shuffle;
+            guard.smart_shuffle = guard.shuffle
+                && soloist.playback.smart_shuffle.unwrap_or(guard.smart_shuffle);
             guard.repeat_mode = soloist.playback.repeat_mode;
             guard.audio_quality = soloist.playback.stream.clone();
             if let (Some(vol), Some(dev_id)) =
@@ -203,6 +221,7 @@ impl PlayerHub {
                 && s.playback.position_timestamp_ms > 0
                 && now_ms.saturating_sub(s.playback.position_timestamp_ms) < 5_000
                 && s.playback.position_timestamp_ms >= snapshot.position_timestamp_ms
+                && !snapshot.forgets_the_intro(s.playback.estimated_position_ms(now_ms), now_ms)
             {
                 snapshot.position_ms = s.playback.position_ms;
                 snapshot.position_timestamp_ms = s.playback.position_timestamp_ms;
@@ -216,6 +235,7 @@ impl PlayerHub {
         self.reconcile_queue_order(&mut snapshot);
         {
             let mut guard = self.latest.write().await;
+            self.add_smart_shuffle(&mut snapshot);
             if self.with_crossfade(|crossfade| crossfade.observe(&mut snapshot)) {
                 self.crossfade_surprise.notify_one();
             }
@@ -244,6 +264,61 @@ impl PlayerHub {
                 crossfade.predict(&mut latest);
             });
             (latest.plays_until_ms != before).then(|| latest.clone())
+        };
+        if let Some(snapshot) = shown {
+            let _ = self.tx.send(snapshot);
+        }
+    }
+
+    fn lock_smart_shuffles(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, (SmartShuffle, Instant)>> {
+        self.smart_shuffles.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds whether there is a Smart Shuffle for what plays, as far as we know.
+    fn add_smart_shuffle(&self, snapshot: &mut PlayerSnapshot) {
+        let known = self.lock_smart_shuffles();
+        let answer = |uri: &str| known.get(uri).map(|(answer, _)| answer);
+        let liked_songs = answer(LIKED_SONGS_URI);
+        let Some(context) = &mut snapshot.context else {
+            return;
+        };
+        if liked_songs.is_some_and(|it| it.plays_as.as_deref() == Some(&context.uri)) {
+            *context = PlayerContext::liked_songs();
+        }
+        let is_offered = answer(&context.uri).is_some_and(|it| it.is_offered);
+        let restrictions = &mut snapshot.restrictions;
+        restrictions.can_smart_shuffle |= is_offered && restrictions.can_toggle_shuffle;
+    }
+
+    /// What to ask Spotify about: whether there is a Smart Shuffle for it. A playlist can also be
+    /// the address under which Liked Songs are played while it is on.
+    pub async fn unknown_smart_shuffles(&self) -> Vec<String> {
+        let playing = self.latest.read().await.context.as_ref().map(|it| it.uri.clone());
+        let mut asked = match playing {
+            Some(uri) if uri == LIKED_SONGS_URI => vec![uri],
+            Some(uri) if uri.starts_with("spotify:playlist:") => {
+                vec![uri, LIKED_SONGS_URI.to_string()]
+            }
+            _ => Vec::new(),
+        };
+        let known = self.lock_smart_shuffles();
+        asked.retain(|uri| {
+            let last = known.get(uri);
+            last.is_none_or(|(answer, until)| !answer.is_offered && Instant::now() >= *until)
+        });
+        asked
+    }
+
+    pub async fn learn_smart_shuffle(&self, context_uri: String, answer: SmartShuffle) {
+        let until = Instant::now() + NO_SMART_SHUFFLE_FOR;
+        self.lock_smart_shuffles().insert(context_uri, (answer, until));
+        let shown = {
+            let mut latest = self.latest.write().await;
+            let before = (latest.context.clone(), latest.restrictions);
+            self.add_smart_shuffle(&mut latest);
+            (before != (latest.context.clone(), latest.restrictions)).then(|| latest.clone())
         };
         if let Some(snapshot) = shown {
             let _ = self.tx.send(snapshot);
@@ -281,6 +356,7 @@ impl PlayerHub {
         }
         if cleared {
             self.with_crossfade(|crossfade| *crossfade = Crossfade::default());
+            self.lock_smart_shuffles().clear();
             self.lock_unwanted().clear();
             self.lock_queue_order().1 = None;
             self.publish(PlayerSnapshot::default()).await;
@@ -554,23 +630,27 @@ impl PlayerHub {
 
     pub async fn set_shuffle(
         &self,
-        enabled: bool,
+        mode: ShuffleMode,
         device_id: Option<&str>,
-    ) -> Result<(bool, String, PlayerSnapshot), PlayerError> {
+    ) -> Result<(ShuffleMode, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let was_smart = self.latest.read().await.smart_shuffle;
+        // The built-in player has no command of its own for Smart Shuffle.
+        let is_plain = mode != ShuffleMode::Smart && !was_smart;
         let local_ok = match self.local_soloist_for(&target_device_id).await {
-            Some(client) => client.set_shuffle(enabled).await.is_ok(),
-            None => false,
+            Some(client) if is_plain => client.set_shuffle(mode.is_on()).await.is_ok(),
+            _ => false,
         };
         if !local_ok {
-            spotify_player::set_shuffle(&session, &target_device_id, enabled).await?;
+            spotify_player::set_shuffle(&session, &target_device_id, mode, was_smart).await?;
         }
         let updated = self
             .update_optimistic(|s, _| {
-                s.shuffle = enabled;
+                s.shuffle = mode.is_on();
+                s.smart_shuffle = mode == ShuffleMode::Smart;
             })
             .await;
-        Ok((enabled, target_device_id, updated))
+        Ok((mode, target_device_id, updated))
     }
 
     pub async fn set_repeat(
@@ -1407,6 +1487,113 @@ mod tests {
             updated.audio_quality.as_ref().map(|q| q.label.as_str()),
             Some("FLAC 24-bit / 44.1 kHz")
         );
+    }
+
+    #[tokio::test]
+    async fn a_song_that_a_mix_starts_in_the_middle_does_not_count_from_the_start() {
+        use crate::soloist::SoloistStateSnapshot;
+        use crate::soloist::protocol::SoloistPlaybackSnapshot;
+
+        let hub = PlayerHub::new(false);
+        let start_ms = Utc::now().timestamp_millis() - 3_000;
+        let came_in = PlayerSnapshot {
+            active_device_id: Some("soloist-dev-1".to_string()),
+            position_ms: 9_880,
+            position_timestamp_ms: start_ms,
+            skipped_intro_ms: 9_880,
+            ..fades_in(0)
+        };
+        hub.publish(came_in).await;
+
+        let mut soloist = SoloistStateSnapshot::unavailable();
+        soloist.device_id = Some("soloist-dev-1".to_string());
+        soloist.playback = SoloistPlaybackSnapshot {
+            is_active: true,
+            status: "playing".to_string(),
+            is_playing: true,
+            track_uri: Some("spotify:track:0".to_string()),
+            position_ms: 20,
+            position_timestamp_ms: start_ms,
+            playback_speed: 1.0,
+            ..Default::default()
+        };
+        let place = async || {
+            let shown = hub.snapshot().await;
+            shown.estimated_position_ms(Utc::now().timestamp_millis())
+        };
+        let is_near = |position_ms: i64, wanted_ms: i64| (position_ms - wanted_ms).abs() < 500;
+        hub.apply_soloist_snapshot(&soloist).await;
+        assert!(is_near(place().await, 12_880));
+
+        // It stops there, and the player still counts from 0.
+        let stopped = SoloistPlaybackSnapshot {
+            status: "paused".to_string(),
+            is_playing: false,
+            is_paused: true,
+            position_ms: 3_020,
+            position_timestamp_ms: start_ms + 3_000,
+            ..soloist.playback.clone()
+        };
+        let playing = std::mem::replace(&mut soloist.playback, stopped);
+        hub.apply_soloist_snapshot(&soloist).await;
+        assert!(is_near(place().await, 12_880));
+
+        // Somebody goes back to the start, and there it is right.
+        soloist.playback = SoloistPlaybackSnapshot {
+            position_ms: 0,
+            position_timestamp_ms: start_ms + 3_000,
+            ..playing
+        };
+        hub.apply_soloist_snapshot(&soloist).await;
+        assert!(is_near(place().await, 0));
+    }
+
+    #[tokio::test]
+    async fn smart_shuffle_is_there_once_spotify_said_so() {
+        let hub = PlayerHub::new(false);
+        let plays = |uri: &str| PlayerSnapshot {
+            context: Some(PlayerContext {
+                uri: uri.to_string(),
+                name: Some("Mine".to_string()),
+                ..PlayerContext::liked_songs()
+            }),
+            ..fades_in(0)
+        };
+        let is_offered = async || hub.snapshot().await.restrictions.can_smart_shuffle;
+        let learn = async |uri: &str, is_offered: bool, plays_as: Option<&str>| {
+            let answer = SmartShuffle {
+                is_offered,
+                plays_as: plays_as.map(str::to_string),
+            };
+            hub.learn_smart_shuffle(uri.to_string(), answer).await;
+        };
+
+        hub.publish(plays("spotify:playlist:mine")).await;
+        assert!(!is_offered().await);
+        assert_eq!(hub.unknown_smart_shuffles().await, ["spotify:playlist:mine", LIKED_SONGS_URI]);
+        learn(LIKED_SONGS_URI, true, Some("spotify:playlist:mirror")).await;
+        assert_eq!(hub.unknown_smart_shuffles().await, ["spotify:playlist:mine"]);
+        learn("spotify:playlist:mine", false, None).await;
+        assert!(!is_offered().await);
+        assert!(hub.unknown_smart_shuffles().await.is_empty());
+
+        // A no is asked again after a while, a yes is not.
+        for (_, until) in hub.lock_smart_shuffles().values_mut() {
+            *until = Instant::now();
+        }
+        assert_eq!(hub.unknown_smart_shuffles().await, ["spotify:playlist:mine"]);
+        learn("spotify:playlist:mine", true, None).await;
+        assert!(is_offered().await);
+        assert!(hub.unknown_smart_shuffles().await.is_empty());
+
+        hub.publish(plays("spotify:album:some")).await;
+        assert!(!is_offered().await);
+        assert!(hub.unknown_smart_shuffles().await.is_empty());
+
+        // Liked Songs are played under another address then, and stay Liked Songs.
+        hub.publish(plays("spotify:playlist:mirror")).await;
+        assert_eq!(hub.snapshot().await.context, Some(PlayerContext::liked_songs()));
+        assert!(is_offered().await);
     }
 
     #[tokio::test]
