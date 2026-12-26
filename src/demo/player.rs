@@ -737,6 +737,8 @@ impl DemoPlayer {
                 can_jump: true,
                 is_answer: false,
                 mix: now_ms.to_string(),
+                says: Some("Alright, let's move on.".to_string()),
+                has_jumped: true,
                 ..Default::default()
             };
             Self::start_track(&mut st, first, 0, now_ms);

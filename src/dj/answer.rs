@@ -16,6 +16,7 @@ pub(super) struct Answer {
     has_begun: bool,
     pub mix: String,
     pub says: Option<String>,
+    pub clip: Option<u64>,
     pub songs: Vec<Song>,
 }
 
@@ -40,6 +41,7 @@ impl Answer {
             has_begun: false,
             mix: String::new(),
             says: None,
+            clip: None,
             songs: Vec::new(),
         }
     }
@@ -82,6 +84,7 @@ impl Answer {
         }
         if dj.says.is_some() && dj.says != self.says {
             self.says = dj.says.clone();
+            self.clip = dj.clip;
             has_news = true;
         }
         // Spotify first acknowledges the prompt while the previous track and queue are still in
@@ -174,6 +177,8 @@ pub(super) struct Heard {
     active: bool,
     mix: String,
     pub says: Option<String>,
+    /// The last clip the player had, whether or not it was for this set.
+    clip: Option<u64>,
     pub songs: Vec<Song>,
 }
 
@@ -185,6 +190,7 @@ impl Heard {
                 self.active = true;
                 self.mix = dj.mix.clone();
                 self.says = dj.says.clone();
+                self.clip = dj.clip;
                 self.songs = songs_of_mix(player);
             }
             None => self.reset(),
@@ -192,17 +198,19 @@ impl Heard {
     }
 
     /// Marks an answered request as the current set so the rest of its songs are not duplicated.
-    pub fn adopt_answer(&mut self, mix: String, says: Option<String>, songs: Vec<Song>) {
+    pub fn adopt_answer(&mut self, answer: Answer) {
         self.active = true;
-        self.mix = mix;
-        self.says = says;
-        self.songs = songs;
+        self.mix = answer.mix;
+        self.says = answer.says;
+        self.clip = answer.clip;
+        self.songs = answer.songs;
     }
 
     fn reset(&mut self) {
         self.active = false;
         self.mix.clear();
         self.says = None;
+        self.clip = None;
         self.songs.clear();
     }
 
@@ -229,6 +237,7 @@ impl Heard {
             self.active = true;
             self.mix = dj.mix.clone();
             self.says = dj.says.clone();
+            self.clip = dj.clip;
             self.songs = songs;
             return HeardNews::Started;
         }
@@ -238,7 +247,9 @@ impl Heard {
             && songs
                 .iter()
                 .any(|song| self.songs.iter().any(|known| known.uri == song.uri));
-        let new_says = dj.says.is_some() && dj.says != self.says;
+        // The DJ goes on by itself without a new clip, and the player still has the last one.
+        let is_old_clip = dj.clip.is_some() && dj.clip == self.clip;
+        let new_says = dj.says.is_some() && dj.says != self.says && !is_old_clip;
         let new_songs = !songs.is_empty() && !self.songs.is_empty() && !overlaps;
         let is_new_set =
             new_songs || (new_says && !overlaps && (!self.songs.is_empty() || self.says.is_some()));
@@ -248,20 +259,24 @@ impl Heard {
                 return HeardNews::Nothing;
             }
             // Don't repeat the previous set's monologue text if the player kept the same mix metadata.
-            let says = if dj.mix == self.mix && dj.says == self.says {
+            let says = if is_old_clip || (dj.mix == self.mix && dj.says == self.says) {
                 None
             } else {
                 dj.says.clone()
             };
             self.mix = dj.mix.clone();
             self.says = says;
+            self.clip = dj.clip;
             self.songs = songs;
             return HeardNews::Started;
         }
 
         let mut changed = false;
-        if self.says.is_none() && dj.says.is_some() {
+        // A new clip over the songs of a set is already for the next one.
+        let is_for_these = dj.clip.is_none() || (self.songs.is_empty() && !is_old_clip);
+        if self.says.is_none() && dj.says.is_some() && is_for_these {
             self.says = dj.says.clone();
+            self.clip = dj.clip;
             changed = true;
         }
         if !dj.mix.is_empty() {
@@ -400,7 +415,7 @@ pub(super) mod tests {
             is_acknowledging: false,
             mix: mix.to_string(),
             says: says.map(str::to_string),
-            track_uid: None,
+            ..Default::default()
         }
     }
 
@@ -557,6 +572,26 @@ pub(super) mod tests {
             HeardNews::Started
         );
         assert_eq!(heard.says.as_deref(), Some("Switching gears."));
+    }
+
+    #[test]
+    fn an_old_clip_is_not_said_again() {
+        let now = |time: &str, clip: u64| DjNow {
+            clip: Some(clip),
+            ..dj(time, Some("Alright, let's move on."), false)
+        };
+        let mut heard = Heard::default();
+        assert_eq!(heard.read(&playing(now("t1", 1), &["a", "b", "clip:b"])), HeardNews::Started);
+        assert!(heard.says.is_some());
+        // The next set comes by itself, at another time.
+        assert_eq!(heard.read(&playing(now("t2", 1), &["clip:c", "c", "d"])), HeardNews::Started);
+        assert_eq!(heard.says, None);
+        assert_eq!(heard.read(&playing(now("t2", 1), &["c", "d", "e"])), HeardNews::Updated);
+        assert_eq!(heard.says, None);
+        // Somebody wants another vibe once more, and the DJ says the same as before.
+        assert_eq!(heard.read(&playing(now("t3", 2), &["d", "e"])), HeardNews::Nothing);
+        assert_eq!(heard.read(&playing(now("t3", 2), &["f", "g"])), HeardNews::Started);
+        assert_eq!(heard.says.as_deref(), Some("Alright, let's move on."));
     }
 
     #[test]

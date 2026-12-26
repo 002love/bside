@@ -1,6 +1,6 @@
 //! The DJ of the demo. It listens for a word it knows and picks songs of that kind.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use super::player::DemoPlayer;
 use super::rng::{Rng, fnv1a};
 use crate::dj::DjSource;
 use crate::listen_along::BoxFuture;
-use crate::spotify::{PlayRequest, PlayerError, PlayerSnapshot, dj_uri};
+use crate::spotify::{DjBlock, PlayRequest, PlayerError, PlayerSnapshot, dj_uri};
 
 /// As long as it takes to find something and to say so.
 const THINKS_FOR: Duration = Duration::from_millis(1_800);
@@ -39,6 +39,13 @@ const TASTES: [Taste; 8] = [
     Taste { genre: THROWBACKS, words: &["old", "classic", "throwback", "summer", "seventies", "eighties", "nineties"], says: "The ones everybody knows by the second line." },
 ];
 
+/// What it says while it looks for songs.
+const REACTIONS: [&str; 3] = [
+    "Good call. Let me find something.",
+    "Say no more. Give me a second.",
+    "I like that. Let me dig through the crates.",
+];
+
 const IDEAS: [&str; 3] = [
     "Late-night lo-fi beats for unwinding",
     "Upbeat indie for a sunny walk",
@@ -50,6 +57,8 @@ pub struct DemoDj {
     lists: Arc<OwnLists>,
     player: Arc<DemoPlayer>,
     jumps: AtomicUsize,
+    /// What it plays, with the words for it.
+    block: Mutex<Option<DjBlock>>,
 }
 
 impl DemoDj {
@@ -59,11 +68,18 @@ impl DemoDj {
             lists,
             player,
             jumps: AtomicUsize::new(0),
+            block: Mutex::new(None),
         }
+    }
+
+    fn remember(&self, songs: &[usize], intro: Option<String>, jump: Option<String>) {
+        let songs = songs.iter().map(|&song| self.cat.tracks[song].uri.clone()).collect();
+        let block = DjBlock { songs, intro, jump, outro: None };
+        *self.block.lock().expect("nobody panics with it") = Some(block);
     }
 }
 
-/// The songs for a request, and what the DJ says to it.
+/// The songs for a request, and how the DJ announces them.
 fn pick(cat: &Catalog, words: &str) -> (Vec<usize>, String) {
     let request = words.to_lowercase();
     let taste = request
@@ -97,7 +113,7 @@ fn pick(cat: &Catalog, words: &str) -> (Vec<usize>, String) {
         }
     }
     let first = songs.first().map(|&song| &cat.artists[cat.tracks[song].artist].name);
-    let says = taste.map_or("Let me see what goes with that.", |taste| taste.says);
+    let says = taste.map_or("Here is what goes with that.", |taste| taste.says);
     let says = match first {
         Some(artist) => format!("{says} {artist} goes first."),
         None => says.to_string(),
@@ -132,9 +148,11 @@ impl DjSource for DemoDj {
 
     fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>> {
         Box::pin(async move {
-            let (songs, says) = pick(&self.cat, &words);
+            let (songs, intro) = pick(&self.cat, &words);
+            let reaction = REACTIONS[words.chars().count() % REACTIONS.len()];
             tokio::time::sleep(THINKS_FOR).await;
-            self.player.play_answer(songs, says).await;
+            self.remember(&songs, Some(intro), None);
+            self.player.play_answer(songs, reaction.to_string()).await;
             Ok(())
         })
     }
@@ -148,23 +166,29 @@ impl DjSource for DemoDj {
                 .await
                 .track
                 .map(|track| track.uri);
-            let mut chosen = Vec::new();
+            let (mut chosen, mut announced) = (Vec::new(), String::new());
             for _ in 0..TASTES.len() {
                 let step = self.jumps.fetch_add(1, Ordering::Relaxed);
                 let taste = &TASTES[step % TASTES.len()];
-                let (songs, _) = pick(&self.cat, taste.words[0]);
+                let (songs, words) = pick(&self.cat, taste.words[0]);
                 let same_first = songs
                     .first()
                     .and_then(|&id| self.cat.tracks.get(id))
                     .is_some_and(|track| current_uri.as_deref() == Some(track.uri.as_str()));
-                chosen = songs;
+                (chosen, announced) = (songs, words);
                 if !same_first {
                     break;
                 }
             }
+            self.remember(&chosen, None, Some(format!("OK, changing it. {announced}")));
             self.player.jump_dj(chosen).await;
             Ok(())
         })
+    }
+
+    fn blocks(&self) -> BoxFuture<'_, Vec<DjBlock>> {
+        let block = self.block.lock().expect("nobody panics with it").clone();
+        Box::pin(std::future::ready(block.into_iter().collect()))
     }
 
     fn ideas(&self) -> BoxFuture<'_, Vec<String>> {
@@ -197,10 +221,10 @@ mod tests {
             assert_eq!(songs.len(), SONGS, "{}", mood.name);
             let genre = cat.genre_of_track(songs[0]);
             assert!(songs.iter().all(|song| cat.genre_of_track(*song) == genre), "{}", mood.name);
-            assert!(!says.starts_with("Let me see"), "{}: {says}", mood.name);
+            assert!(!says.starts_with("Here is what"), "{}: {says}", mood.name);
         }
         let (songs, says) = pick(&cat, "Что-нибудь тёплое");
         assert_eq!(songs.len(), SONGS);
-        assert!(says.starts_with("Let me see"));
+        assert!(says.starts_with("Here is what"));
     }
 }
