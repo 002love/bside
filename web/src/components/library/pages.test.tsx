@@ -92,7 +92,7 @@ beforeEach(() => {
   clearSavedSongs();
   refreshTick = 0;
   avatarMap = {};
-  Object.assign(player, { track: null, context: null, isPlaying: false });
+  Object.assign(player, { track: null, context: null, isPlaying: false, isPaused: false });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -125,6 +125,31 @@ describe('SongList', () => {
       [{ context_uri: ALBUM, skip_to_uri: 'spotify:track:2' }],
       [{ context_uri: ALBUM, skip_to_uri: 'spotify:track:1' }],
     ]);
+  });
+
+  it('pauses and resumes the current song from another list without replacing its queue', async () => {
+    Object.assign(player, {
+      track: { uri: 'spotify:track:1' },
+      context: { uri: 'spotify:playlist:other' },
+      isPlaying: true,
+      isPaused: false,
+    });
+    await list([testSong('1'), testSong('2')]);
+    await fire(button('Pause Song 1'), 'click');
+    expect(player.togglePlay).toHaveBeenCalledTimes(1);
+    expect(player.play).not.toHaveBeenCalled();
+
+    Object.assign(player, { isPlaying: false, isPaused: true });
+    await list([testSong('1'), testSong('2')]);
+    await fire(button('Play Song 1'), 'click');
+    expect(player.togglePlay).toHaveBeenCalledTimes(2);
+    expect(player.play).not.toHaveBeenCalled();
+
+    await fire(button('Play Song 2'), 'click');
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({
+      context_uri: ALBUM,
+      skip_to_uri: 'spotify:track:2',
+    });
   });
 
   it('pauses the song that plays, also when it does not come from this album', async () => {
