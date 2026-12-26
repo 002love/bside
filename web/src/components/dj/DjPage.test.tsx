@@ -194,6 +194,36 @@ describe('the talk', () => {
     expect(sent[0].body).toEqual({ words: 'request 1', mood_id: 'Workout' });
   });
 
+  it('keeps cover placeholders while the DJ has spoken but songs are still loading', async () => {
+    talk.turns = [
+      turn(1, { says: 'Russian rap, let me find some good stuff.', songs: [], is_waiting: true }),
+    ];
+    await show();
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Russian rap, let me find some good stuff.');
+    expect(article.querySelector('div[aria-hidden="true"]')).not.toBeNull();
+    expect(button('Keep as a mood')).toBeUndefined();
+    expect(button('Save as a playlist')).toBeUndefined();
+  });
+
+  it('shows the problem note and Try again if the DJ spoke but never delivered songs', async () => {
+    talk.turns = [
+      turn(1, {
+        says: 'Russian rap, let me find some good stuff.',
+        songs: [],
+        is_waiting: false,
+        problem: 'The DJ moved on to something else. Try again.',
+      }),
+    ];
+    await show();
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Russian rap, let me find some good stuff.');
+    expect(article.textContent).toContain('The DJ moved on to something else. Try again.');
+    expect(article.querySelector('div[aria-hidden="true"]')).toBeNull();
+    expect(button('Try again')).toBeDefined();
+    expect(button('Save as a playlist')).toBeUndefined();
+  });
+
   it('makes a playlist of the songs', async () => {
     talk.turns = [turn(1)];
     await show();
@@ -219,6 +249,13 @@ describe('the talk', () => {
     expect(sent.at(-1)).toEqual({ path: '/api/dj/clear', body: {} });
     expect(host.querySelector('h2')?.textContent).toBe('What do you want to hear?');
     expect(button('Clear')).toBeUndefined();
+  });
+
+  it('offers Let DJ pick in the mood shelf and calls /api/dj/jump', async () => {
+    talk.turns = [turn(1)];
+    await show();
+    await press('Let DJ pick');
+    expect(sent).toContainEqual({ path: '/api/dj/jump', body: {} });
   });
 });
 

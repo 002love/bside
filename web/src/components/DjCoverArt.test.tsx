@@ -60,6 +60,14 @@ describe('DjCoverArt', () => {
     );
     expect(new Set(gradientIds).size).toBe(gradientIds.length);
   });
+
+  it('omits background plate and glow when frameless is true', async () => {
+    await render(<DjCoverArt simplified frameless />);
+    const svg = host.querySelector('svg.dj-orb')!;
+    expect(svg.querySelector('rect')).toBeNull();
+    expect(svg.querySelector('circle')).toBeNull();
+    expect(svg.querySelectorAll('path')).toHaveLength(2);
+  });
 });
 
 describe('LikedCoverArt', () => {

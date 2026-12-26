@@ -112,7 +112,7 @@ afterEach(() => {
 });
 
 describe('PlayerBar', () => {
-  it('has every control, with the whole device name for the layout to cut only if it must', () => {
+  it('has every control, keeping the devices button icon-only in the bar', () => {
     render();
     for (const label of [
       'Enable shuffle',
@@ -133,7 +133,7 @@ describe('PlayerBar', () => {
     ]) {
       expect(byLabel(label), label).not.toBeNull();
     }
-    expect(byLabel('Spotify devices')?.textContent).toBe(DEVICE.name);
+    expect(byLabel('Spotify devices')?.textContent).toBe('');
   });
 
   it('marks shuffle and repeat as on, for the eye and for screen readers', () => {
@@ -457,5 +457,32 @@ describe('PlayerBar', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('replaces repeat with the DJ reroute button during DJ playback and posts /api/dj/jump', async () => {
+    const calls: { url: string; method?: string }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method });
+      if (url === '/api/dj/jump') return Response.json({ ok: true });
+      return Response.json({ saved: [] });
+    });
+
+    player.context = { uri: 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq', name: 'DJ', context_type: 'dj', image_url: null };
+    player.restrictions = { ...player.restrictions!, can_dj_jump: true };
+    render();
+
+    expect(byLabel('Enable repeat')).toBeNull();
+    const jumpBtn = byLabel('Switch DJ vibe') as HTMLButtonElement;
+    expect(jumpBtn).toBeTruthy();
+    expect(jumpBtn.disabled).toBe(false);
+    expect(jumpBtn.querySelector('svg.dj-orb')).toBeTruthy();
+
+    await act(async () => jumpBtn.click());
+    expect(calls).toContainEqual({ url: '/api/dj/jump', method: 'POST' });
+
+    // Disabled when DJ cannot jump (e.g. paused or acknowledging).
+    player.restrictions = { ...player.restrictions!, can_dj_jump: false };
+    render();
+    expect((byLabel('Switch DJ vibe') as HTMLButtonElement).disabled).toBe(true);
   });
 });

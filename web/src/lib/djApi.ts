@@ -46,6 +46,11 @@ export const askDj = (words: string, moodId: string | null = null): Promise<DjTa
 /** Clears the talk and returns to the moods. */
 export const clearDjTalk = (): Promise<DjTalk> => change('/api/dj/clear', {}, itself);
 
+/** Tells the DJ to switch to a different vibe, or starts it if it is not on. */
+export async function jumpDj(): Promise<void> {
+  await sendChange('/api/dj/jump', {});
+}
+
 export async function saveMood(form: DjMoodForm): Promise<DjMood> {
   const answer = await change<{ mood: DjMood; dj: DjTalk }>(
     '/api/dj/moods/save',

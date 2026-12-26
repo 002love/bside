@@ -68,6 +68,7 @@ const DEFAULT_RESTRICTIONS: PlayerRestrictions = {
   can_toggle_repeat_track: false,
   can_add_to_queue: false,
   can_transfer: false,
+  can_dj_jump: false,
 };
 
 export interface UsePlayerOptions {

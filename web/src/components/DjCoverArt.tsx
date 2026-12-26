@@ -6,6 +6,8 @@ export interface DjCoverArtProps {
   simplified?: boolean;
   /** Distorts one side of the circular logo waves in speech cadence as if the DJ is talking to you. */
   speaking?: boolean;
+  /** Draws only the dual orbital wave rings with no background card, for inline icon buttons. */
+  frameless?: boolean;
   className?: string;
 }
 
@@ -84,6 +86,7 @@ function prefersStillMotion(): boolean {
 export function DjCoverArt({
   simplified = false,
   speaking = false,
+  frameless = false,
   className,
 }: DjCoverArtProps) {
   const uid = useId().replace(/:/g, '');
@@ -165,27 +168,35 @@ export function DjCoverArt({
     return () => cancelAnimationFrame(rafId);
   }, [speaking]);
 
-  const frontStroke = simplified ? 5.6 : 3.4;
-  const backStroke = simplified ? 6.4 : 4.0;
+  const frontStroke = frameless ? 6.4 : simplified ? 5.6 : 3.4;
+  const backStroke = frameless ? 7.2 : simplified ? 6.4 : 4.0;
 
   return (
     <svg
-      viewBox="0 0 100 100"
+      viewBox={frameless ? '12 12 76 76' : '0 0 100 100'}
       fill="none"
       aria-hidden="true"
       data-speaking={speaking ? 'true' : undefined}
-      className={cn('dj-orb block overflow-hidden', className)}
+      className={cn(
+        'dj-orb block',
+        frameless ? 'overflow-visible' : 'overflow-hidden',
+        className,
+      )}
     >
       <defs>
-        <linearGradient id={bgId} x1="10" y1="6" x2="90" y2="94" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#171720" />
-          <stop offset="100%" stopColor="#07070b" />
-        </linearGradient>
-        <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#c8b6ff" stopOpacity="0.46" />
-          <stop offset="52%" stopColor="#9be7ff" stopOpacity="0.16" />
-          <stop offset="100%" stopColor="#09090b" stopOpacity="0" />
-        </radialGradient>
+        {!frameless && (
+          <>
+            <linearGradient id={bgId} x1="10" y1="6" x2="90" y2="94" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#171720" />
+              <stop offset="100%" stopColor="#07070b" />
+            </linearGradient>
+            <radialGradient id={glowId} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#c8b6ff" stopOpacity="0.46" />
+              <stop offset="52%" stopColor="#9be7ff" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#09090b" stopOpacity="0" />
+            </radialGradient>
+          </>
+        )}
         <linearGradient id={waveId} x1="14" y1="14" x2="86" y2="86" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#FFB8C9" />
           <stop offset="50%" stopColor="#C8B6FF" />
@@ -193,8 +204,12 @@ export function DjCoverArt({
         </linearGradient>
       </defs>
 
-      <rect width="100" height="100" fill={`url(#${bgId})`} />
-      <circle ref={glowRef} cx="50" cy="50" r="54" fill={`url(#${glowId})`} opacity="0.52" />
+      {!frameless && (
+        <>
+          <rect width="100" height="100" fill={`url(#${bgId})`} />
+          <circle ref={glowRef} cx="50" cy="50" r="54" fill={`url(#${glowId})`} opacity="0.52" />
+        </>
+      )}
 
       <path
         ref={backRef}

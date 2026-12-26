@@ -41,8 +41,10 @@ export function DjTurnView({
   const { asked, says, songs, problem, is_waiting: isWaiting } = turn;
   const mood = moodOfTurn(turn, moods);
   const isSearching = isWaiting && says === null && songs.length === 0;
+  const isLoadingSongs = isWaiting && songs.length === 0;
   const isSpeaking = isLast && (isWaiting || isDjSpeaking);
   const words = says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
+  const problemNote = says !== null && songs.length === 0 ? problem : null;
   return (
     <article className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 gap-y-4">
       {asked !== null && (
@@ -65,28 +67,32 @@ export function DjTurnView({
       )}
       <DjCoverArt simplified speaking={isSpeaking} className="mt-1 h-7 w-7 rounded-[4px]" />
       <div className="min-w-0">
-        {words !== null && (
-          <p
-            aria-live={isLast ? 'polite' : undefined}
-            className={cn(
-              SAYS,
-              isLast
-                ? cn(
-                    words.length > LONG || problem ? SAYS_MUCH : SAYS_NOW,
-                    isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
-                  )
-                : 'text-[20px] leading-[1.3] text-[var(--ink-muted)]',
-            )}
-          >
-            {words}
-          </p>
-        )}
-        {isSearching ? (
+        <div aria-live={isLast ? 'polite' : undefined}>
+          {words !== null && (
+            <p
+              className={cn(
+                SAYS,
+                isLast
+                  ? cn(
+                      words.length > LONG || (problem && says === null) ? SAYS_MUCH : SAYS_NOW,
+                      isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
+                    )
+                  : 'text-[20px] leading-[1.3] text-[var(--ink-muted)]',
+              )}
+            >
+              {words}
+            </p>
+          )}
+          {problemNote !== null && (
+            <p className="mt-2 text-[15px] leading-6 text-[var(--ink-secondary)]">{problemNote}</p>
+          )}
+        </div>
+        {isLoadingSongs ? (
           <EmptyCovers />
         ) : (
           songs.length > 0 && <Covers songs={songs} isLarge={isLast} hasWords={words !== null} />
         )}
-        {isLast && !isSearching && (
+        {isLast && !isLoadingSongs && (
           <div className="mt-4 flex flex-wrap gap-x-7 gap-y-2">
             {problem && asked !== null && (
               <TextButton onClick={() => tellDj(asked, turn.mood_id)}>Try again</TextButton>

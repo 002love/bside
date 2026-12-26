@@ -3,7 +3,7 @@ import { AskField } from '@/components/dj/AskField';
 import { DjTurnView } from '@/components/dj/DjTurnView';
 import { MoodGrid, MoodShelf } from '@/components/dj/Moods';
 import { SideScroll } from '@/components/dj/SideScroll';
-import { clearTalk, tellDj, useDjIdeas, useDjTalk, useMoodPlay } from '@/components/dj/useDj';
+import { clearTalk, rerouteDj, tellDj, useDjIdeas, useDjTalk, useMoodPlay } from '@/components/dj/useDj';
 import { Problem, TextButton } from '@/components/library/Section';
 import { useStage } from '@/components/library/stage';
 import { usePlay } from '@/components/library/usePlay';
@@ -80,7 +80,9 @@ function Ideas() {
   return (
     <SideScroll label="Ideas" className="gap-7 px-5 py-2">
       <li className="flex shrink-0 items-center gap-2">
-        <TextButton onClick={() => playThing(DJ_URI)}>Surprise me</TextButton>
+        <TextButton onClick={() => (isFrom(DJ_URI) ? void rerouteDj() : playThing(DJ_URI))}>
+          Surprise me
+        </TextButton>
         {isFrom(DJ_URI) && <PixelEq active={isPlaying} className="h-3" />}
       </li>
       {ideas.map((idea) => (
