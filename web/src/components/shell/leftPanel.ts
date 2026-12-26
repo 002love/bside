@@ -81,6 +81,7 @@ function rowsOf(
 ): PanelRow[] {
   return entries.flatMap((entry): PanelRow[] => {
     if (entry.type === 'playlist') {
+      if (entry.uri === DJ_URI) return [];
       const key = `${parentKey}/${entry.uri}`;
       return [playlistRow(entry, { key, depth, parentId, isPinned: false })];
     }

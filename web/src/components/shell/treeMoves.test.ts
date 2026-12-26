@@ -36,7 +36,7 @@ const drawAll = ({ pins, entries }: Library): string =>
 
 const OPEN = new Set(['F', 'G', 'E']);
 
-/** The rows: Liked Songs, DJ, a, F, b, G, c, d. Others made x, y and z, which is in a folder. */
+/** The rows: Liked Songs, DJ, x, a, y, F, b, G, c, z, d, w. Others made x, y, z and w. */
 const plain = () =>
   library([
     list('x', false),
@@ -46,7 +46,7 @@ const plain = () =>
     list('d'),
     list('w', false),
   ]);
-/** The rows: Liked Songs, DJ, p, a, F, b, G, c, z, d. */
+/** The rows: Liked Songs, DJ, p, a, x, y, F, b, G, c, z, d, w. */
 const pinned = () => ({ ...plain(), pins: [list('p', false), list('a')] });
 
 const rowOf = (rows: readonly PanelRow[], name: string) => rows.find((row) => row.name === name)!;
@@ -77,12 +77,12 @@ const MIDDLE = 0.5;
 
 describe('dropAt', () => {
   it.each([
-    // In front of what one points at, also when the panel leaves something out between them.
+    // In front of what one points at.
     ['d', 'a', UPPER, 0, '| x d a y F(b G(c z)) w'],
     ['d', 'F', UPPER, 0, '| x a y d F(b G(c z)) w'],
-    // Behind the last one there is in the panel, and not behind everything.
+    // Behind a row or at the end of the panel.
     ['a', 'd', LOWER, 0, '| x y F(b G(c z)) d a w'],
-    ['a', null, 0, 0, '| x y F(b G(c z)) d a w'],
+    ['a', null, 0, 0, '| x y F(b G(c z)) d w a'],
     // Below an open folder is inside of it, on top.
     ['d', 'F', LOWER, 0, '| x a y F(d b G(c z)) w'],
     ['d', 'b', LOWER, 0, '| x a y F(b d G(c z)) w'],
@@ -123,7 +123,7 @@ describe('dropAt', () => {
   it('does nothing where it stands already', () => {
     for (const [held, over, part] of [
       ['d', 'd', MIDDLE],
-      ['a', 'F', UPPER],
+      ['y', 'F', UPPER],
       ['b', 'F', LOWER],
       ['b', 'G', UPPER],
       ['z', 'G', MIDDLE],
@@ -147,12 +147,13 @@ describe('dropAt', () => {
     const into = dropOn(plain(), 'a', 'F', { part: MIDDLE, open: closed });
     expect(into).toMatchObject({ intoKey: '/F', line: null, move: { folder: 'F', before: null } });
     const below = dropOn(plain(), 'a', 'F', { part: LOWER, open: closed });
-    expect(below).toMatchObject({ intoKey: null, line: { index: 4, depth: 0 } });
+    // Rows (closed): Liked Songs, DJ, x, a, y, F, d, w
+    expect(below).toMatchObject({ intoKey: null, line: { index: 6, depth: 0 } });
     expect(below?.move).toEqual({ kind: 'move', folder: null, before: 'd' });
-    // Rows: Liked Songs, DJ, a, F, b, G, c, z, d
-    expect(dropOn(plain(), 'a', 'z', { part: LOWER })?.line).toEqual({ index: 8, depth: 2 });
-    expect(dropOn(plain(), 'a', 'd', { part: UPPER })?.line).toEqual({ index: 8, depth: 0 });
-    expect(dropOn(plain(), 'a', null, { part: 0 })?.line).toEqual({ index: 9, depth: 0 });
+    // Rows (open): Liked Songs, DJ, x, a, y, F, b, G, c, z, d, w
+    expect(dropOn(plain(), 'a', 'z', { part: LOWER })?.line).toEqual({ index: 10, depth: 2 });
+    expect(dropOn(plain(), 'a', 'd', { part: UPPER })?.line).toEqual({ index: 10, depth: 0 });
+    expect(dropOn(plain(), 'a', null, { part: 0 })?.line).toEqual({ index: 12, depth: 0 });
   });
 
   it('fills an open folder that has nothing in it', () => {
@@ -162,28 +163,34 @@ describe('dropAt', () => {
     expect(after(from, 'b', 'E', { part: MIDDLE })).toBe('| a E(b)');
   });
 
-  it('pins a playlist that is dropped between the pins or on what is above them', () => {
+  it('pins a playlist dropped into the pinned section, and moves to top when no pins exist', () => {
     expect(after(pinned(), 'd', 'p', { part: UPPER })).toMatch(/^d p a \|/);
     expect(after(pinned(), 'd', 'p', { part: LOWER })).toMatch(/^p d a \|/);
     expect(after(pinned(), 'd', 'a', { part: LOWER })).toMatch(/^p a d \|/);
     expect(after(pinned(), 'd', 'Liked Songs', { part: UPPER })).toMatch(/^d p a \|/);
-    expect(after(plain(), 'z', 'DJ', { part: LOWER })).toBe('z | x a y F(b G(c z)) d w');
     expect(dropOn(pinned(), 'd', 'a', { part: LOWER })?.line).toEqual({ index: 4, depth: 0 });
+    // With no pinned section, dragging past the first row onto DJ moves to top without pinning.
+    expect(after(plain(), 'z', 'DJ', { part: LOWER })).toBe('| z x a y F(b G(c)) d w');
+    expect(dropOn(plain(), 'x', 'DJ', { part: LOWER })).toBeNull();
   });
 
   it('puts a folder below the pins', () => {
-    expect(after(pinned(), 'G', 'p', { part: UPPER })).toBe('p a | x a y G(c z) F(b) d w');
+    expect(after(pinned(), 'G', 'p', { part: UPPER })).toBe('p a | G(c z) x a y F(b) d w');
   });
 
-  it('moves a pin among the pins', () => {
+  it('moves a pin among the pins, even when all rows are pinned', () => {
     expect(after(pinned(), 'a', 'p', { part: UPPER })).toBe('a p | x a y F(b G(c z)) d w');
     expect(after(pinned(), 'p', 'a', { part: LOWER })).toBe('a p | x a y F(b G(c z)) d w');
     expect(dropOn(pinned(), 'p', 'a', { part: UPPER })).toBeNull();
     expect(dropOn(pinned(), 'p', 'DJ', { part: LOWER })).toBeNull();
     expect(dropOn(pinned(), 'a', 'a', { part: LOWER })).toBeNull();
+
+    const allPinned = library([list('a'), list('b')], [list('a'), list('b')]);
+    expect(after(allPinned, 'a', null, { part: 0 })).toBe('b a | a b');
+    expect(dropOn(allPinned, 'b', null, { part: 0 })).toBeNull();
   });
 
-  it('takes the pin off what is pulled out of the pins', () => {
+  it('takes the pin off what is pulled out of the pins or dragged from a folder to top level', () => {
     expect(after(pinned(), 'a', 'd', { part: LOWER })).toBe('p | x y F(b G(c z)) d a w');
     expect(after(pinned(), 'a', 'G', { part: MIDDLE })).toBe('p | x y F(b G(c z a)) d w');
     // Only pinned and not in the library: there is no place for it.
@@ -191,6 +198,14 @@ describe('dropAt', () => {
 
     const twice = { ...plain(), pins: [list('b')] };
     expect(after(twice, 'b', 'G', { part: UPPER })).toBe('| x a y F(b G(c z)) d w');
+    // A pinned playlist that is already last in a folder can still be dropped onto that folder to unpin it.
+    const lastInFolder = { ...plain(), pins: [list('z', false)] };
+    expect(after(lastInFolder, 'z', 'G', { part: MIDDLE })).toBe('| x a y F(b G(c z)) d w');
+    // Dragging an already-pinned playlist from inside a folder out to top level unpins it so it stays visible.
+    const rows = panelRows(twice, OPEN);
+    const inFolder = rows.find((r) => !r.isPinned && r.uri === 'b')!;
+    const drop = dropAt(rows, twice.entries, inFolder, { index: rows.length, part: 0, pull: 0 });
+    expect(drop && drawAll(arranged(twice, inFolder, drop.move))).toBe('| x a y F(G(c z)) d w b');
   });
 });
 
@@ -204,7 +219,7 @@ describe('moveWithKey', () => {
 
   it.each([
     ['d', 'ArrowUp', '| x a y d F(b G(c z)) w'],
-    ['a', 'ArrowDown', '| x y F(b G(c z)) a d w'],
+    ['a', 'ArrowDown', '| x y a F(b G(c z)) d w'],
     ['F', 'ArrowDown', '| x a y d F(b G(c z)) w'],
     // Out of the folder at its ends.
     ['b', 'ArrowUp', '| x a y b F(G(c z)) d w'],
@@ -218,8 +233,8 @@ describe('moveWithKey', () => {
   });
 
   it('stops where there is nowhere to go', () => {
-    expect(press(plain(), 'a', 'ArrowUp')).toBeNull();
-    expect(press(plain(), 'd', 'ArrowDown')).toBeNull();
+    expect(press(plain(), 'x', 'ArrowUp')).toBeNull();
+    expect(press(plain(), 'w', 'ArrowDown')).toBeNull();
     expect(press(plain(), 'a', 'ArrowLeft')).toBeNull();
     expect(press(plain(), 'G', 'ArrowRight')).toBeNull();
     expect(press(plain(), 'DJ', 'ArrowDown')).toBeNull();
@@ -241,7 +256,7 @@ describe('placeText', () => {
       const rows = panelRows(from, OPEN);
       return placeText(rows, rowOf(rows, name));
     };
-    expect(say(plain(), 'd')).toBe('d is 3 of 3');
+    expect(say(plain(), 'd')).toBe('d is 5 of 6');
     expect(say(plain(), 'z')).toBe('z is 2 of 2 in G');
     expect(say(pinned(), 'a')).toBe('a is 2 of 2 pinned');
   });

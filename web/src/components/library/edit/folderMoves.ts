@@ -42,9 +42,10 @@ export function moveInto(
   { item, name }: { item: string; name: string },
   folder: string | null,
   before: string | null = null,
+  unpin = false,
 ): void {
   const isGone = isLeftOut(library, item, folder);
-  moveEntry(item, folder, before)
+  moveEntry(item, folder, before, unpin)
     .then(() => {
       if (isGone) tell(`${name} is out of the folder. You find it in your library, under Playlists.`);
     })

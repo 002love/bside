@@ -107,8 +107,14 @@ async function arrange<T>(
     try {
       const answer = await sendChange<T>(path, body);
       const library = libraryOf(answer);
-      if (library && pending === 1) putResource(LIBRARY_URL, library);
-      else refreshLibrary();
+      if (library) {
+        if (pending === 1) {
+          isLibraryDue = false;
+          putResource(LIBRARY_URL, library);
+        }
+      } else {
+        refreshLibrary();
+      }
       return answer;
     } catch (err) {
       refreshLibrary();
@@ -351,11 +357,17 @@ export const moveEntry = (
   item: string,
   folder: string | null,
   before: string | null,
+  unpin = false,
 ): Promise<void> =>
-  change('/api/library/move', { item, folder, before }, (library) => ({
-    ...library,
-    entries: moveInEntries(library.entries, item, folder, before),
-  }));
+  change(
+    '/api/library/move',
+    unpin ? { item, folder, before, unpin: true } : { item, folder, before },
+    (library) => ({
+      ...library,
+      entries: moveInEntries(library.entries, item, folder, before),
+      pins: unpin ? library.pins.filter((pin) => pin.uri !== item) : library.pins,
+    }),
+  );
 
 /** Pins anyone's playlist to the panel on the left. One that is pinned moves in front of `before`. */
 export const pinPlaylist = (card: PlaylistCard, before: string | null = null): Promise<void> =>

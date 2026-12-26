@@ -135,10 +135,18 @@ pub trait LibrarySource: Send + Sync {
     fn arranged(&self) {}
 }
 
+#[derive(Clone)]
+struct FetchedLibrary {
+    library: Library,
+    spotify_pins: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct LastLibrary {
     account: String,
     library: Library,
+    #[serde(default)]
+    spotify_pins: Vec<String>,
 }
 
 /// The library in bside's own arrangement, and whether it is the one Spotify has right now.
@@ -167,7 +175,7 @@ pub struct LibraryHub {
     sizes: Mutex<HashMap<String, i64>>,
     /// Spotify asked for a pause until then.
     pause_until: Mutex<Option<Instant>>,
-    library: Remembered<(), Library>,
+    library: Remembered<(), FetchedLibrary>,
     saved: Remembered<(), Saved>,
     playlists: Remembered<String, PlaylistDetails>,
     rows: Remembered<String, Vec<Row>>,
@@ -232,6 +240,7 @@ impl LibraryHub {
                 return Ok(KnownLibrary {
                     account: last.account,
                     library: last.library,
+                    spotify_pins: last.spotify_pins,
                     is_current: false,
                 });
             }
@@ -251,18 +260,24 @@ impl LibraryHub {
                         self.known_looks(&account).await
                     }
                 };
-                Ok(complete_library(entries, looks))
+                let spotify_pins = looks.pinned_uris.clone();
+                Ok(FetchedLibrary {
+                    library: complete_library(entries, looks),
+                    spotify_pins,
+                })
             })
             .await;
         match answer {
             Ok(fresh) => {
                 if fresh.is_new {
-                    self.notice_changes(&fresh.value);
-                    self.keep_library(&account, &fresh.value).await;
+                    self.notice_changes(&fresh.value.library);
+                    self.keep_library(&account, &fresh.value.library, &fresh.value.spotify_pins)
+                        .await;
                 }
                 Ok(KnownLibrary {
                     account,
-                    library: (*fresh.value).clone(),
+                    library: fresh.value.library.clone(),
+                    spotify_pins: fresh.value.spotify_pins.clone(),
                     is_current: !fresh.is_old,
                 })
             }
@@ -270,6 +285,7 @@ impl LibraryHub {
                 Some(last) => Ok(KnownLibrary {
                     account,
                     library: last.library,
+                    spotify_pins: last.spotify_pins,
                     is_current: false,
                 }),
                 None => Err(err),
@@ -568,12 +584,16 @@ impl LibraryHub {
     /// The last known covers and names of owners are better than none.
     async fn known_looks(&self, account: &str) -> PlaylistLooks {
         let last = self.last_library(Some(account)).await;
-        let last = last.map(|last| last.library).unwrap_or_default();
+        let (library, pinned_uris) = match last {
+            Some(last) => (last.library, last.spotify_pins),
+            None => (Library::default(), Vec::new()),
+        };
         let mut playlists = Vec::new();
-        LibraryEntry::playlists(&last.entries, &mut playlists);
+        LibraryEntry::playlists(&library.entries, &mut playlists);
         PlaylistLooks {
             playlists: playlists.into_iter().cloned().collect(),
-            liked_total: last.liked_total,
+            liked_total: library.liked_total,
+            pinned_uris,
         }
     }
 
@@ -589,7 +609,7 @@ impl LibraryHub {
         *known = sizes;
     }
 
-    async fn keep_library(&self, account: &str, library: &Library) {
+    async fn keep_library(&self, account: &str, library: &Library, spotify_pins: &[String]) {
         let _writing = self.disk.lock().await;
         if !self.is_for(account) {
             return;
@@ -597,6 +617,7 @@ impl LibraryHub {
         let last = LastLibrary {
             account: account.to_string(),
             library: library.clone(),
+            spotify_pins: spotify_pins.to_vec(),
         };
         let db_path = self.db_path.clone();
         let kept = tokio::task::spawn_blocking(move || {
@@ -683,13 +704,14 @@ impl LibraryHub {
 struct KnownLibrary {
     account: String,
     library: Library,
+    spotify_pins: Vec<String>,
     is_current: bool,
 }
 
 impl KnownLibrary {
     fn arranged(self, shelf: &Shelf) -> LibraryView {
         LibraryView {
-            pins: shelf.pinned(&self.library.entries, self.is_current),
+            pins: shelf.pinned(&self.library.entries, &self.spotify_pins, self.is_current),
             library: Library {
                 entries: shelf.arrange(self.library.entries),
                 liked_total: self.library.liked_total,

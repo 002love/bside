@@ -80,9 +80,9 @@ export function allPlaylists(entries: readonly LibraryEntry[]): LibraryPlaylist[
   );
 }
 
-/** What the panel on the left shows: folders with all they hold, and playlists one can change. */
+/** What the panel on the left shows: folders and all playlists in the library, without the DJ. */
 export function panelEntries(entries: readonly LibraryEntry[]): LibraryEntry[] {
-  return entries.filter((entry) => entry.type === 'folder' || entry.is_own || entry.can_edit);
+  return entries.filter((entry) => entry.type === 'folder' || entry.uri !== DJ_URI);
 }
 
 const ERROR_CODES: readonly string[] = [
