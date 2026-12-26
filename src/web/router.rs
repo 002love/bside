@@ -50,8 +50,8 @@ use super::api::password::{
 };
 use super::api::player::{
     api_player_clock, api_player_devices, api_player_lyrics, api_player_mood, api_player_next, api_player_pause, api_player_play,
-    api_player_previous, api_player_queue, api_player_queue_all, api_player_queue_remove,
-    api_player_repeat, api_player_resume, api_player_seek,
+    api_player_previous, api_player_queue, api_player_queue_all, api_player_queue_move,
+    api_player_queue_remove, api_player_repeat, api_player_resume, api_player_seek,
     api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
     api_player_transfer, api_player_volume,
 };
@@ -456,6 +456,7 @@ pub fn build_router_with_options(
         .route("/player/repeat", post(api_player_repeat))
         .route("/player/queue", post(api_player_queue))
         .route("/player/queue/all", post(api_player_queue_all))
+        .route("/player/queue/move", post(api_player_queue_move))
         .route("/player/queue/remove", post(api_player_queue_remove))
         .route("/player/transfer", post(api_player_transfer))
         .route("/listen-along", get(api_listen_along_state))

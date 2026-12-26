@@ -60,7 +60,7 @@ export interface PlayerQueueItem {
   /** With their addresses, if the player knows them. */
   artists?: PlayerNamedUri[];
   album_uri?: string;
-  /** Only what somebody put into the queue has one, and only that can be taken out. */
+  /** Only what somebody put into the queue has one, and only that can be moved or taken out. */
   queue_id?: string;
 }
 
@@ -150,6 +150,14 @@ export interface QueueCommandPayload {
 export interface RemoveFromQueuePayload {
   queue_id: string;
   track_uri: string;
+}
+
+export interface MoveInQueuePayload {
+  queue_id: string;
+  track_uri: string;
+  /** The queued song it should come before, or omitted/null to put it at the end. */
+  before_queue_id?: string | null;
+  before_track_uri?: string | null;
 }
 
 export interface TransferCommandPayload {

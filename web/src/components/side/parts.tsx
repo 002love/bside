@@ -63,6 +63,9 @@ export function SongRow({
   onMenu,
   extra,
   time,
+  rowIndex,
+  canMove = false,
+  isDragged = false,
 }: {
   uri: string;
   name: string;
@@ -74,6 +77,10 @@ export function SongRow({
   /** Before the plus and after it. */
   extra?: ReactNode;
   time?: ReactNode;
+  /** Index within a reorderable list. */
+  rowIndex?: number;
+  canMove?: boolean;
+  isDragged?: boolean;
 }) {
   const content = (
     <>
@@ -92,18 +99,27 @@ export function SongRow({
   );
   return (
     <div
+      data-row={rowIndex}
+      aria-keyshortcuts={canMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      tabIndex={!onPlay && canMove ? 0 : undefined}
       // The whole name, which the column often has no room for.
       title={`${name}, ${artist}`}
       onContextMenu={onMenu}
       className={cn(
         'group relative flex h-[50px] items-center gap-2 rounded-[8px] px-2',
-        onPlay && 'hover:bg-white/[0.055]',
+        (onPlay || canMove) && 'hover:bg-white/[0.055]',
+        !onPlay &&
+          canMove &&
+          'cursor-grab focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-inset',
+        canMove && 'scroll-my-3',
+        isDragged && 'opacity-40',
       )}
     >
       {onPlay ? (
         // Its edge is the one of the row, so pressing anywhere but the plus plays.
         <button
           type="button"
+          data-row-play=""
           onClick={onPlay}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left outline-none after:absolute after:inset-0 after:rounded-[8px] focus-visible:after:ring-2 focus-visible:after:ring-[var(--border-focus)] focus-visible:after:ring-inset"
         >

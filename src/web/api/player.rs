@@ -65,6 +65,16 @@ pub(in crate::web) struct RemoveFromQueueBody {
 }
 
 #[derive(Debug, Deserialize)]
+pub(in crate::web) struct MoveInQueueBody {
+    queue_id: String,
+    track_uri: String,
+    #[serde(default)]
+    before_queue_id: Option<String>,
+    #[serde(default)]
+    before_track_uri: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(in crate::web) struct QueueAllBody {
     /// The address of an album, of a playlist or of Liked Songs.
     uri: String,
@@ -551,6 +561,38 @@ pub(in crate::web) async fn api_player_queue_remove(
         enabled: None,
         mode: None,
         track_uri: Some(body.track_uri),
+    }))
+}
+
+pub(in crate::web) async fn api_player_queue_move(
+    State(state): State<AppState>,
+    Json(body): Json<MoveInQueueBody>,
+) -> Result<Json<PlayerCommandResponse>, (StatusCode, Json<ApiError>)> {
+    let before = match (body.before_queue_id, body.before_track_uri) {
+        (Some(id), Some(uri)) => Some((id, uri)),
+        (None, None) => None,
+        _ => {
+            return Err(player_error_response(PlayerError::invalid_input(
+                "before_queue_id and before_track_uri must be provided together",
+            )));
+        }
+    };
+    let track_uri = body.track_uri.clone();
+    let player = state
+        .player
+        .move_in_queue((body.queue_id, body.track_uri), before)
+        .await
+        .map_err(player_error_response)?;
+    Ok(Json(PlayerCommandResponse {
+        ok: true,
+        device_id: player.active_device_id.clone().unwrap_or_default(),
+        player,
+        action: None,
+        position_ms: None,
+        volume_percent: None,
+        enabled: None,
+        mode: None,
+        track_uri: Some(track_uri),
     }))
 }
 
