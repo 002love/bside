@@ -10,15 +10,14 @@ import type { SoloistStateSnapshot } from '@/lib/soloistApi';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockUseSoloist = vi.fn<() => UseSoloistResult>();
+const mockUsePlayerState = vi.fn<() => { track: null; activeDevice?: { id: string } | null; snapshot?: { active_device_id: string | null } | null }>();
 
 vi.mock('@/hooks/useSoloist', () => ({
   useSoloist: () => mockUseSoloist(),
 }));
 
 vi.mock('@/headless', () => ({
-  usePlayerState: () => ({
-    track: null,
-  }),
+  usePlayerState: () => mockUsePlayerState(),
 }));
 
 function baseSnapshot(overrides: Partial<SoloistStateSnapshot> = {}): SoloistStateSnapshot {
@@ -102,6 +101,7 @@ const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve
 
 beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
+  mockUsePlayerState.mockReturnValue({ track: null, activeDevice: null, snapshot: null });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -266,5 +266,71 @@ describe('PlayerSettings', () => {
     await act(async () => button('Look for an update').click());
     await settle();
     expect(button('Up to date')).toBeTruthy();
+  });
+
+  it('shows ready state without Play here when nothing is active anywhere', async () => {
+    const status = baseSnapshot({
+      has_key: true,
+      phase: 'ready',
+      device_id: 'bside-here',
+      settings: {
+        enabled: true,
+        device_name: 'bside (MacBook)',
+        quality: 'very_high',
+        normalization: 'normal',
+        audio_device: null,
+        exclusive: false,
+        initial_volume: 50,
+      },
+      playback: {
+        ...baseSnapshot().playback,
+        logged_in: true,
+        is_active: false,
+        status: 'idle',
+      },
+    });
+    mockUseSoloist.mockReturnValue(makeHook({ status }));
+    await act(async () => root.render(<PlayerSettings />));
+    await settle();
+
+    expect(container.textContent).toContain('Ready here');
+    expect(container.textContent).toContain('On, ready here');
+    expect(container.textContent).not.toContain('Play here');
+  });
+
+  it('shows Play here only when another Spotify device is active', async () => {
+    const activate = vi.fn().mockResolvedValue(true);
+    mockUsePlayerState.mockReturnValue({
+      track: null,
+      activeDevice: { id: 'iphone-device' },
+      snapshot: { active_device_id: 'iphone-device' },
+    });
+    const status = baseSnapshot({
+      has_key: true,
+      phase: 'ready',
+      device_id: 'bside-here',
+      settings: {
+        enabled: true,
+        device_name: 'bside (MacBook)',
+        quality: 'very_high',
+        normalization: 'normal',
+        audio_device: null,
+        exclusive: false,
+        initial_volume: 50,
+      },
+      playback: {
+        ...baseSnapshot().playback,
+        logged_in: true,
+        is_active: false,
+        status: 'idle',
+      },
+    });
+    mockUseSoloist.mockReturnValue(makeHook({ status, activate }));
+    await act(async () => root.render(<PlayerSettings />));
+    await settle();
+
+    expect(container.textContent).toContain('On, the music is elsewhere');
+    await act(async () => button('Play here').click());
+    expect(activate).toHaveBeenCalledOnce();
   });
 });

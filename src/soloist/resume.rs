@@ -1,11 +1,32 @@
-//! What was playing here before the player had to start again, so that it can go on.
+//! What was playing here before the player had to start again, so that it can go on,
+//! plus pure rules for reclaiming the built-in player after a restart.
 
+use super::protocol::SoloistPlaybackSnapshot;
 use crate::spotify::{PlayRequest, PlayerSnapshot, RepeatMode, TrackSource, is_spotify_dj_context};
 
 /// Later than this nobody waits for the music any more.
 const WANTED_FOR_MS: i64 = 2 * 60_000;
 /// How many songs come along if there is no playlist or album to go on in.
 const SONGS_ALONG: usize = 20;
+
+/// Whether another Spotify Connect device (not `device_id`) is currently active.
+pub(super) fn another_device_is_active(snap: &PlayerSnapshot, device_id: &str) -> bool {
+    snap.active_device_id
+        .as_deref()
+        .is_some_and(|active| active != device_id)
+}
+
+/// Whether Soloist should reclaim active playback right after logging in.
+///
+/// Only reclaims after a restart if Soloist was already active before it (`reclaim == true`),
+/// and never steals playback when another device became active in the meantime.
+pub(super) fn should_reclaim_on_login(
+    snap: &PlayerSnapshot,
+    device_id: &str,
+    reclaim: bool,
+) -> bool {
+    reclaim && !another_device_is_active(snap, device_id)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Interrupted {
@@ -55,6 +76,32 @@ impl Interrupted {
         })
     }
 
+    /// Fallback from Soloist's own local snapshot when `PlayerHub` has not caught up yet.
+    pub fn of_soloist(
+        playback: &SoloistPlaybackSnapshot,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Option<Self> {
+        let uri = playback.track_uri.as_deref()?.trim();
+        if uri.is_empty() || !playback.is_active {
+            return None;
+        }
+        Some(Self {
+            play: PlayRequest {
+                track_uri: Some(uri.to_string()),
+                position_ms: Some(playback.estimated_position_ms(now_ms)),
+                context_uri: None,
+                initially_paused: Some(!playback.is_playing || playback.is_paused),
+                device_id: Some(device_id.to_string()),
+                ..PlayRequest::default()
+            },
+            shuffle: playback.shuffle,
+            repeat_mode: playback.repeat_mode,
+            queued: Vec::new(),
+            at_ms: now_ms,
+        })
+    }
+
     /// Not if it took too long, or if the music went on somewhere else.
     pub fn is_wanted(&self, snap: &PlayerSnapshot, now_ms: i64) -> bool {
         now_ms - self.at_ms < WANTED_FOR_MS
@@ -65,7 +112,7 @@ impl Interrupted {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spotify::{PlayerContext, PlayerQueueItem, PlayerTrack};
+    use crate::spotify::{PlayerContext, PlayerDevice, PlayerQueueItem, PlayerTrack};
 
     const HERE: &str = "here";
 
@@ -81,8 +128,25 @@ mod tests {
         }
     }
 
+    fn device(id: &str, is_active: bool, is_offline: bool, is_restricted: bool) -> PlayerDevice {
+        PlayerDevice {
+            id: id.to_string(),
+            name: id.to_string(),
+            device_type: "computer".to_string(),
+            is_active,
+            is_private_session: false,
+            is_restricted,
+            is_offline,
+            supports_volume: true,
+            volume_percent: 50,
+            volume_raw: 32767,
+            volume_steps: 64,
+        }
+    }
+
     fn playing() -> PlayerSnapshot {
         PlayerSnapshot {
+            connected: true,
             active_device_id: Some(HERE.to_string()),
             is_playing: true,
             position_ms: 60_000,
@@ -162,5 +226,65 @@ mod tests {
             ..playing()
         };
         assert!(!it.is_wanted(&on_the_phone, 7_000));
+    }
+
+    #[test]
+    fn falls_back_to_local_soloist_playback_when_hub_is_behind() {
+        let paused = SoloistPlaybackSnapshot {
+            logged_in: true,
+            is_active: true,
+            status: "paused".to_string(),
+            is_playing: false,
+            is_paused: true,
+            track_uri: Some(song(3)),
+            duration_ms: 200_000,
+            position_ms: 42_000,
+            position_timestamp_ms: 1_000,
+            shuffle: true,
+            repeat_mode: RepeatMode::Track,
+            ..SoloistPlaybackSnapshot::default()
+        };
+        let it = Interrupted::of_soloist(&paused, HERE, 6_000).unwrap();
+        assert_eq!(it.play.track_uri, Some(song(3)));
+        assert_eq!(it.play.position_ms, Some(42_000));
+        assert_eq!(it.play.initially_paused, Some(true));
+        assert!(it.shuffle);
+        assert_eq!(it.repeat_mode, RepeatMode::Track);
+
+        let inactive = SoloistPlaybackSnapshot {
+            is_active: false,
+            ..paused
+        };
+        assert_eq!(Interrupted::of_soloist(&inactive, HERE, 6_000), None);
+    }
+
+    #[test]
+    fn reclaims_on_login_only_after_restart_and_never_steals() {
+        let disconnected = PlayerSnapshot::default();
+        assert!(!should_reclaim_on_login(&disconnected, HERE, false));
+        assert!(should_reclaim_on_login(&disconnected, HERE, true));
+
+        let idle_connected = PlayerSnapshot {
+            connected: true,
+            devices: vec![device(HERE, false, false, false)],
+            ..PlayerSnapshot::default()
+        };
+        // Cold start stays passive even when connected and idle.
+        assert!(!should_reclaim_on_login(&idle_connected, HERE, false));
+        // Restart from an active state reclaims cleanly.
+        assert!(should_reclaim_on_login(&idle_connected, HERE, true));
+
+        // Never steal from an active other device, even after a restart.
+        let other_active = PlayerSnapshot {
+            connected: true,
+            active_device_id: Some("phone".to_string()),
+            devices: vec![
+                device("phone", true, false, false),
+                device(HERE, false, false, false),
+            ],
+            ..PlayerSnapshot::default()
+        };
+        assert!(!should_reclaim_on_login(&other_active, HERE, false));
+        assert!(!should_reclaim_on_login(&other_active, HERE, true));
     }
 }

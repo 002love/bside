@@ -294,17 +294,14 @@ impl PlayerHub {
     ) -> Result<(Session, String), PlayerError> {
         let session = self.resolve_session_only().await?;
         let snap = self.snapshot().await;
-        let device_id = match snap.resolve_target_device_id(requested_device_id) {
-            Some(id) => id,
-            None => {
-                // Fall back to the ready built-in Soloist player if no device is active yet.
-                let soloist_dev = match self.soloist.read().await.clone() {
-                    Some(s) => s.client().device_id(),
-                    None => None,
-                };
-                soloist_dev.ok_or_else(|| PlayerError::no_active_device(self.nothing_plays_text()))?
-            }
+        let soloist_dev = match self.soloist.read().await.clone() {
+            Some(s) => s.client().device_id(),
+            None => None,
         };
+        let device_id = snap
+            .resolve_target_device_id_preferring(requested_device_id, soloist_dev.as_deref())
+            .or(soloist_dev)
+            .ok_or_else(|| PlayerError::no_active_device(self.nothing_plays_text()))?;
         Ok((session, device_id))
     }
 
