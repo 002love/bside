@@ -140,7 +140,7 @@ export function AddSong({ jam }: { jam: UseJamResult }) {
                     </span>
                   </span>
                   {song.duration_ms ? (
-                    <span className="font-mono text-[12px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {formatDuration(song.duration_ms)}
                     </span>
                   ) : null}

@@ -301,7 +301,7 @@ function SevenDayHeatmap({ stats }: { stats: StatsSummary }) {
         <div className="overflow-x-auto pb-1">
           <div className="inline-block">
             {/* Hour header */}
-            <div className="mb-1.5 flex items-center gap-1 font-mono text-[10px] text-[var(--ink-muted)]">
+            <div className="mb-1.5 flex items-center gap-1 text-[10px] text-[var(--ink-muted)] tabular-nums">
               <div className="w-[54px] shrink-0" />
               {HOURS.map((h) => (
                 <div key={h} className="w-6 shrink-0 text-center">
@@ -563,7 +563,7 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
             <span className="text-xs font-medium text-[var(--ink-secondary)]">
               24-hour peak rhythm
             </span>
-            <span className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
+            <span className="text-[11px] text-[var(--ink-muted)] tabular-nums">
               {peakHour.plays > 0
                 ? `Peak ${formatHourRange(peakHour.hour)}`
                 : 'No hourly data'}
@@ -596,7 +596,7 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
             })}
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+          <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--ink-muted)] tabular-nums">
             <span>00</span>
             <span>06</span>
             <span>12</span>

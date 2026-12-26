@@ -80,7 +80,7 @@ const SessionElapsed = memo(function SessionElapsed({
   return (
     <span className="text-white/60">
       &middot;{' '}
-      <span className="font-mono text-[12px] tabular-nums">{elapsed}</span>
+      <span className="text-[12px] tabular-nums">{elapsed}</span>
     </span>
   );
 });
@@ -116,7 +116,7 @@ const LiveHostProgress = memo(function LiveHostProgress({
           }}
         />
       </div>
-      <div className="flex items-center justify-between font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+      <div className="flex items-center justify-between text-[12px] tabular-nums text-[var(--ink-muted)]">
         <span>{elapsed != null ? formatDuration(elapsed) : 'Live'}</span>
         <span>{hasDuration ? formatDuration(durationMs) : '--:--'}</span>
       </div>
@@ -147,7 +147,7 @@ const HostSyncTimeline = memo(function HostSyncTimeline({
           {userName}
           {!playing && <span className="ml-1.5 text-white/50">· Paused</span>}
         </span>
-        <span className="font-mono tabular-nums text-white/70">
+        <span className="tabular-nums text-white/70">
           {estimatedHostPositionMs != null ? formatDuration(estimatedHostPositionMs) : '--:--'} /{' '}
           {durationMs ? formatDuration(durationMs) : '--:--'}
         </span>
@@ -189,7 +189,7 @@ const OwnSyncTimeline = memo(function OwnSyncTimeline({
         <span className="text-white/65">
           Your player
           {sameTrackAsHost && driftMs != null ? (
-            <span className="ml-1.5 font-mono tabular-nums text-white/80">
+            <span className="ml-1.5 tabular-nums text-white/80">
               &middot;{' '}
               {Math.abs(driftMs) < 600
                 ? 'In sync'
@@ -201,7 +201,7 @@ const OwnSyncTimeline = memo(function OwnSyncTimeline({
             </span>
           ) : null}
         </span>
-        <span className="font-mono tabular-nums text-white/60">
+        <span className="tabular-nums text-white/60">
           {hasPlayerTrack ? formatDuration(positionMs) : '--:--'} /{' '}
           {durationMs > 0 ? formatDuration(durationMs) : '--:--'}
         </span>
@@ -1017,7 +1017,7 @@ export function ListenAlongTab({
                               <>
                                 Last played {friend.last_track}
                                 {friend.last_active_ms ? (
-                                  <span className="font-mono text-[12px]">
+                                  <span className="text-[12px] tabular-nums">
                                     {' '}
                                     &middot; {formatRelativeTime(friend.last_active_ms)}
                                   </span>

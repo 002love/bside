@@ -76,7 +76,7 @@ export function SearchField({ text, onSearch, isWanted, onFocused, className }: 
           <X className="h-4 w-4" />
         </button>
       ) : (
-        <kbd className="pointer-events-none absolute right-4 font-mono text-[12px] text-[var(--ink-muted)] group-focus-within/search:hidden pointer-coarse:hidden">
+        <kbd className="pointer-events-none absolute right-4 font-body text-[12px] text-[var(--ink-muted)] group-focus-within/search:hidden pointer-coarse:hidden">
           {searchShortcutLabel()}
         </kbd>
       )}

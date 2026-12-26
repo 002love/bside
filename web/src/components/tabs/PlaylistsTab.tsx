@@ -735,7 +735,7 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       </div>
 
       {/* Duration */}
-      <div className="hidden text-right font-mono text-[13px] text-[var(--ink-secondary)] tabular-nums @xl:block">
+      <div className="hidden text-right text-[13px] text-[var(--ink-secondary)] tabular-nums @xl:block">
         {formatDuration(track.duration_ms)}
       </div>
     </div>

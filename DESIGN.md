@@ -92,7 +92,7 @@
    - Color stays on small things: body text and large buttons are neutral. Colors with a meaning (`--danger`, `--warning`, `--spotify`) and colors that tell things apart (`--accent-orange`, `--accent-blue`, `--accent-sage`) never follow the track.
 6. **Zero AI-Slop Tropes**:
    - NO pulsing/blinking dots (`animate-pulse`, `animate-ping`).
-   - NO ALL-CAPS monospace UI labels/buttons. Use Sentence case sans-serif; reserve `font-mono tabular-nums` strictly for durations (`03:42`), timestamps, and CLI commands.
+   - NO ALL-CAPS monospace UI labels/buttons. Use Sentence case sans-serif with `tabular-nums` for durations (`03:42`), timestamps, and counts; reserve `font-mono` (system monospace) strictly for code, CLI commands, tokens, and URIs.
    - NO badge/pill soup.
 
 7. **Readable Text**:
