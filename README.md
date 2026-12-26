@@ -28,7 +28,7 @@ Your whole Spotify library, and your friends in it. Every album, artist and play
 
 See what everyone is playing. Press the button under a friend, and you hear the same song at the same second. When they skip or pause, so do you.
 
-<img src="docs/assets/screenshots/friends.png" alt="Six friends playing music right now. Each one is a record with a Listen along button." />
+<img src="docs/assets/screenshots/friends.png" alt="Five friends playing music right now. Each one is a record with a Listen along button." />
 
 ## Hear it together
 
@@ -38,9 +38,19 @@ Start a Jam, send a friend the link, and you both hear the same song at the same
 
 ## Your whole library
 
-Liked Songs, playlists with folders, albums, artists, search and the DJ. Save songs and make your own playlists, and you find them in Spotify's apps too. There are two looks: with your library on the left, like here, or with a big record, like at the top.
+Liked Songs, playlists with folders, albums, artists and search. Save songs and make your own playlists, and you find them in Spotify's apps too. There are two looks: with your library on the left, like here, or with a big record, like at the top.
 
 <img src="docs/assets/screenshots/library.png" alt="The library with Liked Songs, the DJ, playlists, folders and albums" />
+
+A Blend shows whose song each one is, how well your tastes match, and the stories Spotify tells about it on the phone.
+
+<img src="docs/assets/screenshots/blend.png" alt="A Blend of two people. Both are on the label of the record and next to their songs, and their taste match is 76 percent." />
+
+## Tell the DJ what to play
+
+Write what you feel like hearing, in your own words, and Spotify's DJ plays it. Keep the requests you like as moods: each one is a record, and one press starts it. [More about the DJ](docs/features.md#dj)
+
+<img src="docs/assets/screenshots/dj.png" alt="A talk with the DJ. Somebody asked for something warm for a slow evening, and the DJ answers with a row of songs. Below are the moods, each a record in its own colors." />
 
 ## Lyrics that move with the song
 
@@ -56,7 +66,7 @@ The desktop app can play music by itself, up to lossless. It uses Soloist, Spoti
 
 Spotify shows you the one song a friend is on. bside remembers all of them, and builds a playlist out of what they played, even from their private playlists and Liked Songs. Export it as Spotify links, M3U8, CSV or JSON.
 
-<img src="docs/assets/screenshots/playlists-rebuild.png" alt="A friend's private playlist called focus mode, put together from 305 plays" />
+<img src="docs/assets/screenshots/playlists-rebuild.png" alt="A friend's private playlist called do not disturb, put together from 229 plays" />
 
 It keeps your own plays too: top songs and artists, streaks, skips, and the hours when you really listen. And it tells you how well your taste matches that of every friend.
 

@@ -194,13 +194,13 @@ describe('VirtualList', () => {
 
 describe('virtualized library views', () => {
   const props = { selectedUsers: [], days: null, refreshTick: 4, avatarMap: {} };
-  /** The rows ask on their own which songs are saved, whenever they like. That is not counted. */
+  /** The rows ask on their own which songs are liked or kept, whenever they like. That is not counted. */
   const serve = (fetch: (url: string) => Promise<Response>) =>
-    vi.stubGlobal('fetch', (url: string) =>
-      url.startsWith('/api/library/liked')
-        ? Promise.resolve(Response.json({ saved: [] }))
-        : fetch(url),
-    );
+    vi.stubGlobal('fetch', (url: string) => {
+      if (url.startsWith('/api/library/liked')) return Promise.resolve(Response.json({ saved: [] }));
+      if (url.startsWith('/api/library/held')) return Promise.resolve(Response.json({ held: [] }));
+      return fetch(url);
+    });
 
   it('hydrates a focused playlist, then keeps a 5000-item gallery small and skips rebuilds', async () => {
     const contexts = Array.from({ length: 5000 }, (_, i) => ({

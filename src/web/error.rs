@@ -33,6 +33,7 @@ pub(crate) fn player_error_response(err: PlayerError) -> (StatusCode, Json<ApiEr
         PlayerErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
         PlayerErrorCode::NoActiveDevice => StatusCode::CONFLICT,
         PlayerErrorCode::Offline => StatusCode::SERVICE_UNAVAILABLE,
+        PlayerErrorCode::Refused => StatusCode::CONFLICT,
         PlayerErrorCode::CommandFailed => StatusCode::BAD_GATEWAY,
     };
     (

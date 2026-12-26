@@ -27,6 +27,7 @@ import {
   sendChange,
   touchResources,
 } from '@/lib/resourceCache';
+import { askAllHeldAgain, askHeldAgain, noteHeld } from '@/lib/heldSongs';
 import { beginSaving, endSaving, lookAgain, noteSaved, savedSong } from '@/lib/savedSongs';
 import {
   LIKED_SONGS_URI,
@@ -149,6 +150,8 @@ export async function saveSongs(uris: readonly string[], isSaved: boolean): Prom
     lookAgain(last);
     throw err;
   } finally {
+    // Out of Liked Songs, a song can still be in a playlist.
+    if (!isSaved) askHeldAgain(uris);
     touchPlaylist(LIKED_SONGS_URI);
     refreshLibrary();
   }
@@ -188,6 +191,7 @@ export async function deletePlaylist(uri: string): Promise<void> {
   }));
   forgetResource(playlistUrl(uri));
   forgetResource(playlistSongsUrl(uri, 0));
+  askAllHeldAgain();
 }
 
 /** An album, an artist or a playlist of somebody, with what is known of it where it was shown. */
@@ -284,6 +288,7 @@ export async function addSongs(uri: string, songs: readonly string[]): Promise<n
       sendChange<{ added: number; total_songs: number }>('/api/playlist/songs/add', { uri, songs }),
     );
     changeLibrary((library) => changePlaylist(library, uri, () => ({ total_songs })));
+    noteHeld(songs);
     return added;
   } finally {
     touchPlaylist(uri);
@@ -308,6 +313,7 @@ export async function removeSong(
     );
     changeLibrary((library) => changePlaylist(library, uri, () => ({ total_songs })));
   } finally {
+    askHeldAgain([songUri]);
     touchPlaylist(uri);
     touchResources(HOLDING_URL);
     refreshLibrary();

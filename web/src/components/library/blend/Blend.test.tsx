@@ -1,0 +1,250 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryProvider } from '@/components/library/LibraryNav';
+import { PlaylistPage } from '@/components/library/PlaylistPage';
+import { testSong } from '@/components/library/testSongs';
+import { clearHeldSongs } from '@/lib/heldSongs';
+import { clearResourceCache } from '@/lib/resourceCache';
+import { clearSavedSongs } from '@/lib/savedSongs';
+import type { LiveFriendItem } from '@/types/api';
+import type { Blend, BlendedFor, PlaylistDetails } from '@/types/library';
+
+const player = vi.hoisted(() => ({
+  track: null as { uri: string } | null,
+  context: null as { uri: string } | null,
+  isPlaying: false,
+  isPaused: false,
+  play: vi.fn(),
+  togglePlay: vi.fn(),
+  addToQueue: vi.fn(),
+  queueAll: vi.fn(),
+}));
+vi.mock('@/headless', () => ({
+  usePlayerState: () => player,
+  useListenAlongState: () => ({ isFollowing: () => false, toggle: vi.fn() }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const uri = 'spotify:playlist:blend';
+const me = { uri: 'spotify:user:me', name: 'robin', image_url: null };
+const kiki = { uri: 'spotify:user:kiki', name: 'kiki', image_url: null };
+const details: PlaylistDetails = {
+  uri,
+  name: 'kiki + robin',
+  image_url: null,
+  owner: { uri: 'spotify:user:spotify', name: 'Spotify' },
+  total_songs: 2,
+  is_own: false,
+  can_edit: false,
+  added_at_ms: null,
+  is_blend: true,
+  description: null,
+  owner_image_url: null,
+  is_public: true,
+  is_shared: false,
+  is_saved: true,
+  followers: null,
+  people: {
+    friends: [
+      {
+        user_uri: 'spotify:user:leo',
+        user_name: 'leo',
+        image_url: null,
+        plays: 9,
+        last_played_ms: 1,
+        top_song: null,
+      },
+    ],
+    own: null,
+  },
+};
+const story = {
+  title: 'Your taste match is 93%',
+  subtitle: null,
+  body: null,
+  image_url: null,
+  background: '#2f2a4a',
+  title_color: '#ffffff',
+  text_color: '#ffffff',
+};
+const blend: Blend = {
+  people: [me, kiki],
+  taste_match: 93,
+  stories: [story, { ...story, title: 'kiki + robin' }],
+};
+const share = (person: typeof me, because: BlendedFor['because']): BlendedFor => ({
+  ...person,
+  because,
+});
+const songs = [
+  testSong('1', {
+    listeners: ['spotify:user:leo'],
+    added_at_ms: Date.now(),
+    blended_for: [share(kiki, 'plays_song'), share(me, 'plays_artist')],
+  }),
+  testSong('2', { blended_for: [share(kiki, 'plays_song')] }),
+];
+
+let root: Root;
+let box: HTMLDivElement;
+let blendAnswer: () => Response;
+const show = () =>
+  act(async () =>
+    root.render(
+      <LibraryProvider
+        nav={{ selfUri: me.uri, refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() }}
+        people={{
+          liveFriends: [
+            {
+              user_uri: 'spotify:user:leo',
+              user_name: 'leo',
+              context_uri: uri,
+              track_uri: 'spotify:track:1',
+              all_artists: '',
+            } as LiveFriendItem,
+          ],
+          friends: [],
+          avatarMap: { 'spotify:user:leo': { user_uri: 'x', name: 'leo', imageUrl: null } },
+        }}
+      >
+        <PlaylistPage uri={uri} />
+      </LibraryProvider>,
+    ),
+  );
+const button = (text: string) =>
+  [...document.querySelectorAll<HTMLElement>('button')].find(
+    (el) => el.textContent?.includes(text) || el.getAttribute('aria-label') === text,
+  );
+const press = (el: HTMLElement | undefined) =>
+  act(async () => {
+    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+const line = () => box.querySelector('header p')?.textContent;
+
+beforeEach(() => {
+  clearResourceCache();
+  clearSavedSongs();
+  clearHeldSongs();
+  Object.assign(player, { track: null, context: null, isPlaying: false });
+  blendAnswer = () => Response.json(blend);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.startsWith('/api/playlist/blend')) return blendAnswer();
+    if (url.startsWith('/api/playlist/songs')) {
+      return Response.json({ items: songs, offset: 0, total: 2 });
+    }
+    return Response.json(url.startsWith('/api/playlist?') ? details : {});
+  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  box = document.createElement('div');
+  document.body.append(box);
+  root = createRoot(box);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  box.remove();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('the page of a blend', () => {
+  it('is about its people and says nothing of friends', async () => {
+    await show();
+    expect(line()).toBe('Blend of you and kiki, 2 songs, 7 min. Updated today.');
+    expect(box.textContent).toContain('Added by');
+    expect(box.textContent).not.toMatch(/Friends|Your friends|leo/);
+    expect(box.querySelector('[aria-label="Friends who listen"]')).toBeNull();
+    await press(button('More about kiki + robin') ?? button('More'));
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('friends');
+  });
+
+  it('shows who each song is there for, oneself first', async () => {
+    await show();
+    const faces = [...box.querySelectorAll('[role="listitem"] [role="group"]')];
+    expect(faces.map((group) => group.getAttribute('aria-label'))).toEqual([
+      'You play this artist, kiki plays this song',
+      'kiki plays this song',
+    ]);
+  });
+
+  it('tells its stories and plays it from the last one', async () => {
+    await show();
+    await press(button('93% taste match'));
+    const dialog = () => document.querySelector('[role="dialog"]');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('Your taste match is 93%');
+    expect(button('Play the blend')).toBeUndefined();
+    await press(button('Next'));
+    expect(dialog()?.querySelector('h2')?.textContent).toBe('kiki + robin');
+    await press(button('Play the blend'));
+    expect(player.play).toHaveBeenCalledWith({ context_uri: uri });
+  });
+
+  it('keeps the focus where one can go on, and gives it back in the end', async () => {
+    await show();
+    const opener = button('93% taste match')!;
+    opener.focus();
+    await press(opener);
+    const next = button('Next')!;
+    next.focus();
+    await press(next);
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    await press(button('Close'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener), 3000);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('goes on by itself when the line is full, and stands still while it is held', async () => {
+    await show();
+    await press(button('93% taste match'));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const title = dialog.querySelector('h2')!;
+    const clock = () => dialog.querySelector<HTMLElement>('[style*="bsideStory"]');
+    const send = (type: string, at: number) =>
+      act(async () => {
+        const event = new MouseEvent(type, { bubbles: true });
+        Object.defineProperty(event, 'timeStamp', { value: at });
+        title.dispatchEvent(event);
+      });
+    await send('pointerdown', 1000);
+    expect(clock()!.style.animationPlayState).toBe('paused');
+    await send('pointerup', 3000);
+    await send('click', 3000);
+    expect(clock()!.style.animationPlayState).toBe('running');
+    expect(dialog.querySelector('h2')!.textContent).toBe('Your taste match is 93%');
+
+    await act(async () => {
+      // React listens to the old name where there are no animations.
+      clock()!.dispatchEvent(new Event('webkitAnimationEnd', { bubbles: true }));
+    });
+    expect(dialog.querySelector('h2')!.textContent).toBe('kiki + robin');
+    expect(clock()).toBeNull();
+  });
+
+  it('does not pause the blend that plays already', async () => {
+    Object.assign(player, { context: { uri }, isPlaying: true });
+    await show();
+    await press(button('93% taste match'));
+    await press(button('Next'));
+    await press(button('Play the blend'));
+    expect(player.togglePlay).not.toHaveBeenCalled();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
+  it('is a page without people when Spotify does not say who they are', async () => {
+    blendAnswer = () => Response.json({ code: 'spotify_failed' }, { status: 502 });
+    await show();
+    expect(line()).toBe('Blend, 2 songs, 7 min. Updated today.');
+    expect(button('taste match')).toBeUndefined();
+    expect(box.querySelectorAll('[role="listitem"]')).toHaveLength(2);
+  });
+});

@@ -383,6 +383,7 @@ fn song(
         row_id: None,
         is_saved: false,
         listeners: Vec::new(),
+        blended_for: Vec::new(),
     }
 }
 

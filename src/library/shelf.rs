@@ -452,6 +452,7 @@ mod tests {
             is_own: true,
             can_edit: true,
             added_at_ms: None,
+            is_blend: false,
         }
     }
 

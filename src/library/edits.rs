@@ -20,7 +20,7 @@ use crate::spotify::playlists::Row;
 
 const MAX_SONGS_AT_ONCE: usize = 100;
 /// How long to trust the own memory more than Spotify's answer about where a song is.
-const SETTLES_IN: Duration = Duration::from_secs(120);
+pub(super) const SETTLES_IN: Duration = Duration::from_secs(120);
 
 const MAX_PICTURE_ADDRESS: usize = 500;
 
@@ -57,7 +57,15 @@ impl LibraryHub {
         let liked = LIKED_SONGS_URI.to_string();
         self.ask(self.source.save_songs(uris.clone(), saved))
             .await
-            .inspect_err(|_| self.rows.forget(&liked))?;
+            .inspect_err(|_| {
+                self.rows.forget(&liked);
+                self.held.take_out(&uris);
+            })?;
+        if saved {
+            self.held.put_in(&uris);
+        } else {
+            self.held.take_out(&uris);
+        }
         let now_ms = chrono::Utc::now().timestamp_millis();
         let mut changed = self.note_liked(uris.clone(), saved, now_ms).await;
         self.rows
@@ -317,6 +325,11 @@ impl LibraryHub {
                 .inspect_err(|_| self.forget_playlist(uri))?;
             self.rows.forget(&uri.to_string());
             self.playlists.forget(&uri.to_string());
+            self.moved_songs
+                .lock()
+                .expect("moved songs")
+                .retain(|moved| moved.playlist_uri != uri);
+            self.held.forget_known();
             self.change_library(&known.account, |library| {
                 remove_card(&mut library.entries, uri);
             })
@@ -374,7 +387,10 @@ impl LibraryHub {
         }
         self.ask(self.source.add_songs(uri.to_string(), new.clone()))
             .await
-            .inspect_err(|_| self.forget_playlist(uri))?;
+            .inspect_err(|_| {
+                self.forget_playlist(uri);
+                self.held.take_out(&new);
+            })?;
         let now_ms = chrono::Utc::now().timestamp_millis();
         // Spotify gives every row an id of its own, which is not known yet.
         self.rows
@@ -421,7 +437,10 @@ impl LibraryHub {
         }
         self.ask(self.source.remove_rows(uri.to_string(), picked))
             .await
-            .inspect_err(|_| self.forget_playlist(uri))?;
+            .inspect_err(|_| {
+                self.forget_playlist(uri);
+                self.held.take_out(&song);
+            })?;
         self.rows
             .change(&uri.to_string(), false, |rows| {
                 rows.retain(|row| !is_picked(row));
@@ -669,6 +688,11 @@ impl LibraryHub {
         is_in: bool,
         total_songs: usize,
     ) {
+        if is_in {
+            self.held.put_in(songs);
+        } else {
+            self.held.take_out(songs);
+        }
         {
             let mut moved = self.moved_songs.lock().expect("moved songs");
             moved.retain(|moved| {
@@ -766,6 +790,7 @@ fn new_row(uri: &str, added_at_ms: i64, account: Option<&str>) -> Row {
         added_at_ms: Some(added_at_ms),
         added_by: account.map(str::to_string),
         row_id: None,
+        blended_for: Vec::new(),
     }
 }
 

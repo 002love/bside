@@ -2,6 +2,7 @@ import type {
   AlbumDetails,
   AlbumCard,
   ArtistDetails,
+  Blend,
   Library,
   LibraryEntry,
   LibraryErrorCode,
@@ -25,6 +26,8 @@ export const LIBRARY_URL = '/api/library';
 export const SAVED_URL = '/api/library/saved';
 /** Which of these songs are in Liked Songs. Up to 200 at once. */
 export const likedUrl = (uris: readonly string[]) => url('/api/library/liked', { uris: uris.join() });
+/** Which of these songs are in Liked Songs or in a playlist one can change. Up to 200 at once. */
+export const heldUrl = (uris: readonly string[]) => url('/api/library/held', { uris: uris.join() });
 /** Which own playlists have the song. */
 export const holdingUrl = (songUri: string) => url('/api/library/holding', { uri: songUri });
 
@@ -39,6 +42,8 @@ function url(path: string, params: Params): string {
 export const playlistUrl = (uri: string) => url('/api/playlist', { uri });
 export const playlistSongsUrl = (uri: string, offset: number, limit = SONGS_PER_REQUEST) =>
   url('/api/playlist/songs', { uri, offset, limit });
+/** Whose taste a blend is made of, and what Spotify says about it. */
+export const blendUrl = (uri: string) => url('/api/playlist/blend', { uri });
 export const artistUrl = (uri: string) => url('/api/artist', { uri });
 export const albumUrl = (uri: string) => url('/api/album', { uri });
 export const releasesUrl = (uri: string, group: ReleaseGroup, offset = 0) =>
@@ -58,6 +63,7 @@ export const isSaved = (value: unknown): value is Saved => has(value, 'albums', 
 const hasPeople = (value: Record<string, unknown>) => has(value.people, 'friends');
 export const isPlaylistDetails = (value: unknown): value is PlaylistDetails =>
   has(value) && typeof value.uri === 'string' && hasPeople(value);
+export const isBlend = (value: unknown): value is Blend => has(value, 'people', 'stories');
 export const isAlbumDetails = (value: unknown): value is AlbumDetails =>
   has(value, 'songs', 'more_by_artist') && hasPeople(value);
 export const isArtistDetails = (value: unknown): value is ArtistDetails =>

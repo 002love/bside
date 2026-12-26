@@ -586,7 +586,9 @@ impl PartyError {
             PlayerErrorCode::Unauthenticated => PartyErrorCode::Unauthenticated,
             PlayerErrorCode::Offline => PartyErrorCode::Offline,
             PlayerErrorCode::InvalidInput => PartyErrorCode::InvalidInput,
-            PlayerErrorCode::CommandFailed => PartyErrorCode::CommandFailed,
+            PlayerErrorCode::Refused | PlayerErrorCode::CommandFailed => {
+                PartyErrorCode::CommandFailed
+            }
         };
         Self::new(code, err.message)
     }

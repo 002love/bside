@@ -120,7 +120,7 @@ function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
           imageUrl={imageUrl}
           className="h-[124px] w-[124px] @4xl:h-[196px] @4xl:w-[196px]"
         />
-        <TileFaces uri={hit.uri} />
+        {!(hit.type === 'playlist' && hit.is_blend) && <TileFaces uri={hit.uri} />}
       </span>
       <div className="min-w-0 flex-1 @4xl:mt-4">
         {page ? (

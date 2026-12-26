@@ -14,20 +14,22 @@ const LABELS = {
 export function SongOrderMenu({
   order,
   isLiked,
+  isBlend,
   isWaiting,
   onChange,
 }: {
   order: SongOrder;
   /** Liked Songs have the newest first by themselves. */
   isLiked: boolean;
+  /** All songs of a blend are as old as its last update. */
+  isBlend: boolean;
   /** Not all songs are there yet, so they still have the order from before. */
   isWaiting: boolean;
   onChange: (order: SongOrder) => void;
 }) {
   const label = (option: SongOrder) => (isLiked && option === 'own' ? LABELS.added : LABELS[option]);
-  const options: SongOrder[] = isLiked
-    ? ['own', 'title', 'artist']
-    : ['own', 'added', 'title', 'artist'];
+  const options: SongOrder[] =
+    isLiked || isBlend ? ['own', 'title', 'artist'] : ['own', 'added', 'title', 'artist'];
   return (
     <div className="flex items-center gap-4">
       {isWaiting && (

@@ -100,7 +100,7 @@ export function PlaylistTile({
             className="aspect-square w-full"
           />
           <TileShade />
-          <TileFaces uri={uri} />
+          {!card.is_blend && <TileFaces uri={uri} />}
         </span>
         <TileCaption
           name={name}
