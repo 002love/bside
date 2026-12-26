@@ -34,6 +34,7 @@ import {
 } from '@/components/shell/treeMoves';
 import { TreeRow } from '@/components/shell/TreeRow';
 import { VirtualList } from '@/components/ui/VirtualList';
+import { usePlayerState } from '@/headless';
 import { pinPlaylist } from '@/lib/libraryEdits';
 import { cn } from '@/lib/utils';
 import type { DjMood } from '@/types/dj';
@@ -81,6 +82,7 @@ function Tree({
   onExpand,
 }: LibraryTreeProps & { library: Library }) {
   const { open } = useLibraryNav();
+  const { play, togglePlay } = usePlayerState();
   const { isFrom, isPlaying } = usePlay();
   const { data: talk } = useDjTalk();
   const { mood: moodOn, playMood } = useMoodPlay(talk);
@@ -168,10 +170,26 @@ function Tree({
     [openAt, menuContent],
   );
   // The row of the DJ stands for its moods while they are put away.
-  const isSource = ({ kind, uri, mood, isOpen }: PanelRow) =>
-    mood
-      ? mood.id === moodOn?.id
-      : uri !== null && isFrom(uri) && !(kind === 'dj' && isOpen && moodOn);
+  const isSource = useCallback(
+    ({ kind, uri, mood, isOpen }: PanelRow) =>
+      mood
+        ? mood.id === moodOn?.id
+        : uri !== null && isFrom(uri) && !(kind === 'dj' && isOpen && moodOn),
+    [moodOn, isFrom],
+  );
+  const handlePlay = useCallback(
+    (row: PanelRow) => {
+      setMarkedKey(row.key);
+      if (!row.uri) return;
+      if (isSource(row)) void togglePlay();
+      else void play({ context_uri: row.uri });
+    },
+    [isSource, play, togglePlay],
+  );
+  const canPlayRow = (row: PanelRow) =>
+    row.uri !== null &&
+    row.card?.total_songs !== 0 &&
+    !(row.kind === 'liked' && library.liked_total === 0);
 
 
   const indexOf = (key: string | null) => rows.findIndex((row) => row.key === key);
@@ -247,6 +265,7 @@ function Tree({
       <div
         ref={scrollerRef}
         role="tree"
+        data-dragging={held ? '' : undefined}
         aria-label="Your playlists"
         aria-describedby={isStrip ? undefined : `${listId}-help`}
         aria-activedescendant={rowId(marked)}
@@ -260,7 +279,7 @@ function Tree({
         onFocus={(event) => setIsKeyboard(event.currentTarget.matches(':focus-visible'))}
         onBlur={() => setIsKeyboard(false)}
         className={cn(
-          'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none',
+          'group/tree min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none',
           isStrip ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'px-2.5',
           held && 'cursor-grabbing',
         )}
@@ -280,9 +299,11 @@ function Tree({
                 hasMenu={isMenuOpen && row.key === menuKey}
                 isSource={isSource(row)}
                 isPlaying={isPlaying}
+                canPlay={canPlayRow(row)}
                 isHeld={held !== null && `${row.key}/`.startsWith(`${held.key}/`)}
                 takesIn={held?.drop?.intoKey === row.key}
                 onPress={activate}
+                onPlay={handlePlay}
                 onToggle={handleToggle}
                 onMenu={handleMenu}
               />

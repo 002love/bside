@@ -23,7 +23,7 @@ use crate::library::model::Song;
 use crate::listen_along::BoxFuture;
 use crate::spotify::{DjNow, PlayRequest, PlayerError, PlayerSnapshot, dj_uri, fetch_dj_ideas};
 use crate::web::PlayerHub;
-use answer::{Answer, News};
+use answer::{Answer, Heard, HeardNews, News};
 use moods::{Mood, MoodForm, check_words, read_picture, ready_made};
 
 /// Followed by the account.
@@ -119,11 +119,13 @@ impl DjSource for SpotifyDj {
     }
 }
 
-/// A request and what the DJ made of it.
+/// A request (or an unprompted set) and what the DJ made of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
     pub id: u64,
-    pub asked: String,
+    /// `None` when the DJ picked songs on its own without a request.
+    #[serde(default)]
+    pub asked: Option<String>,
     pub asked_at_ms: i64,
     /// The mood it came from.
     pub mood_id: Option<String>,
@@ -155,6 +157,24 @@ struct Kept {
     moods: Vec<Mood>,
 }
 
+struct HeardState {
+    heard: Heard,
+    /// The monologue turn currently being updated as its songs arrive.
+    turn_id: Option<u64>,
+    /// Turn id of an active `ask()` while `follow()` is running.
+    in_flight: Option<u64>,
+}
+
+impl Default for HeardState {
+    fn default() -> Self {
+        Self {
+            heard: Heard::default(),
+            turn_id: None,
+            in_flight: None,
+        }
+    }
+}
+
 pub struct DjHub {
     source: Arc<dyn DjSource>,
     db_path: PathBuf,
@@ -163,6 +183,8 @@ pub struct DjHub {
     changes: broadcast::Sender<DjView>,
     /// The turn the DJ is asked about. Another one makes it forget the last.
     asking: watch::Sender<u64>,
+    /// Tracks unprompted DJ sets from the player stream.
+    heard: Mutex<HeardState>,
 }
 
 impl DjHub {
@@ -173,6 +195,7 @@ impl DjHub {
             kept: Mutex::new(None),
             changes: broadcast::channel(32).0,
             asking: watch::Sender::new(0),
+            heard: Mutex::new(HeardState::default()),
         }
     }
 
@@ -218,7 +241,7 @@ impl DjHub {
                 let id = last.max(*self.asking.borrow()) + 1;
                 kept.turns.push(Turn {
                     id,
-                    asked: words.clone(),
+                    asked: Some(words.clone()),
                     asked_at_ms: now_ms,
                     mood_id,
                     says: None,
@@ -231,10 +254,150 @@ impl DjHub {
                 Ok((id, words))
             })
             .await?;
+        {
+            let mut state = self.heard.lock().await;
+            state.in_flight = Some(turn);
+            state.turn_id = None;
+        }
         self.asking.send_replace(turn);
         let hub = Arc::clone(self);
         tokio::spawn(async move { hub.follow(turn, words).await });
         self.view().await
+    }
+
+    /// Clears the talk history and forgets any in-flight request.
+    pub async fn clear(&self) -> Result<DjView, LibraryError> {
+        let next = self.asking.borrow().saturating_add(1);
+        self.asking.send_replace(next);
+        let player = self.source.player().await;
+        {
+            let mut state = self.heard.lock().await;
+            state.in_flight = None;
+            state.turn_id = None;
+            state.heard.adopt_snapshot(&player);
+        }
+        self.change(|kept| {
+            kept.turns.clear();
+            Ok(())
+        })
+        .await?;
+        self.view().await
+    }
+
+    /// Watches the player so DJ sets played without a request are kept in the talk as well.
+    pub async fn listen(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let mut changes = self.source.changes();
+        self.observe(&self.source.player().await).await;
+        loop {
+            let received = tokio::select! {
+                _ = shutdown.wait_for(|done| *done) => None,
+                next = changes.recv() => Some(next),
+            };
+            let player = match received {
+                None | Some(Err(broadcast::error::RecvError::Closed)) => return,
+                Some(Ok(player)) => player,
+                Some(Err(broadcast::error::RecvError::Lagged(_))) => self.source.player().await,
+            };
+            self.observe(&player).await;
+        }
+    }
+
+    /// Reads one player snapshot and records or updates an unprompted DJ set if appropriate.
+    pub(super) async fn observe(&self, player: &PlayerSnapshot) {
+        enum Action {
+            None,
+            Start { says: Option<String>, songs: Vec<Song> },
+            Update { id: u64, says: Option<String>, songs: Vec<Song> },
+        }
+
+        let action = {
+            let mut state = self.heard.lock().await;
+            if state.in_flight.is_some() {
+                return;
+            }
+            match state.heard.read(player) {
+                HeardNews::Nothing => Action::None,
+                HeardNews::Left => {
+                    state.turn_id = None;
+                    Action::None
+                }
+                HeardNews::Started => {
+                    state.turn_id = None;
+                    Action::Start {
+                        says: state.heard.says.clone(),
+                        songs: state.heard.songs.clone(),
+                    }
+                }
+                HeardNews::Updated => match state.turn_id {
+                    Some(id) => Action::Update {
+                        id,
+                        says: state.heard.says.clone(),
+                        songs: state.heard.songs.clone(),
+                    },
+                    None => Action::None,
+                },
+            }
+        };
+
+        match action {
+            Action::None => {}
+            Action::Start { says, songs } => {
+                let now_ms = now_ms();
+                let created = self
+                    .change(|kept| {
+                        if is_over(&kept.turns, now_ms) {
+                            kept.turns.clear();
+                        }
+                        if kept.turns.last().is_some_and(|last| last.is_waiting) {
+                            return Ok(None);
+                        }
+                        let existing = kept.turns.last().filter(|last| {
+                            (!songs.is_empty()
+                                && songs
+                                    .iter()
+                                    .any(|song| last.songs.iter().any(|k| k.uri == song.uri)))
+                                || (songs.is_empty() && says.is_some() && last.says == says)
+                        });
+                        if let Some(last) = existing {
+                            return Ok((last.asked.is_none()).then_some(last.id));
+                        }
+                        kept.turns.retain(Turn::is_answered);
+                        let last = kept.turns.last().map_or(0, |turn| turn.id);
+                        let id = last.max(*self.asking.borrow()) + 1;
+                        kept.turns.push(Turn {
+                            id,
+                            asked: None,
+                            asked_at_ms: now_ms,
+                            mood_id: None,
+                            says: says.clone(),
+                            songs: songs.clone(),
+                            is_waiting: false,
+                            problem: None,
+                        });
+                        let too_many = kept.turns.len().saturating_sub(MAX_TURNS);
+                        kept.turns.drain(..too_many);
+                        Ok(Some(id))
+                    })
+                    .await;
+                match created {
+                    Ok(turn_id) => {
+                        let mut state = self.heard.lock().await;
+                        if state.in_flight.is_none() {
+                            state.turn_id = turn_id;
+                        }
+                    }
+                    Err(LibraryError::NotConnected) => {}
+                    Err(err) => log::warn!("Could not keep what the DJ played: {err}"),
+                }
+            }
+            Action::Update { id, says, songs } => {
+                self.change_turn(id, |turn| {
+                    turn.says = says;
+                    turn.songs = songs;
+                })
+                .await;
+            }
+        }
     }
 
     pub async fn save_mood(&self, form: MoodForm) -> Result<(Mood, DjView), LibraryError> {
@@ -307,10 +470,37 @@ impl DjHub {
     /// Talks to the DJ until it has answered, or somebody asks for something else.
     async fn follow(&self, turn: u64, words: String) {
         let mut asking = self.asking.subscribe();
-        let problem = tokio::select! {
-            problem = self.converse(turn, words) => problem.err(),
-            _ = asking.wait_for(|now| *now != turn) => return,
+        let outcome = tokio::select! {
+            result = self.converse(turn, words) => Some(result),
+            _ = asking.wait_for(|now| *now != turn) => None,
         };
+        let Some(outcome) = outcome else {
+            let mut state = self.heard.lock().await;
+            if state.in_flight == Some(turn) {
+                state.in_flight = None;
+            }
+            return;
+        };
+        let (problem, answered) = match outcome {
+            Ok(answer) => (None, Some(answer)),
+            Err(err) => (Some(err), None),
+        };
+        let fallback_player = match answered.is_none() {
+            true => Some(self.source.player().await),
+            false => None,
+        };
+        {
+            let mut state = self.heard.lock().await;
+            if state.in_flight == Some(turn) {
+                state.in_flight = None;
+                state.turn_id = None;
+                if let Some((mix, says, songs)) = answered {
+                    state.heard.adopt_answer(mix, says, songs);
+                } else if let Some(player) = fallback_player {
+                    state.heard.adopt_snapshot(&player);
+                }
+            }
+        }
         self.change_turn(turn, |turn| {
             turn.is_waiting = false;
             turn.problem = problem.filter(|_| !turn.is_answered());
@@ -318,7 +508,11 @@ impl DjHub {
         .await;
     }
 
-    async fn converse(&self, turn: u64, words: String) -> Result<(), String> {
+    async fn converse(
+        &self,
+        turn: u64,
+        words: String,
+    ) -> Result<(String, Option<String>, Vec<Song>), String> {
         let mut changes = self.source.changes();
         let before = self.until_it_listens(&mut changes).await?;
         self.source.tell(words).await.map_err(|err| err.message)?;
@@ -337,7 +531,7 @@ impl DjHub {
                 .await;
             }
             match news {
-                News::Complete => return Ok(()),
+                News::Complete => return Ok((answer.mix, answer.says, answer.songs)),
                 News::Left => return Err("Something else is playing now.".to_string()),
                 News::Some | News::Nothing => {}
             }

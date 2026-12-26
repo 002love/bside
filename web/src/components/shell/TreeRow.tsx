@@ -23,11 +23,15 @@ export interface TreeRowProps {
   /** The player plays from it. */
   isSource: boolean;
   isPlaying: boolean;
+  /** Pressing its cover starts or pauses playback. */
+  canPlay: boolean;
   /** It is in the hand, or in the folder that is. */
   isHeld: boolean;
   /** Something held over it goes into this folder. */
   takesIn: boolean;
   onPress: (row: PanelRow) => void;
+  /** Plays or pauses it from its cover, without opening its page. */
+  onPlay: (row: PanelRow) => void;
   /** Opens or closes what is below it. */
   onToggle: (row: PanelRow) => void;
   onMenu: (event: MouseEvent, row: PanelRow) => void;
@@ -42,9 +46,11 @@ export const TreeRow = memo(function TreeRow({
   hasMenu,
   isSource,
   isPlaying,
+  canPlay,
   isHeld,
   takesIn,
   onPress,
+  onPlay,
   onToggle,
   onMenu,
 }: TreeRowProps) {
@@ -61,6 +67,16 @@ export const TreeRow = memo(function TreeRow({
     'aria-expanded': row.toggle ? row.isOpen : undefined,
     'aria-label': label === null ? undefined : `${label}${pinned}`,
     onClick: () => onPress(row),
+    onDoubleClick: canPlay
+      ? (event: MouseEvent) => {
+          if (
+            !(event.target instanceof Element) ||
+            !event.target.closest('[data-tree-toggle], [data-tree-play]')
+          ) {
+            onPlay(row);
+          }
+        }
+      : undefined,
     onContextMenu: (event: MouseEvent) => onMenu(event, row),
   } as const;
   const plate = cn(
@@ -100,7 +116,7 @@ export const TreeRow = memo(function TreeRow({
         isHeld && 'opacity-40',
       )}
     >
-      <RowArt row={row} className="h-[38px] w-[38px]" />
+      <RowCover row={row} isOn={isOn} canPlay={canPlay} onPlay={onPlay} />
       <span className="min-w-0 flex-1 leading-[1.4]">
         <span className="block truncate text-[14px] text-white">{row.name}</span>
         {row.detail && (
@@ -132,6 +148,40 @@ export const TreeRow = memo(function TreeRow({
 function RowArt({ row, className }: { row: PanelRow; className: string }) {
   if (row.kind === 'mood') return <MoodRecord mood={row.mood} isSmall className={className} />;
   return <ThingArt kind={row.kind} imageUrl={row.imageUrl} isSmall className={className} />;
+}
+
+/** The cover, with a play sign over it under the pointer when pressing it starts playback. */
+function RowCover({
+  row,
+  isOn,
+  canPlay,
+  onPlay,
+}: {
+  row: PanelRow;
+  isOn: boolean;
+  canPlay: boolean;
+  onPlay: (row: PanelRow) => void;
+}) {
+  const art = <RowArt row={row} className="h-[38px] w-[38px]" />;
+  if (!canPlay) return art;
+  const Icon = isOn ? PauseIcon : PlayIcon;
+  const label = `${isOn ? 'Pause' : 'Play'} ${row.name}`;
+  return (
+    <span className="group/cover relative shrink-0">
+      {art}
+      <span
+        data-tree-play=""
+        title={label}
+        onClick={(event) => {
+          event.stopPropagation();
+          onPlay(row);
+        }}
+        className="absolute inset-0 hidden cursor-pointer items-center justify-center rounded-[4px] bg-black/60 text-white opacity-0 transition-opacity duration-150 group-hover/cover:opacity-100 group-data-[dragging]/tree:pointer-events-none group-data-[dragging]/tree:opacity-0 [@media(hover:hover)]:flex"
+      >
+        <Icon className="h-[18px] w-[18px] transition-transform duration-100 group-active/cover:scale-90" />
+      </span>
+    </span>
+  );
 }
 
 /** Tells under the pointer that the row plays instead of opening a page. */

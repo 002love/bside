@@ -159,7 +159,7 @@ async fn a_mood_starts_the_dj_and_tells_it_what_to_play() {
     let view = hub.ask(None, Some("night-drive".to_string())).await.expect("ask");
     let turn = &view.turns[0];
     assert!(turn.is_waiting);
-    assert_eq!(turn.asked, view.moods[0].words);
+    assert_eq!(turn.asked.as_deref(), Some(view.moods[0].words.as_str()));
     assert_eq!(turn.mood_id.as_deref(), Some("night-drive"));
 
     let view = answered(&hub, &mut changes).await;
@@ -248,7 +248,7 @@ async fn the_last_request_counts() {
     hub.ask(Some("Jazz"), None).await.expect("ask");
     let view = answered(&hub, &mut changes).await;
     assert_eq!(view.turns.len(), 1);
-    assert_eq!(view.turns[0].asked, "Jazz");
+    assert_eq!(view.turns[0].asked.as_deref(), Some("Jazz"));
     assert_eq!(view.turns[0].says.as_deref(), Some("Jazz it is."));
 }
 
@@ -314,4 +314,111 @@ async fn moods_can_be_made_changed_and_deleted() {
         hub.delete_mood(&mood.id).await.expect("delete");
     }
     assert!(hub.view().await.expect("view").moods.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unprompted_dj_monologues_are_recorded_and_cleared() {
+    let db = TempDb::new("monologues");
+    let (hub, stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let listener = tokio::spawn(Arc::clone(&hub).listen(stop_rx));
+    tokio::task::yield_now().await;
+
+    // Default DJ starts playing a set with a monologue and two songs, then reveals a third.
+    stage.show(vec![playing(
+        dj("s1", Some("Some favorites to start."), false),
+        &["clip:1", "a", "b"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].asked, None);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Some favorites to start."));
+    assert_eq!(view.turns[0].songs.len(), 2);
+
+    stage.show(vec![playing(
+        dj("s1", Some("Some favorites to start."), false),
+        &["a", "b", "c", "clip:2"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].songs.len(), 3);
+
+    // Moving to the next song in the same set does not create another turn.
+    stage.show(vec![playing(
+        dj("s1", Some("Some favorites to start."), false),
+        &["b", "c", "clip:2"],
+    )]);
+    tokio::task::yield_now().await;
+    assert_eq!(hub.view().await.expect("view").turns.len(), 1);
+
+    // Moving to a second set without speech records a second monologue turn cleanly.
+    stage.show(vec![playing(dj("s2", None, false), &["clip:2", "d", "e"])]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 2);
+    assert_eq!(view.turns[1].asked, None);
+    assert_eq!(view.turns[1].says, None);
+    assert_eq!(view.turns[1].songs.len(), 2);
+
+    // Clearing removes all turns and does not re-record the currently playing set.
+    let cleared = hub.clear().await.expect("clear");
+    assert!(cleared.turns.is_empty());
+    stage.show(vec![playing(dj("s2", None, false), &["e", "clip:3"])]);
+    tokio::task::yield_now().await;
+    assert!(hub.view().await.expect("view").turns.is_empty());
+
+    // A brand new set after clearing IS recorded.
+    stage.show(vec![playing(
+        dj("s3", Some("Back with something louder."), false),
+        &["f", "g"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Back with something louder."));
+
+    let _ = stop_tx.send(true);
+    let _ = listener.await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn listener_does_not_duplicate_ask_turns_or_startup_greeting() {
+    let db = TempDb::new("no-dup-ask");
+    let greeting = vec![playing(dj("greet", Some("Welcome back."), false), &["clip:g", "g"])];
+    let answers = vec![answer("ans1", "Jazz it is.", &["a", "b", "clip:next"])];
+    let (hub, stage) = hub(Stage::new(an_album(), greeting, answers), &db);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let listener = tokio::spawn(Arc::clone(&hub).listen(stop_rx));
+    let mut changes = hub.subscribe();
+    tokio::task::yield_now().await;
+
+    hub.ask(Some("Jazz"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].asked.as_deref(), Some("Jazz"));
+    assert_eq!(view.turns[0].says.as_deref(), Some("Jazz it is."));
+
+    // Advancing to the second song of the answered set does not create a monologue turn.
+    stage.show(vec![playing(
+        dj("ans1", Some("Jazz it is."), true),
+        &["b", "clip:next"],
+    )]);
+    tokio::task::yield_now().await;
+    assert_eq!(hub.view().await.expect("view").turns.len(), 1);
+
+    // Once the DJ moves on to a new unprompted set afterwards, that set IS recorded.
+    stage.show(vec![playing(
+        dj("next1", Some("Now for some soul."), false),
+        &["c", "d"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 2);
+    assert_eq!(view.turns[1].asked, None);
+    assert_eq!(view.turns[1].says.as_deref(), Some("Now for some soul."));
+
+    let _ = stop_tx.send(true);
+    let _ = listener.await;
 }

@@ -43,6 +43,9 @@ const itself = (talk: DjTalk) => talk;
 export const askDj = (words: string, moodId: string | null = null): Promise<DjTalk> =>
   change('/api/dj/ask', { words, mood_id: moodId }, itself);
 
+/** Clears the talk and returns to the moods. */
+export const clearDjTalk = (): Promise<DjTalk> => change('/api/dj/clear', {}, itself);
+
 export async function saveMood(form: DjMoodForm): Promise<DjMood> {
   const answer = await change<{ mood: DjMood; dj: DjTalk }>(
     '/api/dj/moods/save',
