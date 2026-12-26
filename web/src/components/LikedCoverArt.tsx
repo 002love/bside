@@ -18,7 +18,7 @@ export function LikedHeart({ className }: { className?: string }) {
 }
 
 export interface LikedCoverArtProps {
-  /** Scales the heart slightly larger so it stays crisp at tiny sizes (<= 38px). */
+  /** For lists, where a heart as large as on the big cover would look heavy. */
   simplified?: boolean;
   className?: string;
 }
@@ -29,7 +29,7 @@ export function LikedCoverArt({ simplified = false, className }: LikedCoverArtPr
   const baseId = `${uid}-lk-base`;
   const roseId = `${uid}-lk-rose`;
   const transform = simplified
-    ? 'translate(23.5 25) scale(3.3125)'
+    ? 'translate(30 31) scale(2.5)'
     : 'translate(27 28.5) scale(2.875)';
 
   return (

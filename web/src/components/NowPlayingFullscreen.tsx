@@ -401,6 +401,7 @@ function NowPlayingView({
     >
       <CoverBackdrop
         ref={backdropRef}
+        songUri={track?.uri}
         coverUrl={track?.cover_url}
         palette={palette}
         isMoving={isActivelyPlaying}

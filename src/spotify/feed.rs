@@ -700,7 +700,7 @@ pub async fn enrich_player_snapshot(
             if !all_artists.is_empty() {
                 item.artist_name = all_artists;
             }
-            if item.artists.is_empty() {
+            if !meta.artists.is_empty() {
                 item.artists = meta.artists.clone();
             }
             if let Some(album) = meta.album.as_ref().filter(|_| item.album_uri.is_none()) {
