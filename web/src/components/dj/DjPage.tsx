@@ -3,7 +3,7 @@ import { AskField } from '@/components/dj/AskField';
 import { DjTurnView } from '@/components/dj/DjTurnView';
 import { MoodGrid, MoodShelf } from '@/components/dj/Moods';
 import { SideScroll } from '@/components/dj/SideScroll';
-import { tellDj, useDjIdeas, useDjTalk, useMoodPlay } from '@/components/dj/useDj';
+import { clearTalk, rerouteDj, tellDj, useDjIdeas, useDjTalk, useMoodPlay } from '@/components/dj/useDj';
 import { Problem, TextButton } from '@/components/library/Section';
 import { useStage } from '@/components/library/stage';
 import { usePlay } from '@/components/library/usePlay';
@@ -31,6 +31,11 @@ export function DjPage() {
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
       <h1 className="sr-only">DJ</h1>
+      {talk && !isEmpty && (
+        <div className={cn('flex shrink-0 justify-end pt-1 pb-1', sides)}>
+          <TextButton onClick={clearTalk}>Clear</TextButton>
+        </div>
+      )}
       <div
         ref={scroller}
         className="min-h-0 w-full flex-1 overflow-y-auto [contain:layout_style_paint] [overflow-anchor:none]"
@@ -75,7 +80,9 @@ function Ideas() {
   return (
     <SideScroll label="Ideas" className="gap-7 px-5 py-2">
       <li className="flex shrink-0 items-center gap-2">
-        <TextButton onClick={() => playThing(DJ_URI)}>Surprise me</TextButton>
+        <TextButton onClick={() => (isFrom(DJ_URI) ? void rerouteDj() : playThing(DJ_URI))}>
+          Surprise me
+        </TextButton>
         {isFrom(DJ_URI) && <PixelEq active={isPlaying} className="h-3" />}
       </li>
       {ideas.map((idea) => (

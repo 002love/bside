@@ -75,6 +75,8 @@ export interface PlayerRestrictions {
   can_toggle_repeat_track: boolean;
   can_add_to_queue: boolean;
   can_transfer: boolean;
+  /** The DJ can switch to a different vibe right now (`jump` signal). */
+  can_dj_jump?: boolean;
 }
 
 export interface PlayerSnapshot {

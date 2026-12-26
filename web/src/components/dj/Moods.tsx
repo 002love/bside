@@ -1,15 +1,18 @@
 import type { KeyboardEvent } from 'react';
 import { Ellipsis, Plus } from 'lucide-react';
+import { DjCoverArt } from '@/components/DjCoverArt';
 import { moodActions, moodSubject } from '@/components/dj/moodMenu';
 import { MoodRecord } from '@/components/dj/MoodRecord';
 import { newMood } from '@/components/dj/moodRequest';
 import { SideScroll } from '@/components/dj/SideScroll';
-import type { MoodPlay } from '@/components/dj/useDj';
+import { rerouteDj, type MoodPlay } from '@/components/dj/useDj';
 import { isMenuKey, useEntryMenu, type EntryMenu } from '@/components/library/edit/folderMenu';
+import { usePlay } from '@/components/library/usePlay';
 import { PixelEq } from '@/components/PixelEq';
 import { useLongPress } from '@/hooks/useLongPress';
 import { cn } from '@/lib/utils';
 import type { DjMood } from '@/types/dj';
+import { DJ_URI } from '@/types/library';
 
 interface MoodsProps {
   moods: readonly DjMood[];
@@ -47,12 +50,21 @@ export function MoodGrid({ moods, play }: MoodsProps) {
 /** The same in one row, above the field. */
 export function MoodShelf({ moods, play }: MoodsProps) {
   const menu = useEntryMenu();
+  const { isFrom, isDjSpeaking } = usePlay();
+  const isDjPicking = isFrom(DJ_URI) && play.turn === null;
   return (
     <>
       {/* The first one has as much room around it as the others, and still starts where the page does. */}
       <SideScroll label="Moods" className="-ml-4 gap-1 pt-1.5">
         <li className="w-[104px] shrink-0">
           <NewMood isLarge={false} />
+        </li>
+        <li className="w-[104px] shrink-0">
+          <LetDjPick
+            isOn={isDjPicking}
+            isPlaying={play.isPlaying}
+            isSpeaking={isDjSpeaking && isDjPicking}
+          />
         </li>
         {moods.map((mood) => (
           <li key={mood.id} className="w-[104px] shrink-0">
@@ -154,6 +166,38 @@ function NewMood({ isLarge }: { isLarge: boolean }) {
         )}
       >
         New mood
+      </span>
+    </button>
+  );
+}
+
+function LetDjPick({
+  isOn,
+  isPlaying,
+  isSpeaking,
+}: {
+  isOn: boolean;
+  isPlaying: boolean;
+  isSpeaking: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => void rerouteDj()}
+      title="Switch to a different vibe"
+      className={cn(CELL, 'group/dj-pick')}
+    >
+      <span className={cn(RECORD, 'w-[68px] overflow-hidden ring-1 ring-inset ring-white/10')}>
+        <DjCoverArt speaking={isSpeaking} className="aspect-square w-full" />
+      </span>
+      <span
+        className={cn(
+          'mt-2 flex w-full items-center justify-center gap-1.5 px-1 text-[13px] leading-5 group-hover/dj-pick:text-white',
+          isOn ? 'text-white' : 'text-[var(--ink-secondary)]',
+        )}
+      >
+        <span className="truncate">Let DJ pick</span>
+        {isOn && <PixelEq active={isPlaying} className="h-2.5 shrink-0" />}
       </span>
     </button>
   );

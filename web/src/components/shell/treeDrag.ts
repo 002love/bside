@@ -222,7 +222,7 @@ export function useTreeDrag(options: TreeDragOptions) {
         const isDrag = event.button === 0 && !event.ctrlKey && event.pointerType !== 'touch';
         if (options.isOff || !isDrag) return;
         const target = event.target instanceof Element ? event.target : null;
-        if (target?.closest('[data-tree-toggle]')) return;
+        if (target?.closest('[data-tree-toggle], [data-tree-play]')) return;
         const itemEl = target?.closest<HTMLElement>('[role="treeitem"]') ?? null;
         if (!itemEl) return;
 

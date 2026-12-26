@@ -36,61 +36,75 @@ export function DjTurnView({
 }) {
   const { selfUri } = useLibraryNav();
   const { avatarMap } = useLibraryPeople();
+  const { isDjSpeaking } = usePlay();
   const face = selfUri ? avatarMap[selfUri] : undefined;
   const { asked, says, songs, problem, is_waiting: isWaiting } = turn;
   const mood = moodOfTurn(turn, moods);
   const isSearching = isWaiting && says === null && songs.length === 0;
+  const isLoadingSongs = isWaiting && songs.length === 0;
+  const isSpeaking = isLast && (isWaiting || isDjSpeaking);
   const words = says ?? (isSearching ? 'Looking for songs' : songs.length > 0 ? null : problem);
+  const problemNote = says !== null && songs.length === 0 ? problem : null;
   return (
     <article className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 gap-y-4">
-      <UserAvatar
-        name={face?.name ?? 'You'}
-        imageUrl={face?.imageUrl ?? null}
-        size="sm"
-        className="h-7 w-7"
-      />
-      <p
-        className={cn(
-          'flex min-h-7 items-center text-[15px] leading-[22px] break-words',
-          isLast ? 'text-white' : 'text-[var(--ink-secondary)]',
-        )}
-      >
-        <span className="min-w-0">{asked}</span>
-      </p>
-      <DjCoverArt simplified className="mt-1 h-7 w-7 rounded-[4px]" />
-      <div className="min-w-0">
-        {words !== null && (
+      {asked !== null && (
+        <>
+          <UserAvatar
+            name={face?.name ?? 'You'}
+            imageUrl={face?.imageUrl ?? null}
+            size="sm"
+            className="h-7 w-7"
+          />
           <p
-            aria-live={isLast ? 'polite' : undefined}
             className={cn(
-              SAYS,
-              isLast
-                ? cn(
-                    words.length > LONG || problem ? SAYS_MUCH : SAYS_NOW,
-                    isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
-                  )
-                : 'text-[20px] leading-[1.3] text-[var(--ink-muted)]',
+              'flex min-h-7 items-center text-[15px] leading-[22px] break-words',
+              isLast ? 'text-white' : 'text-[var(--ink-secondary)]',
             )}
           >
-            {words}
+            <span className="min-w-0">{asked}</span>
           </p>
-        )}
-        {isSearching ? (
+        </>
+      )}
+      <DjCoverArt simplified speaking={isSpeaking} className="mt-1 h-7 w-7 rounded-[4px]" />
+      <div className="min-w-0">
+        <div aria-live={isLast ? 'polite' : undefined}>
+          {words !== null && (
+            <p
+              className={cn(
+                SAYS,
+                isLast
+                  ? cn(
+                      words.length > LONG || (problem && says === null) ? SAYS_MUCH : SAYS_NOW,
+                      isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
+                    )
+                  : 'text-[20px] leading-[1.3] text-[var(--ink-muted)]',
+              )}
+            >
+              {words}
+            </p>
+          )}
+          {problemNote !== null && (
+            <p className="mt-2 text-[15px] leading-6 text-[var(--ink-secondary)]">{problemNote}</p>
+          )}
+        </div>
+        {isLoadingSongs ? (
           <EmptyCovers />
         ) : (
           songs.length > 0 && <Covers songs={songs} isLarge={isLast} hasWords={words !== null} />
         )}
-        {isLast && !isSearching && (
+        {isLast && !isLoadingSongs && (
           <div className="mt-4 flex flex-wrap gap-x-7 gap-y-2">
-            {problem && (
+            {problem && asked !== null && (
               <TextButton onClick={() => tellDj(asked, turn.mood_id)}>Try again</TextButton>
             )}
-            {!mood && <TextButton onClick={() => newMood(asked)}>Keep as a mood</TextButton>}
+            {!mood && asked !== null && (
+              <TextButton onClick={() => newMood(asked)}>Keep as a mood</TextButton>
+            )}
             {songs.length > 0 && (
               <TextButton
                 onClick={() =>
                   askNewPlaylist({
-                    name: mood?.name ?? asked.slice(0, LONGEST_NAME),
+                    name: mood?.name ?? (asked ?? says ?? 'DJ').slice(0, LONGEST_NAME),
                     mix: songs.map((song) => song.uri),
                   })
                 }

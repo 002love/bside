@@ -305,6 +305,7 @@ impl DemoPlayer {
         let is_dj = matches!(st.context, Some(PlaysFrom::Catalog(PlayContext::Dj(_))));
         let dj = is_dj.then(|| DjNow {
             listens: st.is_playing,
+            can_jump: st.is_playing,
             ..st.dj.clone()
         });
         let queue_next = st
@@ -365,7 +366,13 @@ impl DemoPlayer {
             dj,
             queue_next,
             queued: st.user_queue.len(),
-            restrictions: PlayerRestrictions::default(),
+            restrictions: PlayerRestrictions {
+                can_toggle_shuffle: !is_dj,
+                can_toggle_repeat_context: !is_dj,
+                can_toggle_repeat_track: !is_dj,
+                can_dj_jump: is_dj && st.is_playing,
+                ..PlayerRestrictions::default()
+            },
             ..Default::default()
         }
     }
@@ -637,8 +644,27 @@ impl DemoPlayer {
                             Some(pos) => list[pos + 1..].to_vec(),
                             None => Vec::new(),
                         };
+                        let is_dj = matches!(c, PlaysFrom::Catalog(PlayContext::Dj(_)));
                         st.context = Some(c);
-                        st.dj = DjNow::default();
+                        if is_dj {
+                            st.shuffle = false;
+                            st.repeat = RepeatMode::Off;
+                        }
+                        st.dj = if is_dj {
+                            let artist = &self.cat.artists[self.cat.tracks[track].artist].name;
+                            DjNow {
+                                listens: true,
+                                can_jump: true,
+                                is_answer: false,
+                                mix: format!("dj-{now_ms}"),
+                                says: Some(format!(
+                                    "A few favorites from your library. {artist} goes first."
+                                )),
+                                ..Default::default()
+                            }
+                        } else {
+                            DjNow::default()
+                        };
                         st.context_queue = after.into();
                     }
                     None if st.context_queue.contains(&track) => {
@@ -674,12 +700,41 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             st.context = Some(PlaysFrom::Catalog(PlayContext::Dj(OWNER)));
+            st.shuffle = false;
+            st.repeat = RepeatMode::Off;
             st.context_queue = others.to_vec().into();
             st.dj = DjNow {
                 listens: true,
+                can_jump: true,
                 is_answer: true,
                 mix: now_ms.to_string(),
                 says: Some(says),
+                ..Default::default()
+            };
+            Self::start_track(&mut st, first, 0, now_ms);
+            st.is_playing = true;
+        }
+        self.publish().await;
+    }
+
+    /// Switches the demo DJ to a fresh unprompted mix.
+    pub async fn jump_dj(&self, songs: Vec<usize>) {
+        let Some((&first, others)) = songs.split_first() else {
+            return;
+        };
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut st = self.state.lock().await;
+            st.context = Some(PlaysFrom::Catalog(PlayContext::Dj(OWNER)));
+            st.shuffle = false;
+            st.repeat = RepeatMode::Off;
+            st.context_queue = others.to_vec().into();
+            st.dj = DjNow {
+                listens: true,
+                can_jump: true,
+                is_answer: false,
+                mix: now_ms.to_string(),
+                ..Default::default()
             };
             Self::start_track(&mut st, first, 0, now_ms);
             st.is_playing = true;

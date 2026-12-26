@@ -14,7 +14,8 @@ use super::api::auth::{
 };
 use super::api::autostart::{api_autostart_change, api_autostart_status};
 use super::api::dj::{
-    api_dj, api_dj_ask, api_dj_ideas, api_mood_delete, api_mood_picture, api_mood_save,
+    api_dj, api_dj_ask, api_dj_clear, api_dj_ideas, api_dj_jump, api_mood_delete,
+    api_mood_picture, api_mood_save,
 };
 use super::api::jam::{
     JamCommands, api_jam_join, api_jam_leave, api_jam_look, api_jam_move_song, api_jam_queue,
@@ -373,7 +374,9 @@ pub fn build_router_with_options(
         let player = &state.player;
         let jam = Arc::clone(&state.jam);
         let (changes, confirmed) = (player.subscribe(), player.subscribe_confirmed());
-        tokio::spawn(jam.look_after(changes, confirmed, shutdown));
+        tokio::spawn(jam.look_after(changes, confirmed, shutdown.clone()));
+        let dj = Arc::clone(&state.dj);
+        tokio::spawn(dj.listen(shutdown));
     }
     let jam_commands = JamCommands {
         jam: Arc::clone(&state.jam),
@@ -416,6 +419,8 @@ pub fn build_router_with_options(
         .route("/dj", get(api_dj))
         .route("/dj/ideas", get(api_dj_ideas))
         .route("/dj/ask", post(api_dj_ask))
+        .route("/dj/clear", post(api_dj_clear))
+        .route("/dj/jump", post(api_dj_jump))
         .route("/dj/moods/save", post(api_mood_save))
         .route("/dj/moods/delete", post(api_mood_delete))
         .route("/dj/moods/picture/{id}", get(api_mood_picture))

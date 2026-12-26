@@ -18,6 +18,8 @@ import { PopoverSurface } from '@/components/ui/popover';
 import { TooltipSuppressed } from '@/components/ui/tooltip';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { CoverArt } from '@/components/CoverArt';
+import { DjCoverArt } from '@/components/DjCoverArt';
+import { rerouteDj } from '@/components/dj/useDj';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
 import { useOpenedPicker } from '@/components/library/edit/picker';
@@ -72,7 +74,7 @@ import {
   formatListenAlongError,
   formatListenAlongStatus,
 } from '@/lib/listenAlongUi';
-import { cn, formatDuration } from '@/lib/utils';
+import { cn, formatDuration, isDjVoiceClip } from '@/lib/utils';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 import type { RepeatMode } from '@/types/player';
 
@@ -202,7 +204,7 @@ const BAR_BUTTON = cn(BAR_BUTTON_BASE, 'w-10 shrink-0 @dock/bar:w-9');
 /** The same with a word or number next to the icon. */
 const BAR_BUTTON_LABELED = cn(BAR_BUTTON_BASE, 'min-w-10 px-2 @dock/bar:min-w-9');
 
-const SEEK_TIME = 'min-w-10 shrink-0 font-mono text-[12px] tabular-nums text-[var(--ink-muted)]';
+const SEEK_TIME = 'min-w-8 shrink-0 text-[12px] tabular-nums text-[var(--ink-muted)]';
 
 const SLIDER_THUMB =
   'pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white transition-opacity duration-150';
@@ -470,7 +472,7 @@ const ListenAlongProgress = memo(function ListenAlongProgress({
           }}
         />
       </div>
-      <div className="flex justify-between font-mono text-[12px] tabular-nums text-white/60">
+      <div className="flex justify-between text-[12px] tabular-nums text-white/60">
         <span>
           {estimatedHostPositionMs != null ? formatDuration(estimatedHostPositionMs) : '--:--'}
         </span>
@@ -545,6 +547,7 @@ export const PlayerBar = memo(function PlayerBar({
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
+  const [djJumping, setDjJumping] = useState(false);
   // The strip has its own settings button; on phones the one in the bar is not there at all.
   const [laPopoverAnchor, setLaPopoverAnchor] = useState<'bar' | 'strip'>('bar');
   const [laPopoverTab, setLaPopoverTab] = useState<'hosts' | 'settings'>('hosts');
@@ -1007,7 +1010,6 @@ export const PlayerBar = memo(function PlayerBar({
         </InfoTooltip>
       )}
 
-      {/* The device name takes the room that is left and is cut only when there is none. */}
       <InfoTooltip
         content={
           activeDevice
@@ -1015,7 +1017,7 @@ export const PlayerBar = memo(function PlayerBar({
             : 'Connect to a device'
         }
         side={sideTooltipSide}
-        className="min-w-10 @dock/bar:min-w-9"
+        className="shrink-0"
       >
         <button
           ref={devicesBtnRef}
@@ -1027,21 +1029,9 @@ export const PlayerBar = memo(function PlayerBar({
           }}
           aria-label="Spotify devices"
           aria-expanded={devicesOpen}
-          className={cn(barButton(devicesOpen, BAR_BUTTON_LABELED), 'max-w-full gap-2')}
+          className={barButton(devicesOpen)}
         >
           <DeviceIcon deviceType={activeDevice?.device_type} className="h-5 w-5 shrink-0" />
-          {activeDevice && (
-            <span
-              className={cn(
-                'min-w-0 truncate pr-0.5 text-[13px] font-medium',
-                actionsInTopSlot
-                  ? 'hidden max-w-[15rem] md:inline'
-                  : 'hidden max-w-[16rem] @roomy/bar:inline',
-              )}
-            >
-              {activeDevice.name}
-            </span>
-          )}
         </button>
       </InfoTooltip>
 
@@ -1074,6 +1064,23 @@ export const PlayerBar = memo(function PlayerBar({
   const canSkipPrev =
     canMove && (player.restrictions.can_skip_prev || canSeek || Boolean(track));
   const canSkipNext = canMove && (player.restrictions.can_skip_next || Boolean(track));
+
+  const isDjContext = player.context?.context_type === 'dj';
+  const canDjJump = Boolean(
+    canChangeModes && isDjContext && isActivelyPlaying && player.restrictions.can_dj_jump,
+  );
+  const isDjSpeaking = Boolean(
+    isDjContext && track && isDjVoiceClip(track.uri) && isActivelyPlaying,
+  );
+  const handleDjJump = useCallback(async () => {
+    if (djJumping) return;
+    setDjJumping(true);
+    try {
+      await rerouteDj();
+    } finally {
+      setDjJumping(false);
+    }
+  }, [djJumping]);
 
   const isBarHidden = immersiveHidden && !anyPopoverOpen;
 
@@ -1369,13 +1376,22 @@ export const PlayerBar = memo(function PlayerBar({
             )}
             {track ? (
               <>
-                <CoverArt
-                  src={track.cover_url}
-                  alt={track.name}
-                  size="md"
-                  hoverZoom
-                  className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
-                />
+                {isDjVoiceClip(track.uri) ? (
+                  <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[6px] ring-1 ring-inset ring-white/10 @dock/bar:h-14 @dock/bar:w-14">
+                    <DjCoverArt
+                      speaking={player.isPlaying && !player.isPaused}
+                      className="h-full w-full"
+                    />
+                  </div>
+                ) : (
+                  <CoverArt
+                    src={track.cover_url}
+                    alt={track.name}
+                    size="md"
+                    hoverZoom
+                    className="h-12 w-12 shrink-0 rounded-[6px] @dock/bar:h-14 @dock/bar:w-14"
+                  />
+                )}
 
                 <div className="min-w-0">
                   <div
@@ -1515,25 +1531,44 @@ export const PlayerBar = memo(function PlayerBar({
               <NextIcon className={skipIcon} />
             </button>
 
-            <button
-              type="button"
-              onClick={() => void player.cycleRepeat()}
-              disabled={
-                !canChangeModes ||
-                (!player.restrictions.can_toggle_repeat_context &&
-                  !player.restrictions.can_toggle_repeat_track &&
-                  !activeDevice)
-              }
-              aria-label={formatRepeatTooltip(player.repeatMode)}
-              aria-pressed={player.repeatMode !== 'off'}
-              {...modeButton(player.repeatMode !== 'off')}
-            >
-              {player.repeatMode === 'track' ? (
-                <RepeatOneIcon className={modeIcon} bold />
-              ) : (
-                <RepeatIcon className={modeIcon} bold={player.repeatMode !== 'off'} />
-              )}
-            </button>
+            {isDjContext ? (
+              <InfoTooltip content="Switch DJ vibe" side="top">
+                <button
+                  type="button"
+                  onClick={() => void handleDjJump()}
+                  disabled={!canDjJump || djJumping}
+                  aria-label="Switch DJ vibe"
+                  className={cn(transportButton, immersive && 'max-sm:h-11 max-sm:w-11')}
+                >
+                  <DjCoverArt
+                    simplified
+                    frameless
+                    speaking={isDjSpeaking || djJumping}
+                    className={cn('h-[22px] w-[22px]', immersive && 'max-sm:h-7 max-sm:w-7')}
+                  />
+                </button>
+              </InfoTooltip>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void player.cycleRepeat()}
+                disabled={
+                  !canChangeModes ||
+                  (!player.restrictions.can_toggle_repeat_context &&
+                    !player.restrictions.can_toggle_repeat_track &&
+                    !activeDevice)
+                }
+                aria-label={formatRepeatTooltip(player.repeatMode)}
+                aria-pressed={player.repeatMode !== 'off'}
+                {...modeButton(player.repeatMode !== 'off')}
+              >
+                {player.repeatMode === 'track' ? (
+                  <RepeatOneIcon className={modeIcon} bold />
+                ) : (
+                  <RepeatIcon className={modeIcon} bold={player.repeatMode !== 'off'} />
+                )}
+              </button>
+            )}
           </div>
 
           {/* Interactive Seek Scrubber */}
@@ -1684,7 +1719,7 @@ export const PlayerBar = memo(function PlayerBar({
                 <VolumeIcon level={volumeLevel} />
               </button>
               {renderVolumeSlider('flex-1 h-8')}
-              <span className="w-9 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--ink-muted)]">
+              <span className="w-8 shrink-0 text-right text-[12px] tabular-nums text-[var(--ink-muted)]">
                 {currentVolume}%
               </span>
             </div>

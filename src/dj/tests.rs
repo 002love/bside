@@ -15,6 +15,7 @@ struct Stage {
     greeting: Vec<PlayerSnapshot>,
     answers: StdMutex<VecDeque<Vec<PlayerSnapshot>>>,
     started: AtomicUsize,
+    jumped: AtomicUsize,
     heard: StdMutex<Vec<String>>,
     is_silent: bool,
 }
@@ -28,6 +29,7 @@ impl Stage {
             greeting,
             answers: StdMutex::new(answers.into()),
             started: AtomicUsize::new(0),
+            jumped: AtomicUsize::new(0),
             heard: StdMutex::default(),
             is_silent: false,
         }
@@ -72,6 +74,11 @@ impl DjSource for Stage {
         self.heard.lock().unwrap().push(words);
         let answer = self.answers.lock().unwrap().pop_front();
         self.show(answer.unwrap_or_default());
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn jump(&self) -> BoxFuture<'_, Result<(), PlayerError>> {
+        self.jumped.fetch_add(1, Ordering::SeqCst);
         Box::pin(std::future::ready(Ok(())))
     }
 
@@ -159,7 +166,7 @@ async fn a_mood_starts_the_dj_and_tells_it_what_to_play() {
     let view = hub.ask(None, Some("night-drive".to_string())).await.expect("ask");
     let turn = &view.turns[0];
     assert!(turn.is_waiting);
-    assert_eq!(turn.asked, view.moods[0].words);
+    assert_eq!(turn.asked.as_deref(), Some(view.moods[0].words.as_str()));
     assert_eq!(turn.mood_id.as_deref(), Some("night-drive"));
 
     let view = answered(&hub, &mut changes).await;
@@ -248,7 +255,7 @@ async fn the_last_request_counts() {
     hub.ask(Some("Jazz"), None).await.expect("ask");
     let view = answered(&hub, &mut changes).await;
     assert_eq!(view.turns.len(), 1);
-    assert_eq!(view.turns[0].asked, "Jazz");
+    assert_eq!(view.turns[0].asked.as_deref(), Some("Jazz"));
     assert_eq!(view.turns[0].says.as_deref(), Some("Jazz it is."));
 }
 
@@ -314,4 +321,327 @@ async fn moods_can_be_made_changed_and_deleted() {
         hub.delete_mood(&mood.id).await.expect("delete");
     }
     assert!(hub.view().await.expect("view").moods.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unprompted_dj_monologues_are_recorded_and_cleared() {
+    let db = TempDb::new("monologues");
+    let (hub, stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let listener = tokio::spawn(Arc::clone(&hub).listen(stop_rx));
+    tokio::task::yield_now().await;
+
+    // Default DJ starts playing a set with a monologue and two songs, then reveals a third.
+    stage.show(vec![playing(
+        dj("s1", Some("Some favorites to start."), false),
+        &["clip:1", "a", "b"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].asked, None);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Some favorites to start."));
+    assert_eq!(view.turns[0].songs.len(), 2);
+
+    stage.show(vec![playing(
+        dj("s1", Some("Some favorites to start."), false),
+        &["a", "b", "c", "clip:2"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].songs.len(), 3);
+
+    // Moving to the next song in the same set does not create another turn.
+    stage.show(vec![playing(
+        dj("s1", Some("Some favorites to start."), false),
+        &["b", "c", "clip:2"],
+    )]);
+    tokio::task::yield_now().await;
+    assert_eq!(hub.view().await.expect("view").turns.len(), 1);
+
+    // Moving to a second set without speech records a second monologue turn cleanly.
+    stage.show(vec![playing(dj("s2", None, false), &["clip:2", "d", "e"])]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 2);
+    assert_eq!(view.turns[1].asked, None);
+    assert_eq!(view.turns[1].says, None);
+    assert_eq!(view.turns[1].songs.len(), 2);
+
+    // Clearing removes all turns and does not re-record the currently playing set.
+    let cleared = hub.clear().await.expect("clear");
+    assert!(cleared.turns.is_empty());
+    stage.show(vec![playing(dj("s2", None, false), &["e", "clip:3"])]);
+    tokio::task::yield_now().await;
+    assert!(hub.view().await.expect("view").turns.is_empty());
+
+    // A brand new set after clearing IS recorded.
+    stage.show(vec![playing(
+        dj("s3", Some("Back with something louder."), false),
+        &["f", "g"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Back with something louder."));
+
+    let _ = stop_tx.send(true);
+    let _ = listener.await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn listener_does_not_duplicate_ask_turns_or_startup_greeting() {
+    let db = TempDb::new("no-dup-ask");
+    let greeting = vec![playing(dj("greet", Some("Welcome back."), false), &["clip:g", "g"])];
+    let answers = vec![answer("ans1", "Jazz it is.", &["a", "b", "clip:next"])];
+    let (hub, stage) = hub(Stage::new(an_album(), greeting, answers), &db);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let listener = tokio::spawn(Arc::clone(&hub).listen(stop_rx));
+    let mut changes = hub.subscribe();
+    tokio::task::yield_now().await;
+
+    hub.ask(Some("Jazz"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].asked.as_deref(), Some("Jazz"));
+    assert_eq!(view.turns[0].says.as_deref(), Some("Jazz it is."));
+
+    // Advancing to the second song of the answered set does not create a monologue turn.
+    stage.show(vec![playing(
+        dj("ans1", Some("Jazz it is."), true),
+        &["b", "clip:next"],
+    )]);
+    tokio::task::yield_now().await;
+    assert_eq!(hub.view().await.expect("view").turns.len(), 1);
+
+    // Once the DJ moves on to a new unprompted set afterwards, that set IS recorded.
+    stage.show(vec![playing(
+        dj("next1", Some("Now for some soul."), false),
+        &["c", "d"],
+    )]);
+    tokio::task::yield_now().await;
+    let view = hub.view().await.expect("view");
+    assert_eq!(view.turns.len(), 2);
+    assert_eq!(view.turns[1].asked, None);
+    assert_eq!(view.turns[1].says.as_deref(), Some("Now for some soul."));
+
+    let _ = stop_tx.send(true);
+    let _ = listener.await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn acknowledge_frame_with_stale_queue_waits_for_real_songs() {
+    let db = TempDb::new("ack-stale");
+    let before = DjNow {
+        track_uid: Some("uid-old".to_string()),
+        ..dj("s1 url t0", Some("Calm synths."), true)
+    };
+    let on = playing(before, &["winter-haze", "transmission"]);
+    let ack_stale = playing(
+        DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t1", Some("Russian rap, let me find some good stuff."), true)
+        },
+        &["winter-haze", "transmission"],
+    );
+    let intro = playing(
+        DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("list_intro_item".to_string()),
+            ..dj("s1 url t1", Some("Russian rap, let me find some good stuff."), true)
+        },
+        &["clip:0000000000000000000000"],
+    );
+    let real_play = playing(
+        DjNow {
+            listens: true,
+            is_acknowledging: false,
+            track_uid: Some("uid-new".to_string()),
+            ..dj("s1 url t2", Some("Russian rap, let me find some good stuff."), true)
+        },
+        &["oxxxymiron", "kasta", "clip:end"],
+    );
+
+    let (hub, _) = hub(Stage::new(on, Vec::new(), vec![vec![ack_stale, intro, real_play]]), &db);
+    let mut changes = hub.subscribe();
+    hub.ask(Some("русский реп"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(
+        view.turns[0].says.as_deref(),
+        Some("Russian rap, let me find some good stuff.")
+    );
+    let uris: Vec<&str> = view.turns[0].songs.iter().map(|s| s.uri.as_str()).collect();
+    assert_eq!(uris, ["spotify:track:oxxxymiron", "spotify:track:kasta"]);
+    assert_eq!(view.turns[0].problem, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_through_longer_acknowledge_without_restarting_dj() {
+    let db = TempDb::new("wait-ack");
+    let mut busy = dj("s1 url t1", Some("Thinking."), true);
+    busy.listens = false;
+    busy.is_acknowledging = true;
+    let on = playing(busy, &["clip:0000000000000000000000"]);
+    let answers = vec![answer("s1 url t3", "Jazz it is.", &["jazz-a", "jazz-b"])];
+    let (hub, stage) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = hub.subscribe();
+
+    hub.ask(Some("Jazz"), None).await.expect("ask");
+    // DJ stays busy for 7s (longer than the old 5s timeout) before listening again.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    stage.show(vec![playing(dj("s1 url t2", Some("Thinking."), true), &["prev-song"])]);
+
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Jazz it is."));
+    assert_eq!(view.turns[0].songs.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn reports_when_dj_moves_on_after_acknowledging() {
+    let db = TempDb::new("moved-on");
+    let before = DjNow {
+        track_uid: Some("uid-old".to_string()),
+        ..dj("s1 url t0", Some("Old."), true)
+    };
+    let on = playing(before, &["old-song"]);
+    let ack = playing(
+        DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t1", Some("Russian rap, let me find some good stuff."), true)
+        },
+        &["old-song"],
+    );
+    let moved_on = playing(
+        DjNow {
+            listens: true,
+            is_acknowledging: false,
+            track_uid: Some("uid-other".to_string()),
+            ..dj("s1 url t2", Some("Something else."), false)
+        },
+        &["polish-a", "polish-b"],
+    );
+    let answers = vec![
+        vec![ack, moved_on],
+        answer("s1 url t3", "Russian rap, let me find some good stuff.", &["rap-a"]),
+    ];
+    let (hub, _) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = hub.subscribe();
+
+    hub.ask(Some("русский реп"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(
+        view.turns[0].says.as_deref(),
+        Some("Russian rap, let me find some good stuff.")
+    );
+    assert!(view.turns[0].songs.is_empty());
+    assert_eq!(view.turns[0].problem.as_deref(), Some(MOVED_ON));
+
+    // Trying again replaces the failed turn cleanly.
+    hub.ask(Some("русский реп"), None).await.expect("retry");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].songs.len(), 1);
+    assert_eq!(view.turns[0].problem, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn says_no_songs_when_timeout_happens_after_dj_spoke() {
+    let db = TempDb::new("no-songs");
+    let on = playing(
+        DjNow {
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t0", Some("Old."), true)
+        },
+        &["old-song"],
+    );
+    let ack = playing(
+        DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t1", Some("Russian rap, let me find some good stuff."), true)
+        },
+        &["old-song"],
+    );
+    let (hub, _) = hub(Stage::new(on, Vec::new(), vec![vec![ack]]), &db);
+    let mut changes = hub.subscribe();
+    hub.ask(Some("русский реп"), None).await.expect("ask");
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(
+        view.turns[0].says.as_deref(),
+        Some("Russian rap, let me find some good stuff.")
+    );
+    assert!(view.turns[0].songs.is_empty());
+    assert_eq!(view.turns[0].problem.as_deref(), Some(NO_SONGS));
+}
+
+#[tokio::test(start_paused = true)]
+async fn ignores_transient_non_playing_frame_while_acknowledging() {
+    let db = TempDb::new("transient-ack");
+    let mut busy = dj("s1 url t1", Some("Thinking."), true);
+    busy.listens = false;
+    busy.is_acknowledging = true;
+    let on = playing(busy.clone(), &["clip:0000000000000000000000"]);
+    let answers = vec![answer("s1 url t3", "Jazz it is.", &["jazz-a"])];
+    let (hub, stage) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = hub.subscribe();
+
+    hub.ask(Some("Jazz"), None).await.expect("ask");
+    tokio::task::yield_now().await;
+    // Brief buffering/transition frame where `is_playing` dips false while acknowledging.
+    let mut dip = playing(busy, &["clip:0000000000000000000000"]);
+    dip.is_playing = false;
+    stage.show(vec![dip]);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    stage.show(vec![playing(dj("s1 url t2", Some("Thinking."), true), &["prev-song"])]);
+
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+    assert_eq!(view.turns[0].songs.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn jump_switches_vibe_when_dj_is_playing_or_starts_it_when_off() {
+    let db = TempDb::new("jump");
+    let on = playing(dj("s1", None, false), &["a"]);
+    let (on_hub, stage) = hub(Stage::new(on, Vec::new(), Vec::new()), &db);
+    on_hub.jump().await.expect("jump");
+    assert_eq!(stage.jumped.load(Ordering::SeqCst), 1);
+    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+
+    let (off_hub, off_stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    off_hub.jump().await.expect("start via jump");
+    assert_eq!(off_stage.jumped.load(Ordering::SeqCst), 0);
+    assert_eq!(off_stage.started.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn initial_buffering_acknowledge_waits_without_restarting_dj() {
+    let db = TempDb::new("init-buf-ack");
+    let mut busy = dj("s1 url t1", Some("Thinking."), true);
+    busy.listens = false;
+    busy.is_acknowledging = true;
+    let mut on = playing(busy, &["clip:0000000000000000000000"]);
+    on.is_playing = false;
+    on.is_buffering = true;
+    let answers = vec![answer("s1 url t3", "Jazz it is.", &["jazz-a"])];
+    let (on_hub, stage) = hub(Stage::new(on, Vec::new(), answers), &db);
+    let mut changes = on_hub.subscribe();
+
+    on_hub.ask(Some("Jazz"), None).await.expect("ask");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    stage.show(vec![playing(dj("s1 url t2", Some("Thinking."), true), &["prev-song"])]);
+
+    let view = answered(&on_hub, &mut changes).await;
+    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+    assert_eq!(view.turns[0].songs.len(), 1);
 }

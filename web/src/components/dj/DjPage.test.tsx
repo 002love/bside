@@ -9,6 +9,7 @@ import { question } from '@/components/library/edit/dialogs';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { clearResourceCache } from '@/lib/resourceCache';
+import { putStreamedTalk } from '@/lib/djApi';
 import { DJ_URI } from '@/types/library';
 import type { DjTalk } from '@/types/dj';
 import { DjPage } from './DjPage';
@@ -67,6 +68,8 @@ const send = () =>
 beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
   vi.clearAllMocks();
+  player.isPlaying = true;
+  player.isPaused = false;
   player.track = null;
   player.context = null;
   talk = { turns: [], moods: [ready('Night drive'), ready('Workout')], takes_pictures: true };
@@ -77,6 +80,10 @@ beforeEach(() => {
     if (!init?.method) return Response.json(path.startsWith('/api/dj') ? talk : {});
     sent.push({ path, body: JSON.parse(init.body as string) });
     if (refusal) return Response.json(refusal.body, { status: refusal.status });
+    if (path === '/api/dj/clear') {
+      talk = { ...talk, turns: [] };
+      return Response.json(talk);
+    }
     if (path === '/api/dj/moods/save') {
       const mood = ready('Dinner');
       return Response.json({ mood, dj: { ...talk, moods: [mood, ...talk.moods] } });
@@ -158,6 +165,25 @@ describe('the talk', () => {
     expect(player.play).toHaveBeenCalledWith({ track_uri: song('1b').uri });
   });
 
+  it('animates the DJ icon on the latest turn while waiting or speaking a voice clip', async () => {
+    talk.turns = [turn(1), turn(2, { is_waiting: true, says: null, songs: [] })];
+    await show();
+    const icons = () => [...host.querySelectorAll('article svg.dj-orb')];
+    expect(icons().map((svg) => svg.getAttribute('data-speaking'))).toEqual([null, 'true']);
+
+    talk.turns = [turn(1), turn(2)];
+    player.track = { uri: 'spotify:media:dj-intro' };
+    player.isPlaying = true;
+    player.isPaused = false;
+    await act(async () => putStreamedTalk(talk));
+    await show();
+    expect(icons().map((svg) => svg.getAttribute('data-speaking'))).toEqual([null, 'true']);
+
+    player.isPaused = true;
+    await show();
+    expect(icons().map((svg) => svg.getAttribute('data-speaking'))).toEqual([null, null]);
+  });
+
   it('says why there is no answer, and asks once more', async () => {
     talk.turns = [
       turn(1, { mood_id: 'Workout', says: null, songs: [], problem: 'The DJ did not answer.' }),
@@ -168,6 +194,36 @@ describe('the talk', () => {
     expect(sent[0].body).toEqual({ words: 'request 1', mood_id: 'Workout' });
   });
 
+  it('keeps cover placeholders while the DJ has spoken but songs are still loading', async () => {
+    talk.turns = [
+      turn(1, { says: 'Russian rap, let me find some good stuff.', songs: [], is_waiting: true }),
+    ];
+    await show();
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Russian rap, let me find some good stuff.');
+    expect(article.querySelector('div[aria-hidden="true"]')).not.toBeNull();
+    expect(button('Keep as a mood')).toBeUndefined();
+    expect(button('Save as a playlist')).toBeUndefined();
+  });
+
+  it('shows the problem note and Try again if the DJ spoke but never delivered songs', async () => {
+    talk.turns = [
+      turn(1, {
+        says: 'Russian rap, let me find some good stuff.',
+        songs: [],
+        is_waiting: false,
+        problem: 'The DJ moved on to something else. Try again.',
+      }),
+    ];
+    await show();
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Russian rap, let me find some good stuff.');
+    expect(article.textContent).toContain('The DJ moved on to something else. Try again.');
+    expect(article.querySelector('div[aria-hidden="true"]')).toBeNull();
+    expect(button('Try again')).toBeDefined();
+    expect(button('Save as a playlist')).toBeUndefined();
+  });
+
   it('makes a playlist of the songs', async () => {
     talk.turns = [turn(1)];
     await show();
@@ -175,6 +231,31 @@ describe('the talk', () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain('It starts with 2 songs.');
     expect(dialog.querySelector('input')?.value).toBe('request 1');
+  });
+
+  it('shows unprompted DJ monologues without a prompt and clears the talk', async () => {
+    talk.turns = [turn(1, { asked: null, says: 'Some favorites from your library.' })];
+    await show();
+    const article = host.querySelector('article')!;
+    expect(article.textContent).toContain('Some favorites from your library.');
+    expect(button('Keep as a mood')).toBeUndefined();
+    await press('Save as a playlist');
+    expect(document.querySelector('[role="dialog"] input')?.getAttribute('value')).toBe(
+      'Some favorites from your library.',
+    );
+    await act(async () => question.close());
+
+    await press('Clear');
+    expect(sent.at(-1)).toEqual({ path: '/api/dj/clear', body: {} });
+    expect(host.querySelector('h2')?.textContent).toBe('What do you want to hear?');
+    expect(button('Clear')).toBeUndefined();
+  });
+
+  it('offers Let DJ pick in the mood shelf and calls /api/dj/jump', async () => {
+    talk.turns = [turn(1)];
+    await show();
+    await press('Let DJ pick');
+    expect(sent).toContainEqual({ path: '/api/dj/jump', body: {} });
   });
 });
 

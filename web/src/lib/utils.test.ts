@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describePeople,
   escapeCsvCell,
+  isDjVoiceClip,
   isPersonalPrivateContext,
   matchesSelectedUsers,
 } from './utils';
@@ -37,6 +38,15 @@ describe('isPersonalPrivateContext', () => {
     expect(isPersonalPrivateContext('playlist', 'spotify:playlist:abc', 'My Liked Songs 2')).toBe(false);
     expect(isPersonalPrivateContext('playlist', 'spotify:playlist:abc', 'DJ Mix')).toBe(false);
     expect(isPersonalPrivateContext(null, 'spotify:playlist:collectionfans')).toBe(false);
+  });
+});
+
+describe('isDjVoiceClip', () => {
+  it('identifies Spotify DJ voice clip URIs', () => {
+    expect(isDjVoiceClip('spotify:media:0000000000000000000000')).toBe(true);
+    expect(isDjVoiceClip(' SPOTIFY:MEDIA:4WF ')).toBe(true);
+    expect(isDjVoiceClip('spotify:track:abc')).toBe(false);
+    expect(isDjVoiceClip(null)).toBe(false);
   });
 });
 

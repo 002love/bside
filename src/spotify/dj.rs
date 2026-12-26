@@ -27,18 +27,26 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// `InputType.TEXT`: typed, not spoken.
 const TYPED: i32 = 2;
 const REQUEST_SIGNAL: &str = "prompt";
+const JUMP_SIGNAL: &str = "jump";
 
 /// What the DJ does right now, as far as the player says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DjNow {
     /// It takes requests at this moment: not while it is paused, and not on every player.
     pub listens: bool,
+    /// It can switch to a different vibe right now.
+    pub can_jump: bool,
     /// Somebody asked for what is playing.
     pub is_answer: bool,
+    /// The DJ understood the request, but has not put the new songs on yet: the player still shows
+    /// the previous track and queue, or only the intro clip.
+    pub is_acknowledging: bool,
     /// Another one for every answer.
     pub mix: String,
     /// What it said to the last request.
     pub says: Option<String>,
+    /// Instance id of the current track, if the player gives one.
+    pub track_uid: Option<String>,
 }
 
 pub fn dj_uri() -> String {
@@ -81,6 +89,17 @@ pub(super) fn request_json(words: &str, now_ms: i64) -> Result<Value> {
     }))
 }
 
+/// The command that tells the DJ to switch to a different vibe.
+pub(super) fn jump_json(now_ms: i64) -> Value {
+    json!({
+        "command": {
+            "endpoint": "signal",
+            "signal_id": JUMP_SIGNAL,
+            "logging_params": { "command_initiated_time": now_ms }
+        }
+    })
+}
+
 /// A few things Spotify thinks the account might ask for.
 pub async fn fetch_dj_ideas(session: &Session) -> Result<Vec<String>> {
     let mut body = Vec::new();
@@ -112,11 +131,32 @@ fn parse_ideas(body: &[u8]) -> Result<Vec<String>> {
 pub(super) fn dj_now(state: &PlayerState) -> DjNow {
     let about = |key: &str| state.context_metadata.get(key).map(String::as_str);
     let is_heard = state.is_playing && !state.is_paused;
+    let is_acknowledging = about("interactivity_response") == Some("acknowledge")
+        || (about("queue.clear") == Some("true")
+            && about("playlist_number_of_tracks") == Some("0"));
+    let mix = [
+        state.session_id.as_str(),
+        state.context_url.as_str(),
+        about("lexicon_current_time").unwrap_or_default(),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    let track_uid = state
+        .track
+        .as_ref()
+        .map(|track| track.uid.trim())
+        .filter(|uid| !uid.is_empty())
+        .map(str::to_string);
     DjNow {
         listens: is_heard && state.signals.iter().any(|signal| signal == REQUEST_SIGNAL),
+        can_jump: is_heard && state.signals.iter().any(|signal| signal == JUMP_SIGNAL),
         is_answer: about("agentic_product_type") == Some("idj"),
-        mix: format!("{} {}", state.session_id, state.context_url),
+        is_acknowledging,
+        mix,
         says: about("auxiliary_media").and_then(spoken_words),
+        track_uid,
     }
 }
 
@@ -195,6 +235,10 @@ mod tests {
         .expect("read");
         assert_eq!(words.as_deref(), Some("Спокойный джаз"));
         assert_eq!(input, Some(2));
+
+        let jump = jump_json(1_790_000_000_000);
+        assert_eq!(jump["command"]["endpoint"], "signal");
+        assert_eq!(jump["command"]["signal_id"], "jump");
     }
 
     #[test]
@@ -219,19 +263,22 @@ mod tests {
             signals: vec!["jump".to_string(), "prompt".to_string()],
             ..Default::default()
         };
-        assert!(dj_now(&state).listens && !dj_now(&state).is_answer);
+        assert!(dj_now(&state).listens && dj_now(&state).can_jump && !dj_now(&state).is_answer);
         let metadata = &mut state.context_metadata;
         metadata.insert("agentic_product_type".to_string(), "idj".to_string());
         metadata.insert("auxiliary_media".to_string(), clips("<speak>Got it.</speak>"));
         let now = dj_now(&state);
         assert!(now.is_answer);
+        assert!(now.can_jump);
         assert_eq!(now.says.as_deref(), Some("Got it."));
         assert_eq!(now.mix, "s1 hm://session");
         state.is_paused = true;
         assert!(!dj_now(&state).listens);
+        assert!(!dj_now(&state).can_jump);
         state.is_paused = false;
         state.signals.pop();
         assert!(!dj_now(&state).listens);
+        assert!(dj_now(&state).can_jump);
     }
 
     #[test]
@@ -243,5 +290,46 @@ mod tests {
         ] } });
         assert_eq!(session_url(&playlist).as_deref(), Some(url));
         assert_eq!(session_url(&json!({ "attributes": { "name": "DJ" } })), None);
+    }
+
+    #[test]
+    fn distinguishes_acknowledge_from_play_and_tracks_lexicon_time() {
+        use librespot_protocol::player::ProvidedTrack;
+        use protobuf::MessageField;
+
+        let mut state = PlayerState {
+            is_playing: true,
+            session_id: "s1".to_string(),
+            context_url: "hm://session&iDJSegmentId=DI-Segment-1".to_string(),
+            track: MessageField::some(ProvidedTrack {
+                uri: "spotify:track:old".to_string(),
+                uid: "uid-old".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state.context_metadata.insert("agentic_product_type".into(), "idj".into());
+        state.context_metadata.insert("interactivity_response".into(), "acknowledge".into());
+        state.context_metadata.insert("lexicon_current_time".into(), "2026-12-26T03:43:05Z".into());
+        state.context_metadata.insert("playlist_number_of_tracks".into(), "0".into());
+        state.context_metadata.insert("queue.clear".into(), "true".into());
+
+        let ack = dj_now(&state);
+        assert!(ack.is_answer);
+        assert!(ack.is_acknowledging);
+        assert_eq!(ack.track_uid.as_deref(), Some("uid-old"));
+        assert!(ack.mix.ends_with("2026-12-26T03:43:05Z"));
+
+        state.context_metadata.insert("interactivity_response".into(), "play".into());
+        state.context_metadata.insert("lexicon_current_time".into(), "2026-12-26T03:43:10Z".into());
+        state.context_metadata.insert("playlist_number_of_tracks".into(), "20".into());
+        state.context_metadata.remove("queue.clear");
+        state.track.as_mut().unwrap().uid = "uid-new".to_string();
+
+        let play = dj_now(&state);
+        assert!(play.is_answer);
+        assert!(!play.is_acknowledging);
+        assert_eq!(play.track_uid.as_deref(), Some("uid-new"));
+        assert_ne!(play.mix, ack.mix);
     }
 }

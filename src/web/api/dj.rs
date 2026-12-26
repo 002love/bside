@@ -14,7 +14,9 @@ use super::stream::{Events, now_and_changes};
 use crate::dj::DjView;
 use crate::dj::moods::{Mood, MoodForm};
 use crate::spotify::dj_uri;
-use crate::web::error::{ApiError, library_error_response, party_error_response};
+use crate::web::error::{
+    ApiError, library_error_response, party_error_response, player_error_response,
+};
 use crate::web::router::AppState;
 
 type Answer<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
@@ -82,6 +84,20 @@ pub(in crate::web) async fn api_dj_ask(
     }
     let view = state.dj.ask(ask.words.as_deref(), ask.mood_id);
     Ok(Json(view.await.map_err(library_error_response)?))
+}
+
+pub(in crate::web) async fn api_dj_clear(State(state): State<AppState>) -> Answer<DjView> {
+    let view = state.dj.clear().await.map_err(library_error_response)?;
+    Ok(Json(view))
+}
+
+pub(in crate::web) async fn api_dj_jump(State(state): State<AppState>) -> Answer<serde_json::Value> {
+    let playlist = json!({ "context_uri": dj_uri() });
+    if let Some(answer) = state.jam.take_command("play", &playlist).await {
+        answer.map_err(party_error_response)?;
+    }
+    state.dj.jump().await.map_err(player_error_response)?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub(in crate::web) async fn api_mood_save(

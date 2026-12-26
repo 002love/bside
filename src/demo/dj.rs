@@ -1,6 +1,7 @@
 //! The DJ of the demo. It listens for a word it knows and picks songs of that kind.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::broadcast;
@@ -48,11 +49,17 @@ pub struct DemoDj {
     cat: Arc<Catalog>,
     lists: Arc<OwnLists>,
     player: Arc<DemoPlayer>,
+    jumps: AtomicUsize,
 }
 
 impl DemoDj {
     pub fn new(cat: Arc<Catalog>, lists: Arc<OwnLists>, player: Arc<DemoPlayer>) -> Self {
-        Self { cat, lists, player }
+        Self {
+            cat,
+            lists,
+            player,
+            jumps: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -128,6 +135,34 @@ impl DjSource for DemoDj {
             let (songs, says) = pick(&self.cat, &words);
             tokio::time::sleep(THINKS_FOR).await;
             self.player.play_answer(songs, says).await;
+            Ok(())
+        })
+    }
+
+    fn jump(&self) -> BoxFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move {
+            let current_uri = self
+                .player
+                .hub()
+                .snapshot()
+                .await
+                .track
+                .map(|track| track.uri);
+            let mut chosen = Vec::new();
+            for _ in 0..TASTES.len() {
+                let step = self.jumps.fetch_add(1, Ordering::Relaxed);
+                let taste = &TASTES[step % TASTES.len()];
+                let (songs, _) = pick(&self.cat, taste.words[0]);
+                let same_first = songs
+                    .first()
+                    .and_then(|&id| self.cat.tracks.get(id))
+                    .is_some_and(|track| current_uri.as_deref() == Some(track.uri.as_str()));
+                chosen = songs;
+                if !same_first {
+                    break;
+                }
+            }
+            self.player.jump_dj(chosen).await;
             Ok(())
         })
     }

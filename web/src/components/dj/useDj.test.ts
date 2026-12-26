@@ -33,9 +33,10 @@ describe('moodOfTurn', () => {
     expect(moodOfTurn(turn(1), MOODS)).toBeNull();
   });
 
-  it('does not take another mood for one that is gone', () => {
+  it('does not take another mood for one that is gone or an unprompted monologue', () => {
     const gone = turn(1, { asked: 'Workout, please', mood_id: 'gone' });
     expect(moodOfTurn(gone, MOODS)).toBeNull();
+    expect(moodOfTurn(turn(2, { asked: null }), MOODS)).toBeNull();
   });
 });
 

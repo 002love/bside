@@ -14,6 +14,7 @@ const UNDERSTOOD_CLIP: &str = "spotify:media:0000000000000000000000";
 pub(super) struct Answer {
     before: DjNow,
     has_begun: bool,
+    pub mix: String,
     pub says: Option<String>,
     pub songs: Vec<Song>,
 }
@@ -26,6 +27,8 @@ pub(super) enum News {
     Complete,
     /// Something else is playing now.
     Left,
+    /// The DJ dropped the request and moved on to its own picks.
+    MovedOn,
 }
 
 impl Answer {
@@ -35,6 +38,7 @@ impl Answer {
         Self {
             before,
             has_begun: false,
+            mix: String::new(),
             says: None,
             songs: Vec::new(),
         }
@@ -48,23 +52,46 @@ impl Answer {
             };
         };
         let track = player.track.as_ref();
+        let is_same_track = self
+            .before
+            .track_uid
+            .as_deref()
+            .is_some_and(|uid| dj.track_uid.as_deref() == Some(uid));
         if !self.has_begun {
-            let is_another = dj.mix != self.before.mix || dj.says != self.before.says;
+            let is_another = dj.mix != self.before.mix
+                || dj.says != self.before.says
+                || (dj.is_acknowledging && !self.before.is_acknowledging);
             let is_understood = track.is_some_and(|track| track.uri == UNDERSTOOD_CLIP);
             if !dj.is_answer || !(is_another || is_understood || !self.before.is_answer) {
                 return News::Nothing;
             }
             self.has_begun = true;
         }
+        if !dj.is_answer {
+            if !self.songs.is_empty() {
+                return News::Complete;
+            }
+            if track.is_some_and(|track| is_song(&track.uri)) && !is_same_track {
+                return News::MovedOn;
+            }
+            return News::Nothing;
+        }
         let mut has_news = false;
+        if !dj.mix.is_empty() {
+            self.mix = dj.mix.clone();
+        }
         if dj.says.is_some() && dj.says != self.says {
             self.says = dj.says.clone();
             has_news = true;
         }
+        // Spotify first acknowledges the prompt while the previous track and queue are still in
+        // the player. Wait until the player actually leaves the acknowledge phase and the old
+        // track before taking songs from the queue.
+        if dj.is_acknowledging || is_same_track {
+            return if has_news { News::Some } else { News::Nothing };
+        }
         let songs = songs_of_mix(player);
-        // Once the first songs have been played, the player only has the others.
-        if !songs.is_empty() && songs != self.songs && !self.is_left_of_known(&songs) {
-            self.songs = songs;
+        if !songs.is_empty() && self.merge_songs(songs) {
             has_news = true;
         }
         let has_names = self.songs.iter().all(|song| !song.name.starts_with("spotify:"));
@@ -74,11 +101,212 @@ impl Answer {
         if has_news { News::Some } else { News::Nothing }
     }
 
-    fn is_left_of_known(&self, songs: &[Song]) -> bool {
-        let played = self.songs.len().saturating_sub(songs.len());
-        let left = self.songs[played..].iter().map(|song| &song.uri);
-        played > 0 && left.eq(songs.iter().map(|song| &song.uri))
+    /// Keeps songs that have already played (or crossfaded out of `queue_next`), while still
+    /// picking up newly revealed songs at the end of the queue and enriched metadata.
+    fn merge_songs(&mut self, songs: Vec<Song>) -> bool {
+        if songs == self.songs {
+            return false;
+        }
+        // Same leading URIs (metadata enrichment or newly revealed tail): take the fresher list
+        // directly so duplicate URIs inside the mix are never mistaken for a shifted window.
+        if !self.songs.is_empty()
+            && songs.len() >= self.songs.len()
+            && self
+                .songs
+                .iter()
+                .map(|song| &song.uri)
+                .eq(songs[..self.songs.len()].iter().map(|song| &song.uri))
+        {
+            self.songs = songs;
+            return true;
+        }
+        if let Some(played) = self.advanced_by(&songs) {
+            let overlap = self.songs.len() - played;
+            let mut changed = false;
+            for (kept, fresh) in self.songs[played..].iter_mut().zip(&songs[..overlap]) {
+                if kept != fresh && !fresh.name.starts_with("spotify:") {
+                    *kept = fresh.clone();
+                    changed = true;
+                }
+            }
+            if songs.len() > overlap {
+                self.songs.extend_from_slice(&songs[overlap..]);
+                changed = true;
+            }
+            return changed;
+        }
+        self.songs = songs;
+        true
     }
+
+    /// How many leading songs of `self.songs` are no longer in `songs`, if `songs` begins with the
+    /// remaining suffix of `self.songs`.
+    fn advanced_by(&self, songs: &[Song]) -> Option<usize> {
+        for played in 1..self.songs.len() {
+            let suffix = &self.songs[played..];
+            if songs.len() >= suffix.len()
+                && suffix
+                    .iter()
+                    .map(|song| &song.uri)
+                    .eq(songs[..suffix.len()].iter().map(|song| &song.uri))
+            {
+                return Some(played);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum HeardNews {
+    Nothing,
+    /// A new DJ set started on its own.
+    Started,
+    /// More speech or songs arrived for the current DJ set.
+    Updated,
+    /// Playback moved on to something other than the DJ.
+    Left,
+}
+
+/// Watches DJ sets heard from the player without a request from bside.
+#[derive(Default)]
+pub(super) struct Heard {
+    active: bool,
+    mix: String,
+    pub says: Option<String>,
+    pub songs: Vec<Song>,
+}
+
+impl Heard {
+    /// Marks the player's current DJ set as already known, so it is not recorded again.
+    pub fn adopt_snapshot(&mut self, player: &PlayerSnapshot) {
+        match &player.dj {
+            Some(dj) => {
+                self.active = true;
+                self.mix = dj.mix.clone();
+                self.says = dj.says.clone();
+                self.songs = songs_of_mix(player);
+            }
+            None => self.reset(),
+        }
+    }
+
+    /// Marks an answered request as the current set so the rest of its songs are not duplicated.
+    pub fn adopt_answer(&mut self, mix: String, says: Option<String>, songs: Vec<Song>) {
+        self.active = true;
+        self.mix = mix;
+        self.says = says;
+        self.songs = songs;
+    }
+
+    fn reset(&mut self) {
+        self.active = false;
+        self.mix.clear();
+        self.says = None;
+        self.songs.clear();
+    }
+
+    pub fn read(&mut self, player: &PlayerSnapshot) -> HeardNews {
+        let Some(dj) = &player.dj else {
+            if player.context.is_some() && player.is_playing && self.active {
+                self.reset();
+                return HeardNews::Left;
+            }
+            return HeardNews::Nothing;
+        };
+        if dj.is_acknowledging {
+            return HeardNews::Nothing;
+        }
+        let songs = songs_of_mix(player);
+        let is_playing = player.is_playing && !player.is_paused;
+        if dj.says.is_none() && songs.is_empty() {
+            return HeardNews::Nothing;
+        }
+        if !self.active {
+            if !is_playing {
+                return HeardNews::Nothing;
+            }
+            self.active = true;
+            self.mix = dj.mix.clone();
+            self.says = dj.says.clone();
+            self.songs = songs;
+            return HeardNews::Started;
+        }
+
+        let overlaps = !songs.is_empty()
+            && !self.songs.is_empty()
+            && songs
+                .iter()
+                .any(|song| self.songs.iter().any(|known| known.uri == song.uri));
+        let new_says = dj.says.is_some() && dj.says != self.says;
+        let new_songs = !songs.is_empty() && !self.songs.is_empty() && !overlaps;
+        let is_new_set =
+            new_songs || (new_says && !overlaps && (!self.songs.is_empty() || self.says.is_some()));
+
+        if is_new_set {
+            if !is_playing {
+                return HeardNews::Nothing;
+            }
+            // Don't repeat the previous set's monologue text if the player kept the same mix metadata.
+            let says = if dj.mix == self.mix && dj.says == self.says {
+                None
+            } else {
+                dj.says.clone()
+            };
+            self.mix = dj.mix.clone();
+            self.says = says;
+            self.songs = songs;
+            return HeardNews::Started;
+        }
+
+        let mut changed = false;
+        if self.says.is_none() && dj.says.is_some() {
+            self.says = dj.says.clone();
+            changed = true;
+        }
+        if !dj.mix.is_empty() {
+            self.mix = dj.mix.clone();
+        }
+        if merge_songs(&mut self.songs, &songs) {
+            changed = true;
+        }
+        if changed {
+            HeardNews::Updated
+        } else {
+            HeardNews::Nothing
+        }
+    }
+}
+
+/// Appends newly revealed songs of the same set and fills in track names that were still loading.
+fn merge_songs(known: &mut Vec<Song>, latest: &[Song]) -> bool {
+    if latest.is_empty() {
+        return false;
+    }
+    if known.is_empty() {
+        *known = latest.to_vec();
+        return true;
+    }
+    let mut changed = false;
+    let mut last_overlap = None;
+    for (index, song) in latest.iter().enumerate() {
+        if let Some(existing) = known.iter_mut().find(|have| have.uri == song.uri) {
+            last_overlap = Some(index);
+            if existing.name.starts_with("spotify:") && !song.name.starts_with("spotify:") {
+                *existing = song.clone();
+                changed = true;
+            }
+        }
+    }
+    if let Some(after) = last_overlap {
+        for song in &latest[after + 1..] {
+            if !known.iter().any(|have| have.uri == song.uri) {
+                known.push(song.clone());
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 fn is_song(uri: &str) -> bool {
@@ -166,9 +394,12 @@ pub(super) mod tests {
     pub fn dj(mix: &str, says: Option<&str>, is_answer: bool) -> DjNow {
         DjNow {
             listens: true,
+            can_jump: true,
             is_answer,
+            is_acknowledging: false,
             mix: mix.to_string(),
             says: says.map(str::to_string),
+            track_uid: None,
         }
     }
 
@@ -279,5 +510,191 @@ pub(super) mod tests {
         assert_eq!(answer.read(&player), News::Left);
         player.context = None;
         assert_eq!(answer.read(&player), News::Nothing);
+    }
+
+    #[test]
+    fn hears_unprompted_sets_and_ignores_advancing_within_a_set() {
+        let mut heard = Heard::default();
+        let mut paused = playing(dj("s1", Some("Hey there."), false), &["a", "b"]);
+        paused.is_playing = false;
+        paused.is_paused = true;
+        assert_eq!(heard.read(&paused), HeardNews::Nothing);
+
+        // First set begins with speech and two songs, then reveals a third.
+        assert_eq!(
+            heard.read(&playing(dj("s1", Some("Hey there."), false), &["clip:1", "a", "b"])),
+            HeardNews::Started
+        );
+        assert_eq!(heard.says.as_deref(), Some("Hey there."));
+        assert_eq!(
+            heard.read(&playing(dj("s1", Some("Hey there."), false), &["a", "b", "c", "clip:2"])),
+            HeardNews::Updated
+        );
+        assert_eq!(heard.songs.len(), 3);
+
+        // Moving through the set or going back does not start a new turn.
+        assert_eq!(
+            heard.read(&playing(dj("s1", Some("Hey there."), false), &["b", "c", "clip:2"])),
+            HeardNews::Nothing
+        );
+        assert_eq!(
+            heard.read(&playing(dj("s1", Some("Hey there."), false), &["a", "b", "c", "clip:2"])),
+            HeardNews::Nothing
+        );
+
+        // A second set starts without repeating the old monologue text when mix is unchanged.
+        assert_eq!(
+            heard.read(&playing(dj("s1", Some("Hey there."), false), &["clip:2", "d", "e"])),
+            HeardNews::Started
+        );
+        assert_eq!(heard.says, None);
+        assert_eq!(heard.songs.len(), 2);
+
+        // A third set with fresh speech replaces it cleanly.
+        assert_eq!(
+            heard.read(&playing(dj("s2", Some("Switching gears."), false), &["f", "g"])),
+            HeardNews::Started
+        );
+        assert_eq!(heard.says.as_deref(), Some("Switching gears."));
+    }
+
+    #[test]
+    fn acknowledge_keeps_old_queue_out_of_the_answer() {
+        let before = DjNow {
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t0", Some("Calm synths."), true)
+        };
+        let mut answer = Answer::to(before);
+
+        // Spotify first sends `interactivity_response="acknowledge"` with the new speech while
+        // the previous track and queue are still in the player state.
+        let ack = DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t1", Some("Russian rap, let me find some good stuff."), true)
+        };
+        assert_eq!(answer.read(&playing(ack.clone(), &["winter-haze", "transmission"])), News::Some);
+        assert_eq!(answer.says.as_deref(), Some("Russian rap, let me find some good stuff."));
+        assert!(answer.songs.is_empty());
+
+        // Then the intro clip plays with an empty queue.
+        let intro = DjNow {
+            track_uid: Some("list_intro_item".to_string()),
+            ..ack
+        };
+        assert_eq!(answer.read(&playing(intro, &[SILENCE])), News::Nothing);
+        assert!(answer.songs.is_empty());
+
+        // Finally `interactivity_response="play"` arrives with the real new songs.
+        let play = DjNow {
+            listens: true,
+            is_acknowledging: false,
+            track_uid: Some("uid-new".to_string()),
+            ..dj("s1 url t2", Some("Russian rap, let me find some good stuff."), true)
+        };
+        assert_eq!(answer.read(&playing(play, &["oxxxymiron", "kasta", "basta"])), News::Complete);
+        assert_eq!(names(&answer), ["oxxxymiron", "kasta", "basta"]);
+    }
+
+    #[test]
+    fn same_track_uid_never_completes_even_without_acknowledge_flag() {
+        let before = DjNow {
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t0", Some("Old."), true)
+        };
+        let mut answer = Answer::to(before);
+        let stale = DjNow {
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t1", Some("New."), true)
+        };
+        assert_eq!(answer.read(&playing(stale, &["old1", "old2"])), News::Some);
+        assert!(answer.songs.is_empty());
+
+        let fresh = DjNow {
+            track_uid: Some("uid-new".to_string()),
+            ..dj("s1 url t1", Some("New."), true)
+        };
+        assert_eq!(answer.read(&playing(fresh, &["new1", "new2"])), News::Complete);
+        assert_eq!(names(&answer), ["new1", "new2"]);
+    }
+
+    #[test]
+    fn repeated_same_prompt_still_begins_on_acknowledge() {
+        let before = DjNow {
+            track_uid: Some("uid-1".to_string()),
+            ..dj("s1 url", Some("Russian rap."), true)
+        };
+        let mut answer = Answer::to(before);
+        let ack = DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("uid-1".to_string()),
+            ..dj("s1 url", Some("Russian rap."), true)
+        };
+        assert_eq!(answer.read(&playing(ack, &["old1", "old2"])), News::Some);
+        assert!(answer.songs.is_empty());
+
+        let play = DjNow {
+            listens: true,
+            is_acknowledging: false,
+            track_uid: Some("uid-2".to_string()),
+            ..dj("s1 url", Some("Russian rap."), true)
+        };
+        assert_eq!(answer.read(&playing(play, &["fresh1", "fresh2"])), News::Complete);
+        assert_eq!(names(&answer), ["fresh1", "fresh2"]);
+    }
+
+    #[test]
+    fn regular_dj_taking_over_does_not_pollute_the_answer() {
+        let before = DjNow {
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t0", Some("Old."), true)
+        };
+        let mut answer = Answer::to(before);
+        let ack = DjNow {
+            listens: false,
+            is_acknowledging: true,
+            track_uid: Some("uid-old".to_string()),
+            ..dj("s1 url t1", Some("Russian rap."), true)
+        };
+        assert_eq!(answer.read(&playing(ack, &["old1"])), News::Some);
+
+        // Regular DJ (`is_answer = false`) plays its own unrelated set instead.
+        let fallback = DjNow {
+            track_uid: Some("uid-fallback".to_string()),
+            ..dj("s1 url t2", Some("Here are some picks."), false)
+        };
+        assert_eq!(answer.read(&playing(fallback, &["polish1", "polish2"])), News::MovedOn);
+        assert_eq!(answer.says.as_deref(), Some("Russian rap."));
+        assert!(answer.songs.is_empty());
+    }
+
+    #[test]
+    fn shifted_queue_window_keeps_first_song_and_adds_new_tail() {
+        let now = dj("two", Some("Got it."), true);
+        let mut answer = Answer::to(dj("one", None, false));
+        assert_eq!(answer.read(&playing(now.clone(), &["clip:a", "a", "b", "c"])), News::Some);
+        assert_eq!(names(&answer), ["a", "b", "c"]);
+        // `a` crossfaded out of `next_tracks`, revealing `d` at the tail.
+        assert_eq!(answer.read(&playing(now.clone(), &["clip:a", "b", "c", "d"])), News::Some);
+        assert_eq!(names(&answer), ["a", "b", "c", "d"]);
+        assert_eq!(answer.read(&playing(now, &["a", "b", "c", "d"])), News::Complete);
+        assert_eq!(names(&answer), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn metadata_update_on_duplicate_uri_queue_does_not_duplicate_tail() {
+        let now = dj("two", Some("Got it."), true);
+        let mut answer = Answer::to(dj("one", None, false));
+        let mut raw = playing(now.clone(), &["clip:a", "a", "b", "a"]);
+        raw.queue_next[0].name = "spotify:track:a".to_string();
+        assert_eq!(answer.read(&raw), News::Some);
+        assert_eq!(names(&answer), ["a", "b", "a"]);
+
+        let enriched = playing(now, &["a", "b", "a"]);
+        assert_eq!(answer.read(&enriched), News::Complete);
+        assert_eq!(names(&answer), ["a", "b", "a"]);
+        assert_eq!(answer.songs[0].name, "Song a");
     }
 }

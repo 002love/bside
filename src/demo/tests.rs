@@ -570,6 +570,8 @@ async fn one_can_talk_to_the_dj_of_the_demo() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(&app, "/api/dj/ask", json!({ "words": "  " })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, cleared) = post(&app, "/api/dj/clear", json!({})).await;
+    assert_eq!((status, cleared["turns"].clone()), (StatusCode::OK, json!([])));
 
     let _ = std::fs::remove_dir_all(dir);
 }

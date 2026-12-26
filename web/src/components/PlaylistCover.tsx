@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { DjCoverArt } from '@/components/DjCoverArt';
+import { LikedCoverArt } from '@/components/LikedCoverArt';
 import { cn, isDjContext, isLikedSongsContext } from '@/lib/utils';
 
 export interface PlaylistCoverProps {
@@ -10,6 +11,8 @@ export interface PlaylistCoverProps {
   contextType?: string | null;
   contextUri?: string | null;
   isPrivate?: boolean;
+  /** Animates the DJ icon when the cover represents Spotify's DJ. */
+  speaking?: boolean;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'fluid';
   className?: string;
   hoverZoom?: boolean;
@@ -31,6 +34,7 @@ export const PlaylistCover = memo(function PlaylistCover({
   contextType,
   contextUri,
   isPrivate = false,
+  speaking = false,
   size = 'md',
   className,
   hoverZoom = false,
@@ -41,29 +45,20 @@ export const PlaylistCover = memo(function PlaylistCover({
   const isDj = !isLikedSongs && isDjContext(contextType, contextUri, name);
   const isAlbum = (contextType || '').toLowerCase() === 'album';
   const FallbackIcon = isPrivate ? Lock : isAlbum ? Disc3 : Music2;
-  const isTiny = size === 'xs';
+  const isTiny = size === 'xs' || size === 'sm';
 
   const fallback = isLikedSongs ? (
-    <div
+    <LikedCoverArt
+      simplified={isTiny}
       className={cn(
-        'flex h-full w-full items-center justify-center bg-[#4a3a86]',
+        'h-full w-full',
         hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
       )}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        className={isTiny ? 'h-[54%] w-[54%]' : 'h-[46%] w-[46%]'}
-      >
-        <path
-          fill="#ffffff"
-          d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
-        />
-      </svg>
-    </div>
+    />
   ) : isDj ? (
     <DjCoverArt
       simplified={isTiny}
+      speaking={speaking}
       className={cn(
         'h-full w-full',
         hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
