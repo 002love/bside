@@ -325,6 +325,10 @@ impl LibraryHub {
                 .inspect_err(|_| self.forget_playlist(uri))?;
             self.rows.forget(&uri.to_string());
             self.playlists.forget(&uri.to_string());
+            self.moved_songs
+                .lock()
+                .expect("moved songs")
+                .retain(|moved| moved.playlist_uri != uri);
             self.held.forget_known();
             self.change_library(&known.account, |library| {
                 remove_card(&mut library.entries, uri);

@@ -41,7 +41,8 @@ pub(in crate::web) struct LikedAnswer {
 
 #[derive(Debug, Serialize)]
 pub(in crate::web) struct HeldAnswer {
-    /// The ones of them in Liked Songs or in a playlist of one's own.
+    /// The ones of them in a playlist of one's own. Ones that are only in Liked Songs may be there
+    /// too, but `LikedAnswer` knows better.
     held: Vec<String>,
 }
 

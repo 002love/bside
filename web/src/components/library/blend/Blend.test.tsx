@@ -188,6 +188,48 @@ describe('the page of a blend', () => {
     expect(player.play).toHaveBeenCalledWith({ context_uri: uri });
   });
 
+  it('keeps the focus where one can go on, and gives it back in the end', async () => {
+    await show();
+    const opener = button('93% taste match')!;
+    opener.focus();
+    await press(opener);
+    const next = button('Next')!;
+    next.focus();
+    await press(next);
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    await press(button('Close'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener), 3000);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('goes on by itself when the line is full, and stands still while it is held', async () => {
+    await show();
+    await press(button('93% taste match'));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const title = dialog.querySelector('h2')!;
+    const clock = () => dialog.querySelector<HTMLElement>('[style*="bsideStory"]');
+    const send = (type: string, at: number) =>
+      act(async () => {
+        const event = new MouseEvent(type, { bubbles: true });
+        Object.defineProperty(event, 'timeStamp', { value: at });
+        title.dispatchEvent(event);
+      });
+    await send('pointerdown', 1000);
+    expect(clock()!.style.animationPlayState).toBe('paused');
+    await send('pointerup', 3000);
+    await send('click', 3000);
+    expect(clock()!.style.animationPlayState).toBe('running');
+    expect(dialog.querySelector('h2')!.textContent).toBe('Your taste match is 93%');
+
+    await act(async () => {
+      // React listens to the old name where there are no animations.
+      clock()!.dispatchEvent(new Event('webkitAnimationEnd', { bubbles: true }));
+    });
+    expect(dialog.querySelector('h2')!.textContent).toBe('kiki + robin');
+    expect(clock()).toBeNull();
+  });
+
   it('does not pause the blend that plays already', async () => {
     Object.assign(player, { context: { uri }, isPlaying: true });
     await show();

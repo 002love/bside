@@ -185,23 +185,20 @@ fn color(value: &Value) -> Option<String> {
         .then(|| color.to_ascii_lowercase())
 }
 
-/// The number in front of the percent sign, wherever a language puts it.
+/// The number next to the percent sign, on the side where a language puts it.
 fn percent(text: &str) -> Option<u8> {
     let sign = text.find('%')?;
-    let is_digit = |letter: &char| letter.is_ascii_digit();
-    let before: Vec<char> = text[..sign]
-        .chars()
-        .rev()
-        .skip_while(|letter| letter.is_whitespace())
-        .take_while(is_digit)
-        .collect();
-    let number: String = if before.is_empty() {
-        let after = text[sign + 1..].trim_start().chars();
-        after.take_while(is_digit).collect()
-    } else {
-        before.into_iter().rev().collect()
+    let is_part = |letter: char| letter.is_ascii_digit() || matches!(letter, '.' | ',');
+    let before = text[..sign].trim_end();
+    let before = &before[before.trim_end_matches(is_part).len()..];
+    let after = text[sign + 1..].trim_start();
+    let after = &after[..after.len() - after.trim_start_matches(is_part).len()];
+    let read = |number: &str| {
+        let number = number.trim_matches(|letter: char| !letter.is_ascii_digit());
+        number.replace(',', ".").parse::<f64>().ok()
     };
-    number.parse().ok().filter(|&percent| percent <= 100)
+    let percent = read(before).or_else(|| read(after))?.round();
+    (0.0..=100.0).contains(&percent).then_some(percent as u8)
 }
 
 #[cfg(test)]
@@ -301,6 +298,8 @@ mod tests {
         assert_eq!(percent("Zgodność gustów: 93 %"), Some(93));
         assert_eq!(percent("Müzik zevki uyumunuz %87"), Some(87));
         assert_eq!(percent("100% match"), Some(100));
+        assert_eq!(percent("Fini. 93,5 % pareil"), Some(94));
+        assert_eq!(percent("Match: %87. Great!"), Some(87));
         assert_eq!(percent("200%"), None);
         assert_eq!(percent("no number"), None);
     }

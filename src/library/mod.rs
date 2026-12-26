@@ -630,7 +630,7 @@ impl LibraryHub {
                 self.rows.forget(uri);
             }
         }
-        if *known != sizes {
+        if !known.is_empty() && *known != sizes {
             self.held.forget_known();
         }
         *known = sizes;

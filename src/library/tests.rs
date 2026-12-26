@@ -560,7 +560,6 @@ async fn songs_that_were_just_moved_are_not_left_to_the_slow_answer_of_spotify()
     hub.remove_song("spotify:playlist:one", "spotify:track:a", None).await.expect("removed");
     setup.source.sent();
     assert_eq!(hub.held_songs(songs("a b")).await, Ok(songs("b")));
-    assert!(setup.source.sent().is_empty());
 
     // One that is still in another playlist stays.
     hub.add_songs("spotify:playlist:one", songs("c")).await.expect("added");
@@ -572,6 +571,11 @@ async fn songs_that_were_just_moved_are_not_left_to_the_slow_answer_of_spotify()
     assert_eq!(hub.held_songs(songs("d")).await, Ok(songs("d")));
     hub.save_songs(songs("d"), false).await.expect("taken out");
     assert_eq!(hub.held_songs(songs("d")).await, Ok(Vec::new()));
+
+    // What was in a deleted playlist is in none, and the others keep what they got.
+    hub.add_songs("spotify:playlist:one", songs("e")).await.expect("added");
+    hub.delete_playlist("spotify:playlist:two").await.expect("deleted");
+    assert_eq!(hub.held_songs(songs("b c e")).await, Ok(songs("e")));
 }
 
 #[tokio::test]

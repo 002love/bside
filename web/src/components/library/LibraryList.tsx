@@ -123,6 +123,7 @@ const Row = memo(function Row({
 }) {
   const { item } = row;
   const { kind, name, detail, imageUrl, uri } = rowWords(row, likedTotal);
+  const isBlend = item.type === 'thing' && item.card?.is_blend;
   const longPress = useLongPress((place) => onMenu(row, place));
   const Chevron = row.isOpen ? ChevronDown : ChevronRight;
   const handleClick = () => {
@@ -153,7 +154,7 @@ const Row = memo(function Row({
         </span>
       </span>
       {isOn && <PixelEq className="h-3.5 shrink-0" />}
-      {uri !== null && <LiveFaces uri={uri} faceClassName="h-[26px] w-[26px]" />}
+      {uri !== null && !isBlend && <LiveFaces uri={uri} faceClassName="h-[26px] w-[26px]" />}
       {row.isPinned && <PinSign />}
       {item.type === 'folder' && (
         <Chevron aria-hidden="true" className="h-5 w-5 shrink-0 text-[var(--ink-secondary)]" />

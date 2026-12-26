@@ -15,6 +15,8 @@ const MOST_AT_ONCE = 100;
 const GATHER_MS = 150;
 /** Songs can be put into playlists in Spotify too. The server remembers its answers longer. */
 const ASK_AGAIN_MS = 60_000;
+/** Nobody waits longer than this for something they pressed. */
+const PATIENCE_MS = 2000;
 
 interface Known {
   /** Null after a change that nobody has asked about yet. */
@@ -28,6 +30,8 @@ const watched = new Map<string, number>();
 const listeners = new Set<() => void>();
 let waiting = new Set<string>();
 let gathering: ReturnType<typeof setTimeout> | null = null;
+/** One request at a time. When Spotify is slow, they would take all the connections of the browser. */
+let isAsking = false;
 let again: ReturnType<typeof setInterval> | null = null;
 /** Changes with the account. Answers about the one before do not count. */
 let generation = 0;
@@ -43,15 +47,23 @@ const isHeldAnswer = (value: unknown): value is { held: string[] } =>
 
 function ask(uris: Iterable<string>): void {
   for (const uri of uris) waiting.add(uri);
-  if (waiting.size === 0) return;
-  gathering ??= setTimeout(() => {
-    gathering = null;
-    const all = [...waiting].filter((uri) => watched.has(uri));
-    waiting = new Set();
-    for (let start = 0; start < all.length; start += MOST_AT_ONCE) {
-      void lookUp(all.slice(start, start + MOST_AT_ONCE));
-    }
-  }, GATHER_MS);
+  if (waiting.size > 0 && !isAsking) gathering ??= setTimeout(askNow, GATHER_MS);
+}
+
+function askNow(): void {
+  gathering = null;
+  // Songs that left the screen meanwhile are not worth a question.
+  waiting = new Set([...waiting].filter((uri) => watched.has(uri)));
+  const next = [...waiting].slice(0, MOST_AT_ONCE);
+  if (next.length === 0) return;
+  for (const uri of next) waiting.delete(uri);
+  isAsking = true;
+  const askedIn = generation;
+  void lookUp(next).finally(() => {
+    if (askedIn !== generation) return;
+    isAsking = false;
+    if (waiting.size > 0) askNow();
+  });
 }
 
 async function lookUp(uris: readonly string[]): Promise<void> {
@@ -67,6 +79,18 @@ async function lookUp(uris: readonly string[]): Promise<void> {
     known.set(uri, { isHeld: held.has(uri), at });
   }
   notify();
+}
+
+/** Whether a song is in a playlist of one's own. Null as long as nobody knows. */
+export const heldSong = (uri: string): boolean | null => known.get(uri)?.isHeld ?? null;
+
+/** The same for somebody who does not want to wait for long. Not knowing counts as no. */
+export async function findOutHeld(uri: string): Promise<boolean> {
+  if (heldSong(uri) === null) {
+    const patience = new Promise((resolve) => setTimeout(resolve, PATIENCE_MS));
+    await Promise.race([lookUp([uri]), patience]);
+  }
+  return heldSong(uri) ?? false;
 }
 
 /** These songs are in a playlist from now on. */
@@ -99,6 +123,7 @@ export function clearHeldSongs(): void {
   known.clear();
   if (gathering !== null) clearTimeout(gathering);
   gathering = null;
+  isAsking = false;
   waiting.clear();
   notify();
   ask(watched.keys());
@@ -134,6 +159,6 @@ export function useHeldSong(uri: string | null): boolean {
   useEffect(() => (song === null ? undefined : watch(song)), [song]);
   return useSyncExternalStore(
     subscribe,
-    useCallback(() => (song !== null && known.get(song)?.isHeld) || false, [song]),
+    useCallback(() => song !== null && heldSong(song) === true, [song]),
   );
 }

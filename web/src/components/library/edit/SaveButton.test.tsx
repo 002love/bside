@@ -58,6 +58,8 @@ describe('a song that is in some playlist', () => {
   let inPlaylists: string[] = [];
   let sent: string[] = [];
   let opened: string | undefined;
+  /** What an answer waits for. */
+  let slow: Promise<void> | null = null;
 
   function Opened() {
     opened = useOpenedPicker()?.songUri;
@@ -80,11 +82,13 @@ describe('a song that is in some playlist', () => {
     asked = [];
     sent = [];
     inPlaylists = [held];
+    slow = null;
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST') sent.push(url);
       if (!url.startsWith('/api/library/held')) return Response.json({ saved: [] });
       const uris = new URLSearchParams(url.split('?')[1]).get('uris')!.split(',');
       asked.push(uris);
+      await slow;
       return Response.json({ held: uris.filter((uri) => inPlaylists.includes(uri)) });
     });
   });
@@ -123,6 +127,39 @@ describe('a song that is in some playlist', () => {
     expect(label()).toBe('Choose playlists for Nights');
     await wait();
     expect(label()).toBe('Save Nights to Liked Songs');
+  });
+
+  it('opens the playlists even when it is pressed before the answer is there', async () => {
+    await showSong(held);
+    expect(label()).toBe('Save Nights to Liked Songs');
+    await press();
+    expect(opened).toBe(held);
+    expect(sent).toEqual([]);
+  });
+
+  it('is saved when Spotify does not say in time where it is', async () => {
+    slow = new Promise(() => {});
+    await showSong(held);
+    await press();
+    expect(sent).toEqual([]);
+    await wait(2000);
+    expect(opened).toBeUndefined();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('is not asked about while an answer is still missing, nor after it has left the screen', async () => {
+    let answer = () => {};
+    slow = new Promise((resolve) => {
+      answer = resolve;
+    });
+    for (const song of ['first', 'second', 'third']) {
+      await showSong(`spotify:track:${song}`);
+      await wait();
+    }
+    expect(asked).toEqual([['spotify:track:first']]);
+    await act(async () => answer());
+    await wait();
+    expect(asked).toEqual([['spotify:track:first'], ['spotify:track:third']]);
   });
 
   it('is looked up again after a while, because Spotify can change it too', async () => {

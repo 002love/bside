@@ -6,7 +6,10 @@ import type { BlendedFor } from '@/types/library';
 
 const MOST = 4;
 
-/** The people a song of a blend is there for, in a row. Pressing one opens them. */
+/**
+ * The people a song of a blend is there for, in a row. Pressing one opens them, but not with a
+ * finger: they are too small for that, and a press on the row plays the song.
+ */
 export function BlendFaces({
   people,
   className,
@@ -35,7 +38,7 @@ export function BlendFaces({
           title={blendReason(person, selfUri)}
           onClick={() => open(person.uri)}
           className={cn(
-            'relative flex cursor-pointer rounded-full bg-[var(--bg-canvas)] shadow-[0_0_0_2px_var(--bg-canvas)] hover:z-10',
+            'relative flex cursor-pointer rounded-full bg-[var(--bg-canvas)] shadow-[0_0_0_2px_var(--bg-canvas)] hover:z-10 [@media(hover:none)]:pointer-events-none',
             index > 0 && '-ml-1.5',
           )}
         >

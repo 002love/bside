@@ -258,6 +258,24 @@ impl PlayerSnapshot {
         }
     }
 
+    /// What to ask `device_id` for so that this goes on there, if the device forgot about it.
+    pub fn going_on(&self, device_id: &str, now_ms: i64) -> Option<PlayRequest> {
+        let track = self.track.as_ref()?;
+        let context = self.context.as_ref();
+        let is_dj =
+            context.is_some_and(|it| is_spotify_dj_context(Some(&it.uri), Some(&it.context_type)));
+        // A song from the queue is in no playlist, so there is no place to go on from.
+        let context = context.filter(|_| is_dj || self.source == TrackSource::Context);
+        Some(PlayRequest {
+            // The DJ always starts with something new.
+            track_uri: (!is_dj).then(|| track.uri.clone()),
+            position_ms: (!is_dj).then(|| self.estimated_position_ms(now_ms)),
+            context_uri: context.map(|it| it.uri.clone()),
+            device_id: Some(device_id.to_string()),
+            ..PlayRequest::default()
+        })
+    }
+
     /// The place where the song ends, for whoever shows how far it is. If it plays on past the
     /// place we expected, it is the full length after all.
     pub fn end_ms(&self, now_ms: i64) -> i64 {
@@ -751,12 +769,12 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
 }
 
 /// A song the DJ announces comes with the DJ as its artist, who has no page.
-fn forget_narrator(item: &mut PlayerQueueItem) {
-    if item.uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || item.artists.is_empty() {
+fn forget_narrator(uri: &str, artists: &mut Vec<NamedUri>, names: &mut String) {
+    if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || artists.is_empty() {
         return;
     }
-    item.artists.retain(|artist| !artist.uri.is_empty());
-    item.artist_name = format_all_artists(&item.artists);
+    artists.retain(|artist| !artist.uri.is_empty());
+    *names = format_all_artists(artists);
 }
 
 pub fn cluster_to_player_snapshot(
@@ -849,7 +867,7 @@ pub fn cluster_to_player_snapshot(
         None => (false, RepeatMode::Off),
     };
 
-    let track = player_state
+    let mut track = player_state
         .track
         .as_ref()
         .and_then(|t| parse_current_track(t, duration_ms));
@@ -865,16 +883,19 @@ pub fn cluster_to_player_snapshot(
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        let is_liked_songs = ctx_uri.eq_ignore_ascii_case("spotify:collection")
+        let is_all_of_them = ctx_uri.eq_ignore_ascii_case("spotify:collection")
             || ctx_uri.ends_with(":collection")
-            || ctx_uri.contains(":collection:")
-            || ctx_meta_title.is_some_and(|t| t.eq_ignore_ascii_case("liked songs"));
+            || ctx_uri.ends_with(":collection:tracks");
+        let is_called_so = ctx_meta_title.is_some_and(|t| t.eq_ignore_ascii_case("liked songs"));
+        // Such as the liked songs of one artist.
+        let is_a_part = !is_all_of_them && ctx_uri.contains(":collection:");
+        let is_liked_songs = is_all_of_them || is_called_so || is_a_part;
         let is_dj = is_spotify_dj_context(Some(&ctx_uri), None);
 
         if is_liked_songs {
             Some(PlayerContext {
-                // Players have several addresses for it. It is always the one of the account.
-                uri: LIKED_SONGS_URI.to_string(),
+                // Players have several addresses for it, and its page has one.
+                uri: if is_a_part { ctx_uri } else { LIKED_SONGS_URI.to_string() },
                 name: Some("Liked Songs".to_string()),
                 context_type: "liked_songs".to_string(),
                 image_url: None,
@@ -964,7 +985,10 @@ pub fn cluster_to_player_snapshot(
         // Players turn it down, but Spotify does not say so before one tries.
         restrictions.can_toggle_shuffle = false;
         for item in &mut queue_next {
-            forget_narrator(item);
+            forget_narrator(&item.uri, &mut item.artists, &mut item.artist_name);
+        }
+        if let Some(track) = &mut track {
+            forget_narrator(&track.uri, &mut track.artists, &mut track.all_artists);
         }
     }
 
@@ -2224,6 +2248,18 @@ mod tests {
         assert_eq!(lctx.name.as_deref(), Some("Liked Songs"));
         // The page of Liked Songs has one address, however the player calls it.
         assert_eq!(lctx.uri, LIKED_SONGS_URI);
+
+        // The liked songs of one artist are not that page.
+        let part = "spotify:user:alice:collection:artist:1";
+        let cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                context_uri: part.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let snap = cluster_to_player_snapshot(&cluster, "self", 1000);
+        assert_eq!(snap.context.expect("a part of them").uri, part);
     }
 
     #[test]
@@ -2255,6 +2291,7 @@ mod tests {
         let cluster = |context: &str| Cluster {
             player_state: MessageField::some(PlayerState {
                 context_uri: context.to_string(),
+                track: MessageField::some(announced.clone()),
                 next_tracks: vec![
                     ProvidedTrack {
                         uri: "spotify:media:4WF".to_string(),
@@ -2270,6 +2307,7 @@ mod tests {
         let snap = cluster_to_player_snapshot(&cluster(&dj_uri()), "self", 1_000);
         let artists: Vec<&str> = snap.queue_next.iter().map(|it| it.artist_name.as_str()).collect();
         assert_eq!(artists, ["DJ X", "", "Ann, Featured Guest"]);
+        assert_eq!(snap.track.expect("the song it announced").all_artists, "");
         assert!(!snap.restrictions.can_toggle_shuffle);
 
         let snap = cluster_to_player_snapshot(&cluster("spotify:playlist:p"), "self", 1_000);

@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import { tellProblem } from '@/components/library/edit/notice';
 import { openPicker } from '@/components/library/edit/picker';
-import { useHeldSong } from '@/lib/heldSongs';
+import { findOutHeld, heldSong, useHeldSong } from '@/lib/heldSongs';
 import { saveSong } from '@/lib/libraryEdits';
 import { useSavedSong } from '@/lib/savedSongs';
 import { cn } from '@/lib/utils';
@@ -34,15 +34,17 @@ export function SaveButton({
   if (isLiked === null) return null;
   const isIn = isLiked || isInPlaylist || isHeld;
 
-  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+  const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    if (isIn) {
+    const anchor = event.currentTarget;
+    // The press can come before it is known whether the song is in a playlist.
+    if (isIn || (heldSong(song.uri) === null && (await findOutHeld(song.uri)))) {
       openPicker({
         songUri: song.uri,
         songName: song.name,
         artistNames: song.artistNames,
         coverUrl: song.coverUrl,
-        anchor: event.currentTarget,
+        anchor,
       });
     } else {
       saveSong(song.uri, true).catch(tellProblem);
@@ -55,7 +57,7 @@ export function SaveButton({
       aria-label={isIn ? `Choose playlists for ${song.name}` : `Save ${song.name} to Liked Songs`}
       aria-haspopup={isIn ? 'dialog' : undefined}
       title={isIn ? 'Add to playlist' : 'Save to Liked Songs'}
-      onClick={handleClick}
+      onClick={(event) => void handleClick(event)}
       onDoubleClick={(event) => event.stopPropagation()}
       className={cn(
         // The picture is small and the place to press is not.

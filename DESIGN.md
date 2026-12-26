@@ -45,9 +45,9 @@
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
 
 ### Blends (`web/src/components/library/blend/`)
-- A blend is about the people it is made of and nobody else. Its page has no friends column, no line about friends who listen and no such entry in its menu.
+- A blend is about the people it is made of and nobody else. Its page has no friends column, no line about friends who listen and no such entry in its menu, and its cover has no faces of friends in lists, tiles and the search.
 - Its people are on the label of the record, each with a part of it, and **Added by** shows whose song each one is, with one face or several. The faces have no rings: a ring means that somebody plays right now.
-- The taste match stands next to the faces above the play button and opens Spotify's story cards (`BlendStories`). Those are the one place with colors that Spotify picked. They fill a phone and are a tall card on a black screen elsewhere.
+- The taste match stands next to the faces above the play button and opens Spotify's story cards (`BlendStories`). Those are the one place with colors that Spotify picked. They fill a phone and are a tall card on a black screen elsewhere. Holding one stops the time.
 
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). It is a check in the color of the cover as soon as the song is in Liked Songs or in any playlist of one's own (`lib/heldSongs.ts`). A press on the plus saves the song to Liked Songs, a press on the check opens the list of playlists (`SongPicker`), with Liked Songs on top. There is no heart.
