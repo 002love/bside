@@ -68,7 +68,10 @@ const SAVE_QUALITY_WITHIN: Duration = Duration::from_secs(8);
 const SAVE_QUALITY_TRIES: u32 = 4;
 const SAVE_QUALITY_AGAIN: Duration = Duration::from_secs(30);
 /// How long a player that was paired may take to say so.
-const PAIRED_WITHIN: Duration = Duration::from_secs(15);
+const PAIRED_WITHIN: Duration = Duration::from_secs(8);
+const PAIR_INPUT_WAIT: Duration = Duration::from_secs(10);
+/// A slow network must not multiply the full request timeout by the number of retries.
+const PAIR_ATTEMPT_BUDGET: Duration = Duration::from_secs(25);
 /// The demo starts over when the last visitor left it alone for this long.
 const DEMO_STARTS_OVER_AFTER: Duration = Duration::from_secs(30 * 60);
 /// How much room the songs may take, in MB.
@@ -243,6 +246,9 @@ pub struct SoloistStateSnapshot {
     pub has_key: bool,
     pub phase: SoloistPhase,
     pub pairing_mode: Option<String>,
+    /// Zero until both the local listener and the Spotify session are available.
+    #[serde(default)]
+    pub pairing_attempt: u8,
     pub settings: SoloistSettings,
     #[serde(default)]
     pub eq_status: EqStatus,
@@ -269,6 +275,7 @@ impl SoloistStateSnapshot {
             has_key: false,
             phase: SoloistPhase::Disabled,
             pairing_mode: None,
+            pairing_attempt: 0,
             settings: SoloistSettings::default(),
             eq_status: EqStatus::Unsupported,
             device_id: None,
@@ -297,6 +304,7 @@ pub struct SoloistManager {
     db_path: PathBuf,
     http: reqwest::Client,
     demo: bool,
+    remote_server: bool,
     state: RwLock<SoloistStateSnapshot>,
     state_tx: watch::Sender<SoloistStateSnapshot>,
     session: RwLock<Option<Session>>,
@@ -306,10 +314,11 @@ pub struct SoloistManager {
     /// Serializes lifecycle transitions (`save_key`, `remove_key`, `update_settings`, `re_pair`, `shutdown`).
     lifecycle: Mutex<()>,
     quality_poke: Arc<Notify>,
+    retry_pair: Notify,
     /// What to go on with after a restart.
     interrupted: std::sync::Mutex<Option<Interrupted>>,
-    /// The player was active before it stopped for a restart, so it should take over again once it
-    /// is back (unless another device took over in the meantime).
+    /// Select after explicit setup or a restart of an active player, unless another device
+    /// took over in the meantime.
     reclaim_on_start: AtomicBool,
     /// bside is on its way out, so nothing starts any more.
     closing: AtomicBool,
@@ -321,6 +330,10 @@ pub struct SoloistManager {
 
 impl SoloistManager {
     pub fn new(data_dir: PathBuf, db_path: PathBuf) -> Arc<Self> {
+        Self::for_desktop(data_dir, db_path, false)
+    }
+
+    pub(crate) fn for_desktop(data_dir: PathBuf, db_path: PathBuf, remote_server: bool) -> Arc<Self> {
         let root_dir = data_dir.join("soloist");
         let supported = install::supported();
         let settings = load_settings(&db_path);
@@ -343,6 +356,7 @@ impl SoloistManager {
             has_key,
             phase,
             pairing_mode: None,
+            pairing_attempt: 0,
             settings,
             eq_status: EqStatus::initial(),
             device_id: read_device_id(&soloist_data_dir(&root_dir)),
@@ -362,7 +376,9 @@ impl SoloistManager {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
-        Arc::new(Self::with(root_dir, db_path, http, false, snapshot))
+        let mut manager = Self::with(root_dir, db_path, http, false, snapshot);
+        manager.remote_server = remote_server;
+        Arc::new(manager)
     }
 
     fn with(
@@ -378,6 +394,7 @@ impl SoloistManager {
             db_path,
             http,
             demo,
+            remote_server: false,
             state: RwLock::new(state),
             state_tx,
             session: RwLock::new(None),
@@ -386,6 +403,7 @@ impl SoloistManager {
             runtime: Mutex::default(),
             lifecycle: Mutex::new(()),
             quality_poke: Arc::new(Notify::new()),
+            retry_pair: Notify::new(),
             interrupted: std::sync::Mutex::default(),
             reclaim_on_start: AtomicBool::new(false),
             closing: AtomicBool::new(false),
@@ -623,6 +641,7 @@ impl SoloistManager {
         self.mutate(|s| {
             s.device_id = None;
             s.pairing_mode = None;
+            s.pairing_attempt = 0;
             s.playback = SoloistPlaybackSnapshot::default();
             s.error = None;
             s.error_code = None;
@@ -752,6 +771,7 @@ impl SoloistManager {
         save_settings(&self.db_path, &next_settings)?;
 
         if next_settings.enabled {
+            self.select_after_setup().await;
             self.restart_supervisor_locked().await;
         }
         Ok(self.snapshot().await)
@@ -799,6 +819,7 @@ impl SoloistManager {
             };
             s.device_id = None;
             s.pairing_mode = None;
+            s.pairing_attempt = 0;
             s.playback = SoloistPlaybackSnapshot::default();
             s.error = None;
             s.error_code = None;
@@ -814,7 +835,7 @@ impl SoloistManager {
         patch: SoloistSettingsPatch,
     ) -> Result<SoloistStateSnapshot> {
         let _guard = self.lifecycle.lock().await;
-        let (prev, next, has_key, supported, attach_eq) = {
+        let (prev, next, has_key, supported, attach_eq, retry) = {
             let mut s = self.state.write().await;
             let prev = s.settings.clone();
             if let Some(presets) = patch.equalizer_presets {
@@ -870,7 +891,9 @@ impl SoloistManager {
                 s.eq_status = if self.demo { EqStatus::Routed } else { EqStatus::initial() };
             }
             self.state_tx.send_replace(s.clone());
-            (prev, s.settings.clone(), s.has_key, s.supported, attach_eq)
+            let retry = patch.enabled == Some(true)
+                && (s.phase == SoloistPhase::Error || s.error_code.as_deref() == Some("no_listener"));
+            (prev, s.settings.clone(), s.has_key, s.supported, attach_eq, retry)
         };
 
         if self.demo {
@@ -906,6 +929,7 @@ impl SoloistManager {
             self.mutate(|s| {
                 s.phase = SoloistPhase::Disabled;
                 s.pairing_mode = None;
+                s.pairing_attempt = 0;
                 s.error = None;
                 s.error_code = None;
                 s.playback = SoloistPlaybackSnapshot::default();
@@ -925,6 +949,7 @@ impl SoloistManager {
         }
 
         let needs_restart = attach_eq
+            || retry
             || !prev.enabled
             || prev.device_name != next.device_name
             || prev.audio_device != next.audio_device
@@ -936,6 +961,9 @@ impl SoloistManager {
             self.limit_waits.store(true, Ordering::SeqCst);
         }
 
+        if !prev.enabled || retry {
+            self.select_after_setup().await;
+        }
         if needs_restart {
             self.restart_supervisor_locked().await;
         } else if quality_changed {
@@ -1011,6 +1039,21 @@ impl SoloistManager {
             anyhow::bail!("The music did not move here. Try again, or pick “{name}” in Spotify.");
         }
         Ok(self.snapshot().await)
+    }
+
+    /// Never erase a freshly completed sign-in if a Retry click arrived late.
+    pub async fn retry_pairing(&self) -> SoloistStateSnapshot {
+        self.mutate(|s| {
+            if s.phase == SoloistPhase::Pairing && s.pairing_mode.as_deref() == Some("manual")
+                && !matches!(s.error_code.as_deref(), Some("remote_server" | "declined" | "rate_limited" | "no_listener"))
+            {
+                s.error_code = None;
+                s.pairing_mode = Some("auto".into());
+                s.pairing_attempt = 0;
+                self.retry_pair.notify_one();
+            }
+        })
+        .await
     }
 
     pub async fn re_pair(self: &Arc<Self>) -> Result<SoloistStateSnapshot> {
@@ -1137,6 +1180,18 @@ impl SoloistManager {
         if is_running || self.closing.load(Ordering::SeqCst) {
             return;
         }
+        // Publish the new attempt before returning the HTTP response, even if the
+        // supervisor has not been scheduled yet.
+        self.mutate(|s| {
+            s.eq_status = EqStatus::initial();
+            s.phase = SoloistPhase::Starting;
+            s.playback = SoloistPlaybackSnapshot::default();
+            s.pairing_mode = None;
+            s.pairing_attempt = 0;
+            s.error = None;
+            s.error_code = None;
+        })
+        .await;
         let (stop_tx, stop_rx) = watch::channel(false);
         let mgr = Arc::clone(self);
         let task = tokio::spawn(async move {
@@ -1169,16 +1224,6 @@ impl SoloistManager {
 
     async fn restart_supervisor_locked(self: &Arc<Self>) {
         self.stop_supervisor_locked().await;
-        if !self.closing.load(Ordering::SeqCst) {
-            self.mutate(|s| {
-                if s.supported && s.settings.enabled && s.has_key {
-                    s.eq_status = EqStatus::initial();
-                    s.phase = SoloistPhase::Starting;
-                    s.playback = SoloistPlaybackSnapshot::default();
-                }
-            })
-            .await;
-        }
         self.ensure_running_locked().await;
     }
 
@@ -1226,10 +1271,20 @@ impl SoloistManager {
         hub_active
     }
 
-    /// After a restart, restores what was playing (or paused) here before the restart, or
-    /// re-selects the player if it was active without a loaded track. Never steals playback if
-    /// another device became active in the meantime, and never activates on a cold start.
-    async fn reclaim_after_restart(self: Arc<Self>, device_id: String) {
+    /// An explicit enable is a request to use this player. The same guard as on
+    /// restart checks for another active device again immediately before activation.
+    /// A remote server has no local hub to check, so leave that choice to the user.
+    async fn select_after_setup(&self) {
+        if let Some(hub) = self.player_hub.read().await.clone()
+            && hub.snapshot().await.active_device_id.is_none()
+        {
+            self.reclaim_on_start.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Select after setup or restore what played here before a restart. Never steal
+    /// playback from another device or activate on an ordinary cold start.
+    async fn select_after_login(self: Arc<Self>, device_id: String) {
         self.reclaim_on_login(&device_id, Duration::from_secs(2))
             .await;
     }
@@ -1563,6 +1618,13 @@ impl SoloistManager {
                     self.note(&format!("Starting again in {} s: {err:#}", wait.as_secs()));
                     self.mutate(|s| {
                         s.phase = SoloistPhase::Starting;
+                        s.pairing_mode = None;
+                        s.pairing_attempt = 0;
+                        s.error_code = Some("restarting".into());
+                        s.error = Some(format!(
+                            "The player didn’t respond. Retrying in {} seconds (retry {stops} of {}).",
+                            wait.as_secs(), RETRY_AFTER.len()
+                        ));
                         s.playback = SoloistPlaybackSnapshot::default();
                     })
                     .await;
@@ -1630,6 +1692,9 @@ impl SoloistManager {
         self.mutate(|s| {
             s.phase = SoloistPhase::Starting;
             s.playback = SoloistPlaybackSnapshot::default();
+            s.pairing_mode = None;
+            s.pairing_attempt = 0;
+            s.device_id = None;
             s.version = Some(build.version.clone());
             s.expires_at = Some(build.expires_at());
             s.days_remaining = Some(build.days_remaining(install::now()));
@@ -1711,7 +1776,7 @@ impl SoloistManager {
 
         // Spawn log reader tasks for stdout & stderr to parse stream quality & ZeroConf port,
         // and write redacted logs to `<data>/soloist-output.log`.
-        let (zc_tx, mut zc_rx) = watch::channel::<Option<u16>>(None);
+        let (zc_tx, zc_rx) = watch::channel::<Option<u16>>(None);
         let last_words = LastWords::default();
         let (log_stream_tx, mut log_stream_rx) =
             tokio::sync::mpsc::unbounded_channel::<quality::LogStream>();
@@ -1796,15 +1861,8 @@ impl SoloistManager {
 
         install::adopt(builds, build).await?;
         self.client.set_port(Some(port));
-        // Pre-populate device_id if already known from an earlier run so local commands work immediately.
-        if let Some(existing_id) = read_device_id(data) {
-            self.client.set_device_id(Some(existing_id.clone()));
-            self.mutate(|s| {
-                s.device_id = Some(existing_id);
-            })
-            .await;
-        }
-
+        // An existing .device_id does not mean this process has signed in.
+        // Do not route a song to it until Soloist confirms the account.
         let mut clock = ServerClock::default();
         let mut unproven = true;
         let mut played = false;
@@ -1812,7 +1870,18 @@ impl SoloistManager {
         let mut active = false;
         let mut player_idle = true;
         let mut claim_spawned = false;
-        let mut auto_pair_tried = false;
+        let mut needs_pairing = false;
+        let mut waiting_for_id = None;
+        let name = &settings.device_name;
+        let sign_in = |session: Session, port| async move {
+            pairing::auto_pair(&self.http, &session, port, name).await
+        };
+        let pairing = self.pair_player(&zc_rx, &sign_in);
+        tokio::pin!(pairing);
+        let auth_started = Instant::now();
+        let mut auth_poll = tokio::time::interval(Duration::from_secs(1));
+        auth_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        auth_poll.reset();
         let mut quality_synced = false;
         let mut quality_tries = 0;
         let mut quality_due = Instant::now();
@@ -1827,7 +1896,7 @@ impl SoloistManager {
         let mut last_reconnect: Option<Instant> = None;
         let mut tick = tokio::time::interval(Duration::from_secs(15));
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        let mut device_poll = tokio::time::interval(Duration::from_secs(2));
+        let mut device_poll = tokio::time::interval(Duration::from_millis(500));
         device_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let quality_poke = Arc::clone(&self.quality_poke);
 
@@ -1908,37 +1977,39 @@ impl SoloistManager {
                         heard = Some(log_stream);
                     }
                 }
-                Ok(()) = zc_rx.changed(), if !logged_in && !auto_pair_tried => {
-                    let zc_port = *zc_rx.borrow();
-                    if let Some(zc_port) = zc_port {
-                        auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name, &mut helpers).await;
+                // This future belongs to one signed-out interval. It is cancelled on login
+                // or child exit, so an old timeout can never override a later success.
+                _ = &mut pairing, if needs_pairing => unreachable!(),
+                _ = auth_poll.tick(), if !logged_in => {
+                    if !needs_pairing && auth_started.elapsed() >= PAIR_INPUT_WAIT {
+                        break Err(anyhow::anyhow!("The player did not report its sign-in status."));
                     }
+                    reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_auth_state"})).await?;
                 }
                 _ = quality_poke.notified() => {
                     quality_tries = 0;
                     quality_due = Instant::now();
-                    let zc_port = *zc_rx.borrow();
-                    if !logged_in && !auto_pair_tried
-                        && let Some(zc_port) = zc_port
-                    {
-                        auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name, &mut helpers).await;
-                    }
                 }
-                _ = device_poll.tick(), if self.state.read().await.device_id.is_none() => {
+                _ = device_poll.tick(), if logged_in && self.client.device_id().is_none() => {
                     if let Some(dev_id) = read_device_id(data) {
+                        waiting_for_id = None;
                         self.client.set_device_id(Some(dev_id.clone()));
                         self.mutate(|s| {
                             s.device_id = Some(dev_id.clone());
                         }).await;
-                        if logged_in && !claim_spawned && self.has_pending_reclaim() {
+                        if !claim_spawned && self.has_pending_reclaim() {
                             claim_spawned = true;
-                            helpers.spawn(Arc::clone(self).reclaim_after_restart(dev_id));
+                            helpers.spawn(Arc::clone(self).select_after_login(dev_id));
+                        } else {
+                            self.finish_starting().await;
                         }
+                    } else if waiting_for_id.is_some_and(|since: Instant| since.elapsed() >= PAIR_INPUT_WAIT) {
+                        break Err(anyhow::anyhow!("The player signed in but did not report its device ID."));
                     }
                 }
                 _ = tick.tick() => {
-                    reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_auth_state"})).await?;
                     if logged_in {
+                        reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_auth_state"})).await?;
                         reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_state"})).await?;
                     }
                     if unproven && started.elapsed() >= install::TRIAL {
@@ -2039,12 +2110,13 @@ impl SoloistManager {
                                     }
                                     // Stay in `Starting` while reclaiming after a restart so the
                                     // UI transitions straight back to active without flickering.
-                                    s.phase = if !active && will_reclaim {
+                                    s.phase = if known_device_id.is_none() || (!active && will_reclaim) {
                                         SoloistPhase::Starting
                                     } else {
                                         SoloistPhase::Ready
                                     };
                                     s.pairing_mode = None;
+                                    s.pairing_attempt = 0;
                                     s.error = None;
                                     s.error_code = None;
                                 } else if !auth {
@@ -2052,15 +2124,16 @@ impl SoloistManager {
                                         logged_in = false;
                                         became_logged_out = true;
                                     }
+                                    needs_pairing = true;
+                                    s.device_id = None;
                                     if s.phase != SoloistPhase::Pairing {
                                         s.phase = SoloistPhase::Pairing;
-                                        if s.pairing_mode.is_none() {
-                                            s.pairing_mode = Some("manual".to_string());
-                                        }
+                                        s.pairing_mode = Some("auto".into());
+                                        s.pairing_attempt = 0;
                                     }
                                 }
                             }
-                            if logged_in && active && s.phase == SoloistPhase::Starting {
+                            if logged_in && active && s.device_id.is_some() && s.phase == SoloistPhase::Starting {
                                 s.phase = SoloistPhase::Ready;
                             }
                             if matches!(kind, "playback_state" | "playback_changed") {
@@ -2082,25 +2155,23 @@ impl SoloistManager {
                         self.client.set_active(active);
 
                         if became_logged_in {
+                            needs_pairing = false;
+                            waiting_for_id = known_device_id.is_none().then(Instant::now);
+                            pairing.set(self.pair_player(&zc_rx, &sign_in));
                             if let Some(dev_id) = known_device_id {
                                 self.client.set_device_id(Some(dev_id.clone()));
                                 if will_reclaim {
                                     claim_spawned = true;
-                                    helpers.spawn(Arc::clone(self).reclaim_after_restart(dev_id));
+                                    helpers.spawn(Arc::clone(self).select_after_login(dev_id));
                                 }
                             }
                             reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "get_state"})).await?;
                         } else if became_logged_out {
                             claim_spawned = false;
-                            auto_pair_tried = false;
+                            self.client.set_device_id(None);
                             quality_synced = false;
                             quality_tries = 0;
                             quality_due = Instant::now();
-                        } else if !logged_in && !auto_pair_tried {
-                            let zc_port = *zc_rx.borrow();
-                            if let Some(zc_port) = zc_port {
-                                auto_pair_tried = self.try_auto_pair(zc_port, &settings.device_name, &mut helpers).await;
-                            }
                         }
 
                         if became_playing && unproven {
@@ -2183,56 +2254,105 @@ impl SoloistManager {
         outcome
     }
 
-    /// Returns `true` if a valid Spotify session was available and automatic pairing was dispatched.
-    async fn try_auto_pair(
-        self: &Arc<Self>,
-        zc_port: u16,
-        device_name: &str,
-        helpers: &mut JoinSet<()>,
-    ) -> bool {
-        let session = self.session.read().await.clone();
-        let Some(session) = session.filter(|s| !s.is_invalid()) else {
-            self.mutate(|s| {
-                if !s.playback.logged_in {
-                    s.phase = SoloistPhase::Pairing;
-                    s.pairing_mode = Some("manual".to_string());
-                }
-            })
-            .await;
-            return false;
-        };
+    /// Polled alongside the socket only after an explicit signed-out auth_state.
+    /// The local listener and the Spotify session can come up in either order.
+    async fn pair_player<F: Future<Output = Result<()>>>(
+        &self,
+        port: &watch::Receiver<Option<u16>>,
+        sign_in: &impl Fn(Session, u16) -> F,
+    ) -> ! {
+        loop {
+            tokio::select! {
+                biased;
+                _ = self.retry_pair.notified() => {},
+                _ = self.try_pairing(port, sign_in) => self.retry_pair.notified().await,
+            }
+            self.set_pairing(0, None).await;
+        }
+    }
 
+    async fn try_pairing<F: Future<Output = Result<()>>>(
+        &self,
+        port: &watch::Receiver<Option<u16>>,
+        sign_in: &impl Fn(Session, u16) -> F,
+    ) {
+        let mut fallback = None;
+        let mut waiting = tokio::time::Instant::now();
+        let mut deadline = None;
+        let mut tries = 0;
+        loop {
+            let session = self
+                .session
+                .read()
+                .await
+                .clone()
+                .filter(|s| !s.is_invalid());
+            let zc = *port.borrow();
+            let (Some(port), Some(session)) = (zc, session) else {
+                if self.remote_server && zc.is_some() {
+                    // The Spotify session stays on the server. Retrying locally cannot use it.
+                    self.set_pairing(0, Some("remote_server")).await;
+                    return;
+                }
+                if waiting.elapsed() >= PAIR_INPUT_WAIT {
+                    let reason = if zc.is_none() { "no_listener" } else { "no_session" };
+                    if fallback != Some(reason) {
+                        self.note(&format!("Waiting for player sign-in: {reason}"));
+                        self.set_pairing(0, Some(reason)).await;
+                        fallback = Some(reason);
+                    }
+                }
+                // A late session or port can still finish setup without user intervention.
+                tokio::time::sleep(Duration::from_millis(if fallback.is_some() { 1000 } else { 200 })).await;
+                continue;
+            };
+            fallback = None;
+            tries += 1;
+            self.set_pairing(tries, None).await;
+            let until =
+                *deadline.get_or_insert_with(|| tokio::time::Instant::now() + PAIR_ATTEMPT_BUDGET);
+            match tokio::time::timeout_at(until, sign_in(session, port)).await {
+                Err(_) => {
+                    self.note("Timed out signing the player in automatically.");
+                    break;
+                }
+                Ok(Ok(())) => {
+                    // addUser accepted the request. Only auth_state confirms the login.
+                    tokio::time::sleep_until(
+                        until.min(tokio::time::Instant::now() + PAIRED_WITHIN),
+                    )
+                    .await;
+                    self.note("The player accepted sign-in but has not confirmed it.");
+                }
+                Ok(Err(err)) => {
+                    self.note(&format!(
+                        "Could not pair the player (attempt {tries}): {err:#}"
+                    ));
+                    if let Some(reason) = pairing::rejection(&err) {
+                        self.set_pairing(0, Some(reason)).await;
+                        return;
+                    }
+                }
+            }
+            let delay = Duration::from_secs(tries.into());
+            if tries == 3 || tokio::time::Instant::now() + delay >= until {
+                break;
+            }
+            tokio::time::sleep(delay).await;
+            waiting = tokio::time::Instant::now();
+        }
+        self.set_pairing(0, Some("unconfirmed")).await;
+    }
+
+    async fn set_pairing(&self, attempt: u8, reason: Option<&str>) {
         self.mutate(|s| {
-            if !s.playback.logged_in {
-                s.phase = SoloistPhase::Pairing;
-                s.pairing_mode = Some("auto".to_string());
+            if s.phase == SoloistPhase::Pairing {
+                s.pairing_mode = Some(if reason.is_some() { "manual" } else { "auto" }.into());
+                s.error_code = reason.map(str::to_owned);
+                s.pairing_attempt = attempt;
             }
         })
         .await;
-
-        let http = self.http.clone();
-        let name = device_name.to_string();
-        let mgr = Arc::clone(self);
-        helpers.spawn(async move {
-            match pairing::auto_pair(&http, &session, zc_port, &name).await {
-                Ok(()) => {
-                    // The player took it, but Spotify can still refuse it.
-                    tokio::time::sleep(PAIRED_WITHIN).await;
-                    if mgr.state.read().await.playback.logged_in {
-                        return;
-                    }
-                    mgr.note("The player was paired, but did not sign in.");
-                }
-                Err(err) => mgr.note(&format!("Could not pair the player: {err:#}")),
-            }
-            mgr.mutate(|s| {
-                if !s.playback.logged_in && s.phase == SoloistPhase::Pairing {
-                    s.pairing_mode = Some("manual".to_string());
-                }
-            })
-            .await;
-        });
-        true
     }
 
     async fn push_to_player_hub(&self, snap: &SoloistStateSnapshot) {
@@ -2534,6 +2654,7 @@ fn demo_state() -> SoloistStateSnapshot {
         has_key: true,
         phase: SoloistPhase::Ready,
         pairing_mode: None,
+        pairing_attempt: 0,
         settings,
         eq_status: EqStatus::Routed,
         device_id: Some("demo-soloist-device".to_string()),
@@ -2657,6 +2778,169 @@ mod tests {
         install::write_private_atomic(&soloist_data_dir(&root).join(".device_id"), b"id").unwrap();
         let manager = SoloistManager::new(dir.clone(), dir.join("history.db"));
         (dir, manager)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pairing_waits_for_session_retries_then_stops_on_login() {
+        let (dir, manager) = turned_off_with_a_key();
+        manager
+            .mutate(|s| {
+                s.phase = SoloistPhase::Pairing;
+                s.pairing_mode = Some("auto".into());
+                s.pairing_attempt = 0;
+            })
+            .await;
+        let (tx, rx) = watch::channel(None);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let pairing = tokio::spawn({
+            let manager = manager.clone();
+            let attempts = attempts.clone();
+            async move {
+                manager
+                    .pair_player(&rx, &|_, port| {
+                        let attempts = &attempts;
+                        async move {
+                            assert_eq!(port, 1234);
+                            let n = attempts.fetch_add(1, Ordering::SeqCst);
+                            ensure!(n > 0, "temporary local failure");
+                            Ok(())
+                        }
+                    })
+                    .await;
+            }
+        });
+        tokio::task::yield_now().await;
+        tx.send(Some(1234)).unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(manager.snapshot().await.pairing_attempt, 0);
+        assert_eq!(
+            manager.snapshot().await.pairing_mode.as_deref(),
+            Some("auto")
+        );
+        *manager.session.write().await = Some(Session::new(Default::default(), None));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(manager.snapshot().await.pairing_attempt, 2);
+        // The socket cancels this future as soon as it receives a signed-in auth_state.
+        pairing.abort();
+        let _ = pairing.await;
+        tokio::time::sleep(PAIRED_WITHIN * 4).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_ne!(
+            manager.snapshot().await.pairing_mode.as_deref(),
+            Some("manual")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_sign_in_has_one_deadline_for_all_attempts() {
+        let (dir, manager) = turned_off_with_a_key();
+        manager.mutate(|s| s.phase = SoloistPhase::Pairing).await;
+        *manager.session.write().await = Some(Session::new(Default::default(), None));
+        let (_tx, rx) = watch::channel(Some(1234));
+        let started = tokio::time::Instant::now();
+        manager
+            .try_pairing(&rx, &|_, _| async {
+                tokio::time::sleep(Duration::from_secs(16)).await;
+                anyhow::bail!("timed out")
+            })
+            .await;
+        assert!(started.elapsed() <= PAIR_ATTEMPT_BUDGET + Duration::from_millis(5));
+        assert_eq!(
+            manager.snapshot().await.pairing_mode.as_deref(),
+            Some("manual")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_waits_only_for_the_local_listener() {
+        let (dir, _) = turned_off_with_a_key();
+        let manager = SoloistManager::for_desktop(dir.clone(), dir.join("history.db"), true);
+        manager.mutate(|s| s.phase = SoloistPhase::Pairing).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+        let start = tokio::time::Instant::now();
+        manager.try_pairing(&rx, &|_, _| async { panic!("no local session") }).await;
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let state = manager.retry_pairing().await;
+        assert_eq!(state.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(state.error_code.as_deref(), Some("remote_server"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn retry_returns_starting_instead_of_the_previous_error() {
+        let (dir, manager) = turned_off_with_a_key();
+        manager.attach_player_hub(Arc::new(PlayerHub::new(false))).await;
+        manager.mutate(|s| {
+            s.supported = true;
+            s.settings.enabled = true;
+            s.phase = SoloistPhase::Error;
+            s.error = Some("failed".into());
+            s.error_code = Some(NO_DOWNLOAD.into());
+        }).await;
+        let state = manager.update_settings(SoloistSettingsPatch {
+            enabled: Some(true),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(state.phase, SoloistPhase::Starting);
+        assert!(state.error.is_none() && state.error_code.is_none());
+        assert!(manager.has_pending_reclaim());
+        // Stop before yielding to the new supervisor. No real download in this test.
+        manager.runtime.lock().await.task.take().unwrap().abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn manual_pairing_is_a_fallback_and_retry_keeps_device_data() {
+        let (dir, manager) = turned_off_with_a_key();
+        manager
+            .mutate(|s| {
+                s.phase = SoloistPhase::Pairing;
+                s.pairing_mode = Some("auto".into());
+                s.pairing_attempt = 0;
+            })
+            .await;
+        let (_tx, rx) = watch::channel(Some(1234));
+        let worker = manager.clone();
+        let task = tokio::spawn(async move {
+            worker
+                .pair_player(&rx, &|_, _| async { anyhow::bail!("temporary failure") })
+                .await;
+        });
+        tokio::time::sleep(PAIR_INPUT_WAIT + Duration::from_secs(1)).await;
+        assert_eq!(
+            manager.snapshot().await.pairing_mode.as_deref(),
+            Some("manual")
+        );
+        assert_eq!(manager.snapshot().await.error_code.as_deref(), Some("no_session"));
+        let after = manager.retry_pairing().await;
+        assert_eq!(after.pairing_mode.as_deref(), Some("auto"));
+        assert_eq!(after.error_code, None);
+        assert_eq!(
+            read_device_id(&soloist_data_dir(&manager.root_dir)).as_deref(),
+            Some("id")
+        );
+        *manager.session.write().await = Some(Session::new(Default::default(), None));
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(
+            manager.snapshot().await.pairing_mode.as_deref(),
+            Some("manual")
+        );
+        task.abort();
+        let _ = task.await;
+        manager
+            .mutate(|s| {
+                s.phase = SoloistPhase::Ready;
+                s.playback.logged_in = true;
+                s.pairing_mode = None;
+                s.pairing_attempt = 0;
+            })
+            .await;
+        assert!(manager.retry_pairing().await.playback.logged_in);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -2875,7 +3159,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reclaim_on_login_only_activates_after_restart_when_no_other_device_is_active() {
+    async fn explicit_setup_can_activate_an_idle_player_but_cold_start_cannot() {
         let (port, commands, server) = spawn_mock_activate_server().await;
         let (dir, manager) = turned_off_with_a_key();
         let hub = Arc::new(PlayerHub::new(false));
@@ -2905,6 +3189,10 @@ mod tests {
         assert!(commands.lock().unwrap().is_empty());
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
 
+        // An explicit setup schedules activation, but another device can take over meanwhile.
+        manager.select_after_setup().await;
+        assert!(manager.has_pending_reclaim());
+
         // 2. Restart while another device took over -> must NOT steal playback.
         hub.publish(crate::spotify::PlayerSnapshot {
             connected: true,
@@ -2923,7 +3211,6 @@ mod tests {
                 s.playback.is_active = false;
             })
             .await;
-        manager.reclaim_on_start.store(true, Ordering::SeqCst);
 
         manager
             .reclaim_on_login("here", Duration::from_millis(20))
@@ -2932,7 +3219,7 @@ mod tests {
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
         assert!(!manager.reclaim_on_start.load(Ordering::SeqCst));
 
-        // 3. Restart from active-idle state with no other active device -> reclaims cleanly.
+        // 3. Explicit setup with no other active device -> activates cleanly.
         hub.publish(crate::spotify::PlayerSnapshot {
             connected: true,
             active_device_id: None,
@@ -2947,7 +3234,7 @@ mod tests {
                 s.playback.is_active = false;
             })
             .await;
-        manager.reclaim_on_start.store(true, Ordering::SeqCst);
+        manager.select_after_setup().await;
 
         manager
             .reclaim_on_login("here", Duration::from_millis(20))

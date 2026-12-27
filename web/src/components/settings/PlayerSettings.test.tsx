@@ -111,9 +111,56 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('PlayerSettings', () => {
+  it('distinguishes automatic sign-in from a fallback that needs action', async () => {
+    const status = baseSnapshot({ has_key: true, phase: 'pairing', pairing_mode: 'auto', pairing_attempt: 1 });
+    mockUseSoloist.mockReturnValue(makeHook({ status }));
+    await act(async () => root.render(<PlayerSettings />));
+    expect(container.querySelector('[role=progressbar]')?.getAttribute('aria-label')).toBe('Signing in to Spotify');
+    expect(container.textContent).toContain('keep the Spotify app closed');
+    expect(container.textContent).not.toContain('device list');
+
+    const updateSettings = vi.fn().mockResolvedValue(true);
+    mockUseSoloist.mockReturnValue(makeHook({
+      updateSettings,
+      status: { ...status, pairing_mode: 'manual', error_code: 'no_listener' },
+    }));
+    await act(async () => root.render(<PlayerSettings />));
+    expect(container.querySelector('[role=progressbar]')).toBeNull();
+    expect(container.textContent).not.toContain('device list');
+    const restart = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Restart player');
+    await act(async () => restart!.click());
+    expect(updateSettings).toHaveBeenCalledWith({ enabled: true });
+  });
+
+  it('sets up playback from the clipboard only when asked and keeps replacement manual', async () => {
+    const key = 'spak_' + 'A1b2'.repeat(8);
+    const readText = vi.fn().mockResolvedValue(key);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { readText } });
+    const saveKey = vi.fn().mockResolvedValue(true);
+    mockUseSoloist.mockReturnValue(makeHook({ saveKey }));
+    await act(async () => root.render(<PlayerSettings />));
+    const button = (label: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent === label);
+    expect(readText).not.toHaveBeenCalled();
+    await act(async () => button('Paste & Play')!.click());
+    expect(saveKey).toHaveBeenCalledWith(key, true);
+    expect(saveKey).toHaveBeenCalledOnce();
+
+    mockUseSoloist.mockReturnValue(makeHook({
+      saveKey,
+      status: baseSnapshot({ phase: 'ready', has_key: true }),
+    }));
+    await act(async () => root.render(<PlayerSettings />));
+    await act(async () => button('Replace')!.click());
+    expect(button('Paste & Play')).toBeUndefined();
+    expect(button('Save')?.disabled).toBe(true);
+    expect(readText).toHaveBeenCalledOnce();
+  });
+
   it('says how to get a key while there is none, and saves it', async () => {
     const saveKey = vi.fn().mockResolvedValue(true);
     mockUseSoloist.mockReturnValue(makeHook({ saveKey }));
@@ -122,7 +169,7 @@ describe('PlayerSettings', () => {
     await settle();
 
     expect(container.textContent).toContain('Get your key');
-    expect(container.textContent).toContain('Open the page at Spotify');
+    expect(container.textContent).toContain('Get my Soloist key');
 
     const input = container.querySelector('input[type="password"]') as HTMLInputElement;
     expect(input).not.toBeNull();

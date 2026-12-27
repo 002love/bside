@@ -396,11 +396,51 @@ describe('PlayerBar', () => {
     expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
 
     const idleBtn = [...container.querySelectorAll('button')].find(
-      (el) => el.textContent?.trim() === 'play in bside',
+      (el) => el.textContent?.startsWith('Play in bside'),
     );
     expect(idleBtn).toBeTruthy();
     act(() => idleBtn!.click());
     expect(onOpenPlayerSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps sign-in visible in Devices alongside a phone', () => {
+    soloistStatus = { available: true, supported: true, has_key: true, phase: 'pairing', pairing_mode: 'auto' };
+    const onOpenPlayerSettings = vi.fn();
+    render({ onOpenPlayerSettings });
+    click('Spotify devices');
+    const first = popover('Spotify Connect devices')!.querySelector('button')!;
+    expect(first.textContent).toContain('Signing in to Spotify');
+    act(() => first.click());
+    expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
+  });
+
+  it('lets a listener finish manual pairing from the idle bar', () => {
+    soloistStatus = { available: true, supported: true, has_key: true, phase: 'pairing', pairing_mode: 'manual' };
+    player = { ...player, track: null, activeDevice: null, devices: [], isPlaying: false };
+    const onSetupPlayback = vi.fn();
+    render({ onSetupPlayback });
+    click('Finish setup');
+    expect(onSetupPlayback).toHaveBeenCalledOnce();
+  });
+
+  it('puts this computer first even if another device is playing', () => {
+    soloistStatus = { available: true, supported: true, has_key: false, phase: 'disabled' };
+    const onSetupPlayback = vi.fn();
+    render({ onSetupPlayback });
+    click('Spotify devices');
+    const first = popover('Spotify Connect devices')!.querySelector('button')!;
+    expect(first.textContent).toContain('This computer · bside');
+    act(() => first.click());
+    expect(onSetupPlayback).toHaveBeenCalledOnce();
+  });
+
+  it('makes Play open setup when there is nowhere to play', () => {
+    soloistStatus = { available: true, supported: true, has_key: false, phase: 'disabled' };
+    player = { ...player, track: null, activeDevice: null, devices: [], isPlaying: false };
+    const onSetupPlayback = vi.fn();
+    render({ onSetupPlayback });
+    click('Set up playback');
+    expect(onSetupPlayback).toHaveBeenCalledOnce();
   });
 
   it('offers the built-in player in the Jam strip when no device is open', () => {

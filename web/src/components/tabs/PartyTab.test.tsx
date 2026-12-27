@@ -312,7 +312,7 @@ describe('the room', () => {
     player.activeDevice = null;
     soloist.status = { available: true, supported: true, has_key: false, phase: 'needs_key' };
     await show(PARTY);
-    await click('play right inside bside');
+    await click('Play right inside bside');
     expect(onOpenPlayerSettings).toHaveBeenCalledOnce();
   });
 });

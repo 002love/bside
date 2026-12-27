@@ -14,7 +14,6 @@ import {
   ArrowRight,
   Check,
   Copy,
-  Disc3,
   Headphones,
   Loader2,
   QrCode,
@@ -150,13 +149,22 @@ export function WelcomeStep({
   /** Set where bside can also be the one on a server. */
   onServer?: () => void;
 }) {
+  const { status } = useSoloist();
+  const canPlayHere = status?.available && status.supported && !status.demo;
+  const title = returning
+    ? 'Back to your friends'
+    : canPlayHere
+      ? 'Your music and your friends, in one place'
+      : 'See what your friends are playing';
   return (
-    <Step title={returning ? 'Back to your friends' : 'See what your friends are playing'}>
+    <Step title={title}>
       {[
         <Lead key="lead">
           {returning
             ? 'Everything recorded so far is still here. Sign in and live activity picks up again.'
-            : 'bside shows who is listening right now, plays along with them in sync, and remembers every song.'}
+            : canPlayHere
+              ? 'Play music right in bside with the Spotify app closed. See what your friends are playing and listen along in sync.'
+              : 'bside shows who is listening right now, plays along with them in sync, and remembers every song.'}
         </Lead>,
         <div key="action" className="mt-9">
           {signIn.linkError ? (
@@ -438,7 +446,7 @@ const IDEAS = [
   {
     icon: Headphones,
     title: 'Listen along',
-    text: 'Press it on a friend’s card and your Spotify plays the same song at the same moment.',
+    text: 'Press it on a friend’s card to hear the same song at the same moment.',
   },
   {
     icon: QrCode,
@@ -459,29 +467,9 @@ const RUNS_BY_ITSELF = {
   text: 'It starts with your computer and remembers songs in the background. You can turn that off in Settings. Your stats, history and taste match fill in over the next few days.',
 };
 
-const BUILT_IN_PLAYER = {
-  icon: Disc3,
-  title: 'Music from bside itself',
-  text: 'bside can play in up to lossless quality, without Spotify open. Set it up now, or later in Settings → Player.',
-};
-
-export function StartStep({
-  onDone,
-  onSetupPlayer,
-}: {
-  onDone: () => void;
-  onSetupPlayer?: () => void;
-}) {
+export function StartStep({ onDone }: { onDone: () => void }) {
   const { status } = useAutostart();
-  const soloist = useSoloist(true);
-  const canSetUpPlayer = Boolean(
-    soloist.status?.available && soloist.status.supported && !soloist.status.has_key,
-  );
-  const ideas = [
-    ...IDEAS,
-    ...(canSetUpPlayer ? [BUILT_IN_PLAYER] : []),
-    status?.enabled ? RUNS_BY_ITSELF : KEEP_RUNNING,
-  ];
+  const ideas = [...IDEAS, status?.enabled ? RUNS_BY_ITSELF : KEEP_RUNNING];
   return (
     <Step title="Good to know">
       {[
@@ -498,9 +486,6 @@ export function StartStep({
         )),
         <div key="action" className="mt-10 flex flex-wrap items-center gap-3">
           <PrimaryButton onClick={onDone}>Open bside</PrimaryButton>
-          {canSetUpPlayer && onSetupPlayer && (
-            <SecondaryButton onClick={onSetupPlayer}>Set up player</SecondaryButton>
-          )}
         </div>,
       ]}
     </Step>

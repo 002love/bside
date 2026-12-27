@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
+import { useSoloist } from '@/hooks/useSoloist';
+import { needsPlaybackSetup } from '@/lib/playbackSetup';
+import { PlaybackStep } from '@/components/onboarding/PlaybackStep';
 import { LookStep } from '@/components/onboarding/LookStep';
 import { RecordStage } from '@/components/onboarding/RecordStage';
 import { ServerStep } from '@/components/onboarding/ServerStep';
@@ -33,10 +36,9 @@ export interface OnboardingProps {
   hasArchive: boolean;
   onConnected: () => void;
   onClose: () => void;
-  onSetupPlayer?: () => void;
 }
 
-/** The first thing people see: sign in to Spotify, meet your friends, choose a look, open the app. */
+/** The first thing people see: sign in to Spotify, meet your friends, set up playback, choose a look, open the app. */
 export function Onboarding({ open, ...props }: OnboardingProps) {
   if (typeof document === 'undefined') return null;
   return createPortal(
@@ -50,10 +52,11 @@ function OnboardingScreen({
   hasArchive,
   onConnected,
   onClose,
-  onSetupPlayer,
 }: Omit<OnboardingProps, 'open'>) {
   const [signInStep, setSignInStep] = useState<SignInStep>('welcome');
-  const [connectedStep, setConnectedStep] = useState<'friends' | 'look' | 'ideas'>('friends');
+  const [connectedStep, setConnectedStep] = useState<'friends' | 'playback' | 'look' | 'ideas'>(
+    'friends',
+  );
   // Phones have a layout of their own.
   const canChooseLook = useMatches(DESKTOP);
   // Signing in starts filling the archive, so what it was before that is what counts.
@@ -67,6 +70,7 @@ function OnboardingScreen({
     }, [hasArchive, onConnected]),
   );
   const { connected } = signIn;
+  const { status: player } = useSoloist(connected && connectedStep === 'friends');
   const remote = !isSameMachine(bsideHostname());
   const canClose = !connected && returning;
   const password = usePassword();
@@ -104,7 +108,11 @@ function OnboardingScreen({
     : askForPassword
       ? 'password'
       : signInStep;
-  const long = step === 'paste' || step === 'ideas' || (step === 'friends' && found.kind === 'none');
+  const long =
+    step === 'paste' ||
+    step === 'playback' ||
+    step === 'ideas' ||
+    (step === 'friends' && found.kind === 'none');
 
   return (
     <StartScreen
@@ -170,8 +178,15 @@ function OnboardingScreen({
             signIn={signIn}
             found={found}
             returning={returning}
-            onNext={returning ? onClose : () => setConnectedStep('look')}
+            onNext={
+              returning
+                ? onClose
+                : () => setConnectedStep(needsPlaybackSetup(player) ? 'playback' : 'look')
+            }
           />
+        )}
+        {step === 'playback' && (
+          <PlaybackStep key="playback" onNext={() => setConnectedStep('look')} />
         )}
         {step === 'look' && (
           <LookStep
@@ -181,9 +196,7 @@ function OnboardingScreen({
             onNext={() => setConnectedStep('ideas')}
           />
         )}
-        {step === 'ideas' && (
-          <StartStep key="ideas" onDone={onClose} onSetupPlayer={onSetupPlayer} />
-        )}
+        {step === 'ideas' && <StartStep key="ideas" onDone={onClose} />}
       </AnimatePresence>
     </StartScreen>
   );

@@ -27,6 +27,29 @@ struct ZeroConfInfo {
     challenge: String,
 }
 
+#[derive(Debug)]
+struct Declined(reqwest::StatusCode);
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Spotify declined player sign-in ({})", self.0)
+    }
+}
+
+impl std::error::Error for Declined {}
+
+/// Network and local startup failures can clear. Repeating a rejected authorization
+/// (including rate limiting) with the same session is not useful.
+pub(super) fn rejection(err: &anyhow::Error) -> Option<&'static str> {
+    let status = err.downcast_ref::<Declined>().map(|err| err.0)
+        .or_else(|| err.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status))?;
+    match status {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => Some("rate_limited"),
+        status if status.is_client_error() => Some("declined"),
+        _ => None,
+    }
+}
+
 /// Attempts to pair a running Soloist listening on ZeroConf HTTP `port` using `session`.
 pub async fn auto_pair(
     http: &reqwest::Client,
@@ -164,20 +187,11 @@ async fn mint_dpop_auth_code(
             .await?;
         let (retry_status, _, retry_body) = read_token_response(res).await?;
         if !retry_status.is_success() {
-            bail!(
-                "Spotify token-exchange failed ({retry_status}): {}",
-                retry_body
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-            );
+            return Err(Declined(retry_status).into());
         }
         retry_body
     } else if !status.is_success() {
-        bail!(
-            "Spotify token-exchange failed ({status}): {}",
-            body.get("error").and_then(Value::as_str).unwrap_or("unknown")
-        );
+        return Err(Declined(status).into());
     } else {
         body
     };
@@ -198,7 +212,11 @@ async fn read_token_response(
         .and_then(|h| h.to_str().ok())
         .map(str::to_string);
     let bytes = res.bytes().await?;
-    let body: Value = serde_json::from_slice(&bytes)?;
+    let body: Value = match serde_json::from_slice(&bytes) {
+        Ok(body) => body,
+        Err(_) if !status.is_success() => return Err(Declined(status).into()),
+        Err(err) => return Err(err.into()),
+    };
     Ok((status, nonce, body))
 }
 
@@ -234,11 +252,12 @@ async fn add_user(
         .form(&form)
         .send()
         .await?
+        .error_for_status()?
         .bytes()
         .await?;
     let v: Value = serde_json::from_slice(&bytes)?;
     if v["status"].as_i64() != Some(101) {
-        bail!("Soloist addUser returned: {v}");
+        bail!("Soloist addUser status: {:?}", v["status"].as_i64());
     }
     Ok(())
 }
@@ -367,6 +386,16 @@ fn pb_string(fnum: u8, s: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_temporary_failures_but_not_authorization_or_rate_limits() {
+        for code in [400, 401, 403, 429, 500, 503] {
+            let error = anyhow::Error::new(Declined(reqwest::StatusCode::from_u16(code).unwrap()))
+                .context("Token exchange failed");
+            assert_eq!(rejection(&error).is_none(), code >= 500);
+        }
+        assert!(rejection(&anyhow::anyhow!("local listener not ready")).is_none());
+    }
 
     #[test]
     fn dpop_proof_is_valid_three_part_jwt() {

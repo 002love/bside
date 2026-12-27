@@ -22,6 +22,8 @@ import { StartButtons } from '@/components/home/StartButtons';
 import { isFramed } from '@/components/jam/framed';
 import type { JamInvite } from '@/components/jam/JamDoor';
 import { useMatches } from '@/components/jam/useMatches';
+import { PlaybackInvitation } from '@/components/PlaybackInvitation';
+import type { PlaybackSetup } from '@/lib/playbackSetup';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { clearGlimpses } from '@/components/library/glimpse';
@@ -163,6 +165,9 @@ const NowPlayingFullscreen = lazy(() =>
 );
 const Onboarding = lazy(() =>
   import('@/components/onboarding/Onboarding').then((m) => ({ default: m.Onboarding })),
+);
+const PlaybackQuestion = lazy(() =>
+  import('@/components/onboarding/PlaybackQuestion').then((m) => ({ default: m.PlaybackQuestion })),
 );
 const LookQuestion = lazy(() =>
   import('@/components/onboarding/LookQuestion').then((m) => ({ default: m.LookQuestion })),
@@ -422,21 +427,39 @@ function AppShell() {
     void updates.loadNotes({ passive: false, force: true });
   }, [updates]);
 
-  const lookQuestion = useLookQuestion(
+  const [playbackSetup, setPlaybackSetup] = useState<{
+    request: PlaybackSetup;
+    account: string | null;
+  } | null>(null);
+  const playbackAccount = live.snapshot?.account_uri ?? live.snapshot?.account ?? null;
+  const openPlaybackSetup = useCallback((request: PlaybackSetup) => {
+    setNowPlayingOpen(false);
+    setPlaybackSetup({ request, account: playbackAccount });
+  }, [playbackAccount]);
+  const handleSetupPlayback = useCallback(() => openPlaybackSetup('setup'), [openPlaybackSetup]);
+  const closePlaybackSetup = useCallback(() => setPlaybackSetup(null), []);
+  if (playbackSetup) {
+    if (signedOutLocally || onboardingOpen || (playbackSetup.account && playbackAccount !== playbackSetup.account)) {
+      setPlaybackSetup(null);
+    } else if (!playbackSetup.account && playbackAccount) {
+      setPlaybackSetup({ ...playbackSetup, account: playbackAccount });
+    }
+  }
+  const canOfferPlayback =
     live.snapshot?.status === 'live' &&
-      startSettled &&
-      publicDemo === false &&
-      isDesktop &&
-      !onboardingOpen &&
-      !settingsOpen &&
-      !whatsNewOpen &&
-      !nowPlayingOpen &&
-      !lyricsPageOpen &&
-      !jamInvite &&
-      !jamLink,
-  );
+    startSettled &&
+    publicDemo === false &&
+    !signedOutLocally &&
+    !onboardingOpen &&
+    !playbackSetup &&
+    !settingsOpen &&
+    !whatsNewOpen &&
+    !jamInvite &&
+    !jamLink;
+  const canAskOnStart = canOfferPlayback && !nowPlayingOpen && !lyricsPageOpen;
+  const lookQuestion = useLookQuestion(canAskOnStart && isDesktop);
   const lookQuestionOpen = lookQuestion.isAsking && isDesktop;
-  const startScreenOpen = onboardingOpen || demoWelcomeOpen || lookQuestionOpen;
+  const startScreenOpen = onboardingOpen || demoWelcomeOpen || lookQuestionOpen || !!playbackSetup;
 
   const activeJamInvite = jamInvite ?? (jamLink ? { link: jamLink } : null);
   const jamDoorBlocked = startScreenOpen || !startSettled || settingsOpen;
@@ -506,20 +529,7 @@ function AppShell() {
     };
   }, [startSettled]);
 
-  useAutoWhatsNew(
-    live.snapshot?.status === 'live' &&
-      startSettled &&
-      publicDemo === false &&
-      !onboardingOpen &&
-      !settingsOpen &&
-      !whatsNewOpen &&
-      !nowPlayingOpen &&
-      !lyricsPageOpen &&
-      !jamInvite &&
-      !jamLink &&
-      !lookQuestionOpen,
-    openWhatsNew,
-  );
+  useAutoWhatsNew(canAskOnStart && !lookQuestionOpen, openWhatsNew);
 
   // Playing friends' current covers (the spotlight, the rows and Listen along switch
   // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
@@ -1259,10 +1269,6 @@ function AppShell() {
   );
   const handleOpenJamLink = useCallback((link: string | null) => setJamInvite({ link }), []);
   const handleCloseOnboarding = useCallback(() => setOnboardingOpen(false), []);
-  const handleSetupPlayerFromOnboarding = useCallback(() => {
-    setOnboardingOpen(false);
-    handleOpenPlayerSettings();
-  }, [handleOpenPlayerSettings]);
   const handleCloseJamDoor = useCallback(() => closeJamDoor(), [closeJamDoor]);
   const handleCloseDownload = useCallback(() => setDownloadOpen(false), []);
   const topRow = () => (
@@ -1499,7 +1505,7 @@ function AppShell() {
               avatarMap={avatarMap}
               onSelectPlaylist={handleSelectPlaylist}
               onOpenFriend={handleOpenFriend}
-              onOpenPlayerSettings={handleOpenPlayerSettings}
+              onOpenPlayerSettings={handleSetupPlayback}
             />
           </PageTransition>
         </PagePlace>
@@ -1513,7 +1519,7 @@ function AppShell() {
               party={partyHost}
               onExit={returnHomeFromRoom}
               onOpenLinks={handleOpenLinksSettings}
-              onOpenPlayerSettings={handleOpenPlayerSettings}
+              onOpenPlayerSettings={handleSetupPlayback}
             />
           </PageTransition>
         </PagePlace>
@@ -1527,7 +1533,7 @@ function AppShell() {
               onExit={returnHomeFromRoom}
               profile={visibleAccountProfile}
               onOpenLink={handleOpenJamLink}
-              onOpenPlayerSettings={handleOpenPlayerSettings}
+              onOpenPlayerSettings={handleSetupPlayback}
             />
           </PageTransition>
         </PagePlace>
@@ -1614,6 +1620,7 @@ function AppShell() {
               onSelectPlaylist={handleSelectPlaylist}
               onOpenListenAlong={handleOpenListenAlong}
               jam={jam}
+              onSetupPlayback={handleSetupPlayback}
               jamOpen={activeTab === 'jam' && !nowPlayingOpen}
               onOpenJam={openJam}
               onOpenPlayerSettings={handleOpenPlayerSettings}
@@ -1711,7 +1718,7 @@ function AppShell() {
                   onToggleLyrics={toggleNowPlayingLyrics}
                   side={nowPlayingSide}
                   canMove={canMoveInSong}
-                  onOpenPlayerSettings={handleOpenPlayerSettings}
+                  onOpenPlayerSettings={handleSetupPlayback}
                 />
               </Suspense>
             )}
@@ -1725,7 +1732,21 @@ function AppShell() {
                 hasArchive={friends.length > 0}
                 onConnected={handleSpotifyConnected}
                 onClose={handleCloseOnboarding}
-                onSetupPlayer={handleSetupPlayerFromOnboarding}
+              />
+            </Suspense>
+          )}
+          <PlaybackInvitation
+            canAsk={canAskOnStart && !lookQuestionOpen && !isRoom}
+            canPlay={canOfferPlayback && !lookQuestionOpen}
+            onOpen={openPlaybackSetup}
+          />
+          {playbackSetup && (
+            <Suspense fallback={START_FALLBACK}>
+              <PlaybackQuestion
+                request={playbackSetup.request}
+                profile={visibleAccountProfile}
+                friends={live.snapshot?.friends ?? []}
+                onClose={closePlaybackSetup}
               />
             </Suspense>
           )}

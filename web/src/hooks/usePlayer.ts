@@ -501,6 +501,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     async <T extends { player: PlayerSnapshot }>(
       actionName: string,
       executor: () => Promise<T>,
+      requested?: PlayCommandPayload,
     ): Promise<T | null> => {
       const seq = ++actionSeqRef.current;
       setPendingAction(actionName);
@@ -514,7 +515,16 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
         return res;
       } catch (err) {
         const apiError = toPlaybackApiError(err);
-        if (mountedRef.current) {
+        if (mountedRef.current && actionSeqRef.current === seq) {
+          if (
+            apiError.code === 'no_active_device' &&
+            requested &&
+            !requested.device_id &&
+            !requested.initially_paused &&
+            (requested.track_uri || requested.context_uri)
+          ) {
+            apiError.playRequest = requested;
+          }
           setError(apiError);
         }
         return null;
@@ -553,7 +563,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
   const play = useCallback(
     (payload?: PlayCommandPayload) =>
-      runCommand('play', () => apiPlay(payload)),
+      runCommand('play', () => apiPlay(payload), payload),
     [runCommand],
   );
 

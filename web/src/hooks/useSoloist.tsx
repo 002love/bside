@@ -13,6 +13,7 @@ import {
   checkSoloistUpdate,
   fetchSoloistDevices,
   fetchSoloistStatus,
+  isPlayerStarting,
   openSoloistDashboard,
   rePairSoloist,
   removeSoloistKey,
@@ -38,7 +39,7 @@ export interface UseSoloistResult {
   saveKey: (apiKey: string, enable?: boolean) => Promise<boolean>;
   removeKey: () => Promise<boolean>;
   activate: () => Promise<boolean>;
-  rePair: () => Promise<boolean>;
+  rePair: (mode?: 'retry' | 'reset') => Promise<boolean>;
   checkUpdate: () => Promise<boolean>;
   openDashboard: () => Promise<void>;
   /** Keeps `status` up to date until the returned function is called. */
@@ -81,7 +82,15 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Once at the start, to know whether there is a player at all.
-  const isWatched = watchers > 0 && status?.available !== false;
+  // The key form can be closed while Soloist is still starting. Finish watching that
+  // transition so the dock doesn't keep an outdated status until Devices is opened.
+  const starting = isPlayerStarting(status);
+  // A full sign-in can finish between two ordinary polls.
+  const pollMs = status?.available === false ? 0
+    : watchers > 0 && status?.supported && starting ? 250
+    : watchers > 0 || starting ? LOOK_AGAIN_MS
+    : status?.phase === 'pairing' ? 5_000 // A late session can still complete manual setup.
+    : 0;
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
@@ -89,18 +98,18 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       const changes = changesRef.current;
       try {
         const next = await fetchSoloistStatus(controller.signal);
-        if (changes === changesRef.current) commitStatus(next);
+        if (!controller.signal.aborted && changes === changesRef.current) commitStatus(next);
       } catch {
         // An older server, or bside is on its way out.
       }
-      if (isWatched && !controller.signal.aborted) timer = window.setTimeout(look, LOOK_AGAIN_MS);
+      if (pollMs && !controller.signal.aborted) timer = window.setTimeout(look, pollMs);
     };
     void look();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [isWatched, commitStatus]);
+  }, [pollMs, commitStatus]);
 
   const refreshDevices = useCallback(async () => {
     setDevicesLoading(true);
@@ -124,6 +133,8 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     const seq = ++seqRef.current;
     inflightRef.current += 1;
     setBusy(true);
+    // A previous retry may close over a key. Release it with the error it belonged to.
+    failedRef.current = null;
     setActionError(null);
     try {
       const next = await work();
@@ -165,7 +176,10 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
 
   const activate = useCallback(() => runMutation(() => activateSoloist()), [runMutation]);
 
-  const rePair = useCallback(() => runMutation(() => rePairSoloist()), [runMutation]);
+  const rePair = useCallback(
+    (mode?: 'retry' | 'reset') => runMutation(() => rePairSoloist(mode)),
+    [runMutation],
+  );
 
   const checkUpdate = useCallback(() => runMutation(() => checkSoloistUpdate()), [runMutation]);
 
@@ -180,7 +194,10 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const clearActionError = useCallback(() => setActionError(null), []);
+  const clearActionError = useCallback(() => {
+    failedRef.current = null;
+    setActionError(null);
+  }, []);
 
   const value = useMemo<UseSoloistResult>(
     () => ({

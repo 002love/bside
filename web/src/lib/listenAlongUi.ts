@@ -134,7 +134,7 @@ export function formatListenAlongError(
   switch (code) {
     case 'no_active_device':
       return offerBuiltInPlayer
-        ? 'No active Spotify device. Open Spotify on any device, or play right inside bside.'
+        ? 'No active Spotify device. Play right inside bside, or open Spotify on another device.'
         : 'No active Spotify device. Open Spotify on any device or choose one below.';
     case 'unauthenticated':
       return 'Connect your Spotify account to use Listen Along.';
