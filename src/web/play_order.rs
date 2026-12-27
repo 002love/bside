@@ -4,8 +4,10 @@
 //! so bside puts the next few songs into it and adds more as they are played. It is only a few: the
 //! queue stays when something else is played, and then bside has to take them out again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
+
+use chrono::Utc;
 
 use crate::spotify::{
     HandOver, NextSong, PlayRequest, PlayerQueueItem, PlayerSnapshot, RepeatMode, TrackSource,
@@ -21,6 +23,8 @@ const BEFORE: usize = 10;
 const SHOWN: usize = 20;
 /// Until then a player may still say what was on before.
 const STARTS_IN: Duration = Duration::from_secs(10);
+/// Only so early in a song it is changed for the right one. Later, somebody may listen to it.
+const JUST_BEGAN_MS: i64 = 15_000;
 /// So long after the end, songs that were just handed over can still turn up in the queue.
 const LEAVES_IN: Duration = Duration::from_secs(10);
 /// A player that did not take the songs so often will not take them for this song.
@@ -43,6 +47,15 @@ pub(super) struct PlayOrder {
     /// How often the songs after the one at this place were handed over.
     tries: (usize, u32),
     last_uri: String,
+    /// Spotify can play another edition of a song. Here is which song of the playlist it stands for.
+    editions: HashMap<String, String>,
+    /// What the player said was started last.
+    session: String,
+    /// The last song that was on as one of the playlist, and not from the queue.
+    row: Option<String>,
+    /// The song that is on, if it was just taken out of the playlist.
+    gone: Option<String>,
+    is_adrift: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,13 +64,17 @@ pub(super) enum Step {
     Fine,
     /// Its queue has to change.
     Due,
+    /// It went on with a wrong song. A player that lost its place in the playlist begins it again,
+    /// as when the song it started with is taken out.
+    Lost,
     /// There is nothing left to look after.
     Done,
 }
 
 impl PlayOrder {
-    /// `None` if the order is not told, so that the playlist plays as it is.
-    pub fn of(request: &PlayRequest) -> Option<Self> {
+    /// `None` if the order is not told, so that the playlist plays as it is. `before` is what was on
+    /// until now.
+    pub fn of(request: &PlayRequest, before: &PlayerSnapshot) -> Option<Self> {
         let context_uri = request.context_uri.clone()?;
         let first = request.skip_to_uri.as_ref().or(request.track_uri.as_ref());
         let first = first.or(request.order.first())?.clone();
@@ -71,6 +88,11 @@ impl PlayOrder {
             over: None,
             tries: (0, 0),
             last_uri: String::new(),
+            editions: HashMap::new(),
+            session: before.session.clone(),
+            row: None,
+            gone: None,
+            is_adrift: false,
         })
     }
 
@@ -87,15 +109,22 @@ impl PlayOrder {
             return None;
         }
         let before = before.filter(|it| !it.is_over() && it.context_uri == context_uri);
+        let editions = before.map(|it| it.editions.clone()).unwrap_or_default();
         let current = now.track.as_ref().map(|track| track.uri.as_str());
         // If the song that is on is not from there, it goes on after the last one that is.
         let is_from_there = now.source != TrackSource::Queue;
         let played = before.iter().flat_map(|it| it.songs[..it.next].iter().rev());
         let mut played = current
             .filter(|_| is_from_there)
+            .map(|uri| editions.get(uri).map_or(uri, String::as_str))
             .into_iter()
             .chain(played.map(String::as_str))
             .chain(now.came_from.as_deref());
+        let gone = current.filter(|uri| {
+            let uri = editions.get(*uri).map_or(*uri, String::as_str);
+            before.is_some() && now.source == TrackSource::Context && !songs.iter().any(|it| it == uri)
+        });
+        let gone = gone.map(str::to_string);
         // The same song can be there twice.
         let guess = before.map_or(0, |it| it.next);
         let place_of = |uri: &str| {
@@ -112,6 +141,11 @@ impl PlayOrder {
             over: None,
             tries: (0, 0),
             last_uri: current.unwrap_or_default().to_string(),
+            editions,
+            session: now.session.clone(),
+            row: before.and_then(|it| it.row.clone()),
+            gone,
+            is_adrift: false,
         })
     }
 
@@ -127,6 +161,12 @@ impl PlayOrder {
     /// Whether this playlist plays in it.
     pub fn is_of(&self, playlist_uri: &str) -> bool {
         !self.is_over() && self.context_uri == playlist_uri
+    }
+
+    /// Whether the player lost its place in the playlist. The song that is on still plays to the end,
+    /// but any other queue would make it begin the playlist again.
+    pub fn is_adrift(&self) -> bool {
+        self.is_adrift
     }
 
     /// The same after the playlist was changed. By now it has the songs `there`, and `added` are the
@@ -155,6 +195,11 @@ impl PlayOrder {
     pub fn observe(&mut self, snap: &mut PlayerSnapshot) -> Step {
         let has_handed = snap.next.iter().any(|song| song.source == TrackSource::Handed);
         if self.over.is_none() && !self.is_starting(snap) {
+            if self.is_lost(snap) {
+                self.show(snap);
+                return Step::Lost;
+            }
+            self.session.clone_from(&snap.session);
             // On a song from the playlist itself, a player finds the way through it alone.
             let is_found = snap.source == TrackSource::Context || snap.shuffle;
             if !self.is_on(snap) || self.is_own && is_found {
@@ -173,6 +218,7 @@ impl PlayOrder {
             return Step::Fine;
         }
         self.find_place(snap);
+        self.is_adrift = self.has_no_place(snap);
         if snap.shuffle {
             // Until that is off again, there is no order.
             take_out_handed(snap);
@@ -181,13 +227,28 @@ impl PlayOrder {
         if snap.source == TrackSource::Handed {
             snap.source = TrackSource::Context;
         }
-        let is_right = self.is_right(snap);
-        if !is_right && self.is_given_up(snap) {
-            // The queue shows what is really going to happen.
-            return Step::Fine;
+        let is_right = self.is_right(snap) || self.is_adrift;
+        let is_given_up = !is_right && self.is_given_up(snap);
+        // Songs that would not go after the last one are really going to play.
+        if !is_given_up || self.upcoming(snap).next().is_some() {
+            self.show(snap);
         }
-        self.show(snap);
-        if is_right { Step::Fine } else { Step::Due }
+        if is_right || is_given_up { Step::Fine } else { Step::Due }
+    }
+
+    /// Goes on with the song that should have come, for a player that lost its place.
+    pub fn find_back(&mut self, snap: &PlayerSnapshot) -> Option<PlayRequest> {
+        let song = self.upcoming(snap).next()?.to_string();
+        self.next = self.next % self.songs.len() + 1;
+        self.starts = Some((song.clone(), Instant::now()));
+        // If the player does not want to, it is left where it is.
+        self.last_uri = snap.track.as_ref().map(|track| track.uri.clone()).unwrap_or_default();
+        Some(PlayRequest {
+            context_uri: Some(self.context_uri.clone()),
+            skip_to_uri: Some(song),
+            initially_paused: Some(snap.is_paused),
+            ..Default::default()
+        })
     }
 
     /// What to put into the queue for the state that was observed last.
@@ -201,6 +262,7 @@ impl PlayOrder {
             ahead: self.upcoming(snap).take(AHEAD).map(str::to_string).collect(),
             before: Some(self.songs[before.saturating_sub(BEFORE)..before].to_vec()),
             is_the_end: self.is_near_the_end(snap),
+            leaves: None,
         }
     }
 
@@ -218,17 +280,47 @@ impl PlayOrder {
     }
 
     fn is_starting(&mut self, snap: &PlayerSnapshot) -> bool {
-        let is_there = |uri: &str| {
-            self.is_in_context(snap) && snap.track.as_ref().is_some_and(|track| track.uri == uri)
+        let Some((first, at)) = &self.starts else {
+            return false;
         };
-        let is_starting = self
-            .starts
-            .as_ref()
-            .is_some_and(|(uri, at)| !is_there(uri) && at.elapsed() < STARTS_IN);
-        if !is_starting {
-            self.starts = None;
+        let now = snap.track.as_ref().map_or("", |track| track.uri.as_str());
+        let is_there = self.is_in_context(snap) && (now == first || snap.session != self.session);
+        if !is_there && at.elapsed() < STARTS_IN {
+            return true;
         }
-        is_starting
+        if is_there && !self.songs.iter().any(|uri| uri == now) {
+            self.editions.insert(now.to_string(), first.clone());
+        }
+        self.starts = None;
+        self.session.clone_from(&snap.session);
+        false
+    }
+
+    /// Whether the player went on by itself, but not with a song that can come now.
+    fn is_lost(&self, snap: &PlayerSnapshot) -> bool {
+        let Some(track) = &snap.track else {
+            return false;
+        };
+        let is_another = !self.last_uri.is_empty() && self.last_uri != track.uri;
+        let now_ms = Utc::now().timestamp_millis();
+        let played_ms = snap.estimated_position_ms(now_ms) - snap.skipped_intro_ms;
+        // Somebody can go back a few songs.
+        let near = &self.songs[self.next.saturating_sub(BEFORE + 2)..self.next];
+        let song = self.listed(&track.uri);
+        let is_by_itself = matches!(snap.source, TrackSource::Context | TrackSource::Autoplay);
+        is_another
+            && is_by_itself
+            && self.is_in_context(snap)
+            && snap.session == self.session
+            && !snap.shuffle
+            && played_ms < JUST_BEGAN_MS
+            && self.upcoming(snap).next().is_some_and(|next| next != song)
+            && !near.iter().any(|uri| uri == song)
+    }
+
+    /// The address of a song in the playlist.
+    fn listed<'a>(&'a self, uri: &'a str) -> &'a str {
+        self.editions.get(uri).map_or(uri, String::as_str)
     }
 
     fn is_in_context(&self, snap: &PlayerSnapshot) -> bool {
@@ -239,6 +331,18 @@ impl PlayOrder {
         self.is_in_context(snap) && snap.source != TrackSource::Autoplay
     }
 
+    fn has_no_place(&mut self, snap: &PlayerSnapshot) -> bool {
+        let current = snap.track.as_ref().map(|track| &track.uri);
+        let is_row = snap.source == TrackSource::Context;
+        if let Some(row) = if is_row { current } else { snap.came_from.as_ref() } {
+            self.row = Some(row.clone());
+            return is_row && self.gone.as_ref() == Some(row);
+        }
+        // Whoever goes back further than to that song has it among the next ones.
+        let mut rows = snap.next.iter().filter(|song| song.source == TrackSource::Context);
+        !rows.any(|song| Some(&song.uri) == self.row.as_ref())
+    }
+
     fn find_place(&mut self, snap: &PlayerSnapshot) {
         let Some(track) = snap.track.as_ref().filter(|_| snap.source != TrackSource::Queue) else {
             return;
@@ -247,12 +351,22 @@ impl PlayOrder {
         // The same song can be in a playlist twice, so it looks from its place on.
         let place = (0..count)
             .map(|step| (self.next + count - 1 + step) % count)
-            .find(|place| self.songs[*place] == track.uri);
+            .find(|place| self.songs[*place] == self.listed(&track.uri));
         match place {
             Some(place) => self.next = place + 1,
-            // Spotify can play another edition of a song. It is the one that was next.
+            // It can only be another edition of the one that was next, or of the one before.
             None if snap.source == TrackSource::Handed && self.last_uri != track.uri => {
-                self.next = self.next % count + 1;
+                let after = snap.next.iter().find(|song| song.source != TrackSource::Queue);
+                // Going back leaves in the queue what came after the last one.
+                let is_before = after.is_some_and(|after| {
+                    self.songs.get(self.next).is_some_and(|next| *next == after.uri)
+                });
+                let place = match self.next.checked_sub(2) {
+                    Some(before) if is_before => before,
+                    _ => self.next % count,
+                };
+                self.editions.insert(track.uri.clone(), self.songs[place].clone());
+                self.next = place + 1;
             }
             None => {}
         }
@@ -373,6 +487,7 @@ mod tests {
                 ..Default::default()
             }),
             source: current.source,
+            came_from: Some(uri("before")),
             context: Some(PlayerContext {
                 uri: LIST.to_string(),
                 ..Default::default()
@@ -541,6 +656,37 @@ mod tests {
     }
 
     #[test]
+    fn the_queue_is_left_alone_after_the_place_in_the_playlist_is_gone() {
+        let mut before = order("a b c d e");
+        before.observe(&mut plays("a", "b+ c+ d+ e+"));
+        // The song that is on was taken out, so the player goes on from somewhere.
+        let mut now = plays("a", "x y");
+        let mut order = going_on("b c d e", &now, Some(&before));
+        assert_eq!(order.observe(&mut now), Step::Fine);
+        assert!(order.is_adrift());
+        assert_eq!(shown(&now), "b c d e");
+        assert_eq!(order.observe(&mut plays("x", "y")), Step::Lost);
+        assert_eq!(order.find_back(&now).expect("a request").skip_to_uri, Some(uri("b")));
+        assert_eq!(order.observe(&mut plays("b", "y")), Step::Due);
+        assert!(!order.is_adrift());
+
+        // Or the last one that is no song from the queue.
+        let mut now = PlayerSnapshot { came_from: None, ..plays("b+", "y") };
+        assert_eq!(order.observe(&mut now), Step::Fine);
+        assert!(order.is_adrift());
+        assert_eq!(shown(&now), "c d e");
+
+        // It is still there after going back further than to where it began.
+        let mut order = going_on("a b c d e f", &plays("c", ""), None);
+        order.observe(&mut plays("c", "d+ e+ f+"));
+        let mut now = PlayerSnapshot { came_from: None, ..plays("b+", "d+ e+ f+ c y") };
+        assert_eq!(order.observe(&mut now), Step::Due);
+        assert!(!order.is_adrift());
+        let mut now = PlayerSnapshot { came_from: None, ..plays("b+", "d+ e+ f+ y") };
+        assert_eq!(order.observe(&mut now), Step::Fine);
+    }
+
+    #[test]
     fn it_takes_in_what_was_changed_in_the_playlist() {
         let mut order = order("c a b");
         let there = || uris("a b new unplayable");
@@ -577,8 +723,17 @@ mod tests {
         }
         let mut snap = plays("a", "b c");
         assert_eq!(order.observe(&mut snap), Step::Fine);
-        assert_eq!(shown(&snap), "b c", "what is really going to play");
+        assert_eq!(shown(&snap), "d b e c f g h i", "it will be put right then");
         assert_eq!(order.observe(&mut plays("d", "e f")), Step::Due);
+
+        let mut last = going_on("a b", &plays("b", ""), None);
+        for _ in 0..TRIES_AT_THE_END {
+            assert_eq!(last.observe(&mut plays("b", "a b")), Step::Due);
+            last.tried();
+        }
+        let mut snap = plays("b", "a b");
+        assert_eq!(last.observe(&mut snap), Step::Fine);
+        assert_eq!(shown(&snap), "a b", "what is really going to play");
     }
 
     #[test]
@@ -589,16 +744,61 @@ mod tests {
             order: songs.split_whitespace().map(uri).collect(),
             ..Default::default()
         };
-        assert_eq!(PlayOrder::of(&request(None, "c a b")).expect("an order").first(), uri("c"));
-        assert!(PlayOrder::of(&request(Some("a"), "")).is_none(), "as the playlist is");
-        assert!(PlayOrder::of(&request(Some("x"), "a b")).is_none(), "it is not in there");
+        let of = |request: &PlayRequest| PlayOrder::of(request, &PlayerSnapshot::default());
+        assert_eq!(of(&request(None, "c a b")).expect("an order").first(), uri("c"));
+        assert!(of(&request(Some("a"), "")).is_none(), "as the playlist is");
+        assert!(of(&request(Some("x"), "a b")).is_none(), "it is not in there");
 
-        let mut order = PlayOrder::of(&request(Some("a"), "c a b d e f g")).expect("an order");
+        let mut order = of(&request(Some("a"), "c a b d e f g")).expect("an order");
         // The player still says what was on before.
         assert_eq!(order.observe(&mut plays("c", "x y")), Step::Fine);
         assert!(!order.is_over());
         assert_eq!(order.observe(&mut plays("a", "x y")), Step::Due);
         assert_eq!(names(&order.hand_over(&plays("a", "")).ahead), "b d e f g");
+
+        // Spotify can play another edition of it.
+        let started = |now, next| PlayerSnapshot { session: "2".to_string(), ..plays(now, next) };
+        let mut order = of(&request(Some("a"), "c a b d e f g")).expect("an order");
+        assert_eq!(order.observe(&mut plays("a-live", "x y")), Step::Fine, "from before");
+        assert_eq!(ahead(&mut order, started("a-live", "x y")), "b d e f g");
+        assert_eq!(ahead(&mut order, started("b+", "d+ e+")), "d e f g");
+        assert_eq!(order.observe(&mut started("a-live", "b+ d+ e+ f+")), Step::Fine, "going back");
+    }
+
+    #[test]
+    fn a_player_that_lost_its_place_gets_the_song_that_should_have_come() {
+        let mut order = order("a d b e c f g h i j k l m n o p q");
+        order.observe(&mut plays("d", "b+ e+ c+ f+"));
+        // By itself it goes back to where it came from, or on to what was handed over.
+        for near in ["a", "d", "b+"] {
+            assert_ne!(order.observe(&mut plays(near, "x")), Step::Lost, "{near}");
+        }
+        let lost = || plays("p", "q a b");
+        let mut snap = lost();
+        assert_eq!(order.observe(&mut snap), Step::Lost);
+        assert!(shown(&snap).starts_with("e c f g"));
+        assert_eq!(order.observe(&mut PlayerSnapshot { is_paused: true, ..lost() }), Step::Lost);
+        // Neither when somebody started that song, nor when it has been on for a while.
+        let another = |name| PlayerSnapshot { session: "2".to_string(), ..plays(name, "") };
+        let mut started = going_on("a d b e c f", &plays("d", ""), None);
+        assert_eq!(ahead(&mut started, another("c")), "f");
+        let mut late = going_on("a d b e c f", &plays("d", ""), None);
+        let long_on = PlayerSnapshot { position_ms: 60_000, ..plays("c", "") };
+        assert_eq!(ahead(&mut late, long_on), "f");
+
+        let mut skipped = going_on("a d b e c f", &plays("d", ""), None);
+        assert_eq!(skipped.observe(&mut plays("other~", "")), Step::Lost, "past what it was given");
+
+        let request = order.find_back(&lost()).expect("a request");
+        assert_eq!((request.context_uri, request.skip_to_uri), (Some(LIST.into()), Some(uri("e"))));
+        assert_eq!(order.observe(&mut lost()), Step::Fine, "it is on its way");
+        assert_eq!(ahead(&mut order, another("e")), "c f g h i j");
+
+        // If it does not come, the order goes on from what is there.
+        order.find_back(&lost());
+        order.starts = order.starts.take().map(|(song, at)| (song, at - STARTS_IN));
+        order.session = String::new();
+        assert_eq!(ahead(&mut order, lost()), "q");
     }
 
     #[test]
@@ -611,5 +811,9 @@ mod tests {
         assert_eq!(names(&order.hand_over(&plays("c-live+", "")).ahead), "d e f");
         order.observe(&mut plays("c-live+", ""));
         assert_eq!(names(&order.hand_over(&plays("c-live+", "")).ahead), "d e f");
+        // It is known from now on. Or somebody went back to one that was not on yet.
+        order.observe(&mut plays("d+", "e+ f+"));
+        assert_eq!(ahead(&mut order, plays("c-live+", "e+ f+")), "d e f");
+        assert_eq!(ahead(&mut order, plays("a-live+", "d+ e+ f+")), "c d e f");
     }
 }

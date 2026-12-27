@@ -260,6 +260,9 @@ pub struct PlayerSnapshot {
     /// The last song from the playlist itself that was on before this one.
     #[serde(skip)]
     pub came_from: Option<String>,
+    /// Another one for everything that is started. It stays while a player goes on by itself.
+    #[serde(skip)]
+    pub session: String,
     pub context: Option<PlayerContext>,
     /// Only while the DJ is on.
     #[serde(skip)]
@@ -295,6 +298,7 @@ impl Default for PlayerSnapshot {
             source: TrackSource::default(),
             next: Vec::new(),
             came_from: None,
+            session: String::new(),
             context: None,
             dj: None,
             queue_next: Vec::new(),
@@ -1141,6 +1145,7 @@ pub fn cluster_to_player_snapshot(
         source,
         next,
         came_from,
+        session: player_state.session_id.clone(),
         context,
         dj,
         queue_next,
@@ -1427,11 +1432,24 @@ pub struct HandOver {
     pub before: Option<Vec<String>>,
     /// `ahead` is all that is left, so what the playlist would go on with must not follow.
     pub is_the_end: bool,
+    /// This one is about to be taken out of the playlist, so the player must not go by it.
+    pub leaves: Option<String>,
 }
 
 /// A song that stands in the playlist itself. Those from the queue get a number from the player.
 fn is_row(track: &ProvidedTrack) -> bool {
     track_source(track) == TrackSource::Context && !track.uid.starts_with('q')
+}
+
+/// The song by which a player knows its place in the playlist while one from the queue is on.
+fn anchor<'a>(state: &'a PlayerState, over: &HandOver) -> Option<&'a ProvidedTrack> {
+    let mut before = state.prev_tracks.iter().rev().filter(|track| is_row(track));
+    let Some(leaves) = &over.leaves else {
+        return before.next();
+    };
+    // Any other one from there will do.
+    let after = state.next_tracks.iter().filter(|track| is_row(track));
+    before.chain(after).find(|track| track.uri != *leaves)
 }
 
 /// The queue with `over` in it, behind what somebody put there and in front of the rest. Songs
@@ -1440,7 +1458,7 @@ fn build_hand_over_json(state: &PlayerState, over: &HandOver, now_ms: i64) -> Va
     // While a song from the queue is on, the player knows its place in the playlist by the last
     // song from there. Without one it begins the playlist again, in the middle of the song.
     let is_in_place = state.track.as_ref().is_some_and(is_row);
-    let anchor = state.prev_tracks.iter().rfind(|track| is_row(track)).filter(|_| !is_in_place);
+    let anchor = anchor(state, over).filter(|_| !is_in_place);
     let is_the_end = over.is_the_end && (is_in_place || anchor.is_some());
     // Without a number from the playlist, a player does not look for its place there.
     let handed = |uri: &String| json!({ "uri": uri, "provider": "context", "metadata": {} });
@@ -1774,6 +1792,9 @@ impl Queue {
 
     pub async fn hand_over(&self, session: &Session, over: &HandOver) -> Result<(), PlayerError> {
         check_queue(&self.state)?;
+        if over.leaves.is_some() && anchor(&self.state, over).is_none() {
+            return Ok(());
+        }
         let payload = build_hand_over_json(&self.state, over, Utc::now().timestamp_millis());
         send_connect_command(session, &self.device_id, &payload).await
     }
@@ -2318,6 +2339,7 @@ mod tests {
             ahead: uris(&["b", "x", "c"]),
             before: Some(uris(&["a"])),
             is_the_end: false,
+            leaves: None,
         };
         // What is right already stays with its transition, and new ones have no number.
         assert_eq!(sent(&over), ("mine b x+ c+ d idea".to_string(), "a+".to_string()));
@@ -2353,6 +2375,14 @@ mod tests {
         };
         assert_eq!(sent(&state, &["a", "before", "b"]), (["a -", "before 4a18", "b -"].map(str::to_string).to_vec(), 0));
         assert_eq!(sent(&state, &["a", "b"]).0, ["before 4a18", "a -", "b -"]);
+        // If that song is about to go, another one from the playlist takes over.
+        let leaves = Some("spotify:track:before".to_string());
+        let over = HandOver { before: Some(uris(&["a"])), leaves, ..HandOver::default() };
+        let command = build_hand_over_json(&state, &over, 1)["command"].take();
+        assert_eq!(command["prev_tracks"][0]["uri"], "spotify:track:row");
+        assert_eq!(command["prev_tracks"][0]["uid"], state.next_tracks[0].uid);
+        let without_more = PlayerState { next_tracks: Vec::new(), ..state.clone() };
+        assert!(anchor(&without_more, &over).is_none());
         // Then it is only in what comes next, so that has to stay.
         state.prev_tracks.remove(0);
         assert_eq!(sent(&state, &["a"]), (vec!["a -".to_string()], 1));

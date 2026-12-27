@@ -296,6 +296,7 @@ pub(in crate::web) async fn api_remove_song(
     Json(body): Json<RemoveSong>,
 ) -> Answer<SongsLeft> {
     let row_id = body.row_id.as_deref();
+    state.player.before_removal(&body.uri, &body.song_uri).await;
     let left = state
         .library
         .remove_song(&body.uri, &body.song_uri, row_id)
