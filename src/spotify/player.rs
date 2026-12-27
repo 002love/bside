@@ -1458,13 +1458,12 @@ fn is_row(track: &ProvidedTrack) -> bool {
 
 /// The song by which a player knows its place in the playlist while one from the queue is on.
 fn anchor<'a>(state: &'a PlayerState, over: &HandOver) -> Option<&'a ProvidedTrack> {
-    let mut before = state.prev_tracks.iter().rev().filter(|track| is_row(track));
-    let Some(leaves) = &over.leaves else {
-        return before.next();
-    };
-    // Any other one from there will do.
-    let after = state.next_tracks.iter().filter(|track| is_row(track));
-    before.chain(after).find(|track| track.uri != *leaves)
+    let before = state.prev_tracks.iter().rev();
+    // Any other one from there will do, if that one goes or must not follow.
+    let is_ahead_fine = over.is_the_end || over.leaves.is_some();
+    let after = state.next_tracks.iter().filter(|_| is_ahead_fine);
+    let mut rows = before.chain(after).filter(|track| is_row(track));
+    rows.find(|track| Some(&track.uri) != over.leaves.as_ref())
 }
 
 /// The queue with `over` in it, behind what somebody put there and in front of the rest. Songs
@@ -1934,7 +1933,8 @@ fn check_queue(state: &PlayerState) -> Result<(), PlayerError> {
         .as_ref()
         .is_some_and(|it| !it.disallow_set_queue_reasons.is_empty());
     match is_locked {
-        true => Err(PlayerError::command_failed(
+        true => Err(PlayerError::new(
+            PlayerErrorCode::Refused,
             "Spotify does not let the queue be changed right now",
         )),
         false => Ok(()),
@@ -2395,9 +2395,13 @@ mod tests {
         assert_eq!(command["prev_tracks"][0]["uid"], state.next_tracks[0].uid);
         let without_more = PlayerState { next_tracks: Vec::new(), ..state.clone() };
         assert!(anchor(&without_more, &over).is_none());
-        // Then it is only in what comes next, so that has to stay.
+        // Whoever goes back past it has it only in what comes next. At the end that must not follow,
+        // so it goes to the others.
         state.prev_tracks.remove(0);
-        assert_eq!(sent(&state, &["a"]), (vec!["a -".to_string()], 1));
+        let row = format!("row {}", state.next_tracks[0].uid);
+        assert_eq!(sent(&state, &["a"]), (vec![row, "a -".to_string()], 0));
+        let over = HandOver { before: Some(uris(&["a"])), ..HandOver::default() };
+        assert!(anchor(&state, &over).is_none(), "before the end it stays where it is");
         // A song of the playlist itself is a place.
         state.track.as_mut().unwrap().uid = "77ae".to_string();
         state.track.as_mut().unwrap().metadata.remove("is_queued");
