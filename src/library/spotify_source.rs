@@ -53,6 +53,12 @@ impl LibrarySource for SpotifySource {
         Box::pin(async { Ok(catalog::saved(&self.session().await?).await?) })
     }
 
+    fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>> {
+        Box::pin(async move {
+            Ok(crate::spotify::radio::tracks(&self.session().await?, &station).await?)
+        })
+    }
+
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails> {
         Box::pin(async move { Ok(catalog::playlist(&self.session().await?, &uri).await?) })
     }
@@ -153,9 +159,9 @@ impl LibrarySource for SpotifySource {
         )
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+    fn mix_playlist(&self, uri: String, is_mixed: bool, is_blend: bool) -> Answer<'_, ()> {
         Box::pin(async move {
-            Ok(changes::mix_playlist(&self.session().await?, &uri, is_mixed).await?)
+            Ok(changes::mix_playlist(&self.session().await?, &uri, is_mixed, is_blend).await?)
         })
     }
 

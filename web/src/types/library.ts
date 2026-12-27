@@ -24,6 +24,12 @@ export interface SongKey {
   color: string;
 }
 
+export interface RadioDetails {
+  name: string;
+  image_url: string | null;
+  songs: Song[];
+}
+
 export interface Song {
   uri: string;
   /** Empty if Spotify no longer has the song. */

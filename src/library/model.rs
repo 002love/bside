@@ -7,6 +7,14 @@ pub use crate::spotify::NamedUri;
 /// The address of the account's Liked Songs inside bside, whoever is signed in.
 pub const LIKED_SONGS_URI: &str = "spotify:collection:tracks";
 
+/// A station and its first songs, in playback order.
+#[derive(Debug, Clone, Serialize)]
+pub struct Radio {
+    pub name: String,
+    pub image_url: Option<String>,
+    pub songs: Vec<Song>,
+}
+
 /// A song in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Song {

@@ -102,6 +102,7 @@ describe('the menu of a song', () => {
       'Remove from Liked Songs',
       'Remove from this playlist',
       'Listen along with kiki',
+      'Go to radio',
       'Open in Spotify',
       'Copy Spotify link',
     ]);
@@ -153,7 +154,7 @@ describe('the menu of a song', () => {
     await open({ ...song, isSaved: false });
     const sheet = document.querySelector('[role="dialog"]')!;
     expect(sheet.textContent).toContain('NightsFrank Ocean');
-    expect(sheet.querySelectorAll('[role="menuitem"]')).toHaveLength(6);
+    expect(sheet.querySelectorAll('[role="menuitem"]')).toHaveLength(7);
     await choose('Add to playlist');
     expect(box.querySelector('#picker')).not.toBeNull();
   });

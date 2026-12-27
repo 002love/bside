@@ -102,7 +102,7 @@ export function SmartShuffleIcon(props: ModeIconProps) {
 export function MixIcon(props: ModeIconProps) {
   return (
     <Glyph {...props}>
-      <Line d="M3.6 6.2v11.6L20.4 6.2v11.6z" />
+      <Line d="M2.5 10v4M5.7 6v12M8.9 9v6M12.1 11v2M15.3 8v8M18.5 4.5v15M21.7 10v4" />
     </Glyph>
   );
 }
