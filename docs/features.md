@@ -162,7 +162,7 @@ The desktop app can play music by itself, without Spotify open. It uses Soloist,
 
 In **Settings → Player**, turn on **Equalizer** and choose a preset or drag any of the ten points. Use the arrow keys for 0.5 dB steps or hold Shift for 0.1 dB. Double-click a point to return it to zero. **Reset** flattens the whole curve. **Save as preset** keeps a copy on this computer. Switching off the equalizer keeps the curve for next time.
 
-- On Linux, the first switch to the private PipeWire output can briefly restart the player. Changing bands and presets works during playback. If PipeWire cannot route audio, bside falls back to ordinary playback.
+- On Linux, the first switch to the private PipeWire output can briefly restart the player. Changing bands and presets works during playback. It needs PipeWire 0.3.50 or newer. If PipeWire cannot route audio, bside falls back to ordinary playback.
 - On Apple Silicon with macOS 14.2 or newer, allow bside to record system audio when prompted. The equalizer processes only its own player and saves no audio. Use an output running at 44.1 kHz or higher.
 - **Only bside on these speakers** bypasses the equalizer. Windows and playback on another Spotify Connect device use their own sound settings.
 

@@ -483,7 +483,8 @@ jobs:
     name: Build Desktop (x86_64-linux)
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
+    # The oldest system the app starts on: it needs at least the glibc it was built with.
+    runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
       - name: Checkout release commit
@@ -536,6 +537,9 @@ jobs:
             pkg-config
           mkdir -p "${HOME}/desktop-debs"
           cp /var/cache/apt/archives/*.deb "${HOME}/desktop-debs/"
+
+      - name: Add newer PipeWire headers
+        run: scripts/pipewire-headers.sh "${RUNNER_TEMP}/pipewire"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

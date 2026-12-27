@@ -61,7 +61,7 @@ jobs:
 
   desktop-check:
     name: Clippy & desktop crate check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -100,6 +100,8 @@ jobs:
             pkg-config
           mkdir -p "${HOME}/desktop-debs"
           cp /var/cache/apt/archives/*.deb "${HOME}/desktop-debs/"
+      - name: Add newer PipeWire headers
+        run: scripts/pipewire-headers.sh "${RUNNER_TEMP}/pipewire"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
