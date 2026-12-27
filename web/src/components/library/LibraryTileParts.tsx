@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Pin } from 'lucide-react';
 import { useLibraryPeople } from '@/components/library/LibraryNav';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
@@ -6,6 +6,9 @@ import { PixelEq } from '@/components/PixelEq';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { canonicalLiveContextUri } from '@/lib/pageRequests';
 import { cn } from '@/lib/utils';
+import type { LiveFriendItem } from '@/types/api';
+
+const NO_LIVE_FRIENDS: readonly LiveFriendItem[] = [];
 
 /** Around the button that opens a tile: it reacts to the pointer and to the keyboard as a whole. */
 export const TILE = 'group/tile relative min-w-0';
@@ -65,7 +68,7 @@ export function TilePlay({
 const FACES = 3;
 
 /** Friends who play from `uri` right now. */
-export function LiveFaces({
+export const LiveFaces = memo(function LiveFaces({
   uri,
   className,
   faceClassName,
@@ -74,8 +77,10 @@ export function LiveFaces({
   className?: string;
   faceClassName?: string;
 }) {
-  const { liveFriends, avatarMap } = useLibraryPeople();
-  const here = liveFriends.filter((friend) => canonicalLiveContextUri(friend) === uri);
+  const { liveFriends, liveByContext, avatarMap } = useLibraryPeople();
+  const here = liveByContext
+    ? (liveByContext.get(uri) ?? NO_LIVE_FRIENDS)
+    : liveFriends.filter((friend) => canonicalLiveContextUri(friend) === uri);
   if (here.length === 0) return null;
   const names = here.map((friend) => friend.user_name).join(', ');
   return (
@@ -98,12 +103,12 @@ export function LiveFaces({
       ))}
     </span>
   );
-}
+});
 
 /** The same in the corner of a cover. */
-export const TileFaces = ({ uri }: { uri: string }) => (
-  <LiveFaces uri={uri} className="absolute right-2.5 bottom-2.5" />
-);
+export const TileFaces = memo(function TileFaces({ uri }: { uri: string }) {
+  return <LiveFaces uri={uri} className="absolute right-2.5 bottom-2.5" />;
+});
 
 /** Stands behind the name of a pinned playlist. */
 export function PinSign() {

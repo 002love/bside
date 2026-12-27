@@ -16,7 +16,7 @@ export interface EarlierListProps {
 }
 
 /** One friend who is not playing, with the last song. The whole row opens their page. */
-export function EarlierRow({
+export const EarlierRow = memo(function EarlierRow({
   friend,
   onOpenFriend,
   onMenu,
@@ -67,7 +67,7 @@ export function EarlierRow({
       )}
     </li>
   );
-}
+});
 
 /** Friends who are not playing, with the last thing they had on. */
 export const EarlierList = memo(function EarlierList({

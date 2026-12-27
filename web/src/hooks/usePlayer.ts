@@ -226,6 +226,35 @@ interface ClockSnapshotSource {
   subscribe: (listener: () => void) => () => void;
 }
 
+export type PlayerCommands = Pick<
+  UsePlayerStateResult,
+  | 'refresh'
+  | 'play'
+  | 'pause'
+  | 'resume'
+  | 'togglePlay'
+  | 'next'
+  | 'previous'
+  | 'seek'
+  | 'setVolume'
+  | 'setShuffle'
+  | 'cycleShuffle'
+  | 'setRepeat'
+  | 'cycleRepeat'
+  | 'addToQueue'
+  | 'queueAll'
+  | 'removeFromQueue'
+  | 'moveInQueue'
+  | 'transferDevice'
+  | 'clearError'
+>;
+
+export interface PlayerStore {
+  getSnapshot: () => PlayerSnapshot | null;
+  subscribe: (listener: () => void) => () => void;
+  commands: PlayerCommands;
+}
+
 /**
  * Exclude volatile position/timestamp fields so periodic position heartbeats
  * do not replace PlayerStateContext or re-render state-only subscribers.
@@ -247,6 +276,7 @@ function serializeClockSnapshot(s: PlayerSnapshot): string {
 function usePlayerCore(options: UsePlayerOptions = {}): {
   state: UsePlayerStateResult;
   clockSource: ClockSnapshotSource;
+  store: PlayerStore;
 } {
   const fallbackPollMs = options.fallbackPollMs ?? DEFAULT_FALLBACK_POLL_MS;
   const enabled = options.enabled ?? true;
@@ -259,6 +289,8 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   const fallbackTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const snapshotRef = useRef<PlayerSnapshot | null>(null);
+  const structuralSnapshotRef = useRef<PlayerSnapshot | null>(null);
+  const structuralListenersRef = useRef(new Set<() => void>());
   const clockSnapshotRef = useRef<PlayerSnapshot | null>(null);
   const clockListenersRef = useRef(new Set<() => void>());
   const lastStructuralKeyRef = useRef<string | null>(null);
@@ -303,6 +335,8 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     const structuralKey = serializeStructuralSnapshot(next);
     if (structuralKey !== lastStructuralKeyRef.current) {
       lastStructuralKeyRef.current = structuralKey;
+      structuralSnapshotRef.current = next;
+      structuralListenersRef.current.forEach((listener) => listener());
       setSnapshot(next);
     }
   }, []);
@@ -812,7 +846,66 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     ],
   );
 
-  return { state, clockSource };
+  const commands = useMemo<PlayerCommands>(
+    () => ({
+      refresh,
+      play,
+      pause,
+      resume,
+      togglePlay,
+      next,
+      previous,
+      seek,
+      setVolume,
+      setShuffle,
+      cycleShuffle,
+      setRepeat,
+      cycleRepeat,
+      addToQueue,
+      queueAll,
+      removeFromQueue,
+      moveInQueue,
+      transferDevice,
+      clearError,
+    }),
+    [
+      refresh,
+      play,
+      pause,
+      resume,
+      togglePlay,
+      next,
+      previous,
+      seek,
+      setVolume,
+      setShuffle,
+      cycleShuffle,
+      setRepeat,
+      cycleRepeat,
+      addToQueue,
+      queueAll,
+      removeFromQueue,
+      moveInQueue,
+      transferDevice,
+      clearError,
+    ],
+  );
+
+  const store = useMemo<PlayerStore>(
+    () => ({
+      getSnapshot: () => structuralSnapshotRef.current,
+      subscribe: (listener) => {
+        structuralListenersRef.current.add(listener);
+        return () => {
+          structuralListenersRef.current.delete(listener);
+        };
+      },
+      commands,
+    }),
+    [commands],
+  );
+
+  return { state, clockSource, store };
 }
 
 export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
@@ -836,6 +929,7 @@ export function usePlayer(options: UsePlayerOptions = {}): UsePlayerResult {
 }
 
 const PlayerStateContext = createContext<UsePlayerStateResult | null>(null);
+const PlayerStoreContext = createContext<PlayerStore | null>(null);
 const PlayerClockSourceContext = createContext<ClockSnapshotSource | null>(null);
 const PlayerClockContext = createContext<PlayerProgress | null>(null);
 
@@ -867,25 +961,37 @@ export interface PlayerProviderProps {
 export function PlayerProvider({ children, options }: PlayerProviderProps) {
   const tickMs = options?.tickMs ?? DEFAULT_TICK_MS;
   const enabled = options?.enabled ?? true;
-  const { state, clockSource } = usePlayerCore(options);
+  const { state, clockSource, store } = usePlayerCore(options);
 
   return createElement(
-    PlayerStateContext.Provider,
-    { value: state },
+    PlayerStoreContext.Provider,
+    { value: store },
     createElement(
-      PlayerClockSourceContext.Provider,
-      { value: clockSource },
+      PlayerStateContext.Provider,
+      { value: state },
       createElement(
-        PlayerClockProvider,
-        {
-          clockSource,
-          tickMs,
-          enabled,
-          children,
-        },
+        PlayerClockSourceContext.Provider,
+        { value: clockSource },
+        createElement(
+          PlayerClockProvider,
+          {
+            clockSource,
+            tickMs,
+            enabled,
+            children,
+          },
+        ),
       ),
     ),
   );
+}
+
+/**
+ * Internal external store for focused playback selectors (e.g. per-row `PlayableCover` or tile).
+ * Returns null outside `PlayerProvider`.
+ */
+export function useOptionalPlayerStore(): PlayerStore | null {
+  return useContext(PlayerStoreContext);
 }
 
 /**

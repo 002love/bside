@@ -1,5 +1,5 @@
-import { Children, isValidElement, type ReactNode } from 'react';
-import { useEntryMenu } from '@/components/library/edit/folderMenu';
+import { Children, isValidElement, memo, useCallback, type ReactNode } from 'react';
+import { useEntryMenu, type MenuHandlers } from '@/components/library/edit/folderMenu';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import {
@@ -12,7 +12,11 @@ import {
   TileShade,
 } from '@/components/library/LibraryTileParts';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
-import { usePlay } from '@/components/library/usePlay';
+import {
+  useContextPlaybackStatus,
+  useDjSpeakingStatus,
+  usePlayerCommands,
+} from '@/hooks/usePlayerSelector';
 import { cn } from '@/lib/utils';
 import type { NamedUri, PlaylistCard } from '@/types/library';
 
@@ -27,27 +31,34 @@ export interface TileProps {
   artists?: readonly NamedUri[];
   /** What is known of a playlist, for its menu. */
   playlist?: PlaylistCard;
+  /** Shared menu handlers from a parent grid, avoiding per-tile menu hook & portal overhead. */
+  menu?: MenuHandlers;
 }
 
-/** Something to open or play in a grid: a cover with its name below. */
-export function Tile({ uri, kind, name, detail, imageUrl, artists, playlist }: TileProps) {
-  const { open } = useLibraryNav();
-  const { menuOf, menu } = useEntryMenu();
-  const { isFrom, isPlaying, isDjSpeaking, playThing } = usePlay();
-  const isPlayingThis = isPlaying && isFrom(uri);
+const TileBody = memo(function TileBody({
+  uri,
+  kind,
+  name,
+  detail,
+  imageUrl,
+  playlist,
+  menuHandlers,
+}: Omit<TileProps, 'artists' | 'menu'> & { menuHandlers: MenuHandlers }) {
+  const { open, selfUri } = useLibraryNav();
+  const contextStatus = useContextPlaybackStatus(uri, selfUri);
+  const isDjSpeaking = useDjSpeakingStatus(kind === 'dj');
+  const { play, togglePlay } = usePlayerCommands();
+  const isPlayingThis = contextStatus === 'playing';
+  const isFromThis = contextStatus !== 'none';
   const isRound = kind === 'artist';
-  const tile = (
-    <div
-      className={TILE}
-      {...menuOf(() => ({
-        uri,
-        name,
-        imageUrl,
-        artists,
-        playlist,
-        detail: typeof detail === 'string' ? detail : undefined,
-      }))}
-    >
+
+  const handlePlay = useCallback(() => {
+    if (isFromThis) void togglePlay();
+    else void play({ context_uri: uri });
+  }, [isFromThis, play, togglePlay, uri]);
+
+  return (
+    <div className={TILE} {...menuHandlers}>
       <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
         <span className={cn('relative block rounded-[4px]', isRound && 'rounded-full', COVER_FOCUS)}>
           <ThingArt
@@ -63,17 +74,39 @@ export function Tile({ uri, kind, name, detail, imageUrl, artists, playlist }: T
         <TileCaption name={name} detail={detail} isPlaying={isPlayingThis} />
       </button>
       <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
-        <TilePlay name={name} isPlaying={isPlayingThis} onPlay={() => playThing(uri)} />
+        <TilePlay name={name} isPlaying={isPlayingThis} onPlay={handlePlay} />
       </span>
     </div>
   );
+});
+
+function StandaloneTile(props: Omit<TileProps, 'menu'>) {
+  const { menuOf, menu } = useEntryMenu();
+  const { uri, name, detail, imageUrl, artists, playlist } = props;
+  const menuHandlers = menuOf(() => ({
+    uri,
+    name,
+    imageUrl,
+    artists,
+    playlist,
+    detail: typeof detail === 'string' ? detail : undefined,
+  }));
   return (
     <>
-      {tile}
+      <TileBody {...props} menuHandlers={menuHandlers} />
       {menu}
     </>
   );
 }
+
+/** Something to open or play in a grid: a cover with its name below. */
+export const Tile = memo(function Tile(props: TileProps) {
+  if (props.menu) {
+    const { menu, artists: _artists, ...rest } = props;
+    return <TileBody {...rest} menuHandlers={menu} />;
+  }
+  return <StandaloneTile {...props} />;
+});
 
 const keyOf = (tile: ReactNode) => (isValidElement(tile) ? tile.key : null) ?? '';
 const asItIs = (tile: ReactNode) => tile;

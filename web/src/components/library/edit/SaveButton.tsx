@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { tellProblem } from '@/components/library/edit/notice';
 import { openPicker } from '@/components/library/edit/picker';
 import { findOutHeld, heldSong, useHeldSong } from '@/lib/heldSongs';
@@ -17,12 +17,21 @@ export interface SaveButtonProps {
   plusClassName?: string;
 }
 
+function sameSaveSong(a: SaveButtonProps['song'], b: SaveButtonProps['song']): boolean {
+  return (
+    a.uri === b.uri &&
+    a.name === b.name &&
+    a.artistNames === b.artistNames &&
+    a.coverUrl === b.coverUrl
+  );
+}
+
 /**
  * The plus next to a song. The first press puts it into Liked Songs and makes it a check, and the
  * check opens the picker with all playlists. A song that is in any own playlist has the check from
  * the start. Nothing for files and podcasts, which Spotify does not keep there.
  */
-export function SaveButton({
+export const SaveButton = memo(function SaveButton({
   song,
   isSaved = null,
   isInPlaylist = false,
@@ -70,13 +79,18 @@ export function SaveButton({
       {isIn ? <CheckSign /> : <PlusSign />}
     </button>
   );
-}
+}, (prev, next) =>
+  sameSaveSong(prev.song, next.song) &&
+  prev.isSaved === next.isSaved &&
+  prev.isInPlaylist === next.isInPlaylist &&
+  prev.className === next.className &&
+  prev.plusClassName === next.plusClassName);
 
 /**
  * The same in a row, which needs the class `group`: the plus is there under the pointer and with
  * the focus. It keeps its place, so nothing moves when it comes.
  */
-export function RowSaveButton({ song }: Pick<SaveButtonProps, 'song'>) {
+export const RowSaveButton = memo(function RowSaveButton({ song }: Pick<SaveButtonProps, 'song'>) {
   return (
     <span className="flex w-[18px] shrink-0">
       <SaveButton
@@ -85,7 +99,7 @@ export function RowSaveButton({ song }: Pick<SaveButtonProps, 'song'>) {
       />
     </span>
   );
-}
+}, (prev, next) => sameSaveSong(prev.song, next.song));
 
 const SIGN = 'h-[18px] w-[18px]';
 

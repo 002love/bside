@@ -300,6 +300,52 @@ interface QueueSongProps {
   onMenu: (event: MouseEvent, target: TrackContextMenuTarget) => void;
 }
 
+function sameNamedUri(
+  a: { uri: string; name: string } | null | undefined,
+  b: { uri: string; name: string } | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.uri === b.uri && a.name === b.name;
+}
+
+function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
+  if (a === b) return true;
+  if (
+    a.uri !== b.uri ||
+    a.name !== b.name ||
+    a.artist !== b.artist ||
+    a.coverUrl !== b.coverUrl ||
+    a.isPick !== b.isPick ||
+    !sameNamedUri(a.album, b.album)
+  ) {
+    return false;
+  }
+  if (a.addedBy !== b.addedBy) {
+    if (!a.addedBy || !b.addedBy) return false;
+    if (a.addedBy.name !== b.addedBy.name || a.addedBy.imageUrl !== b.addedBy.imageUrl) {
+      return false;
+    }
+  }
+  if (a.removal !== b.removal) {
+    if (!a.removal || !b.removal) return false;
+    const aJam = 'jamId' in a.removal ? a.removal.jamId : null;
+    const bJam = 'jamId' in b.removal ? b.removal.jamId : null;
+    const aQueue = 'queueId' in a.removal ? a.removal.queueId : null;
+    const bQueue = 'queueId' in b.removal ? b.removal.queueId : null;
+    if (aJam !== bJam || aQueue !== bQueue) return false;
+  }
+  const aArtists = a.artists;
+  const bArtists = b.artists;
+  if (aArtists !== bArtists) {
+    if (!aArtists || !bArtists || aArtists.length !== bArtists.length) return false;
+    for (let i = 0; i < aArtists.length; i++) {
+      if (!sameNamedUri(aArtists[i], bArtists[i])) return false;
+    }
+  }
+  return true;
+}
+
 /** Drawn anew only when it is another song, not with everything the player reports. */
 const QueueSong = memo(
   function QueueSong({
@@ -379,7 +425,7 @@ const QueueSong = memo(
     before.onPlay === after.onPlay &&
     before.onRemove === after.onRemove &&
     before.onMenu === after.onMenu &&
-    JSON.stringify(before.song) === JSON.stringify(after.song),
+    sameQueueSong(before.song, after.song),
 );
 
 function RoomButton({

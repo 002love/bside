@@ -785,8 +785,11 @@ function Artists({
   );
 }
 
+const NO_LIVE_FOR_SONG: readonly import('@/types/api').LiveFriendItem[] = [];
+
 /** Asks for the friends on its own: they change with every song somebody starts, the row does not. */
-function SongFaces({ song }: { song: Song }) {
-  const { liveFriends, avatarMap } = useLibraryPeople();
-  return <FaceStack faces={songFaces(song.uri, song.listeners, liveFriends, avatarMap)} />;
-}
+const SongFaces = memo(function SongFaces({ song }: { song: Song }) {
+  const { liveFriends, liveByTrack, avatarMap } = useLibraryPeople();
+  const liveForSong = liveByTrack ? (liveByTrack.get(song.uri) ?? NO_LIVE_FOR_SONG) : liveFriends;
+  return <FaceStack faces={songFaces(song.uri, song.listeners, liveForSong, avatarMap)} />;
+});

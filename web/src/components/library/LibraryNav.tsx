@@ -1,4 +1,5 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { canonicalLiveContextUri } from '@/lib/pageRequests';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 
 /** What the pages and panels of the library need from the app. They do not know their frame. */
@@ -26,6 +27,10 @@ export interface LibraryPeople {
   friends: readonly LiveFriendItem[];
   /** By address, and by name in lower case. */
   avatarMap: AvatarMap;
+  /** Pre-indexed live friends by canonical context URI for O(1) tile face lookup. */
+  liveByContext?: ReadonlyMap<string, readonly LiveFriendItem[]>;
+  /** Pre-indexed live friends by track URI for O(1) song row face lookup. */
+  liveByTrack?: ReadonlyMap<string, readonly LiveFriendItem[]>;
 }
 
 const NavContext = createContext<LibraryNav | null>(null);
@@ -40,9 +45,29 @@ export function LibraryProvider({
   people: LibraryPeople;
   children: ReactNode;
 }) {
+  const indexedPeople = useMemo<LibraryPeople>(() => {
+    if (people.liveByContext && people.liveByTrack) return people;
+    const liveByContext = new Map<string, LiveFriendItem[]>();
+    const liveByTrack = new Map<string, LiveFriendItem[]>();
+    for (const friend of people.liveFriends) {
+      const ctxUri = canonicalLiveContextUri(friend);
+      if (ctxUri) {
+        const list = liveByContext.get(ctxUri);
+        if (list) list.push(friend);
+        else liveByContext.set(ctxUri, [friend]);
+      }
+      if (friend.track_uri) {
+        const list = liveByTrack.get(friend.track_uri);
+        if (list) list.push(friend);
+        else liveByTrack.set(friend.track_uri, [friend]);
+      }
+    }
+    return { ...people, liveByContext, liveByTrack };
+  }, [people]);
+
   return (
     <NavContext value={nav}>
-      <PeopleContext value={people}>{children}</PeopleContext>
+      <PeopleContext value={indexedPeople}>{children}</PeopleContext>
     </NavContext>
   );
 }

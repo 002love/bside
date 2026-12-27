@@ -239,7 +239,14 @@ function Kept({ view }: { view: LibraryKey }) {
           renderTile={(item) => {
             if (item.type === 'dj') {
               return (
-                <Tile uri={DJ_URI} kind="dj" name="DJ" detail="Picks songs for you" imageUrl={null} />
+                <Tile
+                  uri={DJ_URI}
+                  kind="dj"
+                  name="DJ"
+                  detail="Picks songs for you"
+                  imageUrl={null}
+                  menu={menuOf(() => DJ_THING)}
+                />
               );
             }
             if (item.type === 'folder') {
@@ -274,6 +281,7 @@ function Kept({ view }: { view: LibraryKey }) {
                 detail={item.detail}
                 imageUrl={item.imageUrl}
                 artists={item.artists}
+                menu={menuOf(() => thingOf(item))}
               />
             );
           }}
