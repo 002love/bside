@@ -653,6 +653,13 @@ async fn the_library_of_the_demo_can_be_changed() {
     ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
     let arranged = listed().await;
     assert_eq!([&arranged[0]["uri"], &arranged[2]["uri"]], [songs[1], songs[2]]);
+    let order = [&rows[1]["row_id"], &rows[2]["row_id"], &rows[0]["row_id"]];
+    let state = json!({ "player": get(&app, "/api/player").await });
+    let coming = next(&state);
+    ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
+    let state = json!({ "player": get(&app, "/api/player").await });
+    let turned: Vec<_> = coming.iter().rev().cloned().collect();
+    assert_eq!((coming.len(), next(&state)), (2, turned), "what plays follows");
 
     let page = format!("/api/playlist?uri={uri}");
     assert_eq!(get(&app, &page).await["is_mixed"], false);

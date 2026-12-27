@@ -1874,6 +1874,22 @@ pub async fn intercept_spotify_calls(
         };
         return run_player_command(&state, &cmd, &body).await;
     }
+    if path == "/api/playlist/songs/arrange" {
+        let (parts, body) = req.into_parts();
+        let body = match to_bytes(body, 64 * 1024).await {
+            Ok(body) => body,
+            Err(err) => return bad_body(err),
+        };
+        let uri = parse_body::<Value>(&body).ok().and_then(|it| it["uri"].as_str().map(str::to_string));
+        let answer = next.run(Request::from_parts(parts, Body::from(body))).await;
+        // If it is on, it goes on in its new order.
+        if let Some(uri) = uri.filter(|_| answer.status().is_success())
+            && !state.player.hub.snapshot().await.shuffle
+        {
+            state.player.play_in_order(&uri, None).await;
+        }
+        return answer;
+    }
     match path.as_str() {
         // No OAuth in demo mode: the made-up account is always signed in.
         "/api/auth/login" => {
