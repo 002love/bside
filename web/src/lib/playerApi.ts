@@ -259,6 +259,11 @@ export function play(
   return postJson<PlayerCommandResponse>('/api/player/play', payload);
 }
 
+/** Lets a playlist that is on go on in this order. The song that plays stays. */
+export async function playInOrder(contextUri: string, songs: readonly string[]): Promise<void> {
+  await postJson('/api/player/order', { context_uri: contextUri, songs });
+}
+
 export function pause(
   payload?: DeviceCommandPayload,
 ): Promise<PlayerCommandResponse> {

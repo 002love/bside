@@ -72,7 +72,7 @@ pub use play_history::{
 pub use playback_settings::fetch_crossfade_ms;
 #[allow(unused_imports)]
 pub use player::{
-    PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
+    HandOver, NextSong, PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
     PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueuedSong, RepeatMode, ShuffleMode,
     TrackSource,
 };

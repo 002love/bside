@@ -111,7 +111,7 @@ pub struct PlayerDevice {
     pub volume_steps: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerTrack {
     pub uri: String,
     pub name: String,
@@ -124,7 +124,7 @@ pub struct PlayerTrack {
     pub spotify_url: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerContext {
     pub uri: String,
     pub name: Option<String>,
@@ -177,6 +177,16 @@ pub enum TrackSource {
     Autoplay,
     /// The same, but in the middle of a playlist: Smart Shuffle.
     SmartShuffle,
+    /// It belongs to the playlist, but waits in the queue: bside put it there to go on in an order
+    /// that is not the one of the playlist.
+    Handed,
+}
+
+/// A song that comes later, and how it got there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextSong {
+    pub uri: String,
+    pub source: TrackSource,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +254,9 @@ pub struct PlayerSnapshot {
     pub track: Option<PlayerTrack>,
     #[serde(skip)]
     pub source: TrackSource,
+    /// What comes next as far as Spotify says, for whoever keeps an order of their own.
+    #[serde(skip)]
+    pub next: Vec<NextSong>,
     pub context: Option<PlayerContext>,
     /// Only while the DJ is on.
     #[serde(skip)]
@@ -277,6 +290,7 @@ impl Default for PlayerSnapshot {
             repeat_mode: RepeatMode::Off,
             track: None,
             source: TrackSource::default(),
+            next: Vec::new(),
             context: None,
             dj: None,
             queue_next: Vec::new(),
@@ -497,6 +511,9 @@ pub struct PlayRequest {
     pub initially_paused: Option<bool>,
     #[serde(default)]
     pub device_id: Option<String>,
+    /// The songs of the playlist in the order they are to play in. Empty for the one it has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 #[allow(dead_code)]
@@ -780,6 +797,7 @@ fn track_source(track: &ProvidedTrack) -> TrackSource {
     let is_flagged = |key: &str| track.metadata.get(key).is_some_and(|value| value == "true");
     match track.provider.as_str() {
         "queue" => TrackSource::Queue,
+        "context" if is_flagged("is_queued") => TrackSource::Handed,
         _ if is_flagged("is_queued") => TrackSource::Queue,
         "autoplay" => TrackSource::Autoplay,
         _ if is_flagged("autoplay.is_autoplay") => TrackSource::Autoplay,
@@ -788,6 +806,10 @@ fn track_source(track: &ProvidedTrack) -> TrackSource {
         }
         _ => TrackSource::Context,
     }
+}
+
+fn waits_in_queue(track: &ProvidedTrack) -> bool {
+    matches!(track_source(track), TrackSource::Queue | TrackSource::Handed)
 }
 
 fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
@@ -841,7 +863,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         cover_url,
         duration_ms,
         item_type,
-        queue_id: some(track.uid.trim()).filter(|_| track_source(track) == TrackSource::Queue),
+        queue_id: some(track.uid.trim()).filter(|_| waits_in_queue(track)),
         is_pick: track_source(track) == TrackSource::SmartShuffle,
     })
 }
@@ -1055,13 +1077,21 @@ pub fn cluster_to_player_snapshot(
         .take(MAX_QUEUE_NEXT_ITEMS)
         .collect();
 
-    let queued = player_state
+    let playable = player_state
         .next_tracks
         .iter()
-        .filter(|track| parse_queue_item(track).is_some())
-        .take_while(|track| track_source(track) == TrackSource::Queue)
+        .filter(|track| is_valid_playable_track_uri(track.uri.trim()));
+    let queued = playable
+        .clone()
+        .take_while(|track| waits_in_queue(track))
         .count()
         .min(queue_next.len());
+    let next = playable
+        .map(|track| NextSong {
+            uri: track.uri.trim().to_string(),
+            source: track_source(track),
+        })
+        .collect();
     let source = player_state
         .track
         .as_ref()
@@ -1103,6 +1133,7 @@ pub fn cluster_to_player_snapshot(
         repeat_mode,
         track,
         source,
+        next,
         context,
         dj,
         queue_next,
@@ -1319,7 +1350,7 @@ fn queue_track_json(track: &ProvidedTrack) -> Value {
 }
 
 fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
-    track_source(track) == TrackSource::Queue
+    waits_in_queue(track)
         && songs.iter().any(|(id, uri)| *id == track.uid && *uri == track.uri)
 }
 
@@ -1339,7 +1370,7 @@ fn build_queue_change_json(
         .collect();
     let queued = left
         .iter()
-        .take_while(|track| track_source(track) == TrackSource::Queue)
+        .take_while(|track| waits_in_queue(track))
         .count();
     if !order.is_empty() {
         left[..queued].sort_by_key(|track| {
@@ -1364,6 +1395,64 @@ fn build_queue_change_json(
     });
     next.splice(queued..queued, new);
     Some(build_set_queue_command_json(state, next, now_ms))
+}
+
+/// What goes into the queue while a playlist plays in an order that it does not have.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandOver {
+    /// The next songs, the first one first.
+    pub ahead: Vec<String>,
+    /// The ones before, for the button that goes back. `None` leaves them as they are.
+    pub before: Option<Vec<String>>,
+    /// `ahead` is all that is left, so what the playlist would go on with must not follow.
+    pub is_the_end: bool,
+}
+
+/// A song that stands in the playlist itself. Those from the queue get a number from the player.
+fn is_row(track: &ProvidedTrack) -> bool {
+    track_source(track) == TrackSource::Context && !track.uid.starts_with('q')
+}
+
+/// The queue with `over` in it, behind what somebody put there and in front of the rest. Songs
+/// that were handed over before go, unless they are right.
+fn build_hand_over_json(state: &PlayerState, over: &HandOver, now_ms: i64) -> Value {
+    // While a song from the queue is on, the player knows its place in the playlist by the last
+    // song from there. Without one it begins the playlist again, in the middle of the song.
+    let is_in_place = state.track.as_ref().is_some_and(is_row);
+    let anchor = state.prev_tracks.iter().rfind(|track| is_row(track)).filter(|_| !is_in_place);
+    let is_the_end = over.is_the_end && (is_in_place || anchor.is_some());
+    // Without a number from the playlist, a player does not look for its place there.
+    let handed = |uri: &String| json!({ "uri": uri, "provider": "context", "metadata": {} });
+    let of = |source: TrackSource| {
+        state.next_tracks.iter().filter(move |track| track_source(track) == source)
+    };
+    let mut next: Vec<Value> = of(TrackSource::Queue).map(queue_track_json).collect();
+    let mut kept = of(TrackSource::Handed);
+    let mut is_same = true;
+    next.extend(over.ahead.iter().map(|uri| {
+        let before = kept.next().filter(|track| is_same && track.uri == *uri);
+        is_same = before.is_some();
+        // Its transition is planned already.
+        before.map_or_else(|| handed(uri), queue_track_json)
+    }));
+    let rest = state.next_tracks.iter().filter(|track| match track_source(track) {
+        TrackSource::Queue | TrackSource::Handed => false,
+        TrackSource::Context => !is_the_end,
+        _ => true,
+    });
+    next.extend(rest.map(queue_track_json));
+    let mut payload = build_set_queue_command_json(state, next, now_ms);
+    if let Some(before) = &over.before {
+        let mut songs: Vec<Value> = before.iter().map(handed).collect();
+        if let Some(anchor) = anchor {
+            match before.iter().rposition(|uri| *uri == anchor.uri) {
+                Some(place) => songs[place] = queue_track_json(anchor),
+                None => songs.insert(0, queue_track_json(anchor)),
+            }
+        }
+        payload["command"]["prev_tracks"] = songs.into();
+    }
+    payload
 }
 
 fn map_librespot_error(context: &str, err: LibrespotError) -> PlayerError {
@@ -1573,6 +1662,7 @@ async fn play_with_context_fallback(
                 skip_to_index: None,
                 initially_paused: req.initially_paused,
                 device_id: req.device_id.clone(),
+                order: Vec::new(),
             };
             let fallback_payload =
                 build_play_command_json(&fallback_req, None, Utc::now().timestamp_millis())?;
@@ -1636,6 +1726,35 @@ pub async fn stop_mixing(session: &Session, target_device_id: &str) -> Result<()
         }
     });
     send_connect_command(session, target_device_id, &request).await
+}
+
+/// The player as it is, and what is needed to change its queue.
+pub struct Queue {
+    state: PlayerState,
+    device_id: String,
+}
+
+/// What is on right now with its queue. `None` if there is nothing.
+pub async fn read_queue(session: &Session) -> Result<Option<(PlayerSnapshot, Queue)>, PlayerError> {
+    let mut cluster = read_cluster(session)
+        .await
+        .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    let now_ms = cluster.server_timestamp_ms;
+    let shown = cluster_to_player_snapshot(&cluster, session.device_id(), now_ms);
+    let queue = shown.active_device_id.clone().zip(cluster.player_state.take());
+    Ok(queue.map(|(device_id, state)| (shown, Queue { state, device_id })))
+}
+
+impl Queue {
+    /// The song that the button for going back plays.
+    pub fn song_before(&self) -> Option<&str> {
+        self.state.prev_tracks.last().map(|track| track.uri.as_str())
+    }
+
+    pub async fn hand_over(&self, session: &Session, over: &HandOver) -> Result<(), PlayerError> {
+        let payload = build_hand_over_json(&self.state, over, Utc::now().timestamp_millis());
+        send_connect_command(session, &self.device_id, &payload).await
+    }
 }
 
 /// What is on right now, and the time it is at Spotify. Whoever is about to load it once more must
@@ -2026,7 +2145,7 @@ mod tests {
             provider: provider.to_string(),
             ..sample_provided_track(uri, uri, "Somebody")
         };
-        let mut flagged = from("context", "spotify:track:flagged");
+        let mut flagged = from("", "spotify:track:flagged");
         flagged
             .metadata
             .insert("is_queued".to_string(), "true".to_string());
@@ -2126,6 +2245,81 @@ mod tests {
         assert_eq!(kept[0]["uid"], "id-a");
         assert_eq!(kept[0]["metadata"]["title"], "a");
         assert_eq!(kept[2]["metadata"]["is_queued"], "true");
+    }
+
+    #[test]
+    fn songs_are_handed_over_behind_the_queue_and_in_front_of_the_playlist() {
+        let mut state = state_with(&[
+            ("context", "b"),
+            ("context", "c"),
+            ("queue", "mine"),
+            ("context", "d"),
+            ("autoplay", "idea"),
+        ]);
+        let row = sample_provided_track("spotify:track:now", "Now", "Somebody");
+        state.track = MessageField::some(ProvidedTrack { provider: "context".to_string(), ..row });
+        for handed in &mut state.next_tracks[..2] {
+            handed.metadata.insert("is_queued".to_string(), "true".to_string());
+        }
+        let sent = |over: &HandOver| {
+            let command = build_hand_over_json(&state, over, 1)["command"].take();
+            assert_eq!((&command["endpoint"], &command["queue_revision"]), (&json!("set_queue"), &json!("123")));
+            let words = |key: &str| {
+                let songs = command[key].as_array().unwrap().iter().map(|track| {
+                    let name = track["uri"].as_str().unwrap().rsplit(':').next().unwrap();
+                    format!("{name}{}", if track["uid"].is_null() { "+" } else { "" })
+                });
+                songs.collect::<Vec<_>>().join(" ")
+            };
+            (words("next_tracks"), words("prev_tracks"))
+        };
+        let uris = |names: &[&str]| names.iter().map(|it| format!("spotify:track:{it}")).collect();
+        let over = HandOver {
+            ahead: uris(&["b", "x", "c"]),
+            before: Some(uris(&["a"])),
+            is_the_end: false,
+        };
+        // What is right already stays with its transition, and new ones have no number.
+        assert_eq!(sent(&over), ("mine b x+ c+ d idea".to_string(), "a+".to_string()));
+        let last = HandOver { is_the_end: true, before: None, ..over };
+        assert_eq!(sent(&last), ("mine b x+ c+ idea".to_string(), "before".to_string()));
+        assert_eq!(sent(&HandOver::default()).0, "mine d idea");
+    }
+
+    #[test]
+    fn a_player_keeps_its_place_in_the_playlist_while_handed_songs_play() {
+        let handed = |name: &str| {
+            let mut track = sample_provided_track(&format!("spotify:track:{name}"), name, "Somebody");
+            track.provider = "context".to_string();
+            track.uid = format!("q-{name}");
+            track.metadata.insert("is_queued".to_string(), "true".to_string());
+            track
+        };
+        let mut state = state_with(&[("context", "row")]);
+        state.track = MessageField::some(handed("now"));
+        let row = ProvidedTrack { uid: "4a18".to_string(), ..state.prev_tracks[0].clone() };
+        state.prev_tracks = vec![row, handed("x")];
+        let uris = |names: &[&str]| names.iter().map(|it| format!("spotify:track:{it}")).collect();
+        let sent = |state: &PlayerState, before: &[&str]| {
+            let before = Some(uris(before));
+            let over = HandOver { before, is_the_end: true, ..HandOver::default() };
+            let command = build_hand_over_json(state, &over, 1)["command"].take();
+            let prev = command["prev_tracks"].as_array().unwrap().iter().map(|track| {
+                let name = track["uri"].as_str().unwrap().rsplit(':').next().unwrap();
+                format!("{name} {}", track["uid"].as_str().unwrap_or("-"))
+            });
+            let left = command["next_tracks"].as_array().unwrap().len();
+            (prev.collect::<Vec<_>>(), left)
+        };
+        assert_eq!(sent(&state, &["a", "before", "b"]), (["a -", "before 4a18", "b -"].map(str::to_string).to_vec(), 0));
+        assert_eq!(sent(&state, &["a", "b"]).0, ["before 4a18", "a -", "b -"]);
+        // Then it is only in what comes next, so that has to stay.
+        state.prev_tracks.remove(0);
+        assert_eq!(sent(&state, &["a"]), (vec!["a -".to_string()], 1));
+        // A song of the playlist itself is a place.
+        state.track.as_mut().unwrap().uid = "77ae".to_string();
+        state.track.as_mut().unwrap().metadata.remove("is_queued");
+        assert_eq!(sent(&state, &["a"]), (vec!["a -".to_string()], 0));
     }
 
     #[test]

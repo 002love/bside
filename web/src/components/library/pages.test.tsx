@@ -7,6 +7,8 @@ import { ArtistPage } from '@/components/library/ArtistPage';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
+import { hideNotice } from '@/components/library/edit/notice';
+import { clearSongOrders } from '@/components/library/songOrders';
 import { SongList } from '@/components/library/SongList';
 import { StageContext } from '@/components/library/stage';
 import { testSong } from '@/components/library/testSongs';
@@ -531,6 +533,161 @@ describe('PlaylistPage', () => {
     await fire(mix()!, 'click');
     expect(mix()?.getAttribute('aria-pressed')).toBe('false');
     expect(sent).toEqual([true, false].map((mixed) => ({ uri, mixed })));
+  });
+
+  describe('in a smart order', () => {
+    const byPlace = { a: ['100', '8A'], far: ['135', '2B'], b: ['101', '9A'], near: ['134', '3B'] };
+    const tuned = (id: string) => {
+      const [bpm, camelot] = byPlace[id as keyof typeof byPlace] ?? ['', ''];
+      return testSong(id, {
+        artists: [{ uri: `spotify:artist:${id}`, name: id }],
+        bpm: Number(bpm) || undefined,
+        key: camelot ? { name: camelot, camelot, color: '#fff' } : undefined,
+      });
+    };
+    let there: string[];
+    let is_mixed: boolean;
+    let isRefused: boolean;
+    let sent: unknown[];
+
+    beforeEach(() => {
+      clearSongOrders();
+      hideNotice();
+      there = ['a', 'far', 'b', 'near'];
+      is_mixed = true;
+      isRefused = false;
+      sent = [];
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body));
+          sent.push([url, body.row_ids?.join(' ') ?? body.songs?.join(' ')]);
+          if (isRefused) return Response.json({ code: 'busy' }, { status: 503 });
+          if (body.row_ids) there = body.row_ids;
+          return Response.json({ ok: true });
+        }
+        if (url.startsWith('/api/playlist/songs')) {
+          return Response.json({ items: there.map(tuned), offset: 0, total: there.length });
+        }
+        return Response.json({ ...details, is_mixed });
+      });
+    });
+    const shown = () => {
+      const names = rows().map((row) => row.innerHTML.match(/(?:Play|Pause) Song (\w+)/)?.[1]);
+      return names.join(' ');
+    };
+    const words = (label: string) =>
+      [...box.querySelectorAll('button')].find((el) => el.textContent === label);
+    const press = async (label: string) => {
+      await fire(words(label)!, 'click');
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    };
+    const visit = async () => {
+      refreshTick += 1;
+      await show(<PlaylistPage uri={uri} />);
+    };
+    const uris = (ids: string) => ids.split(' ').map((id) => `spotify:track:${id}`);
+
+    it('shows and plays it without a change of the playlist', async () => {
+      await visit();
+      expect(shown()).toBe('a far b near');
+      await press('Smart reorder');
+      expect(shown()).toBe('a b near far');
+      expect(words('Smart reorder')).toBeUndefined();
+      await fire(rows()[1], 'dblclick');
+      expect(player.play).toHaveBeenCalledWith({
+        context_uri: uri,
+        skip_to_uri: 'spotify:track:b',
+        order: uris('a b near far'),
+      });
+      // It is still there on the next visit, and without Mix.
+      await show(null);
+      is_mixed = false;
+      await visit();
+      expect(shown()).toBe('a b near far');
+
+      await press('Undo');
+      expect(shown()).toBe('a far b near');
+      expect(words('Smart reorder')).toBeUndefined();
+      expect(sent).toEqual([]);
+      await fire(rows()[1], 'dblclick');
+      expect(player.play).toHaveBeenLastCalledWith({
+        context_uri: uri,
+        skip_to_uri: 'spotify:track:far',
+      });
+    });
+
+    it('saves it, and gives the old order back', async () => {
+      await visit();
+      await press('Smart reorder');
+      await press('Save order');
+      expect(there.join(' ')).toBe('a b near far');
+      expect(shown()).toBe('a b near far');
+      expect(words('Save order')).toBeUndefined();
+      await press('Undo reorder');
+      expect(there.join(' ')).toBe('a far b near');
+      expect(shown()).toBe('a far b near');
+      expect(words('Smart reorder')).toBeDefined();
+      const url = '/api/playlist/songs/arrange';
+      expect(sent).toEqual([[url, 'a b near far'], [url, 'a far b near']]);
+    });
+
+    it('has nothing to undo after the playlist was changed elsewhere', async () => {
+      await visit();
+      await press('Smart reorder');
+      await press('Save order');
+      there = ['near', 'a', 'b', 'far'];
+      await visit();
+      expect(shown()).toBe('near a b far');
+      expect(words('Undo reorder')).toBeUndefined();
+      expect(words('Smart reorder')).toBeDefined();
+    });
+
+    it('stays unsaved if Spotify refuses it', async () => {
+      await visit();
+      await press('Smart reorder');
+      isRefused = true;
+      await press('Save order');
+      expect(shown()).toBe('a b near far');
+      expect(words('Save order')).toBeDefined();
+      isRefused = false;
+      await press('Save order');
+      isRefused = true;
+      await press('Undo reorder');
+      expect(shown()).toBe('a b near far');
+      expect(words('Undo reorder')).toBeDefined();
+    });
+
+    it('lets the player follow while the playlist is on', async () => {
+      Object.assign(player, { context: { uri }, track: { uri: 'spotify:track:far' } });
+      await visit();
+      await press('Smart reorder');
+      // Somebody took a song out and put another one in.
+      there = ['a', 'far', 'near', 'new'];
+      await visit();
+      expect(shown()).toBe('a near far new');
+      await press('Undo');
+      const url = '/api/player/order';
+      expect(sent).toEqual([
+        [url, uris('a b near far').join(' ')],
+        [url, uris('a near far new').join(' ')],
+        [url, uris('a far near new').join(' ')],
+      ]);
+    });
+
+    it('is not offered where the playlist is not mixed', async () => {
+      is_mixed = false;
+      await visit();
+      expect(rows()).toHaveLength(4);
+      expect(words('Smart reorder')).toBeUndefined();
+    });
+
+    it('says so if there is nothing to make better', async () => {
+      there = ['a', 'b', 'near', 'far'];
+      await visit();
+      await press('Smart reorder');
+      expect(words('Smart reorder')).toBeDefined();
+      expect(words('Save order')).toBeUndefined();
+    });
   });
 
   it('leads once to what friends played from a playlist that Spotify does not show', async () => {

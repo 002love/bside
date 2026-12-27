@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { unsavedOrder } from '@/components/library/songOrders';
 import { usePlayerState } from '@/headless';
 import { samePlace } from '@/lib/libraryApi';
 import { isDjVoiceClip } from '@/lib/utils';
@@ -13,7 +14,7 @@ export interface Play {
   isSong: (songUri: string) => boolean;
   /** The player goes through this album, playlist or artist. */
   isFrom: (uri: string) => boolean;
-  /** Plays an album, a playlist, an artist or Liked Songs. Pauses and goes on if it is on already. */
+  /** Plays an album, a playlist, an artist or Liked Songs, in the order it is shown in. Pauses and goes on if it is on already. */
   playThing: (uri: string) => void;
   /** Plays a song and what follows it in `contextUri`. Pauses and goes on if it is on already. */
   playSong: (songUri: string, contextUri: string | null) => void;
@@ -40,14 +41,14 @@ export function usePlay(): Play {
       isFrom,
       playThing: (uri) => {
         if (isFrom(uri)) void togglePlay();
-        else void play({ context_uri: uri });
+        else void play({ context_uri: uri, order: unsavedOrder(uri) });
       },
       playSong: (uri, from) => {
         // The song in the player is marked current everywhere. Pausing and resuming it keeps its
         // own queue and Jam instead of replacing them with whichever list it was seen in.
         if (isSong(uri)) void togglePlay();
         else if (from === null) void play({ track_uri: uri });
-        else void play({ context_uri: from, skip_to_uri: uri });
+        else void play({ context_uri: from, skip_to_uri: uri, order: unsavedOrder(from) });
       },
       addToQueue: (uri) => void addToQueue(uri),
     };

@@ -320,6 +320,28 @@ pub(in crate::web) async fn api_player_play(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct PlayInOrder {
+    context_uri: String,
+    songs: Vec<String>,
+}
+
+/// Lets a playlist that is on go on in this order. Changes nothing in the playlist.
+pub(in crate::web) async fn api_player_order(
+    State(state): State<AppState>,
+    Json(body): Json<PlayInOrder>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+    // In a Jam of somebody else, their player decides.
+    if !state.jam.is_member() {
+        state
+            .player
+            .play_in_order(&body.context_uri, body.songs)
+            .await
+            .map_err(player_error_response)?;
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 pub(in crate::web) async fn api_player_pause(
     State(state): State<AppState>,
     body: Option<Json<DeviceCommandBody>>,

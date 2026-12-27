@@ -8,6 +8,7 @@ use librespot_core::session::Session;
 use tokio::sync::{Notify, RwLock, broadcast};
 
 use super::live::LiveFriendItem;
+use super::play_order::{PlayOrder, Step};
 use crate::library::model::LIKED_SONGS_URI;
 use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand,
@@ -44,6 +45,10 @@ pub struct PlayerHub {
     unwanted: Mutex<Vec<(QueuedSong, Instant)>>,
     /// The order somebody just dragged the queue into, until Spotify shows it too.
     queue_order: Mutex<(u64, Option<QueueOrder>)>,
+    /// The order a playlist plays in while that is not the one it has.
+    play_order: Mutex<Option<PlayOrder>>,
+    /// The player needs other songs in its queue to keep to it.
+    order_due: Notify,
     offline: bool,
 }
 
@@ -57,6 +62,8 @@ struct QueueOrder {
 
 /// How long a player takes to show what it was told. Read too early, it is as before.
 const SETTLES_IN: Duration = Duration::from_millis(1_500);
+/// Later than this, the button that goes back starts the song again.
+const GOES_BACK_UNTIL_MS: i64 = 5_000;
 /// After this a song with the same place in the queue is another one.
 const UNWANTED_FOR: Duration = Duration::from_secs(15);
 /// So long we believe that there is no Smart Shuffle for a playlist.
@@ -80,6 +87,8 @@ impl PlayerHub {
             told_at: Mutex::default(),
             unwanted: Mutex::default(),
             queue_order: Mutex::default(),
+            play_order: Mutex::default(),
+            order_due: Notify::new(),
             offline,
         }
     }
@@ -437,8 +446,127 @@ impl PlayerHub {
             .resolve_session_and_device(req.device_id.as_deref())
             .await?;
         self.changes_song_by_hand();
+        let order = PlayOrder::of(&req);
+        let mut req = req;
+        if let Some(order) = &order {
+            req.skip_to_uri = Some(order.first().to_string());
+            if self.latest.read().await.shuffle {
+                self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await?;
+            }
+        }
         spotify_player::play(&session, &device_id, &req).await?;
+        self.change_play_order(order);
         Ok((device_id, self.snapshot().await))
+    }
+
+    fn lock_play_order(&self) -> std::sync::MutexGuard<'_, Option<PlayOrder>> {
+        self.play_order.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The order of what was just started, `None` if it plays as it is.
+    fn change_play_order(&self, order: Option<PlayOrder>) {
+        let mut current = self.lock_play_order();
+        match order {
+            Some(order) => *current = Some(order),
+            None => current.iter_mut().for_each(PlayOrder::end),
+        }
+        // What the player says may have come in between.
+        if current.is_some() {
+            self.order_due.notify_one();
+        }
+    }
+
+    /// Lets a playlist go on in another order if it is on. The song that plays stays.
+    pub async fn play_in_order(
+        &self,
+        playlist_uri: &str,
+        songs: Vec<String>,
+    ) -> Result<(), PlayerError> {
+        let latest = self.latest.read().await.clone();
+        let is_on = latest.context.as_ref().is_some_and(|context| context.uri == playlist_uri);
+        let order = PlayOrder::while_playing(playlist_uri.to_string(), songs);
+        let (true, Some(mut order), Some(track)) = (is_on, order, latest.track) else {
+            return Ok(());
+        };
+        if latest.shuffle {
+            self.set_shuffle(ShuffleMode::Off, latest.active_device_id.as_deref()).await?;
+            order = order.after_shuffle(&track.uri);
+        }
+        self.change_play_order(Some(order));
+        Ok(())
+    }
+
+    /// Shows the songs that follow in an order of our own, and sees to it that they do. For what
+    /// Spotify said, before the songs get their names.
+    pub fn observe_order(&self, snapshot: &mut PlayerSnapshot) {
+        let mut order = self.lock_play_order();
+        match order.as_mut().map(|order| order.observe(snapshot)) {
+            Some(Step::Due) => self.order_due.notify_one(),
+            Some(Step::Done) => *order = None,
+            Some(Step::Fine) | None => {}
+        }
+        // Left there by a bside that is gone, so it is a song in the queue like any other.
+        if snapshot.source == TrackSource::Handed {
+            snapshot.source = TrackSource::Queue;
+        }
+    }
+
+    /// Waits until the player needs other songs to keep to an order.
+    pub async fn order_due(&self) {
+        self.order_due.notified().await;
+    }
+
+    /// Puts the next songs of an order into the queue of the player, or takes them out after it.
+    pub async fn keep_order(&self) -> Result<(), PlayerError> {
+        let Some(session) = self.active_session().await else {
+            return Ok(());
+        };
+        let mut changed = self.queue_changed.lock().await;
+        if let Some(at) = *changed {
+            tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
+        }
+        let Some((mut now, queue)) = spotify_player::read_queue(&session).await? else {
+            return Ok(());
+        };
+        let over = {
+            let mut order = self.lock_play_order();
+            let Some(order) = order.as_mut() else {
+                return Ok(());
+            };
+            if order.observe(&mut now) != Step::Due {
+                return Ok(());
+            }
+            order.tried();
+            order.hand_over(&now)
+        };
+        *changed = Some(Instant::now());
+        queue.hand_over(&session, &over).await
+    }
+
+    /// Songs from the queue are none to go back to, so the player is told what was before.
+    async fn remember_the_way_back(&self, session: &Session) -> Result<(), PlayerError> {
+        let position_ms = self.latest.read().await.estimated_position_ms(Utc::now().timestamp_millis());
+        if self.lock_play_order().is_none() || position_ms > GOES_BACK_UNTIL_MS {
+            return Ok(());
+        }
+        let mut changed = self.queue_changed.lock().await;
+        let Some((mut now, queue)) = spotify_player::read_queue(session).await? else {
+            return Ok(());
+        };
+        let over = {
+            let mut order = self.lock_play_order();
+            let Some(order) = order.as_mut() else {
+                return Ok(());
+            };
+            order.observe(&mut now);
+            order.hand_over(&now)
+        };
+        let before = over.before.as_ref().map(|songs| songs.last().map(String::as_str));
+        if before.is_none_or(|before| before == queue.song_before()) {
+            return Ok(());
+        }
+        *changed = Some(Instant::now());
+        queue.hand_over(session, &over).await
     }
 
     /// Tells the DJ what to play, on the player where it is on.
@@ -466,8 +594,9 @@ impl PlayerHub {
             // Or a song that was just skipped would come back.
             tokio::time::sleep(SETTLES_IN.saturating_sub(told_at.elapsed())).await;
         }
-        let (now, server_ms) = spotify_player::read_player(&session).await?;
+        let (mut now, server_ms) = spotify_player::read_player(&session).await?;
         let read = Instant::now();
+        self.observe_order(&mut now);
         let Some(device_id) = has_loaded(&now, playlist_uri) else {
             return Ok(());
         };
@@ -588,6 +717,9 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        if let Err(err) = self.remember_the_way_back(&session).await {
+            log::warn!("Could not tell the player what was before this song: {err}");
+        }
         self.changes_song_by_hand();
         let local_ok = match self.local_soloist_for(&target_device_id).await {
             Some(client) => went_through(client.skip_prev().await),
@@ -1133,6 +1265,7 @@ impl ListenAlongPlayerAdapter for HubPlayerAdapter {
                 skip_to_index: None,
                 initially_paused: Some(false),
                 device_id: cmd.device_id,
+                ..PlayRequest::default()
             };
             self.player
                 .play(req)

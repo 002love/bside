@@ -123,6 +123,13 @@ pub(in crate::web) struct SongsLeft {
 }
 
 #[derive(Debug, Deserialize)]
+pub(in crate::web) struct ArrangeSongs {
+    uri: String,
+    /// All rows, in the order they are to have.
+    row_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(in crate::web) struct MoveSong {
     uri: String,
     row_id: String,
@@ -304,6 +311,15 @@ pub(in crate::web) async fn api_move_song(
         .move_song(&body.uri, &body.row_id, before)
         .await;
     moved.map_err(library_error_response)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub(in crate::web) async fn api_arrange_songs(
+    State(state): State<AppState>,
+    Json(body): Json<ArrangeSongs>,
+) -> Answer<Value> {
+    let arranged = state.library.arrange_songs(&body.uri, &body.row_ids).await;
+    arranged.map_err(library_error_response)?;
     Ok(Json(json!({ "ok": true })))
 }
 

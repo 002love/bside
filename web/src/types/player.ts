@@ -124,6 +124,8 @@ export interface PlayCommandPayload {
   skip_to_index?: number;
   initially_paused?: boolean;
   device_id?: string;
+  /** All songs of `context_uri` as they are to follow each other, if that is not its own order. */
+  order?: string[];
 }
 
 export interface DeviceCommandPayload {

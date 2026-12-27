@@ -4,7 +4,7 @@
 //! If it worked, bside takes it over into what it remembers instead of reading everything again;
 //! if it did not, or nobody knows, what it remembers is forgotten and read again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -516,6 +516,33 @@ impl LibraryHub {
                     rows.insert(to.unwrap_or(rows.len()), row);
                 }
             })
+            .await;
+        Ok(())
+    }
+
+    /// Puts the rows into the order of `row_ids`. Songs that somebody added since follow them.
+    pub async fn arrange_songs(&self, uri: &str, row_ids: &[String]) -> Result<(), LibraryError> {
+        check_uri(uri, "playlist")?;
+        self.connected().await?;
+        let _changing = self.changing.lock().await;
+        let rows = self.fresh_rows(uri).await?;
+        let places: HashMap<_, _> = row_ids.iter().map(String::as_str).zip(0..).collect();
+        let place = |row: &Row| row.row_id.as_deref().and_then(|id| places.get(id).copied());
+        if !rows.iter().any(|row| place(row).is_some()) {
+            return Err(LibraryError::InvalidInput(
+                "These songs are no longer in the playlist",
+            ));
+        }
+        let mut arranged = rows.to_vec();
+        arranged.sort_by_key(|row| place(row).unwrap_or(row_ids.len()));
+        if arranged.iter().map(|row| &row.row_id).eq(rows.iter().map(|row| &row.row_id)) {
+            return Ok(());
+        }
+        self.ask(self.source.arrange_rows(uri.to_string(), arranged.clone()))
+            .await
+            .inspect_err(|_| self.forget_playlist(uri))?;
+        self.rows
+            .change(&uri.to_string(), false, |rows| *rows = arranged)
             .await;
         Ok(())
     }

@@ -108,6 +108,7 @@ import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
+import { clearSongOrders } from '@/components/library/songOrders';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearHeldSongs } from '@/lib/heldSongs';
 import { clearSavedSongs } from '@/lib/savedSongs';
@@ -428,6 +429,7 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearSongOrders();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -438,6 +440,7 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearSongOrders();
     void live.pollNow();
   }, [live]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);

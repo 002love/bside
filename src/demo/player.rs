@@ -686,6 +686,24 @@ impl DemoPlayer {
         true
     }
 
+    /// Lets a playlist that is on go on in this order.
+    async fn play_in_order(&self, context_uri: &str, songs: &[String]) {
+        {
+            let mut st = self.state.lock().await;
+            let is_on = st.context.as_ref().is_some_and(|it| self.describe(it).uri == context_uri);
+            let songs: Vec<usize> =
+                songs.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect();
+            let place = songs.iter().position(|song| Some(*song) == st.track);
+            let (true, Some(place)) = (is_on, place) else {
+                return;
+            };
+            st.shuffle = ShuffleMode::Off;
+            st.picks.clear();
+            st.context_queue = songs[place + 1..].to_vec().into();
+        }
+        self.publish().await;
+    }
+
     pub async fn play(&self, req: PlayRequest) -> Result<(String, PlayerSnapshot), PlayerError> {
         let now_ms = Utc::now().timestamp_millis();
         {
@@ -702,7 +720,11 @@ impl DemoPlayer {
                 .or(req.skip_to_uri.as_deref())
                 .filter(|s| !s.trim().is_empty());
 
+            let ordered: Vec<usize> =
+                req.order.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect();
+            let is_ordered = !ordered.is_empty() && ctx.is_some();
             let list = match &ctx {
+                Some(_) if is_ordered => ordered,
                 // The DJ has no list of songs, it makes one up each time.
                 Some(PlaysFrom::Catalog(c @ PlayContext::Dj(_))) => {
                     self.cat.pick_sequence(OWNER, c, 30, HISTORY_DAYS - 1, &mut st.rng)
@@ -741,6 +763,9 @@ impl DemoPlayer {
                             st.repeat = RepeatMode::Off;
                         } else if !has_smart_shuffle(&c) {
                             st.shuffle = ShuffleMode::new(st.shuffle.is_on(), false);
+                        }
+                        if is_ordered {
+                            st.shuffle = ShuffleMode::Off;
                         }
                         st.context = Some(c);
                         st.dj = if is_dj {
@@ -1180,6 +1205,7 @@ impl ListenAlongPlayerAdapter for DemoListenAlongAdapter {
                 skip_to_index: None,
                 initially_paused: Some(false),
                 device_id: cmd.device_id,
+                ..PlayRequest::default()
             };
             self.player.play(req).await.map(|(d, _)| d).map_err(la_err)
         })
@@ -1372,6 +1398,12 @@ struct MoveInQueueBody {
 }
 
 #[derive(Debug, Deserialize)]
+struct OrderBody {
+    context_uri: String,
+    songs: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct TransferBody {
     device_id: String,
     #[serde(default)]
@@ -1380,7 +1412,7 @@ struct TransferBody {
 
 const PLAYER_COMMANDS: &[&str] = &[
     "play", "pause", "resume", "toggle", "next", "previous", "seek", "volume", "shuffle", "repeat",
-    "queue", "queue/all", "queue/move", "queue/remove", "transfer",
+    "queue", "queue/all", "queue/move", "queue/remove", "transfer", "order",
 ];
 
 fn bad_body(err: impl std::fmt::Display) -> Response {
@@ -1428,6 +1460,14 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                 };
                 let (d, s) = player.play(req).await?;
                 command_response(d, s, &[])
+            }
+            "order" => {
+                let b: OrderBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                player.play_in_order(&b.context_uri, &b.songs).await;
+                Json(serde_json::json!({ "ok": true })).into_response()
             }
             "pause" | "resume" | "toggle" | "next" | "previous" => {
                 let b: DeviceBody = match parse_body(body) {

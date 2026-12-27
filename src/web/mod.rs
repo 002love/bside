@@ -5,6 +5,7 @@ mod error;
 mod guard;
 mod live;
 mod password;
+mod play_order;
 mod player_hub;
 pub mod relay;
 mod remote;

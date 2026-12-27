@@ -633,6 +633,27 @@ async fn the_library_of_the_demo_can_be_changed() {
     assert_eq!(played["player"]["context"]["name"], "Day train");
     assert_eq!(played["player"]["track"]["uri"], songs[2]);
 
+    // In an order it does not have, and in another one while it plays.
+    let next = |played: &Value| {
+        let next = played["player"]["queue_next"].as_array().unwrap().iter();
+        next.map(|song| song["uri"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let order = [songs[1], songs[2], songs[0]];
+    let played = json!({ "context_uri": uri, "order": order });
+    let played = ok("/api/player/play", played).await;
+    assert_eq!(played["player"]["track"]["uri"], songs[1]);
+    assert_eq!(next(&played), [songs[2], songs[0]]);
+    let order = [songs[1], songs[0], songs[2]];
+    ok("/api/player/order", json!({ "context_uri": uri, "songs": order })).await;
+    let state = json!({ "player": get(&app, "/api/player").await });
+    assert_eq!(state["player"]["track"]["uri"], songs[1]);
+    assert_eq!(next(&state), [songs[0], songs[2]]);
+    assert_eq!(listed().await[0]["uri"], songs[2], "the playlist is as it was");
+    let order = [&rows[1]["row_id"], &rows[0]["row_id"], &rows[2]["row_id"]];
+    ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
+    let arranged = listed().await;
+    assert_eq!([&arranged[0]["uri"], &arranged[2]["uri"]], [songs[1], songs[2]]);
+
     let page = format!("/api/playlist?uri={uri}");
     assert_eq!(get(&app, &page).await["is_mixed"], false);
     ok("/api/playlist/mix", json!({ "uri": uri, "mixed": true })).await;
