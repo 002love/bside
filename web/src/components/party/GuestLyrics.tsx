@@ -6,7 +6,9 @@ import { CoverArt } from '@/components/CoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { LyricsIcon } from '@/components/playerIcons';
 import { ROOM_BUTTON } from '@/components/room/buttons';
+import { GuestProgress, GuestTransport } from '@/components/party/GuestPlayer';
 import { SettingsStepper } from '@/components/settings/primitives';
+import type { GuestControl } from '@/hooks/useGuestControl';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { LYRICS_SIZES, stepSize, updateLyricsPrefs, useLyricsPrefs } from '@/lib/lyricsPrefs';
 import { PartyApiError } from '@/lib/partyApi';
@@ -23,11 +25,13 @@ const HEADER_BUTTON =
 export function GuestLyrics({
   api,
   player,
+  control,
   field,
   awayReason,
 }: {
   api: PartyGuestApi;
   player: GuestPlayer;
+  control: GuestControl;
   field: string;
   awayReason: string | null;
 }) {
@@ -60,6 +64,10 @@ export function GuestLyrics({
               </p>
               <p className="truncate text-[14px] text-white/75">{track?.all_artists}</p>
             </div>
+            {/* Sideways every line counts, so the buttons go up here. */}
+            {control.isAllowed && (
+              <GuestTransport control={control} size="row" className="hidden short:flex" />
+            )}
             <div className="-mr-2 flex shrink-0">
               <button
                 type="button"
@@ -109,6 +117,17 @@ export function GuestLyrics({
               </MotionConfig>
             )}
           </div>
+          {control.problem && (
+            <p role="status" className="px-5 pb-2 text-center text-[14px] font-medium">
+              {control.problem}
+            </p>
+          )}
+          {control.isAllowed && (
+            <div className="mx-auto w-full max-w-3xl shrink-0 px-5 pb-3 sm:px-7 short:hidden">
+              <GuestProgress player={player} accent="white" onSeek={control.seek} onColor />
+              <GuestTransport control={control} />
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

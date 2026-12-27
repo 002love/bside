@@ -36,6 +36,7 @@ export interface PartyRuleValues {
   cooldown_secs: number;
   allow_duplicates: boolean;
   require_name: boolean;
+  guests_control: boolean;
 }
 
 export interface PartyRoomSettingsProps {
@@ -211,9 +212,15 @@ export function PartyRoomSettings({
         </SettingsGroup>
       </SettingsSection>
 
-      {onDeviceChange && devices.length > 0 && (
-        <SettingsSection title="Playback">
-          <SettingsGroup disabled={disabled}>
+      <SettingsSection title="Playback">
+        <SettingsGroup disabled={disabled}>
+          <SettingsSwitchRow
+            label="Guests control the music"
+            description="Everyone with the link can pause, skip and seek."
+            checked={rules.guests_control}
+            onCheckedChange={(checked) => onRulesChange({ guests_control: checked })}
+          />
+          {onDeviceChange && devices.length > 0 && (
             <SettingsRow
               label="Spotify device"
               description="Where guests' songs are queued."
@@ -240,9 +247,9 @@ export function PartyRoomSettings({
                 </Select>
               }
             />
-          </SettingsGroup>
-        </SettingsSection>
-      )}
+          )}
+        </SettingsGroup>
+      </SettingsSection>
     </>
   );
 

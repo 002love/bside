@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Users } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
@@ -8,15 +8,16 @@ import { ListenToo } from '@/components/jam/ListenToo';
 import { GuestLyrics } from '@/components/party/GuestLyrics';
 import { GuestActions } from '@/components/party/GuestActions';
 import { GuestAvatar } from '@/components/party/GuestAvatar';
+import { GuestProgress, GuestTransport } from '@/components/party/GuestPlayer';
 import { GuestGreeting, GuestWelcome } from '@/components/party/GuestWelcome';
 import { GuestRowPlaceholders, GuestTrackRow } from '@/components/party/GuestTrackRow';
 import { PixelEq } from '@/components/PixelEq';
 import { StageRecord } from '@/components/settings/StageRecord';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
-import { useLiveClock } from '@/hooks/useLiveFeed';
+import { useGuestControl } from '@/hooks/useGuestControl';
 import { useCoverAccent } from '@/lib/extractColor';
-import { guestPositionMs, type PartyGuestApi } from '@/lib/partyGuest';
-import { cn, formatDuration } from '@/lib/utils';
+import type { PartyGuestApi } from '@/lib/partyGuest';
+import { cn } from '@/lib/utils';
 import type { PartyGuestRequest, PartyGuestRoom } from '@/types/party';
 
 function ordinal(n: number): string {
@@ -33,41 +34,6 @@ function ordinal(n: number): string {
       return `${n}th`;
   }
 }
-
-const GuestNowPlayingProgress = memo(function GuestNowPlayingProgress({
-  isPlaying,
-  player,
-  durationMs,
-  accent,
-}: {
-  isPlaying: boolean;
-  player: PartyGuestRoom['player'];
-  durationMs: number;
-  accent: string;
-}) {
-  const positionMs = guestPositionMs(player, useLiveClock(isPlaying));
-  const progressRatio = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
-
-  return (
-    <div className="mt-3 flex items-center gap-3">
-      <span className="w-9 text-[12px] tabular-nums text-[var(--ink-secondary)]">
-        {formatDuration(positionMs)}
-      </span>
-      <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.16]">
-        <div
-          className="h-full w-full origin-left rounded-full"
-          style={{
-            transform: `scaleX(${progressRatio})`,
-            backgroundColor: accent,
-          }}
-        />
-      </div>
-      <span className="w-9 text-right text-[12px] tabular-nums text-[var(--ink-secondary)]">
-        {formatDuration(durationMs)}
-      </span>
-    </div>
-  );
-});
 
 export interface PartyGuestPageProps {
   /** The way to the party. */
@@ -111,9 +77,8 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
     [api, attempt],
   );
 
-  const isPlaying = Boolean(
-    room?.player.is_playing && !room.player.is_paused && !room.player.is_buffering,
-  );
+  const { player, control } = useGuestControl(api, room, awayReason !== null);
+  const isPlaying = Boolean(player?.is_playing && !player.is_paused && !player.is_buffering);
 
   // Live 1s countdown for guest cooldown
   const coolingDown = cooldownLeft > 0;
@@ -125,11 +90,10 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
     return () => window.clearInterval(id);
   }, [coolingDown]);
 
-  const track = room?.player.track ?? null;
+  const track = player?.track ?? null;
   const palette = useCoverAccent(track?.cover_url, track?.uri || 'party-queue');
 
-  const durationMs =
-    room && room.player.duration_ms > 0 ? room.player.duration_ms : (track?.duration_ms ?? 0);
+  const durationMs = player?.duration_ms || track?.duration_ms || 0;
 
   // Where each song sits in the host's Spotify queue, and who asked for it.
   const queueIndexByUri = useMemo(() => {
@@ -192,7 +156,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
     );
   }
 
-  if (!room) return <JoiningPlaceholder />;
+  if (!room || !player) return <JoiningPlaceholder />;
 
   // Nobody is just "Guest" at a party. A Jam is among friends, and many come only to listen along.
   if (!guestName && !room.jam && !room.you?.blocked) {
@@ -273,7 +237,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
               )}
               <div
                 key={track?.uri ?? 'nothing'}
-                className="animate-fade-up w-full min-w-0 text-center short:text-left"
+                className="animate-fade-up w-full min-w-0 text-center short:flex-1 short:text-left"
               >
                 {track && (
                   <div
@@ -281,7 +245,11 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                     style={{ color: isPlaying ? palette.accent : 'var(--ink-secondary)' }}
                   >
                     {isPlaying && <PixelEq color={palette.accent} />}
-                    {isPlaying ? 'Now playing' : room.player.is_buffering ? 'Buffering…' : 'Paused'}
+                    {isPlaying
+                      ? 'Now playing'
+                      : player.is_buffering && !player.is_paused
+                        ? 'Buffering…'
+                        : 'Paused'}
                   </div>
                 )}
                 <h2 className="line-clamp-2 font-display text-[26px] leading-tight font-bold [overflow-wrap:anywhere]">
@@ -293,14 +261,23 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                   </p>
                 )}
               </div>
+              {control.isAllowed && (
+                <GuestTransport control={control} size="row" className="hidden short:flex" />
+              )}
             </div>
             {track && durationMs > 0 && (
-              <GuestNowPlayingProgress
-                isPlaying={isPlaying}
-                player={room.player}
-                durationMs={durationMs}
+              <GuestProgress
+                player={player}
                 accent={palette.accent}
+                onSeek={control.isAllowed ? control.seek : undefined}
+                className={control.isAllowed ? 'mt-1' : 'mt-3'}
               />
+            )}
+            {control.isAllowed && <GuestTransport control={control} className="short:hidden" />}
+            {control.problem && (
+              <p role="status" className="mt-2 text-center text-[14px] text-[var(--warning)]">
+                {control.problem}
+              </p>
             )}
           </section>
 
@@ -322,7 +299,8 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
                 room.supports_lyrics !== false && (
                   <GuestLyrics
                     api={api}
-                    player={room.player}
+                    player={player}
+                    control={control}
                     field={palette.field}
                     awayReason={awayReason}
                   />

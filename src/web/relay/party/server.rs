@@ -10,7 +10,7 @@
 //! | `POST /p/{code}/join` | guests | enters the room or changes the name |
 //! | `POST /p/{code}/search`, `queue` | guests who joined | finds or adds a track |
 //! | `POST /p/{code}/lyrics` | guests who joined | words of the current song |
-//! | `POST /p/{code}/act` | people in a Jam | everything else they can do |
+//! | `POST /p/{code}/act` | people in a Jam, guests the host lets control the music | everything else they can do |
 //! | `GET /p/{code}/stream` | guests who joined | the room as an event stream |
 //!
 //! Names and searches travel in bodies and the guest's id in a cookie, never in an address:

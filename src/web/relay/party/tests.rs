@@ -20,7 +20,7 @@ use crate::jam::JamManager;
 use crate::listen_along::{BoxFuture, ListenAlongManager};
 use crate::party::{
     PartyManager, PartyNetworkInfo, PartyPlayerAdapter, PartyRelayState, PartyRelayStatus,
-    PartyRequestStatus, PartyStatus, StartPartyRequest, UpdatePartySettingsRequest,
+    PartyRequestStatus, PartyStatus, PlayerCommand, StartPartyRequest, UpdatePartySettingsRequest,
 };
 use crate::spotify::{PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem};
 use crate::web::embed::{EmbedHub, EmbedSettings};
@@ -122,6 +122,8 @@ struct TestPlayer {
     queued: Mutex<Vec<String>>,
     /// How often somebody had the words of a song looked up.
     looked_up: std::sync::atomic::AtomicUsize,
+    /// What it was told to do. It does none of it.
+    commands: Mutex<Vec<PlayerCommand>>,
 }
 
 fn song(uri: &str, name: &str) -> SearchTrackItem {
@@ -206,6 +208,11 @@ impl PartyPlayerAdapter for TestPlayer {
 
     fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
         Box::pin(async move { self.snapshot.lock().unwrap().clone() })
+    }
+
+    fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
+        self.commands.lock().unwrap().push(command);
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -451,6 +458,75 @@ async fn only_joined_guests_can_read_the_current_songs_words() {
         guest.post("lyrics", json!({})).await.0,
         StatusCode::FORBIDDEN
     );
+}
+
+#[tokio::test]
+async fn guests_control_the_music_only_if_the_host_lets_them() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let link = host.start_online().await;
+    let sam = TestGuest::join(&link, "203.0.113.9", "Sam").await;
+    let ann = TestGuest::join(&link, "203.0.113.10", "Ann").await;
+    let mut events = sam.watch().await;
+    let told = || std::mem::take(&mut *host.player.commands.lock().unwrap());
+    let allow = async |guests_control| {
+        let request = UpdatePartySettingsRequest {
+            guests_control: Some(guests_control),
+            ..Default::default()
+        };
+        host.party.update_settings(request).await.unwrap();
+    };
+    let next = json!({ "do": "control", "what": "next", "track_uri": "spotify:track:First" });
+    let pause = json!({ "do": "control", "what": "pause" });
+
+    let (status, refused) = sam.post("act", pause.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "not_allowed");
+
+    allow(true).await;
+    events
+        .next("party_room", |room| room["guests_control"] == true)
+        .await;
+    let seek = json!({
+        "do": "control", "what": "seek", "position_ms": 5_000, "track_uri": "spotify:track:First",
+    });
+    for action in [&pause, &seek] {
+        assert_eq!(sam.post("act", action.clone()).await.0, StatusCode::OK);
+    }
+    assert_eq!(told(), [PlayerCommand::Pause, PlayerCommand::Seek(5_000)]);
+
+    // Both had the same song on screen, so it is one skip, also before Spotify tells the next one.
+    let (one, two) = tokio::join!(sam.post("act", next.clone()), ann.post("act", next.clone()));
+    assert_eq!((one.0, two.0), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(told(), [PlayerCommand::Next]);
+    host.play("Second").await;
+    assert_eq!(ann.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(told(), []);
+    let next = json!({ "do": "control", "what": "next", "track_uri": "spotify:track:Second" });
+    assert_eq!(ann.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(told(), [PlayerCommand::Next]);
+
+    // The queue of a party is not a Jam's.
+    let remove = json!({ "do": "remove", "id": 1 });
+    assert_ne!(sam.post("act", remove).await.0, StatusCode::OK);
+
+    host.party.pause().await.unwrap();
+    assert_ne!(sam.post("act", pause.clone()).await.0, StatusCode::OK);
+    host.party.resume().await.unwrap();
+    allow(false).await;
+    events
+        .next("party_room", |room| room.get("guests_control").is_none())
+        .await;
+    assert_eq!(
+        sam.post("act", pause.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    allow(true).await;
+    let guests = host.party.host_state().await.guests;
+    let id = &guests.iter().find(|guest| guest.name == "Ann").unwrap().id;
+    host.party.block_guest(id).await.unwrap();
+    assert_eq!(ann.post("act", pause).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(told(), []);
 }
 
 #[tokio::test]

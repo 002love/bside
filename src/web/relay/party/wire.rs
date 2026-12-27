@@ -16,7 +16,7 @@ use crate::jam::follow::Sync;
 use crate::party::jam::{JamAct, JamPerson, JamRoom};
 use crate::party::{
     GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyGuestView, PartyRequestStatus,
-    PartyStatus, PublicPartyRequestItem,
+    PartyStatus, PlayerCommand, PublicPartyRequestItem,
 };
 use crate::spotify::{SearchTrackItem, TrackLyrics, parse_spotify_track_uri};
 use crate::web::relay::covers::spotify_cover_url;
@@ -103,11 +103,14 @@ pub enum GuestAction {
     },
     Lyrics,
     Queue(Wish),
-    /// Pause, play, skip or seek for everyone in a Jam.
+    /// Pause, play, skip or seek: for everyone in a Jam, or at a party whose host lets guests.
     Control {
         what: Control,
         #[serde(default)]
         position_ms: i64,
+        /// At a party, the song this is about. It may be over by the time the host hears of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track_uri: Option<String>,
     },
     /// Puts a song of a Jam's queue before another one, or at the end.
     Move {
@@ -191,9 +194,14 @@ impl GuestAction {
                 duration_ms: wish.duration_ms.map(track_ms),
                 play_now: wish.play_now,
             }),
-            Self::Control { what, position_ms } => Self::Control {
+            Self::Control {
+                what,
+                position_ms,
+                track_uri,
+            } => Self::Control {
                 what,
                 position_ms: track_ms(position_ms),
+                track_uri: track_uri.map(|uri| cut(&uri, MAX_URI_CHARS)),
             },
             Self::Lyrics
             | Self::Move { .. }
@@ -207,7 +215,9 @@ impl GuestAction {
     /// What this does to a Jam, if it is about one.
     pub fn jam_act(&self) -> Option<JamAct> {
         Some(match self {
-            Self::Control { what, position_ms } => match what {
+            Self::Control {
+                what, position_ms, ..
+            } => match what {
                 Control::Pause => JamAct::Pause,
                 Control::Resume => JamAct::Resume,
                 Control::Next => JamAct::Next,
@@ -233,11 +243,26 @@ impl GuestAction {
     }
 }
 
+impl Control {
+    /// What this does to the music at a party.
+    pub fn command(self, position_ms: i64) -> Option<PlayerCommand> {
+        Some(match self {
+            Self::Pause => PlayerCommand::Pause,
+            Self::Resume => PlayerCommand::Resume,
+            Self::Next => PlayerCommand::Next,
+            Self::Previous => PlayerCommand::Previous,
+            Self::Seek => PlayerCommand::Seek(position_ms),
+            Self::Unknown => return None,
+        })
+    }
+}
+
 impl From<JamAct> for GuestAction {
     fn from(act: JamAct) -> Self {
         let control = |what| Self::Control {
             what,
             position_ms: 0,
+            track_uri: None,
         };
         match act {
             JamAct::Pause => control(Control::Pause),
@@ -247,6 +272,7 @@ impl From<JamAct> for GuestAction {
             JamAct::Seek(position_ms) => Self::Control {
                 what: Control::Seek,
                 position_ms,
+                track_uri: None,
             },
             JamAct::Move { id, before } => Self::Move { id, before },
             JamAct::Remove(id) => Self::Remove { id },
@@ -349,6 +375,9 @@ pub struct Room {
     /// An older host cannot answer a request for the current song's words.
     #[serde(default, skip_serializing_if = "is_false")]
     pub supports_lyrics: bool,
+    /// Whether guests may pause, skip and seek. An older host never lets them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub guests_control: bool,
     pub guest_count: u32,
     pub player: Player,
     /// Newest first. In a Jam it is the queue instead: what plays now, then what comes next.
@@ -528,6 +557,7 @@ impl From<PartyGuestRoomSnapshot> for Room {
             max_tracks_per_guest: room.max_tracks_per_guest,
             require_name: room.require_name,
             supports_lyrics: true,
+            guests_control: room.guests_control,
             guest_count: room.guest_count,
             player: Player {
                 is_playing: player.is_playing,
@@ -662,8 +692,9 @@ impl Room {
 
     /// Whether a guest who was sent `self` still sees the right thing now that it is `now`.
     pub fn still_shows(&self, now: &Self) -> bool {
-        /// A seek or a repeat moves the track by more than this, jitter by less.
-        const TOLERANCE_MS: i64 = 2_000;
+        /// A seek or a repeat moves the track by more than this, jitter by less. Guests who read
+        /// the words see a bigger difference.
+        const TOLERANCE_MS: i64 = 600;
         /// In a Jam others play along, and hear a smaller difference.
         const JAM_TOLERANCE_MS: i64 = 80;
         let (was, is) = (&self.player, &now.player);

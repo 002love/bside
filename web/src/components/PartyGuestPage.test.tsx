@@ -54,6 +54,7 @@ const rename = vi.fn<PartyGuestApi['rename']>();
 const search = vi.fn<PartyGuestApi['search']>();
 const queue = vi.fn<PartyGuestApi['queue']>();
 const lyrics = vi.fn<PartyGuestApi['lyrics']>();
+const control = vi.fn<PartyGuestApi['control']>();
 /** The name this browser remembers. */
 let saved = 'Sam';
 const api: PartyGuestApi = {
@@ -66,6 +67,7 @@ const api: PartyGuestApi = {
   rename,
   search,
   queue,
+  control,
 };
 
 const update = (patch: Partial<PartyGuestRoom> = {}) =>
@@ -89,6 +91,7 @@ const settle = () =>
 beforeEach(async () => {
   vi.useFakeTimers();
   lyrics.mockReset();
+  control.mockReset().mockResolvedValue();
   saved = 'Sam';
   rename.mockReset().mockImplementation(async (name) => {
     saved = name;
@@ -213,6 +216,59 @@ describe('Party guest queue', () => {
     });
     await click('Lyrics');
     expect(document.querySelector('[aria-current=true]')?.textContent).toBe('Next line');
+  });
+
+  it('lets guests control the music only if the host wants it', async () => {
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player });
+    expect(button('Pause')).toBeUndefined();
+    expect(document.querySelector('[role=slider]')).toBeNull();
+    await update({ player, guests_control: true, status: 'paused' });
+    expect(button('Pause')).toBeUndefined();
+
+    await update({ player, guests_control: true });
+    await click('Pause');
+    expect(control).toHaveBeenCalledWith('pause', song.uri, 0);
+    // At once, also while the host still reports the old state.
+    await update({ player: { ...player }, guests_control: true, guest_count: 9 });
+    expect(button('Play')).toBeDefined();
+    await update({ player: { ...player, is_paused: true }, guests_control: true });
+    expect(button('Play')).toBeDefined();
+    // And from then on the host's word counts, when somebody else presses play.
+    await update({ player: { ...player }, guests_control: true });
+    expect(button('Pause')).toBeDefined();
+  });
+
+  it('skips once and says so when a button did not work', async () => {
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player, guests_control: true });
+    await click('Next song');
+    expect((button('Next song') as HTMLButtonElement).disabled).toBe(true);
+    await update({ player: { ...player, track: { ...song, uri: 'next' } }, guests_control: true });
+    expect((button('Next song') as HTMLButtonElement).disabled).toBe(false);
+
+    control.mockRejectedValueOnce(
+      new PartyApiError('The host keeps the controls to themselves', 'not_allowed', 403),
+    );
+    await click('Pause');
+    expect(button('Pause')).toBeDefined();
+    expect(document.body.textContent).toContain('The host keeps the controls to themselves');
+  });
+
+  it('moves the song from the lyrics too', async () => {
+    Element.prototype.scrollTo = vi.fn();
+    lyrics.mockImplementation(() => new Promise(() => {}));
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player: { ...player, position_ms: 60000 }, guests_control: true });
+    await click('Lyrics');
+    const sheet = document.querySelector('[role=dialog]')!;
+    expect(sheet.querySelector('[aria-label=Pause]')).not.toBeNull();
+    const slider = sheet.querySelector('[role=slider]')!;
+    await act(async () => {
+      slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(control).toHaveBeenCalledWith('seek', song.uri, 65000);
+    expect(slider.getAttribute('aria-valuenow')).toBe('65000');
   });
 
   it('can retry a missing connection without leaving lyrics', async () => {

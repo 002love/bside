@@ -22,6 +22,8 @@ mod server;
 mod tests;
 mod wire;
 
+pub(crate) use wire::Control;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

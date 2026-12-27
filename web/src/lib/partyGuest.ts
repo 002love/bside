@@ -41,7 +41,11 @@ export interface PartyGuestApi {
   rename: (name: string) => Promise<void>;
   search: (query: string, signal: AbortSignal) => Promise<PartyTrackChoice[]>;
   queue: (track: PartyWish) => Promise<PartyGuestRequest>;
+  /** Steers the host's music. `trackUri` is the song the guest had in front of them. */
+  control: (what: GuestCommand, trackUri: string, positionMs: number) => Promise<void>;
 }
+
+export type GuestCommand = 'pause' | 'resume' | 'next' | 'previous' | 'seek';
 
 export interface PartyGuestEvents {
   onRoom: (room: PartyGuestRoom) => void;
@@ -217,6 +221,11 @@ export function directPartyGuest(code: string): PartyGuestApi {
       if (room) show({ ...room, you, requests: withRequest(room.requests, entry) });
       return entry;
     },
+
+    async control(what, trackUri, positionMs) {
+      const body = { what, track_uri: trackUri, position_ms: positionMs };
+      await request('/control', postJson(body));
+    },
   };
 }
 
@@ -370,6 +379,10 @@ export function relayPartyGuest(code: string): PartyGuestApi {
       if (room) room = { ...room, requests: withRequest(room.requests, queued.entry) };
       show();
       return { ...queued.entry, is_mine: true };
+    },
+
+    async control(what, trackUri, positionMs) {
+      await post('act', { do: 'control', what, track_uri: trackUri, position_ms: positionMs });
     },
   };
 }
