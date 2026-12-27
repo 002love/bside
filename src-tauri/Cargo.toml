@@ -11,7 +11,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
-bside = { path = ".." }
+bside = { path = "..", features = ["desktop-eq"] }
 open = "5"
 # `tauri::generate_context!` writes code that uses it once a plugin has a configuration.
 serde_json = "1"

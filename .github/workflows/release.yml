@@ -483,7 +483,7 @@ jobs:
     name: Build Desktop (x86_64-linux)
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Checkout release commit
@@ -500,7 +500,7 @@ jobs:
       - name: Name the Linux package cache
         id: debs
         shell: bash
-        run: echo "key=desktop-debs-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
+        run: echo "key=desktop-debs-eq-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
 
       - name: Cache Linux desktop packages
         uses: actions/cache@v5
@@ -527,6 +527,7 @@ jobs:
           sudo apt-get clean
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
+            libpipewire-0.3-dev libclang-dev \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
