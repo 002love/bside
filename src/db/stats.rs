@@ -245,7 +245,7 @@ impl Database {
             }
         }
 
-        let avg_popularity = (pop_count > 0).then(|| pop_sum / pop_count as f64);
+        let avg_popularity = (pop_count > 0).then_some(pop_sum / pop_count as f64);
 
         let obscure_candidates: Vec<i64> = match global_min_pop {
             Some(min_p) => track_stats
