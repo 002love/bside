@@ -337,6 +337,31 @@ describe('the talk', () => {
     );
   });
 
+  it('shrinks the last line after speech and mutes it only on the next turn', async () => {
+    talk.turns = [turn(1, { announces: 'SZA goes first.' })];
+    player.track = { uri: 'spotify:media:1a' };
+    await show();
+    const line = () =>
+      [...host.querySelectorAll('article p')].find((p) => p.textContent === 'SZA goes first.')!;
+    expect(line().classList.contains('text-[27px]')).toBe(true);
+    player.isPaused = true;
+    await show();
+    expect(line().classList.contains('text-[27px]')).toBe(true);
+
+    player.isPaused = false;
+    player.track = { uri: song('1a').uri };
+    await show();
+    expect(line().className).toContain('motion-safe:delay-[1750ms]');
+    expect(line().classList.contains('text-[20px]')).toBe(true);
+    expect(line().classList.contains('text-white')).toBe(true);
+    expect(button('Pause 1a by SZA')?.style.width).toBe('104px');
+
+    talk = { ...talk, turns: [...talk.turns, turn(2)] };
+    await act(async () => putStreamedTalk(talk));
+    expect(line().classList.contains('text-[var(--ink-muted)]')).toBe(true);
+    expect(line().className).not.toContain('delay-');
+  });
+
   it('is dark until the DJ says it, and not once more when the songs start', async () => {
     const asked = turn(1, { announces: 'SZA goes first.', is_waiting: true });
     const isAhead = () => host.querySelector('.dj-ahead') !== null;

@@ -29,7 +29,8 @@ import type { DjMood, DjTurn } from '@/types/dj';
 import { DJ_URI, type Song } from '@/types/library';
 
 const SAYS = 'font-display font-bold tracking-[-0.03em] text-balance break-words';
-const SAID = 'text-[20px] leading-[1.3] text-[var(--ink-muted)]';
+const NORMAL = 'text-[20px] leading-[1.3]';
+const SAID = cn(NORMAL, 'text-[var(--ink-muted)]');
 const SAYS_NOW = 'text-[27px] leading-[1.18] @min-[600px]/page:text-[36px]';
 /** As many letters as a playlist can have in its name. */
 const LONGEST_NAME = 100;
@@ -37,9 +38,18 @@ const LONGEST_NAME = 100;
 const LONG = 120;
 const SAYS_MUCH = 'text-[22px] leading-[1.25] @min-[600px]/page:text-[27px]';
 
+// Delay only the shrink so a new clip can immediately take over.
+function lineSize(text: string, speaking: boolean) {
+  if (speaking) return text.length > LONG ? SAYS_MUCH : SAYS_NOW;
+  return cn(
+    NORMAL,
+    'motion-safe:transition-[font-size,line-height] motion-safe:delay-[1750ms] motion-safe:duration-300 motion-safe:ease-out',
+  );
+}
+
 /**
  * What somebody asked for, and what the DJ made of it, with everything it says in the order it says
- * it. What it said last is large.
+ * it.
  */
 export function DjTurnView({
   turn,
@@ -105,7 +115,9 @@ export function DjTurnView({
                 SAYS,
                 isLast
                   ? cn(
-                      words.length > LONG || (problem && says === null) ? SAYS_MUCH : SAYS_NOW,
+                      problem && says === null
+                        ? SAYS_MUCH
+                        : lineSize(words, isSearching || isAboutToSay || isSaying),
                       isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
                     )
                   : SAID,
@@ -142,7 +154,14 @@ export function DjTurnView({
         )}
         <div aria-live={isLast ? 'polite' : undefined}>
           {closes !== null && (
-            <p className={cn(SAYS, SAID, isLast ? 'mt-5 text-white' : 'mt-3')}>
+            <p
+              className={cn(
+                SAYS,
+                isLast
+                  ? cn('mt-5 text-white', lineSize(closes, voice?.said === 'closes'))
+                  : cn('mt-3', SAID),
+              )}
+            >
               {isLast ? (
                 <SpokenWords text={closes} voice={voice?.said === 'closes' ? voice : null} />
               ) : (
