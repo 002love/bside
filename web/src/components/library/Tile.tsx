@@ -1,4 +1,5 @@
 import { Children, isValidElement, memo, useCallback, type ReactNode } from 'react';
+import { askAhead } from '@/components/library/askAhead';
 import { useEntryMenu, type MenuHandlers } from '@/components/library/edit/folderMenu';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
@@ -59,7 +60,12 @@ const TileBody = memo(function TileBody({
 
   return (
     <div className={TILE} {...menuHandlers}>
-      <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
+      <button
+        type="button"
+        onPointerDown={(event) => askAhead(uri, event)}
+        onClick={() => open(uri)}
+        className={TILE_OPEN}
+      >
         <span className={cn('relative block rounded-[4px]', isRound && 'rounded-full', COVER_FOCUS)}>
           <ThingArt
             kind={kind}

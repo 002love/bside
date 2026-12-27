@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo } from 'react';
 import { Pin } from 'lucide-react';
+import { askAhead } from '@/components/library/askAhead';
 import type { MenuHandlers } from '@/components/library/edit/folderMenu';
 import { countOf, folderDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
@@ -48,7 +49,12 @@ export const LikedTile = memo(function LikedTile({
   const by = newest?.artists.map((artist) => artist.name).join(', ');
   return (
     <div className={TILE} {...menu}>
-      <button type="button" onClick={() => open(LIKED_SONGS_URI)} className={TILE_OPEN}>
+      <button
+        type="button"
+        onPointerDown={(event) => askAhead(LIKED_SONGS_URI, event)}
+        onClick={() => open(LIKED_SONGS_URI)}
+        className={TILE_OPEN}
+      >
         <span
           className={cn(
             'relative flex h-[var(--tile)] items-end justify-between gap-4 rounded-[4px] p-5 @3xl:p-6',
@@ -114,7 +120,12 @@ export const PlaylistTile = memo(function PlaylistTile({
   }, [isFromThis, play, togglePlay, uri]);
   return (
     <div className={TILE} {...menu}>
-      <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
+      <button
+        type="button"
+        onPointerDown={(event) => askAhead(uri, event)}
+        onClick={() => open(uri)}
+        className={TILE_OPEN}
+      >
         <span className={cn('relative block rounded-[4px]', COVER_FOCUS)}>
           <ThingArt
             kind="playlist"
