@@ -220,16 +220,24 @@ describe('MoodStage', () => {
     expect(flare()).toBeLessThan(0.05);
   });
 
-  it('does not even ask when it is off or less motion is wanted', async () => {
-    updateLyricsPrefs({ mood: 'off' });
+  it('does not even ask when it is off or the system wants less motion', async () => {
+    updateLyricsPrefs({ moves: 'off' });
     await show();
     cleanup();
-    updateLyricsPrefs({ mood: 'full' });
+    updateLyricsPrefs({ moves: null });
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     await show();
     draw(700);
     expect(getTrackMood).not.toHaveBeenCalled();
     expect(flare()).toBe(0);
+  });
+
+  it('moves for those who chose it, whatever the system wants', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    updateLyricsPrefs({ moves: 'full' });
+    await show();
+    draw(700);
+    expect(flare()).toBeGreaterThan(0.7);
   });
 
   it('stays still when there is no answer, and asks again the next time', async () => {

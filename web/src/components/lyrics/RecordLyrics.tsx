@@ -10,7 +10,7 @@ import { MoodRings } from '@/components/lyrics/MoodRings';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import { usePlayerProgress } from '@/headless';
-import { useMoodPart } from '@/hooks/useMoodStage';
+import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useSungLine } from '@/hooks/useSungLine';
 import { fadeIn } from '@/lib/glide';
 import { heroScale, isInstrumentalLine } from '@/lib/lyrics';
@@ -361,6 +361,7 @@ function Disc({
   /** The light on the record moves a little whenever this changes. */
   turn: number;
 }) {
+  const stage = useMoodStage();
   const discPart = useMoodPart('disc');
   const spinPart = useMoodPart('spin');
   return (
@@ -391,6 +392,7 @@ function Disc({
           </svg>
           <div
             ref={spinPart}
+            data-moves={stage?.movesAnyway || undefined}
             className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
             style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
           >

@@ -19,8 +19,7 @@ import {
 } from '@/headless';
 import { useSongClock } from '@/hooks/useSongClock';
 import { useTrackMood } from '@/hooks/useTrackMood';
-import { prefersReducedMotion } from '@/lib/glide';
-import { useLyricsPrefs } from '@/lib/lyricsPrefs';
+import { useLyricsPrefs, useSongMoves } from '@/lib/lyricsPrefs';
 import { STILL, hasMood, readMood, type MoodFrame } from '@/lib/mood';
 import { drawLamps, type Room } from '@/lib/moodLamps';
 import type { TrackMood } from '@/types/player';
@@ -42,12 +41,6 @@ const SPEED_STEP = 0.12;
 const LEAD_MS = 28;
 /** The song takes hold of the page, and lets go of it, in this time. */
 const FADE_MS = 500;
-
-function watchMotionPreference(onChange: () => void) {
-  const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  media?.addEventListener?.('change', onChange);
-  return () => media?.removeEventListener?.('change', onChange);
-}
 
 function watchVisibility(onChange: () => void) {
   document.addEventListener('visibilitychange', onChange);
@@ -304,8 +297,7 @@ function apply(parts: MoodParts, frame: MoodFrame, hold: number, cache: StageGeo
 
 /**
  * Moves what is inside of it with the song: the light behind the lyrics, the cover, the record. The
- * listener chooses how much in the settings, and nothing moves for those who asked their system
- * for less motion.
+ * listener chooses how much in the settings.
  */
 export function MoodStage({
   example,
@@ -320,10 +312,10 @@ export function MoodStage({
 }) {
   const player = usePlayerState();
   const clockSnapshot = usePlayerClockSnapshot();
-  const { mood: amount } = useLyricsPrefs();
-  const reducedMotion = useSyncExternalStore(watchMotionPreference, prefersReducedMotion);
+  const amount = useSongMoves();
+  const isChosen = useLyricsPrefs().moves !== null;
   const pageHidden = useSyncExternalStore(watchVisibility, isPageHidden, () => false);
-  const isOn = amount !== 'off' && !reducedMotion;
+  const isOn = amount !== 'off';
   const loaded = useTrackMood(player.track?.uri, player.queueNext[0]?.uri, isOn && !example);
   const mood = example && isOn ? example.mood : loaded;
   const isRunning = example != null || (player.isPlaying && !player.isPaused && !player.isBuffering);
@@ -354,8 +346,8 @@ export function MoodStage({
   const isEffectivelyPaused = paused || pageHidden;
   const hasRings = read != null && amount === 'full' && mood?.kind !== 'soft';
   const stage = useMemo<MoodStageHandle>(
-    () => ({ parts, isMoving, hasRings }),
-    [parts, isMoving, hasRings],
+    () => ({ parts, isMoving, hasRings, movesAnyway: isOn && isChosen }),
+    [parts, isMoving, hasRings, isOn, isChosen],
   );
 
   // Refresh cached geometry when children/mode change (e.g. preview scale or cover layout change).

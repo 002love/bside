@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { useReducedMotion } from '@/lib/glide';
 
 /** The whole text scrolling by, or one line at a time on a record as large as the room. */
 export type LyricsLook = 'lines' | 'record';
@@ -16,7 +17,8 @@ export type SongMood = 'full' | 'calm' | 'off';
 export interface LyricsPrefs {
   look: LyricsLook;
   background: LyricsBackground;
-  mood: SongMood;
+  /** `null` until the listener chooses. Then it is up to the system, see `useSongMoves`. */
+  moves: SongMood | null;
   /** In the fullscreen player: next to the cover, or alone on the screen. */
   layout: LyricsLayout;
   /** 1 is what bside would choose for the space there is. */
@@ -30,7 +32,7 @@ export interface LyricsPrefs {
 export const DEFAULT_LYRICS_PREFS: LyricsPrefs = {
   look: 'lines',
   background: 'gradient',
-  mood: 'full',
+  moves: null,
   layout: 'cover',
   size: 1,
   align: 'start',
@@ -52,7 +54,7 @@ function clampOffset(ms: number): number {
 }
 
 export function parseLyricsPrefs(raw: string | null): LyricsPrefs {
-  let saved: Partial<Record<keyof LyricsPrefs, unknown>>;
+  let saved: Partial<Record<keyof LyricsPrefs | 'mood', unknown>>;
   try {
     saved = (raw && (JSON.parse(raw) as typeof saved)) || {};
   } catch {
@@ -66,7 +68,11 @@ export function parseLyricsPrefs(raw: string | null): LyricsPrefs {
       ['gradient', 'color', 'black'],
       fallback.background,
     ),
-    mood: oneOf<SongMood>(saved.mood, ['full', 'calm', 'off'], fallback.mood),
+    // As `mood`, 'full' was also written down for those who never chose it.
+    moves:
+      saved.mood === 'calm' || saved.mood === 'off'
+        ? saved.mood
+        : oneOf<SongMood | null>(saved.moves, ['full', 'calm', 'off'], fallback.moves),
     layout: oneOf<LyricsLayout>(saved.layout, ['cover', 'text'], fallback.layout),
     size: oneOf(saved.size, LYRICS_SIZES, fallback.size),
     align: oneOf<LyricsAlign>(saved.align, ['start', 'center'], fallback.align),
@@ -113,6 +119,15 @@ export function subscribeLyricsPrefs(listener: () => void): () => void {
 /** The settings page, the player and its popover all show the same values. */
 export function useLyricsPrefs(): LyricsPrefs {
   return useSyncExternalStore(subscribeLyricsPrefs, getLyricsPrefs);
+}
+
+/**
+ * How much moves with the song. Whoever asked their system for less motion starts without it, but
+ * what they choose here counts.
+ */
+export function useSongMoves(): SongMood {
+  const isReduced = useReducedMotion();
+  return useLyricsPrefs().moves ?? (isReduced ? 'off' : 'full');
 }
 
 export function stepSize(size: number, direction: 1 | -1): number {

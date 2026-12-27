@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
-import { fadeIn, glide, prefersReducedMotion } from '@/lib/glide';
+import { fadeIn, glide, useReducedMotion } from '@/lib/glide';
 import {
   RETURN_AFTER_MS,
   maxScrollTop,
@@ -25,12 +25,6 @@ const LOOK_AGAIN_MS = 100;
 /** Steps this small cannot be seen. Moving with every frame would only cost more, not look better. */
 const STEP_PX = 0.25;
 const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
-
-function watchMotionPreference(onChange: () => void) {
-  const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  media?.addEventListener?.('change', onChange);
-  return () => media?.removeEventListener?.('change', onChange);
-}
 
 function watchVisibility(onChange: () => void) {
   document.addEventListener('visibilitychange', onChange);
@@ -72,7 +66,7 @@ export function useUntimedScroll({
   columnRef,
   measure,
 }: Options): boolean {
-  const isCalm = useSyncExternalStore(watchMotionPreference, prefersReducedMotion, () => false);
+  const isCalm = useReducedMotion();
   const isHidden = useSyncExternalStore(watchVisibility, isPageHidden, () => false);
   const [fits, setFits] = useState(false);
   const isOn = isUntimed && durationMs > 0 && !isCalm && !fits;
