@@ -53,5 +53,46 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (
+            id.includes('/node_modules/motion/') ||
+            id.includes('/node_modules/motion-dom/') ||
+            id.includes('/node_modules/motion-utils/') ||
+            id.includes('/node_modules/framer-motion/')
+          ) {
+            return 'vendor-motion';
+          }
+          if (
+            id.includes('/node_modules/@radix-ui/') ||
+            id.includes('/node_modules/@floating-ui/')
+          ) {
+            return 'vendor-radix';
+          }
+          if (
+            id.includes('/node_modules/recharts/') ||
+            id.includes('/node_modules/recharts-scale/') ||
+            id.includes('/node_modules/d3-') ||
+            id.includes('/node_modules/lodash/') ||
+            id.includes('/node_modules/decimal.js-light/') ||
+            id.includes('/node_modules/react-smooth/') ||
+            id.includes('/node_modules/victory-vendor/') ||
+            id.includes('/node_modules/fast-equals/')
+          ) {
+            return 'vendor-charts';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });
