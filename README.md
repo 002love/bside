@@ -42,6 +42,10 @@ Liked Songs, playlists with folders, albums, artists and search. Save songs and 
 
 <img src="docs/assets/screenshots/library.png" alt="The library with Liked Songs, the DJ, playlists, folders and albums" />
 
+Turn on **Mix** in a playlist you can edit, then press **Smart reorder** to hear songs in an order that pairs similar tempos and compatible keys. **Save order** writes the new order to Spotify. **Undo** takes you back to the original.
+
+<img src="docs/assets/screenshots/smart-reorder.png" alt="A mixed playlist with the tempo and key next to each song. Save order and Undo sit beside Mix." />
+
 A Blend shows whose song each one is, how well your tastes match, and the stories Spotify tells about it on the phone.
 
 <img src="docs/assets/screenshots/blend.png" alt="A Blend of two people. Both are on the rim of the record and next to their songs, and their taste match is 76 percent." />
