@@ -3,8 +3,9 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { JAM_DIALOG_TITLE } from '@/components/jam/JamDialog';
-import { joinTitle, togetherWith } from '@/components/jam/jamWords';
+import { joinTitle } from '@/components/jam/jamWords';
 import { JoinStage } from '@/components/jam/JoinStage';
+import { WhatPlays } from '@/components/jam/WhatPlays';
 import { ROOM_ACCENT_BUTTON, ROOM_BUTTON, ROOM_QUIET_BUTTON } from '@/components/room/buttons';
 import type { UseJamResult } from '@/hooks/useJam';
 import { relayOf } from '@/lib/jamLink';
@@ -171,19 +172,7 @@ export function JamInvitation({
 function Description({ look, link }: { look: JamLook | null; link: string }) {
   switch (look?.status) {
     case 'open':
-      return (
-        <>
-          {look.track ? (
-            <span className="line-clamp-3">
-              <span className="text-white">{look.track.name}</span> by {look.track.artist_name} is{' '}
-              {look.is_playing ? 'playing' : 'paused'}.
-            </span>
-          ) : (
-            <span className="block">Nothing is playing yet.</span>
-          )}
-          <span className="block">{togetherWith(look)}</span>
-        </>
-      );
+      return <WhatPlays look={look} />;
     case 'over':
       return <>Ask your friend for a new link.</>;
     case 'party':

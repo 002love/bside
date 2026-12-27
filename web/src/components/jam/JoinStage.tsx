@@ -19,15 +19,16 @@ export function JoinStage({
   look,
   accent,
   ownName,
-  ownImageUrl,
-  isIn,
+  ownImageUrl = null,
+  isIn = false,
 }: {
   look: JamLook | null;
   accent: string;
-  ownName: string;
-  ownImageUrl: string | null;
+  /** Null while nobody knows who they are. */
+  ownName: string | null;
+  ownImageUrl?: string | null;
   /** They joined: the place is theirs. */
-  isIn: boolean;
+  isIn?: boolean;
 }) {
   // On low windows everything a bit smaller, so that the buttons stay on screen.
   const scale = useMatches('(max-height: 780px)') ? 0.8 : 1;
@@ -86,14 +87,21 @@ export function JoinStage({
           animate={isIn ? { scale: [1.18, 1] } : { scale: 1 }}
           transition={{ duration: 0.45, ease: EASE_SMOOTH_OUT }}
         >
-          <JamFace
-            name={ownName}
-            imageUrl={ownImageUrl}
-            size={face}
-            ring={isIn ? accent : null}
-            isDimmed={!isIn}
-            ground={GROUND}
-          />
+          {ownName === null ? (
+            <span
+              className="block rounded-full"
+              style={{ width: face, height: face, background: GROUND }}
+            />
+          ) : (
+            <JamFace
+              name={ownName}
+              imageUrl={ownImageUrl}
+              size={face}
+              ring={isIn ? accent : null}
+              isDimmed={!isIn}
+              ground={GROUND}
+            />
+          )}
           <span
             className={cn(
               'absolute -inset-[7px] rounded-full border-2 border-dashed border-white/30 transition-opacity duration-300',

@@ -47,3 +47,28 @@ export function browserInvitation(dashboard: string, link: string): string | nul
   if (!typed || !url) return null;
   return `${url.origin}/jam?link=${encodeURIComponent(link)}`;
 }
+
+const DASHBOARD_KEY = 'bside:own-dashboard';
+
+/** Where somebody opens their bside in the browser. Empty for the desktop app. */
+export function savedDashboard(): string {
+  try {
+    return window.localStorage.getItem(DASHBOARD_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveDashboard(address: string) {
+  try {
+    if (address) window.localStorage.setItem(DASHBOARD_KEY, address);
+    else window.localStorage.removeItem(DASHBOARD_KEY);
+  } catch {
+    // Private mode: then they type it again the next time.
+  }
+}
+
+/** The page somebody is on, without what others have added to its address. */
+export function linkOfThisPage(): string {
+  return window.location.origin + window.location.pathname;
+}
