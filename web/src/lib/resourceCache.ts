@@ -5,8 +5,11 @@
 
 export type Validator<T> = (value: unknown) => value is T;
 
-/** Every page with its default filters, plus a good number of people, playlists and periods. */
-export const RESOURCE_CACHE_LIMIT = 40;
+/**
+ * Every page with its default filters, plus the people, artists, albums and playlists of a long
+ * evening. A playlist takes two, and most take less than 60 KB.
+ */
+export const RESOURCE_CACHE_LIMIT = 200;
 
 /** Default freshness window for warm tab switches before revalidating in the background. */
 export const DEFAULT_STALE_TIME_MS = 20_000;
