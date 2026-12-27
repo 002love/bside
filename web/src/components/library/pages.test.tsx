@@ -18,6 +18,7 @@ import { testSong } from '@/components/library/testSongs';
 import { useReleases } from '@/components/library/useReleases';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import type { TrackContextMenuTarget } from '@/components/ui/ContextMenu';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { clearResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import type { AvatarMap } from '@/types/api';
@@ -81,12 +82,14 @@ let box: HTMLDivElement;
 const show = (page: ReactNode) =>
   act(async () =>
     root.render(
-      <LibraryProvider
-        nav={{ selfUri: 'spotify:user:me', refreshTick, open, showRebuilt }}
-        people={{ liveFriends: [], friends: [], avatarMap }}
-      >
-        {page}
-      </LibraryProvider>,
+      <TooltipProvider>
+        <LibraryProvider
+          nav={{ selfUri: 'spotify:user:me', refreshTick, open, showRebuilt }}
+          people={{ liveFriends: [], friends: [], avatarMap }}
+        >
+          {page}
+        </LibraryProvider>
+      </TooltipProvider>,
     ),
   );
 const rows = () => [...box.querySelectorAll<HTMLElement>('[role="listitem"]')];
@@ -1150,6 +1153,24 @@ describe('ArtistPage and AlbumPage', () => {
     await show(<AlbumPage uri={album.uri} />);
     expect(box.textContent).toContain('Plays');
     expect(rows()[0].textContent).toContain('1,026,996,905');
+  });
+
+  it('tells the day an album came out at its year', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(album));
+    await show(<AlbumPage uri={album.uri} />);
+    const year = box.querySelector<HTMLElement>('header p time');
+    expect(year?.textContent).toBe('2001');
+    expect(box.querySelector('header p')?.textContent).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+
+    await act(async () => year!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('March 12, 2001');
+  });
+
+  it('has nothing to add at the year of an album with no known day or month', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ ...album, release_date: '2001' }));
+    await show(<AlbumPage uri={album.uri} />);
+    expect(box.querySelector('header p')?.textContent).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+    expect(box.querySelector('header p time')).toBeNull();
   });
 });
 
