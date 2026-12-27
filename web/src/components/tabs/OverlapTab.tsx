@@ -1,3 +1,4 @@
+import { TrackLink } from '@/components/library/MusicLinks';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUpDown,
@@ -8,7 +9,6 @@ import {
   ChevronRight,
   ChevronUp,
   Compass,
-  ExternalLink,
   GitCompare,
   Music2,
   RotateCcw,
@@ -47,7 +47,7 @@ import {
 } from '@/lib/overlapFilters';
 import { buildApiUrl, isOverlapReport } from '@/lib/pageRequests';
 import { cachedResource, DEFAULT_STALE_TIME_MS, loadResource } from '@/lib/resourceCache';
-import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
+import { cn, formatRelativeTime } from '@/lib/utils';
 import {
   buildUsersParam,
   type AvatarMap,
@@ -1567,7 +1567,6 @@ const OverlapResults = memo(function OverlapResults({
               <>
                 <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
                   {tracks.rows.map((t) => {
-                    const url = spotifyUriToUrl(t.track_uri);
                     const first = t.first_player_name;
 
                     return (
@@ -1578,20 +1577,7 @@ const OverlapResults = memo(function OverlapResults({
                         {/* Track & artist */}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            {url ? (
-                              <a
-                                href={url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                              >
-                                {t.track_name}
-                              </a>
-                            ) : (
-                              <span className="truncate text-[13px] font-medium text-white">
-                                {t.track_name}
-                              </span>
-                            )}
+                            <TrackLink track={t} className="cursor-pointer truncate text-[13px] font-medium text-white hover:underline" />
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--ink-secondary)]">
                             <span className="truncate">{t.artist_name}</span>
@@ -1647,18 +1633,6 @@ const OverlapResults = memo(function OverlapResults({
                                 artistNames: t.artist_name,
                               }}
                             />
-                            {url && (
-                              <a
-                                href={url}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="Open in Spotify"
-                                aria-label={`Open ${t.track_name} in Spotify`}
-                                className="tactile-press inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-[var(--ink-muted)] transition-colors hover:bg-white/[0.08] hover:text-white"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </a>
-                            )}
                           </div>
                         </div>
                       </div>

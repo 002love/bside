@@ -1,51 +1,30 @@
-import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ExternalLink, Lock, Pause, Play, RefreshCw } from 'lucide-react';
+import { Lock, MoreHorizontal, RefreshCw } from 'lucide-react';
 import { playedFrom, showsPrivateLock, trackProgress } from '@/components/friend/friendStats';
-import { EmptyNote } from '@/components/friend/parts';
+import { CoverLabel } from '@/components/library/CoverLabel';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
+import { ArtistLinks, ThingLink } from '@/components/side/ThingLink';
 import type { FriendPerson, HeroTrack } from '@/components/friend/people';
-import { SaveButton } from '@/components/library/edit/SaveButton';
-import { Sleeve, SLEEVE_WIDTH } from '@/components/library/Sleeve';
-import { useStage } from '@/components/library/stage';
-import { ThingArt } from '@/components/library/ThingArt';
+import { Sleeve } from '@/components/library/Sleeve';
 import { ThingMenu } from '@/components/library/ThingMenu';
-import { nameWidth } from '@/components/library/words';
-import { ListenAlongButton, QueueButton } from '@/components/PlaybackActions';
+import { ListenAlongButton, PlayableCover } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import type { SocialSubTab } from '@/components/SocialConnectionsSection';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { UserAvatar } from '@/components/UserAvatar';
-import { useListenAlongState, usePlayerState } from '@/headless';
+import { useListenAlongState } from '@/headless';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import type { AccentPalette } from '@/lib/extractColor';
-import {
-  cn,
-  formatDuration,
-  formatRelativeTime,
-  isInspectableContext,
-  spotifyUriToUrl,
-} from '@/lib/utils';
-
-const ACTION_CLASS =
-  'h-10 rounded-full border-transparent bg-[#1f1f26] px-4 text-[13px] font-medium text-white backdrop-blur-none hover:border-transparent hover:bg-[#2b2b34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50';
-const PRIMARY_ACTION_CLASS = 'bg-white px-5 font-semibold text-[#09090b] hover:bg-white/90';
-
-/** Next to each other, or under each other where the page is narrow. */
-const LAYOUT =
-  'flex flex-col items-start gap-x-8 gap-y-6 [--gutter:40px] [--most:44px] [--sleeve:min(236px,calc((100cqw-40px)/1.66))] [--taken:var(--gutter)] @min-[640px]/page:flex-row @min-[640px]/page:items-center @min-[640px]/page:[--gutter:64px] @min-[640px]/page:[--taken:calc(var(--sleeve)*var(--with-record)+32px+var(--gutter))]';
-const USUAL =
-  '@min-[640px]/page:[--most:56px] @min-[640px]/page:[--sleeve:clamp(164px,27cqw,272px)]';
-const ON_STAGE =
-  'pt-6 @min-[640px]/page:[--most:72px] @min-[640px]/page:[--sleeve:clamp(220px,min(28cqw,42cqh),420px)]';
+import { cn, formatDuration, formatRelativeTime, isInspectableContext } from '@/lib/utils';
 
 export interface FriendTopProps {
   person: FriendPerson;
   /** What they play, or the last song we saw. */
   track: HeroTrack | null;
-  /** Still finding out what they played last. */
-  loadingTrack: boolean;
   /** The colors of the cover. */
   palette: AccentPalette;
   onOpenConnections: (tab: SocialSubTab) => void;
@@ -53,19 +32,16 @@ export interface FriendTopProps {
   onSelectPlaylist?: (contextUri: string) => void;
 }
 
-/** Who the page is about: the song they play as a sleeve, and their record with them on the label. */
+/** The portrait stays whole. Only the song gets a record on wider pages. */
 export function FriendTop({
   person,
   track,
-  loadingTrack,
   palette,
   onOpenConnections,
   onOpenFriend,
   onSelectPlaylist,
 }: FriendTopProps) {
-  const isStage = useStage();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
-  const sizes = { '--with-record': SLEEVE_WIDTH, '--em': nameWidth(person.name) } as CSSProperties;
   const contextLabel =
     track &&
     playedFrom({
@@ -96,72 +72,96 @@ export function FriendTop({
   };
 
   return (
-    <header
-      onContextMenu={handleContextMenu}
-      className={cn(LAYOUT, isStage ? ON_STAGE : USUAL)}
-      style={sizes}
-    >
-      <Sleeve
-        front={
-          <ThingArt
-            kind="album"
-            imageUrl={track ? track.coverUrl : person.imageUrl}
-            className="h-full w-full"
-          />
-        }
-        label={
-          <UserAvatar
-            name={person.name}
-            imageUrl={person.imageUrl}
-            size="2xl"
-            className="h-full w-full"
-          />
-        }
-        isTurning={track?.playing ?? false}
-        fans={[]}
-        onOpenFan={onOpenFriend}
-        rim={track?.playing && <RimProgress track={track} color={palette.accent} />}
-      />
-
-      <div className="w-full min-w-0 @min-[640px]/page:w-auto @min-[640px]/page:flex-1">
-        <h1
-          title={person.name}
-          className="line-clamp-2 font-display text-[length:clamp(28px,calc((100cqw-var(--taken))/var(--em)),var(--most))] leading-[1.15] font-bold [overflow-wrap:anywhere] text-white"
-        >
-          {person.name}
-        </h1>
-        <Counts person={person} onOpenConnections={onOpenConnections} />
-
-        {track ? (
-          <>
-            <Status track={track} palette={palette}>
-              {contextLabel && (
-                <PlayedFrom track={track} label={contextLabel} onSelectPlaylist={onSelectPlaylist} />
-              )}
-            </Status>
-            <Song
-              track={track}
-              albumName={track.albumName !== contextLabel ? track.albumName : null}
+    <header className="flex flex-col gap-5 pt-4 @min-[640px]/page:flex-row @min-[640px]/page:items-center @min-[640px]/page:justify-between @min-[900px]/page:py-5">
+      <div className="flex min-w-0 flex-1 items-center gap-[clamp(16px,3cqw,42px)]">
+        <UserAvatar
+          name={person.name}
+          imageUrl={person.imageUrl}
+          size="2xl"
+          className="h-[clamp(76px,23cqw,208px)] w-[clamp(76px,23cqw,208px)] rounded-full shadow-xl @min-[640px]/page:h-[clamp(120px,20cqw,208px)] @min-[640px]/page:w-[clamp(120px,20cqw,208px)]"
+        />
+        <div className="min-w-0">
+          <div className="flex items-center gap-1">
+            <h1
+              title={person.name}
+              className="line-clamp-2 min-w-0 font-display text-[clamp(32px,8cqw,84px)] leading-[1.1] font-bold tracking-[-0.055em] [overflow-wrap:anywhere] text-white"
+            >
+              {person.name}
+            </h1>
+            <ThingMenu
+              thing={{
+                uri: person.uri,
+                name: person.name,
+                imageUrl: person.imageUrl,
+                isPage: true,
+              }}
+              art={
+                <UserAvatar
+                  name={person.name}
+                  imageUrl={person.imageUrl}
+                  size="lg"
+                  className="h-full w-full"
+                />
+              }
             />
-            <Actions person={person} track={track} palette={palette} />
-          </>
-        ) : loadingTrack ? (
-          <div aria-hidden="true" className="mt-4 space-y-3">
-            <div className="h-3 w-28 rounded bg-white/[0.06]" />
-            <div className="h-5 w-52 rounded bg-white/[0.08]" />
-            <div className="h-3 w-36 rounded bg-white/[0.06]" />
           </div>
-        ) : (
-          <>
-            <EmptyNote className="mt-3">
-              {person.isSelf
-                ? 'Nothing you played has been recorded yet.'
-                : `Nothing ${person.name} played has been recorded yet. It shows up here the next time they listen with sharing turned on in Spotify.`}
-            </EmptyNote>
-            <ProfileLink person={person} />
-          </>
-        )}
+          <Counts person={person} onOpenConnections={onOpenConnections} />
+        </div>
       </div>
+      {track && (
+        <div
+          onContextMenu={handleContextMenu}
+          className="flex min-w-0 items-center gap-3 @min-[640px]/page:w-[44%] @min-[640px]/page:flex-col @min-[640px]/page:items-start @min-[640px]/page:[--sleeve:88px] @min-[900px]/page:flex-row @min-[900px]/page:items-center @min-[900px]/page:[--sleeve:clamp(108px,13cqw,158px)]"
+        >
+          <div className="hidden shrink-0 @min-[640px]/page:block">
+            <Sleeve
+              front={
+                <PlayableCover
+                  src={track.coverUrl}
+                  trackUri={track.trackUri}
+                  trackName={track.trackName}
+                  size="fluid"
+                  className="h-full w-full rounded-[4px]"
+                  accentColor={palette.accent}
+                />
+              }
+              label={<CoverLabel imageUrl={track.coverUrl} />}
+              isTurning={track.playing}
+              fans={[]}
+              onOpenFan={onOpenFriend}
+              rim={track.playing && <RimProgress track={track} color={palette.accent} />}
+            />
+          </div>
+          <div className="shrink-0 @min-[640px]/page:hidden">
+            <PlayableCover
+              src={track.coverUrl}
+              trackUri={track.trackUri}
+              trackName={track.trackName}
+              size="sm"
+              className="h-12 w-12"
+              accentColor={palette.accent}
+            />
+          </div>
+          <div className="flex min-w-0 max-w-full flex-1 items-center gap-1 @min-[640px]/page:block">
+            <div className="min-w-0 flex-1">
+              <Status track={track} palette={palette}>
+                {contextLabel && (
+                  <PlayedFrom
+                    track={track}
+                    label={contextLabel}
+                    onSelectPlaylist={onSelectPlaylist}
+                  />
+                )}
+              </Status>
+              <Song
+                track={track}
+                albumName={track.albumName !== contextLabel ? track.albumName : null}
+              />
+            </div>
+            <Actions person={person} track={track} palette={palette} onMenu={handleContextMenu} />
+          </div>
+        </div>
+      )}
       {contextMenu}
     </header>
   );
@@ -174,10 +174,17 @@ function Counts({
 }: Pick<FriendTopProps, 'person' | 'onOpenConnections'>) {
   const followers = person.profile?.followers_count ?? null;
   const following = person.profile?.following_count ?? null;
-  if (!person.isSelf && followers === null && following === null) return null;
+  const playlists =
+    person.profile?.total_public_playlists_count ?? person.profile?.public_playlists?.length;
+  if (!playlists && followers === null && following === null) return null;
   return (
-    <div className="mt-1 -ml-1.5 flex min-h-8 flex-wrap items-center gap-x-2 text-[14px] text-[var(--ink-secondary)]">
-      {person.isSelf && <span className="px-1.5">This is you</span>}
+    <div className="mt-1 -ml-1.5 flex min-h-8 flex-wrap items-center gap-x-0 text-[13px] text-[var(--ink-secondary)]">
+      {!!playlists && (
+        <span className="w-full px-1.5 @min-[1000px]/page:w-auto">
+          <b className="font-semibold text-white">{playlists}</b>{' '}
+          {playlists === 1 ? 'playlist' : 'playlists'}
+        </span>
+      )}
       {followers !== null && (
         <CountButton
           count={followers}
@@ -196,23 +203,6 @@ function Counts({
   );
 }
 
-/** With a song there are buttons, and this is behind their three dots. */
-function ProfileLink({ person }: { person: FriendPerson }) {
-  const url = spotifyUriToUrl(person.uri);
-  if (!url) return null;
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className={cn('tactile-press mt-5 inline-flex items-center gap-2 border', ACTION_CLASS)}
-    >
-      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-      Open in Spotify
-    </a>
-  );
-}
-
 function CountButton({
   count,
   label,
@@ -226,7 +216,7 @@ function CountButton({
     <button
       type="button"
       onClick={onClick}
-      className="tactile-press inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 tabular-nums hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none sm:min-h-8"
+      className="tactile-press inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 tabular-nums hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
     >
       <span className="font-semibold text-white">{count.toLocaleString()}</span>
       {label}
@@ -245,7 +235,7 @@ function Status({
   children: ReactNode;
 }) {
   return (
-    <div className="mt-4 flex min-h-8 items-center gap-2 text-[13px] text-[var(--ink-secondary)]">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] text-[var(--ink-secondary)]">
       {track.playing && <PixelEq active color={palette.accent} />}
       <span className="shrink-0">
         {track.playing ? (
@@ -258,14 +248,18 @@ function Status({
             </time>
           </>
         )}
-        {children && ' from'}
+        {children && <span className="hidden @min-[640px]/page:inline"> from</span>}
       </span>
-      {children}
+      {children && (
+        <div className="hidden min-w-0 max-w-full @min-[640px]/page:flex">{children}</div>
+      )}
     </div>
   );
 }
 
 function Song({ track, albumName }: { track: HeroTrack; albumName: string | null }) {
+  const { open } = useLibraryNav();
+  const { artists, album } = track.places;
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
@@ -275,25 +269,41 @@ function Song({ track, albumName }: { track: HeroTrack; albumName: string | null
         exit={{ opacity: 0, y: -4 }}
         transition={{ duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT }}
       >
-        <p className="mt-0.5 line-clamp-2 text-[20px] leading-[1.25] font-semibold tracking-[-0.025em] break-words text-white @min-[900px]/page:text-[24px]">
-          {track.spotifyUrl ? (
-            <a
-              href={track.spotifyUrl}
-              target="_blank"
-              rel="noreferrer"
-              title={`Open ${track.trackName} in Spotify`}
-              className="rounded-[4px] hover:underline focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
-            >
-              {track.trackName}
-            </a>
+        <TrackLink
+          className="mt-0.5 block max-w-full cursor-pointer truncate text-left text-[15px] leading-tight font-semibold tracking-[-0.025em] text-white hover:underline @min-[640px]/page:text-[21px]"
+          track={{
+            track_name: track.trackName,
+            track_uri: track.trackUri,
+            artist_name: track.artists,
+            album_uri: album?.uri,
+            album_name: album?.name,
+            cover_url: track.coverUrl,
+            artists,
+          }}
+        />
+        <p className="mt-0.5 line-clamp-2 text-[13px] text-[var(--ink-secondary)]">
+          {artists.length === 1 ? (
+            <ArtistCredit name={artists[0].name} uri={artists[0].uri} all={track.artists} />
           ) : (
-            track.trackName
+            <ArtistLinks
+              track={{ artists: [...artists], all_artists: track.artists }}
+              onOpen={open}
+            />
           )}
-        </p>
-        <p className="mt-0.5 line-clamp-2 text-[14px] text-[var(--ink-secondary)]">
-          {track.artists}
-          {albumName && ` · ${albumName}`}
-          {track.playing && <PlayedTime track={track} />}
+          {albumName && (
+            <span className="hidden @min-[640px]/page:inline">
+              {' '}
+              ·{' '}
+              <ThingLink uri={album?.uri} onOpen={open}>
+                {albumName}
+              </ThingLink>
+            </span>
+          )}
+          {track.playing && (
+            <span className="hidden @min-[640px]/page:inline">
+              <PlayedTime track={track} />
+            </span>
+          )}
         </p>
       </motion.div>
     </AnimatePresence>
@@ -384,32 +394,26 @@ function Actions({
   person,
   track,
   palette,
+  onMenu,
 }: {
   person: FriendPerson;
   track: HeroTrack;
   palette: AccentPalette;
+  onMenu: (event: MouseEvent) => void;
 }) {
-  const player = usePlayerState();
   const listenAlong = useListenAlongState();
-  const isPlayerTrack = Boolean(track.trackUri && player.track?.uri === track.trackUri);
-  const isPlayerPlaying = isPlayerTrack && player.isPlaying && !player.isPaused;
   const following = !person.isSelf && listenAlong.isFollowing(person.uri);
   const needsResync = following && (listenAlong.diverged || listenAlong.status === 'error');
-
-  const handlePlay = () => {
-    if (isPlayerTrack) void player.togglePlay();
-    else void player.play({ track_uri: track.trackUri });
-  };
-
   return (
-    <div className="mt-5 flex flex-wrap items-center gap-1 @min-[420px]/page:gap-2">
+    <div className="flex shrink-0 items-center gap-1 @min-[640px]/page:mt-2 @min-[640px]/page:flex-wrap">
       {!person.isSelf && (
         <ListenAlongButton
           userUri={person.uri}
           userName={person.name}
           accentColor={palette.accent}
           isIdleTarget={!track.playing}
-          className={cn(ACTION_CLASS, track.playing && !following && PRIMARY_ACTION_CLASS)}
+          variant="compact"
+          className="h-9 w-9 justify-center rounded-full border-transparent bg-white/[0.09] px-0 text-white @min-[640px]/page:w-auto @min-[640px]/page:px-3 [&_span]:sr-only @min-[640px]/page:[&_span]:not-sr-only"
         />
       )}
       {needsResync && (
@@ -417,69 +421,20 @@ function Actions({
           type="button"
           onClick={() => void listenAlong.resync()}
           disabled={listenAlong.pendingAction === 'resync'}
-          className={cn(
-            'tactile-press inline-flex cursor-pointer items-center gap-1.5 border disabled:opacity-50',
-            ACTION_CLASS,
-          )}
+          aria-label="Resync"
+          className="cursor-pointer rounded-full p-2 text-white hover:bg-white/10"
         >
-          <RefreshCw
-            aria-hidden="true"
-            className={cn('h-3.5 w-3.5', listenAlong.pendingAction === 'resync' && 'animate-spin')}
-          />
-          Resync
+          <RefreshCw className="h-4 w-4" />
         </button>
       )}
-      {track.trackUri && (
-        <>
-          <button
-            type="button"
-            onClick={handlePlay}
-            aria-label={`${isPlayerPlaying ? 'Pause' : 'Play'} ${track.trackName}`}
-            className={cn(
-              'tactile-press inline-flex cursor-pointer items-center justify-center gap-1.5 border',
-              ACTION_CLASS,
-              // Next to "Listen along" a narrow page has no room for its word.
-              !person.isSelf && '@max-[420px]/page:w-10 @max-[420px]/page:px-0',
-            )}
-          >
-            {isPlayerPlaying ? (
-              <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-            )}
-            <span className={cn(!person.isSelf && '@max-[420px]/page:hidden')}>
-              {isPlayerPlaying ? 'Pause' : 'Play'}
-            </span>
-          </button>
-          <QueueButton
-            trackUri={track.trackUri}
-            trackName={track.trackName}
-            alwaysVisible
-            className="h-10 w-10 rounded-full text-[var(--ink-secondary)] hover:bg-transparent hover:text-white [&_svg]:h-[22px] [&_svg]:w-[22px]"
-          />
-          <SaveButton
-            song={{
-              uri: track.trackUri,
-              name: track.trackName,
-              artistNames: track.artists,
-              coverUrl: track.coverUrl,
-            }}
-            className="[&_svg]:h-[22px] [&_svg]:w-[22px]"
-            plusClassName="text-[var(--ink-secondary)]"
-          />
-        </>
-      )}
-      <ThingMenu
-        thing={{ uri: person.uri, name: person.name, imageUrl: person.imageUrl, isPage: true }}
-        art={
-          <UserAvatar
-            name={person.name}
-            imageUrl={person.imageUrl}
-            size="lg"
-            className="h-full w-full"
-          />
-        }
-      />
+      <button
+        type="button"
+        onClick={onMenu}
+        aria-label={`Track options for ${track.trackName}`}
+        className="cursor-pointer rounded-full p-2 text-[var(--ink-secondary)] hover:bg-white/10 hover:text-white"
+      >
+        <MoreHorizontal className="h-5 w-5" />
+      </button>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ListMusic, Lock, Pause, Play } from 'lucide-react';
 import {
@@ -713,31 +714,13 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
           className="h-10 w-10 rounded-[4px]"
         />
         <div className="min-w-0 flex-1">
-          {trackUrl ? (
-            <a
-              href={trackUrl}
-              target="_blank"
-              rel="noreferrer"
-              className={cn(
-                'block truncate text-[14px] leading-5 hover:underline',
-                isHighlighted ? 'text-[var(--accent-ember)]' : 'text-white',
-              )}
-            >
-              {track.track_name}
-            </a>
-          ) : (
-            <div
-              className={cn(
-                'truncate text-[14px] leading-5',
-                isHighlighted ? 'text-[var(--accent-ember)]' : 'text-white',
-              )}
-            >
-              {track.track_name}
-            </div>
-          )}
+          <TrackLink track={track} className={cn(
+            'block max-w-full cursor-pointer truncate text-[14px] leading-5 hover:underline',
+            isHighlighted ? 'text-[var(--accent-ember)]' : 'text-white',
+          )} />
           <div className="flex items-center gap-1.5">
             <span className="truncate text-[13px] leading-5 text-[var(--ink-secondary)]">
-              {track.all_artists}
+              <ArtistCredit name={track.artist_name || track.all_artists} uri={track.artist_uri} all={track.all_artists} />
             </span>
             {isSpinning && (
               <span className="inline-flex shrink-0 items-center -space-x-1">

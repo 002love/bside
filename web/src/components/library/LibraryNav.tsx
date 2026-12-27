@@ -72,8 +72,13 @@ export function LibraryProvider({
   );
 }
 
+/** History and rebuilt lists can also be rendered outside the app frame. */
+export function useOptionalLibraryNav(): LibraryNav | null {
+  return useContext(NavContext);
+}
+
 export function useLibraryNav(): LibraryNav {
-  const nav = useContext(NavContext);
+  const nav = useOptionalLibraryNav();
   if (!nav) throw new Error('useLibraryNav needs a LibraryProvider');
   return nav;
 }
