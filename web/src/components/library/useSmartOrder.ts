@@ -5,7 +5,7 @@ import { smartOrder } from '@/components/library/smartOrder';
 import { usePlay } from '@/components/library/usePlay';
 import type { Songs } from '@/components/library/useSongs';
 import { playInOrder } from '@/lib/playerApi';
-import { finishOrder, putOrder, songsToPlay, useNewOrder, type NewOrder } from '@/lib/songOrders';
+import { finishOrder, orderStart, putOrder, songsToPlay, useNewOrder, type NewOrder } from '@/lib/songOrders';
 import type { Song } from '@/types/library';
 
 type Rows = readonly (Song | null)[];
@@ -40,7 +40,7 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   /** `null` for the order that the playlist has. */
   const follow = useCallback(
     (songs: readonly Song[] | null, options?: { keepsShuffle: boolean }) => {
-      if (!isOn) return;
+      if (!isOn && (songs || !orderStart(uri))) return;
       playInOrder(uri, songs && songsToPlay(songs), options).catch(() =>
         tellTrouble('The player goes on in the order it had.'),
       );

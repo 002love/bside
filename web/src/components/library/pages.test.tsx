@@ -10,6 +10,7 @@ import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { hideNotice } from '@/components/library/edit/notice';
 import { clearSongOrders, unsavedOrder } from '@/lib/songOrders';
+import { play as startPlayback } from '@/lib/playerApi';
 import { RadioPage } from '@/components/library/RadioPage';
 import { SongList } from '@/components/library/SongList';
 import { StageContext } from '@/components/library/stage';
@@ -760,6 +761,27 @@ describe('PlaylistPage', () => {
         // As the playlist is, whether or not all of it is here.
         [url, undefined],
       ]);
+    });
+
+    it('sends Undo after a pending play even while another playlist is still shown', async () => {
+      await visit();
+      await press('Smart reorder');
+      let finish = () => {};
+      const { fetch } = globalThis;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url === '/api/player/play') {
+          expect(JSON.parse(String(init?.body)).order).toEqual(uris('a b near far'));
+          await new Promise<void>((resolve) => (finish = resolve));
+        }
+        return fetch(url, init);
+      });
+      const starting = startPlayback({ context_uri: uri });
+      await press('Undo');
+      expect(sent).toEqual([]);
+      finish();
+      await starting;
+      await act(async () => {});
+      expect(sent).toEqual([['/api/player/play', undefined], ['/api/player/order', undefined]]);
     });
 
     it('takes no second click of a double click for another button', async () => {

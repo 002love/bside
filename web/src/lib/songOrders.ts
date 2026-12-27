@@ -20,6 +20,16 @@ export type NewOrder =
 
 const orders = new Map<string, NewOrder>();
 const listeners = new Set<() => void>();
+// The player can still be reporting the previous playlist when Undo is pressed.
+let started: { uri: string; done: Promise<void> } | null = null;
+
+export function noteOrderStart(uri: string | null, request: Promise<unknown>): void {
+  started = uri ? { uri, done: request.then(() => {}, () => {}) } : null;
+}
+
+export function orderStart(uri: string): Promise<void> | null {
+  return started?.uri === uri ? started.done : null;
+}
 
 function notify(): void {
   for (const listener of [...listeners]) listener();
@@ -40,6 +50,7 @@ export function finishOrder(uri: string, pending: NewOrder, order: NewOrder | nu
 
 /** Forgets all of them, e.g. when another account signs in. */
 export function clearSongOrders(): void {
+  started = null;
   orders.clear();
   notify();
 }

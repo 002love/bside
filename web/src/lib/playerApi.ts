@@ -1,5 +1,5 @@
 import { wordsOf } from '@/lib/noAnswer';
-import { unsavedOrder } from '@/lib/songOrders';
+import { noteOrderStart, orderStart, unsavedOrder } from '@/lib/songOrders';
 import type {
   DeviceCommandPayload,
   MoveInQueuePayload,
@@ -259,10 +259,12 @@ export function play(
 ): Promise<PlayerCommandResponse> {
   // A playlist plays in the order it is shown in, wherever somebody starts it.
   const order = payload?.context_uri ? unsavedOrder(payload.context_uri) : null;
-  return postJson<PlayerCommandResponse>(
+  const request = postJson<PlayerCommandResponse>(
     '/api/player/play',
     order ? { ...payload, order } : payload,
   );
+  noteOrderStart(order && payload?.context_uri ? payload.context_uri : null, request);
+  return request;
 }
 
 /**
@@ -274,11 +276,21 @@ export async function playInOrder(
   songs: readonly string[] | null,
   { keepsShuffle = false } = {},
 ): Promise<void> {
-  await postJson('/api/player/order', {
+  if (!songs) {
+    const start = orderStart(contextUri);
+    if (start) {
+      await start;
+      // Another play, sign-out or a new preview has since superseded this Undo.
+      if (orderStart(contextUri) !== start || unsavedOrder(contextUri)) return;
+    }
+  }
+  const request = postJson('/api/player/order', {
     context_uri: contextUri,
     songs,
     keeps_shuffle: keepsShuffle,
   });
+  if (songs) noteOrderStart(contextUri, request);
+  await request;
 }
 
 export function pause(
