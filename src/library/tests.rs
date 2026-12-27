@@ -412,6 +412,14 @@ impl LibrarySource for FakeSource {
         let before = before.map_or("the end".to_string(), |row| row.row_id.expect("an id"));
         self.take(format!("move {uri} {id} before {before}"), |_| {})
     }
+
+    fn arrange_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        let ids: Vec<String> = rows.iter().map(|row| row.row_id.clone().expect("an id")).collect();
+        self.take(format!("arrange {uri} {}", ids.join(" ")), |lists| {
+            let list = lists.iter_mut().find(|(card, _)| card.uri == uri);
+            list.expect("the playlist").1 = rows;
+        })
+    }
 }
 
 struct Setup {
@@ -1038,6 +1046,45 @@ async fn a_song_moves_in_front_of_another_one() {
         .expect("nothing");
     assert!(setup.source.sent().is_empty());
     assert!(hub.move_song(one, "gone", None).await.is_err());
+}
+
+#[tokio::test]
+async fn a_whole_playlist_gets_another_order() {
+    let setup = Setup::new("arrange");
+    setup.source.fill(&[("one", "a b c d")]);
+    let hub = setup.hub();
+    let one = "spotify:playlist:one";
+    let rows = |ids: &str| ids.split(' ').map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(songs_in(&hub, "one").await, "a b c d");
+    // Somebody added a song on the phone. A stale save must not overwrite that edit.
+    setup.source.fill(&[("one", "a b c d z")]);
+    let stale = rows("one0 one1 one2 one3");
+    assert!(hub.arrange_songs(one, &stale, &rows("one2 one0 one3 one1")).await.is_err());
+    assert!(setup.source.sent().is_empty());
+    assert_eq!(songs_in(&hub, "one").await, "a b c d z");
+
+    let original = rows("one0 one1 one2 one3 one4");
+    let preview = rows("one2 one0 one3 one1 one4");
+    hub.arrange_songs(one, &original, &preview).await.expect("arranged");
+    assert_eq!(songs_in(&hub, "one").await, "c a d b z");
+    assert_eq!(
+        setup.source.sent(),
+        ["arrange spotify:playlist:one one2 one0 one3 one1 one4"]
+    );
+
+    // Where they already are.
+    hub.arrange_songs(one, &preview, &preview).await.expect("nothing");
+    assert!(hub.arrange_songs(one, &preview, &rows("gone")).await.is_err());
+    assert!(hub.arrange_songs(one, &preview, &rows("one2 one0 one3 one1 one1")).await.is_err());
+    // A reorder with the same rows is also a conflict, including on Undo.
+    let different = rows("one1 one0 one2 one3 one4");
+    assert!(hub.arrange_songs(one, &different, &original).await.is_err());
+    assert!(setup.source.sent().is_empty());
+
+    setup.source.refuse(ServiceError::NotAllowed);
+    let refused = hub.arrange_songs(one, &preview, &original).await;
+    assert_eq!(refused, Err(LibraryError::Spotify(ServiceError::NotAllowed)));
+    assert_eq!(songs_in(&hub, "one").await, "c a d b z");
 }
 
 #[tokio::test]

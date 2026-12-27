@@ -185,4 +185,10 @@ impl LibrarySource for SpotifySource {
             Ok(changes::move_row(&session, &uri, &row, before.as_ref()).await?)
         })
     }
+
+    fn arrange_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        Box::pin(
+            async move { Ok(changes::arrange_rows(&self.session().await?, &uri, &rows).await?) },
+        )
+    }
 }

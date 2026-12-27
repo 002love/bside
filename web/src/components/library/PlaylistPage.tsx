@@ -8,6 +8,7 @@ import { fansOf, type Fan } from '@/components/library/peopleNow';
 import { MixButton } from '@/components/library/MixButton';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
+import { SmartOrderButtons } from '@/components/library/SmartOrderButtons';
 import { SongFilter } from '@/components/library/SongFilter';
 import { SongList } from '@/components/library/SongList';
 import { SongOrderMenu } from '@/components/library/SongOrderMenu';
@@ -23,6 +24,7 @@ import {
 } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
 import { usePlay } from '@/components/library/usePlay';
+import { useSmartOrder } from '@/components/library/useSmartOrder';
 import { useSongs } from '@/components/library/useSongs';
 import {
   addedAgo,
@@ -117,16 +119,18 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const [now] = useState(Date.now);
 
   const { isComplete, needAll } = list;
-  const isWaiting = (order !== 'own' || isFinding) && !isComplete;
+  const smart = useSmartOrder(uri, list);
+  const isSmart = smart.state === 'new' || smart.state === 'saving';
+  const isWaiting = ((order !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
   useEffect(() => {
     if (isWaiting) needAll();
   }, [isWaiting, needAll]);
   const ordered = useMemo(
     () =>
-      list.songs && isComplete && order !== 'own'
-        ? sortSongs(list.songs as readonly Song[], order)
-        : list.songs,
-    [list.songs, isComplete, order],
+      smart.songs && isComplete && order !== 'own'
+        ? sortSongs(smart.songs as readonly Song[], order)
+        : smart.songs,
+    [smart.songs, isComplete, order],
   );
   // What is there already shows at once, the rest as it comes.
   const songs = useMemo(
@@ -270,7 +274,7 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
         }
         end={
           total !== 0 && (
-            <div className="relative flex items-center gap-x-3">
+            <div className="group/end relative flex items-center gap-x-3">
               {isWaiting && (
                 // Below the field, which has little room as it is.
                 <span
@@ -290,10 +294,18 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
               {typeof playlist.is_mixed === 'boolean' && (
                 <MixButton playlist={playlist} isMixed={playlist.is_mixed} />
               )}
+              {canEdit && (
+                <SmartOrderButtons
+                  order={smart}
+                  canReorder={playlist.is_mixed === true && hasTuning}
+                  onShow={() => setOrder('own')}
+                />
+              )}
               <SongOrderMenu
                 order={order}
                 isLiked={isLiked}
                 isBlend={isBlend}
+                isSmart={isSmart}
                 hasTuning={hasTuning}
                 onChange={setOrder}
               />
@@ -340,7 +352,9 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
               isByTuning={order === 'tempo' || order === 'key'}
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}
-              onMove={canEdit && order === 'own' && !isFinding ? list.move : undefined}
+              onMove={
+                canEdit && order === 'own' && !isFinding && !isSmart ? list.move : undefined
+              }
             />
           </div>
         )}

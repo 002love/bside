@@ -4,7 +4,7 @@
 //! If it worked, bside takes it over into what it remembers instead of reading everything again;
 //! if it did not, or nobody knows, what it remembers is forgotten and read again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -217,6 +217,15 @@ impl LibraryHub {
         };
         let total = all.len();
         Ok((all.into_iter().take(limit).collect(), total))
+    }
+
+    /// All songs of a playlist in its order, without those of which it is known that they do not
+    /// play.
+    pub async fn songs_to_play(&self, uri: &str) -> Result<Vec<String>, LibraryError> {
+        let (mut songs, _) = self.playable_songs(uri, usize::MAX).await?;
+        let known = self.songs.lock().expect("library songs");
+        songs.retain(|uri| known.get(uri).is_none_or(|song| song.playable));
+        Ok(songs)
     }
 
     /// The own playlists with the song in them.
@@ -517,6 +526,43 @@ impl LibraryHub {
                     rows.insert(to.unwrap_or(rows.len()), row);
                 }
             })
+            .await;
+        Ok(())
+    }
+
+    /// Save and Undo both require the order the listener saw. Never overwrite an intervening edit.
+    pub async fn arrange_songs(
+        &self,
+        uri: &str,
+        expected: &[String],
+        row_ids: &[String],
+    ) -> Result<(), LibraryError> {
+        check_uri(uri, "playlist")?;
+        self.connected().await?;
+        let _changing = self.changing.lock().await;
+        let rows = self.fresh_rows(uri).await?;
+        let matches = |ids: &[String]| rows.iter().map(|row| row.row_id.as_ref()).eq(ids.iter().map(Some));
+        if !matches(expected) {
+            return Err(LibraryError::InvalidInput(
+                "The playlist changed on another device. Check the refreshed order and try again",
+            ));
+        }
+        if matches(row_ids) {
+            return Ok(());
+        }
+        let mut by_id: HashMap<_, _> = expected.iter().zip(rows.iter()).collect();
+        let invalid = || LibraryError::InvalidInput("Choose each row of the playlist once");
+        if by_id.len() != rows.len() || row_ids.len() != rows.len() {
+            return Err(invalid());
+        }
+        let arranged = row_ids.iter()
+            .map(|id| by_id.remove(id).cloned().ok_or_else(invalid))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.ask(self.source.arrange_rows(uri.to_string(), arranged.clone()))
+            .await
+            .inspect_err(|_| self.forget_playlist(uri))?;
+        self.rows
+            .change(&uri.to_string(), false, |rows| *rows = arranged)
             .await;
         Ok(())
     }

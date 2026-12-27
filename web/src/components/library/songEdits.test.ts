@@ -23,6 +23,11 @@ describe('applyEdit', () => {
     expect(move('a b c', 'b', 'b')).toBe('a b c');
   });
 
+  it('puts all rows into an order, and new ones behind them', () => {
+    const arranged = applyEdit(list('a new b c'), { kind: 'arrange', rowIds: ['c', 'gone', 'a', 'b'] });
+    expect(text(arranged)).toBe('c a b new');
+  });
+
   it('takes out one copy of a song, or all of them if the row has no id', () => {
     const uri = 'spotify:track:twice';
     const songs = [testSong('a', { uri }), null, testSong('b'), testSong('c', { uri })];

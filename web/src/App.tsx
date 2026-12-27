@@ -90,6 +90,7 @@ import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearHeldSongs } from '@/lib/heldSongs';
+import { clearSongOrders } from '@/lib/songOrders';
 import { forgetKept, keepAnswersOf } from '@/lib/keptAnswers';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
@@ -574,6 +575,7 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearSongOrders();
     clearGlimpses();
     void forgetKept();
     void live.pollNow();
@@ -586,6 +588,7 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearSongOrders();
     clearGlimpses();
     void forgetKept();
     void live.pollNow();

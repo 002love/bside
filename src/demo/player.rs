@@ -86,6 +86,8 @@ struct PlayerState {
     /// What the DJ said last, if somebody asked for something.
     dj: DjNow,
     context_queue: VecDeque<usize>,
+    /// Length of the preview whose remaining songs are in the context queue.
+    preview_len: Option<usize>,
     /// Songs in `context_queue` that Smart Shuffle put there.
     picks: HashSet<usize>,
     user_queue: VecDeque<Queued>,
@@ -180,6 +182,7 @@ impl DemoPlayer {
             context: Some(PlaysFrom::Catalog(ctx)),
             dj: DjNow::default(),
             context_queue: queue,
+            preview_len: None,
             picks: HashSet::new(),
             user_queue: VecDeque::new(),
             queued_ever: 0,
@@ -371,7 +374,8 @@ impl DemoPlayer {
             .map(|queued| (queued.track, Some(queued.id)))
             .chain(announced.iter().chain(&st.context_queue).map(|&track| (track, None)))
             .take(QUEUE_PREVIEW)
-            .map(|(t, queue_id)| {
+            .enumerate()
+            .map(|(index, (t, queue_id))| {
                 let tr = &cat.tracks[t];
                 let album = &cat.albums[tr.album];
                 let artists = std::iter::once(tr.artist).chain(tr.featured.iter().copied());
@@ -392,6 +396,10 @@ impl DemoPlayer {
                     item_type: "track".to_string(),
                     is_pick: queue_id.is_none() && st.picks.contains(&t),
                     queue_id: queue_id.map(|id| format!("q{id}")),
+                    order_index: st.preview_len.and_then(|len| {
+                        let offset = index.checked_sub(st.user_queue.len())?;
+                        Some(len.checked_sub(st.context_queue.len())? + offset)
+                    }),
                 }
             })
             .collect();
@@ -597,6 +605,7 @@ impl DemoPlayer {
         if !st.context_queue.is_empty() {
             return;
         }
+        st.preview_len = None;
         let day = HISTORY_DAYS - 1;
         let mut next: Vec<usize> = match st.context.clone() {
             Some(PlaysFrom::Catalog(ctx @ (PlayContext::Dj(_) | PlayContext::Artist(_)))) => {
@@ -698,6 +707,35 @@ impl DemoPlayer {
         true
     }
 
+    /// Lets a playlist that is on go on in this order, or in its own.
+    async fn play_in_order(&self, context_uri: &str, songs: Option<&[String]>, keeps_shuffle: bool) {
+        {
+            let mut st = self.state.lock().await;
+            let Some(context) = st.context.as_ref() else { return };
+            if self.describe(context).uri != context_uri
+                || keeps_shuffle && st.shuffle != ShuffleMode::Off
+            {
+                return;
+            }
+            let is_preview = songs.is_some();
+            let songs: Vec<usize> = match songs {
+                Some(songs) => songs.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect(),
+                None => self.context_track_list(context),
+            };
+            if songs.is_empty() {
+                return;
+            }
+            // A song from the queue may not be in there, but one of those before it is.
+            let mut played = st.track.iter().chain(st.history.iter().rev());
+            let place = played.find_map(|song| songs.iter().position(|it| it == song));
+            st.shuffle = ShuffleMode::Off;
+            st.picks.clear();
+            st.context_queue = songs[place.map_or(0, |place| place + 1)..].to_vec().into();
+            st.preview_len = is_preview.then_some(songs.len());
+        }
+        self.publish().await;
+    }
+
     pub async fn play(&self, req: PlayRequest) -> Result<(String, PlayerSnapshot), PlayerError> {
         let now_ms = Utc::now().timestamp_millis();
         {
@@ -714,7 +752,11 @@ impl DemoPlayer {
                 .or(req.skip_to_uri.as_deref())
                 .filter(|s| !s.trim().is_empty());
 
+            let ordered: Vec<usize> =
+                req.order.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect();
+            let is_ordered = !ordered.is_empty() && ctx.is_some();
             let list = match &ctx {
+                Some(_) if is_ordered => ordered,
                 // The DJ has no list of songs, it makes one up each time.
                 Some(PlaysFrom::Catalog(c @ PlayContext::Dj(_))) => {
                     self.cat.pick_sequence(OWNER, c, 30, HISTORY_DAYS - 1, &mut st.rng)
@@ -743,7 +785,10 @@ impl DemoPlayer {
             } else if let Some(track) = track {
                 match ctx {
                     Some(c) => {
-                        let after: Vec<usize> = match list.iter().position(|t| *t == track) {
+                        let place = req.skip_to_index.map(|index| index as usize)
+                            .filter(|&index| list.get(index) == Some(&track))
+                            .or_else(|| list.iter().position(|t| *t == track));
+                        let after: Vec<usize> = match place {
                             Some(pos) => list[pos + 1..].to_vec(),
                             None => Vec::new(),
                         };
@@ -753,6 +798,9 @@ impl DemoPlayer {
                             st.repeat = RepeatMode::Off;
                         } else if !has_smart_shuffle(&c) {
                             st.shuffle = ShuffleMode::new(st.shuffle.is_on(), false);
+                        }
+                        if is_ordered {
+                            st.shuffle = ShuffleMode::Off;
                         }
                         st.context = Some(c);
                         st.dj = if is_dj {
@@ -773,6 +821,7 @@ impl DemoPlayer {
                         };
                         st.picks.clear();
                         st.context_queue = after.into();
+                        st.preview_len = is_ordered.then_some(list.len());
                         self.mix_in_picks(&mut st);
                     }
                     None if st.context_queue.contains(&track) => {
@@ -791,7 +840,10 @@ impl DemoPlayer {
                         st.shuffle = ShuffleMode::new(st.shuffle.is_on(), false);
                     }
                 }
-                st.context_queue.retain(|t| *t != track);
+                if !is_ordered {
+                    st.preview_len = None;
+                    st.context_queue.retain(|t| *t != track);
+                }
                 Self::start_track(&mut st, track, req.position_ms.unwrap_or(0), now_ms);
                 if let Some(says) = greeting {
                     st.voice = [Clip::of(self.clip_uri(track), &says)].into();
@@ -1034,6 +1086,7 @@ impl DemoPlayer {
                 return Err(PlayerError::invalid_input("There is no Smart Shuffle for this"));
             }
             st.shuffle = mode;
+            st.preview_len = None;
             let mut rest: Vec<usize> = st.context_queue.drain(..).collect();
             if mode.is_on() {
                 st.rng.shuffle(&mut rest);
@@ -1192,6 +1245,7 @@ impl ListenAlongPlayerAdapter for DemoListenAlongAdapter {
                 skip_to_index: None,
                 initially_paused: Some(false),
                 device_id: cmd.device_id,
+                ..PlayRequest::default()
             };
             self.player.play(req).await.map(|(d, _)| d).map_err(la_err)
         })
@@ -1384,6 +1438,14 @@ struct MoveInQueueBody {
 }
 
 #[derive(Debug, Deserialize)]
+struct OrderBody {
+    context_uri: String,
+    songs: Option<Vec<String>>,
+    #[serde(default)]
+    keeps_shuffle: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct TransferBody {
     device_id: String,
     #[serde(default)]
@@ -1392,7 +1454,7 @@ struct TransferBody {
 
 const PLAYER_COMMANDS: &[&str] = &[
     "play", "pause", "resume", "toggle", "next", "previous", "seek", "volume", "shuffle", "repeat",
-    "queue", "queue/all", "queue/move", "queue/remove", "transfer",
+    "queue", "queue/all", "queue/move", "queue/remove", "transfer", "order",
 ];
 
 fn bad_body(err: impl std::fmt::Display) -> Response {
@@ -1440,6 +1502,14 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                 };
                 let (d, s) = player.play(req).await?;
                 command_response(d, s, &[])
+            }
+            "order" => {
+                let b: OrderBody = match parse_body(body) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(bad_body(e)),
+                };
+                player.play_in_order(&b.context_uri, b.songs.as_deref(), b.keeps_shuffle).await;
+                Json(serde_json::json!({ "ok": true })).into_response()
             }
             "pause" | "resume" | "toggle" | "next" | "previous" => {
                 let b: DeviceBody = match parse_body(body) {
@@ -1828,6 +1898,22 @@ pub async fn intercept_spotify_calls(
             Err(err) => return bad_body(err),
         };
         return run_player_command(&state, &cmd, &body).await;
+    }
+    if path == "/api/playlist/songs/arrange" {
+        let (parts, body) = req.into_parts();
+        let body = match to_bytes(body, 64 * 1024).await {
+            Ok(body) => body,
+            Err(err) => return bad_body(err),
+        };
+        let uri = parse_body::<Value>(&body).ok().and_then(|it| it["uri"].as_str().map(str::to_string));
+        let answer = next.run(Request::from_parts(parts, Body::from(body))).await;
+        // If it is on, it goes on in its new order.
+        if let Some(uri) = uri.filter(|_| answer.status().is_success())
+            && !state.player.hub.snapshot().await.shuffle
+        {
+            state.player.play_in_order(&uri, None, false).await;
+        }
+        return answer;
     }
     match path.as_str() {
         // No OAuth in demo mode: the made-up account is always signed in.

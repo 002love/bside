@@ -846,6 +846,11 @@ impl LibrarySource for DemoLibrary {
         ready(self.lists.move_row(&uri, &row_id, before.as_deref()).map_err(Into::into))
     }
 
+    fn arrange_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        let ids: Vec<&str> = rows.iter().filter_map(|row| row.row_id.as_deref()).collect();
+        ready(self.lists.arrange(&uri, &ids).map_err(Into::into))
+    }
+
     fn arranged(&self) {
         self.lists.note_change();
     }

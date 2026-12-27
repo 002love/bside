@@ -10,6 +10,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::crossfade_watch::spawn_crossfade_watch;
 use super::liked_sync::spawn_liked_sync;
+use super::order_watch::spawn_order_watch;
 use super::smart_shuffle_watch::spawn_smart_shuffle_watch;
 use super::{AccountProfile, LiveFriendItem, LiveHub, LiveSnapshot, sort_live_friends};
 use crate::background::AbortOnDrop;
@@ -293,6 +294,7 @@ async fn attach_own_observer(
     let updates_rx = observer.subscribe_updates();
     let player_rx = observer.subscribe_player();
     let mut initial_player = observer.latest_player();
+    player_hub.observe_order(&mut initial_player);
     enrich_player_snapshot(session, &mut initial_player, name_cache).await;
     player_hub.publish(initial_player).await;
     (Some(updates_rx), Some(player_rx))
@@ -497,6 +499,7 @@ pub(in crate::web) fn spawn_live_stream(
                 spawn_crossfade_watch(session.clone(), Arc::clone(&player_hub))
             };
             let mut _crossfade_watch = own.session().map(watch_crossfade);
+            let _order_watch = spawn_order_watch(Arc::clone(&player_hub));
             let watch_smart_shuffle = |session: &Session| {
                 spawn_smart_shuffle_watch(session.clone(), Arc::clone(&player_hub))
             };
@@ -685,6 +688,7 @@ pub(in crate::web) fn spawn_live_stream(
                     maybe_player = wait_own_player_update(&mut own_player_rx) => {
                         match maybe_player {
                             Some(mut player_snap) => {
+                                player_hub.observe_order(&mut player_snap);
                                 if let Some(session) = own.session() {
                                     enrich_player_snapshot(session, &mut player_snap, &mut own_name_cache).await;
                                 }

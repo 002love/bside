@@ -252,6 +252,13 @@ impl OwnLists {
         Ok(())
     }
 
+    pub fn arrange(&self, uri: &str, row_ids: &[&str]) -> Result<(), ServiceError> {
+        let mut state = self.change();
+        let place = |row: &ListRow| row_ids.iter().position(|id| *id == row.row_id);
+        state.list(uri)?.rows.sort_by_key(|row| place(row).unwrap_or(row_ids.len()));
+        Ok(())
+    }
+
     /// As if nobody had been here for long. `false` if there is nothing to start over.
     #[cfg(test)]
     pub fn make_old(&self) -> bool {

@@ -48,6 +48,7 @@
 
 ### The Songs of a Playlist (`web/src/components/library/SongList.tsx`)
 - Mix (`MixButton`) stands with the magnifier and the order of a playlist, as an outlined button with a waveform and its name. When on, it fills with the color of the cover. Blends can have Mix even when their songs cannot be edited.
+- **Smart reorder** (`SmartOrderButtons`) stands next to Mix while that is on, as plain words. While the order is new, **Save order** in white and **Undo** take its place, and the sort says **Smart order**. There is no line or window about it. On a narrow page they make room for the open magnifier.
 - Tempo and key are two quiet columns, there from 960px. In a list sorted by one of them they stand at every width, and only then the key has its color, the one Spotify gives it.
 - A song that Spotify put into the queue with Smart Shuffle has a star there (`PickIcon`), the same as in the sign of the shuffle button. It is not marked anywhere else.
 

@@ -18,6 +18,7 @@ export function SongOrderMenu({
   order,
   isLiked,
   isBlend,
+  isSmart,
   hasTuning,
   onChange,
 }: {
@@ -26,11 +27,16 @@ export function SongOrderMenu({
   isLiked: boolean;
   /** All songs of a blend are as old as its last update. */
   isBlend: boolean;
+  /** The songs are in a smart order instead of the one of the playlist. */
+  isSmart: boolean;
   /** Tempo and key of the songs are known. */
   hasTuning: boolean;
   onChange: (order: SongOrder) => void;
 }) {
-  const label = (option: SongOrder) => (isLiked && option === 'own' ? LABELS.added : LABELS[option]);
+  const label = (option: SongOrder) => {
+    if (option !== 'own') return LABELS[option];
+    return isSmart ? 'Smart order' : isLiked ? LABELS.added : LABELS.own;
+  };
   const options: SongOrder[] = [
     'own',
     ...(isLiked || isBlend ? [] : (['added'] as const)),

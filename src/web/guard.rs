@@ -1405,6 +1405,8 @@ mod tests {
             "/api/playlist/songs/add",
             "/api/playlist/songs/remove",
             "/api/playlist/songs/move",
+            "/api/playlist/songs/arrange",
+            "/api/player/order",
         ];
         for uri in library {
             let origin = format!("https://{tunnel_host}");

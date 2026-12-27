@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { testSong } from '@/components/library/testSongs';
+import { clearSongOrders, finishOrder, putOrder, unsavedOrder } from '@/lib/songOrders';
 import type { PlayerSnapshot } from '@/types/player';
-import { computeInterpolatedPositionMs, expectedEndMs, requestPlaybackJson } from './playerApi';
+import {
+  computeInterpolatedPositionMs,
+  expectedEndMs,
+  play,
+  requestPlaybackJson,
+} from './playerApi';
 
 describe('requestPlaybackJson', () => {
   const respond = (body: string, status: number) =>
@@ -33,6 +40,41 @@ describe('requestPlaybackJson', () => {
   it('reports an unreachable server as a network error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     await expect(requestPlaybackJson('/api/x')).rejects.toMatchObject({ code: 'network_error' });
+  });
+});
+
+describe('play', () => {
+  it('ignores a late reply to a save after a change of account', () => {
+    const uri = 'spotify:playlist:p';
+    const songs = [testSong('a')];
+    const pending = { state: 'saving', songs } as const;
+    putOrder(uri, pending);
+    clearSongOrders();
+    expect(finishOrder(uri, pending, { state: 'new', songs })).toBe(false);
+    expect(unsavedOrder(uri)).toBeNull();
+  });
+
+  it('says the order that a playlist is shown in, wherever it is started', async () => {
+    const uri = 'spotify:playlist:p';
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response('{"ok":true}');
+    });
+    const songs = ['b', 'gone', 'a'].map((id) => testSong(id, { playable: id !== 'gone' }));
+    putOrder(uri, { state: 'new', songs });
+    await play({ context_uri: uri });
+    await play({ context_uri: 'spotify:playlist:other' });
+    await play({ track_uri: 'spotify:track:a' });
+    putOrder(uri, { state: 'saved', before: ['a', 'b'], after: ['b', 'a'] });
+    await play({ context_uri: uri });
+    clearSongOrders();
+    expect(sent).toEqual([
+      { context_uri: uri, order: ['spotify:track:b', 'spotify:track:a'] },
+      { context_uri: 'spotify:playlist:other' },
+      { track_uri: 'spotify:track:a' },
+      { context_uri: uri },
+    ]);
   });
 });
 

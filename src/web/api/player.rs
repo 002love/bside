@@ -320,6 +320,52 @@ pub(in crate::web) async fn api_player_play(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct PlayInOrder {
+    context_uri: String,
+    /// `None` for the order that the playlist has.
+    songs: Option<Vec<String>>,
+    /// Only the songs changed, so shuffle stays on if it is.
+    #[serde(default)]
+    keeps_shuffle: bool,
+}
+
+/// Lets a playlist that is on go on in this order. Changes nothing in the playlist.
+pub(in crate::web) async fn api_player_order(
+    State(state): State<AppState>,
+    Json(body): Json<PlayInOrder>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+    // In a Jam of somebody else, their player decides.
+    if !state.jam.is_member() {
+        match body.songs {
+            Some(songs) => state
+                .player
+                .play_in_order(&body.context_uri, songs, body.keeps_shuffle)
+                .await
+                .map_err(player_error_response)?,
+            None => tell_player(&state, &body.context_uri, &[], true).await,
+        }
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// A playlist that plays in an order of bside does not hear by itself that it was changed. `added`
+/// are its new songs, and with `is_own` it goes on as it is from now on.
+pub(super) async fn tell_player(
+    state: &AppState,
+    playlist_uri: &str,
+    added: &[String],
+    is_own: bool,
+) {
+    if !state.player.keeps_order_of(playlist_uri) {
+        return;
+    }
+    match state.library.songs_to_play(playlist_uri).await {
+        Ok(songs) => state.player.follow_changes(playlist_uri, songs, added, is_own).await,
+        Err(err) => log::warn!("The player does not know how the playlist goes on: {err:?}"),
+    }
+}
+
 pub(in crate::web) async fn api_player_pause(
     State(state): State<AppState>,
     body: Option<Json<DeviceCommandBody>>,
