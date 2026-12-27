@@ -100,25 +100,28 @@ pub(super) fn configure_connection(conn: &Connection) -> Result<()> {
 }
 
 fn is_schema_fully_initialized(conn: &Connection) -> bool {
-    let count: i64 = conn
-        .query_row(
-            "
-            SELECT COUNT(*) FROM schema_meta
-            WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-            ",
-            [
-                SCHEMA_VERSION_V2_KEY,
-                REPAIR_V3_KEY,
-                REPAIR_V4_KEY,
-                REPAIR_V5_KEY,
-                REPAIR_V6_KEY,
-                REPAIR_V7_KEY,
-                IMPORTED_COLUMN_KEY,
-            ],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    count == 7
+    // Databases from before the library cache and DJ already have all seven flags.
+    conn.query_row(
+        "
+        SELECT COUNT(*) = 7 AND (
+            SELECT COUNT(*) FROM sqlite_master
+            WHERE type = 'table' AND name IN ('library_pages', 'mood_pictures')
+        ) = 2
+        FROM schema_meta
+        WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ",
+        [
+            SCHEMA_VERSION_V2_KEY,
+            REPAIR_V3_KEY,
+            REPAIR_V4_KEY,
+            REPAIR_V5_KEY,
+            REPAIR_V6_KEY,
+            REPAIR_V7_KEY,
+            IMPORTED_COLUMN_KEY,
+        ],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
 }
 
 fn ensure_read_indexes(conn: &Connection) -> Result<()> {
