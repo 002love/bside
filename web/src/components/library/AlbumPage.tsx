@@ -2,6 +2,7 @@ import { Fragment, useMemo } from 'react';
 import { AlbumRow } from '@/components/library/AlbumRow';
 import { CoverLabel } from '@/components/library/CoverLabel';
 import { FansSection } from '@/components/library/FansSection';
+import { glimpseAlbum, isInSaved } from '@/components/library/glimpse';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { fansOf } from '@/components/library/peopleNow';
 import { PageLink } from '@/components/library/PageLink';
@@ -9,7 +10,13 @@ import { Problem } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { ThingArt } from '@/components/library/ThingArt';
 import { useStage } from '@/components/library/stage';
-import { ThingPage, ThingTop, ThingTopSkeleton } from '@/components/library/ThingTop';
+import {
+  EmptyArt,
+  RowsSkeleton,
+  ThingPage,
+  ThingTop,
+  ThingTopSkeleton,
+} from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
 import {
   playCount,
@@ -25,7 +32,10 @@ import type { AlbumDetails } from '@/types/library';
 /** The page of an album. Scrolls inside the frame it is put into. */
 export function AlbumPage({ uri }: { uri: string }) {
   const { data, error, retry } = useAnswer(albumUrl(uri), isAlbumDetails);
-  if (data) return <Album album={data} />;
+  const isKnown = data !== null || error !== null;
+  const glimpse = useMemo(() => (isKnown ? null : glimpseAlbum(uri)), [isKnown, uri]);
+  const album = data ?? glimpse;
+  if (album) return <Album album={album} isGlimpse={!data} />;
   return (
     <ThingPage>
       {error ? (
@@ -37,7 +47,8 @@ export function AlbumPage({ uri }: { uri: string }) {
   );
 }
 
-function Album({ album }: { album: AlbumDetails }) {
+/** `isGlimpse`: only what the link here said is known so far. */
+function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }) {
   const { open } = useLibraryNav();
   const { liveFriends } = useLibraryPeople();
   const isStage = useStage();
@@ -47,6 +58,7 @@ function Album({ album }: { album: AlbumDetails }) {
     [uri, name, artists, people, liveFriends],
   );
   const length = songs.reduce((sum, song) => sum + song.duration_ms, 0);
+  const isKept = isGlimpse ? isInSaved(uri) : album.is_saved;
   const facts = [
     album.year,
     songCount(album.total_songs),
@@ -67,35 +79,47 @@ function Album({ album }: { album: AlbumDetails }) {
           name,
           artists,
           imageUrl: album.cover_url,
-          isKept: album.is_saved,
+          isKept,
           isPage: true,
         }}
-        front={<ThingArt kind="album" imageUrl={album.cover_url} className="h-full w-full" />}
-        label={<CoverLabel imageUrl={album.cover_url} />}
+        front={
+          isGlimpse && !album.cover_url ? (
+            <EmptyArt />
+          ) : (
+            <ThingArt kind="album" imageUrl={album.cover_url} className="h-full w-full" />
+          )
+        }
+        label={isGlimpse && !album.cover_url ? null : <CoverLabel imageUrl={album.cover_url} />}
         fans={fans}
-        canPlay={songs.length > 0}
+        canPlay={isGlimpse || songs.length > 0}
+        isGlimpse={isGlimpse}
         line={
           <>
-            {artists.map((artist) => (
+            {artists.map((artist, index) => (
               <Fragment key={artist.uri || artist.name}>
                 <span className="text-white">
                   <PageLink uri={artist.uri} onOpen={open}>
                     {artist.name}
                   </PageLink>
                 </span>
-                {', '}
+                {(!isGlimpse || index < artists.length - 1) && ', '}
               </Fragment>
             ))}
-            {facts.filter(Boolean).join(', ')}. {sentence}
+            {!isGlimpse && `${facts.filter(Boolean).join(', ')}. `}
+            {!isGlimpse && sentence}
           </>
         }
         people={fans.length > 0 && <FansSection fans={fans} few={isStage ? 3 : undefined} />}
       >
         {/* The numbers of the rows go to the left of the name, and the titles below it. */}
-        <div className={cn('min-w-0', isStage && '-mx-3')}>
-          <SongList songs={songs} contextUri={uri} layout="album" />
-          <SmallPrint album={album} />
-        </div>
+        {isGlimpse ? (
+          <RowsSkeleton count={8} className="mt-12" />
+        ) : (
+          <div className={cn('min-w-0', isStage && '-mx-3')}>
+            <SongList songs={songs} contextUri={uri} layout="album" />
+            <SmallPrint album={album} />
+          </div>
+        )}
       </ThingTop>
       <AlbumRow
         title={artists[0] ? `More by ${artists[0].name}` : 'More'}

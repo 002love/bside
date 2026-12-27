@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { listenToServer } from '@/lib/appStream';
+import { firstLive, isLiveSnapshot, takeFirstLive } from '@/lib/firstLive';
 import { reportIfLocked } from '@/lib/passwordApi';
 import { useServerGone } from '@/lib/serverReach';
 import type { LiveSnapshot } from '@/types/api';
@@ -12,16 +13,6 @@ export interface UseLiveFeedResult {
   polling: boolean;
   now: number;
   pollNow: () => Promise<void>;
-}
-
-function isLiveSnapshot(value: unknown): value is LiveSnapshot {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'friends' in value &&
-    Array.isArray((value as LiveSnapshot).friends) &&
-    'status' in value
-  );
 }
 
 function serializeStructuralLiveSnapshot(snapshot: LiveSnapshot): string {
@@ -41,8 +32,8 @@ export function useLiveFeed({
   useEffect(() => {
     onHistoryAddedRef.current = onHistoryAdded;
   });
-  const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [snapshot, setSnapshot] = useState(firstLive);
+  const [loading, setLoading] = useState(snapshot === null);
   const [polling, setPolling] = useState(false);
   const fallbackTimerRef = useRef<number | null>(null);
   const snapshotJsonRef = useRef<string | null>(null);
@@ -116,7 +107,15 @@ export function useLiveFeed({
     };
 
     // Initial hydration
-    void fetchSnapshot();
+    const first = takeFirstLive();
+    if (first) {
+      void first.then((data) => {
+        if (!active) return;
+        if (!data) return void fetchSnapshot();
+        commitSnapshot(data);
+        setLoading(false);
+      });
+    } else void fetchSnapshot();
 
     const handleEventData = (raw: string) => {
       if (!active || !raw) return;

@@ -42,9 +42,10 @@ const TileBody = memo(function TileBody({
   name,
   detail,
   imageUrl,
+  artists,
   playlist,
   menuHandlers,
-}: Omit<TileProps, 'artists' | 'menu'> & { menuHandlers: MenuHandlers }) {
+}: Omit<TileProps, 'menu'> & { menuHandlers: MenuHandlers }) {
   const { open, selfUri } = useLibraryNav();
   const contextStatus = useContextPlaybackStatus(uri, selfUri);
   const isDjSpeaking = useDjSpeakingStatus(kind === 'dj');
@@ -62,7 +63,7 @@ const TileBody = memo(function TileBody({
     <div className={TILE} {...menuHandlers}>
       <button
         type="button"
-        onPointerDown={(event) => askAhead(uri, event)}
+        onPointerDown={(event) => askAhead(uri, event, { name, imageUrl, artists })}
         onClick={() => open(uri)}
         className={TILE_OPEN}
       >

@@ -2,13 +2,20 @@ import { useMemo, useState } from 'react';
 import { ReleaseRow } from '@/components/library/AlbumRow';
 import { CoverLabel } from '@/components/library/CoverLabel';
 import { FansSection } from '@/components/library/FansSection';
+import { glimpseArtist, isInSaved } from '@/components/library/glimpse';
 import { useLibraryPeople } from '@/components/library/LibraryNav';
 import { fansOf } from '@/components/library/peopleNow';
 import { Problem, Section, TextButton } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
-import { ThingPage, ThingTop, ThingTopSkeleton } from '@/components/library/ThingTop';
+import {
+  EmptyArt,
+  RowsSkeleton,
+  ThingPage,
+  ThingTop,
+  ThingTopSkeleton,
+} from '@/components/library/ThingTop';
 import { Tile, TileGrid } from '@/components/library/Tile';
 import { useAnswer } from '@/components/library/useAnswer';
 import { monthlyListeners, playCount, playingNow } from '@/components/library/words';
@@ -21,7 +28,10 @@ const MORE_SONGS = 10;
 /** The page of an artist. Scrolls inside the frame it is put into. */
 export function ArtistPage({ uri }: { uri: string }) {
   const { data, error, retry } = useAnswer(artistUrl(uri), isArtistDetails);
-  if (data) return <Artist artist={data} />;
+  const isKnown = data !== null || error !== null;
+  const glimpse = useMemo(() => (isKnown ? null : glimpseArtist(uri)), [isKnown, uri]);
+  const artist = data ?? glimpse;
+  if (artist) return <Artist artist={artist} isGlimpse={!data} />;
   return (
     <ThingPage>
       {error ? (
@@ -33,7 +43,8 @@ export function ArtistPage({ uri }: { uri: string }) {
   );
 }
 
-function Artist({ artist }: { artist: ArtistDetails }) {
+/** `isGlimpse`: only what the link here said is known so far. */
+function Artist({ artist, isGlimpse }: { artist: ArtistDetails; isGlimpse: boolean }) {
   const { liveFriends } = useLibraryPeople();
   const isStage = useStage();
   const [hasAllSongs, setHasAllSongs] = useState(false);
@@ -48,8 +59,11 @@ function Artist({ artist }: { artist: ArtistDetails }) {
     () => artist.popular.slice(0, hasAllSongs ? MORE_SONGS : FEW_SONGS),
     [artist.popular, hasAllSongs],
   );
-  const songList = songs.length > 0 && (
-    <SongList songs={songs} contextUri={uri} layout="short" />
+  const isKept = isGlimpse ? isInSaved(uri) : artist.is_saved;
+  const songList = isGlimpse ? (
+    <RowsSkeleton count={FEW_SONGS} />
+  ) : (
+    songs.length > 0 && <SongList songs={songs} contextUri={uri} layout="short" />
   );
   const moreSongs = artist.popular.length > FEW_SONGS && (
     <TextButton onClick={() => setHasAllSongs((was) => !was)}>
@@ -75,17 +89,21 @@ function Artist({ artist }: { artist: ArtistDetails }) {
           uri,
           name,
           imageUrl: artist.image_url,
-          isKept: artist.is_saved,
+          isKept,
           isPage: true,
         }}
+        isGlimpse={isGlimpse}
         front={
-          artist.image_url ? (
+          isGlimpse && !artist.image_url ? (
+            <EmptyArt />
+          ) : artist.image_url ? (
             <ThingArt kind="album" imageUrl={artist.image_url} className="h-full w-full" />
           ) : (
             <ThingArt kind="artist" className="h-full w-full rounded-[4px]" />
           )
         }
-        label={<CoverLabel imageUrl={labelUrl ?? artist.image_url} />}
+        // The photo would only be there until the cover of a song comes.
+        label={isGlimpse ? null : <CoverLabel imageUrl={labelUrl ?? artist.image_url} />}
         fans={fans}
         line={line.filter(Boolean).join(' ')}
         end={isStage && moreSongs}

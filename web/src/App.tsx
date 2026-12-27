@@ -24,6 +24,7 @@ import type { JamInvite } from '@/components/jam/JamDoor';
 import { useMatches } from '@/components/jam/useMatches';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { EditLayer } from '@/components/library/edit/EditLayer';
+import { clearGlimpses } from '@/components/library/glimpse';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibrarySort } from '@/components/library/LibrarySort';
 import { startAnew } from '@/components/library/LibraryVisit';
@@ -89,6 +90,7 @@ import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearHeldSongs } from '@/lib/heldSongs';
+import { forgetKept, keepAnswersOf } from '@/lib/keptAnswers';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import {
@@ -572,6 +574,8 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearGlimpses();
+    void forgetKept();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -582,6 +586,8 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearGlimpses();
+    void forgetKept();
     void live.pollNow();
   }, [live]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
@@ -858,6 +864,13 @@ function AppShell() {
   }, [live.snapshot, accountProfile]);
 
   const selfUri = accountProfile?.user_uri ?? null;
+
+  // The pages that are open now are there at once the next time. Before paint, for what was kept.
+  const isSignedOut = signedOutLocally || liveStatus === 'unauthenticated';
+  useLayoutEffect(() => {
+    if (isSignedOut) void forgetKept();
+    else if (selfUri !== null) return keepAnswersOf(selfUri);
+  }, [isSignedOut, selfUri]);
 
   const friendOptions = useMemo<FriendOption[]>(() => {
     const map = new Map<string, FriendOption>();
