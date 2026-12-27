@@ -54,7 +54,7 @@ import type {
   ShuffleMode,
 } from '@/types/player';
 
-const DEFAULT_TICK_MS = 250;
+const DEFAULT_TICK_MS = 1000;
 const DEFAULT_FALLBACK_POLL_MS = 10_000;
 
 const EMPTY_DEVICES: PlayerDevice[] = [];
@@ -168,12 +168,47 @@ function usePlayerProgressClock(
 
   useEffect(() => {
     if (!shouldTick) return;
-    setNow(Date.now());
     const intervalMs = Math.max(50, tickMs);
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, intervalMs);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+
+    const stop = () => {
+      if (id != null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (id != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      id = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        setNow(Date.now());
+      }, intervalMs);
+    };
+
+    setNow(Date.now());
+    start();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [shouldTick, tickMs]);
 
   return useMemo(() => {

@@ -925,7 +925,16 @@
 }
 
 [data-software-renderer="1"] .glow-drift,
-[data-software-renderer="1"] .glow-drift-back {
+[data-software-renderer="1"] .glow-drift-back,
+[data-software-renderer="1"] .record-label-spin,
+[data-software-renderer="1"] .record-spin,
+[data-software-renderer="1"] .record-upright,
+[data-software-renderer="1"] .lyrics-record-spin,
+[data-software-renderer="1"] .bside-wave-cw,
+[data-software-renderer="1"] .bside-wave-ccw,
+[data-software-renderer="1"] .animate-audio-bar-1,
+[data-software-renderer="1"] .animate-audio-bar-2,
+[data-software-renderer="1"] .animate-audio-bar-3 {
   animation: none;
 }
 
