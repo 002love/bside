@@ -54,6 +54,7 @@ const rename = vi.fn<PartyGuestApi['rename']>();
 const search = vi.fn<PartyGuestApi['search']>();
 const queue = vi.fn<PartyGuestApi['queue']>();
 const lyrics = vi.fn<PartyGuestApi['lyrics']>();
+const control = vi.fn<PartyGuestApi['control']>();
 /** The name this browser remembers. */
 let saved = 'Sam';
 const api: PartyGuestApi = {
@@ -66,6 +67,7 @@ const api: PartyGuestApi = {
   rename,
   search,
   queue,
+  control,
 };
 
 const update = (patch: Partial<PartyGuestRoom> = {}) =>
@@ -81,6 +83,8 @@ const type = (value: string) =>
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+const press = (key: string, on: Element) =>
+  act(async () => on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
 const settle = () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(500);
@@ -89,6 +93,7 @@ const settle = () =>
 beforeEach(async () => {
   vi.useFakeTimers();
   lyrics.mockReset();
+  control.mockReset().mockResolvedValue();
   saved = 'Sam';
   rename.mockReset().mockImplementation(async (name) => {
     saved = name;
@@ -213,6 +218,121 @@ describe('Party guest queue', () => {
     });
     await click('Lyrics');
     expect(document.querySelector('[aria-current=true]')?.textContent).toBe('Next line');
+  });
+
+  it('lets guests control the music only if the host wants it', async () => {
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player });
+    expect(button('Pause')).toBeUndefined();
+    expect(document.querySelector('[role=slider]')).toBeNull();
+    await update({ player, guests_control: true, status: 'paused' });
+    expect(button('Pause')).toBeUndefined();
+
+    await update({ player, guests_control: true });
+    await click('Pause');
+    expect(control).toHaveBeenCalledWith('pause', song.uri, 0);
+    // At once, also while the host still reports the old state.
+    await update({ player: { ...player }, guests_control: true, guest_count: 9 });
+    expect(button('Play')).toBeDefined();
+    await update({ player: { ...player, is_paused: true }, guests_control: true });
+    expect(button('Play')).toBeDefined();
+    // And from then on the host's word counts, when somebody else presses play.
+    await update({ player: { ...player }, guests_control: true });
+    expect(button('Pause')).toBeDefined();
+  });
+
+  it('skips once and says so when a button did not work', async () => {
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player, guests_control: true });
+    await click('Next song');
+    const next = button('Next song')!;
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    // It keeps the keyboard's focus, but does nothing until the next song is there.
+    expect((next as HTMLButtonElement).disabled).toBe(false);
+    await click('Next song');
+    expect(control).toHaveBeenCalledTimes(1);
+    await update({ player: { ...player, track: { ...song, uri: 'next' } }, guests_control: true });
+    expect(next.getAttribute('aria-disabled')).toBe('false');
+
+    control.mockRejectedValueOnce(
+      new PartyApiError('The host keeps the controls to themselves', 'not_allowed', 403),
+    );
+    await click('Pause');
+    expect(button('Pause')).toBeDefined();
+    expect(document.body.textContent).toContain('The host keeps the controls to themselves');
+  });
+
+  it('moves the song from the lyrics too', async () => {
+    Element.prototype.scrollTo = vi.fn();
+    lyrics.mockImplementation(() => new Promise(() => {}));
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player: { ...player, position_ms: 60000 }, guests_control: true });
+    await click('Lyrics');
+    const sheet = document.querySelector('[role=dialog]')!;
+    expect(sheet.querySelector('[aria-label=Pause]')).not.toBeNull();
+    const slider = sheet.querySelector('[role=slider]')!;
+    // A held key repeats, and would use up what the host allows in a minute.
+    for (let times = 0; times < 3; times++) await press('ArrowRight', slider);
+    expect(slider.getAttribute('aria-valuenow')).toBe('75000');
+    expect(control).not.toHaveBeenCalled();
+    await settle();
+    expect(control).toHaveBeenCalledExactlyOnceWith('seek', song.uri, 75000);
+  });
+
+  it('keeps showing what the guest asked for last, until the host has done that', async () => {
+    const at = (position_ms: number, position_timestamp_ms: number, is_paused = false) =>
+      update({
+        player: {
+          ...room.player,
+          track: song,
+          is_playing: true,
+          duration_ms: 200000,
+          position_ms,
+          position_timestamp_ms,
+          is_paused,
+        },
+        guests_control: true,
+      });
+    const shown = () =>
+      Number(document.querySelector('[role=slider]')!.getAttribute('aria-valuenow'));
+    const start = Date.now();
+    await at(100000, start);
+    const slider = document.querySelector('[role=slider]')!;
+    await press('ArrowLeft', slider);
+    await settle();
+    await press('ArrowLeft', slider);
+    await settle();
+    expect(control).toHaveBeenCalledTimes(2);
+    const target = control.mock.calls[1][2];
+    // The host has only done the first one so far.
+    await at(control.mock.calls[0][2], start + 600);
+    expect(Math.abs(shown() - target)).toBeLessThan(1500);
+    await at(target, start + 1000);
+    expect(Math.abs(shown() - target)).toBeLessThan(1500);
+
+    // The start of the song counts as soon as the button is pressed.
+    await click('Previous song');
+    expect(shown()).toBeLessThan(1500);
+    await at(0, Date.now());
+
+    // Pause and play right after each other: the report of the pause changes nothing anymore.
+    await click('Pause');
+    await click('Play');
+    await at(500, Date.now(), true);
+    expect(button('Pause')).toBeDefined();
+  });
+
+  it('lets go of the song when the host takes the controls away', async () => {
+    const player = { ...room.player, track: song, is_playing: true, duration_ms: 200000 };
+    await update({ player: { ...player, position_ms: 10000 }, guests_control: true });
+    const slider = () => document.querySelector('[role=slider]')!;
+    await press('ArrowRight', slider());
+    expect(slider().getAttribute('aria-valuenow')).toBe('15000');
+    await update({ player: { ...player, position_ms: 10000 } });
+    await settle();
+    expect(control).not.toHaveBeenCalled();
+    await update({ player: { ...player, position_ms: 10000 }, guests_control: true });
+    expect(slider().getAttribute('aria-valuenow')).toBe('10000');
   });
 
   it('can retry a missing connection without leaving lyrics', async () => {

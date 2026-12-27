@@ -71,7 +71,7 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - Playlists you make in Spotify show up by themselves, and deleted ones disappear. While Spotify doesn't answer, the last known library stays.
 - Artists and albums you opened once show up at once the next time, also after a restart, and are brought up to date meanwhile.
 - If Spotify refuses a change, bside says so and shows what is really there. It never sends a change twice.
-- Only the dashboard's owner can change anything. Party and Jam guests can't.
+- Only the dashboard's owner can change anything. Party and Jam guests can't, except for [the music itself](party.md) if the host of a party allows it.
 
 ## DJ
 

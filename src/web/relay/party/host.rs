@@ -569,6 +569,20 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
                 you: you().await?,
             })
         }
+        GuestAction::Control {
+            what,
+            position_ms,
+            track_uri,
+        } if !party.is_jam() => {
+            let command = what.command(position_ms);
+            let command = command.ok_or_else(|| invalid("This bside is too old for that"))?;
+            party
+                .guest_control(code, guest, address, command, track_uri.as_deref())
+                .await?;
+            Ok(Answer::Done {
+                you: you().await.ok(),
+            })
+        }
         action => {
             let act = action.jam_act();
             let act = act.ok_or_else(|| invalid("This bside is too old for that"))?;
