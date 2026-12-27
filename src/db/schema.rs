@@ -217,6 +217,9 @@ fn ensure_read_indexes(conn: &Connection) -> Result<()> {
                   AND NOT (COALESCE(imported, 0) = 1 AND was_skipped IS NULL);
             CREATE INDEX IF NOT EXISTS idx_friend_profiles_uri_nocase
                 ON friend_profiles(user_uri COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_listen_events_track_nonskipped_user_time
+                ON listen_events(track_id, user_id, played_at_ms DESC)
+                WHERE COALESCE(was_skipped, 0) = 0;
             DROP INDEX IF EXISTS idx_listen_events_user_time;
             DROP INDEX IF EXISTS idx_listen_events_time;
             DROP INDEX IF EXISTS idx_listen_events_context;

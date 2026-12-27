@@ -74,6 +74,20 @@ impl Database {
         Ok(changed)
     }
 
+    /// The ones among `uris` that are in Liked Songs.
+    pub fn liked_among(&self, uris: &[String]) -> Result<HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT 1 FROM own_liked_tracks WHERE track_uri = ?1")?;
+        let mut liked = HashSet::new();
+        for uri in uris {
+            if stmt.exists([uri])? {
+                liked.insert(uri.clone());
+            }
+        }
+        Ok(liked)
+    }
+
     pub fn liked_track_uris(&self) -> Result<HashSet<String>> {
         let mut stmt = self
             .conn

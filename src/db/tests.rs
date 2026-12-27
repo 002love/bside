@@ -3820,7 +3820,8 @@ fn writes_that_change_nothing_leave_the_data_version_alone() {
     db.replace_liked_tracks(&["a".into(), "c".into()], 3).unwrap();
     moved("another liked song");
     assert_eq!(db.get_setting_json::<String>("theme").unwrap().as_deref(), Some("light"));
-    assert!(db.liked_track_uris().unwrap().contains("c"));
+    let asked = ["c", "b", "never seen"].map(String::from);
+    assert_eq!(db.liked_among(&asked).unwrap(), HashSet::from(["c".to_string()]));
 
     drop((db, observer));
     let _ = std::fs::remove_dir_all(dir);
