@@ -24,6 +24,8 @@ const AUTO_LENS: i32 = 170;
 const AUDIO_ATTRIBUTES: i32 = 222;
 /// `ExtensionKind` of `MixState`, which is newer as well.
 const MIX_STATE: i32 = 225;
+/// `ExtensionKind.MIXABILITY_TRAIT`: whether Spotify allows mixing this playlist at all.
+const MIXABILITY_TRAIT: i32 = 235;
 /// None of them is worth waiting for longer.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -63,12 +65,48 @@ pub(super) async fn fetch_tunings(
         .collect())
 }
 
+/// What Spotify's extended metadata says about Mix on a playlist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct PlaylistMix {
+    /// Whether the songs currently flow into each other (`MixState` 225 or `"mix"` in `AutoLens` 170).
+    pub is_mixed: bool,
+    /// Whether Spotify allows mixing this playlist (`MixabilityTrait` 235).
+    pub is_mixable: bool,
+}
+
+/// Whether the songs of a playlist flow into each other and whether Spotify allows mixing it.
+pub(super) async fn fetch_playlist_mix(
+    session: &Session,
+    playlist_uri: &str,
+) -> Result<PlaylistMix> {
+    let asked = [playlist_uri.to_string()];
+    let answer = fetch_batch(session, &[MIX_STATE, AUTO_LENS, MIXABILITY_TRAIT], &asked).await?;
+    playlist_mix_in(&answer, playlist_uri)
+}
+
 /// Whether the songs of a playlist flow into each other. Own playlists keep that in `MixState`
-/// (225), while auto-mixed playlists such as Blends apply the `"mix"` lens via `AutoLens` (170).
+/// (225), while auto-mixed playlists apply the `"mix"` lens via `AutoLens` (170).
 pub(super) async fn fetch_is_mixed(session: &Session, playlist_uri: &str) -> Result<bool> {
     let asked = [playlist_uri.to_string()];
     let answer = fetch_batch(session, &[MIX_STATE, AUTO_LENS], &asked).await?;
     is_mixed_in(&answer, playlist_uri)
+}
+
+fn playlist_mix_in(answer: &BatchedExtensionResponse, playlist_uri: &str) -> Result<PlaylistMix> {
+    let is_mixed = is_mixed_in(answer, playlist_uri)?;
+    let asked = [playlist_uri.to_string()];
+    let is_mixable = is_mixed
+        || read_answers(answer, MIXABILITY_TRAIT, &asked)
+            .and_then(|found| {
+                found
+                    .get(playlist_uri)
+                    .map_or(Ok(false), |body| parse_bool_field(body))
+            })
+            .unwrap_or(false);
+    Ok(PlaylistMix {
+        is_mixed,
+        is_mixable,
+    })
 }
 
 fn is_mixed_in(answer: &BatchedExtensionResponse, playlist_uri: &str) -> Result<bool> {
@@ -76,7 +114,7 @@ fn is_mixed_in(answer: &BatchedExtensionResponse, playlist_uri: &str) -> Result<
     let mix_state = read_answers(answer, MIX_STATE, &asked).and_then(|found| {
         found
             .get(playlist_uri)
-            .map_or(Ok(false), |body| parse_is_mixed(body))
+            .map_or(Ok(false), |body| parse_bool_field(body))
     });
     let auto_lens = read_answers(answer, AUTO_LENS, &asked).and_then(|found| {
         found
@@ -175,16 +213,16 @@ fn parse_smart_shuffle(body: &[u8]) -> Result<SmartShuffle> {
     Ok(found)
 }
 
-/// `MixState { is_mixed = 1 }`.
-fn parse_is_mixed(body: &[u8]) -> Result<bool> {
-    let mut is_mixed = false;
+/// `MixState { is_mixed = 1 }` and `MixabilityTrait { allow_mixing = 1 }`.
+fn parse_bool_field(body: &[u8]) -> Result<bool> {
+    let mut flag = false;
     read_fields(body, |field, value| {
         if let (1, Value::Varint(value)) = (field, value) {
-            is_mixed = value != 0;
+            flag = value != 0;
         }
         Ok(())
     })?;
-    Ok(is_mixed)
+    Ok(flag)
 }
 
 /// `AutoLens { repeated string lenses_to_apply = 1 }`.
@@ -344,9 +382,9 @@ mod tests {
 
     #[test]
     fn a_playlist_is_only_mixed_if_spotify_says_so() {
-        assert!(parse_is_mixed(&[0x08, 1]).expect("readable"));
-        assert!(!parse_is_mixed(&[0x08, 0]).expect("readable"));
-        assert!(!parse_is_mixed(&[]).expect("readable"));
+        assert!(parse_bool_field(&[0x08, 1]).expect("readable"));
+        assert!(!parse_bool_field(&[0x08, 0]).expect("readable"));
+        assert!(!parse_bool_field(&[]).expect("readable"));
 
         assert!(parse_auto_lens_has_mix(b"\x0a\x03mix").expect("readable"));
         assert!(parse_auto_lens_has_mix(b"\x0a\x04auto\x0a\x03mix").expect("readable"));
@@ -368,20 +406,34 @@ mod tests {
                 ..Default::default()
             }
         };
-        let check = |mix_state: (i32, &[u8]), auto_lens: (i32, &[u8])| {
+        let check = |mix_state: (i32, &[u8]), auto_lens: (i32, &[u8]), mixable: (i32, &[u8])| {
             let answer = BatchedExtensionResponse {
                 extended_metadata: vec![
                     list(MIX_STATE, mix_state.0, mix_state.1),
                     list(AUTO_LENS, auto_lens.0, auto_lens.1),
+                    list(MIXABILITY_TRAIT, mixable.0, mixable.1),
                 ],
                 ..Default::default()
             };
-            is_mixed_in(&answer, "spotify:playlist:b").ok()
+            playlist_mix_in(&answer, "spotify:playlist:b").ok()
         };
-        assert_eq!(check((200, &[]), (200, b"\x0a\x03mix")), Some(true));
-        assert_eq!(check((200, &[0x08, 1]), (503, &[])), Some(true));
-        assert_eq!(check((200, &[]), (200, &[])), Some(false));
-        assert_eq!(check((200, &[]), (503, &[])), None);
+        assert_eq!(
+            check((200, &[]), (200, b"\x0a\x03mix"), (200, &[0x08, 1])),
+            Some(PlaylistMix { is_mixed: true, is_mixable: true })
+        );
+        assert_eq!(
+            check((200, &[]), (200, &[]), (200, &[0x08, 1])),
+            Some(PlaylistMix { is_mixed: false, is_mixable: true })
+        );
+        assert_eq!(
+            check((200, &[0x08, 1]), (503, &[]), (503, &[])),
+            Some(PlaylistMix { is_mixed: true, is_mixable: true })
+        );
+        assert_eq!(
+            check((200, &[]), (200, &[]), (200, &[])),
+            Some(PlaylistMix { is_mixed: false, is_mixable: false })
+        );
+        assert_eq!(check((200, &[]), (503, &[]), (200, &[0x08, 1])), None);
     }
 
     #[test]

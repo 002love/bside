@@ -19,7 +19,7 @@ use super::models::{NamedUri, playlist_id_from_uri};
 use super::playlists::Row;
 use super::realtime::percent_encode_path_segment;
 use super::service::{Payload, ServiceError, send_change};
-use crate::library::model::PlaylistCard;
+use crate::library::model::{MixMode, PlaylistCard};
 
 pub async fn save_songs(
     session: &Session,
@@ -142,17 +142,16 @@ pub async fn mix_playlist(
     session: &Session,
     uri: &str,
     is_mixed: bool,
-    is_blend: bool,
+    mode: MixMode,
 ) -> Result<(), ServiceError> {
     // Without the lens Spotify answers that there is nothing to change.
     let path = format!("{}/signals?spotify-apply-lenses=mix", playlist_path(uri)?);
-    let signal = if is_blend {
-        auto_mixing(is_mixed)
-    } else {
-        mixing(is_mixed)
+    let signal = match mode {
+        MixMode::Playlist => mixing(is_mixed),
+        MixMode::Auto => auto_mixing(is_mixed),
     };
     send_change(session, &path, protobuf(&signal)?).await?;
-    if is_blend {
+    if mode == MixMode::Auto {
         // Spotify can acknowledge a signal without applying it. Allow a short delay
         // for the new state to reach the metadata service. Never repeat the write.
         let read = async || {
@@ -168,7 +167,7 @@ pub async fn mix_playlist(
                 }
             }
             log::warn!(
-                "Spotify accepted mix signal for blend {uri}, but mix state stayed {}",
+                "Spotify accepted auto-mix signal for {uri}, but mix state stayed {}",
                 !is_mixed
             );
             return Err(ServiceError::NotAllowed);
@@ -241,7 +240,8 @@ fn mixing(is_mixed: bool) -> ListSignals {
     }
 }
 
-/// Auto-mix toggle for playlists without custom transitions (such as Blends).
+/// Per-user auto-mix toggle for playlists without custom transitions (Blends, Made For You,
+/// editorial playlists, and playlists of others).
 fn auto_mixing(is_mixed: bool) -> ListSignals {
     const LENS: &[u8] = b"\x0a\x03mix";
     ListSignals {

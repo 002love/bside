@@ -15,12 +15,12 @@ use librespot_core::session::Session;
 use serde_json::{Value, json};
 
 use super::blend::is_blend;
-use super::extensions::fetch_is_mixed;
+use super::extensions::fetch_playlist_mix;
 use super::models::{NamedUri, SPOTIFY_DJ_PLAYLIST_ID};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{
-    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Collaborator, Page, PlaylistCard,
-    PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Collaborator, MixMode, Page,
+    PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
 };
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
@@ -193,7 +193,7 @@ pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, S
         PLAYLIST,
         json!({ "uri": uri, "offset": 0, "limit": 1, "enableWatchFeedEntrypoint": false }),
     );
-    let mut mix = pin!(fetch_is_mixed(session, uri));
+    let mut mix = pin!(fetch_playlist_mix(session, uri));
     let mut early = None;
     let data = {
         let mut ask = pin!(ask);
@@ -205,17 +205,25 @@ pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, S
         }
     };
     let mut playlist = parse_playlist(&data, &session.username())?;
-    if playlist.can_mix {
-        let answer = match early {
-            Some(answer) => answer,
-            None => match tokio::time::timeout(MIX_GRACE, mix).await {
-                Ok(answer) => answer,
-                Err(_) => Err(anyhow!("Spotify did not answer in time")),
-            },
-        };
-        playlist.is_mixed = answer
-            .inspect_err(|err| log::warn!("Could not find out whether a playlist is mixed: {err}"))
-            .ok();
+    let answer = match early {
+        Some(answer) => answer,
+        None => match tokio::time::timeout(MIX_GRACE, mix).await {
+            Ok(answer) => answer,
+            Err(_) => Err(anyhow!("Spotify did not answer in time")),
+        },
+    };
+    match answer {
+        Ok(mix) => {
+            if playlist.mix_mode.is_none() && (mix.is_mixable || mix.is_mixed) {
+                playlist.mix_mode = Some(MixMode::Auto);
+            }
+            if playlist.mix_mode.is_some() {
+                playlist.is_mixed = Some(mix.is_mixed);
+            }
+        }
+        Err(err) => {
+            log::warn!("Could not find out whether a playlist is mixed: {err}");
+        }
     }
     Ok(playlist)
 }
@@ -602,9 +610,10 @@ fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, Servi
     let (members, collaborator_count) = parse_collaborators(playlist);
     Ok(PlaylistDetails {
         is_saved: card.is_own || at(playlist, "/following") == true,
-        // Blend members can switch transitions without being able to edit Spotify's list.
-        // Confirm their changes against the Mix state, as a signal can be silently ignored.
-        can_mix: card.is_blend || at(playlist, "/currentUserCapabilities/canMixPlaylist") == true,
+        // Editable playlists switch Mix at the playlist level; non-editable playlists that
+        // Spotify marks as mixable get `MixMode::Auto` once extended metadata answers.
+        mix_mode: (at(playlist, "/currentUserCapabilities/canMixPlaylist") == true)
+            .then_some(MixMode::Playlist),
         card,
         description: text(playlist, "/description").map(plain_text),
         owner_image_url: largest_picture(at(playlist, "/ownerV2/data/avatar/sources")),
@@ -1076,14 +1085,14 @@ mod tests {
     #[test]
     fn mix_can_only_be_switched_where_spotify_allows_it() {
         let mut data = sample(include_str!("samples/playlist.json"));
-        let can_mix = |data: &Value| parse_playlist(data, "sam").expect("playlist").can_mix;
-        assert!(!can_mix(&data));
+        let mode = |data: &Value| parse_playlist(data, "sam").expect("playlist").mix_mode;
+        assert_eq!(mode(&data), None);
         data["playlistV2"]["format"] = json!("blend");
-        assert!(can_mix(&data));
+        assert_eq!(mode(&data), None);
         assert!(!parse_playlist(&data, "someone").unwrap().card.can_edit);
         data["playlistV2"]["format"] = json!("ordinary");
         data["playlistV2"]["currentUserCapabilities"]["canMixPlaylist"] = json!(true);
-        assert!(can_mix(&data));
+        assert_eq!(mode(&data), Some(MixMode::Playlist));
     }
 
     #[test]
