@@ -151,7 +151,17 @@ If bside already runs on a server, the app can show that one instead of running 
 
 ### Music from bside itself
 
-The desktop app can play music by itself, without Spotify open. It uses Soloist, a player that Spotify publishes for Macs with an Apple chip, for Windows and for Linux. **Settings → Player** says where to get the key for it, which everybody with Premium can have. bside downloads the player from Spotify, signs it in with your account and keeps it up to date.
+You can close the Spotify app and listen directly in bside on Macs with Apple silicon, Windows x64 and Linux. You’ll need Spotify Premium. If you already use bside on a supported computer and haven’t added a Soloist key, you’ll see a one-time invitation too.
+
+![The playback setup screen with Set up playback and Maybe later](assets/screenshots/playback-setup.png)
+
+1. Choose **Set up playback** when you first sign in, or open **Settings → Player** later. You can also choose **This computer · bside** at the top of Devices.
+2. Select **Get my Soloist key**, sign in with the same Spotify Premium account, then generate and copy your personal key. You don’t need to create an app.
+3. Back in bside, select **Paste & Play**. This reads the clipboard once and starts setup if it recognizes a Soloist key. If clipboard access is unavailable, paste the key into the field and submit it manually. bside downloads Soloist from Spotify and signs it in. If you started setup by choosing a song with no available device, bside plays that song when the player is ready.
+
+The setup screen and **Settings → Player** show download and sign-in progress, including automatic retries. You can leave setup running in the background. If you chose a song, stay on the setup screen to start it automatically. **Continue without playing** cancels that request.
+
+If another device is already playing, choose **Play here** to move the music. If automatic sign-in stalls, use **Try again** when available. With a remote bside server, or if Spotify declines automatic sign-in, open Spotify on your phone or computer and select the device name shown in bside once.
 
 - You choose the quality, up to lossless, whether all songs are about as loud, and the speakers.
 - While it plays, bside shares the song, cover and progress with macOS Now Playing, Windows media controls and Linux MPRIS, so media keys and system widgets control it.

@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
-import { ExternalLink, Loader2, Play, RefreshCw } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { ExternalLink, Play, RefreshCw } from 'lucide-react';
 import {
   SettingsButton,
   SettingsGroup,
@@ -12,7 +12,8 @@ import {
 import { EqualizerSettings } from './EqualizerSettings';
 import { PlayerStage } from '@/components/settings/PlayerStage';
 import { SettingsScene } from '@/components/settings/SettingsScene';
-import { TEXT_INPUT_CLASS, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
+import { KeyForm } from '@/components/SoloistKeyForm';
+import { TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
 import { SegmentedControl } from '@/components/ui/segmented';
 import {
   Select,
@@ -28,6 +29,7 @@ import {
   NORMALIZATION_OPTIONS,
   isPlayingElsewhere,
   qualityOption,
+  playerSetupProgress,
   type AudioQuality,
   type LoudnessNormalization,
   type SoloistSettingsPatch,
@@ -76,66 +78,6 @@ export function PlayerSettings() {
         <PlayerControls soloist={soloist} status={status} />
       )}
     </SettingsScene>
-  );
-}
-
-function KeyForm({
-  soloist,
-  inputLabel,
-  submitLabel,
-  autoFocus = false,
-  onSaved,
-  children,
-}: {
-  soloist: UseSoloistResult;
-  inputLabel: string;
-  submitLabel: string;
-  autoFocus?: boolean;
-  onSaved?: () => void;
-  children?: ReactNode;
-}) {
-  const [apiKey, setApiKey] = useState('');
-  const { busy, actionError } = soloist;
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const cleaned = apiKey.trim();
-    if (!cleaned || busy) return;
-    if (await soloist.saveKey(cleaned, true)) {
-      setApiKey('');
-      onSaved?.();
-    }
-  };
-  return (
-    <form onSubmit={(event) => void submit(event)} className="space-y-3">
-      <div className="flex flex-col gap-2.5 sm:flex-row">
-        <input
-          type="password"
-          aria-label={inputLabel}
-          autoFocus={autoFocus}
-          value={apiKey}
-          onChange={(event) => {
-            setApiKey(event.target.value);
-            if (actionError) soloist.clearActionError();
-          }}
-          placeholder={inputLabel}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          disabled={busy}
-          className={TEXT_INPUT_CLASS}
-        />
-        <SettingsButton
-          type="submit"
-          variant="accent"
-          disabled={busy || !apiKey.trim()}
-          className="shrink-0"
-        >
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          {submitLabel}
-        </SettingsButton>
-      </div>
-      {children}
-    </form>
   );
 }
 
@@ -199,16 +141,16 @@ function PlayerSetup({
     <ol className="space-y-7">
       <SetupStep
         number={1}
-        title="Get your key"
-        text="Spotify gives one to everybody with Premium. Sign in there and copy the key. You do not need to create an app."
+        title="Get your key from Spotify"
+        text="Use the same Spotify Premium account. Generate a Soloist key and copy it. You don’t need to create an app."
       >
         <SettingsButton onClick={() => void soloist.openDashboard()}>
           <ExternalLink className="h-4 w-4" />
-          Open the page at Spotify
+          Get my Soloist key
         </SettingsButton>
       </SetupStep>
-      <SetupStep number={2} title="Paste it here" text="It stays on this computer.">
-        <KeyForm soloist={soloist} inputLabel="Your Soloist key" submitLabel="Set up">
+      <SetupStep number={2} title="Paste your key here" text="It stays on this computer.">
+        <KeyForm soloist={soloist} inputLabel="Your Soloist key" submitLabel="Set up playback" pasteAndPlay>
           {problem && <SettingsHint tone="danger">{problem}</SettingsHint>}
         </KeyForm>
       </SetupStep>
@@ -236,7 +178,7 @@ function switchDescription(status: SoloistStateSnapshot, elsewhere: boolean): st
     case 'starting':
       return 'Starting';
     case 'pairing':
-      return 'Signing in';
+      return status.pairing_mode === 'manual' ? 'Finish setup' : 'Signing in automatically';
     case 'error':
       return 'Stopped';
     default:
@@ -298,6 +240,8 @@ function PlayerControls({
     setCheck((await soloist.checkUpdate()) ? 'done' : 'idle');
   };
 
+  const manual = status.phase === 'pairing' && status.pairing_mode === 'manual'
+    ? playerSetupProgress(status) : null;
   const isWrongKey = status.error_code === 'bad_key' && !actionError;
 
   return (
@@ -330,17 +274,22 @@ function PlayerControls({
           {actionError ?? status.error ?? 'The player stopped.'}
         </SettingsNotice>
       )}
-      {status.phase === 'pairing' && status.pairing_mode === 'manual' && (
+      {manual && (
         <SettingsNotice
           tone="warning"
           action={
-            <SettingsButton onClick={() => void soloist.rePair()} disabled={busy}>
-              Try again
-            </SettingsButton>
+            manual.action && (
+              <SettingsButton
+                onClick={() => status.error_code === 'no_listener'
+                  ? save({ enabled: true }) : void soloist.rePair('retry')}
+                disabled={busy}
+              >
+                {manual.action}
+              </SettingsButton>
+            )
           }
         >
-          bside could not sign the player in by itself. Pick “{settings.device_name}” once in
-          Spotify.
+          {manual.text}
         </SettingsNotice>
       )}
 
@@ -500,14 +449,14 @@ function PlayerControls({
               </SettingsButton>
             }
           />
-          <SettingsRow
+          {status.phase === 'ready' && <SettingsRow
             label="Not in your devices any more?"
             control={
               <SettingsButton disabled={busy} onClick={() => void soloist.rePair()}>
                 Sign in again
               </SettingsButton>
             }
-          />
+          />}
           {!status.demo && (
             <SettingsRow
               label="Your key"

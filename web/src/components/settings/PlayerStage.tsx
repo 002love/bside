@@ -1,11 +1,13 @@
+import { Loader2 } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
 import { StageRecord } from '@/components/settings/StageRecord';
 import { usePlayerState } from '@/headless';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
-  formatBytes,
   isPlayingElsewhere,
+  isPlayerStarting,
+  playerSetupProgress,
   qualityOption,
   type AudioOutputDevice,
   type SoloistStateSnapshot,
@@ -33,22 +35,17 @@ function stageText(
         text: 'bside still controls Spotify on your other devices.',
       };
     case 'downloading':
-      return {
-        title: 'Downloading the player',
-        text:
-          status.download_total > 0
-            ? `${formatBytes(status.download_received)} of ${formatBytes(status.download_total)}, straight from Spotify`
-            : 'Straight from Spotify',
-      };
     case 'starting':
-      return { title: 'Starting', text: 'This takes a few seconds.' };
-    case 'pairing':
-      return status.pairing_mode === 'manual'
-        ? {
-            title: `Pick “${status.settings.device_name}” in Spotify`,
-            text: 'Once is enough. It is in the list of devices on your phone or computer.',
-          }
-        : { title: 'Signing in', text: 'bside does this with your account.' };
+    case 'pairing': {
+      const progress = playerSetupProgress(status);
+      if (status.phase !== 'pairing' || status.pairing_mode !== 'manual') return progress;
+      return {
+        title: progress.title,
+        text: status.error_code === 'no_listener'
+          ? 'Restart Soloist to reconnect.'
+          : `Look for “${status.settings.device_name}” in Spotify’s device list.`,
+      };
+    }
     case 'ready':
       if (elsewhere) {
         return {
@@ -76,8 +73,8 @@ function stageText(
       return { title: 'The player stopped', text: 'bside still controls your other devices.' };
     default:
       return {
-        title: 'Music from bside itself',
-        text: 'In up to lossless quality, without Spotify open.',
+        title: 'Play music in bside',
+        text: 'Listen in up to lossless quality with the Spotify app closed.',
       };
   }
 }
@@ -124,6 +121,9 @@ export function PlayerStage({
       />
       <div role="status" className="mt-6 text-center">
         <p className="text-[19px] leading-snug font-semibold tracking-[-0.02em] text-balance text-white lg:text-[24px]">
+          {isPlayerStarting(status) && downloaded === null && (
+            <Loader2 role="progressbar" aria-label={title} className="mr-2 inline-block size-[1em] animate-spin align-[-0.13em]" />
+          )}
           {title}
         </p>
         <p className="mt-1.5 text-[14px] leading-relaxed text-pretty text-[var(--ink-secondary)] lg:text-[16px]">

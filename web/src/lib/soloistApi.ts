@@ -83,6 +83,7 @@ export interface SoloistStateSnapshot {
   has_key: boolean;
   phase: SoloistPhase;
   pairing_mode: 'auto' | 'manual' | null;
+  pairing_attempt?: number;
   settings: SoloistSettings;
   eq_status?: 'unsupported' | 'direct' | 'waiting' | 'routed' | 'failed';
   device_id: string | null;
@@ -113,13 +114,73 @@ export function canOfferBuiltInPlayer(status: SoloistStateSnapshot | null | unde
     !status.has_key ||
     status.phase === 'needs_key' ||
     status.phase === 'disabled' ||
+    (status.phase === 'pairing' && status.pairing_mode === 'manual') ||
     status.phase === 'error'
   );
 }
 
+export function isPlayerStarting(status?: SoloistStateSnapshot | null): boolean {
+  return status?.phase === 'starting' || status?.phase === 'downloading' ||
+    (status?.phase === 'pairing' && status.pairing_mode !== 'manual');
+}
+
+/** Shared by the setup screen and Settings so a fallback never looks like an active retry. */
+export function playerSetupProgress(status: SoloistStateSnapshot) {
+  const { pairing_attempt: attempt, error_code: code } = status;
+  if (status.phase === 'downloading') {
+    const { download_total: total, download_received: received } = status;
+    return {
+      title: 'Downloading the player',
+      text: total > 0 ? `${formatBytes(received)} of ${formatBytes(total)}` : 'Downloading Soloist from Spotify…',
+    };
+  }
+  if (status.phase === 'starting') {
+    if (code === 'restarting') return { title: 'Restarting the player', text: status.error || 'Trying again automatically.' };
+    return status.playback.logged_in
+      ? { title: 'Finishing setup', text: 'Signed in. Getting this device ready to play.' }
+      : { title: 'Starting the player', text: 'bside will sign in automatically.' };
+  }
+  if (status.pairing_mode === 'manual') {
+    const select = `Open Spotify and choose “${status.settings.device_name}” once in the device list.`;
+    const title = 'Finish signing in';
+    switch (code) {
+      case 'remote_server':
+        return { title, text: `You’re connected to a remote bside server. ${select}`, action: null };
+      case 'rate_limited':
+        return { title, text: `Spotify paused automatic sign-in after too many requests. ${select}`, action: null };
+      case 'declined':
+        return { title, text: `Spotify declined automatic sign-in. ${select}`, action: null };
+      case 'no_listener':
+        return { title: 'Restart the player', text: 'The player isn’t accepting connections yet.', action: 'Restart player' };
+      case 'no_session':
+        return { title, text: `bside is waiting for your Spotify connection. Check your internet connection and try again. Or open Spotify and choose “${status.settings.device_name}” in the device list.`, action: 'Try again' };
+      default:
+        return { title, text: `Spotify hasn’t confirmed sign-in. Try again here, or choose “${status.settings.device_name}” once in Spotify’s device list.`, action: 'Try again' };
+    }
+  }
+  const title = 'Signing in to Spotify';
+  if (attempt === 0) return { title, text: 'Waiting for your Spotify session and the player to connect automatically.' };
+  if (attempt && attempt > 1) return { title, text: `Trying again automatically (attempt ${attempt}). You can keep Spotify closed.` };
+  return { title, text: 'bside is connecting the player to your account. You can keep the Spotify app closed.' };
+}
+
+/** Keep an empty device list from sending someone back to Spotify during setup. */
+export function builtInPlayerHint(status: SoloistStateSnapshot | null): string | null {
+  if (!status?.available || !status.supported || !status.has_key || status.demo) return null;
+  switch (status.phase) {
+    case 'downloading': return 'Downloading the player…';
+    case 'starting': return 'Starting the player…';
+    case 'pairing': return status.pairing_mode === 'manual' ? 'Finish setup in Settings → Player' : 'Signing in to Spotify…';
+    case 'ready': return 'Ready to play in bside';
+    default: return null;
+  }
+}
+
 export function builtInPlayerActionLabel(status: SoloistStateSnapshot): string {
   if (!status.has_key || status.phase === 'needs_key') return 'Set up player';
-  if (status.phase === 'disabled') return 'Play in bside';
+  if (status.phase === 'disabled') return 'Turn on player';
+  if (status.phase === 'error') return status.error_code === 'bad_key' ? 'Check key' : 'Fix playback';
+  if (status.phase === 'pairing' && status.pairing_mode === 'manual') return 'Finish setup';
   return 'Player settings';
 }
 
@@ -246,8 +307,9 @@ export function activateSoloist(): Promise<SoloistStateSnapshot> {
   });
 }
 
-export function rePairSoloist(): Promise<SoloistStateSnapshot> {
-  return requestJson<SoloistStateSnapshot>('/api/soloist/repair', {
+export function rePairSoloist(mode: 'retry' | 'reset' = 'reset'): Promise<SoloistStateSnapshot> {
+  const url = mode === 'retry' ? '/api/soloist/repair?retry=true' : '/api/soloist/repair';
+  return requestJson<SoloistStateSnapshot>(url, {
     method: 'POST',
   });
 }

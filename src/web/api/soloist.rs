@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -143,12 +143,22 @@ pub(in crate::web) async fn api_soloist_activate(
     Ok(Json(snap))
 }
 
+#[derive(Deserialize)]
+pub(in crate::web) struct RepairRequest {
+    #[serde(default)]
+    retry: bool,
+}
+
 pub(in crate::web) async fn api_soloist_repair(
     State(soloist): AppSoloist,
+    Query(request): Query<RepairRequest>,
 ) -> ApiResult<SoloistStateSnapshot> {
     let Some(soloist) = soloist else {
         return Err(not_the_app());
     };
+    if request.retry {
+        return Ok(Json(soloist.retry_pairing().await));
+    }
     let snap = to_the_end(async move { soloist.re_pair().await }).await.map_err(internal_error)?;
     Ok(Json(snap))
 }
