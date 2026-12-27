@@ -37,7 +37,8 @@ const noted = new Map<string, Glimpse>();
 /** Remembers what a link says about the page it leads to. A name alone does not take a picture away. */
 export function noteGlimpse(uri: string, { name, imageUrl, artists }: Glimpse): void {
   const kind = thingKeyOf(uri);
-  if (name === '' || kind === null || kind === 'radio') return;
+  const person = /^spotify:user:[^:]+$/.test(uri);
+  if (name === '' || (!person && kind === null) || kind === 'radio') return;
   const before = noted.get(uri);
   noted.delete(uri);
   noted.set(uri, {
@@ -69,6 +70,7 @@ function cardInLibrary(uri: string): PlaylistCard | null {
 
 /** What is known of the page of `uri` before it is asked for. */
 export function glimpseOf(uri: string): Glimpse | null {
+  if (uri.startsWith('spotify:user:')) return noted.get(uri) ?? null;
   const card = cardInLibrary(uri);
   if (card) return { name: card.name, imageUrl: card.image_url };
   const saved = cachedResource(SAVED_URL, isSaved);

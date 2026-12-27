@@ -1,8 +1,8 @@
+import { noteGlimpse } from '@/components/library/glimpse';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowUpDown,
-  ExternalLink,
   Minus,
   Plus,
   Search,
@@ -14,7 +14,7 @@ import { SPRING_SNAPPY } from '@/components/ui/motion';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
-import { cn, formatRelativeTime, spotifyUriToUrl } from '@/lib/utils';
+import { cn, formatRelativeTime } from '@/lib/utils';
 import type {
   AvatarMap,
   ProfileEvent,
@@ -77,7 +77,6 @@ interface UnifiedChangeItem {
   targetUri?: string;
   targetName: string;
   targetImageUrl?: string | null;
-  isTrackedFriend?: boolean;
   summary?: string;
 }
 
@@ -102,7 +101,6 @@ const SocialChangeRow = memo(function SocialChangeRow({
     (item.targetUri
       ? lookupAvatar(avatarMap, item.targetUri, item.targetName)
       : null);
-  const spotifyUrl = item.targetUri ? spotifyUriToUrl(item.targetUri) : null;
 
   return (
     <div
@@ -111,7 +109,7 @@ const SocialChangeRow = memo(function SocialChangeRow({
         !isLast && 'border-b border-white/[0.055]',
       )}
     >
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="relative flex min-w-0 items-center gap-3">
         <span
           className={cn(
             'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
@@ -138,23 +136,17 @@ const SocialChangeRow = memo(function SocialChangeRow({
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-x-2">
-            {item.isTrackedFriend && item.targetUri && onSelectFriend ? (
+            {item.targetUri && onSelectFriend ? (
               <button
                 type="button"
-                onClick={() => onSelectFriend(item.targetUri!)}
-                className="truncate text-[14px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer"
+                onClick={() => {
+                  noteGlimpse(item.targetUri!, { name: item.targetName, imageUrl: avatarUrl });
+                  onSelectFriend(item.targetUri!);
+                }}
+                className="truncate text-[14px] font-medium text-white transition-colors hover:text-[var(--accent-ember)] cursor-pointer after:absolute after:inset-0"
               >
                 {item.targetName}
               </button>
-            ) : spotifyUrl ? (
-              <a
-                href={spotifyUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="truncate text-[14px] font-medium text-white transition-colors hover:underline"
-              >
-                {item.targetName}
-              </a>
             ) : (
               <span className="truncate text-[14px] font-medium text-white">
                 {item.targetName}
@@ -177,18 +169,6 @@ const SocialChangeRow = memo(function SocialChangeRow({
         <span className="text-[12px] text-[var(--ink-secondary)] tabular-nums">
           {formatRelativeTime(item.timestampMs)}
         </span>
-        {spotifyUrl && (
-          <a
-            href={spotifyUrl}
-            target="_blank"
-            rel="noreferrer"
-            title="Open in Spotify"
-            aria-label={`Open ${item.targetName} in Spotify`}
-            className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        )}
       </div>
     </div>
   );
@@ -212,7 +192,6 @@ const SocialEdgeRow = memo(function SocialEdgeRow({
   const avatarUrl =
     item.target_image_url ??
     lookupAvatar(avatarMap, item.target_uri, item.target_name);
-  const spotifyUrl = spotifyUriToUrl(item.target_uri);
   const isRemoved = item.status === 'removed';
   const removedLabel = subTab === 'following' ? 'Unfollowed' : 'Lost';
 
@@ -223,7 +202,7 @@ const SocialEdgeRow = memo(function SocialEdgeRow({
         !isLast && 'border-b border-white/[0.055]',
       )}
     >
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="relative flex min-w-0 items-center gap-3">
         <UserAvatar
           name={item.target_name}
           imageUrl={avatarUrl}
@@ -233,30 +212,21 @@ const SocialEdgeRow = memo(function SocialEdgeRow({
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-x-2">
-            {item.is_tracked_friend && onSelectFriend ? (
+            {item.target_uri && onSelectFriend ? (
               <button
                 type="button"
-                onClick={() => onSelectFriend(item.target_uri)}
-                title={`View ${item.target_name}'s profile`}
+                onClick={() => {
+                  noteGlimpse(item.target_uri, { name: item.target_name, imageUrl: avatarUrl });
+                  onSelectFriend(item.target_uri);
+                }}
+                title={`Open ${item.target_name}`}
                 className={cn(
-                  'truncate text-[14px] font-medium transition-colors hover:text-[var(--accent-ember)] cursor-pointer',
+                  'truncate text-[14px] font-medium transition-colors hover:text-[var(--accent-ember)] cursor-pointer after:absolute after:inset-0',
                   isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
                 )}
               >
                 {item.target_name}
               </button>
-            ) : spotifyUrl ? (
-              <a
-                href={spotifyUrl}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(
-                  'truncate text-[14px] font-medium transition-colors hover:underline',
-                  isRemoved ? 'text-[var(--ink-secondary)] line-through decoration-white/25' : 'text-white',
-                )}
-              >
-                {item.target_name}
-              </a>
             ) : (
               <span
                 className={cn(
@@ -317,18 +287,6 @@ const SocialEdgeRow = memo(function SocialEdgeRow({
           {formatSinceLabel(item)}
         </span>
 
-        {spotifyUrl && (
-          <a
-            href={spotifyUrl}
-            target="_blank"
-            rel="noreferrer"
-            title="Open in Spotify"
-            aria-label={`Open ${item.target_name} in Spotify`}
-            className="tactile-press-icon inline-flex h-10 w-10 items-center justify-center rounded-[6px] text-[var(--ink-secondary)] opacity-0 [@media(hover:none)]:opacity-100 transition-[opacity,background-color,color] duration-150 sm:h-8 sm:w-8 hover:bg-white/[0.1] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        )}
       </div>
     </div>
   );
@@ -432,7 +390,6 @@ export function SocialConnectionsSection({
           targetUri: edge.target_uri,
           targetName: edge.target_name,
           targetImageUrl: edge.target_image_url,
-          isTrackedFriend: edge.is_tracked_friend,
         });
       } else if (edge.is_new) {
         coveredKeys.add(`follower_added:${edge.target_name.toLowerCase()}`);
@@ -444,7 +401,6 @@ export function SocialConnectionsSection({
           targetUri: edge.target_uri,
           targetName: edge.target_name,
           targetImageUrl: edge.target_image_url,
-          isTrackedFriend: edge.is_tracked_friend,
         });
       }
     }
@@ -461,7 +417,6 @@ export function SocialConnectionsSection({
           targetUri: edge.target_uri,
           targetName: edge.target_name,
           targetImageUrl: edge.target_image_url,
-          isTrackedFriend: edge.is_tracked_friend,
         });
       } else if (edge.is_new) {
         coveredKeys.add(`following_added:${edge.target_name.toLowerCase()}`);
@@ -473,7 +428,6 @@ export function SocialConnectionsSection({
           targetUri: edge.target_uri,
           targetName: edge.target_name,
           targetImageUrl: edge.target_image_url,
-          isTrackedFriend: edge.is_tracked_friend,
         });
       }
     }

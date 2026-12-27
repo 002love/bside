@@ -1,3 +1,4 @@
+import { TrackLink } from '@/components/library/MusicLinks';
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -505,25 +506,13 @@ function TrackRecRow({
   maxPlays: number;
   onTrackMenu: (event: MouseEvent, trackUri: string, trackName: string) => void;
 }) {
-  const url = spotifyUriToUrl(rec.track_uri);
   return (
     <li className={ROW_CLASS} onContextMenu={(e) => onTrackMenu(e, rec.track_uri, rec.track_name)}>
       <span className="w-4 shrink-0 text-right text-[12px] text-[var(--ink-muted)] tabular-nums">
         {index + 1}
       </span>
       <div className="min-w-0 flex-1">
-        {url ? (
-          <a
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-            className="block truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-          >
-            {rec.track_name}
-          </a>
-        ) : (
-          <div className="truncate text-[13px] font-medium text-white">{rec.track_name}</div>
-        )}
+        <TrackLink track={rec} className="block max-w-full cursor-pointer truncate text-[13px] font-medium text-white hover:underline" />
         <div className="truncate text-[12px] text-[var(--ink-muted)]">{rec.artist_name}</div>
       </div>
       <RowSaveButton
@@ -549,7 +538,6 @@ function ArtistRecRow({
   maxPlays: number;
   onTrackMenu: (event: MouseEvent, trackUri: string, trackName: string) => void;
 }) {
-  const url = spotifyUriToUrl(rec.sample_track_uri);
   return (
     <li
       className={ROW_CLASS}
@@ -562,18 +550,8 @@ function ArtistRecRow({
         <div className="truncate text-[13px] font-medium text-white">{rec.artist_name}</div>
         <div className="flex items-center gap-1 truncate text-[12px] text-[var(--ink-muted)]">
           <span className="shrink-0">Start with</span>
-          {url ? (
-            <a
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              className="truncate text-[var(--ink-secondary)] transition-colors hover:text-[var(--accent-ember)]"
-            >
-              {rec.sample_track_name}
-            </a>
-          ) : (
-            <span className="truncate text-[var(--ink-secondary)]">{rec.sample_track_name}</span>
-          )}
+          <TrackLink track={{ track_uri: rec.sample_track_uri, track_name: rec.sample_track_name, artist_name: rec.artist_name }}
+            className="cursor-pointer truncate text-[var(--ink-secondary)] hover:underline" />
         </div>
       </div>
       <PlaysMeter plays={rec.target_plays} maxPlays={maxPlays} />

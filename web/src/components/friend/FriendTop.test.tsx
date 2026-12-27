@@ -48,6 +48,7 @@ const person = (followers: number | null, following: number | null): FriendPerso
   profile: { followers_count: followers, following_count: following } as StoredProfile,
 });
 
+const openPage = vi.fn();
 let root: Root;
 let box: HTMLDivElement;
 
@@ -55,14 +56,13 @@ const show = (who: FriendPerson, track: HeroTrack | null) =>
   act(async () =>
     root.render(
       <LibraryProvider
-        nav={{ selfUri: 'spotify:user:me', refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() }}
+        nav={{ selfUri: 'spotify:user:me', refreshTick: 0, open: openPage, showRebuilt: vi.fn() }}
         people={{ liveFriends: [], friends: [], avatarMap: {} }}
       >
         <TooltipProvider>
           <FriendTop
             person={who}
             track={track}
-            loadingTrack={false}
             palette={fallbackPaletteForSeed('maya')}
             onOpenConnections={vi.fn()}
             onOpenFriend={vi.fn()}
@@ -74,6 +74,7 @@ const show = (who: FriendPerson, track: HeroTrack | null) =>
   );
 
 beforeEach(() => {
+  openPage.mockClear();
   vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
   box = document.createElement('div');
   document.body.append(box);
@@ -89,9 +90,28 @@ afterEach(async () => {
 describe('FriendTop', () => {
   it('has no line under the name of somebody who hides both numbers', async () => {
     await show(person(16, 15), TRACK);
-    expect(box.querySelector('h1')!.nextElementSibling!.textContent).toBe('16followers15following');
+    expect(box.querySelector('h1')!.parentElement!.nextElementSibling!.textContent).toBe(
+      '16followers15following',
+    );
     await show(person(null, null), TRACK);
-    expect(box.querySelector('h1')!.nextElementSibling!.textContent).toBe('Playing now fromgolden hour');
+    expect(box.querySelector('h1')!.parentElement!.nextElementSibling).toBeNull();
+    expect(box.textContent).toContain('Playing now fromgolden hour');
+  });
+
+  it('navigates to the album and artist inside bside', async () => {
+    await show(person(2, 1), {
+      ...TRACK,
+      spotifyUrl: 'https://open.spotify.com/track/one',
+      places: {
+        album: { uri: 'spotify:album:one', name: 'Born To Die' },
+        artists: [{ uri: 'spotify:artist:two', name: 'Lana Del Rey' }],
+      },
+    });
+    const links = [...box.querySelectorAll('a')];
+    expect(links.some((link) => link.href.includes('open.spotify.com'))).toBe(false);
+    await act(async () => links.find((link) => link.textContent === 'Video Games')!.click());
+    await act(async () => links.find((link) => link.textContent === 'Lana Del Rey')!.click());
+    expect(openPage.mock.calls).toEqual([['spotify:album:one'], ['spotify:artist:two']]);
   });
 
   it('has the profile in Spotify behind the three dots', async () => {
@@ -100,21 +120,24 @@ describe('FriendTop', () => {
     await act(async () =>
       box.querySelector<HTMLElement>('button[aria-label="More about maya"]')!.click(),
     );
-    expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual([
-      'Open profile in Spotify',
-      'Copy link to profile',
-    ]);
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual(
+      ['Open profile in Spotify', 'Copy link to profile'],
+    );
   });
 
-  it('says in words where the profile is when there is no song', async () => {
+  it('keeps the portrait and menu without an empty record or a Spotify shortcut', async () => {
     await show(person(null, null), null);
-    expect(box.querySelector('a[href*="/user/"]')!.textContent).toBe('Open in Spotify');
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.querySelector('.record-label-spin')).toBeNull();
+    expect(box.querySelector('button[aria-label="More about maya"]')).toBeTruthy();
   });
 
   it('shows on the rim and next to the song how much has played', async () => {
     await show(person(null, null), TRACK);
     expect(box.textContent).toContain('Lana Del Rey · Born To Die · 00:50 / 03:20');
-    expect(box.querySelector('path[stroke-dashoffset]')!.getAttribute('stroke-dashoffset')).toBe('75');
+    expect(box.querySelector('path[stroke-dashoffset]')!.getAttribute('stroke-dashoffset')).toBe(
+      '75',
+    );
     await show(person(null, null), { ...TRACK, playing: false });
     expect(box.querySelector('path[stroke-dashoffset]')).toBeNull();
     expect(box.textContent).not.toContain('/ 03:20');

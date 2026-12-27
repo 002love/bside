@@ -1160,6 +1160,7 @@ function AppShell() {
       <AccountBadge
         profile={visibleAccountProfile}
         liveItem={selfLiveItem}
+        onOpenProfile={handleOpenFriend}
         onOpenStats={handleOpenStatsFromAccount}
         onConnectSpotify={handleOpenConnectSpotify}
         onSignedOut={handleSignedOut}
@@ -1170,6 +1171,7 @@ function AppShell() {
     [
       visibleAccountProfile,
       selfLiveItem,
+      handleOpenFriend,
       handleOpenStatsFromAccount,
       handleOpenConnectSpotify,
       handleSignedOut,

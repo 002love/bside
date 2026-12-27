@@ -1,9 +1,10 @@
+import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, Lock } from 'lucide-react';
 import { FriendMatch, type FriendMatchProps } from '@/components/friend/FriendMatch';
 import {
   findUsualHours,
-  formatUsualHours,
+  formatHour,
   formatListeningTime,
   formatPeriod,
   playedFrom,
@@ -25,12 +26,7 @@ import { PixelEq } from '@/components/PixelEq';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
-import {
-  cn,
-  formatRelativeTime,
-  isInspectableContext,
-  spotifyUriToUrl,
-} from '@/lib/utils';
+import { cn, formatRelativeTime, isInspectableContext } from '@/lib/utils';
 import { placesOfRecord } from '@/lib/songPlaces';
 import type { ListenRecord, OverviewResponse, StatsSummary, TopTrackStat } from '@/types/api';
 
@@ -72,7 +68,7 @@ export function FriendListening({
     return (
       <div className="space-y-8">
         <div aria-hidden="true" className="h-4 w-96 max-w-full rounded bg-white/[0.06]" />
-        <div className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-12 gap-y-8 @min-[850px]/page:grid-cols-2">
           <SkeletonRows count={COLLAPSED_ROWS} />
           <SkeletonRows count={COLLAPSED_ROWS} />
         </div>
@@ -84,10 +80,8 @@ export function FriendListening({
   // The server matches people loosely, so make sure these numbers can be theirs at all.
   const isKnownListener = summaries.some((f) => sameUser(f.user_uri, person.uri));
   if (stats.total_plays === 0 || !isKnownListener) {
-    return <NoPlays person={person} days={overview.dataDays} />;
+    return <EmptyNote>No plays recorded {formatPeriod(overview.dataDays)}.</EmptyNote>;
   }
-
-  const recent = overview.data.recent_listens.filter((l) => sameUser(l.user_uri, person.uri));
 
   return (
     <div
@@ -98,7 +92,7 @@ export function FriendListening({
 
       {match && <FriendMatch person={person} {...match} />}
 
-      <div className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-12 gap-y-8 @min-[850px]/page:grid-cols-2">
         <TopList
           title="Top tracks"
           items={stats.top_tracks_detailed ?? []}
@@ -129,7 +123,9 @@ export function FriendListening({
             <li key={artist} className={LIST_ROW_CLASS}>
               <Rank value={index + 1} />
               <div className="min-w-0 flex-1">
-                <span className={TITLE_CLASS}>{artist}</span>
+                <span className={TITLE_CLASS}>
+                  <ArtistCredit name={artist} uri={stats.artist_links?.[artist]?.uri} />
+                </span>
                 <div className={cn(SUBTITLE_CLASS, 'tabular-nums')}>
                   {formatShare(plays, stats.total_plays)}
                 </div>
@@ -140,62 +136,10 @@ export function FriendListening({
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-x-12 gap-y-8 border-t border-white/[0.07] pt-7 lg:grid-cols-2">
-        <section className="min-w-0">
-          <SectionHeading
-            title="Recent plays"
-            action={
-              onOpenHistory && (
-                <button
-                  type="button"
-                  onClick={() => onOpenHistory(person.uri)}
-                  aria-label={`See everything ${person.isSelf ? 'you' : person.name} played`}
-                  className={cn(TEXT_BUTTON_CLASS, '-mr-2.5')}
-                >
-                  See all
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )
-            }
-          />
-          {recent.length === 0 ? (
-            <EmptyNote>No recent plays to show.</EmptyNote>
-          ) : (
-            <ul className="mt-2">
-              {recent.map((listen, index) => (
-                <RecentPlayRow
-                  key={listen.id}
-                  listen={listen}
-                  playing={
-                    index === 0 &&
-                    Boolean(person.live?.playing) &&
-                    person.live?.track_uri === listen.track_uri
-                  }
-                  accentColor={liveColor}
-                  onSelectPlaylist={onSelectPlaylist}
-                  onContextMenu={(event) =>
-                    openTrackMenu(event, {
-                      trackUri: listen.track_uri,
-                      trackName: listen.track_name,
-                      artistNames: listen.artist_name,
-                      coverUrl: listen.cover_url,
-                      spotifyUrl: listen.spotify_url,
-                      userUri: listen.user_uri,
-                      userName: person.name,
-                      isSelf: person.isSelf,
-                      ...placesOfRecord(listen),
-                      contextUri: listen.context_uri,
-                      contextType: listen.context_type,
-                      contextLabel: contextLabelOf(listen),
-                      onOpenFriend,
-                      onSelectPlaylist,
-                    })
-                  }
-                />
-              ))}
-            </ul>
-          )}
-        </section>
+      <div className="grid grid-cols-1 gap-x-12 gap-y-8 border-t border-white/[0.07] pt-7 @min-[850px]/page:grid-cols-2">
+        <RecentPlays
+          {...{ person, overview, liveColor, onOpenFriend, onSelectPlaylist, onOpenHistory }}
+        />
 
         <HourChart
           title={person.isSelf ? 'When you listen' : 'When they listen'}
@@ -208,76 +152,102 @@ export function FriendListening({
   );
 }
 
-function ListeningSummary({ stats, days }: { stats: StatsSummary; days: number | null }) {
-  const usual = findUsualHours(stats.hourly);
+export function RecentPlays({
+  person,
+  overview,
+  liveColor,
+  onOpenFriend,
+  onSelectPlaylist,
+  onOpenHistory,
+  limit,
+}: Omit<FriendListeningProps, 'accentColor' | 'match'> & { limit?: number }) {
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+  const recent = overview.data?.recent_listens
+    .filter((l) => sameUser(l.user_uri, person.uri))
+    .slice(0, limit);
+  if (!recent?.length) return null;
   return (
-    <p className="max-w-4xl text-[15px] leading-relaxed text-[var(--ink-secondary)] tabular-nums">
-      <strong className="font-semibold text-white">
-        {stats.total_plays.toLocaleString()} {stats.total_plays === 1 ? 'play' : 'plays'}
-      </strong>{' '}
-      {formatPeriod(days, stats.first_played_ms)}
-      {stats.total_listened_ms > 0 && (
-        <>
-          , about{' '}
-          <strong className="font-semibold text-white">
-            {formatListeningTime(stats.total_listened_ms)}
-          </strong>{' '}
-          of listening
-        </>
-      )}
-      {usual && (
-        <>
-          , mostly{' '}
-          <strong className="font-semibold whitespace-nowrap text-white">
-            {formatUsualHours(usual)}
-          </strong>
-        </>
-      )}
-      .
-    </p>
+    <>
+      <section className="min-w-0">
+        <SectionHeading
+          title="Recent plays"
+          action={
+            onOpenHistory && (
+              <button
+                type="button"
+                onClick={() => onOpenHistory(person.uri)}
+                aria-label={`See everything ${person.isSelf ? 'you' : person.name} played`}
+                className={cn(TEXT_BUTTON_CLASS, '-mr-2.5')}
+              >
+                See all
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )
+          }
+        />
+        <ul className="mt-2">
+          {recent.map((listen, index) => (
+            <RecentPlayRow
+              key={listen.id}
+              listen={listen}
+              playing={
+                index === 0 &&
+                Boolean(person.live?.playing) &&
+                person.live?.track_uri === listen.track_uri
+              }
+              accentColor={liveColor}
+              onSelectPlaylist={onSelectPlaylist}
+              onContextMenu={(event) =>
+                openTrackMenu(event, {
+                  trackUri: listen.track_uri,
+                  trackName: listen.track_name,
+                  artistNames: listen.artist_name,
+                  coverUrl: listen.cover_url,
+                  spotifyUrl: listen.spotify_url,
+                  userUri: listen.user_uri,
+                  userName: person.name,
+                  isSelf: person.isSelf,
+                  ...placesOfRecord(listen),
+                  contextUri: listen.context_uri,
+                  contextType: listen.context_type,
+                  contextLabel: contextLabelOf(listen),
+                  onOpenFriend,
+                  onSelectPlaylist,
+                })
+              }
+            />
+          ))}
+        </ul>
+      </section>
+      {contextMenu}
+    </>
   );
 }
 
-function NoPlays({ person, days }: { person: FriendPerson; days: number | null }) {
-  const artists = person.profile?.recently_played_artists ?? [];
-  const who = person.isSelf ? 'you' : person.name;
+function ListeningSummary({ stats, days }: { stats: StatsSummary; days: number | null }) {
+  const usual = findUsualHours(stats.hourly);
+  const items = [
+    ['Plays', stats.total_plays.toLocaleString()],
+    ['Listening time', stats.total_listened_ms > 0 && formatListeningTime(stats.total_listened_ms)],
+    ['Peak hours', usual && `${formatHour(usual.start)}–${formatHour(usual.end)}`],
+  ];
   return (
-    <div className="space-y-6">
-      <EmptyNote>
-        {days != null
-          ? `Nothing from ${who} was recorded ${formatPeriod(days)}. Try a longer time range.`
-          : `Nothing from ${who} has been recorded yet.`}
-      </EmptyNote>
-      {artists.length > 0 && (
-        <section>
-          <SectionHeading
-            title="Recently played artists"
-            detail={`From ${person.isSelf ? 'your' : 'their'} Spotify profile`}
-          />
-          <ul className="mt-1 flex flex-wrap gap-x-5">
-            {artists.map((artist) => {
-              const url = spotifyUriToUrl(artist.uri);
-              return (
-                <li key={artist.uri || artist.name} className="flex min-h-10 items-center text-[14px]">
-                  {url ? (
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="py-2 text-white hover:underline"
-                    >
-                      {artist.name}
-                    </a>
-                  ) : (
-                    <span className="text-white">{artist.name}</span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+    <dl
+      aria-label={`Listening ${formatPeriod(days, stats.first_played_ms)}`}
+      className="flex flex-wrap gap-x-[6cqw] gap-y-3 tabular-nums"
+    >
+      {items.map(
+        ([label, value]) =>
+          value && (
+            <div key={String(label)}>
+              <dt className="text-[13px] text-[var(--ink-secondary)]">{label}</dt>
+              <dd className="mt-1 text-[clamp(17px,3cqw,26px)] font-semibold tracking-tight text-white">
+                {value}
+              </dd>
+            </div>
+          ),
       )}
-    </div>
+    </dl>
   );
 }
 
@@ -305,7 +275,9 @@ function TopList<T>({
               type="button"
               onClick={() => setExpanded((prev) => !prev)}
               aria-expanded={expanded}
-              aria-label={expanded ? `Show fewer ${title.toLowerCase()}` : `Show more ${title.toLowerCase()}`}
+              aria-label={
+                expanded ? `Show fewer ${title.toLowerCase()}` : `Show more ${title.toLowerCase()}`
+              }
               className={cn(TEXT_BUTTON_CLASS, '-mr-2.5')}
             >
               {expanded ? 'Show less' : `Show ${items.length}`}
@@ -343,36 +315,28 @@ function formatShare(plays: number, total: number): string {
   return share < 1 ? 'Less than 1% of plays' : `${Math.round(share)}% of plays`;
 }
 
-/** Track name and artist as one link, so the target is as tall as the row's text. */
 function TrackText({
-  name,
-  url,
+  track,
   children,
 }: {
-  name: string;
-  url: string | null;
-  children: ReactNode;
+  track: TopTrackStat | ListenRecord;
+  children?: ReactNode;
 }) {
-  const subtitle = <span className={cn(SUBTITLE_CLASS, 'block')}>{children}</span>;
-  if (!url) {
-    return (
-      <div className="min-w-0 flex-1">
-        <span className={TITLE_CLASS}>{name}</span>
-        {subtitle}
-      </div>
-    );
-  }
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      title={`Open ${name} in Spotify`}
-      className="group/link min-w-0 flex-1 rounded-[4px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-    >
-      <span className={cn(TITLE_CLASS, 'group-hover/link:underline')}>{name}</span>
-      {subtitle}
-    </a>
+    <div className="min-w-0 flex-1">
+      <TrackLink
+        track={track}
+        className={cn(TITLE_CLASS, 'max-w-full cursor-pointer text-left hover:underline')}
+      />
+      <span className={cn(SUBTITLE_CLASS, 'block')}>
+        <ArtistCredit
+          name={track.artist_name}
+          uri={track.artist_uri}
+          all={'all_artists' in track ? track.all_artists : null}
+        />
+        {children}
+      </span>
+    </div>
   );
 }
 
@@ -401,9 +365,7 @@ function TopTrackRow({
         disableCrossfade
         className={COVER_CLASS}
       />
-      <TrackText name={track.track_name} url={track.spotify_url || null}>
-        {track.artist_name}
-      </TrackText>
+      <TrackText track={track} />
       <RowSaveButton
         song={{
           uri: track.track_uri,
@@ -460,7 +422,7 @@ function RecentPlayRow({
     </>
   );
   const contextClass =
-    'hidden min-h-8 w-44 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-left text-[13px] text-[var(--ink-secondary)] xl:flex';
+    'hidden min-h-8 w-44 shrink-0 items-center gap-2 rounded-[6px] px-1.5 text-left text-[13px] text-[var(--ink-secondary)] @min-[1060px]/page:flex';
 
   return (
     <li onContextMenu={onContextMenu} className={LIST_ROW_CLASS}>
@@ -473,9 +435,8 @@ function RecentPlayRow({
         disableCrossfade
         className={COVER_CLASS}
       />
-      <TrackText name={listen.track_name} url={listen.spotify_url || null}>
-        {listen.all_artists || listen.artist_name}
-        {label && <span className="xl:hidden"> · {label}</span>}
+      <TrackText track={listen}>
+        {label && <span className="@min-[1060px]/page:hidden"> · {label}</span>}
       </TrackText>
 
       {contextContent && canOpen && contextUri ? (
@@ -510,7 +471,10 @@ function RecentPlayRow({
             Now
           </span>
         ) : (
-          <time dateTime={new Date(listen.played_at_ms).toISOString()} title={listen.played_at_local}>
+          <time
+            dateTime={new Date(listen.played_at_ms).toISOString()}
+            title={listen.played_at_local}
+          >
             {formatRelativeTime(listen.played_at_ms)}
           </time>
         )}

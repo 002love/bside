@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, ArrowUpRight, Check, ExternalLink, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Check, Loader2 } from 'lucide-react';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
 import { TooltipSuppressed } from '@/components/ui/tooltip';
@@ -2012,17 +2012,6 @@ export const PlayerBar = memo(function PlayerBar({
                               <span className="truncate text-xs font-medium text-white">
                                 {listenAlong.target.track_name}
                               </span>
-                              {listenAlong.target.spotify_url && (
-                                <a
-                                  href={listenAlong.target.spotify_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="shrink-0 text-white/55 hover:text-white"
-                                  title="Open host track in Spotify"
-                                >
-                                  <ExternalLink className="h-3 w-3" />
-                                </a>
-                              )}
                             </div>
                             <div className="truncate text-[12px] text-[var(--ink-secondary)]">
                               {listenAlong.target.all_artists}

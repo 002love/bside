@@ -22,7 +22,7 @@ export function SectionHeading({
   return (
     <div className="flex min-h-8 items-center justify-between gap-3">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5">
-        <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">{title}</h2>
+        <h2 className="text-[clamp(18px,2.7cqw,23px)] font-semibold tracking-[-0.03em] text-white">{title}</h2>
         {detail && <span className="text-[13px] text-[var(--ink-secondary)]">{detail}</span>}
       </div>
       {action}
@@ -80,4 +80,4 @@ export function SkeletonCovers({ count }: { count: number }) {
 }
 
 export const COVER_GRID_CLASS =
-  'grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6';
+  'grid grid-cols-3 gap-x-3 gap-y-5 @min-[600px]/page:grid-cols-5 @min-[600px]/page:gap-x-5';

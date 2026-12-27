@@ -1,10 +1,10 @@
+import { TrackLink } from '@/components/library/MusicLinks';
 import { memo, useCallback, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Check,
   Clock,
   Disc3,
-  ExternalLink,
   Headphones,
   Loader2,
   Lock,
@@ -651,21 +651,7 @@ export function ListenAlongTab({
                       {target.track_name ? (
                         <>
                           <div className="flex items-center gap-2">
-                            {target.spotify_url ? (
-                              <a
-                                href={target.spotify_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="group/title inline-flex max-w-full items-center gap-2 text-2xl font-bold leading-tight tracking-[-0.03em] text-white transition-opacity hover:opacity-90 sm:text-3xl"
-                              >
-                                <span className="truncate">{target.track_name}</span>
-                                <ExternalLink className="h-4 w-4 shrink-0 opacity-0 transition-opacity duration-150 group-hover/title:opacity-85" />
-                              </a>
-                            ) : (
-                              <h2 className="truncate text-2xl font-bold leading-tight tracking-[-0.03em] text-white sm:text-3xl">
-                                {target.track_name}
-                              </h2>
-                            )}
+                            <TrackLink track={target} className="cursor-pointer truncate text-2xl font-bold leading-tight tracking-[-0.03em] text-white hover:underline sm:text-3xl" />
                           </div>
                           <div className="truncate text-sm text-[var(--ink-secondary)]">
                             <span className="font-medium text-white/90">
