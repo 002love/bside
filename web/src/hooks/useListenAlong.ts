@@ -466,9 +466,8 @@ export function ListenAlongProvider({
   const listenersRef = useRef(new Set<() => void>());
   const timerRef = useRef<number | null>(null);
   const visListenerRef = useRef<(() => void) | null>(null);
-  const snapshotRef = useRef<ListenAlongProgress>(
-    computeListenAlongProgress(core.state, Date.now()),
-  );
+  const [firstProgress] = useState(() => computeListenAlongProgress(core.state, Date.now()));
+  const snapshotRef = useRef<ListenAlongProgress>(firstProgress);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current != null) {

@@ -253,7 +253,8 @@ const NOOP_SUBSCRIBE = () => () => {};
  */
 export function useLiveClock(enabled: boolean, intervalMs = 1000): number {
   const key = Math.max(50, intervalMs);
-  const disabledNowRef = useRef<number>(Date.now());
+  const [mountedAt] = useState(() => Date.now());
+  const disabledNowRef = useRef(mountedAt);
   const subscribe = useCallback(
     (listener: () => void) => (enabled ? subscribeSharedClock(key, listener) : NOOP_SUBSCRIBE()),
     [enabled, key],

@@ -108,7 +108,9 @@ function StandaloneTile(props: Omit<TileProps, 'menu'>) {
 /** Something to open or play in a grid: a cover with its name below. */
 export const Tile = memo(function Tile(props: TileProps) {
   if (props.menu) {
-    const { menu, artists: _artists, ...rest } = props;
+    const { menu, ...rest } = props;
+    // Only the menu needs them, and as a new list each time they would draw the tile again.
+    delete rest.artists;
     return <TileBody {...rest} menuHandlers={menu} />;
   }
   return <StandaloneTile {...props} />;
