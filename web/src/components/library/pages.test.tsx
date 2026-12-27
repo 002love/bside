@@ -1017,27 +1017,43 @@ describe('PlaylistPage', () => {
     expect(document.activeElement).toBe(button('Find in 3am drive'));
   });
 
-  it('shows tempo and key only if they are known', async () => {
+  it('shows tempo and key only when Mix is on and they are known', async () => {
     let items = [testSong('1')];
+    let is_mixed: boolean | null = false;
     vi.stubGlobal('fetch', async (url: string) =>
       Response.json(
         url.startsWith('/api/playlist/songs')
           ? { items, offset: 0, total: items.length }
-          : details,
+          : { ...details, is_mixed },
       ),
     );
     await show(<PlaylistPage uri={uri} />);
     expect(box.textContent).not.toContain('BPM');
+
     items = [
       testSong('1', { bpm: 124, key: { name: 'C♯m', camelot: '12A', color: '#56eff2' } }),
       testSong('2'),
     ];
     refreshTick += 1;
     await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).not.toContain('BPM');
+    expect(rows()[0].textContent).not.toContain('12412A');
+
+    is_mixed = true;
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
     expect(box.textContent).toContain('BPM');
     expect(rows()[0].textContent).toContain('12412A');
-    expect(rows()[0].querySelector('[title="C♯m"]')).not.toBeNull();
+    const key = rows()[0].querySelector<HTMLElement>('[title="C♯m"]');
+    expect(key).not.toBeNull();
+    expect(key?.style.color).toBe('rgb(86, 239, 242)');
     expect(rows()[0].textContent).toContain('124 beats per minute, key C sharp minor');
+
+    is_mixed = false;
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).not.toContain('BPM');
+    expect(rows()[0].textContent).not.toContain('12412A');
   });
 
   it('has a plus that keeps a playlist of somebody else, and none for own ones', async () => {

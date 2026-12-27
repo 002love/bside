@@ -715,8 +715,7 @@ const SongRow = memo(function SongRow({
             <span
               aria-hidden="true"
               title={song.key.name}
-              // Neighbors on the wheel have similar colors, which only says something in order.
-              style={tuning === 'main' ? { color: song.key.color } : undefined}
+              style={{ color: song.key.color }}
             >
               {song.key.camelot}
             </span>
