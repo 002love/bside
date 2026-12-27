@@ -47,6 +47,25 @@ describe('the steps in the history', () => {
     expect(arrows()).toEqual([false, false]);
   });
 
+  it.each(['jam', 'party'] as const)('replaces the %s with Home on exit', async (tab) => {
+    await act(async () => router.navigateTab('library'));
+    await act(async () => router.navigateTab(tab));
+    await act(async () => router.returnHomeFromRoom());
+    expect(router.activeTab).toBe('home');
+    expect(window.location.pathname).toBe('/');
+    await travel(router.goBack);
+    expect(router.activeTab).toBe('library');
+  });
+
+  it('ignores a late reply after moving on to another room', async () => {
+    await act(async () => router.navigateTab('jam'));
+    const onExit = router.returnHomeFromRoom;
+    await act(async () => router.navigateTab('party'));
+    await act(async () => onExit());
+    expect(router.activeTab).toBe('party');
+    expect(window.location.pathname).toBe('/party');
+  });
+
   it('goes back and forward between pages', async () => {
     await act(async () => router.navigateTab('library'));
     await act(async () => router.navigateThing('spotify:album:A1'));

@@ -31,6 +31,7 @@ vi.mock('@/hooks/useSoloist', () => ({
 let container: HTMLDivElement;
 let root: Root;
 let party: UsePartyHostResult;
+let onExit: ReturnType<typeof vi.fn<() => void>>;
 let onOpenLinks: ReturnType<typeof vi.fn<() => void>>;
 let onOpenPlayerSettings: ReturnType<typeof vi.fn<() => void>>;
 
@@ -117,6 +118,7 @@ const show = async (state: PartyHostState | null, more: Partial<UsePartyHostResu
     root.render(
       <PartyTab
         party={party}
+        onExit={onExit}
         onOpenLinks={onOpenLinks}
         onOpenPlayerSettings={onOpenPlayerSettings}
       />,
@@ -140,6 +142,7 @@ beforeEach(() => {
   player.activeDevice = player.devices[0];
   soloist.status = null;
   onOpenLinks = vi.fn();
+  onExit = vi.fn();
   onOpenPlayerSettings = vi.fn();
   const answer = () => vi.fn(async () => null);
   party = {
@@ -251,9 +254,18 @@ describe('the room', () => {
     expect(text()).toContain('Make a new link');
     await click('Close room settings');
 
+    vi.mocked(party.stop).mockResolvedValue(NO_PARTY);
     await click('More about the party');
     await click('End party');
     expect(party.stop).toHaveBeenCalled();
+    expect(onExit).toHaveBeenCalledOnce();
+  });
+
+  it('stays at the party if ending it fails', async () => {
+    await show(PARTY, { stop: async () => null });
+    await click('More about the party');
+    await click('End party');
+    expect(onExit).not.toHaveBeenCalled();
   });
 
   it('removes a song that waits, but not the one that plays', async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import QRCode from 'qrcode';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { UseJamResult } from '@/hooks/useJam';
 import type { JamPerson, JamSong, JamState } from '@/types/jam';
@@ -88,6 +89,7 @@ const LISTENING: JamState = {
 let container: HTMLDivElement;
 let root: Root;
 let jam: UseJamResult;
+let onExit: Mock<() => void>;
 let onOpenLink: Mock<(link: string | null) => void>;
 let onOpenPlayerSettings: Mock<() => void>;
 
@@ -116,6 +118,7 @@ const render = (state: JamState, more: Partial<UseJamResult> = {}) => {
     root.render(
       <JamTab
         jam={jam}
+        onExit={onExit}
         profile={null}
         onOpenLink={onOpenLink}
         onOpenPlayerSettings={onOpenPlayerSettings}
@@ -135,6 +138,7 @@ const type = (input: HTMLInputElement, text: string) =>
 const click = (el: HTMLElement | null | undefined) => act(async () => el!.click());
 
 beforeEach(() => {
+  onExit = vi.fn();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -166,6 +170,8 @@ describe('without a Jam', () => {
     expect(button('Start a Jam')).toBeUndefined();
     expect(container.textContent).toContain('Making a link…');
     expect(button('Invite')!.disabled).toBe(true);
+    await openMenu();
+    expect(button('Show QR code')).toBeUndefined();
   });
 
   it('says how the last one was over, and what is missing', async () => {
@@ -187,6 +193,27 @@ describe('in a Jam', () => {
     expect(jam.setEveryoneControls).toHaveBeenCalledWith(false);
     await click(button('End Jam'));
     expect(jam.leave).toHaveBeenCalledOnce();
+    expect(onExit).toHaveBeenCalledOnce();
+  });
+
+  it('stays in the Jam if ending it fails', async () => {
+    await render(HOSTING, { leave: async () => false });
+    await openMenu();
+    await click(button('End Jam'));
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it('shows a QR code for the same link as Invite only on request', async () => {
+    const create = vi.spyOn(QRCode, 'create');
+    await render(LISTENING);
+    expect(create).not.toHaveBeenCalled();
+    await openMenu();
+    await click(button('Show QR code'));
+    expect(create).toHaveBeenCalledWith(LINK, expect.anything());
+    expect(byLabel('QR code for the Jam link')?.querySelector('path')).toBeTruthy();
+    await click(byLabel('Close'));
+    expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
+    expect(onExit).not.toHaveBeenCalled();
   });
 
   it('lets the host remove people from the list of everyone', async () => {
@@ -280,6 +307,7 @@ describe('in a Jam', () => {
     expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
     await click(button('Leave'));
     expect(jam.leave).toHaveBeenCalledOnce();
+    expect(onExit).toHaveBeenCalledOnce();
   });
 
   it('leaves only the own songs to those who may not control', async () => {

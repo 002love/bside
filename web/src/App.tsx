@@ -154,6 +154,7 @@ function AppShell() {
     thingUri,
     searchText,
     navigateTab: routeToTab,
+    returnHomeFromRoom,
     navigatePlaylist: routeToPlaylist,
     replaceWithPlaylist,
     navigateFriend: routeToFriend,
@@ -1314,6 +1315,7 @@ function AppShell() {
           <PageTransition className="w-full">
             <PartyTab
               party={partyHost}
+              onExit={returnHomeFromRoom}
               onOpenLinks={handleOpenLinksSettings}
               onOpenPlayerSettings={handleOpenPlayerSettings}
             />
@@ -1326,6 +1328,7 @@ function AppShell() {
           <PageTransition className="w-full">
             <JamTab
               jam={jam}
+              onExit={returnHomeFromRoom}
               profile={visibleAccountProfile}
               onOpenLink={(link) => setJamInvite({ link })}
               onOpenPlayerSettings={handleOpenPlayerSettings}
