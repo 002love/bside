@@ -110,9 +110,9 @@ import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
-import { clearSongOrders } from '@/components/library/songOrders';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearHeldSongs } from '@/lib/heldSongs';
+import { clearSongOrders } from '@/lib/songOrders';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import {

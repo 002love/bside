@@ -19,7 +19,7 @@ use crate::soloist::protocol::NoAnswer;
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
     Crossfade, PlayRequest, PlayerContext, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerSnapshot, QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle,
+    PlayerSnapshot, QueueChange, QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle,
     TrackSource, lookup_track_by_uri, player as spotify_player, search_tracks,
 };
 
@@ -450,8 +450,11 @@ impl PlayerHub {
         let mut req = req;
         if let Some(order) = &order {
             req.skip_to_uri = Some(order.first().to_string());
-            if self.latest.read().await.shuffle {
-                self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await?;
+            if self.latest.read().await.shuffle
+                && let Err(err) = self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await
+            {
+                // The songs are shuffled then, but they play.
+                log::warn!("Could not turn off shuffle to play in an order: {err}");
             }
         }
         spotify_player::play(&session, &device_id, &req).await?;
@@ -476,6 +479,15 @@ impl PlayerHub {
         }
     }
 
+    fn keeps_order(&self) -> bool {
+        self.lock_play_order().as_ref().is_some_and(|order| !order.is_over())
+    }
+
+    /// Whether this playlist is on, in an order that the player does not know.
+    pub fn keeps_order_of(&self, playlist_uri: &str) -> bool {
+        self.lock_play_order().as_ref().is_some_and(|order| order.is_of(playlist_uri))
+    }
+
     /// Lets a playlist go on in another order if it is on. The song that plays stays.
     pub async fn play_in_order(
         &self,
@@ -483,22 +495,53 @@ impl PlayerHub {
         songs: Vec<String>,
     ) -> Result<(), PlayerError> {
         let latest = self.latest.read().await.clone();
-        let is_on = latest.context.as_ref().is_some_and(|context| context.uri == playlist_uri);
-        let order = PlayOrder::while_playing(playlist_uri.to_string(), songs);
-        let (true, Some(mut order), Some(track)) = (is_on, order, latest.track) else {
+        if !latest.context.as_ref().is_some_and(|context| context.uri == playlist_uri) {
             return Ok(());
-        };
+        }
         if latest.shuffle {
             self.set_shuffle(ShuffleMode::Off, latest.active_device_id.as_deref()).await?;
-            order = order.after_shuffle(&track.uri);
         }
-        self.change_play_order(Some(order));
+        self.go_on_in(playlist_uri, songs, false, &latest);
         Ok(())
+    }
+
+    /// Lets an order take in that its playlist was changed: by now it has the songs `there`, and
+    /// `added` are the new ones. With `is_own` the playlist goes on as it is from now on.
+    pub async fn follow_changes(
+        &self,
+        playlist_uri: &str,
+        there: Vec<String>,
+        added: &[String],
+        is_own: bool,
+    ) {
+        let latest = self.latest.read().await.clone();
+        let songs = match self.lock_play_order().as_ref() {
+            Some(order) if order.is_of(playlist_uri) && is_own => there,
+            Some(order) if order.is_of(playlist_uri) => order.with_changes(there, added),
+            _ => return,
+        };
+        self.go_on_in(playlist_uri, songs, is_own, &latest);
+    }
+
+    fn go_on_in(&self, playlist_uri: &str, songs: Vec<String>, is_own: bool, now: &PlayerSnapshot) {
+        let mut current = self.lock_play_order();
+        let before = current.as_ref().filter(|order| order.is_of(playlist_uri));
+        let is_own = is_own || before.is_some_and(PlayOrder::is_own);
+        let order = PlayOrder::going_on(playlist_uri.to_string(), songs, is_own, now, before);
+        match order {
+            Some(order) => *current = Some(order),
+            None => current.iter_mut().for_each(PlayOrder::end),
+        }
+        self.order_due.notify_one();
     }
 
     /// Shows the songs that follow in an order of our own, and sees to it that they do. For what
     /// Spotify said, before the songs get their names.
     pub fn observe_order(&self, snapshot: &mut PlayerSnapshot) {
+        if !snapshot.connected {
+            // Nobody knows what is on until Spotify says so.
+            return;
+        }
         let mut order = self.lock_play_order();
         match order.as_mut().map(|order| order.observe(snapshot)) {
             Some(Step::Due) => self.order_due.notify_one(),
@@ -854,6 +897,18 @@ impl PlayerHub {
             return Err(PlayerError::invalid_input("track_uri must not be empty"));
         }
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let is_active = self.latest.read().await.active_device_id.as_ref() == Some(&target_device_id);
+        let is_song = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+        if is_active && is_song && self.keeps_order() {
+            // At the end of the queue it would only come after the songs that are there for the order.
+            match self.change_queue(&session, &[uri.to_string()]).await {
+                Err(err) if err.code == PlayerErrorCode::Refused => {}
+                result => {
+                    result?;
+                    return Ok((uri.to_string(), target_device_id, self.snapshot().await));
+                }
+            }
+        }
         spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
         *self.queue_changed.lock().await = Some(Instant::now());
         Ok((uri.to_string(), target_device_id, self.snapshot().await))
@@ -979,8 +1034,13 @@ impl PlayerHub {
         if let Some(at) = *changed {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
-        spotify_player::change_queue(session, &self.unwanted_songs(), &self.wanted_order(), new)
-            .await?;
+        let change = QueueChange {
+            unwanted: &self.unwanted_songs(),
+            order: &self.wanted_order(),
+            new,
+            keeps_order: self.keeps_order(),
+        };
+        spotify_player::change_queue(session, change).await?;
         *changed = Some(Instant::now());
         Ok(())
     }
@@ -1570,6 +1630,59 @@ mod tests {
         hub.set_session(None).await;
         hub.publish(fades_in(3)).await;
         assert_eq!(hub.snapshot().await.plays_until_ms, None);
+    }
+
+    #[tokio::test]
+    async fn a_playlist_goes_on_in_its_order_after_a_break_and_after_changes() {
+        const LIST: &str = "spotify:playlist:list";
+        let hub = PlayerHub::new(false);
+        let uris = |names: &str| {
+            let names = names.split(' ').map(|name| format!("spotify:track:{name}"));
+            names.collect::<Vec<_>>()
+        };
+        let plays = |song: &str| PlayerSnapshot {
+            connected: true,
+            track: Some(PlayerTrack {
+                uri: format!("spotify:track:{song}"),
+                ..Default::default()
+            }),
+            context: Some(PlayerContext {
+                uri: LIST.to_string(),
+                ..Default::default()
+            }),
+            source: TrackSource::Handed,
+            ..Default::default()
+        };
+        // What is shown to come when the player says that.
+        let shown = async |mut snapshot: PlayerSnapshot| {
+            hub.observe_order(&mut snapshot);
+            hub.publish(snapshot.clone()).await;
+            let next = snapshot.queue_next.iter().map(|item| item.uri.replace("spotify:track:", ""));
+            next.collect::<Vec<_>>().join(" ")
+        };
+        shown(plays("a")).await;
+        hub.play_in_order("spotify:playlist:other", uris("d a c b")).await.unwrap();
+        assert!(!hub.keeps_order_of(LIST) && !hub.keeps_order_of("spotify:playlist:other"));
+        hub.play_in_order(LIST, uris("d a c b")).await.unwrap();
+        assert_eq!(shown(plays("a")).await, "c b");
+
+        // The connection was gone for a moment.
+        shown(PlayerSnapshot::default()).await;
+        assert!(hub.keeps_order_of(LIST));
+        assert_eq!(shown(plays("a")).await, "c b");
+
+        hub.follow_changes("spotify:playlist:other", uris("x"), &uris("x"), true).await;
+        hub.follow_changes(LIST, uris("b c d new"), &uris("new"), false).await;
+        assert_eq!(shown(plays("a")).await, "c b new", "the song that is on was taken out");
+        // From now on it is the order of the playlist, and follows all of its changes.
+        hub.follow_changes(LIST, uris("b c d new"), &[], true).await;
+        assert_eq!(shown(plays("b")).await, "c d new");
+        hub.follow_changes(LIST, uris("b new d"), &[], false).await;
+        assert_eq!(shown(plays("b")).await, "new d");
+
+        hub.change_play_order(None);
+        assert!(!hub.keeps_order_of(LIST));
+        assert_eq!(shown(plays("b")).await, "");
     }
 
     #[tokio::test]

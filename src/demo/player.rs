@@ -698,20 +698,25 @@ impl DemoPlayer {
         true
     }
 
-    /// Lets a playlist that is on go on in this order.
-    async fn play_in_order(&self, context_uri: &str, songs: &[String]) {
+    /// Lets a playlist that is on go on in this order, or in its own.
+    async fn play_in_order(&self, context_uri: &str, songs: Option<&[String]>) {
         {
             let mut st = self.state.lock().await;
-            let is_on = st.context.as_ref().is_some_and(|it| self.describe(it).uri == context_uri);
-            let songs: Vec<usize> =
-                songs.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect();
-            let place = songs.iter().position(|song| Some(*song) == st.track);
-            let (true, Some(place)) = (is_on, place) else {
+            let Some(context) = st.context.as_ref() else { return };
+            if self.describe(context).uri != context_uri {
                 return;
+            }
+            let songs: Vec<usize> = match songs {
+                Some(songs) => songs.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect(),
+                None => self.context_track_list(context),
             };
+            if songs.is_empty() {
+                return;
+            }
+            let place = songs.iter().position(|song| Some(*song) == st.track);
             st.shuffle = ShuffleMode::Off;
             st.picks.clear();
-            st.context_queue = songs[place + 1..].to_vec().into();
+            st.context_queue = songs[place.map_or(0, |place| place + 1)..].to_vec().into();
         }
         self.publish().await;
     }
@@ -1412,7 +1417,7 @@ struct MoveInQueueBody {
 #[derive(Debug, Deserialize)]
 struct OrderBody {
     context_uri: String,
-    songs: Vec<String>,
+    songs: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1478,7 +1483,7 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                     Ok(b) => b,
                     Err(e) => return Ok(bad_body(e)),
                 };
-                player.play_in_order(&b.context_uri, &b.songs).await;
+                player.play_in_order(&b.context_uri, b.songs.as_deref()).await;
                 Json(serde_json::json!({ "ok": true })).into_response()
             }
             "pause" | "resume" | "toggle" | "next" | "previous" => {

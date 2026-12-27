@@ -257,6 +257,9 @@ pub struct PlayerSnapshot {
     /// What comes next as far as Spotify says, for whoever keeps an order of their own.
     #[serde(skip)]
     pub next: Vec<NextSong>,
+    /// The last song from the playlist itself that was on before this one.
+    #[serde(skip)]
+    pub came_from: Option<String>,
     pub context: Option<PlayerContext>,
     /// Only while the DJ is on.
     #[serde(skip)]
@@ -291,6 +294,7 @@ impl Default for PlayerSnapshot {
             track: None,
             source: TrackSource::default(),
             next: Vec::new(),
+            came_from: None,
             context: None,
             dj: None,
             queue_next: Vec::new(),
@@ -1092,6 +1096,8 @@ pub fn cluster_to_player_snapshot(
             source: track_source(track),
         })
         .collect();
+    let came_from = player_state.prev_tracks.iter().rfind(|track| is_row(track));
+    let came_from = came_from.map(|track| track.uri.trim().to_string());
     let source = player_state
         .track
         .as_ref()
@@ -1134,6 +1140,7 @@ pub fn cluster_to_player_snapshot(
         track,
         source,
         next,
+        came_from,
         context,
         dj,
         queue_next,
@@ -1354,15 +1361,26 @@ fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
         && songs.iter().any(|(id, uri)| *id == track.uid && *uri == track.uri)
 }
 
-/// The queue without `unwanted`, ordered by `order`, and with `new` behind the songs that somebody
-/// put there before. `None` if that is what it is already.
+/// What is to change in the queue.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QueueChange<'a> {
+    pub unwanted: &'a [QueuedSong],
+    /// The queued songs in the order they are to have.
+    pub order: &'a [QueuedSong],
+    pub new: &'a [String],
+    /// A playlist plays in an order that it does not have, and what somebody puts into the queue
+    /// comes before the songs that bside handed over for that.
+    pub keeps_order: bool,
+}
+
+/// The queue after the `change`, with the new songs behind those that somebody put there before.
+/// `None` if that is what it is already.
 fn build_queue_change_json(
     state: &PlayerState,
-    unwanted: &[QueuedSong],
-    order: &[QueuedSong],
-    new: &[String],
+    change: QueueChange<'_>,
     now_ms: i64,
 ) -> Option<Value> {
+    let QueueChange { unwanted, order, new, keeps_order } = change;
     let mut left: Vec<&ProvidedTrack> = state
         .next_tracks
         .iter()
@@ -1370,7 +1388,10 @@ fn build_queue_change_json(
         .collect();
     let queued = left
         .iter()
-        .take_while(|track| waits_in_queue(track))
+        .take_while(|track| match keeps_order {
+            true => track_source(track) == TrackSource::Queue,
+            false => waits_in_queue(track),
+        })
         .count();
     if !order.is_empty() {
         left[..queued].sort_by_key(|track| {
@@ -1752,6 +1773,7 @@ impl Queue {
     }
 
     pub async fn hand_over(&self, session: &Session, over: &HandOver) -> Result<(), PlayerError> {
+        check_queue(&self.state)?;
         let payload = build_hand_over_json(&self.state, over, Utc::now().timestamp_millis());
         send_connect_command(session, &self.device_id, &payload).await
     }
@@ -1873,14 +1895,21 @@ pub async fn add_to_queue(
     send_connect_command(session, target_device_id, &payload).await
 }
 
-/// Takes `unwanted` out of the queue of the active device, reorders queued songs by `order`, and
-/// puts `new` into it.
-pub async fn change_queue(
-    session: &Session,
-    unwanted: &[QueuedSong],
-    order: &[QueuedSong],
-    new: &[String],
-) -> Result<(), PlayerError> {
+fn check_queue(state: &PlayerState) -> Result<(), PlayerError> {
+    let is_locked = state
+        .restrictions
+        .as_ref()
+        .is_some_and(|it| !it.disallow_set_queue_reasons.is_empty());
+    match is_locked {
+        true => Err(PlayerError::command_failed(
+            "Spotify does not let the queue be changed right now",
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Changes the queue of the active device.
+pub async fn change_queue(session: &Session, change: QueueChange<'_>) -> Result<(), PlayerError> {
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
@@ -1889,25 +1918,18 @@ pub async fn change_queue(
         !cluster.active_device_id.trim().is_empty() && state.track.is_some()
     }) else {
         // An empty player has nothing in its queue either.
-        if new.is_empty() {
+        if change.new.is_empty() {
             return Ok(());
         }
         return Err(PlayerError::command_failed(
             "Nothing plays right now, so there is no queue yet. Play something first.",
         ));
     };
-    let Some(payload) =
-        build_queue_change_json(state, unwanted, order, new, Utc::now().timestamp_millis())
+    let Some(payload) = build_queue_change_json(state, change, Utc::now().timestamp_millis())
     else {
         return Ok(());
     };
-    if let Some(restrictions) = state.restrictions.as_ref()
-        && !restrictions.disallow_set_queue_reasons.is_empty()
-    {
-        return Err(PlayerError::command_failed(
-            "Spotify does not let the queue be changed right now",
-        ));
-    }
+    check_queue(state)?;
     send_connect_command(session, &cluster.active_device_id, &payload).await
 }
 
@@ -2203,7 +2225,8 @@ mod tests {
         ]);
         let song = |name: &str| (format!("id-{name}"), format!("spotify:track:{name}"));
         let after = |unwanted: &[QueuedSong], order: &[QueuedSong], new: &[String]| {
-            let command = build_queue_change_json(&state, unwanted, order, new, 1)?;
+            let change = QueueChange { unwanted, order, new, keeps_order: false };
+            let command = build_queue_change_json(&state, change, 1)?;
             assert_eq!(command["command"]["endpoint"], "set_queue");
             assert_eq!(command["command"]["queue_revision"], "123");
             assert_eq!(
@@ -2240,11 +2263,28 @@ mod tests {
         let another = ("id-a".to_string(), "spotify:track:b".to_string());
         assert!(after(&[another], &[], &[]).is_none());
 
-        let kept =
-            &build_queue_change_json(&state, &[], &[], &new, 1).unwrap()["command"]["next_tracks"];
+        let change = QueueChange { new: &new, ..Default::default() };
+        let kept = &build_queue_change_json(&state, change, 1).unwrap()["command"]["next_tracks"];
         assert_eq!(kept[0]["uid"], "id-a");
         assert_eq!(kept[0]["metadata"]["title"], "a");
         assert_eq!(kept[2]["metadata"]["is_queued"], "true");
+    }
+
+    #[test]
+    fn a_new_song_in_the_queue_comes_before_those_that_were_handed_over() {
+        let mut state = state_with(&[("queue", "a"), ("context", "h"), ("context", "c")]);
+        state.next_tracks[1].metadata.insert("is_queued".to_string(), "true".to_string());
+        let new = ["spotify:track:x".to_string()];
+        let after = |keeps_order: bool| {
+            let change = QueueChange { new: &new, keeps_order, ..Default::default() };
+            let command = build_queue_change_json(&state, change, 1).unwrap();
+            let next = command["command"]["next_tracks"].as_array().unwrap().iter();
+            let names = next.map(|track| track["uri"].as_str().unwrap().replace("spotify:track:", ""));
+            names.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(after(true), "a x h c");
+        // Nobody keeps an order, so whoever left it there did queue it.
+        assert_eq!(after(false), "a h x c");
     }
 
     #[test]
@@ -2354,7 +2394,8 @@ mod tests {
             ("q2".to_string(), "spotify:track:same".to_string()),
             ("q1".to_string(), "spotify:track:same".to_string()),
         ];
-        let command = build_queue_change_json(&state, &[], &order, &[], 1).unwrap();
+        let change = QueueChange { order: &order, ..Default::default() };
+        let command = build_queue_change_json(&state, change, 1).unwrap();
         let uids: Vec<&str> = command["command"]["next_tracks"]
             .as_array()
             .unwrap()

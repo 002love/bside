@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::player::tell_player;
 use super::query::run_db_read;
 use crate::library::model::PlaylistCard;
 use crate::library::{Added, LibraryView, NewPlaylist};
@@ -284,8 +285,10 @@ pub(in crate::web) async fn api_add_songs(
     State(state): State<AppState>,
     Json(body): Json<AddSongs>,
 ) -> Answer<Added> {
-    let added = state.library.add_songs(&body.uri, body.songs).await;
-    added.map(Json).map_err(library_error_response)
+    let added = state.library.add_songs(&body.uri, body.songs.clone()).await;
+    let added = added.map_err(library_error_response)?;
+    tell_player(&state, &body.uri, &body.songs, false).await;
+    Ok(Json(added))
 }
 
 pub(in crate::web) async fn api_remove_song(
@@ -298,6 +301,7 @@ pub(in crate::web) async fn api_remove_song(
         .remove_song(&body.uri, &body.song_uri, row_id)
         .await;
     let total_songs = left.map_err(library_error_response)?;
+    tell_player(&state, &body.uri, &[], false).await;
     Ok(Json(SongsLeft { total_songs }))
 }
 
@@ -311,6 +315,7 @@ pub(in crate::web) async fn api_move_song(
         .move_song(&body.uri, &body.row_id, before)
         .await;
     moved.map_err(library_error_response)?;
+    tell_player(&state, &body.uri, &[], false).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -320,6 +325,8 @@ pub(in crate::web) async fn api_arrange_songs(
 ) -> Answer<Value> {
     let arranged = state.library.arrange_songs(&body.uri, &body.row_ids).await;
     arranged.map_err(library_error_response)?;
+    // Whatever order it plays in, this is the one somebody wants.
+    tell_player(&state, &body.uri, &[], true).await;
     Ok(Json(json!({ "ok": true })))
 }
 

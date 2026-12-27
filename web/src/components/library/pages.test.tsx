@@ -8,7 +8,7 @@ import { LibraryProvider } from '@/components/library/LibraryNav';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { hideNotice } from '@/components/library/edit/notice';
-import { clearSongOrders } from '@/components/library/songOrders';
+import { clearSongOrders, unsavedOrder } from '@/lib/songOrders';
 import { RadioPage } from '@/components/library/RadioPage';
 import { SongList } from '@/components/library/SongList';
 import { StageContext } from '@/components/library/stage';
@@ -620,12 +620,7 @@ describe('PlaylistPage', () => {
       await press('Smart reorder');
       expect(shown()).toBe('a b near far');
       expect(words('Smart reorder')).toBeUndefined();
-      await fire(rows()[1], 'dblclick');
-      expect(player.play).toHaveBeenCalledWith({
-        context_uri: uri,
-        skip_to_uri: 'spotify:track:b',
-        order: uris('a b near far'),
-      });
+      expect(unsavedOrder(uri)).toEqual(uris('a b near far'));
       // It is still there on the next visit, and without Mix.
       await show(null);
       is_mixed = false;
@@ -636,11 +631,7 @@ describe('PlaylistPage', () => {
       expect(shown()).toBe('a far b near');
       expect(words('Smart reorder')).toBeUndefined();
       expect(sent).toEqual([]);
-      await fire(rows()[1], 'dblclick');
-      expect(player.play).toHaveBeenLastCalledWith({
-        context_uri: uri,
-        skip_to_uri: 'spotify:track:far',
-      });
+      expect(unsavedOrder(uri)).toBeNull();
     });
 
     it('saves it, and gives the old order back', async () => {
@@ -697,8 +688,66 @@ describe('PlaylistPage', () => {
       expect(sent).toEqual([
         [url, uris('a b near far').join(' ')],
         [url, uris('a near far new').join(' ')],
-        [url, uris('a far near new').join(' ')],
+        // As the playlist is, whether or not all of it is here.
+        [url, undefined],
       ]);
+    });
+
+    it('takes no second click of a double click for another button', async () => {
+      await visit();
+      await press('Smart reorder');
+      await fire(words('Save order')!, 'click', { detail: 2 });
+      expect(sent).toEqual([]);
+      expect(words('Save order')).toBeDefined();
+    });
+
+    it('keeps the focus next to the buttons, but on none that does something else', async () => {
+      await visit();
+      words('Smart reorder')!.focus();
+      await press('Smart reorder');
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Smart order');
+    });
+
+    it('plays in it while it is being saved, and saves it once', async () => {
+      await visit();
+      await press('Smart reorder');
+      let answer = () => {};
+      const { fetch } = globalThis;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') await new Promise<void>((resolve) => (answer = resolve));
+        return fetch(url, init);
+      });
+      await press('Save order');
+      expect(words('Save order')?.getAttribute('aria-disabled')).toBe('true');
+      expect(unsavedOrder(uri)).toEqual(uris('a b near far'));
+      await press('Save order');
+      await press('Undo');
+      await act(async () => answer());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+      expect(unsavedOrder(uri)).toBeNull();
+      expect(sent).toHaveLength(1);
+      expect(words('Undo reorder')).toBeDefined();
+    });
+
+    it('can cope with a song that has no place of its own yet', async () => {
+      Object.assign(player, { context: { uri }, track: { uri: 'spotify:track:far' } });
+      await visit();
+      await press('Smart reorder');
+      const { fetch } = globalThis;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        const answer = await fetch(url, init);
+        if (!url.startsWith('/api/playlist/songs?')) return answer;
+        const list = await answer.json();
+        return Response.json({
+          ...list,
+          items: [...list.items, { ...tuned('new'), row_id: null }],
+          total: list.total + 1,
+        });
+      });
+      there = ['a', 'b'];
+      await visit();
+      expect(shown()).toBe('a b new');
+      expect(sent).toHaveLength(2);
     });
 
     it('is not offered where the playlist is not mixed', async () => {

@@ -74,7 +74,7 @@ pub use playback_settings::fetch_crossfade_ms;
 #[allow(unused_imports)]
 pub use player::{
     HandOver, NextSong, PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueuedSong, RepeatMode, ShuffleMode,
+    PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueueChange, QueuedSong, RepeatMode, ShuffleMode,
     TrackSource,
 };
 pub use playlists::fetch_liked_track_uris;

@@ -219,6 +219,15 @@ impl LibraryHub {
         Ok((all.into_iter().take(limit).collect(), total))
     }
 
+    /// All songs of a playlist in its order, without those of which it is known that they do not
+    /// play.
+    pub async fn songs_to_play(&self, uri: &str) -> Result<Vec<String>, LibraryError> {
+        let (mut songs, _) = self.playable_songs(uri, usize::MAX).await?;
+        let known = self.songs.lock().expect("library songs");
+        songs.retain(|uri| known.get(uri).is_none_or(|song| song.playable));
+        Ok(songs)
+    }
+
     /// The own playlists with the song in them.
     pub async fn holding(&self, song_uri: &str) -> Result<Vec<String>, LibraryError> {
         check_uri(song_uri, "track").or_else(|_| check_uri(song_uri, "episode"))?;

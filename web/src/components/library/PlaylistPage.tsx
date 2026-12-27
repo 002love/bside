@@ -98,6 +98,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
 
   const { isComplete, needAll } = list;
   const smart = useSmartOrder(uri, list);
+  const isSmart = smart.state === 'new' || smart.state === 'saving';
   const isWaiting = ((order !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
   useEffect(() => {
     if (isWaiting) needAll();
@@ -275,7 +276,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                 order={order}
                 isLiked={isLiked}
                 isBlend={isBlend}
-                isSmart={smart.state === 'new'}
+                isSmart={isSmart}
                 hasTuning={hasTuning}
                 onChange={setOrder}
               />
@@ -322,9 +323,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}
               onMove={
-                canEdit && order === 'own' && !isFinding && smart.state !== 'new'
-                  ? list.move
-                  : undefined
+                canEdit && order === 'own' && !isFinding && !isSmart ? list.move : undefined
               }
             />
           </div>
