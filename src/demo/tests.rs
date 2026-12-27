@@ -638,6 +638,18 @@ async fn the_library_of_the_demo_can_be_changed() {
         let next = played["player"]["queue_next"].as_array().unwrap().iter();
         next.map(|song| song["uri"].as_str().unwrap().to_string()).collect::<Vec<_>>()
     };
+    // Both copies are selectable in Next from, including when Spotify sees the same URI.
+    let copies = [songs[1], songs[2], songs[2], songs[0]];
+    let first = json!({ "context_uri": uri, "order": copies, "skip_to_uri": songs[2], "skip_to_index": 1 });
+    let played = ok("/api/player/play", first).await;
+    assert_eq!(next(&played), [songs[2], songs[0]]);
+    let second = &played["player"]["queue_next"][0];
+    assert_eq!(second["order_index"], 2);
+    let picked = json!({
+        "context_uri": uri, "order": copies,
+        "skip_to_uri": second["uri"], "skip_to_index": second["order_index"],
+    });
+    assert_eq!(next(&ok("/api/player/play", picked).await), [songs[0]]);
     let order = [songs[1], songs[2], songs[0]];
     let played = json!({ "context_uri": uri, "order": order });
     let played = ok("/api/player/play", played).await;

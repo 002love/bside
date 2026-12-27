@@ -88,7 +88,11 @@ impl PlayOrder {
         let context_uri = request.context_uri.clone()?;
         let first = request.skip_to_uri.as_ref().or(request.track_uri.as_ref());
         let first = first.or(request.order.first())?.clone();
-        let place = request.order.iter().position(|uri| *uri == first)?;
+        // The index belongs to the preview. Spotify gets the URI because the saved playlist
+        // may have an entirely different song at this position.
+        let place = request.skip_to_index.map(|index| index as usize)
+            .filter(|&index| request.order.get(index) == Some(&first))
+            .or_else(|| request.order.iter().position(|uri| *uri == first))?;
         Some(Self {
             context_uri,
             songs: request.order.clone(),
@@ -449,7 +453,8 @@ impl PlayOrder {
         let count = self.songs.len();
         let copies_ahead = snap.next.iter()
             .skip_while(|song| song.source == TrackSource::Queue)
-            .take_while(|song| song.source == TrackSource::Handed && song.uri == self.listed(&track.uri))
+            .take_while(|song| matches!(song.source, TrackSource::Context | TrackSource::Handed)
+                && song.uri == self.listed(&track.uri))
             .count();
         // A URI alone cannot tell a second copy from another update for the first.
         let changed = if self.last_instance.is_empty() || snap.track_instance.is_empty() {
@@ -457,8 +462,11 @@ impl PlayOrder {
         } else {
             self.last_instance != snap.track_instance
         };
-        let advanced = changed && snap.source == TrackSource::Handed && self.last_uri == track.uri
-            && self.songs.get(self.next).is_some_and(|uri| uri == self.listed(&track.uri));
+        // Spotify can advance through its original rows when their order already matches.
+        let advanced = changed
+            && matches!(snap.source, TrackSource::Handed | TrackSource::Context)
+            && self.last_uri == track.uri
+            && self.upcoming(snap).next() == Some(self.listed(&track.uri));
         self.last_instance.clone_from(&snap.track_instance);
         self.copies_ahead = copies_ahead;
         // The same song can be in a playlist twice, so it looks from its place on.
@@ -527,12 +535,12 @@ impl PlayOrder {
         let mut shown: Vec<PlayerQueueItem> = queued.into_iter().map(|(_, item)| item).collect();
         snap.queued = shown.len();
         let room = SHOWN.saturating_sub(shown.len());
-        shown.extend(self.upcoming(snap).take(room).map(|uri| {
+        shown.extend(self.upcoming(snap).take(room).enumerate().map(|(offset, uri)| {
             let known = others.iter().find(|(_, item)| item.uri == uri);
-            known.map_or_else(|| unknown_song(uri), |(_, item)| PlayerQueueItem {
-                queue_id: None,
-                ..item.clone()
-            })
+            let mut item = known.map_or_else(|| unknown_song(uri), |(_, item)| item.clone());
+            item.queue_id = None;
+            item.order_index = Some((self.next + offset) % self.songs.len());
+            item
         }));
         snap.queue_next = shown;
     }
@@ -993,6 +1001,44 @@ mod tests {
         order.starts = order.starts.take().map(|(song, at)| (song, at - STARTS_IN));
         order.session = String::new();
         assert_eq!(ahead(&mut order, lost()), "q");
+    }
+
+    #[test]
+    fn adjacent_playlist_rows_advance_even_when_the_player_needs_no_help() {
+        for (first, second) in [("row1", "row2"), ("", "")] {
+            let mut order = order("a a c e f b d");
+            let mut start = plays("a", "a c e f d b");
+            start.track_instance = first.into();
+            assert_eq!(order.observe(&mut start), Step::Fine);
+            let mut next = plays("a", "c e f d b");
+            next.track_instance = second.into();
+            assert_eq!(ahead(&mut order, next.clone()), "c e f b d");
+            assert_eq!(ahead(&mut order, next), "c e f b d");
+        }
+    }
+
+    #[test]
+    fn picking_the_second_copy_continues_after_that_copy() {
+        let mut order = order("x a a c b");
+        let mut now = plays("x", "extra! a+ a+ c+ b+");
+        order.observe(&mut now);
+        assert_eq!(now.queue_next[0].order_index, None);
+        assert_eq!(now.queue_next[1].order_index, Some(1));
+        let picked = &now.queue_next[2];
+        assert_eq!(picked.order_index, Some(2));
+        let mut request = PlayRequest {
+            context_uri: Some(LIST.to_string()),
+            skip_to_uri: Some(picked.uri.clone()),
+            skip_to_index: picked.order_index.map(|index| index as u32),
+            order: order.songs.clone(),
+            ..Default::default()
+        };
+        let mut selected = PlayOrder::of(&request, &now).unwrap();
+        assert_eq!(ahead(&mut selected, plays("a", "")), "c b");
+        // A stale index must never select a different track.
+        request.skip_to_index = Some(3);
+        let mut selected = PlayOrder::of(&request, &now).unwrap();
+        assert_eq!(ahead(&mut selected, plays("a", "")), "a c b");
     }
 
     #[test]

@@ -160,6 +160,9 @@ pub struct PlayerQueueItem {
     /// Its place in the queue, to move it or take it out again. Only for what somebody put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_id: Option<String>,
+    /// Position in the active preview, so a pick can name a particular copy of a song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_index: Option<usize>,
     /// Smart Shuffle put it in between, it is not in the playlist.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_pick: bool,
@@ -884,6 +887,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         duration_ms,
         item_type,
         queue_id: some(track.uid.trim()).filter(|_| waits_in_queue(track)),
+        order_index: None,
         is_pick: track_source(track) == TrackSource::SmartShuffle,
     })
 }
