@@ -260,6 +260,9 @@ pub struct PlayerSnapshot {
     /// The last song from the playlist itself that was on before this one.
     #[serde(skip)]
     pub came_from: Option<String>,
+    /// What the player calls the row of the playlist that is on.
+    #[serde(skip)]
+    pub row_uid: Option<String>,
     /// Another one for everything that is started. It stays while a player goes on by itself.
     #[serde(skip)]
     pub session: String,
@@ -298,6 +301,7 @@ impl Default for PlayerSnapshot {
             source: TrackSource::default(),
             next: Vec::new(),
             came_from: None,
+            row_uid: None,
             session: String::new(),
             context: None,
             dj: None,
@@ -513,6 +517,10 @@ pub struct PlayRequest {
     pub position_ms: Option<i64>,
     #[serde(default)]
     pub skip_to_uri: Option<String>,
+    /// The row of the playlist itself. Spotify can play another edition of a song, and then the
+    /// address that is on is not in the playlist.
+    #[serde(skip)]
+    pub skip_to_uid: Option<String>,
     #[serde(default)]
     pub skip_to_index: Option<u32>,
     #[serde(default)]
@@ -1106,6 +1114,8 @@ pub fn cluster_to_player_snapshot(
         .track
         .as_ref()
         .map_or(TrackSource::Context, track_source);
+    let row = player_state.track.as_ref().filter(|track| is_row(track) && !track.uid.is_empty());
+    let row_uid = row.map(|track| track.uid.clone());
 
     let mut restrictions = parse_restrictions(player_state.restrictions.as_ref());
     let dj = context
@@ -1145,6 +1155,7 @@ pub fn cluster_to_player_snapshot(
         source,
         next,
         came_from,
+        row_uid,
         session: player_state.session_id.clone(),
         context,
         dj,
@@ -1204,7 +1215,11 @@ pub fn build_play_command_json(
     let mut options = Map::new();
     let context = if let Some(ctx) = context_uri {
         if let Some(uri) = skip_to_uri.or(track_uri) {
-            options.insert("skip_to".to_string(), json!({ "track_uri": uri }));
+            let mut song = json!({ "track_uri": uri });
+            if let Some(uid) = &req.skip_to_uid {
+                song["track_uid"] = uid.as_str().into();
+            }
+            options.insert("skip_to".to_string(), song);
         } else if let Some(idx) = req.skip_to_index {
             options.insert("skip_to".to_string(), json!({ "track_index": idx }));
         }
@@ -1695,13 +1710,10 @@ async fn play_with_context_fallback(
 
             let fallback_req = PlayRequest {
                 track_uri: req.track_uri.clone(),
-                context_uri: None,
                 position_ms: req.position_ms,
-                skip_to_uri: None,
-                skip_to_index: None,
                 initially_paused: req.initially_paused,
                 device_id: req.device_id.clone(),
-                order: Vec::new(),
+                ..Default::default()
             };
             let fallback_payload =
                 build_play_command_json(&fallback_req, None, Utc::now().timestamp_millis())?;
@@ -2951,6 +2963,7 @@ mod tests {
                 context_uri: Some("spotify:playlist:222".to_string()),
                 position_ms: Some(45_000),
                 initially_paused: Some(true),
+                skip_to_uid: Some("4a18".to_string()),
                 ..Default::default()
             },
             None,
@@ -2964,8 +2977,8 @@ mod tests {
             "context://spotify:playlist:222"
         );
         assert_eq!(
-            with_ctx["command"]["options"]["skip_to"]["track_uri"],
-            "spotify:track:111"
+            with_ctx["command"]["options"]["skip_to"],
+            json!({ "track_uri": "spotify:track:111", "track_uid": "4a18" })
         );
         assert_eq!(with_ctx["command"]["options"]["seek_to"], 45_000);
         assert_eq!(with_ctx["command"]["options"]["initially_paused"], true);

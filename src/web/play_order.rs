@@ -318,8 +318,8 @@ impl PlayOrder {
             && !near.iter().any(|uri| uri == song)
     }
 
-    /// The address of a song in the playlist.
-    fn listed<'a>(&'a self, uri: &'a str) -> &'a str {
+    /// The address that a song has in the playlist.
+    pub fn listed<'a>(&'a self, uri: &'a str) -> &'a str {
         self.editions.get(uri).map_or(uri, String::as_str)
     }
 
@@ -811,6 +811,7 @@ mod tests {
         assert_eq!(names(&order.hand_over(&plays("c-live+", "")).ahead), "d e f");
         order.observe(&mut plays("c-live+", ""));
         assert_eq!(names(&order.hand_over(&plays("c-live+", "")).ahead), "d e f");
+        assert_eq!(order.listed(&uri("c-live")), uri("c"));
         // It is known from now on. Or somebody went back to one that was not on yet.
         order.observe(&mut plays("d+", "e+ f+"));
         assert_eq!(ahead(&mut order, plays("c-live+", "e+ f+")), "d e f");

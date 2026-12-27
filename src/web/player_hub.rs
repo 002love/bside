@@ -681,33 +681,73 @@ impl PlayerHub {
         let Some(session) = self.active_session().await else {
             return Ok(());
         };
+        let Some(place) = self.place_in(&session, playlist_uri).await? else {
+            return Ok(());
+        };
+        if !is_mixed {
+            return spotify_player::stop_mixing(&session, &place.device_id).await;
+        }
+        if place.request(playlist_uri).is_none() {
+            return Ok(());
+        }
+        if place.now.shuffle {
+            // A mix is made for the songs as they follow each other in the playlist.
+            self.set_shuffle(ShuffleMode::Off, Some(&place.device_id)).await?;
+        }
+        let Some(request) = place.request(playlist_uri) else {
+            return Ok(());
+        };
+        self.changes_song_by_hand();
+        spotify_player::load_again(&session, &place.device_id, &request).await
+    }
+
+    /// Before all songs of a playlist are moved: where it is to go on afterwards. `None` if nothing
+    /// has to be done for that.
+    pub async fn before_new_order(&self, playlist_uri: &str) -> Option<Place> {
+        let session = self.active_session().await?;
+        let place = match self.place_in(&session, playlist_uri).await {
+            Ok(place) => place?,
+            Err(err) => {
+                log::warn!("Nobody knows where the playlist is before its songs move: {err}");
+                return None;
+            }
+        };
+        (!place.now.shuffle && place.request(playlist_uri).is_some()).then_some(place)
+    }
+
+    /// Goes on from there in the new order. A player only has a part of a long playlist at hand, so
+    /// by itself it can miss the song that is on, and go on with another one.
+    pub async fn go_on_from(&self, place: &Place, playlist_uri: &str) -> Result<(), PlayerError> {
+        let (Some(session), Some(request)) =
+            (self.active_session().await, place.request(playlist_uri))
+        else {
+            return Ok(());
+        };
+        self.changes_song_by_hand();
+        spotify_player::load_again(&session, &place.device_id, &request).await?;
+        // The player knows its way through the playlist now.
+        self.change_play_order(None);
+        Ok(())
+    }
+
+    async fn place_in(
+        &self,
+        session: &Session,
+        playlist_uri: &str,
+    ) -> Result<Option<Place>, PlayerError> {
         let told_at = *self.told_at.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(told_at) = told_at {
             // Or a song that was just skipped would come back.
             tokio::time::sleep(SETTLES_IN.saturating_sub(told_at.elapsed())).await;
         }
-        let (mut now, server_ms) = spotify_player::read_player(&session).await?;
+        let (mut now, server_ms) = spotify_player::read_player(session).await?;
         let read = Instant::now();
         self.observe_order(&mut now);
-        let Some(device_id) = has_loaded(&now, playlist_uri) else {
-            return Ok(());
-        };
-        if !is_mixed {
-            return spotify_player::stop_mixing(&session, &device_id).await;
+        if let (Some(order), Some(track)) = (self.lock_play_order().as_ref(), &mut now.track) {
+            track.uri = order.listed(&track.uri).to_string();
         }
-        if mixing_now(&now, playlist_uri, server_ms).is_none() {
-            return Ok(());
-        }
-        if now.shuffle {
-            // A mix is made for the songs as they follow each other in the playlist.
-            self.set_shuffle(ShuffleMode::Off, Some(&device_id)).await?;
-        }
-        let later_ms = i64::try_from(read.elapsed().as_millis()).unwrap_or_default();
-        let Some(request) = mixing_now(&now, playlist_uri, server_ms + later_ms) else {
-            return Ok(());
-        };
-        self.changes_song_by_hand();
-        spotify_player::load_again(&session, &device_id, &request).await
+        let device_id = has_loaded(&now, playlist_uri);
+        Ok(device_id.map(|device_id| Place { device_id, now, server_ms, read }))
     }
 
     pub async fn pause(
@@ -1252,6 +1292,22 @@ fn play_instead(
     snap.going_on(device_id, now_ms).filter(|_| is_its_song && is_worth_it)
 }
 
+/// Where a player is in the playlist that it has loaded.
+pub struct Place {
+    device_id: String,
+    now: PlayerSnapshot,
+    server_ms: i64,
+    read: Instant,
+}
+
+impl Place {
+    /// What to load so that it goes on from there, as far as it got since then.
+    fn request(&self, playlist_uri: &str) -> Option<PlayRequest> {
+        let later_ms = i64::try_from(self.read.elapsed().as_millis()).unwrap_or_default();
+        mixing_now(&self.now, playlist_uri, self.server_ms + later_ms)
+    }
+}
+
 /// The player that has the playlist loaded, playing or not.
 fn has_loaded(snap: &PlayerSnapshot, playlist_uri: &str) -> Option<String> {
     let context = snap.context.as_ref()?;
@@ -1265,6 +1321,7 @@ fn mixing_now(snap: &PlayerSnapshot, playlist_uri: &str, now_ms: i64) -> Option<
     let is_in_it = snap.source == TrackSource::Context;
     Some(PlayRequest {
         initially_paused: Some(!snap.is_playing || snap.is_paused),
+        skip_to_uid: snap.row_uid.clone(),
         ..snap.going_on(&device_id, now_ms).filter(|_| is_in_it)?
     })
 }
@@ -1571,10 +1628,12 @@ mod tests {
             context_type: "playlist".to_string(),
             image_url: None,
         });
+        snap.row_uid = Some("4a18".to_string());
         let now_ms = snap.position_timestamp_ms + 30_000;
         let request = mixing_now(&snap, MINE, now_ms).expect("a request");
         assert_eq!(request.context_uri.as_deref(), Some(MINE));
         assert_eq!(request.track_uri.as_deref(), Some("spotify:track:1"));
+        assert_eq!(request.skip_to_uid.as_deref(), Some("4a18"), "it may be another edition");
         assert_eq!(request.position_ms, Some(30_000));
         assert_eq!(request.device_id.as_deref(), Some("laptop"));
         assert_eq!(request.initially_paused, Some(false));
