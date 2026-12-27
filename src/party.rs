@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::{Arc, RwLock as StdRwLock};
+use std::time::Duration;
 
 use chrono::Utc;
 use oauth2::CsrfToken;
@@ -51,6 +52,8 @@ const SEARCH_RATE_MAX_REQUESTS: usize = 30;
 const CONTROL_RATE_MAX_REQUESTS: usize = 40;
 /// Spotify reports the next song a moment after a skip. Until then the old one still seems to play.
 const SKIP_SETTLES_AFTER_MS: i64 = 4_000;
+/// Other guests wait for the one before them.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const BROADCAST_CAPACITY: usize = 64;
 
 /// Adapter bridging [`PartyManager`] to either the real [`crate::web::PlayerHub`]
@@ -1087,7 +1090,7 @@ impl PartyManager {
 
     /// Keeps everybody else waiting.
     #[cfg(test)]
-    pub async fn occupy(&self, time: std::time::Duration) {
+    pub async fn occupy(&self, time: Duration) {
         let _inner = self.inner.lock().await;
         tokio::time::sleep(time).await;
     }
@@ -1534,7 +1537,7 @@ impl PartyManager {
             inner.check_guest_fits(guest_id)?;
             let guest = inner.ensure_guest(guest_id, None, remote_ip, now_ms);
             let searches = &mut guest.search_timestamps_ms;
-            if !fits_in_a_minute(searches, SEARCH_RATE_MAX_REQUESTS, now_ms) {
+            if take_from_minute(searches, SEARCH_RATE_MAX_REQUESTS, now_ms).is_err() {
                 return Err(PartyError::rate_limited(
                     "Too many searches right now — wait a few seconds and try again",
                     5,
@@ -1602,12 +1605,10 @@ impl PartyManager {
             check(&inner)?;
             let guest = inner.ensure_guest(guest_id, None, remote_ip, now_ms);
             let controls = &mut guest.control_timestamps_ms;
-            if !fits_in_a_minute(controls, CONTROL_RATE_MAX_REQUESTS, now_ms) {
-                return Err(PartyError::rate_limited(
-                    "That was a lot at once. Wait a few seconds and try again.",
-                    5,
-                ));
-            }
+            take_from_minute(controls, CONTROL_RATE_MAX_REQUESTS, now_ms).map_err(|wait| {
+                let message = format!("That was a lot at once. Try again in {wait} s.");
+                PartyError::rate_limited(message, wait)
+            })?;
         }
 
         let _turn = self.jam_turn.lock().await;
@@ -1621,8 +1622,13 @@ impl PartyManager {
             let mut inner = self.inner.lock().await;
             // The host may have thought otherwise while this guest waited for the others.
             check(&inner)?;
-            if is_about_the_song && seen_uri.is_some() && playing.as_deref() != seen_uri {
+            // A relay cuts the long address of a local file.
+            let is_over = |seen: &str| !playing.as_deref().is_some_and(|uri| uri.starts_with(seen));
+            if is_about_the_song && seen_uri.is_some_and(is_over) {
                 return Ok(());
+            }
+            if inner.skipped.as_ref().map(|(skipped, _)| skipped) != playing.as_ref() {
+                inner.skipped = None;
             }
             if command == PlayerCommand::Next
                 && let Some(uri) = playing
@@ -1636,12 +1642,20 @@ impl PartyManager {
                 inner.skipped = Some((uri, now_ms));
             }
         }
-        let is_skip = command == PlayerCommand::Next;
-        let done = self.adapter.command(command).await;
-        if is_skip && done.is_err() {
+        // After a step back, the same song may be skipped again.
+        let is_back = command == PlayerCommand::Previous;
+        let command = self.adapter.command(command);
+        let done = match tokio::time::timeout(COMMAND_TIMEOUT, command).await {
+            Ok(done) => done.map_err(PartyError::from_player_error),
+            Err(_) => Err(PartyError::new(
+                PartyErrorCode::CommandFailed,
+                "Spotify didn’t answer. Try again.",
+            )),
+        };
+        if is_back || done.is_err() {
             self.inner.lock().await.skipped = None;
         }
-        done.map_err(PartyError::from_player_error)
+        done
     }
 
     /// Guest adds a track (by Spotify URI or URL) to the host's Spotify queue.
@@ -1905,19 +1919,27 @@ fn host_name_of(url: &str) -> Option<String> {
     Some(host.trim_end_matches('.').to_ascii_lowercase())
 }
 
-/// Counts one more, unless there were `limit` of them in the last minute.
-fn fits_in_a_minute(timestamps_ms: &mut VecDeque<i64>, limit: usize, now_ms: i64) -> bool {
+/// Counts one more, unless there were `limit` of them in the last minute. Then it says after how
+/// many seconds there is room again.
+fn take_from_minute(
+    timestamps_ms: &mut VecDeque<i64>,
+    limit: usize,
+    now_ms: i64,
+) -> Result<(), u64> {
     while timestamps_ms
         .front()
         .is_some_and(|at_ms| now_ms.saturating_sub(*at_ms) > 60_000)
     {
         timestamps_ms.pop_front();
     }
-    if timestamps_ms.len() >= limit {
-        return false;
+    if timestamps_ms.len() >= limit
+        && let Some(oldest) = timestamps_ms.front()
+    {
+        let wait_ms = 60_000 - now_ms.saturating_sub(*oldest);
+        return Err(wait_ms.unsigned_abs().div_ceil(1_000).max(1));
     }
     timestamps_ms.push_back(now_ms);
-    true
+    Ok(())
 }
 
 fn apply_start_settings(settings: &mut PartySettings, req: StartPartyRequest) {

@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { NextIcon, PauseIcon, PlayIcon, PreviousIcon } from '@/components/playerIcons';
 import type { GuestControl } from '@/hooks/useGuestControl';
 import { useLiveClock } from '@/hooks/useLiveFeed';
@@ -7,6 +7,8 @@ import { cn, formatDuration } from '@/lib/utils';
 import type { PartyGuestRoom } from '@/types/party';
 
 const KEY_STEP_MS = 5_000;
+/** A held key moves the song once, when it is let go. */
+const KEYS_REST_MS = 350;
 
 // The icons have a stroke over their fill, so opacity instead of a translucent color.
 const ICON_BUTTON =
@@ -26,7 +28,7 @@ export function GuestTransport({
   const isFull = size === 'full';
   const side = cn(
     ICON_BUTTON,
-    'text-white opacity-80 enabled:hover:opacity-100',
+    'text-white opacity-80 not-aria-disabled:hover:opacity-100',
     isFull ? 'size-14' : 'size-11',
   );
   const sideIcon = isFull ? 'size-7' : 'size-6';
@@ -51,9 +53,10 @@ export function GuestTransport({
       <button
         type="button"
         aria-label="Next song"
-        disabled={control.isSkipping}
+        // Not `disabled`, which would take the keyboard's focus away.
+        aria-disabled={control.isSkipping}
         onClick={control.next}
-        className={cn(side, 'disabled:cursor-default disabled:opacity-40')}
+        className={cn(side, 'aria-disabled:cursor-default aria-disabled:opacity-40')}
       >
         <NextIcon className={sideIcon} />
       </button>
@@ -81,9 +84,11 @@ export function GuestProgress({
   const durationMs = player.duration_ms || player.track?.duration_ms || 0;
   const now = useLiveClock(isPlaying);
   const bar = useRef<HTMLDivElement>(null);
-  /** Under the finger. It ends with the song. */
-  const [drag, setDrag] = useState<{ uri: string | null; ms: number } | null>(null);
-  const dragMs = drag && drag.uri === uri ? drag.ms : null;
+  /** Where the finger or the keys have moved it to. */
+  const [drag, setDrag] = useState<{ uri: string | null; ms: number; byKeys?: true } | null>(null);
+  // The bar can go away under the finger, which then never lets go of it.
+  if (drag && (!onSeek || drag.uri !== uri)) setDrag(null);
+  const dragMs = drag?.ms ?? null;
   const positionMs = Math.min(dragMs ?? guestPositionMs(player, now), durationMs);
   const share = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
@@ -92,11 +97,31 @@ export function GuestProgress({
     if (!box?.width) return 0;
     return Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * durationMs;
   };
+  const isHeld = (event: PointerEvent) =>
+    dragMs !== null && event.currentTarget.hasPointerCapture(event.pointerId);
+  const seekRef = useRef(onSeek);
+  useEffect(() => {
+    seekRef.current = onSeek;
+  });
+  useEffect(() => {
+    if (!drag?.byKeys) return;
+    const timer = window.setTimeout(() => {
+      setDrag(null);
+      seekRef.current?.(drag.ms);
+    }, KEYS_REST_MS);
+    return () => window.clearTimeout(timer);
+  }, [drag]);
   const onKeyDown = (event: KeyboardEvent) => {
-    const step = { ArrowRight: KEY_STEP_MS, ArrowLeft: -KEY_STEP_MS }[event.key];
-    if (!step || !onSeek) return;
+    const to = {
+      ArrowRight: positionMs + KEY_STEP_MS,
+      ArrowUp: positionMs + KEY_STEP_MS,
+      ArrowLeft: positionMs - KEY_STEP_MS,
+      ArrowDown: positionMs - KEY_STEP_MS,
+      Home: 0,
+    }[event.key];
+    if (to === undefined) return;
     event.preventDefault();
-    onSeek(Math.min(durationMs, Math.max(0, positionMs + step)));
+    setDrag({ uri, ms: Math.min(durationMs, Math.max(0, to)), byKeys: true });
   };
 
   const time = cn(
@@ -136,12 +161,14 @@ export function GuestProgress({
             event.currentTarget.setPointerCapture(event.pointerId);
             setDrag({ uri, ms: at(event) });
           }}
-          onPointerMove={(event) => dragMs !== null && setDrag({ uri, ms: at(event) })}
+          onPointerMove={(event) => isHeld(event) && setDrag({ uri, ms: at(event) })}
           onPointerUp={(event) => {
+            if (!isHeld(event)) return;
             setDrag(null);
-            if (dragMs !== null) onSeek(at(event));
+            onSeek(at(event));
           }}
           onPointerCancel={() => setDrag(null)}
+          onLostPointerCapture={() => setDrag(null)}
           onKeyDown={onKeyDown}
           // Tall enough for a finger, and dragging it does not scroll the page.
           className="relative flex h-11 min-w-0 flex-1 cursor-pointer touch-none items-center rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"

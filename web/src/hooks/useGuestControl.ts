@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PartyApiError } from '@/lib/partyApi';
 import { guestPositionMs, type GuestCommand, type PartyGuestApi } from '@/lib/partyGuest';
 import type { PartyGuestRoom } from '@/types/party';
@@ -10,9 +10,12 @@ const BELIEVED_FOR_MS = 4_000;
 const PROBLEM_SHOWN_MS = 4_000;
 const SEEK_TOLERANCE_MS = 1_500;
 
+/** The player as a guest sees it. A guess counts its position by the clock of this phone. */
+export type ShownPlayer = GuestPlayer & { is_guess?: boolean };
+
 /** What a guest just asked for, until the host reports that it happened. */
 interface Guess {
-  change: Partial<GuestPlayer>;
+  change: Partial<ShownPlayer>;
   isTrue: (reported: GuestPlayer) => boolean;
 }
 
@@ -29,35 +32,53 @@ export interface GuestControl {
   seek: (positionMs: number) => void;
 }
 
-/**
- * The positions have no time: the host's clock is not the one of this phone. So the song stands
- * still until the host's report.
- */
-function guessOf(player: GuestPlayer, command: GuestCommand, positionMs: number): Guess {
-  const uri = player.track?.uri;
+/** `was` is what the host had reported when the guest pressed the button. */
+function guessOf(
+  shown: ShownPlayer,
+  was: GuestPlayer,
+  command: GuestCommand,
+  positionMs: number,
+): Guess {
+  const uri = shown.track?.uri;
+  const askedAt = Date.now();
+  /** From before the press, or about something else, such as another guest who came in. */
+  const isOld = (reported: GuestPlayer) =>
+    reported.position_timestamp_ms === was.position_timestamp_ms &&
+    reported.position_ms === was.position_ms &&
+    reported.is_paused === was.is_paused &&
+    reported.is_playing === was.is_playing;
+  const from = (position_ms: number): Partial<ShownPlayer> => ({
+    position_ms,
+    position_timestamp_ms: askedAt,
+    is_guess: true,
+  });
   switch (command) {
     case 'pause':
       return {
-        change: { is_paused: true, position_ms: guestPositionMs(player, Date.now()) },
-        isTrue: (reported) => reported.is_paused || !reported.is_playing,
+        change: { ...from(guestPositionMs(shown, askedAt)), is_paused: true },
+        isTrue: (reported) => !isOld(reported) && (reported.is_paused || !reported.is_playing),
       };
     case 'resume':
       return {
-        change: { is_playing: true, is_paused: false, position_timestamp_ms: 0 },
-        isTrue: (reported) => reported.is_playing && !reported.is_paused,
+        change: { ...from(guestPositionMs(shown, askedAt)), is_playing: true, is_paused: false },
+        isTrue: (reported) => !isOld(reported) && reported.is_playing && !reported.is_paused,
       };
-    case 'seek':
+    case 'next':
+      return { change: {}, isTrue: (reported) => reported.track?.uri !== uri };
+    case 'previous':
+    case 'seek': {
+      // Previous leads to the start of this song, or to another one.
+      const target = command === 'seek' ? positionMs : 0;
       return {
-        change: { position_ms: positionMs, position_timestamp_ms: 0 },
+        change: from(target),
         isTrue: (reported) => {
           if (reported.track?.uri !== uri) return true;
-          if (reported.position_timestamp_ms === player.position_timestamp_ms) return false;
-          const past = reported.position_ms - positionMs;
-          return past > -SEEK_TOLERANCE_MS && past < BELIEVED_FOR_MS + SEEK_TOLERANCE_MS;
+          const past = reported.position_ms - target;
+          const latest = Date.now() - askedAt + SEEK_TOLERANCE_MS;
+          return !isOld(reported) && past > -SEEK_TOLERANCE_MS && past < latest;
         },
       };
-    default:
-      return { change: {}, isTrue: (reported) => reported.track?.uri !== uri };
+    }
   }
 }
 
@@ -69,7 +90,7 @@ export function useGuestControl(
   api: PartyGuestApi,
   room: PartyGuestRoom | null,
   isAway: boolean,
-): { player: GuestPlayer | null; control: GuestControl } {
+): { player: ShownPlayer | null; control: GuestControl } {
   const reported = room?.player ?? null;
   const [guess, setGuess] = useState<Guess | null>(null);
   const [isSkipping, setIsSkipping] = useState(false);
@@ -89,7 +110,10 @@ export function useGuestControl(
     setGuess(null);
     setIsSkipping(false);
   }
-  const player = reported && guess && !isSettled ? { ...reported, ...guess.change } : reported;
+  const player = useMemo<ShownPlayer | null>(
+    () => (reported && guess && !isSettled ? { ...reported, ...guess.change } : reported),
+    [reported, guess, isSettled],
+  );
 
   useEffect(() => {
     if (!guess) return;
@@ -105,18 +129,17 @@ export function useGuestControl(
     return () => window.clearTimeout(timer);
   }, [problem]);
 
-  const playerRef = useRef(player);
+  const latest = useRef({ player, reported });
   useEffect(() => {
-    playerRef.current = player;
+    latest.current = { player, reported };
   });
 
   const act = useCallback(
     (command: GuestCommand, positionMs = 0) => {
-      const shown = playerRef.current;
-      if (!shown?.track) return;
-      const mine = guessOf(shown, command, positionMs);
-      // Back to the start of the same song is no other song, so there is nothing to wait for.
-      if (command !== 'previous') setGuess(mine);
+      const { player: shown, reported: was } = latest.current;
+      if (!shown?.track || !was) return;
+      const mine = guessOf(shown, was, command, positionMs);
+      setGuess(mine);
       setIsSkipping(command === 'next');
       setProblem(null);
       api.control(command, shown.track.uri, positionMs).catch((err: unknown) => {
@@ -137,7 +160,9 @@ export function useGuestControl(
       isSkipping,
       problem,
       toggle: () => act(isPlaying ? 'pause' : 'resume'),
-      next: () => act('next'),
+      next: () => {
+        if (!isSkipping) act('next');
+      },
       previous: () => act('previous'),
       seek: (positionMs) => act('seek', Math.round(positionMs)),
     },

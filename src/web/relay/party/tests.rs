@@ -503,7 +503,24 @@ async fn guests_control_the_music_only_if_the_host_lets_them() {
     assert_eq!(ann.post("act", next).await.0, StatusCode::OK);
     assert_eq!(told(), []);
     let next = json!({ "do": "control", "what": "next", "track_uri": "spotify:track:Second" });
-    assert_eq!(ann.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(ann.post("act", next.clone()).await.0, StatusCode::OK);
+    assert_eq!(told(), [PlayerCommand::Next]);
+
+    // Whoever went back may skip the same song again at once.
+    let previous = json!({
+        "do": "control", "what": "previous", "track_uri": "spotify:track:Second",
+    });
+    assert_eq!(sam.post("act", previous).await.0, StatusCode::OK);
+    assert_eq!(sam.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(told(), [PlayerCommand::Previous, PlayerCommand::Next]);
+
+    // The relay cuts long addresses, which only local files have.
+    let title = "%D0%9F".repeat(60);
+    host.play(&title).await;
+    let next = json!({
+        "do": "control", "what": "next", "track_uri": format!("spotify:track:{title}"),
+    });
+    assert_eq!(sam.post("act", next).await.0, StatusCode::OK);
     assert_eq!(told(), [PlayerCommand::Next]);
 
     // The queue of a party is not a Jam's.
@@ -1120,6 +1137,7 @@ fn only_changes_are_news() {
     let was = room(10_000, 1_000_000);
     assert!(was.still_shows(&room(70_500, 1_060_000)));
     assert!(!was.still_shows(&room(20_000, 1_060_000)), "a seek");
+    assert!(!was.still_shows(&room(70_700, 1_060_000)), "a small one");
     let mut paused = room(10_100, 1_060_000);
     paused.player.is_paused = true;
     assert!(!was.still_shows(&paused));

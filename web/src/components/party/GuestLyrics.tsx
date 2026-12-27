@@ -8,16 +8,14 @@ import { LyricsIcon } from '@/components/playerIcons';
 import { ROOM_BUTTON } from '@/components/room/buttons';
 import { GuestProgress, GuestTransport } from '@/components/party/GuestPlayer';
 import { SettingsStepper } from '@/components/settings/primitives';
-import type { GuestControl } from '@/hooks/useGuestControl';
+import type { GuestControl, ShownPlayer } from '@/hooks/useGuestControl';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { LYRICS_SIZES, stepSize, updateLyricsPrefs, useLyricsPrefs } from '@/lib/lyricsPrefs';
 import { PartyApiError } from '@/lib/partyApi';
 import { guestPositionMs, type PartyGuestApi } from '@/lib/partyGuest';
 import { cn } from '@/lib/utils';
-import type { PartyGuestRoom } from '@/types/party';
 import type { TrackLyrics } from '@/types/player';
 
-type GuestPlayer = PartyGuestRoom['player'];
 
 const HEADER_BUTTON =
   'tactile-press-icon inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-white/10';
@@ -30,7 +28,7 @@ export function GuestLyrics({
   awayReason,
 }: {
   api: PartyGuestApi;
-  player: GuestPlayer;
+  player: ShownPlayer;
   control: GuestControl;
   field: string;
   awayReason: string | null;
@@ -135,8 +133,8 @@ export function GuestLyrics({
 }
 
 /** Where the song is by the clock of the party, which is `ahead` of this phone, and when that was. */
-const reportOf = (player: GuestPlayer, ahead: number) => ({
-  positionMs: guestPositionMs(player, Date.now() + ahead),
+const reportOf = (player: ShownPlayer, ahead: number) => ({
+  positionMs: guestPositionMs(player, Date.now() + (player.is_guess ? 0 : ahead)),
   positionAt: performance.now(),
 });
 
@@ -149,7 +147,7 @@ function SongWords({
 }: {
   api: PartyGuestApi;
   uri: string;
-  player: GuestPlayer;
+  player: ShownPlayer;
   onRetry: () => void;
 }) {
   const [result, setResult] = useState<{
