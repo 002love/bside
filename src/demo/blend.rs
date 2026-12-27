@@ -56,11 +56,21 @@ impl DemoBlend {
                     love if love >= most * 0.35 => Some(BlendReason::PlaysArtist),
                     _ => None,
                 };
-                let people = people.iter().zip(&likes);
+                let mut attributed: Vec<(f64, usize, BlendReason)> = people
+                    .iter()
+                    .zip(&likes)
+                    .filter_map(|(&person, likes)| {
+                        let love = likes[track];
+                        Some((love, person, reason(love)?))
+                    })
+                    .collect();
+                // Weakest on the left, who likes it most on the right, like Spotify's own order.
+                attributed.sort_by(|a, b| a.0.total_cmp(&b.0));
                 DemoBlendSong {
                     track,
-                    people: people
-                        .filter_map(|(&person, likes)| Some((person, reason(likes[track])?)))
+                    people: attributed
+                        .into_iter()
+                        .map(|(_, person, because)| (person, because))
                         .collect(),
                 }
             })

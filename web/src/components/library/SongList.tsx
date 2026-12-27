@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { Clock3, Ellipsis } from 'lucide-react';
-import { BlendFaces } from '@/components/library/blend/BlendFaces';
+import { BlendFaces, BlendFacesSheet } from '@/components/library/blend/BlendFaces';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { FaceStack } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
@@ -268,6 +268,7 @@ export function SongList({
   const { open, selfUri } = useLibraryNav();
   const { isPlaying, isSong, playSong } = usePlay();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
+  const [blendedSong, setBlendedSong] = useState<Song | null>(null);
   const onWait = useWaitingRows(onNeed);
   const [now] = useState(Date.now);
   const kind: RowKind = layout !== 'short' ? layout : hasArtists ? 'found' : 'ranked';
@@ -376,6 +377,7 @@ export function SongList({
                   onPlay={handlePlay}
                   onMenu={handleMenu}
                   onOpen={open}
+                  onInspectBlend={kind === 'blend' ? setBlendedSong : undefined}
                   selfUri={selfUri}
                 />
               );
@@ -395,6 +397,9 @@ export function SongList({
         </>
       )}
       {dragged && <SongDragLabel name={dragged.name} labelRef={labelRef} />}
+      {kind === 'blend' && (
+        <BlendFacesSheet song={blendedSong} onClose={() => setBlendedSong(null)} />
+      )}
       {contextMenu}
     </div>
   );
@@ -503,6 +508,7 @@ interface SongRowProps {
   onPlay: (song: Song) => void;
   onMenu: (event: MouseEvent, song: Song) => void;
   onOpen: (uri: string) => void;
+  onInspectBlend?: (song: Song) => void;
   selfUri: string | null;
 }
 
@@ -521,6 +527,7 @@ const SongRow = memo(function SongRow({
   onPlay,
   onMenu,
   onOpen,
+  onInspectBlend,
   selfUri,
 }: SongRowProps) {
   const canPlay = canPlaySong(song);
@@ -644,7 +651,10 @@ const SongRow = memo(function SongRow({
             tuning === 'main' ? 'hidden @min-[480px]/songs:flex' : 'flex',
           )}
         >
-          <BlendFaces people={song.blended_for ?? []} />
+          <BlendFaces
+            people={song.blended_for ?? []}
+            onInspect={onInspectBlend ? () => onInspectBlend(song) : undefined}
+          />
         </span>
       ) : (
         <span
