@@ -55,6 +55,8 @@ export interface EmbedSettingsResponse {
   api_token_source: ApiTokenSource;
   api_token_preview: string | null;
   default_relay_url: string | null;
+  /** The demo's fallback for Jams only, when no shared relay is configured. */
+  demo_jam_relay_url?: string;
   relay: RelayStatus;
 }
 

@@ -2136,15 +2136,16 @@ async fn cached_response_bypasses_a_busy_reader_pool() {
 
     let path = make_temp_db_path("busy_reader_cache");
     let pool = Arc::new(ReadPool::new(&path));
+    let headers = axum::http::HeaderMap::new();
     let uri = "/api/overview".parse::<axum::http::Uri>().unwrap();
-    cached_json(pool.clone(), uri.clone(), None, |_| Ok(42))
+    cached_json(pool.clone(), uri.clone(), &headers, None, |_| Ok(42))
         .await
         .unwrap();
 
     let readers = pool.hold_all_readers();
     let response = tokio::time::timeout(
         Duration::from_secs(2),
-        cached_json(pool.clone(), uri, None, |_| -> anyhow::Result<i32> {
+        cached_json(pool.clone(), uri, &headers, None, |_| -> anyhow::Result<i32> {
             panic!("cache hit ran the database query")
         }),
     )
@@ -2157,6 +2158,57 @@ async fn cached_response_bypasses_a_busy_reader_pool() {
     assert_eq!(body, "42");
     drop(readers);
     drop(pool);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_question_at_once_is_one_query() {
+    use super::api::query::{ReadPool, cached_json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let path = make_temp_db_path("one_query");
+    let writer = Database::open(&path).unwrap();
+    let pool = Arc::new(ReadPool::new(&path));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let ask = || {
+        let (pool, runs) = (pool.clone(), runs.clone());
+        tokio::spawn(async move {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, "br, gzip;q=0.8".parse().unwrap());
+            let uri = "/api/overview".parse().unwrap();
+            let response = cached_json(pool, uri, &headers, None, move |_| {
+                let run = runs.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(format!("{run}").repeat(5_000))
+            })
+            .await
+            .unwrap();
+            assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+            let body = axum::body::to_bytes(response.into_body(), 10_000).await.unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&body[..]), &mut text)
+                .unwrap();
+            assert_eq!(text.len(), 5_002);
+            text.as_bytes()[1]
+        })
+    };
+
+    // Whoever asked first closes the page. The others still get the answer of that query.
+    let first = ask();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let others = [ask(), ask(), ask()];
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    first.abort();
+    // A question asked after a write is not answered with what was there before it.
+    writer.set_setting_json("changed", &true).unwrap();
+    let after_write = ask();
+    for other in others {
+        assert_eq!(other.await.unwrap(), b'0');
+    }
+    assert_eq!(after_write.await.unwrap(), b'1');
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+    drop((pool, writer));
     let _ = std::fs::remove_file(path);
 }
 

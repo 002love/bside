@@ -97,6 +97,7 @@ pub trait LibrarySource: Send + Sync {
     /// What `entries` do not know. The library is shown without it if it does not come.
     fn looks(&self) -> Answer<'_, PlaylistLooks>;
     fn saved(&self) -> Answer<'_, Saved>;
+    fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>>;
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails>;
     /// All rows of a playlist, or of Liked Songs with the latest first.
     fn rows(&self, uri: String) -> Answer<'_, Vec<Row>>;
@@ -139,13 +140,15 @@ pub trait LibrarySource: Send + Sync {
     fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard>;
     fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()>;
     /// Lets its songs flow into each other, or no longer.
-    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()>;
+    fn mix_playlist(&self, uri: String, is_mixed: bool, is_blend: bool) -> Answer<'_, ()>;
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()>;
     /// To the end of the playlist.
     fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()>;
     fn remove_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()>;
     /// In front of another row, or to the end.
     fn move_row(&self, uri: String, row: Row, before: Option<Row>) -> Answer<'_, ()>;
+    /// All rows of the playlist, in the order they are to have.
+    fn arrange_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()>;
 
     /// Folders, their order or pins are different now. They are bside's own, so Spotify never
     /// hears of it.
@@ -206,6 +209,7 @@ pub struct LibraryHub {
     playlists: Remembered<String, PlaylistDetails>,
     rows: Remembered<String, Vec<Row>>,
     blends: Remembered<String, Blend>,
+    stations: Remembered<String, Vec<String>>,
     held: HeldSongs,
     artists: Remembered<String, ArtistDetails>,
     releases: Remembered<(String, ReleaseGroup, usize, usize), Page<AlbumCard>>,
@@ -236,6 +240,7 @@ impl LibraryHub {
                 |blend| if blend.stories.is_empty() { 5 * MINUTE } else { HOUR },
                 50,
             ),
+            stations: Remembered::new(|_| 5 * MINUTE, 50),
             held: HeldSongs::default(),
             artists: Remembered::new(|_| HOUR, 200),
             releases: Remembered::new(|_| HOUR, 200),
@@ -354,13 +359,20 @@ impl LibraryHub {
         Ok((*playlist.value).clone())
     }
 
-    /// The page loads the entire collection before showing its first songs. The periodic
-    /// sync can still be behind, so use its snapshot only when the collection isn't loaded.
-    pub(crate) fn liked_track_uris(&self, db: &Database) -> anyhow::Result<HashSet<String>> {
-        match self.rows.current_or_guess(&LIKED_SONGS_URI.to_string()) {
-            Some(rows) => Ok(rows.iter().map(|row| row.uri.clone()).collect()),
-            None => db.liked_track_uris(),
-        }
+    /// The ones among `uris` that are in Liked Songs. The page loads the entire collection before
+    /// showing its first songs. The periodic sync can still be behind, so its snapshot only counts
+    /// while the collection isn't loaded.
+    pub(crate) fn liked_among(
+        &self,
+        db: &Database,
+        uris: &[String],
+    ) -> anyhow::Result<HashSet<String>> {
+        let Some(rows) = self.rows.current_or_guess(&LIKED_SONGS_URI.to_string()) else {
+            return db.liked_among(uris);
+        };
+        let asked: HashSet<&String> = uris.iter().collect();
+        let liked = rows.iter().map(|row| &row.uri);
+        Ok(liked.filter(|uri| asked.contains(uri)).cloned().collect())
     }
 
     /// A part of a playlist or of Liked Songs.
@@ -386,6 +398,39 @@ impl LibraryHub {
             offset,
             total: rows.len(),
         })
+    }
+
+    pub async fn radio(&self, station: &str) -> Result<model::Radio, LibraryError> {
+        let Some(seed) = station.strip_prefix("spotify:station:") else {
+            return Err(LibraryError::InvalidInput("This is not a Spotify station"));
+        };
+        let seed = format!("spotify:{seed}");
+        let is_song = seed.starts_with("spotify:track:");
+        check_uri(&seed, if is_song { "track" } else { "playlist" })?;
+        self.connected().await?;
+        let ask = || self.ask(self.source.radio_tracks(station.to_string()));
+        let uris = self.stations.get(station.to_string(), ask).await?.value;
+        if uris.is_empty() {
+            return Err(ServiceError::NotFound.into());
+        }
+        let mut wanted: BTreeSet<_> = uris.iter().cloned().collect();
+        if is_song {
+            wanted.insert(seed.clone());
+        }
+        let (known, playlist) = tokio::join!(self.known_songs(&wanted), async {
+            if is_song { None } else { self.playlist(&seed).await.ok() }
+        });
+        let known = known?;
+        let songs: Vec<_> = uris.iter().filter_map(|uri| known.get(uri).cloned()).collect();
+        let first = songs.first().ok_or(ServiceError::NotFound)?;
+        let source = playlist.map(|p| (p.card.name, p.card.image_url))
+            .or_else(|| known.get(&seed).map(|s| (s.name.clone(), s.cover_url.clone())));
+        let (name, image_url) = source.map_or_else(
+            || ("Radio".to_string(), None),
+            |(name, image)| (format!("{name} Radio"), image),
+        );
+        let image_url = image_url.or_else(|| first.cover_url.clone());
+        Ok(model::Radio { name, image_url, songs })
     }
 
     pub async fn blend(&self, uri: &str) -> Result<Blend, LibraryError> {
@@ -499,6 +544,7 @@ impl LibraryHub {
         self.playlists.clear();
         self.rows.clear();
         self.blends.clear();
+        self.stations.clear();
         self.held.clear();
         self.artists.clear();
         self.releases.clear();

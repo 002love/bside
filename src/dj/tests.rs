@@ -290,6 +290,24 @@ async fn a_talk_is_over_after_a_night() {
 }
 
 #[tokio::test]
+async fn a_mood_survives_reopening_a_database_from_before_dj() {
+    let db = TempDb::new("before-dj");
+    // Older databases have all the migration flags, but neither of these tables.
+    Database::open(&db.0)
+        .unwrap()
+        .conn
+        .execute_batch("DROP TABLE mood_pictures; DROP TABLE library_pages;")
+        .unwrap();
+
+    let (first, _) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    let (saved, _) = first.save_mood(form("Rain")).await.expect("save without a picture");
+    let (reopened, _) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    assert_eq!(reopened.view().await.unwrap().moods[0], saved);
+    reopened.delete_mood(&saved.id).await.unwrap();
+    Database::open(&db.0).unwrap().forget_library_pages().unwrap();
+}
+
+#[tokio::test]
 async fn moods_can_be_made_changed_and_deleted() {
     let db = TempDb::new("moods");
     let (hub, _) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);

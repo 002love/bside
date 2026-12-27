@@ -65,7 +65,8 @@ export function useSungLine(
 
   useEffect(() => {
     if (!isRunning || cues.length === 0) return;
-    const timer = window.setInterval(() => {
+    let timer: number | null = null;
+    const tick = () => {
       const { baseMs, anchorKey: currentAnchorKey } = reportedRef.current;
       const index = findActiveLyricIndex(cues, getPositionMs());
       setTicked((prev) =>
@@ -78,8 +79,41 @@ export function useSungLine(
           ? prev
           : { cues, baseMs, anchorKey: currentAnchorKey, offsetMs, index },
       );
-    }, TICK_MS);
-    return () => window.clearInterval(timer);
+    };
+    const stop = () => {
+      if (timer != null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (timer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      timer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        tick();
+      }, TICK_MS);
+    };
+    start();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else {
+        tick();
+        start();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [isRunning, cues, offsetMs, getPositionMs]);
 
   const onLineRef = useRef(onLine);

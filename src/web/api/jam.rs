@@ -31,7 +31,8 @@ use crate::web::router::AppState;
 type Failure = (StatusCode, Json<ApiError>);
 type Answer = Result<Json<JamState>, Failure>;
 
-const MAX_COMMAND_BYTES: usize = 16 * 1024;
+/// As much as everywhere else: the order of a long playlist can be told as well.
+const MAX_COMMAND_BYTES: usize = 2 * 1024 * 1024;
 /// How long a button waits for our own Spotify to do what the room does.
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(4);
 

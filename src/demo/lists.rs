@@ -3,11 +3,13 @@
 //! The catalog never changes, so this keeps the lists that do. The public demo is one for all of
 //! its visitors: some time after the last change everything is as it was in the beginning.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::blend::DemoBlend;
 use super::dataset::{Catalog, HISTORY_DAYS, OWNER, SHARED_PLAYLIST};
+use super::rng::{Rng, fnv1a};
 use crate::spotify::ServiceError;
 
 const STARTS_OVER_AFTER: Duration = Duration::from_secs(30 * 60);
@@ -32,7 +34,6 @@ pub struct OwnList {
     pub in_catalog: Option<usize>,
     pub added_at_ms: i64,
     pub rows: Vec<ListRow>,
-    pub is_mixed: bool,
 }
 
 pub struct State {
@@ -42,6 +43,7 @@ pub struct State {
     pub liked: Vec<(usize, i64)>,
     /// Albums, artists and playlists of others that were kept or taken out here, the latest first.
     kept: Vec<(String, bool)>,
+    mixed: HashSet<String>,
     next_id: usize,
     changed_at: Option<Instant>,
     /// How often everything started over.
@@ -101,6 +103,26 @@ impl OwnLists {
         Some(list.rows.iter().map(|row| row.track).collect())
     }
 
+    /// The page and the player use the same selection from the seed's genres.
+    pub fn radio(&self, station: &str) -> Option<Vec<usize>> {
+        let seed = format!("spotify:{}", station.strip_prefix("spotify:station:")?);
+        let cat = &self.cat;
+        let seeds = if let Some(track) = cat.track_by_uri(&seed) {
+            vec![track]
+        } else if let Some(tracks) = self.tracks(&seed) {
+            tracks
+        } else {
+            let playlist = cat.playlists.iter().find(|p| p.uri == seed && p.public && p.owner != OWNER)?;
+            playlist.tracks.clone()
+        };
+        let genre = |i: usize| cat.artists[cat.tracks[i].artist].genre;
+        let genres: HashSet<_> = seeds.into_iter().map(genre).collect();
+        let mut tracks: Vec<_> = (0..cat.tracks.len()).filter(|&i| genres.contains(&genre(i))).collect();
+        Rng::new(fnv1a(station)).shuffle(&mut tracks);
+        tracks.truncate(50);
+        (!tracks.is_empty()).then_some(tracks)
+    }
+
     pub fn liked(&self) -> Vec<usize> {
         self.read().liked.iter().map(|(track, _)| *track).collect()
     }
@@ -150,7 +172,6 @@ impl OwnLists {
             in_catalog: None,
             added_at_ms: now_ms(),
             rows: Vec::new(),
-            is_mixed: false,
         };
         state.lists.insert(0, list.clone());
         Ok(list)
@@ -162,21 +183,30 @@ impl OwnLists {
     }
 
     pub fn mix(&self, uri: &str, is_mixed: bool) -> Result<(), ServiceError> {
-        self.change().list(uri)?.is_mixed = is_mixed;
+        let mut state = self.change();
+        if self.blend(uri).is_none() {
+            state.list(uri)?;
+        }
+        if is_mixed {
+            state.mixed.insert(uri.to_string());
+        } else {
+            state.mixed.remove(uri);
+        }
         Ok(())
     }
 
-    /// Whether the songs of an own playlist flow into each other. Nobody can switch the others.
+    /// Mix is available on own playlists and Blends.
     pub fn is_mixed(&self, uri: &str) -> Option<bool> {
         let state = self.read();
-        let list = state.lists.iter().find(|list| list.uri == uri)?;
-        Some(list.is_mixed)
+        (self.blend(uri).is_some() || state.lists.iter().any(|list| list.uri == uri))
+            .then(|| state.mixed.contains(uri))
     }
 
     pub fn delete(&self, uri: &str) -> Result<(), ServiceError> {
         let mut state = self.change();
         state.list(uri)?;
         state.lists.retain(|list| list.uri != uri);
+        state.mixed.remove(uri);
         Ok(())
     }
 
@@ -222,6 +252,13 @@ impl OwnLists {
         Ok(())
     }
 
+    pub fn arrange(&self, uri: &str, row_ids: &[&str]) -> Result<(), ServiceError> {
+        let mut state = self.change();
+        let place = |row: &ListRow| row_ids.iter().position(|id| *id == row.row_id);
+        state.list(uri)?.rows.sort_by_key(|row| place(row).unwrap_or(row_ids.len()));
+        Ok(())
+    }
+
     /// As if nobody had been here for long. `false` if there is nothing to start over.
     #[cfg(test)]
     pub fn make_old(&self) -> bool {
@@ -238,6 +275,7 @@ impl State {
             lists: Vec::new(),
             liked: Vec::new(),
             kept: Vec::new(),
+            mixed: HashSet::new(),
             next_id: 0,
             changed_at: None,
             round: 0,
@@ -250,6 +288,7 @@ impl State {
         self.round += 1;
         self.changed_at = None;
         self.kept.clear();
+        self.mixed.clear();
         self.fill(cat);
     }
 
@@ -285,7 +324,6 @@ impl State {
                     in_catalog: Some(index),
                     added_at_ms: days_ago(cat, 30 + 11 * index as i64),
                     rows: rows.collect(),
-                    is_mixed: false,
                 }
             })
             .collect();

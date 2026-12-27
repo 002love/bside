@@ -14,6 +14,7 @@ use librespot_protocol::signal_model::Signal;
 use protobuf::{Message, MessageField};
 use serde_json::{Value, json};
 
+use super::extensions::fetch_is_mixed;
 use super::models::{NamedUri, playlist_id_from_uri};
 use super::playlists::Row;
 use super::realtime::percent_encode_path_segment;
@@ -103,7 +104,7 @@ pub async fn create_playlist(session: &Session, name: &str) -> Result<PlaylistCa
 }
 
 pub async fn rename_playlist(session: &Session, uri: &str, name: &str) -> Result<(), ServiceError> {
-    change_playlist(session, uri, renamed(name)).await
+    change_playlist(session, uri, vec![renamed(name)]).await
 }
 
 /// What Spotify's own apps do to delete one. It can be brought back on spotify.com for 90 days.
@@ -112,13 +113,13 @@ pub async fn delete_playlist(session: &Session, uri: &str) -> Result<(), Service
 }
 
 pub async fn add_songs(session: &Session, uri: &str, songs: &[String]) -> Result<(), ServiceError> {
-    change_playlist(session, uri, added_last(songs)).await
+    change_playlist(session, uri, vec![added_last(songs)]).await
 }
 
 /// Every row needs its `row_id`.
 pub async fn remove_rows(session: &Session, uri: &str, rows: &[Row]) -> Result<(), ServiceError> {
     let rows = rows.iter().map(row_key).collect::<Result<_, _>>()?;
-    change_playlist(session, uri, removed(rows)).await
+    change_playlist(session, uri, vec![removed(rows)]).await
 }
 
 /// To the end if there is no row to go before. Both rows need their `row_id`.
@@ -128,20 +129,42 @@ pub async fn move_row(
     row: &Row,
     before: Option<&Row>,
 ) -> Result<(), ServiceError> {
-    change_playlist(session, uri, moved(row, before)?).await
+    change_playlist(session, uri, vec![moved(row, before)?]).await
+}
+
+/// Puts all rows into the order they have here. Every row needs its `row_id`.
+pub async fn arrange_rows(session: &Session, uri: &str, rows: &[Row]) -> Result<(), ServiceError> {
+    change_playlist(session, uri, arranged(rows)?).await
 }
 
 /// Lets the songs of a playlist flow into each other, or no longer.
-pub async fn mix_playlist(session: &Session, uri: &str, is_mixed: bool) -> Result<(), ServiceError> {
+pub async fn mix_playlist(
+    session: &Session,
+    uri: &str,
+    is_mixed: bool,
+    is_blend: bool,
+) -> Result<(), ServiceError> {
     // Without the lens Spotify answers that there is nothing to change.
     let path = format!("{}/signals?spotify-apply-lenses=mix", playlist_path(uri)?);
     send_change(session, &path, protobuf(&mixing(is_mixed))?).await?;
+    if is_blend {
+        // Spotify can acknowledge a signal without applying it. Allow a short delay
+        // for the new state to reach the metadata service. Never repeat the write.
+        let read = async || fetch_is_mixed(session, uri).await
+            .map_err(|err| ServiceError::NoAnswer(err.to_string()));
+        if read().await? != is_mixed {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if read().await? != is_mixed {
+                return Err(ServiceError::NotAllowed);
+            }
+        }
+    }
     Ok(())
 }
 
-async fn change_playlist(session: &Session, uri: &str, op: Op) -> Result<(), ServiceError> {
+async fn change_playlist(session: &Session, uri: &str, ops: Vec<Op>) -> Result<(), ServiceError> {
     let path = format!("{}/changes", playlist_path(uri)?);
-    send_change(session, &path, protobuf(&changes(op))?).await?;
+    send_change(session, &path, protobuf(&changes(ops))?).await?;
     Ok(())
 }
 
@@ -155,7 +178,7 @@ fn playlist_path(uri: &str) -> Result<String, ServiceError> {
 async fn change_library(session: &Session, op: Op) -> Result<(), ServiceError> {
     let user = percent_encode_path_segment(&session.username());
     let path = format!("/playlist/v2/user/{user}/rootlist/changes");
-    send_change(session, &path, protobuf(&changes(op))?).await?;
+    send_change(session, &path, protobuf(&changes(vec![op]))?).await?;
     Ok(())
 }
 
@@ -177,10 +200,11 @@ fn protobuf(message: &impl Message) -> Result<Payload, ServiceError> {
         .map_err(|err| ServiceError::Unreadable(err.to_string()))
 }
 
-fn changes(op: Op) -> ListChanges {
+/// Spotify makes all of them or none.
+fn changes(ops: Vec<Op>) -> ListChanges {
     ListChanges {
         deltas: vec![Delta {
-            ops: vec![op],
+            ops,
             info: from_web_player(),
             ..Default::default()
         }],
@@ -274,6 +298,12 @@ fn moved(row: &Row, before: Option<&Row>) -> Result<Op, ServiceError> {
     Ok(op)
 }
 
+/// All of them go to the end, one after the other. In a single move they would keep the order they
+/// have among themselves, whatever the order they are named in.
+fn arranged(rows: &[Row]) -> Result<Vec<Op>, ServiceError> {
+    rows.iter().map(|row| moved(row, None)).collect()
+}
+
 fn op_of(kind: op::Kind) -> Op {
     let mut op = Op::new();
     op.set_kind(kind);
@@ -328,14 +358,19 @@ mod tests {
     }
 
     /// Spotify only sees the bytes, so what they say is what counts.
-    fn sent(op: Op) -> Op {
-        let bytes = changes(op).write_to_bytes().expect("bytes");
+    fn sent_all(ops: Vec<Op>) -> Vec<Op> {
+        let bytes = changes(ops).write_to_bytes().expect("bytes");
         let sent = ListChanges::parse_from_bytes(&bytes).expect("changes");
         assert_eq!(sent.deltas.len(), 1);
         let delta = &sent.deltas[0];
         assert_eq!(delta.info.source.client(), source_info::Client::WEBPLAYER);
-        assert_eq!(delta.ops.len(), 1);
-        delta.ops[0].clone()
+        delta.ops.clone()
+    }
+
+    fn sent(op: Op) -> Op {
+        let ops = sent_all(vec![op]);
+        assert_eq!(ops.len(), 1);
+        ops[0].clone()
     }
 
     #[test]
@@ -414,6 +449,13 @@ mod tests {
         assert!(!op.mov.has_add_last());
         let op = sent(moved(&first, None).expect("move"));
         assert!(op.mov.add_last() && op.mov.add_before_item.is_none());
+
+        let ops = sent_all(arranged(&[second.clone(), first.clone()]).expect("order"));
+        assert!(ops.iter().all(|op| op.kind() == op::Kind::MOV && op.mov.add_last()));
+        let moved: Vec<Vec<&str>> =
+            ops.iter().map(|op| op.mov.items.iter().map(Item::uri).collect()).collect();
+        assert_eq!(moved, [["spotify:track:b"], ["spotify:track:a"]]);
+        assert!(arranged(&[first.clone(), row("spotify:track:a", None)]).is_err());
 
         // Without an id it would be every copy of the song.
         assert!(row_key(&row("spotify:track:a", None)).is_err());

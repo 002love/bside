@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 const DURATION_MS = 650;
 const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const STAGGER_MS = 35;
@@ -9,6 +11,16 @@ export function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
 }
+
+function watchReducedMotion(onChange: () => void): () => void {
+  const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  media?.addEventListener?.('change', onChange);
+  return () => media?.removeEventListener?.('change', onChange);
+}
+
+/** The same for components, also when the system setting changes. */
+export const useReducedMotion = (): boolean =>
+  useSyncExternalStore(watchReducedMotion, prefersReducedMotion, () => false);
 
 /** How far a glide that is still going on has moved the element away from its place. */
 function offsetNow(el: HTMLElement): number {

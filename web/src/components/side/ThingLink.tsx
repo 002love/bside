@@ -1,4 +1,6 @@
 import { Fragment, type KeyboardEvent, type ReactNode } from 'react';
+import { askAhead } from '@/components/library/askAhead';
+import type { Glimpse } from '@/components/library/glimpse';
 import { thingKeyOf } from '@/hooks/useAppRouter';
 import { cn } from '@/lib/utils';
 import type { PlayerNamedUri } from '@/types/player';
@@ -9,12 +11,15 @@ import type { PlayerNamedUri } from '@/types/player';
  */
 export function ThingLink({
   uri,
+  known,
   onOpen,
   title,
   className,
   children,
 }: {
   uri: string | null | undefined;
+  /** What its page can begin with. */
+  known?: Glimpse;
   onOpen?: (uri: string) => void;
   title?: string;
   className?: string;
@@ -31,6 +36,7 @@ export function ThingLink({
       role="link"
       tabIndex={0}
       title={title}
+      onPointerDown={(event) => askAhead(uri, event, known)}
       onClick={() => onOpen(uri)}
       onKeyDown={handleKey}
       className={cn(
@@ -52,11 +58,16 @@ export function SongTitleLink({
   track,
   onOpen,
 }: {
-  track: { name: string; album: PlayerNamedUri | null };
+  track: { name: string; album: PlayerNamedUri | null; cover_url?: string | null };
   onOpen?: (uri: string) => void;
 }) {
+  const { album, cover_url: imageUrl } = track;
   return (
-    <ThingLink uri={withPage(track.album)} onOpen={onOpen}>
+    <ThingLink
+      uri={withPage(album)}
+      known={album ? { name: album.name, imageUrl } : undefined}
+      onOpen={onOpen}
+    >
       {track.name}
     </ThingLink>
   );
@@ -76,7 +87,7 @@ export function ArtistLinks({
       {track.artists.map((artist, index) => (
         <Fragment key={artist.uri || index}>
           {index > 0 && ', '}
-          <ThingLink uri={withPage(artist)} onOpen={onOpen}>
+          <ThingLink uri={withPage(artist)} known={artist} onOpen={onOpen}>
             {artist.name}
           </ThingLink>
         </Fragment>

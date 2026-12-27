@@ -14,6 +14,7 @@ export interface Adder {
 export interface QueuedSong {
   /** Stays with the song when others before it are gone. */
   key: string;
+  orderIndex?: number;
   uri: string;
   name: string;
   artist: string;
@@ -115,6 +116,7 @@ export function queueParts({
     const isQueued = index < queued;
     return {
       key: isQueued && item.queue_id ? `q:${item.queue_id}` : keyOf(item.uri),
+      orderIndex: isQueued ? undefined : item.order_index,
       uri: item.uri,
       name: item.name,
       artist: item.artist_name,

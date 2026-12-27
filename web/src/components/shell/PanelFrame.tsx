@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { memo, useRef, type ReactNode } from 'react';
 import { PanelEdge } from '@/components/shell/PanelEdge';
 import { PanelOver } from '@/components/shell/PanelOver';
 import {
@@ -25,7 +25,7 @@ export interface PanelFrameProps {
   onCloseLeft: () => void;
   /** The panel on the right, next to the page. */
   right: ReactNode;
-  /** The same over the page, or over the fullscreen player. */
+  /** The same over the page. */
   rightOver: ReactNode;
   onCloseRight: () => void;
   /** Above the page: the bar of a phone, the search field. */
@@ -42,7 +42,7 @@ export interface PanelFrameProps {
  * Puts the parts of the app into the window: a panel on each side and the page in between. The parts
  * do not know where they are, so that another frame can put them somewhere else.
  */
-export function PanelFrame({
+export const PanelFrame = memo(function PanelFrame({
   left,
   isLeftStrip,
   onLeftStripChange,
@@ -185,4 +185,4 @@ export function PanelFrame({
       )}
     </div>
   );
-}
+});

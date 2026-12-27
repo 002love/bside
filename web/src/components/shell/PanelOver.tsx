@@ -1,7 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { PanelSide } from '@/components/shell/panelWidth';
-import { isTypingTarget } from '@/lib/nowPlaying';
-import { whatIsOnTop } from '@/lib/onTop';
+import { usePanelEscape } from '@/components/shell/usePanelEscape';
 import { cn } from '@/lib/utils';
 
 /** A panel over the page. Escape and a press beside it put it away; the player bar stays free. */
@@ -18,20 +17,7 @@ export function PanelOver({
   onClose: () => void;
   children: ReactNode;
 }) {
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      // A field, a dialog or a popover on top of the panel takes this Esc for itself.
-      if (isTypingTarget(event.target)) return;
-      if (whatIsOnTop()) return;
-      event.preventDefault();
-      // The panel is gone before the next one is asked, and that would then go away as well.
-      event.stopImmediatePropagation();
-      onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [onClose]);
+  usePanelEscape(onClose);
 
   return (
     <>
@@ -40,7 +26,7 @@ export function PanelOver({
         aria-label={label}
         style={{ width }}
         className={cn(
-          // To the lyrics and the fullscreen player it is a popover: they leave Esc to it.
+          // To the lyrics it is a popover: they leave Esc to it.
           'bside-popover panel-over absolute inset-y-0 z-[47] overflow-hidden',
           side === 'left'
             ? 'panel-over-left left-0'

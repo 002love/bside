@@ -36,17 +36,23 @@ describe('parseLyricsPrefs', () => {
     expect(parseLyricsPrefs('{"look":"cassette","background":"plaid"}')).toEqual(DEFAULT_LYRICS_PREFS);
   });
 
-  it('remembers the motion setting without changing older layout choices', () => {
-    expect(parseLyricsPrefs('{"look":"record","background":"black"}').mood).toBe('full');
-    expect(parseLyricsPrefs('{"mood":"unknown"}').mood).toBe('full');
-    for (const mood of ['calm', 'off'] as const) {
-      updateLyricsPrefs({ look: 'record', background: 'black', mood });
+  it('remembers what was chosen for the motion', () => {
+    for (const moves of ['full', 'calm', 'off'] as const) {
+      updateLyricsPrefs({ look: 'record', moves });
       expect(parseLyricsPrefs(window.localStorage.getItem('bside:lyrics'))).toMatchObject({
         look: 'record',
-        background: 'black',
-        mood,
+        moves,
       });
     }
+    expect(parseLyricsPrefs('{"moves":"unknown"}').moves).toBeNull();
+  });
+
+  it('takes over what was chosen before, but not a full that nobody may have chosen', () => {
+    expect(parseLyricsPrefs('{"mood":"calm"}').moves).toBe('calm');
+    expect(parseLyricsPrefs('{"mood":"off"}').moves).toBe('off');
+    expect(parseLyricsPrefs('{"mood":"full"}').moves).toBeNull();
+    // Written by this version, next to nothing of the old one.
+    expect(parseLyricsPrefs('{"mood":"full","moves":"full"}').moves).toBe('full');
   });
 
   it('keeps the timing within what can be set', () => {

@@ -77,7 +77,7 @@ impl DemoLibrary {
 
     /// Another account each time the lists start over, so that the folders and pins of the visitors
     /// go as well.
-    fn account_now(&self) -> String {
+    async fn account_now(&self) -> String {
         let (round, liked) = {
             let state = self.lists.read();
             let liked: Vec<usize> = state.liked.iter().map(|(track, _)| *track).collect();
@@ -89,10 +89,15 @@ impl DemoLibrary {
                 .map(|&track| self.cat.tracks[track].uri.clone())
                 .collect();
             let now_ms = chrono::Utc::now().timestamp_millis();
-            let kept = Database::open(&self.db_path)
-                .and_then(|db| db.replace_liked_tracks(&uris, now_ms));
-            if let Err(err) = kept {
-                log::warn!("Could not start the demo over: {err:#}");
+            let db_path = self.db_path.clone();
+            let kept = tokio::task::spawn_blocking(move || {
+                Database::open(&db_path).and_then(|db| db.replace_liked_tracks(&uris, now_ms))
+            })
+            .await;
+            match kept {
+                Ok(Err(err)) => log::warn!("Could not start the demo over: {err:#}"),
+                Err(err) => log::warn!("Could not start the demo over: {err}"),
+                Ok(Ok(())) => {}
             }
         }
         match round {
@@ -377,8 +382,8 @@ impl DemoLibrary {
                 followers: None,
                 collaborators: Vec::new(),
                 collaborator_count: None,
-                is_mixed: None,
-                can_mix: false,
+                is_mixed: self.lists.is_mixed(uri),
+                can_mix: true,
             });
         }
         let index = self.open_playlist(uri)?;
@@ -684,7 +689,7 @@ fn ready<'a, T: Send + 'a>(answer: Result<T, LibraryError>) -> Answer<'a, T> {
 
 impl LibrarySource for DemoLibrary {
     fn account(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(std::future::ready(Some(self.account_now())))
+        Box::pin(async move { Some(self.account_now().await) })
     }
 
     fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {
@@ -701,6 +706,13 @@ impl LibrarySource for DemoLibrary {
 
     fn saved(&self) -> Answer<'_, Saved> {
         ready(Ok(self.read_saved()))
+    }
+
+    fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>> {
+        let tracks = self.lists.radio(&station).map(|indices| {
+            indices.into_iter().map(|i| self.cat.tracks[i].uri.clone()).collect()
+        });
+        ready(tracks.ok_or_else(|| ServiceError::NotFound.into()))
     }
 
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails> {
@@ -810,7 +822,7 @@ impl LibrarySource for DemoLibrary {
         ready(self.lists.rename(&uri, name).map_err(Into::into))
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+    fn mix_playlist(&self, uri: String, is_mixed: bool, _is_blend: bool) -> Answer<'_, ()> {
         ready(self.lists.mix(&uri, is_mixed).map_err(Into::into))
     }
 
@@ -832,6 +844,11 @@ impl LibrarySource for DemoLibrary {
         let before = before.and_then(|row| row.row_id);
         let row_id = row.row_id.unwrap_or_default();
         ready(self.lists.move_row(&uri, &row_id, before.as_deref()).map_err(Into::into))
+    }
+
+    fn arrange_rows(&self, uri: String, rows: Vec<Row>) -> Answer<'_, ()> {
+        let ids: Vec<&str> = rows.iter().filter_map(|row| row.row_id.as_deref()).collect();
+        ready(self.lists.arrange(&uri, &ids).map_err(Into::into))
     }
 
     fn arranged(&self) {

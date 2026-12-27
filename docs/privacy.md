@@ -19,6 +19,7 @@ Everything bside records lives in one directory on your machine:
 | `bside.log` | Output of the background service |
 | `relay.db` | Only if you run `bside relay`: the latest state of every card on it, and the key it signs party codes with |
 
+- On the computer bside runs on, the desktop app or your browser also keeps the pages you opened last, so that they are there at once the next time: your library, playlists, albums, artists, history and statistics. That is 6 MB at most, and nothing older than 30 days. Searches and your talk with the DJ are not among them, and browsers on other devices keep nothing. Signing out or locking the dashboard deletes all of it, and so does clearing the site data in your browser.
 - Override the locations with `--cache-dir <DIR>` and `--db <PATH>`. `bside service install` writes them into the service definition. The desktop app always uses the defaults, so it shares data with the CLI.
 - To sign out, use the dashboard's account menu (it deletes `credentials.json`) or delete the file yourself. To erase your history, delete `history.db`.
 
@@ -52,7 +53,7 @@ If you connect the desktop app to [the bside on your server](docker.md#one-histo
 
 ### Lyrics
 
-When **Moves with the song** is on and your device allows motion, opening the fullscreen player or lyrics requests timing, loudness, notes and track descriptions from Spotify for the current song and the next one in the queue. The live preview in Settings can also request these details. The effects use that data without recording any sound. You can turn them off in **Settings → Lyrics**.
+When **Moves with the song** is set to **Full** or **Calm**, opening the fullscreen player or lyrics requests timing, loudness, notes and track descriptions from Spotify for the current song and the next one in the queue. The live preview in Settings can also request these details. The effects use that data without recording any sound. Choose **Off** in **Settings → Lyrics** to stop that.
 
 Lyrics come from Spotify. If you open them, or their page in the settings while music plays, and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. While lyrics are open it does the same for the next song in the queue, so that they are there when it starts. LRCLIB also sees your IP address and which version of bside you have.
 

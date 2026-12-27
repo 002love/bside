@@ -4,7 +4,7 @@
 //! If it worked, bside takes it over into what it remembers instead of reading everything again;
 //! if it did not, or nobody knows, what it remembers is forgotten and read again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -219,6 +219,15 @@ impl LibraryHub {
         Ok((all.into_iter().take(limit).collect(), total))
     }
 
+    /// All songs of a playlist in its order, without those of which it is known that they do not
+    /// play.
+    pub async fn songs_to_play(&self, uri: &str) -> Result<Vec<String>, LibraryError> {
+        let (mut songs, _) = self.playable_songs(uri, usize::MAX).await?;
+        let known = self.songs.lock().expect("library songs");
+        songs.retain(|uri| known.get(uri).is_none_or(|song| song.playable));
+        Ok(songs)
+    }
+
     /// The own playlists with the song in them.
     pub async fn holding(&self, song_uri: &str) -> Result<Vec<String>, LibraryError> {
         check_uri(song_uri, "track").or_else(|_| check_uri(song_uri, "episode"))?;
@@ -313,11 +322,12 @@ impl LibraryHub {
     /// Turns Mix on or off.
     pub async fn mix_playlist(&self, uri: &str, is_mixed: bool) -> Result<(), LibraryError> {
         // Spotify also says yes to those who may not, and then nothing changes.
-        if !self.playlist(uri).await?.can_mix {
+        let playlist = self.playlist(uri).await?;
+        if !playlist.can_mix {
             return Err(ServiceError::NotAllowed.into());
         }
         let _changing = self.changing.lock().await;
-        self.ask(self.source.mix_playlist(uri.to_string(), is_mixed))
+        self.ask(self.source.mix_playlist(uri.to_string(), is_mixed, playlist.card.is_blend))
             .await
             .inspect_err(|_| self.playlists.forget(&uri.to_string()))?;
         self.playlists
@@ -516,6 +526,43 @@ impl LibraryHub {
                     rows.insert(to.unwrap_or(rows.len()), row);
                 }
             })
+            .await;
+        Ok(())
+    }
+
+    /// Save and Undo both require the order the listener saw. Never overwrite an intervening edit.
+    pub async fn arrange_songs(
+        &self,
+        uri: &str,
+        expected: &[String],
+        row_ids: &[String],
+    ) -> Result<(), LibraryError> {
+        check_uri(uri, "playlist")?;
+        self.connected().await?;
+        let _changing = self.changing.lock().await;
+        let rows = self.fresh_rows(uri).await?;
+        let matches = |ids: &[String]| rows.iter().map(|row| row.row_id.as_ref()).eq(ids.iter().map(Some));
+        if !matches(expected) {
+            return Err(LibraryError::InvalidInput(
+                "The playlist changed on another device. Check the refreshed order and try again",
+            ));
+        }
+        if matches(row_ids) {
+            return Ok(());
+        }
+        let mut by_id: HashMap<_, _> = expected.iter().zip(rows.iter()).collect();
+        let invalid = || LibraryError::InvalidInput("Choose each row of the playlist once");
+        if by_id.len() != rows.len() || row_ids.len() != rows.len() {
+            return Err(invalid());
+        }
+        let arranged = row_ids.iter()
+            .map(|id| by_id.remove(id).cloned().ok_or_else(invalid))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.ask(self.source.arrange_rows(uri.to_string(), arranged.clone()))
+            .await
+            .inspect_err(|_| self.forget_playlist(uri))?;
+        self.rows
+            .change(&uri.to_string(), false, |rows| *rows = arranged)
             .await;
         Ok(())
     }

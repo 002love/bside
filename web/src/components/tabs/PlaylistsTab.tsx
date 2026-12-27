@@ -27,7 +27,11 @@ import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
-import { usePlayerState } from '@/headless';
+import {
+  useContextPlaybackStatus,
+  usePlayerCommands,
+  useTrackPlaybackStatus,
+} from '@/hooks/usePlayerSelector';
 import { thingKeyOf } from '@/hooks/useAppRouter';
 import {
   canonicalLiveContextUri,
@@ -530,27 +534,85 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
 const SONG_COLUMNS =
   'grid grid-cols-[28px_minmax(0,1fr)_18px_32px] items-center gap-3 @xl:grid-cols-[36px_minmax(0,1fr)_18px_84px_48px] @3xl:grid-cols-[36px_minmax(0,1fr)_minmax(0,0.5fr)_18px_84px_48px]';
 
+function sameLiveListeners(a: LiveFriendItem[] | undefined, b: LiveFriendItem[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.user_uri !== y.user_uri ||
+      x.user_name !== y.user_name ||
+      x.track_uri !== y.track_uri ||
+      x.track_name !== y.track_name ||
+      x.user_image_url !== y.user_image_url
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const CollectionPlayButton = memo(function CollectionPlayButton({
+  playableContextUri,
+  firstTrackUri,
+}: {
+  playableContextUri: string | null;
+  firstTrackUri: string | null;
+}) {
+  const status = useContextPlaybackStatus(playableContextUri, null);
+  const { play, togglePlay } = usePlayerCommands();
+  const isContextActiveInPlayer = status !== 'none';
+  const isContextPlayingInPlayer = status === 'playing';
+  const canPlayCollection = Boolean(playableContextUri || firstTrackUri);
+
+  const handlePlayCollection = () => {
+    if (isContextActiveInPlayer) {
+      void togglePlay();
+    } else if (playableContextUri) {
+      void play({ context_uri: playableContextUri });
+    } else if (firstTrackUri) {
+      void play({ track_uri: firstTrackUri });
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      disabled={!canPlayCollection}
+      onClick={handlePlayCollection}
+      className="tactile-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white pr-5 pl-4 text-[14px] font-semibold text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+    >
+      {isContextPlayingInPlayer ? (
+        <PauseIcon className="h-[18px] w-[18px]" />
+      ) : (
+        <PlayIcon className="h-[18px] w-[18px]" />
+      )}
+      {isContextPlayingInPlayer ? 'Pause' : 'Play'}
+    </button>
+  );
+});
+
 interface PlaylistTrackRowProps {
   track: RebuiltTrack;
   idx: number;
   spinningNow: LiveFriendItem[];
-  isPlayerTrack: boolean;
-  isPlayerTrackPlaying: boolean;
   maxTrackPlays: number;
   playableContextUri: string | null;
   headerContextType: string;
   headerTitle: string;
   avatarMap: AvatarMap;
   openTrackMenu: ReturnType<typeof useTrackContextMenu>['openTrackMenu'];
-  play: ReturnType<typeof usePlayerState>['play'];
-  togglePlay: ReturnType<typeof usePlayerState>['togglePlay'];
 }
 
 const PlaylistTrackRow = memo(function PlaylistTrackRow({
-  track, idx, spinningNow, isPlayerTrack, isPlayerTrackPlaying, maxTrackPlays,
+  track, idx, spinningNow, maxTrackPlays,
   playableContextUri, headerContextType, headerTitle, avatarMap,
-  openTrackMenu, play, togglePlay,
+  openTrackMenu,
 }: PlaylistTrackRowProps) {
+  const playbackStatus = useTrackPlaybackStatus(track.track_uri);
+  const { play, togglePlay } = usePlayerCommands();
+  const isPlayerTrack = playbackStatus !== 'none';
+  const isPlayerTrackPlaying = playbackStatus === 'playing';
   const trackUrl =
     (track.spotify_url && track.spotify_url.startsWith('https://')
       ? track.spotify_url
@@ -807,22 +869,38 @@ function Rebuilt({
   const contexts = contextData ?? NO_CONTEXTS;
   const entries = useMemo(() => contexts.map(indexContext), [contexts]);
 
-  // Map canonical context_uri -> active live listeners (respecting selectedUsers filter)
+  // Map canonical context_uri -> active live listeners (respecting selectedUsers filter).
+  // Preserve per-context array identity when a context's listeners didn't change so
+  // memoized GalleryTile and activeLiveListeners consumers avoid redundant re-renders.
+  const prevListenersRef = useRef<Map<string, LiveFriendItem[]>>(new Map());
   const listenersByContext = useMemo(() => {
     const map = new Map<string, LiveFriendItem[]>();
-    if (!liveSnapshot?.friends) return map;
-    for (const f of liveSnapshot.friends) {
-      if (!f.playing) continue;
-      if (!matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name)) continue;
-      const uri = canonicalLiveContextUri(f);
-      if (!uri) continue;
-      const list = map.get(uri);
-      if (list) {
-        list.push(f);
-      } else {
-        map.set(uri, [f]);
+    if (liveSnapshot?.friends) {
+      for (const f of liveSnapshot.friends) {
+        if (!f.playing) continue;
+        if (!matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name)) continue;
+        const uri = canonicalLiveContextUri(f);
+        if (!uri) continue;
+        const list = map.get(uri);
+        if (list) {
+          list.push(f);
+        } else {
+          map.set(uri, [f]);
+        }
       }
     }
+    const prev = prevListenersRef.current;
+    let allSame = prev.size === map.size;
+    for (const [uri, list] of map) {
+      const existing = prev.get(uri);
+      if (sameLiveListeners(existing, list)) {
+        map.set(uri, existing!);
+      } else {
+        allSame = false;
+      }
+    }
+    if (allSame) return prev;
+    prevListenersRef.current = map;
     return map;
   }, [liveSnapshot, selectedUsers]);
 
@@ -1042,24 +1120,7 @@ function Rebuilt({
   const exportBaseName =
     headerIsPersonalPrivate && headerOwnerName ? `${headerTitle}-${headerOwnerName}` : headerTitle;
 
-  const player = usePlayerState();
   const playableContextUri = !headerIsPersonalPrivate && activeContextUri ? activeContextUri : null;
-  const isContextActiveInPlayer = Boolean(
-    playableContextUri && player.context?.uri === playableContextUri,
-  );
-  const isContextPlayingInPlayer =
-    isContextActiveInPlayer && player.isPlaying && !player.isPaused;
-  const canPlayCollection = Boolean(playableContextUri || filteredTracks[0]?.track_uri);
-
-  const handlePlayCollection = () => {
-    if (isContextActiveInPlayer) {
-      void player.togglePlay();
-    } else if (playableContextUri) {
-      void player.play({ context_uri: playableContextUri });
-    } else if (filteredTracks[0]?.track_uri) {
-      void player.play({ track_uri: filteredTracks[0].track_uri });
-    }
-  };
 
   const inspectorKey = activeContextUri || effectiveSelectedKey || 'empty';
   const prevInspectorKeyRef = useRef(inspectorKey);
@@ -1372,19 +1433,10 @@ function Rebuilt({
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-3">
-              <button
-                type="button"
-                disabled={!canPlayCollection}
-                onClick={handlePlayCollection}
-                className="tactile-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-white pr-5 pl-4 text-[14px] font-semibold text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-              >
-                {isContextPlayingInPlayer ? (
-                  <PauseIcon className="h-[18px] w-[18px]" />
-                ) : (
-                  <PlayIcon className="h-[18px] w-[18px]" />
-                )}
-                {isContextPlayingInPlayer ? 'Pause' : 'Play'}
-              </button>
+              <CollectionPlayButton
+                playableContextUri={playableContextUri}
+                firstTrackUri={filteredTracks[0]?.track_uri ?? null}
+              />
               {/* Only the app has pages to open. */}
               {onSelectContextUri && activeContextUri && (
                 <OpenThing uri={activeContextUri} isPrivate={headerIsPrivate} />
@@ -1451,18 +1503,12 @@ function Rebuilt({
                           track={track}
                           idx={idx}
                           spinningNow={liveByTrackUri.get(track.track_uri) ?? NO_LISTENERS}
-                          isPlayerTrack={player.track?.uri === track.track_uri}
-                          isPlayerTrackPlaying={
-                            player.track?.uri === track.track_uri && player.isPlaying && !player.isPaused
-                          }
                           maxTrackPlays={maxTrackPlays}
                           playableContextUri={playableContextUri}
                           headerContextType={headerContextType}
                           headerTitle={headerTitle}
                           avatarMap={avatarMap}
                           openTrackMenu={openTrackMenu}
-                          play={player.play}
-                          togglePlay={player.togglePlay}
                         />
                       )}
                     />

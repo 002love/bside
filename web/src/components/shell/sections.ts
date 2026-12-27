@@ -53,7 +53,7 @@ export function sectionOf(tab: NavKey): Section | null {
 
 /** The tab of a phone that a page belongs to. In the panel on the left a playlist has its own row. */
 export function tabBarSection(tab: NavKey): SectionKey | null {
-  if (tab === 'artist' || tab === 'album' || tab === 'playlist') return 'library';
+  if (tab === 'artist' || tab === 'album' || tab === 'playlist' || tab === 'radio') return 'library';
   return sectionOf(tab)?.key ?? null;
 }
 

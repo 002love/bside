@@ -517,19 +517,30 @@ impl Database {
         }
         // SQLite takes bare columns (imported and id) from the row supplying
         // the sole MIN. (user_id, track_id, played_at_ms) is unique.
-        let skip_clause = if include_bridges {
-            ""
+        let (skipped_expr, skip_clause, group_by_clause) = if include_bridges {
+            (
+                "COALESCE(e.was_skipped, 0)",
+                "",
+                "e.user_id, e.track_id, COALESCE(e.was_skipped, 0)",
+            )
         } else {
-            "AND COALESCE(e.was_skipped, 0) = 0"
+            ("0", "AND COALESCE(e.was_skipped, 0) = 0", "e.user_id, e.track_id")
+        };
+        let events_from = if days.is_some() && user_clause == "1=1" && pair.is_none() {
+            "listen_events e INDEXED BY idx_listen_events_time_id"
+        } else if !include_bridges && days.is_none() && user_clause == "1=1" && pair.is_none() {
+            "listen_events e INDEXED BY idx_listen_events_user_track_nonskipped_time"
+        } else {
+            "listen_events e"
         };
         let sql = format!(
             "
             WITH plays AS (
-                SELECT e.user_id, e.track_id, COALESCE(e.was_skipped, 0) AS skipped,
+                SELECT e.user_id, e.track_id, {skipped_expr} AS skipped,
                        MIN(e.played_at_ms) AS first_ms, e.imported, e.id, COUNT(*) AS plays
-                FROM listen_events e
+                FROM {events_from}
                 WHERE e.played_at_ms >= ? AND {user_clause} {pair_clause} {skip_clause}
-                GROUP BY e.user_id, e.track_id, COALESCE(e.was_skipped, 0)
+                GROUP BY {group_by_clause}
             )
             SELECT u.user_uri, u.user_name, t.artist_name, t.track_uri, t.track_name,
                    p.first_ms, t.artist_uri, p.skipped, {RECORDING_KEY}, p.imported, p.plays
@@ -712,7 +723,8 @@ impl Database {
             })
             .collect();
 
-        let genre_states = self.read_genre_states(None)?;
+        let genre_states =
+            self.read_genre_states_for_uris(artist_uris.values().map(String::as_str))?;
         let mut genre_coverage = GenreCoverage::default();
         let artist_lookups: HashMap<String, ArtistGenreLookup> = artist_agg
             .keys()
@@ -1009,12 +1021,17 @@ impl Database {
         let mut artist_uris: HashMap<String, String> = HashMap::new();
         let mut stmt = self.conn.prepare(&format!(
             "
-            SELECT e.user_id, {RECORDING_KEY}, t.artist_name, t.artist_uri
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?1
-              AND COALESCE(e.was_skipped, 0) = 0
-            ORDER BY e.played_at_ms ASC
+            WITH plays AS (
+                SELECT e.user_id, e.track_id, MIN(e.played_at_ms) AS first_ms, e.id, COUNT(*) AS plays
+                FROM listen_events e INDEXED BY idx_listen_events_time_id
+                WHERE e.played_at_ms >= ?1
+                  AND COALESCE(e.was_skipped, 0) = 0
+                GROUP BY e.user_id, e.track_id
+            )
+            SELECT p.user_id, {RECORDING_KEY}, t.artist_name, t.artist_uri, p.plays
+            FROM plays p
+            JOIN tracks t ON t.id = p.track_id
+            ORDER BY p.first_ms ASC, p.id ASC
             "
         ))?;
         let mut rows = stmt.query(params![since_ms])?;
@@ -1023,15 +1040,17 @@ impl Database {
             if let Some(uri) = row.get::<_, Option<String>>(3)?.filter(|u| !u.is_empty()) {
                 artist_uris.entry(artist_name.clone()).or_insert(uri);
             }
+            let count = row.get::<_, i64>(4)? as u64;
             let user = plays.entry(row.get(0)?).or_default();
-            *user.tracks.entry(row.get(1)?).or_insert(0) += 1;
-            *user.artists.entry(artist_name).or_insert(0) += 1;
+            *user.tracks.entry(row.get(1)?).or_insert(0) += count;
+            *user.artists.entry(artist_name).or_insert(0) += count;
         }
         let Some(own) = plays.remove(&user_id) else {
             return Ok(HashMap::new());
         };
 
-        let genre_states = self.read_genre_states(None)?;
+        let genre_states =
+            self.read_genre_states_for_uris(artist_uris.values().map(String::as_str))?;
         let lookups: HashMap<String, ArtistGenreLookup> = plays
             .values()
             .chain([&own])

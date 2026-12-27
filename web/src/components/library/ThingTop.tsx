@@ -51,6 +51,8 @@ export interface ThingTopProps {
   /** Something of its own that leads further, between the line and the buttons. */
   lead?: ReactNode;
   canPlay?: boolean;
+  /** Only what a link here said is known so far. */
+  isGlimpse?: boolean;
   /** At the right end, next to the buttons. */
   end?: ReactNode;
   /** The friends who listen, next to the songs, or below the sleeve where that is large. */
@@ -149,12 +151,15 @@ function About({
   line,
   lead,
   canPlay = true,
+  isGlimpse = false,
   end,
   isOn,
 }: ThingTopProps & { isOn: boolean }) {
   const { uri, name } = thing;
   const { playThing } = usePlay();
   const Icon = isOn ? PauseIcon : PlayIcon;
+  // The plus and the menu would only say it wrong, or ask for all that is kept.
+  const hasMenu = !isGlimpse || thing.playlist !== undefined || thing.isKept !== undefined;
   return (
     <>
       <h1
@@ -163,7 +168,15 @@ function About({
       >
         {name}
       </h1>
-      <p className="mt-2 text-[14px] leading-[21px] text-pretty text-[var(--ink-secondary)]">{line}</p>
+      <p
+        className={cn(
+          'mt-2 text-[14px] leading-[21px] text-pretty text-[var(--ink-secondary)]',
+          // Nothing moves when it comes.
+          isGlimpse && 'min-h-[21px]',
+        )}
+      >
+        {line}
+      </p>
       {lead}
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
         {canPlay && (
@@ -176,15 +189,24 @@ function About({
             {isOn ? 'Pause' : 'Play'}
           </button>
         )}
-        <div className="flex items-center">
-          <KeepButton thing={thing} />
-          <ThingMenu thing={thing} art={front} />
-        </div>
+        {!uri.startsWith('spotify:station:') && (
+          <div className="flex h-11 items-center">
+            {hasMenu && (
+              <>
+                <KeepButton thing={thing} />
+                <ThingMenu thing={thing} art={front} />
+              </>
+            )}
+          </div>
+        )}
         {end && <div className="ml-auto max-w-full min-w-0">{end}</div>}
       </div>
     </>
   );
 }
+
+/** Where a picture will be that is not known yet. */
+export const EmptyArt = () => <span className="block h-full w-full rounded-[4px] bg-[#1b1b21]" />;
 
 const Block = ({ className }: { className: string }) => (
   <div className={cn('rounded-[4px] bg-white/[0.05]', className)} />

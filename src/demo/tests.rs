@@ -633,6 +633,65 @@ async fn the_library_of_the_demo_can_be_changed() {
     assert_eq!(played["player"]["context"]["name"], "Day train");
     assert_eq!(played["player"]["track"]["uri"], songs[2]);
 
+    // In an order it does not have, and in another one while it plays.
+    let next = |played: &Value| {
+        let next = played["player"]["queue_next"].as_array().unwrap().iter();
+        next.map(|song| song["uri"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    // Both copies are selectable in Next from, including when Spotify sees the same URI.
+    let copies = [songs[1], songs[2], songs[2], songs[0]];
+    let first = json!({ "context_uri": uri, "order": copies, "skip_to_uri": songs[2], "skip_to_index": 1 });
+    let played = ok("/api/player/play", first).await;
+    assert_eq!(next(&played), [songs[2], songs[0]]);
+    let second = &played["player"]["queue_next"][0];
+    assert_eq!(second["order_index"], 2);
+    let picked = json!({
+        "context_uri": uri, "order": copies,
+        "skip_to_uri": second["uri"], "skip_to_index": second["order_index"],
+    });
+    assert_eq!(next(&ok("/api/player/play", picked).await), [songs[0]]);
+    let order = [songs[1], songs[2], songs[0]];
+    let played = json!({ "context_uri": uri, "order": order });
+    let played = ok("/api/player/play", played).await;
+    assert_eq!(played["player"]["track"]["uri"], songs[1]);
+    assert_eq!(next(&played), [songs[2], songs[0]]);
+    let order = [songs[1], songs[0], songs[2]];
+    ok("/api/player/order", json!({ "context_uri": uri, "songs": order })).await;
+    let state = json!({ "player": get(&app, "/api/player").await });
+    assert_eq!(state["player"]["track"]["uri"], songs[1]);
+    assert_eq!(next(&state), [songs[0], songs[2]]);
+    assert_eq!(listed().await[0]["uri"], songs[2], "the playlist is as it was");
+    let arrange = async |order: [&Value; 3]| {
+        let expected: Vec<_> = listed().await.iter().map(|row| row["row_id"].clone()).collect();
+        let change = json!({ "uri": uri, "expected": expected, "row_ids": order });
+        ok("/api/playlist/songs/arrange", change).await
+    };
+    let order = [&rows[1]["row_id"], &rows[0]["row_id"], &rows[2]["row_id"]];
+    arrange(order).await;
+    let arranged = listed().await;
+    assert_eq!([&arranged[0]["uri"], &arranged[2]["uri"]], [songs[1], songs[2]]);
+    let order = [&rows[1]["row_id"], &rows[2]["row_id"], &rows[0]["row_id"]];
+    let state = json!({ "player": get(&app, "/api/player").await });
+    let coming = next(&state);
+    arrange(order).await;
+    let state = json!({ "player": get(&app, "/api/player").await });
+    let turned: Vec<_> = coming.iter().rev().cloned().collect();
+    assert_eq!((coming.len(), next(&state)), (2, turned), "what plays follows");
+
+    // Saving while a song from the queue plays must not restart the playlist.
+    let queued = &rt.catalog.tracks[5].uri;
+    ok("/api/player/queue", json!({ "track_uri": queued })).await;
+    ok("/api/player/next", json!({})).await;
+    let order = [&rows[1]["row_id"], &rows[0]["row_id"], &rows[2]["row_id"]];
+    arrange(order).await;
+    let state = json!({ "player": get(&app, "/api/player").await });
+    assert_eq!(&state["player"]["track"]["uri"], queued);
+    assert_eq!(next(&state), [songs[0], songs[2]]);
+    ok("/api/player/shuffle", json!({ "enabled": true })).await;
+    let changed = json!({ "context_uri": uri, "songs": songs, "keeps_shuffle": true });
+    ok("/api/player/order", changed).await;
+    assert_eq!(get(&app, "/api/player").await["shuffle"], true);
+
     let page = format!("/api/playlist?uri={uri}");
     assert_eq!(get(&app, &page).await["is_mixed"], false);
     ok("/api/playlist/mix", json!({ "uri": uri, "mixed": true })).await;
@@ -679,6 +738,24 @@ async fn the_library_of_the_demo_can_be_changed() {
 }
 
 #[tokio::test]
+async fn radio_plays_the_songs_shown_for_the_seed() {
+    let (dir, rt) = start_runtime("radio").await;
+    let app = rt.router(AllowedHosts::default());
+    for seed in [&rt.catalog.tracks[0].uri, &rt.catalog.playlists[0].uri] {
+        let station = seed.replacen("spotify:", "spotify:station:", 1);
+        let radio = get(&app, &format!("/api/radio?uri={station}")).await;
+        assert!(radio["name"].as_str().unwrap().ends_with(" Radio"));
+        let first = &radio["songs"][0]["uri"];
+        assert!(first.is_string());
+        let (status, result) = post(&app, "/api/player/play", json!({ "context_uri": station })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["player"]["context"]["uri"], station);
+        assert_eq!(&result["player"]["track"]["uri"], first);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn the_demo_has_blends_with_their_people_and_stories() {
     let (dir, rt) = start_runtime("blends").await;
     let app = rt.router(AllowedHosts::default());
@@ -688,6 +765,15 @@ async fn the_demo_has_blends_with_their_people_and_stories() {
     assert_eq!(blends.len(), 2);
     for (blend, people) in blends.iter().zip([2, 4]) {
         let uri = blend["uri"].as_str().unwrap();
+        let page = format!("/api/playlist?uri={uri}");
+        assert_eq!(get(&app, &page).await["is_mixed"], false);
+        for mixed in [true, false] {
+            let body = json!({ "uri": uri, "mixed": mixed });
+            assert_eq!(post(&app, "/api/playlist/mix", body).await.0, StatusCode::OK);
+            let playlist = get(&app, &page).await;
+            assert_eq!(playlist["is_mixed"], mixed);
+            assert_eq!(playlist["can_edit"], false);
+        }
         let details = get(&app, &format!("/api/playlist/blend?uri={uri}")).await;
         assert_eq!(details["people"].as_array().unwrap().len(), people);
         assert_eq!(details["people"][0]["uri"], json!(rt.catalog.owner().uri));
@@ -1189,6 +1275,9 @@ async fn friends_come_to_a_jam_in_the_demo() {
     }
     let link = jam["link"].as_str().expect("a link");
     assert!(link.starts_with("http://127.0.0.1:"), "{link}");
+    let settings = get(&app, "/api/embeds/settings").await;
+    let (relay, _) = link.split_once("/p/").expect("a room link");
+    assert_eq!(settings["demo_jam_relay_url"], relay);
     let people = jam["people"].as_array().expect("people");
     assert_eq!(people.len(), 3, "{jam}");
     let has_face = |person: &Value| {

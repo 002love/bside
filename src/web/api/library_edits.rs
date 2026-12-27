@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::player::tell_player;
 use super::query::run_db_read;
 use crate::library::model::PlaylistCard;
 use crate::library::{Added, LibraryView, NewPlaylist};
@@ -123,6 +124,15 @@ pub(in crate::web) struct SongsLeft {
 }
 
 #[derive(Debug, Deserialize)]
+pub(in crate::web) struct ArrangeSongs {
+    uri: String,
+    /// The order on which this change was based, including duplicate tracks as separate rows.
+    expected: Vec<String>,
+    /// All rows, in the order they are to have.
+    row_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(in crate::web) struct MoveSong {
     uri: String,
     row_id: String,
@@ -176,10 +186,13 @@ pub(in crate::web) async fn api_liked(
     State(state): State<AppState>,
     Query(query): Query<LikedQuery>,
 ) -> Answer<LikedAnswer> {
-    let uris = query.uris();
     let library = state.library;
-    let liked = run_db_read(state.readers, move |db| library.liked_track_uris(db)).await?;
-    let saved = uris.into_iter().filter(|uri| liked.contains(uri)).collect();
+    let saved = run_db_read(state.readers, move |db| {
+        let uris = query.uris();
+        let liked = library.liked_among(db, &uris)?;
+        Ok(uris.into_iter().filter(|uri| liked.contains(uri)).collect())
+    })
+    .await?;
     Ok(Json(LikedAnswer { saved }))
 }
 
@@ -277,8 +290,10 @@ pub(in crate::web) async fn api_add_songs(
     State(state): State<AppState>,
     Json(body): Json<AddSongs>,
 ) -> Answer<Added> {
-    let added = state.library.add_songs(&body.uri, body.songs).await;
-    added.map(Json).map_err(library_error_response)
+    let added = state.library.add_songs(&body.uri, body.songs.clone()).await;
+    let added = added.map_err(library_error_response)?;
+    tell_player(&state, &body.uri, &body.songs, false).await;
+    Ok(Json(added))
 }
 
 pub(in crate::web) async fn api_remove_song(
@@ -286,11 +301,13 @@ pub(in crate::web) async fn api_remove_song(
     Json(body): Json<RemoveSong>,
 ) -> Answer<SongsLeft> {
     let row_id = body.row_id.as_deref();
+    state.player.before_removal(&body.uri, &body.song_uri).await;
     let left = state
         .library
         .remove_song(&body.uri, &body.song_uri, row_id)
         .await;
     let total_songs = left.map_err(library_error_response)?;
+    tell_player(&state, &body.uri, &[], false).await;
     Ok(Json(SongsLeft { total_songs }))
 }
 
@@ -304,6 +321,26 @@ pub(in crate::web) async fn api_move_song(
         .move_song(&body.uri, &body.row_id, before)
         .await;
     moved.map_err(library_error_response)?;
+    tell_player(&state, &body.uri, &[], false).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub(in crate::web) async fn api_arrange_songs(
+    State(state): State<AppState>,
+    Json(body): Json<ArrangeSongs>,
+) -> Answer<Value> {
+    let arranged = state.library.arrange_songs(&body.uri, &body.expected, &body.row_ids).await;
+    arranged.map_err(library_error_response)?;
+    // In a Jam of somebody else, their player decides.
+    if !state.jam.is_member() {
+        match state.player.load_new_order(&body.uri).await {
+            Ok(true) => return Ok(Json(json!({ "ok": true }))),
+            Ok(false) => {}
+            Err(err) => log::warn!("The player did not load the playlist in its new order: {err}"),
+        }
+    }
+    // Whatever order it plays in, this is the one somebody wants.
+    tell_player(&state, &body.uri, &[], true).await;
     Ok(Json(json!({ "ok": true })))
 }
 

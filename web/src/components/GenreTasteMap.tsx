@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Map as MapIcon, Sparkles } from 'lucide-react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -204,9 +204,26 @@ const GenreGrid = memo(function GenreGrid({
   }), [friends]);
   const columns = `minmax(128px, 200px) repeat(${friends.length}, minmax(60px, 104px))`;
 
+  const handleMouseOver = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-row][data-col]');
+      if (!target) return;
+      const rowIdx = Number(target.dataset.row);
+      const colIdx = Number(target.dataset.col);
+      const profile = friends[colIdx];
+      const genre = genres[rowIdx];
+      if (!profile || genre === undefined) return;
+      const share = profile.shares[rowIdx] ?? 0;
+      const artists = details[colIdx]?.get(genre)?.top_artists ?? [];
+      onHover({ friend: profile.friend, genre, share, artists });
+    },
+    [friends, genres, details, onHover],
+  );
+
   return (
     <div
       className="overflow-x-auto border-t border-white/[0.07] pt-3"
+      onMouseOver={handleMouseOver}
       onMouseLeave={() => onHover(null)}
     >
       <div
@@ -257,10 +274,9 @@ const GenreGrid = memo(function GenreGrid({
                 <div
                   role="cell"
                   key={profile.friend}
+                  data-row={rowIdx}
+                  data-col={colIdx}
                   title={tooltipTitle}
-                  onMouseEnter={() =>
-                    onHover({ friend: profile.friend, genre, share, artists })
-                  }
                   className={cn(
                     'flex h-8 cursor-default items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums ring-1 ring-inset ring-white/[0.05] transition-transform hover:scale-[1.04]',
                     level >= 4

@@ -18,7 +18,7 @@ For larger features or architectural changes, it's best to open a Discussion or 
 
 - **Rust** 1.88+ (`rustup`)
 - **Node.js** 22+ and `npm`
-- **Desktop app (optional)**: [Tauri CLI v2](https://v2.tauri.app/) (`npm install -g @tauri-apps/cli@^2`). On Linux, install `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, and `pkg-config`. Build it with `tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` inside `src-tauri/`; without that option the build asks for the key that signs updates.
+- **Desktop app (optional)**: [Tauri CLI v2](https://v2.tauri.app/) (`npm install -g @tauri-apps/cli@^2`). On Linux, install `libpipewire-0.3-dev` (0.3.50 or newer; for Ubuntu 22.04 see `scripts/pipewire-headers.sh`), `libclang-dev`, `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`, and `pkg-config`. Build it with `tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` inside `src-tauri/`; without that option the build asks for the key that signs updates.
 
 ### Running locally
 

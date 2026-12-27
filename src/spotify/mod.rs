@@ -19,6 +19,7 @@ pub mod player;
 pub mod playlists;
 mod premium;
 mod profile;
+pub(crate) mod radio;
 mod realtime;
 pub mod search;
 pub(crate) mod server_clock;
@@ -72,8 +73,8 @@ pub use play_history::{
 pub use playback_settings::fetch_crossfade_ms;
 #[allow(unused_imports)]
 pub use player::{
-    PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueuedSong, RepeatMode, ShuffleMode,
+    HandOver, NextSong, PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
+    PlayerRestrictions, PlayerSnapshot, PlayerTrack, QueueChange, QueuedSong, RepeatMode, ShuffleMode,
     TrackSource,
 };
 pub use playlists::fetch_liked_track_uris;

@@ -30,6 +30,8 @@ export function MoodRecord({
         <img
           src={moodPictureUrl(picture)}
           alt=""
+          loading="lazy"
+          decoding="async"
           draggable={false}
           className={cn('absolute inset-0 h-full w-full rounded-full object-cover', turns)}
         />

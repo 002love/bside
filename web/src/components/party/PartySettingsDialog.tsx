@@ -43,7 +43,7 @@ export function PartySettingsDialog({
           <Dialog.Portal forceMount>
             <Dialog.Overlay forceMount asChild>
               <motion.div
-                className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-[6px]"
+                className="fixed inset-0 z-[80] bg-black/75"
                 initial={{ opacity: 0 }}
                 animate={{
                   opacity: 1,

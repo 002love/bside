@@ -491,6 +491,9 @@ const ListenAlongProgress = memo(function ListenAlongProgress({
   );
 });
 
+/** Matches `--container-dock: 45rem` (720px) in index.css. */
+const DOCK_MIN_PX = 720;
+
 export const PlayerBar = memo(function PlayerBar({
   avatarMap,
   liveFriends = [],
@@ -546,6 +549,25 @@ export const PlayerBar = memo(function PlayerBar({
       void player.previous();
     }
   }, [player.seek, player.previous, canSeek]);
+
+  const footerRef = useRef<HTMLElement>(null);
+  const [isMiniBar, setIsMiniBar] = useState(false);
+
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = (width: number) => {
+      // Zero width in jsdom / detached layout defaults to full dock mode.
+      setIsMiniBar(width > 0 && width < DOCK_MIN_PX);
+    };
+    update(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? el.getBoundingClientRect().width;
+      update(width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const [devicesOpen, setDevicesOpen] = useState(false);
   const soloist = useSoloist(devicesOpen);
@@ -1103,6 +1125,7 @@ export const PlayerBar = memo(function PlayerBar({
   return (
     <TooltipSuppressed suppressed={isBarHidden}>
       <footer
+        ref={footerRef}
         aria-label="Playback controls"
         className={cn(
           // The bar lays itself out by its own width (the @dock, @wide and @roomy steps in index.css).
@@ -1595,17 +1618,19 @@ export const PlayerBar = memo(function PlayerBar({
             )}
           </div>
 
-          {/* Interactive Seek Scrubber */}
-          <PlayerSeekBar
-            trackUri={track?.uri ?? null}
-            hasTrack={Boolean(track)}
-            canSeek={canSeek}
-            accentColor={palette.accent}
-            immersive={immersive}
-            onColor={onColor}
-            onSeek={handleSeek}
-            positionMsRef={positionMsRef}
-          />
+          {/* Interactive Seek Scrubber (unmounted in mini-bar mode so only one progress bar subscribes) */}
+          {(immersive || !isMiniBar) && (
+            <PlayerSeekBar
+              trackUri={track?.uri ?? null}
+              hasTrack={Boolean(track)}
+              canSeek={canSeek}
+              accentColor={palette.accent}
+              immersive={immersive}
+              onColor={onColor}
+              onSeek={handleSeek}
+              positionMsRef={positionMsRef}
+            />
+          )}
         </div>
 
         {/* RIGHT: Lyrics, Listen Along, Queue, Devices, Volume, Fullscreen */}
@@ -1713,7 +1738,7 @@ export const PlayerBar = memo(function PlayerBar({
       </div>
 
       {/* Mini player: thin progress line along the bottom edge */}
-      {!immersive && track && <MiniProgressLine accentColor={palette.accent} />}
+      {!immersive && isMiniBar && track && <MiniProgressLine accentColor={palette.accent} />}
 
       {contextMenu}
 

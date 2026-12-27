@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { StageContext } from '@/components/library/stage';
 import { PanelOver } from '@/components/shell/PanelOver';
 import { cn } from '@/lib/utils';
@@ -10,7 +10,7 @@ export interface WideFrameProps {
   page: ReactNode;
   /** The page can ask for its own size with `@container/page`, `cqw` and `cqh`. */
   isContainer: boolean;
-  /** Queue, friends and history, over the page or over the fullscreen player. */
+  /** Queue, friends and history, over the page. */
   over: ReactNode;
   onCloseOver: () => void;
   /** Lies over everything here, like the lyrics. Nothing below can be reached then. */
@@ -20,7 +20,7 @@ export interface WideFrameProps {
 const OVER_WIDTH = 320;
 
 /** The other frame around the same parts: no side panels, the page has the whole window. */
-export function WideFrame({ top, page, isContainer, over, onCloseOver, cover }: WideFrameProps) {
+export const WideFrame = memo(function WideFrame({ top, page, isContainer, over, onCloseOver, cover }: WideFrameProps) {
   return (
     <div className="edge-x relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
       <div inert={Boolean(cover)} className="flex min-h-0 w-full flex-1 flex-col">
@@ -47,4 +47,4 @@ export function WideFrame({ top, page, isContainer, over, onCloseOver, cover }: 
       )}
     </div>
   );
-}
+});

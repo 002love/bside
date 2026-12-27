@@ -5,8 +5,11 @@
 
 export type Validator<T> = (value: unknown) => value is T;
 
-/** Every page with its default filters, plus a good number of people, playlists and periods. */
-export const RESOURCE_CACHE_LIMIT = 40;
+/**
+ * Every page with its default filters, plus the people, artists, albums and playlists of a long
+ * evening. A playlist takes two, and most take less than 60 KB.
+ */
+export const RESOURCE_CACHE_LIMIT = 200;
 
 /** Default freshness window for warm tab switches before revalidating in the background. */
 export const DEFAULT_STALE_TIME_MS = 20_000;
@@ -43,6 +46,15 @@ export interface LoadResourceOptions {
   staleTimeMs?: number;
 }
 
+/** An answer as text, as it is kept on the disk. */
+export interface KeptAnswer {
+  url: string;
+  text: string;
+}
+
+/** Stands for data that is only there as text so far. Most of what was kept is never looked at. */
+const UNREAD = Symbol('unread');
+
 interface CacheEntry {
   data: unknown;
   rawText?: string;
@@ -68,6 +80,8 @@ let nextSeq = 0;
 const listeners = new Set<() => void>();
 /** Addresses that keep what they have, whatever the server answers. */
 const held = new Set<string>();
+/** How often answers of an earlier visit were taken back. */
+let restored = 0;
 /** How often an address was touched. */
 const touches = new Map<string, number>();
 
@@ -152,10 +166,57 @@ export function touchedTimes(url: string): number {
   return times;
 }
 
+function read(entry: CacheEntry): unknown {
+  if (entry.data === UNREAD) {
+    try {
+      entry.data = JSON.parse(entry.rawText ?? 'null');
+    } catch {
+      entry.data = null;
+    }
+  }
+  return entry.data;
+}
+
 /** What `url` answered last, or `null` if that is not known. Safe to call while rendering. */
 export function cachedResource<T>(url: string, isValid: Validator<T>): T | null {
   const entry = cache.get(url);
-  return entry !== undefined && isValid(entry.data) ? entry.data : null;
+  if (entry === undefined) return null;
+  const data = read(entry);
+  return isValid(data) ? data : null;
+}
+
+/**
+ * Takes back what an earlier visit has kept, the oldest first. All of it is out of date, and nothing
+ * takes the place of an answer that is already here.
+ */
+export function restoreAnswers(kept: readonly KeptAnswer[]): void {
+  const known = [...cache];
+  const missing = kept.filter(({ url }) => !cache.has(url));
+  const room = RESOURCE_CACHE_LIMIT - known.length;
+  if (missing.length === 0 || room <= 0) return;
+  // They go first, so they are also the first ones to make room.
+  cache.clear();
+  for (const { url, text } of missing.slice(-room)) {
+    cache.set(url, { data: UNREAD, rawText: text, storedAt: 0, seq: 0 });
+  }
+  for (const [url, entry] of known) cache.set(url, entry);
+  restored += 1;
+  notify();
+}
+
+/** Another number means that there can be an answer now where there was none. */
+export const restoredTimes = (): number => restored;
+
+/** Everything that is known right now, the newest first. `text` is made only if it is asked for. */
+export function knownAnswers(): { url: string; data: unknown; text: () => string }[] {
+  return [...cache]
+    .map(([url, { data, rawText }]) => ({
+      url,
+      // The text tells two answers apart, and a change made here has none.
+      data: rawText ?? data,
+      text: () => rawText ?? JSON.stringify(data),
+    }))
+    .reverse();
 }
 
 /** Drops what `url` answered: there is no such thing any more. */
@@ -209,8 +270,9 @@ async function fetchForCache<T>(
     const rawText = await res.text();
     if (startedIn === generation) {
       const existing = cache.get(url);
-      if (existing !== undefined && existing.rawText === rawText && isValid(existing.data)) {
-        return { data: existing.data, rawText };
+      if (existing !== undefined && existing.rawText === rawText) {
+        const data = read(existing);
+        if (isValid(data)) return { data, rawText };
       }
     }
     const data: unknown = JSON.parse(rawText);

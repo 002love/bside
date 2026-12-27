@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BlendLine } from '@/components/library/blend/BlendLine';
 import { BlendTaste } from '@/components/library/blend/BlendTaste';
+import { glimpsePlaylist } from '@/components/library/glimpse';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { FansSection, SongFansLine } from '@/components/library/FansSection';
 import { fansOf, type Fan } from '@/components/library/peopleNow';
 import { MixButton } from '@/components/library/MixButton';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
+import { SmartOrderButtons } from '@/components/library/SmartOrderButtons';
 import { SongFilter } from '@/components/library/SongFilter';
 import { SongList } from '@/components/library/SongList';
 import { SongOrderMenu } from '@/components/library/SongOrderMenu';
@@ -14,6 +16,7 @@ import { findSongs, sortSongs, type SongOrder } from '@/components/library/songP
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
 import {
+  EmptyArt,
   RowsSkeleton,
   ThingPage,
   ThingTop,
@@ -21,6 +24,7 @@ import {
 } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
 import { usePlay } from '@/components/library/usePlay';
+import { useSmartOrder } from '@/components/library/useSmartOrder';
 import { useSongs } from '@/components/library/useSongs';
 import {
   addedAgo,
@@ -30,8 +34,16 @@ import {
   totalLength,
 } from '@/components/library/words';
 import { UserAvatar } from '@/components/UserAvatar';
-import { blendUrl, isBlend as isBlendAnswer, isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
+import {
+  blendUrl,
+  isBlend as isBlendAnswer,
+  isPlaylistDetails,
+  isSongList,
+  playlistSongsUrl,
+  playlistUrl,
+} from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
+import { DEFAULT_STALE_TIME_MS, prefetchResource } from '@/lib/resourceCache';
 import { cn } from '@/lib/utils';
 import {
   LIKED_SONGS_URI,
@@ -64,8 +76,19 @@ export function PlaylistPage({ uri }: { uri: string }) {
     showRebuilt(uri, { instead: true });
   }, [isRebuilt, uri, showRebuilt]);
 
+  const isKnown = data !== null || error !== null;
+  const glimpse = useMemo(() => (isKnown ? null : glimpsePlaylist(uri)), [isKnown, uri]);
+  const playlist = data ?? glimpse;
+  // Otherwise they would only be asked for once it is known what the playlist is called.
+  const isBlank = playlist === null && error === null;
+  useEffect(() => {
+    if (isBlank) {
+      void prefetchResource(playlistSongsUrl(uri, 0), isSongList, DEFAULT_STALE_TIME_MS);
+    }
+  }, [isBlank, uri]);
+
   // The order and what is looked for belong to one playlist.
-  if (data) return <Playlist key={data.uri} playlist={data} />;
+  if (playlist) return <Playlist key={uri} playlist={playlist} isGlimpse={!data} />;
   return (
     <ThingPage>
       {error && !isRebuilt && !played.isLoading ? (
@@ -77,7 +100,8 @@ export function PlaylistPage({ uri }: { uri: string }) {
   );
 }
 
-function Playlist({ playlist }: { playlist: PlaylistDetails }) {
+/** `isGlimpse`: only what the library or the link here said is known so far. */
+function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimpse: boolean }) {
   const { selfUri, open } = useLibraryNav();
   const { liveFriends, avatarMap } = useLibraryPeople();
   const isStage = useStage();
@@ -95,16 +119,18 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
   const [now] = useState(Date.now);
 
   const { isComplete, needAll } = list;
-  const isWaiting = (order !== 'own' || isFinding) && !isComplete;
+  const smart = useSmartOrder(uri, list);
+  const isSmart = smart.state === 'new' || smart.state === 'saving';
+  const isWaiting = ((order !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
   useEffect(() => {
     if (isWaiting) needAll();
   }, [isWaiting, needAll]);
   const ordered = useMemo(
     () =>
-      list.songs && isComplete && order !== 'own'
-        ? sortSongs(list.songs as readonly Song[], order)
-        : list.songs,
-    [list.songs, isComplete, order],
+      smart.songs && isComplete && order !== 'own'
+        ? sortSongs(smart.songs as readonly Song[], order)
+        : smart.songs,
+    [smart.songs, isComplete, order],
   );
   // What is there already shows at once, the rest as it comes.
   const songs = useMemo(
@@ -149,6 +175,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
     [isComplete, list.songs],
   );
   const facts = [total !== null && songCount(total), length > 0 && totalLength(length)];
+  const isCounted = facts.some(Boolean);
+  const afterMaker = isCounted ? ', ' : '. ';
   const isPlayedNow = playingNow(
     fans.filter((fan) => fan.live).map((fan) => fan.name),
     'playlist',
@@ -173,20 +201,24 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           name,
           playlist,
           imageUrl: playlist.image_url,
-          isKept: playlist.is_saved,
+          isKept: isGlimpse ? undefined : playlist.is_saved,
           isPage: true,
         }}
         front={
-          <ThingArt
-            kind={isLiked ? 'liked' : 'playlist'}
-            imageUrl={playlist.image_url}
-            className="h-full w-full"
-          />
+          isGlimpse && !isLiked && !playlist.image_url ? (
+            <EmptyArt />
+          ) : (
+            <ThingArt
+              kind={isLiked ? 'liked' : 'playlist'}
+              imageUrl={playlist.image_url}
+              className="h-full w-full"
+            />
+          )
         }
         label={
           isBlend ? (
             <ThingArt kind="playlist" imageUrl={playlist.image_url} className="h-full w-full" />
-          ) : (
+          ) : isGlimpse && !makerFace?.imageUrl ? null : (
             <UserAvatar
               name={maker?.name || makerFace?.name || 'bside'}
               imageUrl={playlist.owner_image_url ?? makerFace?.imageUrl ?? null}
@@ -199,18 +231,19 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         rimLabel={isBlend ? 'In this blend' : undefined}
         showRimMore={isBlend}
         canPlay={total !== 0}
+        isGlimpse={isGlimpse}
         line={
           <>
             {isBlend && (
               <>
                 <BlendLine people={blend?.people ?? []} />
-                {', '}
+                {afterMaker}
               </>
             )}
             {!isBlend && playlist.is_shared && collaborators.length > 0 && (
               <>
                 <CollaboratorsLine people={collaborators} total={collaboratorCount} />
-                {', '}
+                {afterMaker}
               </>
             )}
             {!isBlend && (!playlist.is_shared || collaborators.length === 0) && !playlist.is_own && owner && (
@@ -221,10 +254,10 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                     {owner.name}
                   </PageLink>
                 </span>
-                {', '}
+                {afterMaker}
               </>
             )}
-            {`${facts.filter(Boolean).join(', ')}. `}
+            {isCounted && `${facts.filter(Boolean).join(', ')}. `}
             {sentences.filter(Boolean).join(' ')}
           </>
         }
@@ -241,7 +274,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         }
         end={
           total !== 0 && (
-            <div className="relative flex items-center gap-x-3">
+            <div className="group/end relative flex items-center gap-x-3">
               {isWaiting && (
                 // Below the field, which has little room as it is.
                 <span
@@ -259,12 +292,20 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                   (songs.length > 0 ? songCount(songs.length) : NOTHING_FOUND)}
               </span>
               {typeof playlist.is_mixed === 'boolean' && (
-                <MixButton uri={uri} isMixed={playlist.is_mixed} />
+                <MixButton playlist={playlist} isMixed={playlist.is_mixed} />
+              )}
+              {canEdit && (
+                <SmartOrderButtons
+                  order={smart}
+                  canReorder={playlist.is_mixed === true && hasTuning}
+                  onShow={() => setOrder('own')}
+                />
               )}
               <SongOrderMenu
                 order={order}
                 isLiked={isLiked}
                 isBlend={isBlend}
+                isSmart={isSmart}
                 hasTuning={hasTuning}
                 onChange={setOrder}
               />
@@ -277,7 +318,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           (fans.length > 0 ? (
             <FansSection fans={fans} few={3} />
           ) : (
-            <SongFansLine songs={list.songs ?? NO_SONGS} />
+            // Friends who play the playlist itself would take its place.
+            !isGlimpse && <SongFansLine songs={list.songs ?? NO_SONGS} />
           ))
         }
         className="mt-6"
@@ -310,7 +352,9 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
               isByTuning={order === 'tempo' || order === 'key'}
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}
-              onMove={canEdit && order === 'own' && !isFinding ? list.move : undefined}
+              onMove={
+                canEdit && order === 'own' && !isFinding && !isSmart ? list.move : undefined
+              }
             />
           </div>
         )}

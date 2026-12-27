@@ -1,4 +1,4 @@
-import { Activity, type ReactNode } from 'react';
+import { Activity, memo, useState, type ReactNode } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { X } from 'lucide-react';
 import { FriendsPanel } from '@/components/side/FriendsPanel';
@@ -27,7 +27,7 @@ const TABS: { value: SideTab; label: string }[] = [
 ];
 
 /** Queue, friends and history in one narrow column. Fills the place the app gives it. */
-export function SidePanel({
+export const SidePanel = memo(function SidePanel({
   tab,
   onTabChange,
   onClose,
@@ -36,6 +36,12 @@ export function SidePanel({
   onOpenParty,
   onOpenJam,
 }: SidePanelProps) {
+  const [visited, setVisited] = useState<Set<SideTab>>(() => new Set([tab]));
+  if (!visited.has(tab)) {
+    const next = new Set(visited);
+    next.add(tab);
+    setVisited(next);
+  }
   return (
     <Tabs.Root
       id={SIDE_PANEL_ID}
@@ -43,7 +49,7 @@ export function SidePanel({
       onValueChange={(value) => onTabChange(value as SideTab)}
       className="flex h-full min-h-0 flex-col bg-[var(--bg-rail)] text-[14px] select-none"
     >
-      <div className="flex h-[58px] shrink-0 items-center px-4">
+      <div className="flex h-[58px] shrink-0 items-center px-4 transition-opacity duration-500 in-data-quiet:opacity-0">
         <Tabs.List aria-label="Queue, friends and history" className="flex gap-4">
           {TABS.map(({ value, label }) => (
             <Tabs.Trigger
@@ -73,18 +79,24 @@ export function SidePanel({
           <X aria-hidden="true" className="h-4 w-4" />
         </button>
       </div>
-      <TabPanel value="queue" shown={tab}>
-        <QueuePanel jam={jam} party={party} onOpenParty={onOpenParty} onOpenJam={onOpenJam} />
-      </TabPanel>
-      <TabPanel value="friends" shown={tab}>
-        <FriendsPanel />
-      </TabPanel>
-      <TabPanel value="history" shown={tab}>
-        <HistoryPanel />
-      </TabPanel>
+      {visited.has('queue') && (
+        <TabPanel value="queue" shown={tab}>
+          <QueuePanel jam={jam} party={party} onOpenParty={onOpenParty} onOpenJam={onOpenJam} />
+        </TabPanel>
+      )}
+      {visited.has('friends') && (
+        <TabPanel value="friends" shown={tab}>
+          <FriendsPanel />
+        </TabPanel>
+      )}
+      {visited.has('history') && (
+        <TabPanel value="history" shown={tab}>
+          <HistoryPanel />
+        </TabPanel>
+      )}
     </Tabs.Root>
   );
-}
+});
 
 /** Stays as it was while another one is shown, but asks for nothing then. */
 function TabPanel({

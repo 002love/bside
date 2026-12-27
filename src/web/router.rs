@@ -24,11 +24,11 @@ use super::api::jam::{
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
-    api_playlist_blend, api_playlist_songs, api_search,
+    api_playlist_blend, api_playlist_songs, api_radio, api_search,
 };
 use super::api::library_edits::{
     api_add_songs, api_create_folder, api_create_playlist, api_delete_folder, api_delete_playlist,
-    api_held, api_holding, api_keep, api_liked, api_move_entry, api_move_song, api_pin, api_remove_song,
+    api_held, api_holding, api_keep, api_liked, api_move_entry, api_arrange_songs, api_move_song, api_pin, api_remove_song,
     api_mix_playlist, api_rename_folder, api_rename_playlist, api_save_songs, api_unpin,
 };
 use super::api::listen_along::{
@@ -50,7 +50,7 @@ use super::api::password::{
     api_password_change, api_password_lock, api_password_status, api_password_unlock,
 };
 use super::api::player::{
-    api_player_clock, api_player_devices, api_player_lyrics, api_player_mood, api_player_next, api_player_pause, api_player_play,
+    api_player_clock, api_player_devices, api_player_lyrics, api_player_mood, api_player_next, api_player_order, api_player_pause, api_player_play,
     api_player_previous, api_player_queue, api_player_queue_all, api_player_queue_move,
     api_player_queue_remove, api_player_repeat, api_player_resume, api_player_seek,
     api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
@@ -410,6 +410,7 @@ pub fn build_router_with_options(
         .route("/library/pin", post(api_pin))
         .route("/library/unpin", post(api_unpin))
         .route("/playlist", get(api_playlist))
+        .route("/radio", get(api_radio))
         .route("/playlist/blend", get(api_playlist_blend))
         .route("/playlist/create", post(api_create_playlist))
         .route("/playlist/rename", post(api_rename_playlist))
@@ -419,6 +420,7 @@ pub fn build_router_with_options(
         .route("/playlist/songs/add", post(api_add_songs))
         .route("/playlist/songs/remove", post(api_remove_song))
         .route("/playlist/songs/move", post(api_move_song))
+        .route("/playlist/songs/arrange", post(api_arrange_songs))
         .route("/dj", get(api_dj))
         .route("/dj/ideas", get(api_dj_ideas))
         .route("/dj/ask", post(api_dj_ask))
@@ -453,6 +455,7 @@ pub fn build_router_with_options(
         .route("/player/lyrics", get(api_player_lyrics))
         .route("/player/mood", get(api_player_mood))
         .route("/player/play", post(api_player_play))
+        .route("/player/order", post(api_player_order))
         .route("/player/pause", post(api_player_pause))
         .route("/player/resume", post(api_player_resume))
         .route("/player/toggle", post(api_player_toggle))

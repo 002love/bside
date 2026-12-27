@@ -508,3 +508,46 @@ async fn only_the_app_can_start_with_the_computer() {
     let (status, _) = server.json(Method::PUT, "/api/autostart", change).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// A kept connection can be dead without anybody knowing, for example after the server restarted.
+#[tokio::test]
+async fn a_dead_connection_costs_nobody_an_answer_and_repeats_no_change() {
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&asked);
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 8192];
+            let read = socket.read(&mut request).await.unwrap_or(0);
+            let text = String::from_utf8_lossy(&request[..read]).into_owned();
+            let line = text.lines().next().unwrap_or_default().to_string();
+            let is_first = !log.lock().unwrap().contains(&line);
+            log.lock().unwrap().push(line.clone());
+            // Takes a question for the first time and goes away without a word.
+            if line.contains("/api/thing") && is_first {
+                continue;
+            }
+            let body = r#"{"unlocked":true,"serves_app":true}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    let mut app = Bside::app("remote-dead-connection").await;
+    let wish = json!({ "address": addr.to_string() });
+    assert_eq!(app.json(Method::PUT, "/api/server", wish).await.0, StatusCode::OK);
+    app.restart_app().await;
+
+    assert_eq!(app.get("/api/thing").await.0, StatusCode::OK);
+    let change = app.json(Method::POST, "/api/thing", json!({})).await;
+    assert_eq!(change.0, StatusCode::BAD_GATEWAY, "it may have arrived");
+    let times = |line: &str| asked.lock().unwrap().iter().filter(|asked| asked.starts_with(line)).count();
+    assert_eq!((times("GET /api/thing"), times("POST /api/thing")), (2, 1));
+}

@@ -62,6 +62,8 @@ export interface PlayerQueueItem {
   album_uri?: string;
   /** Only what somebody put into the queue has one, and only that can be moved or taken out. */
   queue_id?: string;
+  /** Position in the current Smart reorder preview, excluding manually queued songs. */
+  order_index?: number;
   /** Smart Shuffle put it there. */
   is_pick?: boolean;
 }

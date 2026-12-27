@@ -21,7 +21,7 @@ export interface LinksSettingsProps {
   onOpenCards: () => void;
 }
 
-/** The addresses people outside open. Which of them a party or a card uses is chosen there. */
+/** Parties and cards can choose a route. Jams always go through a relay. */
 export function LinksSettings(props: LinksSettingsProps) {
   const { data, error, update } = useEmbedSettings(true);
   if (!data) {
@@ -63,6 +63,7 @@ function LoadedLinks({
   const [anotherOpen, setAnotherOpen] = useState(settings.relay_url !== null);
   const isAnother = anotherOpen || settings.relay_url !== null || !defaultRelay;
   const relay = settings.relay_url ?? defaultRelay;
+  const jamRelay = relay ?? data.demo_jam_relay_url ?? null;
 
   const page = bsideOrigin();
   const pageReach = reachOf(page);
@@ -79,14 +80,20 @@ function LoadedLinks({
               title: 'Party guests',
               from: 'Phones',
               route: partyRoute(party, relay, ownAddress),
-              action: 'Choose in Party queue',
+              label: 'Choose in Party queue',
               onAction: onOpenParty,
+            },
+            {
+              title: 'Jam',
+              from: 'Listeners',
+              route: { via: 'relay', address: jamRelay },
+              label: jamRelay ? 'Always uses a relay' : 'Relay required',
             },
             {
               title: 'README cards',
               from: 'GitHub',
               route: cardsRoute(data, relay),
-              action: 'Choose in Cards',
+              label: 'Choose in Cards',
               onAction: onOpenCards,
             },
           ]}

@@ -448,10 +448,10 @@
   animation: bsideCoverNamed 420ms var(--ease-smooth-out) both;
 }
 
-/* From the size of its button to its own. */
+/* From the size of its button to its own (transform-only to avoid per-frame layout). */
 @keyframes bsideFieldOpen {
   from {
-    width: 2.5rem;
+    transform: scaleX(0.18);
   }
 }
 
@@ -685,7 +685,9 @@
 .lyrics-record-room {
   --u: min(1cqw, 1.6cqh);
   --disc: calc(var(--u) * 112);
-  --disc-x: calc(100cqw - var(--u) * 6.4);
+  /* The label of the record keeps off whatever is to the right of the room. */
+  --disc-in: 0px;
+  --disc-x: calc(100cqw - var(--u) * 6.4 - var(--disc-in));
   --disc-y: calc(50cqh - var(--u) * 1.5);
   --face: calc(var(--u) * 19);
   --face-scale: 1;
@@ -696,15 +698,15 @@
   --sleeve-y: calc(50cqh - var(--u) * 17);
   --name-w: var(--sleeve);
   --words-x: calc(var(--u) * 41.2 + var(--clear));
-  --words-w: calc(100cqw - var(--u) * 59.7 - var(--clear));
+  --words-w: calc(100cqw - var(--u) * 59.7 - var(--clear) - var(--disc-in));
   --words-y: calc(50cqh - var(--u) * 1.5);
   --hero: calc(var(--u) * 5.4);
 }
 
 .lyrics-record-room[data-text-only] {
-  --disc-x: calc(100cqw - var(--u) * 3);
+  --disc-x: calc(100cqw - var(--u) * 3 - var(--disc-in));
   --words-x: calc(var(--u) * 4.6 + var(--clear));
-  --words-w: calc(100cqw - var(--u) * 21 - var(--clear));
+  --words-w: calc(100cqw - var(--u) * 21 - var(--clear) - var(--disc-in));
   --hero: calc(var(--u) * 8.4);
 }
 
@@ -718,7 +720,7 @@
   .lyrics-record-room {
     --u: 2.2cqw;
     --disc: 190cqw;
-    --disc-x: 92cqw;
+    --disc-x: calc(92cqw - var(--disc-in));
     --disc-y: 42cqh;
     --face: 34cqw;
     --sleeve: 42cqw;
@@ -732,7 +734,7 @@
   }
 
   .lyrics-record-room[data-text-only] {
-    --disc-x: 100cqw;
+    --disc-x: calc(100cqw - var(--disc-in));
     --disc-y: 70cqh;
     --words-x: 6cqw;
     --words-w: 88cqw;
@@ -797,18 +799,63 @@
   height: 72cqh;
 }
 
+/* The queue in the fullscreen player has nothing behind it but the light of the cover, so its greys are
+   made of white and take on that light. */
+:root {
+  --now-side: clamp(300px, 24vw, 400px);
+}
+
+.now-side {
+  --bg-rail: transparent;
+  --ink-body: rgba(255, 255, 255, 0.68);
+  --ink-secondary: rgba(255, 255, 255, 0.72);
+  --ink-muted: rgba(255, 255, 255, 0.6);
+}
+
+/* The songs go out at the edges instead of being cut off. */
+.now-side .side-scroll {
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 14px, black calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 14px, black calc(100% - 36px), transparent);
+}
+
+.now-side .side-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* The cover and the words move over for it. The large record goes on below the songs. */
+.lyrics-fullscreen[data-side] {
+  --stage-w: calc(100vw - var(--now-side) - 1rem);
+}
+
+.lyrics-fullscreen[data-side] > :is(main, section) {
+  margin-right: calc(var(--now-side) + 1rem);
+}
+
+.lyrics-fullscreen[data-side] .lyrics-record {
+  overflow: visible;
+}
+
+.lyrics-fullscreen[data-side] .lyrics-record-room {
+  --disc-in: calc(var(--u) * 5.6);
+}
+
+.lyrics-fullscreen[data-side] .lyrics-record-room[data-text-only] {
+  --disc-in: calc(var(--u) * 9);
+}
+
 /* A phone held sideways has room next to the 372px options panel under Aa. */
 @media (40rem <= width < 66rem) {
-  body:has(> .lyrics-options-full) .lyrics-fullscreen > :is(main, section) {
+  body.bside-lyrics-options-full .lyrics-fullscreen > :is(main, section) {
     margin-right: calc(2rem + 372px);
   }
 
-  body:has(> .lyrics-options-full) .lyrics-fullscreen > section {
+  body.bside-lyrics-options-full .lyrics-fullscreen > section {
     top: 3.5rem;
     bottom: 6rem;
   }
 
-  body:has(> .lyrics-options-full) .lyrics-fullscreen .lyrics-record {
+  body.bside-lyrics-options-full .lyrics-fullscreen .lyrics-record {
     overflow: visible;
   }
 }
@@ -874,14 +921,10 @@
 }
 
 /* While the music is paused. */
-/* One of the lamps around the room, in a color of the cover. Small and stretched as well. */
-@property --lamp {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-
+/* One of the lamps around the room, in a color of the cover. Static custom property (no @property
+   transition) so track changes never trigger 900ms of per-frame radial-gradient repaints. */
 .mood-lamp {
+  --lamp: transparent;
   position: absolute;
   top: 0;
   left: 0;
@@ -901,7 +944,6 @@
     color-mix(in srgb, var(--lamp) 3.5%, transparent) 86%,
     transparent 100%
   );
-  transition: --lamp 900ms ease;
 }
 
 .glow-still .glow-drift,
@@ -925,7 +967,16 @@
 }
 
 [data-software-renderer="1"] .glow-drift,
-[data-software-renderer="1"] .glow-drift-back {
+[data-software-renderer="1"] .glow-drift-back,
+[data-software-renderer="1"] .record-label-spin,
+[data-software-renderer="1"] .record-spin,
+[data-software-renderer="1"] .record-upright,
+[data-software-renderer="1"] .lyrics-record-spin,
+[data-software-renderer="1"] .bside-wave-cw,
+[data-software-renderer="1"] .bside-wave-ccw,
+[data-software-renderer="1"] .animate-audio-bar-1,
+[data-software-renderer="1"] .animate-audio-bar-2,
+[data-software-renderer="1"] .animate-audio-bar-3 {
   animation: none;
 }
 
@@ -1102,10 +1153,10 @@
   .record-spin,
   .record-upright,
   .record-label-spin,
-  .lyrics-record-spin,
+  .lyrics-record-spin:not([data-moves]),
   .lyrics-record-word,
-  .glow-drift,
-  .glow-drift-back,
+  .glow-drift:not([data-moves]),
+  .glow-drift-back:not([data-moves]),
   .bside-wave-cw,
   .bside-wave-ccw,
   .animate-audio-bar-1,

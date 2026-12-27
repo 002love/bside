@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from './PasswordGate';
 import { PasswordSettings } from '@/components/settings/PasswordSettings';
+import { takeFirstLive } from '@/lib/firstLive';
+import { setShelf, type ShelfAnswer } from '@/lib/keptAnswers';
 import { reportIfLocked } from '@/lib/passwordApi';
+import { cachedResource, clearResourceCache } from '@/lib/resourceCache';
 
 vi.hoisted(() => vi.useFakeTimers());
 
@@ -15,7 +18,15 @@ vi.hoisted(() => vi.useFakeTimers());
 let container: HTMLDivElement;
 let root: Root;
 /** What the server knows: the password, and whether this browser has the cookie. */
-let server: { available: boolean; password: string | null; session: boolean; down: boolean };
+let server: {
+  available: boolean;
+  password: string | null;
+  session: boolean;
+  down: boolean;
+  /** Who is connected, and whether it takes long to say so. */
+  account?: string;
+  slow?: boolean;
+};
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const done = () => new Response(null, { status: 204 });
@@ -104,6 +115,63 @@ describe('PasswordGate', () => {
   it('shows the app right away without a password', async () => {
     await render('the app');
     expect(text()).toBe('the app');
+  });
+
+  describe('and the pages that were open the last time', () => {
+    const URL = '/api/library';
+    const isKept = (value: unknown): value is { name: string } => value !== null;
+    let shelf: ShelfAnswer[];
+    /** What the app finds when it is drawn. */
+    const App = () => <>{cachedResource(URL, isKept)?.name ?? 'nothing'}</>;
+
+    beforeEach(() => {
+      clearResourceCache();
+      void takeFirstLive();
+      shelf = [{ url: URL, text: '{"name":"3am drive"}', at: Date.now() }];
+      setShelf({
+        read: async () => ({ owner: `spotify:user:robin  ${__APP_VERSION__}`, answers: shelf }),
+        write: async () => undefined,
+        clear: async () => void (shelf = []),
+      });
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+        url === '/api/live' && (server.password === null || server.session)
+          ? new Promise((resolve) => {
+              const live = {
+                status: 'live',
+                friends: [],
+                account_profile: { user_uri: server.account ?? 'spotify:user:robin' },
+              };
+              window.setTimeout(() => resolve(json(live)), server.slow ? 5_000 : 10);
+            })
+          : answer(url, init),
+      );
+    });
+    afterEach(() => setShelf(null));
+
+    it('has them in its first frame', async () => {
+      await render(<App />);
+      expect(text()).toBe('3am drive');
+    });
+
+    it('does not wait long for a slow server', async () => {
+      server.slow = true;
+      await render(<App />);
+      expect(text()).toBe('nothing');
+    });
+
+    it('does not show them to another account', async () => {
+      server.account = 'spotify:user:kiki';
+      await render(<App />);
+      expect(text()).toBe('nothing');
+      expect(shelf).toEqual([]);
+    });
+
+    it('deletes them when the dashboard is locked', async () => {
+      server.password = 'correct horse';
+      await render(<App />);
+      expect(text()).toContain('Enter your password');
+      expect(shelf).toEqual([]);
+    });
   });
 
   it('does not keep people out when the server cannot be reached', async () => {

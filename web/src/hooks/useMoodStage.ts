@@ -24,6 +24,8 @@ export interface MoodStageHandle {
   /** Whether the song moves the light, which then does nothing on its own. */
   isMoving: boolean;
   hasRings: boolean;
+  /** The listener chose it, so what turns and drifts does so even if the system wants less motion. */
+  movesAnyway: boolean;
 }
 
 export const MoodStageContext = createContext<MoodStageHandle | null>(null);

@@ -175,17 +175,28 @@ function StaticImage({
  * it. Renders absolutely positioned layers, so the parent must be `relative` (and
  * usually `overflow-hidden`).
  */
-export const CrossfadeImage = memo(function CrossfadeImage({
-  src,
-  alt,
-  fallback,
-  imgClassName,
-  disableCrossfade = false,
-  imageSize,
-}: CrossfadeImageProps) {
-  if (disableCrossfade) {
+export const CrossfadeImage = memo(
+  function CrossfadeImage({
+    src,
+    alt,
+    fallback,
+    imgClassName,
+    disableCrossfade = false,
+    imageSize,
+  }: CrossfadeImageProps) {
+    if (disableCrossfade) {
+      return (
+        <StaticImage
+          src={src}
+          alt={alt}
+          fallback={fallback}
+          imgClassName={imgClassName}
+          imageSize={imageSize}
+        />
+      );
+    }
     return (
-      <StaticImage
+      <AnimatedCrossfadeImage
         src={src}
         alt={alt}
         fallback={fallback}
@@ -193,17 +204,15 @@ export const CrossfadeImage = memo(function CrossfadeImage({
         imageSize={imageSize}
       />
     );
-  }
-  return (
-    <AnimatedCrossfadeImage
-      src={src}
-      alt={alt}
-      fallback={fallback}
-      imgClassName={imgClassName}
-      imageSize={imageSize}
-    />
-  );
-});
+  },
+  (prev, next) =>
+    prev.src === next.src &&
+    prev.alt === next.alt &&
+    prev.imgClassName === next.imgClassName &&
+    prev.disableCrossfade === next.disableCrossfade &&
+    prev.imageSize === next.imageSize &&
+    (Boolean(next.src) || prev.fallback === next.fallback),
+);
 
 const EMPTY_LAYERS: LayerState = { target: null, layers: [], nextId: 0 };
 
@@ -309,8 +318,9 @@ function AnimatedCrossfadeImage({
             src={pictureUrl(layer.src)}
             alt={isFront ? alt : ''}
             aria-hidden={isFront ? undefined : true}
-            loading="lazy"
-            decoding="async"
+            // One that was ready before it was shown is there with the page, not a few frames later.
+            loading={layer.fade ? 'lazy' : 'eager'}
+            decoding={layer.fade ? 'async' : 'sync'}
             draggable={false}
             onLoad={layer.ready ? undefined : handleLoad(layer.id, layer.src)}
             onError={() => {

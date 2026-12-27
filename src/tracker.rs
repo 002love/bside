@@ -419,6 +419,12 @@ impl PlayTracker {
         friends: Vec<FriendActivity>,
         now_ms: i64,
     ) -> (Vec<ActivityOutcome>, Vec<OfflineNotice>) {
+        // One commit for all friends instead of several for each. Without it the plays are still
+        // written, one by one.
+        let tx = db
+            .begin_write()
+            .inspect_err(|err| log::warn!("Could not open a transaction for the plays: {err:#}"))
+            .ok();
         let mut seen_users: HashSet<String> = HashSet::new();
         let mut outcomes = Vec::with_capacity(friends.len());
 
@@ -463,6 +469,9 @@ impl PlayTracker {
             }
         }
 
+        if let Some(Err(err)) = tx.map(|tx| tx.commit()) {
+            log::warn!("Could not keep the plays of the last update: {err}");
+        }
         (outcomes, offline_notices)
     }
 

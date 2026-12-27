@@ -357,6 +357,19 @@ export async function moveSong(
   }
 }
 
+/** Puts all rows of a playlist into another order. */
+export async function arrangeSongs(
+  uri: string,
+  expected: readonly string[],
+  rowIds: readonly string[],
+): Promise<void> {
+  try {
+    await inTurn(() => sendChange('/api/playlist/songs/arrange', { uri, expected, row_ids: rowIds }));
+  } finally {
+    touchPlaylist(uri);
+  }
+}
+
 /** Makes an empty folder on top of the library, or in front of something. Its id is the answer. */
 export async function createFolder(name: string, before: string | null = null): Promise<string> {
   const answer = await arrange<{ id: string; library: Library }>(

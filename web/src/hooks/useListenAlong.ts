@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { listenToServer } from '@/lib/appStream';
@@ -111,12 +112,47 @@ function useListenAlongProgressClock(
 
   useEffect(() => {
     if (!shouldTick) return;
-    setNow(Date.now());
     const intervalMs = Math.max(100, tickMs);
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, intervalMs);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+
+    const stop = () => {
+      if (id != null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (id != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      id = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        setNow(Date.now());
+      }, intervalMs);
+    };
+
+    setNow(Date.now());
+    start();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [shouldTick, tickMs]);
 
   return useMemo(() => {
@@ -159,7 +195,11 @@ function useListenAlongCore(
 
   const applyState = useCallback((next: ListenAlongState) => {
     if (!mountedRef.current) return;
-    const serialized = JSON.stringify(next);
+    const serialized = JSON.stringify({
+      ...next,
+      updated_at_ms: 0,
+      drift_ms: next.drift_ms == null ? null : Math.round(next.drift_ms / 100),
+    });
     if (serialized === lastStateJsonRef.current) {
       setLoading(false);
       return;
@@ -384,23 +424,28 @@ export function useListenAlong(
   );
 }
 
-const ListenAlongStateContext = createContext<UseListenAlongStateResult | null>(null);
-const ListenAlongClockContext = createContext<ListenAlongProgress | null>(null);
-
-function ListenAlongClockProvider({
-  state,
-  tickMs,
-  enabled,
-  children,
-}: {
-  state: ListenAlongState | null;
-  tickMs: number;
-  enabled: boolean;
-  children: ReactNode;
-}) {
-  const progress = useListenAlongProgressClock(state, tickMs, enabled);
-  return createElement(ListenAlongClockContext.Provider, { value: progress }, children);
+interface ListenAlongClockStore {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => ListenAlongProgress;
 }
+
+function computeListenAlongProgress(
+  state: ListenAlongState | null,
+  now: number,
+): ListenAlongProgress {
+  const target = state?.target ?? null;
+  const estimatedHostPositionMs = computeEstimatedHostPositionMs(target, now);
+  const hostProgress =
+    estimatedHostPositionMs == null ||
+    !target?.duration_ms ||
+    target.duration_ms <= 0
+      ? null
+      : Math.min(1, Math.max(0, estimatedHostPositionMs / target.duration_ms));
+  return { estimatedHostPositionMs, hostProgress };
+}
+
+const ListenAlongStateContext = createContext<UseListenAlongStateResult | null>(null);
+const ListenAlongClockStoreContext = createContext<ListenAlongClockStore | null>(null);
 
 export interface ListenAlongProviderProps {
   children: ReactNode;
@@ -411,22 +456,123 @@ export function ListenAlongProvider({
   children,
   options,
 }: ListenAlongProviderProps) {
-  const tickMs = options?.tickMs ?? DEFAULT_TICK_MS;
+  const tickMs = Math.max(100, options?.tickMs ?? DEFAULT_TICK_MS);
   const enabled = options?.enabled ?? true;
   const core = useListenAlongCore(options);
+
+  const stateRef = useRef<ListenAlongState | null>(core.state);
+  const configRef = useRef({ tickMs, enabled });
+  configRef.current = { tickMs, enabled };
+  const listenersRef = useRef(new Set<() => void>());
+  const timerRef = useRef<number | null>(null);
+  const visListenerRef = useRef<(() => void) | null>(null);
+  const [firstProgress] = useState(() => computeListenAlongProgress(core.state, Date.now()));
+  const snapshotRef = useRef<ListenAlongProgress>(firstProgress);
+
+  const stopTimer = useCallback(() => {
+    if (timerRef.current != null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const emitProgress = useCallback(() => {
+    const next = computeListenAlongProgress(stateRef.current, Date.now());
+    const prev = snapshotRef.current;
+    if (
+      prev.estimatedHostPositionMs === next.estimatedHostPositionMs &&
+      prev.hostProgress === next.hostProgress
+    ) {
+      return;
+    }
+    snapshotRef.current = next;
+    listenersRef.current.forEach((listener) => listener());
+  }, []);
+
+  const syncTimer = useCallback(() => {
+    const current = stateRef.current;
+    const { tickMs: ms, enabled: isEnabled } = configRef.current;
+    const shouldTick = Boolean(
+      listenersRef.current.size > 0 &&
+        isEnabled &&
+        current?.active &&
+        current.target?.playing &&
+        (typeof document === 'undefined' || document.visibilityState !== 'hidden'),
+    );
+    if (!shouldTick) {
+      stopTimer();
+      return;
+    }
+    if (timerRef.current == null) {
+      timerRef.current = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stopTimer();
+          return;
+        }
+        emitProgress();
+      }, ms);
+    }
+  }, [emitProgress, stopTimer]);
+
+  // Keep snapshot & timer in sync when listen-along state/options change.
+  stateRef.current = core.state;
+  useEffect(() => {
+    emitProgress();
+    stopTimer();
+    syncTimer();
+  }, [core.state, tickMs, enabled, emitProgress, stopTimer, syncTimer]);
+
+  useEffect(() => {
+    return () => {
+      stopTimer();
+      if (visListenerRef.current && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', visListenerRef.current);
+        visListenerRef.current = null;
+      }
+    };
+  }, [stopTimer]);
+
+  const clockStore = useMemo<ListenAlongClockStore>(
+    () => ({
+      subscribe: (listener) => {
+        const wasEmpty = listenersRef.current.size === 0;
+        listenersRef.current.add(listener);
+        if (wasEmpty) {
+          snapshotRef.current = computeListenAlongProgress(stateRef.current, Date.now());
+          if (typeof document !== 'undefined') {
+            const onVisibility = () => {
+              if (document.visibilityState === 'hidden') {
+                stopTimer();
+              } else {
+                emitProgress();
+                syncTimer();
+              }
+            };
+            visListenerRef.current = onVisibility;
+            document.addEventListener('visibilitychange', onVisibility);
+          }
+        }
+        syncTimer();
+        return () => {
+          listenersRef.current.delete(listener);
+          if (listenersRef.current.size === 0) {
+            stopTimer();
+            if (visListenerRef.current && typeof document !== 'undefined') {
+              document.removeEventListener('visibilitychange', visListenerRef.current);
+              visListenerRef.current = null;
+            }
+          }
+        };
+      },
+      getSnapshot: () => snapshotRef.current,
+    }),
+    [emitProgress, stopTimer, syncTimer],
+  );
 
   return createElement(
     ListenAlongStateContext.Provider,
     { value: core },
-    createElement(
-      ListenAlongClockProvider,
-      {
-        state: core.state,
-        tickMs,
-        enabled,
-        children,
-      },
-    ),
+    createElement(ListenAlongClockStoreContext.Provider, { value: clockStore }, children),
   );
 }
 
@@ -445,15 +591,16 @@ export function useListenAlongState(): UseListenAlongStateResult {
 
 /**
  * Subscribe ONLY to the ticking host progress (`estimatedHostPositionMs`, `hostProgress`).
+ * The underlying timer only runs while at least one consumer is mounted and the tab is visible.
  */
 export function useListenAlongProgress(): ListenAlongProgress {
-  const ctx = useContext(ListenAlongClockContext);
-  if (!ctx) {
+  const store = useContext(ListenAlongClockStoreContext);
+  if (!store) {
     throw new Error(
       'useListenAlongProgress must be used within a ListenAlongProvider',
     );
   }
-  return ctx;
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
 export function useListenAlongContext(): UseListenAlongResult {

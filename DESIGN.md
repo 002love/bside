@@ -26,7 +26,8 @@
 - Spotify's DJ stands below Liked Songs, there and in the Library. Its moods stand below it like in a folder. A mood has no page, so pressing its row plays or pauses it, and a play sign under the pointer says so.
 - Folders, their order and pins are bside's own, and Spotify never hears of them. Pinned playlists stand below Liked Songs and the DJ and are not shown again on the top level.
 - Whatever can be dragged can also be moved with Alt and the arrows, or with "Move to folder" in its menu. A thin line in the color of the cover shows where it lands.
-- The right panel stands next to the page from 1280px. Below that, and over the fullscreen player, it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
+- The right panel stands next to the page from 1280px. Below that it lies on top, only after a press on the queue button, and Escape or a press beside it puts it away.
+- In the fullscreen player it is no panel (`NowPlayingSide.tsx`): the rows stand in the light of the cover with nothing behind them, no fill, blur, edge or shadow. The cover and the words move over for it from 1024px, and below that it takes their place and the cover goes to the corner. When the controls fade out, only the songs stay.
 - Both can be resized by their inner edge (`PanelEdge.tsx`), which shows nothing but a lighter hairline. The page keeps 480px, and the right panel gives way first. During a drag the width goes straight to the element, never through React.
 - What the panels look like is remembered on the computer. A narrow window changes what is shown, never what was chosen.
 - One search field for everything is above every page (`TopBar.tsx`), with back and forward next to it. No page gets a second one for finding music. The magnifier above the songs of a playlist (`SongFilter`) is no search: it only shows fewer of the songs that are there. It is an icon until it is pressed, and an icon again when it is left empty. Only a Jam and a party fill the whole place, without the field and the right panel.
@@ -46,7 +47,8 @@
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
 
 ### The Songs of a Playlist (`web/src/components/library/SongList.tsx`)
-- Mix (`MixButton`) stands with the magnifier and the order of a playlist, as an icon with its name. It is there only where the account can switch it. On, it has the color of the cover and a heavier icon, like shuffle.
+- Mix (`MixButton`) stands with the magnifier and the order of a playlist, as an outlined button with a waveform and its name. When on, it fills with the color of the cover. Blends can have Mix even when their songs cannot be edited.
+- **Smart reorder** (`SmartOrderButtons`) stands next to Mix while that is on, as plain words. While the order is new, **Save order** in white and **Undo** take its place, and the sort says **Smart order**. There is no line or window about it. On a narrow page they make room for the open magnifier.
 - Tempo and key are two quiet columns, there from 960px. In a list sorted by one of them they stand at every width, and only then the key has its color, the one Spotify gives it.
 - A song that Spotify put into the queue with Smart Shuffle has a star there (`PickIcon`), the same as in the sign of the shuffle button. It is not marked anywhere else.
 
@@ -58,7 +60,7 @@
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). It is a check in the color of the cover as soon as the song is in Liked Songs or in any playlist of one's own (`lib/heldSongs.ts`). A press on the plus saves the song to Liked Songs, a press on the check opens the list of playlists (`SongPicker`), with Liked Songs on top. There is no heart.
 - The same plus is on the page of an album, an artist and somebody else's playlist (`KeepButton`). It keeps the thing in the library, and a press on the check takes it out again. No words on the page repeat what the sign says.
-- A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`.
+- A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`. Go to radio opens the station for a song or playlist and leaves playback alone until Play is pressed.
 - Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
 - Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
 - Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).
@@ -146,7 +148,7 @@
 - The one line being sung is white and larger. The others get darker with every line. No glow, and nothing behind the text.
 - The background is `CoverBackdrop`: the light of the cover, its one color, or black, as the listener chooses. Its colors come from `lib/coverColors.ts` and are never made up, so a grey cover stays grey. `accent` is only for small things, as it is brighter than the cover. While the DJ talks it is black, because the picture of the DJ's voice is Spotify's and not the cover of a song.
 - The light of the cover is a 64 px picture, blurred once in JavaScript and moved with transforms. Never blur a cover with a CSS filter behind something that moves.
-- `MoodStage` reads the same playback clock as the lyrics. Apply beat and drop effects to the light, cover and record only, so the words stay still. Keep the black background black and respect reduced motion.
+- `MoodStage` reads the same playback clock as the lyrics. Apply beat and drop effects to the light, cover and record only, so the words stay still. Keep the black background black. A system that asks for less motion only decides where the setting starts (`useSongMoves`); what the listener chooses counts, and the setting says so.
 - What a song does to the light is decided in three steps: the server finds drums, notes, chords and drops (`src/spotify/mood/`), `lib/moodMix.ts` decides who is heard and how much, and `lib/mood.ts` turns that into one frame per moment, with a style for each kind of song. A new effect belongs in the frame, not in a component.
 - The lamps (`MoodLamps`, `lib/moodLamps.ts`) shine in colors of the cover and only by `transform` and `opacity`. One sees their light and never the lamp: it is outside of the room or behind the cover, and wide. No dots, rings or other things that appear on the screen; waves only run over the grooves of the record. Dim yellow is turned to amber, or it looks olive. Something that hits comes with an attack of a few frames; everything else fades from one to the next. No more than three flashes a second, and the whole screen only gets brighter at a drop.
 - Nothing that happens with every line may touch the styles of the page. `AnimatePresence mode="popLayout"` does, with a `<style>` that comes and goes, and WebKit then paints everything on the page again. Use `lyrics/LeaveInPlace.tsx` there. Large things that move keep a layer of their own (`will-change`) instead of getting one for each move.

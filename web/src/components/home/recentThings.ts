@@ -60,7 +60,7 @@ function known({ library, saved }: RecentSources): Map<string, RecentThing> {
 
 /**
  * What to go on with: what the account played from last, and after that what it keeps, for those who
- * are new here. The songs of a search or a radio have no page and are left out.
+ * are new here. Search results and temporary radio stations are left out.
  */
 export function recentThings(sources: RecentSources, most: number): RecentThing[] {
   const { contexts, selfUri } = sources;
@@ -76,7 +76,7 @@ export function recentThings(sources: RecentSources, most: number): RecentThing[
     } else {
       const kind = thingKeyOf(uri);
       const kept = inLibrary.get(uri);
-      if (!kind || !(kept?.name || context.context_name)) continue;
+      if (!kind || kind === 'radio' || !(kept?.name || context.context_name)) continue;
       found.set(uri, {
         uri,
         kind,

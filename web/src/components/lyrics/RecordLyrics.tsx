@@ -10,7 +10,7 @@ import { MoodRings } from '@/components/lyrics/MoodRings';
 import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import { usePlayerProgress } from '@/headless';
-import { useMoodPart } from '@/hooks/useMoodStage';
+import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useSungLine } from '@/hooks/useSungLine';
 import { fadeIn } from '@/lib/glide';
 import { heroScale, isInstrumentalLine } from '@/lib/lyrics';
@@ -45,6 +45,7 @@ export function RecordLyrics({
   progress,
   color,
   isTextOnly = false,
+  place,
   sleeveLayoutId,
   children,
   ...view
@@ -55,6 +56,8 @@ export function RecordLyrics({
   progress?: number;
   color: string;
   isTextOnly?: boolean;
+  /** Changes whenever the words get another room. */
+  place?: string;
   /** For a cover that comes from somewhere else on the screen. */
   sleeveLayoutId?: string;
   /** Under the name of the song. */
@@ -89,12 +92,13 @@ export function RecordLyrics({
 
   // The words get another place and size at once, which looks better if it is not seen.
   const wordsRef = useRef<HTMLDivElement>(null);
-  const wasTextOnlyRef = useRef(isTextOnly);
+  const room = `${isTextOnly} ${place}`;
+  const lastRoomRef = useRef(room);
   useLayoutEffect(() => {
-    if (wasTextOnlyRef.current === isTextOnly) return;
-    wasTextOnlyRef.current = isTextOnly;
+    if (lastRoomRef.current === room) return;
+    lastRoomRef.current = room;
     if (wordsRef.current) fadeIn(wordsRef.current);
-  }, [isTextOnly]);
+  }, [room]);
 
   return (
     <div className="lyrics-record absolute inset-0 overflow-hidden">
@@ -361,6 +365,7 @@ function Disc({
   /** The light on the record moves a little whenever this changes. */
   turn: number;
 }) {
+  const stage = useMoodStage();
   const discPart = useMoodPart('disc');
   const spinPart = useMoodPart('spin');
   return (
@@ -391,6 +396,7 @@ function Disc({
           </svg>
           <div
             ref={spinPart}
+            data-moves={stage?.movesAnyway || undefined}
             className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
             style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
           >

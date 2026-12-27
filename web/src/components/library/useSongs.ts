@@ -25,17 +25,20 @@ import {
 import type { Answer } from '@/components/library/useAnswer';
 import { useAsking } from '@/components/library/useAsking';
 import { isSongList, libraryErrorOf, playlistSongsUrl } from '@/lib/libraryApi';
-import { moveSong, removeSong } from '@/lib/libraryEdits';
+import { arrangeSongs, moveSong, removeSong } from '@/lib/libraryEdits';
 import {
   cachedResource,
   fetchResource,
   forgetResource,
   loadResource,
+  restoredTimes,
   subscribeResources,
   touchedTimes,
 } from '@/lib/resourceCache';
 import { showLikedSongs } from '@/lib/savedSongs';
 import { LIKED_SONGS_URI, type LibraryErrorCode, type Song } from '@/types/library';
+
+type EditResult = 'saved' | 'refused' | 'unknown';
 
 export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 'retry'> {
   /** As long as the list is, `null` for what is not loaded. `null` before the first answer. */
@@ -51,10 +54,14 @@ export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 're
    * moment, and Spotify only hears where it ends up.
    */
   move: (rowId: string, beforeRowId: string | null, mayGoOn: boolean) => void;
+  /** Puts all rows into this order. Shows at once, and says so itself if it is refused. */
+  arrange: (expected: readonly string[], rowIds: readonly string[]) => Promise<EditResult>;
 }
 
 interface Held extends Readings {
   owner: string;
+  /** Which answers of an earlier visit it could begin with. */
+  restored: number;
   error: LibraryErrorCode | null;
 }
 
@@ -64,7 +71,7 @@ const EARLIER = -1;
 function begin(owner: string, url: string): Held {
   const first = cachedResource(url, isSongList);
   const readings = first ? readFirst(NO_READINGS, first, EARLIER) : NO_READINGS;
-  return { ...readings, owner, error: null };
+  return { ...readings, owner, restored: restoredTimes(), error: null };
 }
 
 /** By then the server asks Spotify again for a tempo and key that did not come. */
@@ -93,11 +100,12 @@ export function useSongs(uri: string): Songs {
   const url = playlistSongsUrl(uri, 0);
   const owner = `${selfUri ?? ''} ${uri}`;
   const touched = useSyncExternalStore(subscribeResources, () => touchedTimes(url));
+  const restored = useSyncExternalStore(subscribeResources, restoredTimes);
   const [attempt, setAttempt] = useState(0);
 
   const [latest, setHeld] = useState(() => begin(owner, url));
   let held = latest;
-  if (held.owner !== owner) {
+  if (held.owner !== owner || (held.restored !== restored && !held.shown)) {
     held = begin(owner, url);
     setHeld(held);
   }
@@ -191,12 +199,16 @@ export function useSongs(uri: string): Songs {
   const needAll = useCallback(() => need(0, total), [need, total]);
 
   const send = useCallback(
-    (id: number, change: Promise<void>) =>
-      void change.then(
-        () => update((state) => finishEdit(state, id, touchedTimes(url))),
+    (id: number, change: Promise<void>): Promise<EditResult> =>
+      change.then(
+        () => {
+          update((state) => finishEdit(state, id, touchedTimes(url)));
+          return 'saved';
+        },
         (err: unknown) => {
           update((state) => dropEdit(state, id));
           tellProblem(err);
+          return libraryErrorOf(err) === 'invalid_input' ? 'refused' : 'unknown';
         },
       ),
     [update, url],
@@ -210,7 +222,7 @@ export function useSongs(uri: string): Songs {
       const id = (lastEdit += 1);
       const edit: SongEdit = { kind: 'remove', songUri: song.uri, rowId: song.row_id };
       update((state) => putEdit(state, id, edit));
-      send(id, removeSong(uri, song.uri, song.row_id));
+      void send(id, removeSong(uri, song.uri, song.row_id));
     },
     [update, send, uri],
   );
@@ -223,12 +235,21 @@ export function useSongs(uri: string): Songs {
       const arrive = () => {
         window.clearTimeout(underway.current?.timer);
         underway.current = null;
-        send(id, moveSong(uri, rowId, beforeRowId));
+        void send(id, moveSong(uri, rowId, beforeRowId));
       };
       if (mayGoOn) {
         const timer = window.setTimeout(arrive, ARRIVED_MS);
         underway.current = { id, rowId, arrive, timer };
       } else arrive();
+    },
+    [update, send, uri],
+  );
+  const arrange = useCallback(
+    (expected: readonly string[], rowIds: readonly string[]) => {
+      underway.current?.arrive();
+      const id = (lastEdit += 1);
+      update((state) => putEdit(state, id, { kind: 'arrange', rowIds }));
+      return send(id, arrangeSongs(uri, expected, rowIds));
     },
     [update, send, uri],
   );
@@ -246,6 +267,7 @@ export function useSongs(uri: string): Songs {
     needAll,
     remove,
     move,
+    arrange,
     isLoading: held.shown === null && held.error === null,
     error: held.error,
     retry,
