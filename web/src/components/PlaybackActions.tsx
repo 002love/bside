@@ -12,7 +12,8 @@ import { CoverArt, type CoverArtProps } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PixelEq } from '@/components/PixelEq';
 import { MOTION_DURATION } from '@/components/ui/motion';
-import { useListenAlongState, usePlayerState } from '@/headless';
+import { useListenAlongState } from '@/headless';
+import { usePlayerCommands, useTrackPlaybackStatus } from '@/hooks/usePlayerSelector';
 import { cn } from '@/lib/utils';
 
 const PLAYABLE_COVER_BOX = {
@@ -42,11 +43,12 @@ export const PlayableCover = memo(function PlayableCover({
   className,
   ...coverProps
 }: PlayableCoverProps) {
-  const player = usePlayerState();
+  const playbackStatus = useTrackPlaybackStatus(trackUri);
+  const { play, togglePlay } = usePlayerCommands();
   const [busy, setBusy] = useState(false);
 
-  const isThisTrack = Boolean(trackUri && player.track?.uri === trackUri);
-  const isThisPlaying = isThisTrack && player.isPlaying && !player.isPaused;
+  const isThisTrack = playbackStatus !== 'none';
+  const isThisPlaying = playbackStatus === 'playing';
   const canInteract = Boolean(trackUri);
 
   const handleClick = useCallback(
@@ -56,17 +58,17 @@ export const PlayableCover = memo(function PlayableCover({
       setBusy(true);
       try {
         if (isThisTrack) {
-          await player.togglePlay();
+          await togglePlay();
         } else if (contextUri) {
-          await player.play({ context_uri: contextUri, skip_to_uri: trackUri });
+          await play({ context_uri: contextUri, skip_to_uri: trackUri });
         } else {
-          await player.play({ track_uri: trackUri });
+          await play({ track_uri: trackUri });
         }
       } finally {
         setBusy(false);
       }
     },
-    [trackUri, contextUri, isThisTrack, busy, player],
+    [trackUri, contextUri, isThisTrack, busy, play, togglePlay],
   );
 
   if (!canInteract) {
@@ -149,7 +151,7 @@ export const QueueButton = memo(function QueueButton({
   className,
   alwaysVisible = false,
 }: QueueButtonProps) {
-  const player = usePlayerState();
+  const { addToQueue } = usePlayerCommands();
   const [status, setStatus] = useState<'idle' | 'pending' | 'added'>('idle');
   const timerRef = useRef<number | null>(null);
 
@@ -166,7 +168,7 @@ export const QueueButton = memo(function QueueButton({
       e.stopPropagation();
       if (!trackUri || status === 'pending') return;
       setStatus('pending');
-      const res = await player.addToQueue(trackUri);
+      const res = await addToQueue(trackUri);
       if (res?.ok) {
         setStatus('added');
         if (timerRef.current != null) {
@@ -179,7 +181,7 @@ export const QueueButton = memo(function QueueButton({
         setStatus('idle');
       }
     },
-    [trackUri, status, player],
+    [trackUri, status, addToQueue],
   );
 
   if (!trackUri) return null;
@@ -389,10 +391,10 @@ export const ListenAlongButton = memo(function ListenAlongButton({
             : undefined
         }
         className={cn(
-          'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors',
+          'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition-colors',
           following
-            ? 'border-[var(--accent-ember)] bg-black/45 text-[var(--accent-ember)]'
-            : 'border-white/15 bg-black/30 text-white hover:border-white/30 hover:bg-black/50',
+            ? 'border-[var(--accent-ember)] bg-[#141418] text-[var(--accent-ember)]'
+            : 'border-white/15 bg-[#15151a] text-white hover:border-white/30 hover:bg-[#1f1f27]',
           className,
         )}
       >

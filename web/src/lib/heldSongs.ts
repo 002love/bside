@@ -27,7 +27,8 @@ interface Known {
 const known = new Map<string, Known>();
 /** How many places show a song and want to know about it. */
 const watched = new Map<string, number>();
-const listeners = new Set<() => void>();
+const listenersByUri = new Map<string, Set<() => void>>();
+const NOOP_SUBSCRIBE = () => () => {};
 let waiting = new Set<string>();
 let gathering: ReturnType<typeof setTimeout> | null = null;
 /** One request at a time. When Spotify is slow, they would take all the connections of the browser. */
@@ -36,8 +37,28 @@ let again: ReturnType<typeof setInterval> | null = null;
 /** Changes with the account. Answers about the one before do not count. */
 let generation = 0;
 
-function notify(): void {
-  for (const listener of [...listeners]) listener();
+function notifyUris(uris: Iterable<string>): void {
+  const notified = new Set<() => void>();
+  for (const uri of uris) {
+    const bucket = listenersByUri.get(uri);
+    if (!bucket) continue;
+    for (const listener of [...bucket]) {
+      if (notified.has(listener)) continue;
+      notified.add(listener);
+      listener();
+    }
+  }
+}
+
+function notifyAll(): void {
+  const notified = new Set<() => void>();
+  for (const bucket of listenersByUri.values()) {
+    for (const listener of [...bucket]) {
+      if (notified.has(listener)) continue;
+      notified.add(listener);
+      listener();
+    }
+  }
 }
 
 const isHeldAnswer = (value: unknown): value is { held: string[] } =>
@@ -73,12 +94,16 @@ async function lookUp(uris: readonly string[]): Promise<void> {
   const answer = await fetchResource(heldUrl(uris), isHeldAnswer).catch(() => null);
   if (!answer || askedIn !== generation) return;
   const held = new Set(answer.held);
+  const changed: string[] = [];
   for (const uri of uris) {
     // Changed while the answer was on its way.
-    if ((known.get(uri)?.at ?? 0) > at) continue;
-    known.set(uri, { isHeld: held.has(uri), at });
+    const previous = known.get(uri);
+    if ((previous?.at ?? 0) > at) continue;
+    const isHeld = held.has(uri);
+    known.set(uri, { isHeld, at });
+    if (previous?.isHeld !== isHeld) changed.push(uri);
   }
-  notify();
+  if (changed.length > 0) notifyUris(changed);
 }
 
 /** Whether a song is in a playlist of one's own. Null as long as nobody knows. */
@@ -95,8 +120,14 @@ export async function findOutHeld(uri: string): Promise<boolean> {
 
 /** These songs are in a playlist from now on. */
 export function noteHeld(uris: readonly string[]): void {
-  for (const uri of uris) known.set(uri, { isHeld: true, at: Date.now() });
-  notify();
+  const changed: string[] = [];
+  const at = Date.now();
+  for (const uri of uris) {
+    const previous = known.get(uri);
+    known.set(uri, { isHeld: true, at });
+    if (previous?.isHeld !== true) changed.push(uri);
+  }
+  if (changed.length > 0) notifyUris(changed);
 }
 
 /**
@@ -125,7 +156,7 @@ export function clearHeldSongs(): void {
   gathering = null;
   isAsking = false;
   waiting.clear();
-  notify();
+  notifyAll();
   ask(watched.keys());
 }
 
@@ -146,16 +177,26 @@ function watch(uri: string): () => void {
   };
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
+function subscribeUri(uri: string, listener: () => void): () => void {
+  let bucket = listenersByUri.get(uri);
+  if (!bucket) {
+    bucket = new Set();
+    listenersByUri.set(uri, bucket);
+  }
+  bucket.add(listener);
   return () => {
-    listeners.delete(listener);
+    bucket.delete(listener);
+    if (bucket.size === 0) listenersByUri.delete(uri);
   };
 }
 
 /** Whether a song is in a playlist of one's own. False until that is known. Null asks nothing. */
 export function useHeldSong(uri: string | null): boolean {
   const song = canSave(uri) ? uri : null;
+  const subscribe = useCallback(
+    (listener: () => void) => (song === null ? NOOP_SUBSCRIBE() : subscribeUri(song, listener)),
+    [song],
+  );
   useEffect(() => (song === null ? undefined : watch(song)), [song]);
   return useSyncExternalStore(
     subscribe,

@@ -50,7 +50,7 @@ export function SongFilter({ label, text, onChange }: SongFilterProps) {
         // There is nothing to send. On a phone this puts the keyboard away.
         if (window.matchMedia?.('(pointer: coarse)').matches) inputRef.current?.blur();
       }}
-      className="relative h-10 w-56 min-w-0 motion-safe:animate-[bsideFieldOpen_220ms_var(--ease-smooth-out)] rounded-full bg-[#17171b] focus-within:bg-[#1b1b21] focus-within:ring-1 focus-within:ring-[var(--border-active)]"
+      className="relative h-10 w-56 min-w-0 origin-right motion-safe:animate-[bsideFieldOpen_220ms_var(--ease-smooth-out)] rounded-full bg-[#17171b] focus-within:bg-[#1b1b21] focus-within:ring-1 focus-within:ring-[var(--border-active)]"
     >
       <Search
         aria-hidden="true"

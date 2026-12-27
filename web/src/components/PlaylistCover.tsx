@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { DjCoverArt } from '@/components/DjCoverArt';
@@ -46,28 +46,33 @@ export const PlaylistCover = memo(function PlaylistCover({
   const isAlbum = (contextType || '').toLowerCase() === 'album';
   const FallbackIcon = isPrivate ? Lock : isAlbum ? Disc3 : Music2;
   const isTiny = size === 'xs' || size === 'sm';
+  const imageSize = size === 'xl' || size === 'fluid' ? 'full' : 'thumb';
 
-  const fallback = isLikedSongs ? (
-    <LikedCoverArt
-      simplified={isTiny}
-      className={cn(
-        'h-full w-full',
-        hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
-      )}
-    />
-  ) : isDj ? (
-    <DjCoverArt
-      simplified={isTiny}
-      speaking={speaking}
-      className={cn(
-        'h-full w-full',
-        hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
-      )}
-    />
-  ) : (
-    <div className="flex h-full w-full items-center justify-center bg-[#1b1b21]">
-      <FallbackIcon className={cn(cfg.icon, 'text-[#c3c3cc]')} />
-    </div>
+  const fallback = useMemo(
+    () =>
+      isLikedSongs ? (
+        <LikedCoverArt
+          simplified={isTiny}
+          className={cn(
+            'h-full w-full',
+            hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
+          )}
+        />
+      ) : isDj ? (
+        <DjCoverArt
+          simplified={isTiny}
+          speaking={speaking}
+          className={cn(
+            'h-full w-full',
+            hoverZoom && 'transition-transform duration-300 ease-out group-hover:scale-[1.04]',
+          )}
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center bg-[#1b1b21]">
+          <FallbackIcon className={cn(cfg.icon, 'text-[#c3c3cc]')} />
+        </div>
+      ),
+    [isLikedSongs, isDj, isTiny, hoverZoom, speaking, FallbackIcon, cfg.icon],
   );
 
   return (
@@ -83,6 +88,7 @@ export const PlaylistCover = memo(function PlaylistCover({
         src={imageUrl}
         alt={name}
         disableCrossfade={disableCrossfade}
+        imageSize={imageSize}
         imgClassName={
           hoverZoom
             ? 'transition-transform duration-300 ease-out group-hover:scale-[1.04]'

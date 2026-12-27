@@ -79,80 +79,102 @@ impl Database {
         let mut bind_values: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
         bind_values.push(SqlValue::Integer(private_flag));
+        bind_values.push(SqlValue::Integer(since_ms));
 
-        // Start with eligible contexts for the whole library. A user filter can
-        // instead be more selective, so let SQLite choose that join order.
+        // Aggregate per `(context_id, user_id)` using the covering partial index without joining
+        // `tracks` on every listen event; resolve fallback track artwork only for contexts that
+        // lack both `context_image_url` and a matching public playlist cover.
         let events_join = if user_clause == "1=1" {
-            "CROSS JOIN listen_events e INDEXED BY idx_listen_events_context_time"
+            "CROSS JOIN listen_events e INDEXED BY idx_listen_events_context_user_track_time"
         } else {
             "JOIN listen_events e"
         };
         let sql = format!(
             "
+            WITH agg AS (
+                SELECT
+                    e.context_id,
+                    e.user_id,
+                    COUNT(DISTINCT e.track_id) AS unique_tracks,
+                    COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS total_plays,
+                    MIN(e.played_at_ms) AS first_seen_ms,
+                    MAX(e.played_at_ms) AS last_seen_ms,
+                    MAX(e.track_id) AS sample_track_id
+                FROM contexts c
+                {events_join} ON e.context_id = c.id
+                WHERE e.played_at_ms >= ?
+                  AND {user_clause}
+                  AND (
+                      (c.context_uri IS NOT NULL AND c.context_uri != '')
+                      OR (c.context_name IS NOT NULL AND c.context_name != '')
+                  )
+                  AND LOWER(COALESCE(c.context_type, '')) NOT IN ('track', 'search')
+                  AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:track:%'
+                  AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:search:%'
+                  AND NOT (
+                      LOWER(COALESCE(c.context_type, '')) = 'other'
+                      AND (c.context_name IS NULL OR c.context_name = '')
+                  )
+                  AND (
+                      ? = 0
+                      OR c.context_is_private = 1
+                      OR LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj')
+                  )
+                GROUP BY e.context_id, e.user_id
+            )
             SELECT
                 u.user_uri,
-                MAX(u.user_name) AS user_name,
+                u.user_name,
                 COALESCE(c.context_uri, '') AS ctx_uri,
                 CASE
-                    WHEN LOWER(COALESCE(MAX(NULLIF(c.context_type, '')), '')) IN ('liked_songs', 'collection')
+                    WHEN LOWER(COALESCE(NULLIF(c.context_type, ''), '')) IN ('liked_songs', 'collection')
                     THEN 'Liked Songs'
-                    WHEN LOWER(COALESCE(MAX(NULLIF(c.context_type, '')), '')) = 'dj'
+                    WHEN LOWER(COALESCE(NULLIF(c.context_type, ''), '')) = 'dj'
                     THEN 'DJ'
-                    ELSE COALESCE(MAX(NULLIF(c.context_name, '')), '')
+                    ELSE COALESCE(NULLIF(c.context_name, ''), '')
                 END AS ctx_name,
-                COALESCE(MAX(NULLIF(c.context_type, '')), 'other') AS ctx_type,
+                COALESCE(NULLIF(c.context_type, ''), 'other') AS ctx_type,
                 CASE
-                    WHEN LOWER(COALESCE(MAX(NULLIF(c.context_type, '')), '')) IN ('liked_songs', 'collection', 'dj')
-                    THEN MAX(u.user_name)
-                    ELSE MAX(NULLIF(c.context_owner, ''))
+                    WHEN LOWER(COALESCE(NULLIF(c.context_type, ''), '')) IN ('liked_songs', 'collection', 'dj')
+                    THEN u.user_name
+                    ELSE NULLIF(c.context_owner, '')
                 END AS ctx_owner,
-                MAX(
-                    CASE
-                        WHEN LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj') THEN 1
-                        ELSE c.context_is_private
-                    END
-                ) AS is_priv,
+                CASE
+                    WHEN LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj') THEN 1
+                    ELSE c.context_is_private
+                END AS is_priv,
                 COALESCE(
-                    NULLIF(MAX(NULLIF(c.context_image_url, '')), ''),
+                    NULLIF(c.context_image_url, ''),
                     (SELECT MAX(NULLIF(image_url, '')) FROM friend_public_playlists
                      WHERE playlist_uri = c.context_uri),
                     -- DJ and Liked Songs have artwork of their own in the UI.
-                    MAX(
-                        CASE
-                            WHEN LOWER(COALESCE(c.context_type, '')) NOT IN ('liked_songs', 'collection', 'dj')
-                            THEN NULLIF(t.cover_url, '')
-                        END
-                    )
+                    CASE
+                        WHEN LOWER(COALESCE(c.context_type, '')) NOT IN ('liked_songs', 'collection', 'dj')
+                        THEN COALESCE(
+                            NULLIF(t.cover_url, ''),
+                            (SELECT NULLIF(t2.cover_url, '')
+                             FROM listen_events e2 INDEXED BY idx_listen_events_context_user_track_time
+                             JOIN tracks t2 ON t2.id = e2.track_id
+                             WHERE e2.context_id = a.context_id
+                               AND e2.user_id = a.user_id
+                               AND e2.played_at_ms >= ?
+                               AND t2.cover_url IS NOT NULL AND t2.cover_url != ''
+                             LIMIT 1)
+                        )
+                    END
                 ) AS image_url,
-                COUNT(DISTINCT e.track_id) AS unique_tracks,
-                COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS total_plays,
-                MIN(e.played_at_ms) AS first_seen_ms,
-                MAX(e.played_at_ms) AS last_seen_ms,
+                a.unique_tracks,
+                a.total_plays,
+                a.first_seen_ms,
+                a.last_seen_ms,
                 COALESCE(NULLIF(c.context_uri, ''), c.context_name) AS ctx_key
-            FROM contexts c
-            {events_join} ON e.context_id = c.id
-            JOIN users u ON u.id = e.user_id
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {user_clause}
-              AND (
-                  (c.context_uri IS NOT NULL AND c.context_uri != '')
-                  OR (c.context_name IS NOT NULL AND c.context_name != '')
-              )
-              AND LOWER(COALESCE(c.context_type, '')) NOT IN ('track', 'search')
-              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:track:%'
-              AND LOWER(COALESCE(c.context_uri, '')) NOT LIKE 'spotify:search:%'
-              AND NOT (
-                  LOWER(COALESCE(c.context_type, '')) = 'other'
-                  AND (c.context_name IS NULL OR c.context_name = '')
-              )
-              AND (
-                  ? = 0
-                  OR c.context_is_private = 1
-                  OR LOWER(COALESCE(c.context_type, '')) IN ('liked_songs', 'collection', 'dj')
-              )
-            GROUP BY u.user_uri, COALESCE(NULLIF(c.context_uri, ''), c.context_name)
-            ORDER BY total_plays DESC, last_seen_ms DESC
+            FROM agg a
+            JOIN contexts c ON c.id = a.context_id
+            JOIN users u ON u.id = a.user_id
+            LEFT JOIN tracks t ON t.id = a.sample_track_id
+                AND COALESCE(c.context_image_url, '') = ''
+                AND LOWER(COALESCE(c.context_type, '')) NOT IN ('liked_songs', 'collection', 'dj')
+            ORDER BY a.total_plays DESC, a.last_seen_ms DESC
             "
         );
 

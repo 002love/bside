@@ -62,6 +62,14 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
   const failedRef = useRef<(() => Promise<SoloistStateSnapshot>) | null>(null);
   const inflightRef = useRef(0);
   const seqRef = useRef(0);
+  const lastStatusJsonRef = useRef<string | null>(null);
+
+  const commitStatus = useCallback((next: SoloistStateSnapshot) => {
+    const serialized = JSON.stringify(next);
+    if (serialized === lastStatusJsonRef.current) return;
+    lastStatusJsonRef.current = serialized;
+    setStatus(next);
+  }, []);
 
   /** Counts what the page changed. An answer from before that is out of date. */
   const changesRef = useRef(0);
@@ -81,7 +89,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       const changes = changesRef.current;
       try {
         const next = await fetchSoloistStatus(controller.signal);
-        if (changes === changesRef.current) setStatus(next);
+        if (changes === changesRef.current) commitStatus(next);
       } catch {
         // An older server, or bside is on its way out.
       }
@@ -92,7 +100,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [isWatched]);
+  }, [isWatched, commitStatus]);
 
   const refreshDevices = useCallback(async () => {
     setDevicesLoading(true);
@@ -121,7 +129,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       const next = await work();
       changesRef.current += 1;
       if (seq === seqRef.current) {
-        setStatus(next);
+        commitStatus(next);
       }
       return true;
     } catch (err) {
@@ -136,7 +144,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     }
-  }, []);
+  }, [commitStatus]);
 
   const retry = useCallback(async () => {
     const work = failedRef.current;

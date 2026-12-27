@@ -359,13 +359,20 @@ impl LibraryHub {
         Ok((*playlist.value).clone())
     }
 
-    /// The page loads the entire collection before showing its first songs. The periodic
-    /// sync can still be behind, so use its snapshot only when the collection isn't loaded.
-    pub(crate) fn liked_track_uris(&self, db: &Database) -> anyhow::Result<HashSet<String>> {
-        match self.rows.current_or_guess(&LIKED_SONGS_URI.to_string()) {
-            Some(rows) => Ok(rows.iter().map(|row| row.uri.clone()).collect()),
-            None => db.liked_track_uris(),
-        }
+    /// The ones among `uris` that are in Liked Songs. The page loads the entire collection before
+    /// showing its first songs. The periodic sync can still be behind, so its snapshot only counts
+    /// while the collection isn't loaded.
+    pub(crate) fn liked_among(
+        &self,
+        db: &Database,
+        uris: &[String],
+    ) -> anyhow::Result<HashSet<String>> {
+        let Some(rows) = self.rows.current_or_guess(&LIKED_SONGS_URI.to_string()) else {
+            return db.liked_among(uris);
+        };
+        let asked: HashSet<&String> = uris.iter().collect();
+        let liked = rows.iter().map(|row| &row.uri);
+        Ok(liked.filter(|uri| asked.contains(uri)).cloned().collect())
     }
 
     /// A part of a playlist or of Liked Songs.

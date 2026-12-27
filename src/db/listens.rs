@@ -12,6 +12,10 @@ use crate::spotify::{
 
 use super::{Database, compute_context_key, format_timestamp_local, spotify_uri_to_url};
 
+/// How often it is noted that a session still goes on. It only matters when bside is closed in the
+/// middle of one.
+const SESSION_TOUCH_MS: i64 = 60_000;
+
 #[derive(Debug, Clone)]
 pub struct LatestUserListen {
     pub played_at_ms: i64,
@@ -507,6 +511,8 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Every write here makes the dashboard count everything again, so a session that merely goes on
+    /// is noted once a minute.
     #[allow(dead_code)]
     pub fn touch_session(
         &self,
@@ -521,8 +527,9 @@ impl Database {
             SET last_seen_ms = MAX(last_seen_ms, ?1),
                 tracks_played = tracks_played + ?2
             WHERE id = ?3
+              AND (?2 > 0 OR last_seen_ms <= ?1 - ?4)
             ",
-            params![last_seen_ms, inc, session_id],
+            params![last_seen_ms, inc, session_id, SESSION_TOUCH_MS],
         )?;
         Ok(())
     }
@@ -550,6 +557,60 @@ impl Database {
         self.query_history_search(friend_filter, days, limit, None)
     }
 
+    /// Pre-filters the small `tracks`, `contexts`, and `users` dimension tables once for a
+    /// substring search, returning `Ok(None)` when nothing matches so callers can short-circuit
+    /// without scanning `listen_events`.
+    fn build_history_search_filter_sql(
+        &self,
+        query: &str,
+        bind_values: &mut Vec<SqlValue>,
+    ) -> Result<Option<String>> {
+        let pattern = format!("%{}%", query.to_lowercase());
+        let track_ids: Vec<i64> = self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM tracks
+                 WHERE LOWER(track_name) LIKE ?1
+                    OR LOWER(artist_name) LIKE ?1
+                    OR LOWER(COALESCE(all_artists, '')) LIKE ?1
+                    OR LOWER(COALESCE(album_name, '')) LIKE ?1",
+            )?
+            .query_map(params![&pattern], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let context_ids: Vec<i64> = self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM contexts WHERE LOWER(COALESCE(context_name, '')) LIKE ?1",
+            )?
+            .query_map(params![&pattern], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let user_ids: Vec<i64> = self
+            .conn
+            .prepare_cached("SELECT id FROM users WHERE LOWER(user_name) LIKE ?1")?
+            .query_map(params![&pattern], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut parts: Vec<&'static str> = Vec::with_capacity(3);
+        if !track_ids.is_empty() {
+            parts.push("e.track_id IN (SELECT value FROM json_each(?))");
+            bind_values.push(SqlValue::Text(serde_json::to_string(&track_ids)?));
+        }
+        if !context_ids.is_empty() {
+            parts.push("e.context_id IN (SELECT value FROM json_each(?))");
+            bind_values.push(SqlValue::Text(serde_json::to_string(&context_ids)?));
+        }
+        if !user_ids.is_empty() {
+            parts.push("e.user_id IN (SELECT value FROM json_each(?))");
+            bind_values.push(SqlValue::Text(serde_json::to_string(&user_ids)?));
+        }
+
+        if parts.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(format!("({})", parts.join(" OR "))))
+        }
+    }
+
     pub fn query_history_search(
         &self,
         friend_filter: Option<&str>,
@@ -568,13 +629,12 @@ impl Database {
         let user_clause = self.build_user_ids_filter_sql(&users, "e.user_id", &mut bind_values)?;
 
         let search_clause = if let Some(q) = search_trimmed {
-            let pattern = format!("%{}%", q.to_lowercase());
-            for _ in 0..6 {
-                bind_values.push(SqlValue::Text(pattern.clone()));
+            match self.build_history_search_filter_sql(q, &mut bind_values)? {
+                Some(clause) => clause,
+                None => return Ok(Vec::new()),
             }
-            "(LOWER(t.track_name) LIKE ? OR LOWER(t.artist_name) LIKE ? OR LOWER(COALESCE(t.all_artists, '')) LIKE ? OR LOWER(COALESCE(t.album_name, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(u.user_name) LIKE ?)"
         } else {
-            "1=1"
+            "1=1".to_string()
         };
         bind_values.push(SqlValue::Integer(limit_val));
 
@@ -635,23 +695,23 @@ impl Database {
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut bind_values)?;
         let kind = kind.condition();
 
-        let (count_sql, select_where) = if let Some(q) = search_trimmed {
-            let pattern = format!("%{}%", q.to_lowercase());
-            for _ in 0..6 {
-                bind_values.push(SqlValue::Text(pattern.clone()));
-            }
-            let cond = format!(
-                "e.played_at_ms >= ? AND {user_clause} AND {kind} AND (LOWER(t.track_name) LIKE ? OR LOWER(t.artist_name) LIKE ? OR LOWER(COALESCE(t.all_artists, '')) LIKE ? OR LOWER(COALESCE(t.album_name, '')) LIKE ? OR LOWER(COALESCE(c.context_name, '')) LIKE ? OR LOWER(u.user_name) LIKE ?)"
-            );
-            let cnt = format!(
-                "SELECT COUNT(*) FROM listen_events e JOIN users u ON u.id = e.user_id JOIN tracks t ON t.id = e.track_id LEFT JOIN contexts c ON c.id = e.context_id WHERE {cond}"
-            );
-            (cnt, cond)
+        let select_where = if let Some(q) = search_trimmed {
+            let Some(search_clause) =
+                self.build_history_search_filter_sql(q, &mut bind_values)?
+            else {
+                return Ok(PaginatedHistory {
+                    items: Vec::new(),
+                    total: 0,
+                    limit,
+                    offset,
+                    has_more: false,
+                });
+            };
+            format!("e.played_at_ms >= ? AND {user_clause} AND {kind} AND {search_clause}")
         } else {
-            let cond = format!("e.played_at_ms >= ? AND {user_clause} AND {kind}");
-            let cnt = format!("SELECT COUNT(*) FROM listen_events e WHERE {cond}");
-            (cnt, cond)
+            format!("e.played_at_ms >= ? AND {user_clause} AND {kind}")
         };
+        let count_sql = format!("SELECT COUNT(*) FROM listen_events e WHERE {select_where}");
 
         let total: i64 = self.conn.query_row(
             &count_sql,

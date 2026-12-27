@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::{Duration, NaiveDate};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, params_from_iter};
 use serde::Serialize;
 
 use super::profiles::extract_quoted_playlist_name;
@@ -247,10 +247,25 @@ impl Database {
             }
         }
 
+        let track_ids: Vec<i64> = play_facts
+            .iter()
+            .flat_map(|(_, found)| found.iter())
+            .filter(|fact| friends.contains_key(&fact.user_id))
+            .map(|fact| fact.track_id)
+            .collect();
+        let track_meta = self.load_feed_tracks(&track_ids)?;
+
         for (kind, found) in play_facts {
             for fact in found {
-                if let Some(friend) = friends.get(&fact.user_id) {
-                    facts.push(self.describe_play_fact(friend, kind, fact)?);
+                if let (Some(friend), Some(meta)) =
+                    (friends.get(&fact.user_id), track_meta.get(&fact.track_id))
+                {
+                    let mut item = FeedItem::about(friend, kind, fact.at_ms, fact.count);
+                    item.artist_name = Some(meta.0.clone());
+                    item.track_name = Some(meta.1.clone());
+                    item.track_uri = Some(meta.2.clone());
+                    item.cover_url = meta.3.clone();
+                    facts.push(item);
                 }
             }
         }
@@ -281,29 +296,30 @@ impl Database {
         Ok(users)
     }
 
-    fn describe_play_fact(
+    #[allow(clippy::type_complexity)]
+    fn load_feed_tracks(
         &self,
-        friend: &Friend,
-        kind: FeedKind,
-        fact: PlayFact,
-    ) -> Result<FeedItem> {
-        let mut stmt = self.conn.prepare_cached(
-            "
-            SELECT artist_name, track_name, track_uri, NULLIF(cover_url, '')
-            FROM tracks
-            WHERE id = ?1
-            ",
-        )?;
-        let mut item = FeedItem::about(friend, kind, fact.at_ms, fact.count);
-        (
-            item.artist_name,
-            item.track_name,
-            item.track_uri,
-            item.cover_url,
-        ) = stmt.query_row(params![fact.track_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?;
-        Ok(item)
+        track_ids: &[i64],
+    ) -> Result<HashMap<i64, (String, String, String, Option<String>)>> {
+        let mut unique: Vec<i64> = track_ids.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out = HashMap::with_capacity(unique.len());
+        for chunk in unique.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT id, artist_name, track_name, track_uri, NULLIF(cover_url, '') FROM tracks WHERE id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                out.insert(
+                    row.get(0)?,
+                    (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                );
+            }
+        }
+        Ok(out)
     }
 
     /// Longest run of local days with the same artist per user, still alive today or yesterday.
@@ -318,16 +334,19 @@ impl Database {
         };
         let yesterday = today - Duration::days(1);
 
+        // Collapse plays of the same artist within the same 15-minute UTC bucket in SQLite
+        // (matching `MAX(e.played_at_ms)` so bare `e.track_id` is the latest play in that bucket).
         let mut stmt = self.conn.prepare(
             "
-            SELECT e.user_id, e.track_id, e.played_at_ms, t.artist_uri
+            SELECT e.user_id, e.track_id, MAX(e.played_at_ms) AS last_ms, t.artist_uri
             FROM listen_events e
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms BETWEEN ?1 AND ?2
               AND COALESCE(e.was_skipped, 0) = 0
               AND t.item_type = 'track'
               AND t.artist_uri LIKE 'spotify:artist:%'
-            ORDER BY e.played_at_ms DESC
+            GROUP BY e.user_id, t.artist_uri, e.played_at_ms / 900000
+            ORDER BY last_ms DESC
             ",
         )?;
         let mut rows = stmt.query(params![now_ms - STREAK_MAX_DAYS * DAY_MS, now_ms])?;
@@ -434,6 +453,7 @@ impl Database {
             .conn
             .prepare("SELECT MIN(played_at_ms) FROM listen_events WHERE user_id = ?1")?;
 
+        let mut first_logged_cache: HashMap<i64, i64> = HashMap::new();
         let mut found: HashMap<i64, PlayFact> = HashMap::new();
         for (fact, artist_uri) in candidates {
             if found.contains_key(&fact.user_id) {
@@ -444,8 +464,15 @@ impl Database {
             if discovered_ms < since_ms {
                 continue;
             }
-            let logged_since_ms: i64 =
-                first_logged.query_row(params![fact.user_id], |row| row.get(0))?;
+            let logged_since_ms = match first_logged_cache.get(&fact.user_id) {
+                Some(&ms) => ms,
+                None => {
+                    let ms: i64 =
+                        first_logged.query_row(params![fact.user_id], |row| row.get(0))?;
+                    first_logged_cache.insert(fact.user_id, ms);
+                    ms
+                }
+            };
             if discovered_ms - logged_since_ms >= NEW_ARTIST_MIN_HISTORY_MS {
                 found.insert(fact.user_id, fact);
             }
@@ -470,7 +497,7 @@ impl Database {
             SELECT e.user_id, e.track_id,
                    COUNT(*) + own.plays,
                    MAX(MAX(e.played_at_ms), own.last_ms)
-            FROM listen_events e INDEXED BY idx_listen_events_time
+            FROM listen_events e INDEXED BY idx_listen_events_time_id
             CROSS JOIN own ON own.track_id = e.track_id
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms BETWEEN ?1 AND ?2
@@ -519,16 +546,41 @@ impl Database {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        // Events only store a sentence, so the playlist itself is looked up by its name.
-        let mut find_playlist = self.conn.prepare(
-            "
-            SELECT playlist_uri, NULLIF(image_url, '')
-            FROM friend_public_playlists
-            WHERE user_uri = ?1 AND name = ?2
-            ORDER BY ABS(first_seen_ms - ?3)
-            LIMIT 1
-            ",
-        )?;
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Batch-load public playlists for all users mentioned in the week's events (avoiding N+1).
+        struct PlaylistCandidate {
+            uri: String,
+            image_url: Option<String>,
+            first_seen_ms: i64,
+        }
+        let mut event_users: Vec<&str> = events.iter().map(|(_, _, _, f)| f.uri.as_str()).collect();
+        event_users.sort_unstable();
+        event_users.dedup();
+        let mut playlists_by_user_name: HashMap<(String, String), Vec<PlaylistCandidate>> =
+            HashMap::new();
+        for chunk in event_users.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT user_uri, name, playlist_uri, NULLIF(image_url, ''), first_seen_ms
+                 FROM friend_public_playlists
+                 WHERE user_uri IN ({placeholders})"
+            );
+            let mut pl_stmt = self.conn.prepare(&sql)?;
+            let mut rows = pl_stmt.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                playlists_by_user_name
+                    .entry((row.get(0)?, row.get(1)?))
+                    .or_default()
+                    .push(PlaylistCandidate {
+                        uri: row.get(2)?,
+                        image_url: row.get(3)?,
+                        first_seen_ms: row.get(4)?,
+                    });
+            }
+        }
 
         let mut items: Vec<FeedItem> = Vec::new();
         for (event_type, summary, at_ms, friend) in events {
@@ -541,16 +593,15 @@ impl Database {
             if event_type != "playlist_added" {
                 continue;
             }
-            let playlist: Option<(String, Option<String>)> = find_playlist
-                .query_row(params![friend.uri, name, at_ms], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
-                .optional()?;
-            let (uri, image_url) = playlist.unzip();
+            let playlist = playlists_by_user_name
+                .get(&(friend.uri.clone(), name.to_string()))
+                .and_then(|list| list.iter().min_by_key(|pl| (pl.first_seen_ms - at_ms).abs()));
             let mut item = FeedItem::about(&friend, FeedKind::PlaylistAdded, at_ms, 1);
             item.context_name = Some(name.to_string());
-            item.context_uri = uri;
-            item.cover_url = image_url.flatten();
+            if let Some(pl) = playlist {
+                item.context_uri = Some(pl.uri.clone());
+                item.cover_url = pl.image_url.clone();
+            }
             items.push(item);
         }
         Ok(items)

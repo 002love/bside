@@ -184,10 +184,13 @@ pub(in crate::web) async fn api_liked(
     State(state): State<AppState>,
     Query(query): Query<LikedQuery>,
 ) -> Answer<LikedAnswer> {
-    let uris = query.uris();
     let library = state.library;
-    let liked = run_db_read(state.readers, move |db| library.liked_track_uris(db)).await?;
-    let saved = uris.into_iter().filter(|uri| liked.contains(uri)).collect();
+    let saved = run_db_read(state.readers, move |db| {
+        let uris = query.uris();
+        let liked = library.liked_among(db, &uris)?;
+        Ok(uris.into_iter().filter(|uri| liked.contains(uri)).collect())
+    })
+    .await?;
     Ok(Json(LikedAnswer { saved }))
 }
 

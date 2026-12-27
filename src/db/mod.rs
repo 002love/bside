@@ -22,7 +22,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeZone};
-use rusqlite::{Connection, OpenFlags, types::Value as SqlValue};
+use rusqlite::{
+    Connection, OpenFlags, Transaction, TransactionBehavior, types::Value as SqlValue,
+};
 
 #[allow(unused_imports)]
 pub use activity::{ActivityTotals, ArtistActivity, ListenActivity};
@@ -73,6 +75,15 @@ impl Database {
         Ok(self
             .conn
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
+    /// Puts everything written until the commit into one transaction. It takes the write lock at
+    /// once: one that starts by reading fails if somebody else writes before its own first write.
+    pub fn begin_write(&self) -> Result<Transaction<'_>> {
+        Ok(Transaction::new_unchecked(
+            &self.conn,
+            TransactionBehavior::Immediate,
+        )?)
     }
 
     pub fn open(path: &Path) -> Result<Self> {

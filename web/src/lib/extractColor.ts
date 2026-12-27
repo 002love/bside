@@ -1,5 +1,14 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { fieldFromPixels, glowPixels, lampColors, rgbToOklab, toField, type Rgb } from '@/lib/coverColors';
+import {
+  blurCoverOklab,
+  fieldFromPixels,
+  lampColors,
+  renderGlowFromBlur,
+  rgbToOklab,
+  toField,
+  type BlurredCoverOklab,
+  type Rgb,
+} from '@/lib/coverColors';
 import { isSpotifyCorsImage, spotifyCoverUrl } from '@/lib/coverUrl';
 import { loadCorsImage, loadImage } from '@/lib/imageCache';
 
@@ -221,14 +230,8 @@ function readPixels(img: CanvasImageSource): Uint8ClampedArray | null {
   }
 }
 
-/**
- * Picks the signature color of an image. Returns `null` if there are no usable
- * pixels, and throws a `SecurityError` if the image is cross-origin without CORS
- * (the canvas can't be read).
- */
-export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
-  const data = readPixels(img);
-  if (!data) return null;
+/** Extracts the signature color from already-sampled `24x24` RGBA pixels. */
+function paletteFromPixels(data: Uint8ClampedArray): AccentPalette | null {
   const field = fieldFromPixels(data) ?? undefined;
 
   // Bucket hues into 24 sectors weighted by vibrancy so the true signature cover color wins
@@ -292,6 +295,53 @@ export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
 }
 
 /**
+ * Picks the signature color of an image. Returns `null` if there are no usable
+ * pixels, and throws a `SecurityError` if the image is cross-origin without CORS
+ * (the canvas can't be read).
+ */
+export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
+  const data = readPixels(img);
+  return data ? paletteFromPixels(data) : null;
+}
+
+/** Shared sampled-pixel LRU so palette, dark/bright glow, and lamps read each cover once. */
+const PIXEL_CACHE_LIMIT = 16;
+const pixelCache = new Map<string, Uint8ClampedArray | null>();
+const pixelInflight = new Map<string, Promise<Uint8ClampedArray | null>>();
+
+function rememberPixels(url: string, pixels: Uint8ClampedArray | null): void {
+  pixelCache.delete(url);
+  pixelCache.set(url, pixels);
+  while (pixelCache.size > PIXEL_CACHE_LIMIT) {
+    const oldest = pixelCache.keys().next().value;
+    if (oldest === undefined) break;
+    pixelCache.delete(oldest);
+  }
+}
+
+function loadCoverPixels(url: string): Promise<Uint8ClampedArray | null> {
+  const cached = pixelCache.get(url);
+  if (cached !== undefined) {
+    pixelCache.delete(url);
+    pixelCache.set(url, cached);
+    return Promise.resolve(cached);
+  }
+  const existing = pixelInflight.get(url);
+  if (existing) return existing;
+  if (typeof document === 'undefined') return Promise.resolve(null);
+
+  const promise = readCover(url, readPixels)
+    .catch(() => null)
+    .then((pixels) => {
+      rememberPixels(url, pixels);
+      pixelInflight.delete(url);
+      return pixels;
+    });
+  pixelInflight.set(url, promise);
+  return promise;
+}
+
+/**
  * Reads pixels from `url`. For Spotify 640x640 covers, fetches the 64x64 `'sample'`
  * variant directly with CORS (falling back to the original URL with CORS on error),
  * eliminating the guaranteed `SecurityError` double-fetch + 640x640 decode. Other
@@ -333,7 +383,8 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
 
   if (typeof document === 'undefined') return Promise.resolve(null);
 
-  const promise = readCover(url, paletteFromImage)
+  const promise = loadCoverPixels(url)
+    .then((pixels) => (pixels ? paletteFromPixels(pixels) : null))
     .catch(() => null)
     .then((palette) => {
       rememberPalette(url, palette);
@@ -345,11 +396,43 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
   return promise;
 }
 
-/** Loads the images and extracts their palettes ahead of time, so switching to them is instant. */
+const PRELOAD_CONCURRENCY = 2;
+const preloadQueue: string[] = [];
+const preloadQueued = new Set<string>();
+let preloadActive = 0;
+let preloadScheduled = false;
+
+function schedulePreloadPump(): void {
+  if (preloadScheduled || preloadActive >= PRELOAD_CONCURRENCY || preloadQueue.length === 0) return;
+  preloadScheduled = true;
+  const run = () => {
+    preloadScheduled = false;
+    while (preloadActive < PRELOAD_CONCURRENCY && preloadQueue.length > 0) {
+      const next = preloadQueue.shift()!;
+      preloadQueued.delete(next);
+      if (paletteCache.has(next) || inflight.has(next)) continue;
+      preloadActive += 1;
+      void extractPalette(next).finally(() => {
+        preloadActive = Math.max(0, preloadActive - 1);
+        schedulePreloadPump();
+      });
+    }
+  };
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(run, { timeout: 600 });
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
+/** Loads covers and extracts their palettes in the background with low concurrency during idle time. */
 export function preloadCovers(urls: Iterable<string | null | undefined>): void {
   for (const url of new Set(urls)) {
-    if (url) void extractPalette(url);
+    if (!url || paletteCache.has(url) || inflight.has(url) || preloadQueued.has(url)) continue;
+    preloadQueued.add(url);
+    preloadQueue.push(url);
   }
+  schedulePreloadPump();
 }
 
 /**
@@ -426,7 +509,10 @@ export function useCoverAccent(
 /** Pixels on each side. It is stretched over the screen, and there is nothing sharp in it. */
 const GLOW_SIZE = 64;
 const GLOW_CACHE_LIMIT = 32;
+const BLUR_CACHE_LIMIT = 8;
 const glowCache = new Map<string, Promise<string | null>>();
+const glowResolved = new Map<string, string | null>();
+const blurCache = new Map<string, Promise<BlurredCoverOklab | null>>();
 
 let glowCanvas: HTMLCanvasElement | null = null;
 
@@ -440,23 +526,77 @@ function getGlowCanvas(): HTMLCanvasElement | null {
   return glowCanvas;
 }
 
-function glowOf(img: CanvasImageSource, isBright: boolean): string | null {
-  const data = readPixels(img);
-  const canvas = getGlowCanvas();
-  const ctx = canvas?.getContext('2d');
-  if (!data || !canvas || !ctx) return null;
-  const pixels = glowPixels(data, SAMPLE_SIZE, GLOW_SIZE, isBright);
-  ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
-  return canvas.toDataURL();
+function encodeCanvasUrl(canvas: HTMLCanvasElement): Promise<string | null> {
+  if (
+    typeof canvas.toBlob === 'function' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => {
+        resolve(blob ? URL.createObjectURL(blob) : null);
+      }, 'image/png');
+    });
+  }
+  try {
+    return Promise.resolve(canvas.toDataURL());
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+function loadBlurredCover(url: string): Promise<BlurredCoverOklab | null> {
+  let cached = blurCache.get(url);
+  if (!cached) {
+    cached = loadCoverPixels(url)
+      .then((data) => (data ? blurCoverOklab(data, SAMPLE_SIZE, GLOW_SIZE) : null))
+      .catch(() => null);
+  }
+  blurCache.delete(url);
+  blurCache.set(url, cached);
+  if (blurCache.size > BLUR_CACHE_LIMIT) {
+    const oldest = blurCache.keys().next().value;
+    if (oldest !== undefined) blurCache.delete(oldest);
+  }
+  return cached;
+}
+
+function glowKey(url: string, isBright: boolean): string {
+  return `${isBright ? 'bright' : 'dark'} ${url}`;
 }
 
 function loadGlow(url: string, isBright: boolean): Promise<string | null> {
-  const key = `${isBright ? 'bright' : 'dark'} ${url}`;
+  const key = glowKey(url, isBright);
   let glow = glowCache.get(key);
-  glow ??= readCover(url, (img) => glowOf(img, isBright)).catch(() => null);
+  if (!glow) {
+    glow = loadBlurredCover(url)
+      .then((blurred) => {
+        const canvas = getGlowCanvas();
+        const ctx = canvas?.getContext('2d');
+        if (!blurred || !canvas || !ctx) return null;
+        const pixels = renderGlowFromBlur(blurred, isBright);
+        ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
+        return encodeCanvasUrl(canvas);
+      })
+      .catch(() => null)
+      .then((result) => {
+        glowResolved.set(key, result);
+        return result;
+      });
+  }
   glowCache.delete(key);
   glowCache.set(key, glow);
-  if (glowCache.size > GLOW_CACHE_LIMIT) glowCache.delete(glowCache.keys().next().value!);
+  if (glowCache.size > GLOW_CACHE_LIMIT) {
+    const oldest = glowCache.keys().next().value;
+    if (oldest !== undefined) {
+      glowCache.delete(oldest);
+      const evictedUrl = glowResolved.get(oldest);
+      glowResolved.delete(oldest);
+      if (evictedUrl?.startsWith('blob:') && typeof URL !== 'undefined') {
+        URL.revokeObjectURL(evictedUrl);
+      }
+    }
+  }
   return glow;
 }
 
@@ -466,10 +606,25 @@ function loadGlow(url: string, isBright: boolean): Promise<string | null> {
  * song drops.
  */
 export function useCoverGlow(coverUrl?: string | null, isBright = false): string | null {
-  const [glow, setGlow] = useState<string | null>(null);
+  const known = coverUrl ? glowResolved.get(glowKey(coverUrl, isBright)) : null;
+  const [glow, setGlow] = useState<string | null>(() => known ?? null);
+  if (coverUrl && known !== undefined && known !== glow) {
+    setGlow(known);
+  } else if (!coverUrl && glow !== null) {
+    setGlow(null);
+  }
   useEffect(() => {
+    if (!coverUrl) {
+      setGlow(null);
+      return;
+    }
+    const cached = glowResolved.get(glowKey(coverUrl, isBright));
+    if (cached !== undefined) {
+      setGlow(cached);
+      return;
+    }
     let isCurrent = true;
-    void (coverUrl ? loadGlow(coverUrl, isBright) : Promise.resolve(null)).then((next) => {
+    void loadGlow(coverUrl, isBright).then((next) => {
       if (isCurrent) setGlow(next);
     });
     return () => {
@@ -480,25 +635,52 @@ export function useCoverGlow(coverUrl?: string | null, isBright = false): string
 }
 
 const lampCache = new Map<string, Promise<readonly string[] | null>>();
+const lampResolved = new Map<string, readonly string[] | null>();
 
 function loadLamps(url: string): Promise<readonly string[] | null> {
   let lamps = lampCache.get(url);
-  lamps ??= readCover(url, (img) => {
-    const data = readPixels(img);
-    return data ? lampColors(data).map(([r, g, b]) => `rgb(${r} ${g} ${b})`) : null;
-  }).catch(() => null);
+  if (!lamps) {
+    lamps = loadCoverPixels(url)
+      .then((data) => (data ? lampColors(data).map(([r, g, b]) => `rgb(${r} ${g} ${b})`) : null))
+      .catch(() => null)
+      .then((result) => {
+        lampResolved.set(url, result);
+        return result;
+      });
+  }
   lampCache.delete(url);
   lampCache.set(url, lamps);
-  if (lampCache.size > GLOW_CACHE_LIMIT) lampCache.delete(lampCache.keys().next().value!);
+  if (lampCache.size > GLOW_CACHE_LIMIT) {
+    const oldest = lampCache.keys().next().value;
+    if (oldest !== undefined) {
+      lampCache.delete(oldest);
+      lampResolved.delete(oldest);
+    }
+  }
   return lamps;
 }
 
 /** The colors a song can light the room with, or null. The previous ones stay until they are there. */
 export function useCoverLamps(coverUrl?: string | null): readonly string[] | null {
-  const [lamps, setLamps] = useState<readonly string[] | null>(null);
+  const known = coverUrl ? lampResolved.get(coverUrl) : null;
+  const [lamps, setLamps] = useState<readonly string[] | null>(() => known ?? null);
+  if (coverUrl && known !== undefined && known !== lamps) {
+    setLamps(known);
+  } else if (!coverUrl && lamps !== null) {
+    setLamps(null);
+  }
   useEffect(() => {
+    if (!coverUrl) {
+      setLamps(null);
+      return;
+    }
+    const cached = lampResolved.get(coverUrl);
+    if (cached !== undefined) {
+      setLamps(cached);
+      return;
+    }
     let isCurrent = true;
-    void (coverUrl ? loadLamps(coverUrl) : Promise.resolve(null)).then((next) => {
+    void loadLamps(coverUrl).then((next) => {
       if (isCurrent) setLamps(next);
     });
     return () => {

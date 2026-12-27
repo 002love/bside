@@ -1,5 +1,7 @@
 import {
   Activity,
+  Suspense,
+  lazy,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -14,27 +16,16 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
 import { DemoStrip } from '@/components/demo/DemoStrip';
-import { DemoWelcome } from '@/components/demo/DemoWelcome';
-import { DownloadDialog } from '@/components/demo/DownloadDialog';
-import { DjPage } from '@/components/dj/DjPage';
 import { useDjNews } from '@/components/dj/useDj';
 import { HomePage } from '@/components/home/HomePage';
 import { StartButtons } from '@/components/home/StartButtons';
-import { JamDoor, type JamInvite } from '@/components/jam/JamDoor';
+import { isFramed } from '@/components/jam/framed';
+import type { JamInvite } from '@/components/jam/JamDoor';
 import { useMatches } from '@/components/jam/useMatches';
-import { LookQuestion } from '@/components/onboarding/LookQuestion';
-import { Onboarding } from '@/components/onboarding/Onboarding';
 import { PasswordGate } from '@/components/password/PasswordGate';
-import { FiltersPopover } from '@/components/FiltersPopover';
-import { ListenerPicker } from '@/components/ListenerPicker';
-import { AlbumPage } from '@/components/library/AlbumPage';
-import { ArtistPage } from '@/components/library/ArtistPage';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { LibraryProvider } from '@/components/library/LibraryNav';
-import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
-import { RadioPage } from '@/components/library/RadioPage';
-import { PlaylistPage } from '@/components/library/PlaylistPage';
-import { SearchPage } from '@/components/library/SearchPage';
+import { LibrarySort } from '@/components/library/LibrarySort';
 import { startAnew } from '@/components/library/LibraryVisit';
 import { NowPlayingSide, SIDE_BESIDE_COVER } from '@/components/side/NowPlayingSide';
 import { SidePanel } from '@/components/side/SidePanel';
@@ -61,24 +52,9 @@ import {
 } from '@/components/shell/sections';
 import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
-import { SettingsDialog } from '@/components/settings/SettingsDialog';
-import { WhatsNew } from '@/components/whatsnew/WhatsNew';
 import type { FriendOption } from '@/components/FriendMultiSelect';
-import { LyricsPage } from '@/components/lyrics/LyricsPage';
-import { NowPlayingFullscreen } from '@/components/NowPlayingFullscreen';
 import { PlayerBar } from '@/components/PlayerBar';
 import { PopoverSurface } from '@/components/ui/popover';
-import { ActivityTab } from '@/components/tabs/ActivityTab';
-import { FriendsTab } from '@/components/tabs/FriendsTab';
-import { OverviewTab } from '@/components/tabs/OverviewTab';
-import { HistoryTab } from '@/components/tabs/HistoryTab';
-import { JamTab } from '@/components/tabs/JamTab';
-import { ListenAlongTab } from '@/components/tabs/ListenAlongTab';
-import { PartyTab } from '@/components/tabs/PartyTab';
-import { PlaylistsTab } from '@/components/tabs/PlaylistsTab';
-import { OverlapTab } from '@/components/tabs/OverlapTab';
-import { PersonTab } from '@/components/tabs/PersonTab';
-import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { AppAccent } from '@/components/shell/AppAccent';
 import { PlaybackProvider } from '@/headless';
 import {
@@ -105,6 +81,7 @@ import { DESKTOP, useAppLook } from '@/lib/appLook';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
 import { isDownloadLink } from '@/lib/download';
 import { countListeners, jamButtons } from '@/lib/jamApi';
+import { isJamLink } from '@/lib/jamLink';
 import { libraryUri } from '@/lib/libraryApi';
 import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
@@ -130,6 +107,91 @@ import type {
   TimeframeKey,
 } from '@/types/api';
 import { DJ_URI } from '@/types/library';
+
+const loadFriendsTab = () => import('@/components/tabs/FriendsTab');
+const loadLibraryPage = () => import('@/components/library/LibraryPage');
+const loadActivityTab = () => import('@/components/tabs/ActivityTab');
+const loadPersonTab = () => import('@/components/tabs/PersonTab');
+const loadAlbumPage = () => import('@/components/library/AlbumPage');
+const loadArtistPage = () => import('@/components/library/ArtistPage');
+const loadPlaylistPage = () => import('@/components/library/PlaylistPage');
+const loadRadioPage = () => import('@/components/library/RadioPage');
+const loadSearchPage = () => import('@/components/library/SearchPage');
+const loadDjPage = () => import('@/components/dj/DjPage');
+const loadPlaylistsTab = () => import('@/components/tabs/PlaylistsTab');
+const loadHistoryTab = () => import('@/components/tabs/HistoryTab');
+const loadOverviewTab = () => import('@/components/tabs/OverviewTab');
+const loadOverlapTab = () => import('@/components/tabs/OverlapTab');
+const loadNowPlayingFullscreen = () => import('@/components/NowPlayingFullscreen');
+const loadLyricsPage = () => import('@/components/lyrics/LyricsPage');
+
+const FriendsTab = lazy(() => loadFriendsTab().then((m) => ({ default: m.FriendsTab })));
+const ActivityTab = lazy(() => loadActivityTab().then((m) => ({ default: m.ActivityTab })));
+const OverviewTab = lazy(() => loadOverviewTab().then((m) => ({ default: m.OverviewTab })));
+const HistoryTab = lazy(() => loadHistoryTab().then((m) => ({ default: m.HistoryTab })));
+const PlaylistsTab = lazy(() => loadPlaylistsTab().then((m) => ({ default: m.PlaylistsTab })));
+const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
+const PersonTab = lazy(() => loadPersonTab().then((m) => ({ default: m.PersonTab })));
+const ListenAlongTab = lazy(() =>
+  import('@/components/tabs/ListenAlongTab').then((m) => ({ default: m.ListenAlongTab })),
+);
+const PartyTab = lazy(() =>
+  import('@/components/tabs/PartyTab').then((m) => ({ default: m.PartyTab })),
+);
+const JamTab = lazy(() => import('@/components/tabs/JamTab').then((m) => ({ default: m.JamTab })));
+const DjPage = lazy(() => loadDjPage().then((m) => ({ default: m.DjPage })));
+const LibraryPage = lazy(() => loadLibraryPage().then((m) => ({ default: m.LibraryPage })));
+const AlbumPage = lazy(() => loadAlbumPage().then((m) => ({ default: m.AlbumPage })));
+const ArtistPage = lazy(() => loadArtistPage().then((m) => ({ default: m.ArtistPage })));
+const PlaylistPage = lazy(() => loadPlaylistPage().then((m) => ({ default: m.PlaylistPage })));
+const RadioPage = lazy(() => loadRadioPage().then((m) => ({ default: m.RadioPage })));
+const SearchPage = lazy(() => loadSearchPage().then((m) => ({ default: m.SearchPage })));
+const PartyGuestPage = lazy(() =>
+  import('@/components/PartyGuestPage').then((m) => ({ default: m.PartyGuestPage })),
+);
+const SettingsDialog = lazy(() =>
+  import('@/components/settings/SettingsDialog').then((m) => ({ default: m.SettingsDialog })),
+);
+const WhatsNew = lazy(() =>
+  import('@/components/whatsnew/WhatsNew').then((m) => ({ default: m.WhatsNew })),
+);
+const LyricsPage = lazy(() => loadLyricsPage().then((m) => ({ default: m.LyricsPage })));
+const NowPlayingFullscreen = lazy(() =>
+  loadNowPlayingFullscreen().then((m) => ({ default: m.NowPlayingFullscreen })),
+);
+const Onboarding = lazy(() =>
+  import('@/components/onboarding/Onboarding').then((m) => ({ default: m.Onboarding })),
+);
+const LookQuestion = lazy(() =>
+  import('@/components/onboarding/LookQuestion').then((m) => ({ default: m.LookQuestion })),
+);
+const JamDoor = lazy(() =>
+  import('@/components/jam/JamDoor').then((m) => ({ default: m.JamDoor })),
+);
+const DemoWelcome = lazy(() =>
+  import('@/components/demo/DemoWelcome').then((m) => ({ default: m.DemoWelcome })),
+);
+const DownloadDialog = lazy(() =>
+  import('@/components/demo/DownloadDialog').then((m) => ({ default: m.DownloadDialog })),
+);
+const FiltersPopover = lazy(() =>
+  import('@/components/FiltersPopover').then((m) => ({ default: m.FiltersPopover })),
+);
+const ListenerPicker = lazy(() =>
+  import('@/components/ListenerPicker').then((m) => ({ default: m.ListenerPicker })),
+);
+
+const ROUTE_FALLBACK = <div className="min-h-0 w-full flex-1 bg-[var(--bg-canvas)]" />;
+const START_FALLBACK = <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />;
+const FULLSCREEN_FALLBACK = <div className="fixed inset-0 z-[45] bg-[var(--bg-canvas)]" />;
+const LYRICS_FALLBACK = <div className="absolute inset-0 z-20 bg-[var(--bg-canvas)]" />;
+
+/** Latches true on first open so closed overlays stay unloaded until needed, then keep exit motion. */
+function useMountedOnce(open: boolean): boolean {
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  return mounted;
+}
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 const NOBODY: string[] = [];
@@ -374,6 +436,74 @@ function AppShell() {
   const lookQuestionOpen = lookQuestion.isAsking && isDesktop;
   const startScreenOpen = onboardingOpen || demoWelcomeOpen || lookQuestionOpen;
 
+  const activeJamInvite = jamInvite ?? (jamLink ? { link: jamLink } : null);
+  const jamDoorBlocked = startScreenOpen || !startSettled || settingsOpen;
+  const settingsMounted = useMountedOnce(settingsOpen);
+  const whatsNewMounted = useMountedOnce(whatsNewOpen);
+  const nowPlayingMounted = useMountedOnce(nowPlayingOpen);
+  const onboardingMounted = useMountedOnce(onboardingOpen);
+  const lookQuestionMounted = useMountedOnce(lookQuestionOpen);
+  const jamDoorMounted = useMountedOnce(activeJamInvite !== null);
+  const demoWelcomeMounted = useMountedOnce(demoWelcomeOpen);
+  const downloadMounted = useMountedOnce(publicDemo === true && downloadOpen);
+
+  // Pasting a Jam invitation link anywhere opens JamDoor even before its chunk has loaded.
+  useEffect(() => {
+    if (jamDoorMounted || jamDoorBlocked || isFramed()) return;
+    const handlePaste = (event: ClipboardEvent) => {
+      if (isEditableTarget(event.target)) return;
+      const pasted = event.clipboardData?.getData('text/plain').trim() ?? '';
+      if (!isJamLink(pasted)) return;
+      event.preventDefault();
+      setJamInvite({ link: pasted });
+    };
+    document.addEventListener('paste', handlePaste);
+    return () => document.removeEventListener('paste', handlePaste);
+  }, [jamDoorMounted, jamDoorBlocked]);
+
+  // Quietly loads the code of the pages once the first one is there. Without it the first visit to
+  // each waits for a file, which is long when bside runs on another computer.
+  useEffect(() => {
+    if (!startSettled) return;
+    const loaders = [
+      loadFriendsTab,
+      loadLibraryPage,
+      loadPlaylistPage,
+      loadArtistPage,
+      loadAlbumPage,
+      loadRadioPage,
+      loadSearchPage,
+      loadPersonTab,
+      loadDjPage,
+      loadActivityTab,
+      loadPlaylistsTab,
+      loadHistoryTab,
+      loadOverviewTab,
+      loadOverlapTab,
+      loadNowPlayingFullscreen,
+      loadLyricsPage,
+    ];
+    let cancelled = false;
+    let idleId: number | undefined;
+    const schedule = () => {
+      if (cancelled) return;
+      for (const load of loaders) void load();
+    };
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(schedule, { timeout: 2500 });
+      } else {
+        schedule();
+      }
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
+    };
+  }, [startSettled]);
+
   useAutoWhatsNew(
     live.snapshot?.status === 'live' &&
       startSettled &&
@@ -389,10 +519,12 @@ function AppShell() {
     openWhatsNew,
   );
 
-  // Every friend's current cover (the spotlight, the rows and Listen along switch
+  // Playing friends' current covers (the spotlight, the rows and Listen along switch
   // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
   usePreloadCovers([
-    ...(live.snapshot?.friends ?? []).map((friend) => friend.cover_url),
+    ...(live.snapshot?.friends ?? [])
+      .filter((friend) => friend.playing)
+      .map((friend) => friend.cover_url),
     ...(jam.state?.queue ?? []).slice(0, 3).map((song) => song.cover_url),
   ]);
 
@@ -882,10 +1014,21 @@ function AppShell() {
     [selfUri, refreshTick, handleOpenUri, showRebuilt, leaveThing],
   );
 
-  const otherFriends = useMemo(
-    () => (live.snapshot?.friends ?? []).filter((f) => !f.is_self && f.user_uri !== selfUri),
-    [live.snapshot, selfUri],
-  );
+  const otherFriendsCacheRef = useRef<{ key: string; list: LiveFriendItem[] }>({
+    key: '',
+    list: [],
+  });
+  const otherFriends = useMemo(() => {
+    const filtered = (live.snapshot?.friends ?? []).filter(
+      (f) => !f.is_self && f.user_uri !== selfUri,
+    );
+    const key = JSON.stringify(filtered);
+    if (key === otherFriendsCacheRef.current.key) {
+      return otherFriendsCacheRef.current.list;
+    }
+    otherFriendsCacheRef.current = { key, list: filtered };
+    return filtered;
+  }, [live.snapshot, selfUri]);
   const playingFriends = useMemo(() => otherFriends.filter((f) => f.playing), [otherFriends]);
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
@@ -1086,13 +1229,27 @@ function AppShell() {
     />
   );
 
-  const arrows = { canGoBack, canGoForward, onBack: goBack, onForward: goForward };
-  const search = {
-    text: searchText,
-    onSearch: navigateSearch,
-    isWanted: isSearchWanted,
-    onFocused: handleSearchFocused,
-  };
+  const arrows = useMemo(
+    () => ({ canGoBack, canGoForward, onBack: goBack, onForward: goForward }),
+    [canGoBack, canGoForward, goBack, goForward],
+  );
+  const search = useMemo(
+    () => ({
+      text: searchText,
+      onSearch: navigateSearch,
+      isWanted: isSearchWanted,
+      onFocused: handleSearchFocused,
+    }),
+    [searchText, navigateSearch, isSearchWanted, handleSearchFocused],
+  );
+  const handleOpenJamLink = useCallback((link: string | null) => setJamInvite({ link }), []);
+  const handleCloseOnboarding = useCallback(() => setOnboardingOpen(false), []);
+  const handleSetupPlayerFromOnboarding = useCallback(() => {
+    setOnboardingOpen(false);
+    handleOpenPlayerSettings();
+  }, [handleOpenPlayerSettings]);
+  const handleCloseJamDoor = useCallback(() => closeJamDoor(), [closeJamDoor]);
+  const handleCloseDownload = useCallback(() => setDownloadOpen(false), []);
   const topRow = () => (
     <TopRow
       activeTab={activeTab}
@@ -1184,10 +1341,15 @@ function AppShell() {
         </SectionBar>
       )}
 
+      <Suspense fallback={ROUTE_FALLBACK}>
       {isDjPage && <DjPage />}
 
       {(isLibraryKey(activeTab) || activeTab === 'search' || (thingUri !== null && !isDjPage)) && (
-        <PagePlace key={thingUri ?? activeTab} stepKey={stepKey} subject={shownSearch}>
+        <PagePlace
+          key={thingUri ?? (isLibraryKey(activeTab) ? 'library' : activeTab)}
+          stepKey={stepKey}
+          subject={shownSearch}
+        >
           {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
           {activeTab === 'search' && <SearchPage text={shownSearch} />}
           {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
@@ -1200,17 +1362,19 @@ function AppShell() {
       {visitedTabs.has('playlists') && (
         <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
           <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
-            <PlaylistsTab
-              selectedUsers={selectedUsers}
-              days={days}
-              refreshTick={refreshTick}
-              liveSnapshot={live.snapshot}
-              avatarMap={avatarMap}
-              focusedContextUri={focusedContextUri}
-              onClearFocusedContext={clearPlaylistContext}
-              onSelectContextUri={handleSelectRebuilt}
-              onOpenFriend={handleOpenFriend}
-            />
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <PlaylistsTab
+                selectedUsers={selectedUsers}
+                days={days}
+                refreshTick={refreshTick}
+                liveSnapshot={live.snapshot}
+                avatarMap={avatarMap}
+                focusedContextUri={focusedContextUri}
+                onClearFocusedContext={clearPlaylistContext}
+                onSelectContextUri={handleSelectRebuilt}
+                onOpenFriend={handleOpenFriend}
+              />
+            </Suspense>
           </div>
         </Activity>
       )}
@@ -1218,14 +1382,16 @@ function AppShell() {
       {visitedTabs.has('history') && (
         <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
           <PagePlace stepKey={stepKey}>
-            <HistoryTab
-              selectedUsers={selectedUsers}
-              days={days}
-              refreshTick={refreshTick}
-              avatarMap={avatarMap}
-              onSelectPlaylist={handleSelectPlaylist}
-              onOpenFriend={handleOpenFriend}
-            />
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <HistoryTab
+                selectedUsers={selectedUsers}
+                days={days}
+                refreshTick={refreshTick}
+                avatarMap={avatarMap}
+                onSelectPlaylist={handleSelectPlaylist}
+                onOpenFriend={handleOpenFriend}
+              />
+            </Suspense>
           </PagePlace>
         </Activity>
       )}
@@ -1233,14 +1399,16 @@ function AppShell() {
       {visitedTabs.has('overview') && (
         <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
           <PagePlace stepKey={stepKey}>
-            <OverviewTab
-              selectedUsers={statsUsers}
-              days={days}
-              refreshTick={refreshTick}
-              avatarMap={avatarMap}
-              onSelectPlaylist={handleSelectPlaylist}
-              onOpenFriend={handleOpenFriend}
-            />
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <OverviewTab
+                selectedUsers={statsUsers}
+                days={days}
+                refreshTick={refreshTick}
+                avatarMap={avatarMap}
+                onSelectPlaylist={handleSelectPlaylist}
+                onOpenFriend={handleOpenFriend}
+              />
+            </Suspense>
           </PagePlace>
         </Activity>
       )}
@@ -1248,13 +1416,15 @@ function AppShell() {
       {visitedTabs.has('overlap') && (
         <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
           <PagePlace stepKey={stepKey}>
-            <OverlapTab
-              selectedUsers={statsUsers}
-              days={days}
-              refreshTick={refreshTick}
-              avatarMap={avatarMap}
-              onOpenFriend={handleOpenFriend}
-            />
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <OverlapTab
+                selectedUsers={statsUsers}
+                days={days}
+                refreshTick={refreshTick}
+                avatarMap={avatarMap}
+                onOpenFriend={handleOpenFriend}
+              />
+            </Suspense>
           </PagePlace>
         </Activity>
       )}
@@ -1341,24 +1511,27 @@ function AppShell() {
               jam={jam}
               onExit={returnHomeFromRoom}
               profile={visibleAccountProfile}
-              onOpenLink={(link) => setJamInvite({ link })}
+              onOpenLink={handleOpenJamLink}
               onOpenPlayerSettings={handleOpenPlayerSettings}
             />
           </PageTransition>
         </PagePlace>
       )}
+      </Suspense>
     </>
   );
 
   const cover = lyricsPageShown && (
-    <LyricsPage
-      onClose={closeLyricsPage}
-      profile={visibleAccountProfile}
-      avatarMap={avatarMap}
-      isCovered={nowPlayingOpen}
-      fadesIn={!nowPlayingCovers}
-      canMove={canMoveInSong}
-    />
+    <Suspense fallback={LYRICS_FALLBACK}>
+      <LyricsPage
+        onClose={closeLyricsPage}
+        profile={visibleAccountProfile}
+        avatarMap={avatarMap}
+        isCovered={nowPlayingOpen}
+        fadesIn={!nowPlayingCovers}
+        canMove={canMoveInSong}
+      />
+    </Suspense>
   );
 
   return (
@@ -1440,17 +1613,19 @@ function AppShell() {
             )}
 
             {filtersOpen && sectionKey === 'library' && (
-              <FiltersPopover
-                open
-                onClose={handleCloseFilters}
-                anchorRef={filtersButtonRef}
-                align="end"
-                timeframe={timeframe}
-                onTimeframeChange={handleSetTimeframe}
-                friends={friendOptions}
-                selectedUsers={selectedUsers}
-                onSelectedUsersChange={setSelectedUsers}
-              />
+              <Suspense fallback={null}>
+                <FiltersPopover
+                  open
+                  onClose={handleCloseFilters}
+                  anchorRef={filtersButtonRef}
+                  align="end"
+                  timeframe={timeframe}
+                  onTimeframeChange={handleSetTimeframe}
+                  friends={friendOptions}
+                  selectedUsers={selectedUsers}
+                  onSelectedUsersChange={setSelectedUsers}
+                />
+              </Suspense>
             )}
             <PopoverSurface
               open={filtersOpen && sectionKey === 'you'}
@@ -1463,91 +1638,122 @@ function AppShell() {
               className="flex flex-col overflow-hidden"
             >
               {filtersOpen && sectionKey === 'you' && (
-                <ListenerPicker
-                  friends={friendOptions}
-                  selectedUsers={statsUsers}
-                  onChange={handleListenerPickerChange}
-                  onDone={handleCloseFilters}
-                />
+                <Suspense fallback={null}>
+                  <ListenerPicker
+                    friends={friendOptions}
+                    selectedUsers={statsUsers}
+                    onChange={handleListenerPickerChange}
+                    onDone={handleCloseFilters}
+                  />
+                </Suspense>
               )}
             </PopoverSurface>
-            <SettingsDialog
-              open={settingsOpen}
-              onOpenChange={setSettingsOpen}
-              tab={settingsTab}
-              onTabChange={setSettingsTab}
-              profile={visibleAccountProfile}
-              selfLiveItem={selfLiveItem ?? null}
-              friends={friendOptions}
-              liveFriends={otherFriends}
-              party={partyHost.state}
-              onOpenParty={handleOpenPartyFromSettings}
-              onOpenNotes={openWhatsNew}
-              onConnectSpotify={handleOpenConnectSpotify}
-              onSignedOut={handleSignedOut}
-            />
-            <WhatsNew
-              open={whatsNewOpen}
-              onOpenChange={setWhatsNewOpen}
-              version={whatsNewVersion}
-              updatedFrom={updates.status?.updated_from}
-              currentVersion={updates.status?.current ?? __APP_VERSION__}
-              releases={updates.notes.releases}
-              loading={updates.notes.loading}
-              failed={updates.notes.failed}
-              onRetry={handleRetryWhatsNew}
-            />
-            <NowPlayingFullscreen
-              open={nowPlayingOpen}
-              onClose={handleCloseNowPlaying}
-              avatarMap={avatarMap}
-              profile={visibleAccountProfile}
-              onChromeVisibleChange={setNowPlayingChromeVisible}
-              topActionsRef={setNowPlayingTopSlot}
-              keepChrome={playerPopoverOpen}
-              lyricsOpen={nowPlayingLyricsShown}
-              onToggleLyrics={toggleNowPlayingLyrics}
-              side={nowPlayingSide}
-              canMove={canMoveInSong}
-              onOpenPlayerSettings={handleOpenPlayerSettings}
-            />
+            {settingsMounted && (
+              <Suspense fallback={null}>
+                <SettingsDialog
+                  open={settingsOpen}
+                  onOpenChange={setSettingsOpen}
+                  tab={settingsTab}
+                  onTabChange={setSettingsTab}
+                  profile={visibleAccountProfile}
+                  selfLiveItem={selfLiveItem ?? null}
+                  friends={friendOptions}
+                  liveFriends={otherFriends}
+                  party={partyHost.state}
+                  onOpenParty={handleOpenPartyFromSettings}
+                  onOpenNotes={openWhatsNew}
+                  onConnectSpotify={handleOpenConnectSpotify}
+                  onSignedOut={handleSignedOut}
+                />
+              </Suspense>
+            )}
+            {whatsNewMounted && (
+              <Suspense fallback={null}>
+                <WhatsNew
+                  open={whatsNewOpen}
+                  onOpenChange={setWhatsNewOpen}
+                  version={whatsNewVersion}
+                  updatedFrom={updates.status?.updated_from}
+                  currentVersion={updates.status?.current ?? __APP_VERSION__}
+                  releases={updates.notes.releases}
+                  loading={updates.notes.loading}
+                  failed={updates.notes.failed}
+                  onRetry={handleRetryWhatsNew}
+                />
+              </Suspense>
+            )}
+            {nowPlayingMounted && (
+              <Suspense fallback={nowPlayingOpen ? FULLSCREEN_FALLBACK : null}>
+                <NowPlayingFullscreen
+                  open={nowPlayingOpen}
+                  onClose={handleCloseNowPlaying}
+                  avatarMap={avatarMap}
+                  profile={visibleAccountProfile}
+                  onChromeVisibleChange={setNowPlayingChromeVisible}
+                  topActionsRef={setNowPlayingTopSlot}
+                  keepChrome={playerPopoverOpen}
+                  lyricsOpen={nowPlayingLyricsShown}
+                  onToggleLyrics={toggleNowPlayingLyrics}
+                  side={nowPlayingSide}
+                  canMove={canMoveInSong}
+                  onOpenPlayerSettings={handleOpenPlayerSettings}
+                />
+              </Suspense>
+            )}
           </div>
           {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
-          <Onboarding
-            open={onboardingOpen}
-            snapshot={live.snapshot}
-            hasArchive={friends.length > 0}
-            onConnected={handleSpotifyConnected}
-            onClose={() => setOnboardingOpen(false)}
-            onSetupPlayer={() => {
-              setOnboardingOpen(false);
-              handleOpenPlayerSettings();
-            }}
-          />
-          <LookQuestion
-            open={lookQuestionOpen}
-            profile={visibleAccountProfile}
-            friends={live.snapshot?.friends ?? []}
-            onClose={lookQuestion.close}
-          />
-          <JamDoor
-            jam={jam}
-            profile={visibleAccountProfile}
-            invite={jamInvite ?? (jamLink ? { link: jamLink } : null)}
-            isBlocked={startScreenOpen || !startSettled || settingsOpen}
-            onInvite={setJamInvite}
-            onEnter={enterJam}
-            onClose={() => closeJamDoor()}
-          />
-          <DemoWelcome
-            open={demoWelcomeOpen}
-            onClose={handleDemoWelcomeClosed}
-            onGet={handleGetBside}
-          />
-          <DownloadDialog
-            open={publicDemo === true && downloadOpen}
-            onClose={() => setDownloadOpen(false)}
-          />
+          {onboardingMounted && (
+            <Suspense fallback={onboardingOpen ? START_FALLBACK : null}>
+              <Onboarding
+                open={onboardingOpen}
+                snapshot={live.snapshot}
+                hasArchive={friends.length > 0}
+                onConnected={handleSpotifyConnected}
+                onClose={handleCloseOnboarding}
+                onSetupPlayer={handleSetupPlayerFromOnboarding}
+              />
+            </Suspense>
+          )}
+          {lookQuestionMounted && (
+            <Suspense fallback={lookQuestionOpen ? START_FALLBACK : null}>
+              <LookQuestion
+                open={lookQuestionOpen}
+                profile={visibleAccountProfile}
+                friends={live.snapshot?.friends ?? []}
+                onClose={lookQuestion.close}
+              />
+            </Suspense>
+          )}
+          {jamDoorMounted && (
+            <Suspense fallback={null}>
+              <JamDoor
+                jam={jam}
+                profile={visibleAccountProfile}
+                invite={activeJamInvite}
+                isBlocked={jamDoorBlocked}
+                onInvite={setJamInvite}
+                onEnter={enterJam}
+                onClose={handleCloseJamDoor}
+              />
+            </Suspense>
+          )}
+          {demoWelcomeMounted && (
+            <Suspense fallback={demoWelcomeOpen ? START_FALLBACK : null}>
+              <DemoWelcome
+                open={demoWelcomeOpen}
+                onClose={handleDemoWelcomeClosed}
+                onGet={handleGetBside}
+              />
+            </Suspense>
+          )}
+          {downloadMounted && (
+            <Suspense fallback={null}>
+              <DownloadDialog
+                open={publicDemo === true && downloadOpen}
+                onClose={handleCloseDownload}
+              />
+            </Suspense>
+          )}
         </TooltipProvider>
       </LibraryProvider>
     </MotionConfig>
@@ -1574,7 +1780,11 @@ export function App() {
   );
 
   if (guestApi) {
-    return <PartyGuestPage key={guestPartyCode} api={guestApi} />;
+    return (
+      <Suspense fallback={<div className="h-dvh w-full bg-[var(--bg-canvas)]" />}>
+        <PartyGuestPage key={guestPartyCode} api={guestApi} />
+      </Suspense>
+    );
   }
 
   return (

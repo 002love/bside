@@ -1,6 +1,7 @@
-import { memo, useState, type MouseEvent, type ReactNode } from 'react';
+import { memo, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { MoodRecord } from '@/components/dj/MoodRecord';
+import { askAhead } from '@/components/library/askAhead';
 import { PinSign } from '@/components/library/LibraryTileParts';
 import { ThingArt } from '@/components/library/ThingArt';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
@@ -39,6 +40,10 @@ export interface TreeRowProps {
   onMenu: (event: MouseEvent, row: PanelRow) => void;
 }
 
+/** On the arrow or on the cover, which do something else than the row. */
+const isOnOwnButton = ({ target }: { target: EventTarget }) =>
+  target instanceof Element && target.closest('[data-tree-toggle], [data-tree-play]') !== null;
+
 export const TreeRow = memo(function TreeRow({
   row,
   id,
@@ -69,17 +74,15 @@ export const TreeRow = memo(function TreeRow({
     'aria-selected': isOnScreen,
     'aria-expanded': row.toggle ? row.isOpen : undefined,
     'aria-label': label === null ? undefined : `${label}${pinned}`,
+    onPointerDown: (event: PointerEvent) => {
+      if (row.uri !== null && !isMood && !isOnOwnButton(event)) askAhead(row.uri, event);
+    },
     onClick: () => onPress(row),
     onDoubleClick: canPlay
       ? (event: MouseEvent) => {
           // It only ever starts the music. What plays already goes on.
           if (isOn) return;
-          if (
-            !(event.target instanceof Element) ||
-            !event.target.closest('[data-tree-toggle], [data-tree-play]')
-          ) {
-            onPlay(row);
-          }
+          if (!isOnOwnButton(event)) onPlay(row);
         }
       : undefined,
     onContextMenu: (event: MouseEvent) => onMenu(event, row),

@@ -3,8 +3,9 @@ export type CoverUrlVariant = 'sample' | 'thumb' | 'full';
 /** Spotify 640x640 album/track cover CDN URL. */
 const SPOTIFY_ALBUM_640_RE = /^https:\/\/i\.scdn\.co\/image\/ab67616d0000b273([0-9a-f]+)$/;
 
-/** Any Spotify CDN image hash on i.scdn.co (supports CORS `anonymous`). */
-const SPOTIFY_CORS_IMAGE_RE = /^https:\/\/i\.scdn\.co\/image\/ab67[0-9a-f]+$/;
+/** Any Spotify CDN image hash that serves CORS `anonymous` headers. */
+const SPOTIFY_CORS_IMAGE_RE =
+  /^https:\/\/(?:i\.scdn\.co\/image\/ab67[0-9a-f]+|image-cdn-(?:ak|fa)\.spotifycdn\.com\/image\/[0-9a-f]+|mosaic\.scdn\.co\/\d+\/[0-9a-f]+)$/;
 
 const SPOTIFY_ALBUM_64_PREFIX = 'ab67616d00004851';
 const SPOTIFY_ALBUM_300_PREFIX = 'ab67616d00001e02';

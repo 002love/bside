@@ -1,6 +1,6 @@
-import { memo, type MouseEvent } from 'react';
+import { memo, useState, type MouseEvent } from 'react';
 import { ListenAlongButton } from '@/components/PlaybackActions';
-import { LIST_ROW_CLASS } from '@/components/friend/parts';
+import { LIST_ROW_CLASS, TEXT_BUTTON_CLASS } from '@/components/friend/parts';
 import type { QuietFriend } from '@/components/friends/quietFriends';
 import { Section } from '@/components/library/Section';
 import { UserAvatar } from '@/components/UserAvatar';
@@ -16,7 +16,7 @@ export interface EarlierListProps {
 }
 
 /** One friend who is not playing, with the last song. The whole row opens their page. */
-export function EarlierRow({
+export const EarlierRow = memo(function EarlierRow({
   friend,
   onOpenFriend,
   onMenu,
@@ -67,7 +67,9 @@ export function EarlierRow({
       )}
     </li>
   );
-}
+});
+
+const INITIAL_EARLIER_FRIENDS = 20;
 
 /** Friends who are not playing, with the last thing they had on. */
 export const EarlierList = memo(function EarlierList({
@@ -75,13 +77,28 @@ export const EarlierList = memo(function EarlierList({
   hasPlaying,
   ...actions
 }: EarlierListProps) {
+  const [expanded, setExpanded] = useState(false);
+  const canCollapse = friends.length > INITIAL_EARLIER_FRIENDS;
+  const visible = canCollapse && !expanded ? friends.slice(0, INITIAL_EARLIER_FRIENDS) : friends;
   return (
     <Section title={hasPlaying ? 'Earlier' : 'Played last'}>
       <ul>
-        {friends.map((friend) => (
+        {visible.map((friend) => (
           <EarlierRow key={friend.uri} friend={friend} {...actions} />
         ))}
       </ul>
+      {canCollapse && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className={TEXT_BUTTON_CLASS}
+          >
+            {expanded ? 'Show fewer' : `Show all ${friends.length}`}
+          </button>
+        </div>
+      )}
     </Section>
   );
 });
