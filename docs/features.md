@@ -79,6 +79,7 @@ Open the DJ in the panel on the left or in the Library and tell it what to play,
 
 - **Everything the DJ says** stands in the talk: its first reaction, how it announces the songs, and what it says after the last one. That is also so when it picks by itself or you let it pick something else.
 - **While it talks**, its words light up one after another, and a cover lights up when the DJ names the song or the artist. Spotify doesn't say when each word is spoken, so bside works it out from the length of the clip. With reduced motion turned on the text is simply there.
+- **Press a cover** to go to that song. The DJ stays on and goes on from there. A song from an earlier answer comes in between, and then the DJ goes on where it was. When the DJ is off, the song plays alone.
 - **Moods** are requests you keep. Each is a record in its own colors, or with a picture of yours, and a press on it starts the DJ with that request. There are a few to begin with. Change them, delete them, or make your own: **Try it** plays what you wrote before you save it.
 - **Keep as a mood** and **Save as a playlist** stand below the DJ's last answer. The playlist is a normal one in your Spotify account.
 - The talk and the moods are stored on the computer that runs bside, for each Spotify account. After eight hours without a request the DJ starts with an empty page again.

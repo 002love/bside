@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RecordLyrics } from './RecordLyrics';
+import { RecordLyrics, type RecordSong } from './RecordLyrics';
 import { DEFAULT_LYRICS_PREFS, updateLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { TrackLyrics } from '@/types/player';
 
@@ -36,11 +36,13 @@ afterEach(() => {
   updateLyricsPrefs(DEFAULT_LYRICS_PREFS);
 });
 
-async function show(positionMs: number, lyrics: TrackLyrics | null = LYRICS) {
+const SONG = { uri: 'spotify:track:one', name: 'Borderline', artists: 'Tame Impala', coverUrl: null };
+
+async function show(positionMs: number, lyrics: TrackLyrics | null = LYRICS, song: RecordSong = SONG) {
   await act(async () =>
     root.render(
       <RecordLyrics
-        song={{ name: 'Borderline', artists: 'Tame Impala', coverUrl: null }}
+        song={song}
         face={{ name: 'Robin', imageUrl: null }}
         progress={0.4}
         color="rgb(1, 2, 3)"
@@ -69,6 +71,15 @@ describe('RecordLyrics', () => {
     expect(hero()).toBe('Static fades');
     expect(container.textContent).toContain('Hold the rhythm');
     expect(container.textContent).not.toContain('After the solo');
+  });
+
+  it("has bside's own cover for what the DJ says", async () => {
+    const clip = { ...SONG, uri: 'spotify:media:0000000000000000000000', coverUrl: 'https://example.com/dj.png' };
+    await show(0, null, clip);
+    expect(container.querySelector('svg.dj-orb')).not.toBeNull();
+    expect(container.innerHTML).not.toContain('dj.png');
+    await show(0, null, { ...SONG, coverUrl: 'https://example.com/song.jpg' });
+    expect(container.querySelector('svg.dj-orb')).toBeNull();
   });
 
   it('lets a line leave from its place without touching the styles of the page', async () => {

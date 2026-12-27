@@ -741,10 +741,12 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             let device_id = Self::resolve_device(&st, req.device_id.as_deref())?;
+            let of_dj = req.song_of_dj().is_some();
+            let is_dj_on = matches!(st.context, Some(PlaysFrom::Catalog(PlayContext::Dj(_))));
             let ctx = req
                 .context_uri
                 .as_deref()
-                .filter(|s| !s.trim().is_empty())
+                .filter(|s| !s.trim().is_empty() && !of_dj)
                 .and_then(|uri| self.context_from_uri(uri));
             let explicit_track = req
                 .track_uri
@@ -834,6 +836,8 @@ impl DemoPlayer {
                     }
                     // The one that the DJ is announcing.
                     None if st.track == Some(track) && !st.voice.is_empty() => {}
+                    // One that was already played, or is from an earlier answer. The DJ goes on.
+                    None if of_dj && is_dj_on => {}
                     None => {
                         st.context = None;
                         st.context_queue.clear();

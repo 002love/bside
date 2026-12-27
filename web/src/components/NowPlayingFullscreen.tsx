@@ -1,8 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
-import { CoverArt } from '@/components/CoverArt';
-import { DjCoverArt } from '@/components/DjCoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
@@ -11,6 +9,7 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import type { NowPlayingSidePlace } from '@/components/side/NowPlayingSide';
 import { canOpenContext } from '@/components/side/playsFrom';
 import { ArtistLinks, SongTitleLink, ThingLink } from '@/components/side/ThingLink';
+import { SongCover } from '@/components/SongCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import {
@@ -37,7 +36,7 @@ import {
 } from '@/lib/nowPlaying';
 import { whatIsOnTop } from '@/lib/onTop';
 import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
-import { cn, isDjVoiceClip } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
 
 /** How long the pointer/keyboard must be still before the controls fade out. */
@@ -435,7 +434,12 @@ function NowPlayingView({
           >
             <RecordLyrics
               {...view}
-              song={{ name: track.name, artists: track.all_artists, coverUrl: track.cover_url }}
+              song={{
+                uri: track.uri,
+                name: track.name,
+                artists: track.all_artists,
+                coverUrl: track.cover_url,
+              }}
               face={face}
               color={palette.accent}
               isTextOnly={arrangement === 'text'}
@@ -474,11 +478,13 @@ function NowPlayingView({
               style={{ borderRadius: 4 }}
               className="w-11 shrink-0 overflow-hidden"
             >
-              {isDjVoiceClip(track.uri) ? (
-                <DjCoverArt speaking={isActivelyPlaying} className="aspect-square w-full" />
-              ) : (
-                <CoverArt src={track.cover_url} alt="" size="fluid" className="rounded-none" />
-              )}
+              <SongCover
+                uri={track.uri}
+                src={track.cover_url}
+                alt=""
+                isSpeaking={isActivelyPlaying}
+                className="rounded-none"
+              />
             </motion.div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-white">
@@ -574,19 +580,13 @@ function NowPlayingView({
                         style={{ borderRadius: 4 }}
                         className="overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
                       >
-                        {isDjVoiceClip(track.uri) ? (
-                          <DjCoverArt
-                            speaking={isActivelyPlaying}
-                            className="aspect-square w-full"
-                          />
-                        ) : (
-                          <CoverArt
-                            src={track.cover_url}
-                            alt={track.name}
-                            size="fluid"
-                            className="rounded-none"
-                          />
-                        )}
+                        <SongCover
+                          uri={track.uri}
+                          src={track.cover_url}
+                          alt={track.name}
+                          isSpeaking={isActivelyPlaying}
+                          className="rounded-none"
+                        />
                       </motion.div>
                     </div>
 

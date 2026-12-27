@@ -166,8 +166,9 @@ describe('the talk', () => {
     await press('Pause Workout');
     expect(player.togglePlay).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([]);
+    // The DJ stays on and goes on from there.
     await press('Play 1b by SZA');
-    expect(player.play).toHaveBeenCalledWith({ track_uri: song('1b').uri });
+    expect(player.play).toHaveBeenCalledWith({ context_uri: DJ_URI, skip_to_uri: song('1b').uri });
   });
 
   it('animates the DJ icon on the latest turn while waiting or speaking a voice clip', async () => {

@@ -10,6 +10,7 @@ import {
   type AudioOutputDevice,
   type SoloistStateSnapshot,
 } from '@/lib/soloistApi';
+import { isDjVoiceClip } from '@/lib/utils';
 
 function outputName(status: SoloistStateSnapshot, devices: readonly AudioOutputDevice[]) {
   const chosen = status.settings.audio_device;
@@ -94,7 +95,9 @@ export function PlayerStage({
   const activeDeviceId = player.activeDevice?.id ?? player.snapshot?.active_device_id ?? null;
   const elsewhere = isPlayingElsewhere(status, activeDeviceId);
   const isHere = status.phase === 'ready' && status.playback.is_active;
-  const cover = isHere ? (track?.cover_url ?? status.playback.cover_url) : null;
+  // With what the DJ says the player only has Spotify's picture of the DJ.
+  const hasCover = isHere && !isDjVoiceClip(track?.uri ?? status.playback.track_uri);
+  const cover = hasCover ? (track?.cover_url ?? status.playback.cover_url) : null;
   const palette = useCoverAccent(cover, track?.uri ?? status.playback.track_uri);
   const downloaded =
     status.phase === 'downloading' && status.download_total > 0

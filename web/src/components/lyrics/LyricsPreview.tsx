@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CoverArt } from '@/components/CoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { useFitScale } from '@/components/settings/useFitScale';
+import { SongCover } from '@/components/SongCover';
 import {
   computeInterpolatedPositionMs,
   usePlayerClockSnapshot,
@@ -129,6 +129,7 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
           >
             <CoverBackdrop
               ref={backdropRef}
+              songUri={track?.uri}
               coverUrl={track?.cover_url}
               palette={palette}
               isMoving
@@ -137,6 +138,7 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
               <RecordLyrics
                 {...view}
                 song={{
+                  uri: track?.uri ?? '',
                   name: track?.name ?? 'Your song',
                   artists: track?.all_artists ?? '',
                   coverUrl: track?.cover_url ?? null,
@@ -149,7 +151,7 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
             )}
             {look === 'lines' && layout === 'cover' && (
               <div className="relative ml-20 w-[368px] shrink-0">
-                <PreviewCover src={track?.cover_url} />
+                <PreviewCover uri={track?.uri} src={track?.cover_url} />
                 {track && (
                   <>
                     <p className="relative mt-6 line-clamp-2 text-3xl leading-tight font-bold tracking-tight text-white">
@@ -173,13 +175,13 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
 }
 
 /** On its own, because only what is inside the stage can be moved by the song. */
-function PreviewCover({ src }: { src?: string | null }) {
+function PreviewCover({ uri, src }: { uri?: string; src?: string | null }) {
   return (
     <div ref={useMoodPart('cover')}>
-      <CoverArt
+      <SongCover
+        uri={uri}
         src={src}
         alt=""
-        size="fluid"
         className="rounded-[4px] shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
       />
     </div>

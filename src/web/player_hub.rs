@@ -458,7 +458,20 @@ impl PlayerHub {
                 log::warn!("Could not turn off shuffle to play in an order: {err}");
             }
         }
-        spotify_player::play(&session, &device_id, &req).await?;
+        match req.song_of_dj() {
+            Some(song) if spotify_player::play_within_dj(&session, &device_id, song).await? => {}
+            // The DJ is off, and would begin with other songs.
+            Some(song) => {
+                let alone = PlayRequest {
+                    track_uri: Some(song.to_string()),
+                    context_uri: None,
+                    skip_to_uri: None,
+                    ..req.clone()
+                };
+                spotify_player::play(&session, &device_id, &alone).await?;
+            }
+            None => spotify_player::play(&session, &device_id, &req).await?,
+        }
         self.change_play_order(order);
         Ok((device_id, self.snapshot().await))
     }

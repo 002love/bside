@@ -228,6 +228,14 @@ describe('the queue', () => {
     expect(play).toHaveBeenLastCalledWith({ track_uri: 'spotify:track:Nights' });
   });
 
+  it('leaves the DJ on when one of its songs is pressed', async () => {
+    const uri = 'spotify:playlist:37i9dQZF1EYkqdzj48dyYq';
+    player.context = { uri, name: 'DJ', context_type: 'dj' };
+    await render('queue');
+    await click(button('Myth'));
+    expect(play).toHaveBeenCalledWith({ context_uri: uri, skip_to_uri: 'spotify:track:Myth' });
+  });
+
   it('says what was added and what follows from where, and plays what is pressed', async () => {
     await render('queue');
     expect(text()).toMatch(/^Added by handNights.*Next from golden hourMyth.*Alison/);

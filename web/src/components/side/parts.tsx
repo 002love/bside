@@ -85,7 +85,7 @@ export function SongRow({
 }) {
   const content = (
     <>
-      {isDjVoiceClip(uri) && !coverUrl ? (
+      {isDjVoiceClip(uri) ? (
         <DjCoverArt simplified className="h-[38px] w-[38px] shrink-0 rounded-[4px]" />
       ) : (
         <CoverArt
