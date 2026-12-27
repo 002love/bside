@@ -263,6 +263,9 @@ pub struct PlayerSnapshot {
     /// What the player calls the row of the playlist that is on.
     #[serde(skip)]
     pub row_uid: Option<String>,
+    /// Also distinguishes two consecutive queue entries for the same recording.
+    #[serde(skip)]
+    pub track_instance: String,
     /// Another one for everything that is started. It stays while a player goes on by itself.
     #[serde(skip)]
     pub session: String,
@@ -302,6 +305,7 @@ impl Default for PlayerSnapshot {
             next: Vec::new(),
             came_from: None,
             row_uid: None,
+            track_instance: String::new(),
             session: String::new(),
             context: None,
             dj: None,
@@ -1116,6 +1120,9 @@ pub fn cluster_to_player_snapshot(
         .map_or(TrackSource::Context, track_source);
     let row = player_state.track.as_ref().filter(|track| is_row(track) && !track.uid.is_empty());
     let row_uid = row.map(|track| track.uid.clone());
+    let track_instance = player_state.track.as_ref()
+        .filter(|track| !track.uid.is_empty())
+        .map_or_else(|| player_state.playback_id.clone(), |track| track.uid.clone());
 
     let mut restrictions = parse_restrictions(player_state.restrictions.as_ref());
     let dj = context
@@ -1156,6 +1163,7 @@ pub fn cluster_to_player_snapshot(
         next,
         came_from,
         row_uid,
+        track_instance,
         session: player_state.session_id.clone(),
         context,
         dj,

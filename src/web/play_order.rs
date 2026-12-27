@@ -51,6 +51,9 @@ pub(super) struct PlayOrder {
     /// How often the songs after the one at this place were handed over.
     tries: (usize, u32),
     last_uri: String,
+    last_instance: String,
+    /// Fallback for players that don't assign an id to each copy.
+    copies_ahead: usize,
     /// Spotify can play another edition of a song. Here is which song of the playlist it stands for.
     editions: HashMap<String, String>,
     /// What the player said was started last.
@@ -95,6 +98,8 @@ impl PlayOrder {
             over: None,
             tries: (0, 0),
             last_uri: String::new(),
+            last_instance: String::new(),
+            copies_ahead: 0,
             editions: HashMap::new(),
             session: before.session.clone(),
             row: None,
@@ -165,6 +170,8 @@ impl PlayOrder {
                 over: None,
                 tries: (0, 0),
                 last_uri: before.last_uri.clone(),
+                last_instance: before.last_instance.clone(),
+                copies_ahead: before.copies_ahead,
                 editions,
                 session: before.session.clone(),
                 row: None,
@@ -185,6 +192,8 @@ impl PlayOrder {
             over: None,
             tries: (0, 0),
             last_uri: current.unwrap_or_default().to_string(),
+            last_instance: now.track_instance.clone(),
+            copies_ahead: 0,
             editions,
             session: now.session.clone(),
             row: before.and_then(|it| it.row.clone()),
@@ -310,6 +319,8 @@ impl PlayOrder {
         self.starts = Some((song.clone(), Instant::now()));
         // If the player does not want to, it is left where it is.
         self.last_uri = snap.track.as_ref().map(|track| track.uri.clone()).unwrap_or_default();
+        self.last_instance.clear();
+        self.copies_ahead = 0;
         self.gone = None;
         self.is_adrift = false;
         self.behind.clear();
@@ -436,9 +447,23 @@ impl PlayOrder {
             return;
         };
         let count = self.songs.len();
+        let copies_ahead = snap.next.iter()
+            .skip_while(|song| song.source == TrackSource::Queue)
+            .take_while(|song| song.source == TrackSource::Handed && song.uri == self.listed(&track.uri))
+            .count();
+        // A URI alone cannot tell a second copy from another update for the first.
+        let changed = if self.last_instance.is_empty() || snap.track_instance.is_empty() {
+            copies_ahead < self.copies_ahead
+        } else {
+            self.last_instance != snap.track_instance
+        };
+        let advanced = changed && snap.source == TrackSource::Handed && self.last_uri == track.uri
+            && self.songs.get(self.next).is_some_and(|uri| uri == self.listed(&track.uri));
+        self.last_instance.clone_from(&snap.track_instance);
+        self.copies_ahead = copies_ahead;
         // The same song can be in a playlist twice, so it looks from its place on.
         let place = (0..count)
-            .map(|step| (self.next + count - 1 + step) % count)
+            .map(|step| (self.next + count - 1 + usize::from(advanced) + step) % count)
             .find(|place| self.songs[*place] == self.listed(&track.uri));
         match place {
             Some(place) => self.next = place + 1,
@@ -968,6 +993,26 @@ mod tests {
         order.starts = order.starts.take().map(|(song, at)| (song, at - STARTS_IN));
         order.session = String::new();
         assert_eq!(ahead(&mut order, lost()), "q");
+    }
+
+    #[test]
+    fn adjacent_copies_advance_once_per_queue_entry() {
+        for (first, second) in [("row1", "q1"), ("", "")] {
+            let mut order = order("a a c b");
+            let mut start = plays("a", "a+ c+ b+");
+            start.track_instance = first.into();
+            assert_eq!(ahead(&mut order, start.clone()), "a c b");
+            assert_eq!(ahead(&mut order, start), "a c b");
+            let mut next = plays("a+", "c+ b+");
+            next.track_instance = second.into();
+            assert_eq!(ahead(&mut order, next.clone()), "c b");
+            assert_eq!(ahead(&mut order, next), "c b");
+        }
+        let mut order = order("x a a a c");
+        for (uid, expected) in [("q1", "a a c"), ("q2", "a c"), ("q2", "a c"), ("q3", "c")] {
+            let now = PlayerSnapshot { track_instance: uid.into(), ..plays("a+", "") };
+            assert_eq!(ahead(&mut order, now), expected);
+        }
     }
 
     #[test]
