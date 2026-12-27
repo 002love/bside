@@ -108,6 +108,13 @@ import { DJ_URI } from '@/types/library';
 
 const loadFriendsTab = () => import('@/components/tabs/FriendsTab');
 const loadLibraryPage = () => import('@/components/library/LibraryPage');
+const loadActivityTab = () => import('@/components/tabs/ActivityTab');
+const loadPersonTab = () => import('@/components/tabs/PersonTab');
+const loadAlbumPage = () => import('@/components/library/AlbumPage');
+const loadArtistPage = () => import('@/components/library/ArtistPage');
+const loadPlaylistPage = () => import('@/components/library/PlaylistPage');
+const loadSearchPage = () => import('@/components/library/SearchPage');
+const loadDjPage = () => import('@/components/dj/DjPage');
 const loadPlaylistsTab = () => import('@/components/tabs/PlaylistsTab');
 const loadHistoryTab = () => import('@/components/tabs/HistoryTab');
 const loadOverviewTab = () => import('@/components/tabs/OverviewTab');
@@ -116,16 +123,12 @@ const loadNowPlayingFullscreen = () => import('@/components/NowPlayingFullscreen
 const loadLyricsPage = () => import('@/components/lyrics/LyricsPage');
 
 const FriendsTab = lazy(() => loadFriendsTab().then((m) => ({ default: m.FriendsTab })));
-const ActivityTab = lazy(() =>
-  import('@/components/tabs/ActivityTab').then((m) => ({ default: m.ActivityTab })),
-);
+const ActivityTab = lazy(() => loadActivityTab().then((m) => ({ default: m.ActivityTab })));
 const OverviewTab = lazy(() => loadOverviewTab().then((m) => ({ default: m.OverviewTab })));
 const HistoryTab = lazy(() => loadHistoryTab().then((m) => ({ default: m.HistoryTab })));
 const PlaylistsTab = lazy(() => loadPlaylistsTab().then((m) => ({ default: m.PlaylistsTab })));
 const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
-const PersonTab = lazy(() =>
-  import('@/components/tabs/PersonTab').then((m) => ({ default: m.PersonTab })),
-);
+const PersonTab = lazy(() => loadPersonTab().then((m) => ({ default: m.PersonTab })));
 const ListenAlongTab = lazy(() =>
   import('@/components/tabs/ListenAlongTab').then((m) => ({ default: m.ListenAlongTab })),
 );
@@ -133,20 +136,12 @@ const PartyTab = lazy(() =>
   import('@/components/tabs/PartyTab').then((m) => ({ default: m.PartyTab })),
 );
 const JamTab = lazy(() => import('@/components/tabs/JamTab').then((m) => ({ default: m.JamTab })));
-const DjPage = lazy(() => import('@/components/dj/DjPage').then((m) => ({ default: m.DjPage })));
+const DjPage = lazy(() => loadDjPage().then((m) => ({ default: m.DjPage })));
 const LibraryPage = lazy(() => loadLibraryPage().then((m) => ({ default: m.LibraryPage })));
-const AlbumPage = lazy(() =>
-  import('@/components/library/AlbumPage').then((m) => ({ default: m.AlbumPage })),
-);
-const ArtistPage = lazy(() =>
-  import('@/components/library/ArtistPage').then((m) => ({ default: m.ArtistPage })),
-);
-const PlaylistPage = lazy(() =>
-  import('@/components/library/PlaylistPage').then((m) => ({ default: m.PlaylistPage })),
-);
-const SearchPage = lazy(() =>
-  import('@/components/library/SearchPage').then((m) => ({ default: m.SearchPage })),
-);
+const AlbumPage = lazy(() => loadAlbumPage().then((m) => ({ default: m.AlbumPage })));
+const ArtistPage = lazy(() => loadArtistPage().then((m) => ({ default: m.ArtistPage })));
+const PlaylistPage = lazy(() => loadPlaylistPage().then((m) => ({ default: m.PlaylistPage })));
+const SearchPage = lazy(() => loadSearchPage().then((m) => ({ default: m.SearchPage })));
 const PartyGuestPage = lazy(() =>
   import('@/components/PartyGuestPage').then((m) => ({ default: m.PartyGuestPage })),
 );
@@ -451,12 +446,20 @@ function AppShell() {
     return () => document.removeEventListener('paste', handlePaste);
   }, [jamDoorMounted, jamDoorBlocked]);
 
-  // Quietly warm common route & player chunks once initial render has settled.
+  // Quietly loads the code of the pages once the first one is there. Without it the first visit to
+  // each waits for a file, which is long when bside runs on another computer.
   useEffect(() => {
     if (!startSettled) return;
     const loaders = [
       loadFriendsTab,
       loadLibraryPage,
+      loadPlaylistPage,
+      loadArtistPage,
+      loadAlbumPage,
+      loadSearchPage,
+      loadPersonTab,
+      loadDjPage,
+      loadActivityTab,
       loadPlaylistsTab,
       loadHistoryTab,
       loadOverviewTab,
