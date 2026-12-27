@@ -33,8 +33,8 @@ use crate::spotify::{ServiceError, Tuning};
 pub use edits::{Added, NewPlaylist};
 use held::HeldSongs;
 use model::{
-    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, Library, LibraryEntry, Page,
-    PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
+    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, Library, LibraryEntry, MixMode,
+    Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
 use remembered::{Found, Remembered};
 use shelf::Shelf;
@@ -140,7 +140,7 @@ pub trait LibrarySource: Send + Sync {
     fn create_playlist(&self, name: String) -> Answer<'_, PlaylistCard>;
     fn rename_playlist(&self, uri: String, name: String) -> Answer<'_, ()>;
     /// Lets its songs flow into each other, or no longer.
-    fn mix_playlist(&self, uri: String, is_mixed: bool, is_blend: bool) -> Answer<'_, ()>;
+    fn mix_playlist(&self, uri: String, is_mixed: bool, mode: MixMode) -> Answer<'_, ()>;
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()>;
     /// To the end of the playlist.
     fn add_songs(&self, uri: String, songs: Vec<String>) -> Answer<'_, ()>;
@@ -919,7 +919,7 @@ fn rows_are_good_for(rows: usize) -> Duration {
 
 /// The switch for Mix is missing while nobody knows its state, so that is asked again soon.
 fn playlist_is_good_for(playlist: &PlaylistDetails) -> Duration {
-    if playlist.can_mix && playlist.is_mixed.is_none() {
+    if (playlist.mix_mode.is_some() || playlist.card.is_blend) && playlist.is_mixed.is_none() {
         MINUTE / 4
     } else {
         5 * MINUTE
@@ -948,7 +948,7 @@ fn liked_songs(total: usize) -> PlaylistDetails {
         collaborators: Vec::new(),
         collaborator_count: None,
         is_mixed: None,
-        can_mix: false,
+        mix_mode: None,
     }
 }
 

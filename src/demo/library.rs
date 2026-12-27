@@ -16,8 +16,8 @@ use super::rng::fnv1a;
 use crate::db::Database;
 use crate::library::model::{
     AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Blend, Collaborator,
-    LIKED_SONGS_URI, LibraryEntry, Page, PlaylistCard, PlaylistDetails, ReleaseGroup, Saved,
-    SearchHit, SearchKind, SearchResults, Song, SongKey,
+    LIKED_SONGS_URI, LibraryEntry, MixMode, Page, PlaylistCard, PlaylistDetails, ReleaseGroup,
+    Saved, SearchHit, SearchKind, SearchResults, Song, SongKey,
 };
 use crate::library::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
@@ -362,7 +362,7 @@ impl DemoLibrary {
                 collaborators: Vec::new(),
                 collaborator_count: None,
                 is_mixed: self.lists.is_mixed(uri),
-                can_mix: self.lists.is_mixed(uri).is_some(),
+                mix_mode: self.lists.is_mixed(uri).map(|_| MixMode::Playlist),
             });
         }
         let is_in_library = || {
@@ -383,7 +383,7 @@ impl DemoLibrary {
                 collaborators: Vec::new(),
                 collaborator_count: None,
                 is_mixed: self.lists.is_mixed(uri),
-                can_mix: true,
+                mix_mode: Some(MixMode::Auto),
             });
         }
         let index = self.open_playlist(uri)?;
@@ -417,7 +417,7 @@ impl DemoLibrary {
             collaborators,
             collaborator_count,
             is_mixed: self.lists.is_mixed(uri),
-            can_mix: self.lists.is_mixed(uri).is_some(),
+            mix_mode: self.lists.is_mixed(uri).map(|_| MixMode::Playlist),
         })
     }
 
@@ -822,7 +822,7 @@ impl LibrarySource for DemoLibrary {
         ready(self.lists.rename(&uri, name).map_err(Into::into))
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool, _is_blend: bool) -> Answer<'_, ()> {
+    fn mix_playlist(&self, uri: String, is_mixed: bool, _mode: MixMode) -> Answer<'_, ()> {
         ready(self.lists.mix(&uri, is_mixed).map_err(Into::into))
     }
 

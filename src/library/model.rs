@@ -201,6 +201,16 @@ pub struct Collaborator {
     pub is_owner: bool,
 }
 
+/// How Spotify switches Mix on a playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixMode {
+    /// Editable playlist (`canMixPlaylist`): switches the playlist itself via `mix-state`.
+    Playlist,
+    /// Non-editable playlist (`MixabilityTrait`): switches a per-user auto-mix via
+    /// `mix-auto-toggle-on` / `mix-auto-toggle-off`.
+    Auto,
+}
+
 /// Everything about a playlist but its songs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistDetails {
@@ -225,9 +235,9 @@ pub struct PlaylistDetails {
     /// while nobody knows.
     #[serde(default)]
     pub is_mixed: Option<bool>,
-    /// Whether the account can change that.
+    /// Whether and how the account can change Mix on this playlist.
     #[serde(skip)]
-    pub can_mix: bool,
+    pub mix_mode: Option<MixMode>,
 }
 
 /// A part of a long list.

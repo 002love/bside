@@ -175,16 +175,30 @@ impl LibrarySource for FakeSource {
     }
 
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails> {
-        let is_own = !uri.ends_with(":theirs");
+        let is_own = !uri.ends_with(":theirs") && !uri.ends_with(":auto");
+        let is_auto = uri.ends_with(":auto");
         self.answer(PlaylistDetails {
             card: PlaylistCard {
                 is_own,
                 can_edit: is_own,
-                ..playlist(if is_own { "one" } else { "theirs" })
+                ..playlist(if is_own {
+                    "one"
+                } else if is_auto {
+                    "auto"
+                } else {
+                    "theirs"
+                })
             },
             is_saved: is_own,
-            is_mixed: (is_own && !self.mixless.load(Ordering::SeqCst)).then_some(false),
-            can_mix: is_own,
+            is_mixed: ((is_own || is_auto) && !self.mixless.load(Ordering::SeqCst))
+                .then_some(false),
+            mix_mode: if is_own {
+                Some(MixMode::Playlist)
+            } else if is_auto {
+                Some(MixMode::Auto)
+            } else {
+                None
+            },
             ..liked_songs(3)
         })
     }
@@ -366,8 +380,12 @@ impl LibrarySource for FakeSource {
         })
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool, _is_blend: bool) -> Answer<'_, ()> {
-        self.take(format!("mix {uri} {is_mixed}"), |_| {})
+    fn mix_playlist(&self, uri: String, is_mixed: bool, mode: MixMode) -> Answer<'_, ()> {
+        let kind = match mode {
+            MixMode::Playlist => "playlist",
+            MixMode::Auto => "auto",
+        };
+        self.take(format!("mix {uri} {is_mixed} {kind}"), |_| {})
     }
 
     fn delete_playlist(&self, uri: String) -> Answer<'_, ()> {
@@ -1188,7 +1206,10 @@ async fn mix_is_switched_without_reading_the_playlist_again() {
     assert_eq!(setup.source.asked(), asked);
     assert_eq!(
         setup.source.sent(),
-        [format!("mix {one} true"), format!("mix {one} false")]
+        [
+            format!("mix {one} true playlist"),
+            format!("mix {one} false playlist")
+        ]
     );
 
     // If Spotify did not say yes, nobody knows, so it is asked.
@@ -1208,7 +1229,15 @@ async fn mix_is_switched_without_reading_the_playlist_again() {
     assert_eq!(known.is_mixed, Some(true));
     assert!(playlist_is_good_for(&unknown) < playlist_is_good_for(&known));
 
-    // It also says yes for playlists of others, and changes nothing.
+    // Non-editable mixable playlists use per-user auto-mix.
+    let setup = Setup::new("mix-auto");
+    let hub = setup.hub();
+    let auto = "spotify:playlist:auto";
+    hub.mix_playlist(auto, true).await.expect("auto mixed");
+    assert_eq!(hub.playlist(auto).await.expect("playlist").is_mixed, Some(true));
+    assert_eq!(setup.source.sent(), [format!("mix {auto} true auto")]);
+
+    // Unmixable playlists are refused without asking Spotify to change them.
     let setup = Setup::new("mix-theirs");
     let hub = setup.hub();
     let theirs = "spotify:playlist:theirs";
