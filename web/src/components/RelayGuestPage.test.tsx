@@ -100,6 +100,23 @@ describe('the page behind the link of a relay', () => {
     expect(asked).toEqual(['/p/ABCD2345/join']);
   });
 
+  it('says so when the Jam ends while somebody is still outside', async () => {
+    await visit(MAC);
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      return { ok: false, status: 404, json: async () => ({ code: 'room_not_found' }) };
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(container.textContent).toContain('This Jam is over');
+    asked = [];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(asked).toEqual([]);
+  });
+
   it('takes phones, parties and relays that cannot tell straight in', async () => {
     await visit(IPHONE);
     expect(asked).toEqual(['/p/ABCD2345/join']);

@@ -4,7 +4,7 @@ import { listNames } from '@/components/jam/jamWords';
 import { OwnDashboardForm } from '@/components/jam/OwnDashboardForm';
 import { ROOM_BUTTON } from '@/components/room/buttons';
 import { copyText } from '@/lib/clipboard';
-import { browserInvitation, linkOfThisPage, savedDashboard } from '@/lib/jamLink';
+import { browserInvitation, linkOfThisPage, saveDashboard, savedDashboard } from '@/lib/jamLink';
 
 const QUIET_BUTTON =
   'tactile-press inline-flex h-11 cursor-pointer items-center gap-2 text-[14px] font-medium text-[var(--ink-secondary)] hover:text-white';
@@ -61,6 +61,16 @@ export function ListenToo({
               setIsAsking(false);
               go(invitation);
             }}
+            forgetLabel="Forget it"
+            onForget={
+              inBrowser
+                ? () => {
+                    saveDashboard('');
+                    setDashboard('');
+                    setIsAsking(false);
+                  }
+                : undefined
+            }
             onCancel={() => setIsAsking(false)}
           />
         </div>

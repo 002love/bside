@@ -69,21 +69,39 @@ const GuestNowPlayingProgress = memo(function GuestNowPlayingProgress({
   );
 });
 
+const OVER = {
+  party: {
+    title: 'This party is over',
+    text: 'The host ended it or made a new link. If there is a new one, scan their QR code again.',
+  },
+  jam: {
+    title: 'This Jam is over',
+    text: 'The host ended it. If there is a new one, ask them for the link.',
+  },
+  unknown: {
+    title: 'This link has ended',
+    text: 'The party or Jam behind it is over, or there is a new link. Ask the host for it.',
+  },
+};
+
 export interface PartyGuestPageProps {
   /** The way to the party. */
   api: PartyGuestApi;
   /** In a Jam, back to the way into somebody's own bside. Missing where there cannot be one. */
   onListen?: () => void;
+  /** They have seen from outside that this is a Jam. */
+  wasJam?: boolean;
 }
 
-export function PartyGuestPage({ api, onListen }: PartyGuestPageProps) {
+export function PartyGuestPage({ api, onListen, wasJam = false }: PartyGuestPageProps) {
   const reduceMotion = useReducedMotion();
   const [selectedList, setSelectedList] = useState<'Up next' | 'Your songs'>('Up next');
   const [room, setRoom] = useState<PartyGuestRoom | null>(null);
   /** Why the party cannot be reached, while the page tries again. */
   const [awayReason, setAwayReason] = useState<string | null>(null);
   const [isClosed, setIsClosed] = useState(false);
-  const [isJam, setIsJam] = useState(false);
+  /** What the link leads to. Null until somebody has said so. */
+  const [kind, setKind] = useState<'party' | 'jam' | null>(wasJam ? 'jam' : null);
   const [attempt, setAttempt] = useState(0);
 
   const [cooldownLeft, setCooldownLeft] = useState(0);
@@ -100,7 +118,7 @@ export function PartyGuestPage({ api, onListen }: PartyGuestPageProps) {
       api.watch({
         onRoom: (next) => {
           setRoom(next);
-          setIsJam(Boolean(next.jam));
+          setKind(next.jam ? 'jam' : 'party');
           setAwayReason(null);
           setCooldownLeft(next.you?.cooldown_remaining_secs ?? 0);
         },
@@ -170,12 +188,8 @@ export function PartyGuestPage({ api, onListen }: PartyGuestPageProps) {
 
   if (isClosed) {
     return (
-      <FullScreenNote title={isJam ? 'This Jam is over' : 'This party is over'}>
-        <p>
-          {isJam
-            ? 'The host ended it. If there is a new one, ask them for the link.'
-            : 'The host ended it or made a new link. If there is a new one, scan their QR code again.'}
-        </p>
+      <FullScreenNote title={OVER[kind ?? 'unknown'].title}>
+        <p>{OVER[kind ?? 'unknown'].text}</p>
         <button
           type="button"
           onClick={() => {
@@ -205,7 +219,7 @@ export function PartyGuestPage({ api, onListen }: PartyGuestPageProps) {
     return (
       <GuestWelcome
         roomName={room.room_name}
-        isJam={isJam}
+        isJam={kind === 'jam'}
         coverUrl={track?.cover_url}
         isPlaying={isPlaying}
         awayReason={awayReason}

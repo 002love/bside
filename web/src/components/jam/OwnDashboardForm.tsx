@@ -10,14 +10,16 @@ export function OwnDashboardForm({
   suggestion,
   onOpen,
   onForget,
+  forgetLabel = 'Use the desktop app',
   onCancel,
 }: {
   link: string;
   suggestion: string;
   /** With the address of the invitation in their bside. */
   onOpen: (invitation: string, dashboard: string) => void;
-  /** Back to the desktop app. Missing if there is nothing to forget. */
+  /** Forgets the address, which leads back to the desktop app. Missing if there is none. */
   onForget?: () => void;
+  forgetLabel?: string;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(suggestion);
@@ -70,7 +72,7 @@ export function OwnDashboardForm({
       <div className="mt-1 -ml-3 flex flex-wrap items-center">
         {onForget && (
           <button type="button" onClick={onForget} className={ROOM_QUIET_BUTTON}>
-            Use the desktop app
+            {forgetLabel}
           </button>
         )}
         <button type="button" onClick={onCancel} className={ROOM_QUIET_BUTTON}>

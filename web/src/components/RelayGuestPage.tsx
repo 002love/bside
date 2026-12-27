@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { JamLinkPage } from '@/components/jam/JamLinkPage';
 import { PartyGuestPage } from '@/components/PartyGuestPage';
 import { detectSystem } from '@/lib/download';
+import { PartyApiError } from '@/lib/partyApi';
 import { relayPartyGuest } from '@/lib/partyGuest';
 import { lookBehindCode } from '@/lib/relayLook';
 import type { JamLook } from '@/types/jam';
@@ -70,16 +71,24 @@ export function RelayGuestPage({ code }: { code: string }) {
   useEffect(() => {
     if (step !== 'door') return;
     const controller = new AbortController();
-    const timer = window.setInterval(() => {
+    const lookAgain = () => {
       if (document.hidden) return;
-      // What they see was true a moment ago, so a failure changes nothing.
       lookBehindCode(code, controller.signal).then(
         (found) => found && setLook(found),
-        () => undefined,
+        (err: unknown) => {
+          // The page inside tells that it is over. Anything else changes nothing: what they see
+          // was true a moment ago.
+          const isOver = err instanceof PartyApiError && err.code === 'room_not_found';
+          if (isOver && !controller.signal.aborted) setStep('inside');
+        },
       );
-    }, AGAIN_MS);
+    };
+    const timer = window.setInterval(lookAgain, AGAIN_MS);
+    // They may have been in bside for an hour.
+    document.addEventListener('visibilitychange', lookAgain);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', lookAgain);
       controller.abort();
     };
   }, [step, code]);
@@ -102,6 +111,7 @@ export function RelayGuestPage({ code }: { code: string }) {
   return (
     <PartyGuestPage
       api={api}
+      wasJam={look !== null}
       onListen={
         canHaveApp
           ? () => {

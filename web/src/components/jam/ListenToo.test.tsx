@@ -58,5 +58,9 @@ describe('hearing a Jam from its page in the browser', () => {
     expect(go).toHaveBeenCalledWith(`http://nas.local:8787/jam?link=${link}`);
     await click('Listen in bside');
     expect(go).toHaveBeenCalledTimes(2);
+    await click('Opens nas.local:8787. Change');
+    await click('Forget it');
+    expect(button('Listen in bside')).toBeUndefined();
+    expect(window.localStorage.getItem('bside:own-dashboard')).toBeNull();
   });
 });
