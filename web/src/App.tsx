@@ -24,6 +24,7 @@ import type { JamInvite } from '@/components/jam/JamDoor';
 import { useMatches } from '@/components/jam/useMatches';
 import { PasswordGate } from '@/components/password/PasswordGate';
 import { EditLayer } from '@/components/library/edit/EditLayer';
+import { clearGlimpses } from '@/components/library/glimpse';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibrarySort } from '@/components/library/LibrarySort';
 import { startAnew } from '@/components/library/LibraryVisit';
@@ -572,6 +573,7 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearGlimpses();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -582,6 +584,7 @@ function AppShell() {
     clearResourceCache();
     clearSavedSongs();
     clearHeldSongs();
+    clearGlimpses();
     void live.pollNow();
   }, [live]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);

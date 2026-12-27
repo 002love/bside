@@ -2,6 +2,7 @@ import { Copy, ExternalLink, ListVideo, MicVocal, Pause, Play, Users } from 'luc
 import { tell, tellProblem } from '@/components/library/edit/notice';
 import { usePlaylistActions } from '@/components/library/edit/playlistActions';
 import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
+import { noteGlimpse } from '@/components/library/glimpse';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
@@ -131,7 +132,10 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
       id: `open-${artist.uri}`,
       label: `Go to ${artist.name}`,
       icon: <MicVocal />,
-      onSelect: () => open(artist.uri),
+      onSelect: () => {
+        noteGlimpse(artist.uri, artist);
+        open(artist.uri);
+      },
     }));
   if (!isEmpty && isPlaylist(uri)) leading.push(...radioEntry(uri, open));
   // Nobody else can play from one's own Liked Songs, a blend is only for the people in it, and

@@ -626,7 +626,11 @@ const SongRow = memo(function SongRow({
       {hasAlbum(kind) && (
         <span className={cn('truncate text-[var(--ink-secondary)]', ALBUM)}>
           {song.album && (
-            <PageLink uri={song.album.uri} onOpen={onOpen}>
+            <PageLink
+              uri={song.album.uri}
+              known={{ name: song.album.name, imageUrl: song.cover_url }}
+              onOpen={onOpen}
+            >
               {song.album.name}
             </PageLink>
           )}
@@ -776,7 +780,7 @@ function Artists({
       {artists.map((artist, index) => (
         <span key={artist.uri || artist.name}>
           {index > 0 && ', '}
-          <PageLink uri={artist.uri} onOpen={onOpen}>
+          <PageLink uri={artist.uri} known={artist} onOpen={onOpen}>
             {artist.name}
           </PageLink>
         </span>

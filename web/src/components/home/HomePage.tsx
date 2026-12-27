@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { LiveNoticeStrip } from '@/components/friends/LiveNoticeStrip';
 import { FriendsRow } from '@/components/home/FriendsRow';
 import { recentThings, type RecentThing } from '@/components/home/recentThings';
+import { askAhead } from '@/components/library/askAhead';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { useOwnContexts } from '@/components/library/LibraryPlayed';
@@ -121,13 +122,14 @@ function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
 }
 
 /** On a phone: as much as fits next to the friends, with just the name. */
-function SmallThing({ uri, kind, name, imageUrl }: RecentThing) {
+function SmallThing({ uri, kind, name, imageUrl, artists }: RecentThing) {
   const { open } = useLibraryNav();
   const { isFrom, isPlaying, isDjSpeaking } = usePlay();
   return (
     <li className="min-w-0">
       <button
         type="button"
+        onPointerDown={(event) => askAhead(uri, event, { name, imageUrl, artists })}
         onClick={() => open(uri)}
         className="tactile-press flex h-14 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-[6px] bg-[#16161b] pr-2.5 text-left focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:outline-none"
       >

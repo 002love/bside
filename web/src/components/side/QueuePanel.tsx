@@ -230,6 +230,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                   Next from{' '}
                   <ThingLink
                     uri={from.uri}
+                    known={{ name: from.name, imageUrl: context?.image_url }}
                     onOpen={open}
                     title={from.name}
                     className="hover:text-white focus-visible:text-white"

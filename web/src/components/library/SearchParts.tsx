@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
+import { askAhead } from '@/components/library/askAhead';
 import { useEntryMenu } from '@/components/library/edit/folderMenu';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { KeepButton } from '@/components/library/KeepButton';
 import { albumDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { TileFaces } from '@/components/library/LibraryTileParts';
+import type { Glimpse } from '@/components/library/glimpse';
 import type { FriendMatch } from '@/components/library/SearchFriends';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
@@ -109,6 +111,11 @@ function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
   const page = isASong ? (hit.album?.uri ?? '') : hit.uri;
   const imageUrl =
     hit.type === 'song' || hit.type === 'album' ? hit.cover_url : hit.image_url;
+  const known: Glimpse = {
+    name: isASong ? (hit.album?.name ?? '') : hit.name,
+    imageUrl,
+    artists: hit.type === 'album' ? hit.artists : undefined,
+  };
   const isPlayingThis = isPlaying && (isASong ? isSong(hit.uri) : isFrom(hit.uri));
   const Icon = isPlayingThis ? PauseIcon : PlayIcon;
   const name = 'text-[22px] leading-7 font-bold tracking-[-0.03em] text-white @4xl:text-[28px] @4xl:leading-9';
@@ -126,6 +133,7 @@ function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
         {page ? (
           <button
             type="button"
+            onPointerDown={(event) => askAhead(page, event, known)}
             onClick={() => open(page)}
             // The whole match opens, below the button that plays it.
             className={`${name} line-clamp-2 max-w-full cursor-pointer text-left after:absolute after:inset-0 after:rounded-[4px] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-white/50`}
