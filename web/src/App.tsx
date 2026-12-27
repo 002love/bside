@@ -90,6 +90,7 @@ import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
 import { clearResourceCache, invalidateResourceCache } from '@/lib/resourceCache';
 import { clearHeldSongs } from '@/lib/heldSongs';
+import { forgetKept, keepAnswersOf } from '@/lib/keptAnswers';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import {
@@ -574,6 +575,7 @@ function AppShell() {
     clearSavedSongs();
     clearHeldSongs();
     clearGlimpses();
+    void forgetKept();
     void live.pollNow();
     setRefreshTick((t) => t + 1);
   }, [live]);
@@ -585,6 +587,7 @@ function AppShell() {
     clearSavedSongs();
     clearHeldSongs();
     clearGlimpses();
+    void forgetKept();
     void live.pollNow();
   }, [live]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
@@ -861,6 +864,13 @@ function AppShell() {
   }, [live.snapshot, accountProfile]);
 
   const selfUri = accountProfile?.user_uri ?? null;
+
+  // The pages that are open now are there at once the next time. Before paint, for what was kept.
+  const isSignedOut = signedOutLocally || liveStatus === 'unauthenticated';
+  useLayoutEffect(() => {
+    if (isSignedOut) void forgetKept();
+    else if (selfUri !== null) return keepAnswersOf(selfUri);
+  }, [isSignedOut, selfUri]);
 
   const friendOptions = useMemo<FriendOption[]>(() => {
     const map = new Map<string, FriendOption>();

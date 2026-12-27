@@ -31,6 +31,7 @@ import {
   fetchResource,
   forgetResource,
   loadResource,
+  restoredTimes,
   subscribeResources,
   touchedTimes,
 } from '@/lib/resourceCache';
@@ -55,6 +56,8 @@ export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 're
 
 interface Held extends Readings {
   owner: string;
+  /** Which answers of an earlier visit it could begin with. */
+  restored: number;
   error: LibraryErrorCode | null;
 }
 
@@ -64,7 +67,7 @@ const EARLIER = -1;
 function begin(owner: string, url: string): Held {
   const first = cachedResource(url, isSongList);
   const readings = first ? readFirst(NO_READINGS, first, EARLIER) : NO_READINGS;
-  return { ...readings, owner, error: null };
+  return { ...readings, owner, restored: restoredTimes(), error: null };
 }
 
 /** By then the server asks Spotify again for a tempo and key that did not come. */
@@ -93,11 +96,12 @@ export function useSongs(uri: string): Songs {
   const url = playlistSongsUrl(uri, 0);
   const owner = `${selfUri ?? ''} ${uri}`;
   const touched = useSyncExternalStore(subscribeResources, () => touchedTimes(url));
+  const restored = useSyncExternalStore(subscribeResources, restoredTimes);
   const [attempt, setAttempt] = useState(0);
 
   const [latest, setHeld] = useState(() => begin(owner, url));
   let held = latest;
-  if (held.owner !== owner) {
+  if (held.owner !== owner || (held.restored !== restored && !held.shown)) {
     held = begin(owner, url);
     setHeld(held);
   }
