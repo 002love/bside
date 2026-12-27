@@ -145,11 +145,16 @@ describe('Party guest queue', () => {
     expect(button('Change your name')!.textContent).toContain('Sam');
   });
 
-  it('lets a friend of a Jam in without asking for a name', async () => {
+  it('asks for a name in a Jam too, and says when that is over', async () => {
     await arriveNew();
     await update({ jam: { people: [] } });
+    await type('Sam');
+    await click('Continue');
+    expect(rename).toHaveBeenCalledWith('Sam');
     expect(button('Add a song')).toBeDefined();
-    expect(button('Join the party')).toBeUndefined();
+    expect(document.body.textContent).toContain('Music doesn’t play on this page.');
+    await act(async () => events.onClosed());
+    expect(document.body.textContent).toContain('This Jam is over');
   });
 
   it('loads lyrics only on demand, follows the room clock and drops the old song', async () => {

@@ -3,13 +3,13 @@
 You and your friends hear the same song at the same time, and share one queue. Everyone listens in their own Spotify, with their own bside and Spotify Premium. You do not have to follow each other.
 
 1. Press **Start a Jam** on Home. The room opens at once. **Invite** copies the link for your friends.
-2. They open the link and press **Listen in bside**. Their bside comes up, shows who is there and what plays, and asks whether to join. Opening a link never joins by itself.
+2. They open the link on a computer. The page opens their bside, which shows who is there and what plays, and asks whether to join. Opening a link never joins by itself.
 3. Play something. The Spotify of the person who started the Jam leads, the others follow.
 
 ## The way into your bside
 
-- **Desktop app**: **Listen in bside** opens it with a `bside://` link. The app has to have been started once since you installed or updated it.
-- **bside in a browser**, for example with `bside ui` or in Docker: press **I use bside in a browser** on the page behind the link and enter the address you open it at, such as `http://localhost:8787`. Your browser remembers it, so the next time the button leads there.
+- **Desktop app**: the page behind the link opens it with a `bside://` link. Your browser may ask you first. The app has to have been started once since you installed or updated it. No web page can tell whether you have bside, so if nothing opens, there are **Try again** and **Download bside**. Safari may show an error if bside is not installed. The page opens bside by itself only once per tab.
+- **bside in a browser**, for example with `bside ui` or in Docker: press **I use bside in a browser** on that page and enter the address you open it at, such as `http://localhost:8787`. Your browser remembers it, so the next link leads there.
 - **By hand**: paste the link anywhere in your bside, outside of a text field. The same question comes up.
 
 bside only looks into a Jam before you join if it goes through the relay your bside uses itself. With any other relay the window names the server and shows no people or song.
@@ -38,7 +38,7 @@ Songs that somebody adds to the queue of their Spotify app show up there as well
 
 ## On a phone, or without bside
 
-If your friends are nearby, open the three dots in the Jam and choose **Show QR code**. Scanning it opens the same link as **Invite**. The page shows what plays and what comes next, and you can add songs there. **Music does not play on that page.**
+If your friends are nearby, open the three dots in the Jam and choose **Show QR code**. Scanning it opens the same link as **Invite**. On a phone it leads straight to a page in the browser, and on a computer **Continue in browser** does. You say your name there, see what plays and what comes next, add songs and read the lyrics. **Music does not play on that page**, and it has no buttons to pause or skip: those are for people who listen.
 
 ## When something is different for you
 

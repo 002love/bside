@@ -12,12 +12,15 @@ import { cn } from '@/lib/utils';
 /** The first thing somebody new sees: who are you? */
 export function GuestWelcome({
   roomName,
+  isJam = false,
   coverUrl,
   isPlaying,
   awayReason,
   onJoin,
 }: {
   roomName: string;
+  /** They do not hear a Jam here, so they do not join it either. */
+  isJam?: boolean;
   coverUrl: string | null | undefined;
   isPlaying: boolean;
   awayReason: string | null;
@@ -102,7 +105,7 @@ export function GuestWelcome({
             disabled={!name || saving || awayReason !== null}
             className={cn(PRIMARY, 'mt-3 group-data-keyboard:mt-2')}
           >
-            {saving ? 'Joining…' : 'Join the party'}
+            {saving ? 'Joining…' : isJam ? 'Continue' : 'Join the party'}
           </button>
           {(error ?? awayReason) && (
             <p role="alert" className="mt-3 text-center text-[14px] text-[var(--warning)]">

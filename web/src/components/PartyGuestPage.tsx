@@ -38,15 +38,21 @@ function ordinal(n: number): string {
 export interface PartyGuestPageProps {
   /** The way to the party. */
   api: PartyGuestApi;
+  /** In a Jam, back to the way into somebody's own bside. Missing where there cannot be one. */
+  onListen?: () => void;
+  /** They have seen from outside that this is a Jam. */
+  wasJam?: boolean;
 }
 
-export function PartyGuestPage({ api }: PartyGuestPageProps) {
+export function PartyGuestPage({ api, onListen, wasJam = false }: PartyGuestPageProps) {
   const reduceMotion = useReducedMotion();
   const [selectedList, setSelectedList] = useState<'Up next' | 'Your songs'>('Up next');
   const [room, setRoom] = useState<PartyGuestRoom | null>(null);
   /** Why the party cannot be reached, while the page tries again. */
   const [awayReason, setAwayReason] = useState<string | null>(null);
   const [isClosed, setIsClosed] = useState(false);
+  /** What the link leads to. Null until somebody has said so. */
+  const [kind, setKind] = useState<'party' | 'jam' | null>(wasJam ? 'jam' : null);
   const [attempt, setAttempt] = useState(0);
 
   const [cooldownLeft, setCooldownLeft] = useState(0);
@@ -55,7 +61,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
   const [greeting, setGreeting] = useState<string | null>(null);
 
   useEffect(() => {
-    document.title = room ? `${room.room_name} — bside` : 'Party queue — bside';
+    document.title = room ? `${room.room_name} — bside` : 'bside';
   }, [room]);
 
   useEffect(
@@ -63,6 +69,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
       api.watch({
         onRoom: (next) => {
           setRoom(next);
+          setKind(next.jam ? 'jam' : 'party');
           setAwayReason(null);
           setCooldownLeft(next.you?.cooldown_remaining_secs ?? 0);
         },
@@ -130,10 +137,8 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
 
   if (isClosed) {
     return (
-      <FullScreenNote title="This party is over">
-        <p>
-          The host ended it or made a new link. If there is a new one, scan their QR code again.
-        </p>
+      <FullScreenNote title={OVER[kind ?? 'unknown'].title}>
+        <p>{OVER[kind ?? 'unknown'].text}</p>
         <button
           type="button"
           onClick={() => {
@@ -150,7 +155,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
 
   if (!room && awayReason) {
     return (
-      <FullScreenNote title="Waiting for the party" animated>
+      <FullScreenNote title="Waiting for the host" animated>
         <p role="status">{awayReason} This page keeps trying, so you can leave it open.</p>
       </FullScreenNote>
     );
@@ -158,11 +163,12 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
 
   if (!room || !player) return <JoiningPlaceholder />;
 
-  // Nobody is just "Guest" at a party. A Jam is among friends, and many come only to listen along.
-  if (!guestName && !room.jam && !room.you?.blocked) {
+  // Nobody is just "Guest": the others see who added a song.
+  if (!guestName && !room.you?.blocked) {
     return (
       <GuestWelcome
         roomName={room.room_name}
+        isJam={kind === 'jam'}
         coverUrl={track?.cover_url}
         isPlaying={isPlaying}
         awayReason={awayReason}
@@ -308,7 +314,7 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
               }
             />
           )}
-          {room.jam && <ListenToo people={room.jam.people} accent={palette.accent} />}
+          {room.jam && <ListenToo people={room.jam.people} onListen={onListen} />}
 
           <section className="mt-4" aria-label="Queue">
             <div className="mb-2 flex items-center gap-5 text-[19px] font-semibold tracking-[-0.025em]">
@@ -400,7 +406,7 @@ function JoiningPlaceholder() {
   return (
     <div className="edge-x min-h-dvh bg-[var(--bg-canvas)]">
       <p role="status" className="sr-only">
-        Joining the party…
+        Joining…
       </p>
       <div
         aria-hidden="true"
@@ -428,6 +434,22 @@ function JoiningPlaceholder() {
     </div>
   );
 }
+
+/** What is behind a link that leads nowhere anymore. */
+const OVER = {
+  party: {
+    title: 'This party is over',
+    text: 'The host ended it or made a new link. If there is a new one, scan their QR code again.',
+  },
+  jam: {
+    title: 'This Jam is over',
+    text: 'The host ended it. If there is a new one, ask them for the link.',
+  },
+  unknown: {
+    title: 'This link has ended',
+    text: 'The party or Jam behind it is over, or there is a new link. Ask the host for it.',
+  },
+};
 
 function FullScreenNote({
   title,
