@@ -1003,6 +1003,8 @@ pub(in crate::web) struct EmbedSettingsResponse {
     api_token_source: ApiTokenSource,
     api_token_preview: Option<String>,
     default_relay_url: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    demo_jam_relay_url: Option<String>,
     relay: RelayStatus,
 }
 
@@ -1021,6 +1023,7 @@ fn build_settings_response(state: &AppState) -> EmbedSettingsResponse {
         api_token_source: state.api_token.source(),
         api_token_preview: state.api_token.preview(),
         default_relay_url: state.embeds.default_relay_url(),
+        demo_jam_relay_url: state.embeds.demo_relay_url.clone(),
         relay: state.embeds.relay().status(),
     }
 }
