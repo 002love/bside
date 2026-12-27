@@ -8,6 +8,7 @@ import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBac
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import type { NowPlayingSidePlace } from '@/components/side/NowPlayingSide';
 import { canOpenContext } from '@/components/side/playsFrom';
 import { ArtistLinks, SongTitleLink, ThingLink } from '@/components/side/ThingLink';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
@@ -34,6 +35,7 @@ import {
   isTypingTarget,
   textSizeStep,
 } from '@/lib/nowPlaying';
+import { whatIsOnTop } from '@/lib/onTop';
 import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import { cn, isDjVoiceClip } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
@@ -73,6 +75,8 @@ export interface NowPlayingFullscreenProps {
   lyricsOpen?: boolean;
   /** Toggles the lyrics pane on/off. */
   onToggleLyrics?: () => void;
+  /** Where the queue is (`NowPlayingSide`), if it is open. The cover makes room for it. */
+  side?: NowPlayingSidePlace | null;
   /** False for those who may not seek in a Jam. */
   canMove?: boolean;
   /** Opens Settings directly on the built-in Player tab. */
@@ -94,6 +98,7 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   keepChrome,
   lyricsOpen = false,
   onToggleLyrics,
+  side,
   canMove,
   onOpenPlayerSettings,
 }: NowPlayingFullscreenProps) {
@@ -110,6 +115,7 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
             keepChrome={keepChrome}
             lyricsOpen={lyricsOpen}
             onToggleLyrics={onToggleLyrics}
+            side={side}
             canMove={canMove}
             onOpenPlayerSettings={onOpenPlayerSettings}
           />
@@ -195,7 +201,8 @@ function shouldAutoHide(): boolean {
   return typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches;
 }
 
-const ON_TOP = '.bside-popover, [role="dialog"]:not(.lyrics-fullscreen)';
+/** Whatever Esc puts away before this view. */
+const BEFORE_VIEW = '.bside-popover, .now-side, [role="dialog"]:not(.lyrics-fullscreen)';
 
 function NowPlayingView({
   onClose,
@@ -206,6 +213,7 @@ function NowPlayingView({
   keepChrome = false,
   lyricsOpen = false,
   onToggleLyrics,
+  side = null,
   canMove = true,
   onOpenPlayerSettings,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
@@ -223,7 +231,9 @@ function NowPlayingView({
     listenAlong.target?.track_uri || listenAlong.target?.user_uri,
   );
   const contextLabel = getContextLabel(player.context);
-  const showLyricsPane = Boolean(track && lyricsOpen);
+  /** The cover goes to the corner, as it does for the words alone. */
+  const isStageTaken = side === 'instead';
+  const showLyricsPane = Boolean(track && lyricsOpen && !isStageTaken);
   const {
     lyrics,
     loading: lyricsLoading,
@@ -231,7 +241,14 @@ function NowPlayingView({
     retry: retryLyrics,
   } = useLyrics(track, showLyricsPane, player.queueNext[0]);
   const { layout, look } = useLyricsPrefs();
-  const arrangement: Arrangement = !showLyricsPane ? 'cover' : layout === 'text' ? 'text' : 'split';
+  const arrangement: Arrangement =
+    isStageTaken || (showLyricsPane && layout === 'text')
+      ? 'text'
+      : showLyricsPane
+        ? 'split'
+        : 'cover';
+  /** The cover glides to its place whenever this changes. */
+  const place = `${arrangement}${side === 'beside' ? ' beside' : ''}`;
   const isSplit = arrangement === 'split';
   const isRecord = showLyricsPane && look === 'record';
   const canSeek = Boolean(
@@ -282,7 +299,7 @@ function NowPlayingView({
       if (event.key === 'Escape') {
         // An open popover (devices, text…) or a question takes this Esc for itself. Listening in the capture
         // phase lets us see the popover before its own handler closes and unmounts it.
-        if (document.querySelector(ON_TOP)) return;
+        if (document.querySelector(BEFORE_VIEW)) return;
         event.preventDefault();
         close();
         return;
@@ -294,7 +311,7 @@ function NowPlayingView({
         updateLyricsPrefs({ size: stepSize(getLyricsPrefs().size, sizeStep) });
         return;
       }
-      if (!onToggleLyrics || document.querySelector(ON_TOP)) return;
+      if (!onToggleLyrics || whatIsOnTop()) return;
       if (isLyricsHotkey(event)) {
         event.preventDefault();
         onToggleLyrics();
@@ -389,6 +406,7 @@ function NowPlayingView({
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
+      data-side={side === 'beside' || undefined}
       tabIndex={-1}
       initial={{ opacity: 0, scale: 1.02 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -421,6 +439,7 @@ function NowPlayingView({
               face={face}
               color={palette.accent}
               isTextOnly={arrangement === 'text'}
+              place={place}
               sleeveLayoutId={COVER_LAYOUT_ID}
             >
               {hostChip}
@@ -492,7 +511,13 @@ function NowPlayingView({
         <div ref={topActionsRef} className="flex shrink-0 items-center gap-1 sm:gap-1.5" />
       </header>
       {track && arrangement === 'text' && (
-        <p className="relative z-10 truncate px-6 pt-1 text-sm text-white/65 sm:hidden">
+        <p
+          className={cn(
+            'relative z-10 truncate pt-1 text-sm text-white/65 sm:hidden',
+            // In line with what is below it.
+            isStageTaken ? 'px-4' : 'px-6',
+          )}
+        >
           <span className="font-semibold text-white">
             <SongTitleLink track={track} onOpen={openThing} />
           </span>{' '}
@@ -528,7 +553,7 @@ function NowPlayingView({
                     transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                     className={
                       isSplit
-                        ? 'flex shrink-0 gap-3 px-2 pt-1 text-left max-md:items-center md:w-[min(32vw,54vh)] md:flex-col md:gap-[2.6vh] md:p-0 md:short:w-[34vh] md:short:gap-2'
+                        ? 'flex shrink-0 gap-3 px-2 pt-1 text-left max-md:items-center md:w-[min(calc(var(--stage-w,100vw)*0.32),54vh)] md:flex-col md:gap-[2.6vh] md:p-0 md:short:w-[34vh] md:short:gap-2'
                         : 'flex w-full flex-col items-center gap-6 text-center sm:gap-8 short:flex-row short:justify-center short:text-left'
                     }
                   >
@@ -543,7 +568,7 @@ function NowPlayingView({
                     >
                       <motion.div
                         layoutId={COVER_LAYOUT_ID}
-                        layoutDependency={arrangement}
+                        layoutDependency={place}
                         transition={COVER_MOVE}
                         style={{ borderRadius: 4 }}
                         className="overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)]"
@@ -567,7 +592,7 @@ function NowPlayingView({
                     <motion.div
                       key={track.uri}
                       layout="position"
-                      layoutDependency={arrangement}
+                      layoutDependency={place}
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       transition={{ duration: 0.24, ease: EASE_OUT_EXPO, layout: COVER_MOVE }}
@@ -608,7 +633,7 @@ function NowPlayingView({
                 {showLyricsPane && (
                   <motion.section
                     // Another size of text, so it does not move there but comes anew.
-                    key={arrangement}
+                    key={place}
                     aria-label="Song lyrics"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1, transition: { duration: 0.35, delay: 0.2 } }}
@@ -627,7 +652,7 @@ function NowPlayingView({
                 )}
               </AnimatePresence>
             </motion.div>
-          ) : (
+          ) : isStageTaken ? null : (
             <motion.div
               key="idle"
               initial={{ opacity: 0 }}
