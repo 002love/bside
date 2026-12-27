@@ -199,6 +199,24 @@ describe('the head', () => {
 });
 
 describe('the queue', () => {
+  it('passes the preview index of the selected copy, excluding the manual queue', async () => {
+    const uri = 'spotify:playlist:gold';
+    const songs = ['X', 'Myth', 'Myth', 'C', 'B'].map((id) => testSong(id));
+    putOrder(uri, { state: 'new', songs });
+    player.queueNext = [
+      song('Nights'),
+      { ...song('Myth'), order_index: 1 },
+      { ...song('Myth'), order_index: 2 },
+      { ...song('C'), order_index: 3 },
+    ];
+    await render('queue');
+    const copies = [...shown().querySelectorAll('button')].filter((el) => el.textContent?.includes('Myth'));
+    await click(copies[1]);
+    expect(play).toHaveBeenLastCalledWith({
+      context_uri: uri, skip_to_uri: 'spotify:track:Myth', skip_to_index: 2,
+    });
+  });
+
   it('keeps the preview when playing a later playlist song, leaving manual entries alone', async () => {
     const uri = 'spotify:playlist:gold';
     const songs = ['Nights', 'Myth', 'Alison'].map((id) => testSong(id));

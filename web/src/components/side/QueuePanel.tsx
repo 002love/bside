@@ -85,9 +85,15 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   const playSong = useCallback((uri: string) => void play({ track_uri: uri }), [play]);
   const previewUri = snapshot?.shuffle ? undefined : context?.uri;
   const playUpcoming = useCallback(
-    (uri: string) => {
-      if (previewUri && unsavedOrder(previewUri)?.includes(uri)) {
-        void play({ context_uri: previewUri, skip_to_uri: uri });
+    (uri: string, index?: number) => {
+      const order = previewUri && unsavedOrder(previewUri);
+      if (previewUri && order && order.includes(uri)) {
+        const indexed = index !== undefined && order[index] === uri;
+        void play({
+          context_uri: previewUri,
+          skip_to_uri: uri,
+          ...(indexed ? { skip_to_index: index } : {}),
+        });
       } else {
         playSong(uri);
       }
@@ -195,7 +201,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     void moveSong(song, place.before);
   };
 
-  const renderSongs = (list: QueuedSong[], reorderable: boolean, onPlay: (uri: string) => void) =>
+  const renderSongs = (list: QueuedSong[], reorderable: boolean, onPlay: QueueSongProps['onPlay']) =>
     list.map((song, index) => (
       <li key={song.key}>
         <QueueSong
@@ -308,7 +314,7 @@ interface QueueSongProps {
   rowIndex?: number;
   canMove: boolean;
   isDragged: boolean;
-  onPlay?: (uri: string) => void;
+  onPlay?: (uri: string, index?: number) => void;
   onRemove: (song: QueuedSong) => void;
   onMenu: (event: MouseEvent, target: TrackContextMenuTarget) => void;
 }
@@ -326,6 +332,7 @@ function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
   if (a === b) return true;
   if (
     a.uri !== b.uri ||
+    a.orderIndex !== b.orderIndex ||
     a.name !== b.name ||
     a.artist !== b.artist ||
     a.coverUrl !== b.coverUrl ||
@@ -372,6 +379,7 @@ const QueueSong = memo(
   }: QueueSongProps) {
     const { uri, name, artist, coverUrl, artists, album, addedBy, isPick, removal } = song;
     const remove = removal ? () => onRemove(song) : undefined;
+    const play = onPlay && (() => onPlay(uri, song.orderIndex));
     return (
       <SongRow
         uri={uri}
@@ -381,7 +389,7 @@ const QueueSong = memo(
         rowIndex={rowIndex}
         canMove={canMove}
         isDragged={isDragged}
-        onPlay={onPlay && (() => onPlay(uri))}
+        onPlay={play}
         onMenu={(event) =>
           onMenu(event, {
             trackUri: uri,
@@ -390,7 +398,7 @@ const QueueSong = memo(
             coverUrl,
             artists,
             album,
-            onPlay: onPlay ? undefined : null,
+            onPlay: play ?? null,
             onRemoveFromQueue: remove,
           })
         }
