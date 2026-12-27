@@ -258,7 +258,7 @@ function Covers({
       coverUrl: song.cover_url,
       artists: song.artists,
       album: song.album,
-      onPlay: () => playSong(song.uri, null),
+      onPlay: () => playSong(song.uri, DJ_URI),
     });
   return (
     <>
@@ -278,7 +278,7 @@ function Covers({
                 isLarge={isLarge}
                 isOn={index === current}
                 isPlaying={isPlaying}
-                onPlay={() => playSong(song.uri, null)}
+                onPlay={() => playSong(song.uri, DJ_URI)}
                 onMenu={(event) => openMenu(event, song)}
               />
             </Light>

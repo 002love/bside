@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { CoverArt } from '@/components/CoverArt';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
+import { SongCover } from '@/components/SongCover';
 import { UserAvatar } from '@/components/UserAvatar';
 import { LeaveInPlace } from '@/components/lyrics/LeaveInPlace';
 import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
@@ -26,6 +26,7 @@ export interface RecordFace {
 
 /** The song as it stands under its sleeve. */
 export interface RecordSong {
+  uri: string;
   name: string;
   artists: string;
   coverUrl: string | null;
@@ -138,10 +139,11 @@ export function RecordLyrics({
                 style={{ borderRadius: 4 }}
                 className="w-[var(--sleeve)] overflow-hidden shadow-[calc(var(--u)*1.2)_calc(var(--u)*0.8)_calc(var(--u)*4)_rgba(0,0,0,0.5)]"
               >
-                <CoverArt
+                <SongCover
+                  uri={song.uri}
                   src={song.coverUrl}
                   alt={song.name}
-                  size="fluid"
+                  isSpeaking={isPlaying}
                   className="rounded-none"
                 />
               </motion.div>

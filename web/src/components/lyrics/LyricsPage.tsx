@@ -127,7 +127,12 @@ function LyricsPageView({
       {track && look === 'record' && (
         <RecordLyrics
           {...view}
-          song={{ name: track.name, artists: track.all_artists, coverUrl: track.cover_url }}
+          song={{
+            uri: track.uri,
+            name: track.name,
+            artists: track.all_artists,
+            coverUrl: track.cover_url,
+          }}
           face={face}
           color={palette.accent}
         />

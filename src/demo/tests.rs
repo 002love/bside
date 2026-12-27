@@ -571,6 +571,18 @@ async fn one_can_talk_to_the_dj_of_the_demo() {
     assert_eq!(player["context"]["context_type"], "dj");
     assert_eq!(player["track"]["uri"], songs[0]["uri"]);
 
+    // Any song of the answer can be picked, and the DJ goes on from there.
+    let dj = player["context"]["uri"].clone();
+    for (picked, follows) in [(2, 3), (0, 3)] {
+        let body = json!({ "context_uri": dj, "skip_to_uri": songs[picked]["uri"] });
+        let (status, answer) = post(&app, "/api/player/play", body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let player = get(&app, "/api/player").await;
+        assert_eq!(player["context"]["context_type"], "dj");
+        assert_eq!(player["track"]["uri"], songs[picked]["uri"]);
+        assert_eq!(player["queue_next"][0]["uri"], songs[follows]["uri"]);
+    }
+
     let form = json!({ "name": "Storm", "words": "Loud guitars", "color": "#112233", "label": "#ffffff" });
     let (status, saved) = post(&app, "/api/dj/moods/save", form.clone()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");

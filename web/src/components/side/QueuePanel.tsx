@@ -26,7 +26,7 @@ import { UserAvatar } from '@/components/UserAvatar';
 import { usePlayerState } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
 import { unsavedOrder } from '@/lib/songOrders';
-import { cn } from '@/lib/utils';
+import { cn, isDjContext } from '@/lib/utils';
 import type { PartyHostState, PartyQueueEntry } from '@/types/party';
 
 const NO_REQUESTS: PartyQueueEntry[] = [];
@@ -82,7 +82,12 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   );
 
   const from = playsFrom(context);
-  const playSong = useCallback((uri: string) => void play({ track_uri: uri }), [play]);
+  // The DJ stays on and goes on after the song.
+  const djUri = isDjContext(context?.context_type, context?.uri) ? context?.uri : undefined;
+  const playSong = useCallback(
+    (uri: string) => void play(djUri ? { context_uri: djUri, skip_to_uri: uri } : { track_uri: uri }),
+    [play, djUri],
+  );
   const previewUri = snapshot?.shuffle ? undefined : context?.uri;
   const playUpcoming = useCallback(
     (uri: string, index?: number) => {

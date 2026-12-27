@@ -11,6 +11,7 @@ import {
 } from '@/lib/coverColors';
 import { isSpotifyCorsImage, spotifyCoverUrl } from '@/lib/coverUrl';
 import { loadCorsImage, loadImage } from '@/lib/imageCache';
+import { isDjVoiceClip } from '@/lib/utils';
 
 export interface AccentPalette {
   /** Vivid, legible accent color for progress bars, dancing EQ bars, active highlights */
@@ -163,7 +164,8 @@ export function paletteFromRgbInt(colorInt: number): AccentPalette {
 export function fallbackPaletteForSeed(seed?: string | null): AccentPalette {
   if (!seed) return DEFAULT_PALETTE;
   const lower = seed.trim().toLowerCase();
-  if (lower.includes(':collection') || lower.includes('liked songs')) {
+  // What the DJ says has the lilac of bside's own cover for it.
+  if (lower.includes(':collection') || lower.includes('liked songs') || isDjVoiceClip(lower)) {
     return buildPaletteFromHsl(256, 0.78, 0.64);
   }
   if (
