@@ -7,7 +7,12 @@ import type { Song } from '@/types/library';
  */
 
 export type NewOrder =
-  | { state: 'new' | 'saving'; songs: readonly Song[] }
+  | {
+      state: 'new' | 'saving';
+      songs: readonly Song[];
+      /** What the playlist had when it could not be saved. Maybe only the answer got lost. */
+      before?: readonly string[];
+    }
   /** The playlist has it now. `before` is for whoever wants the old one back. */
   | { state: 'saved'; before: readonly string[]; after: readonly string[] }
   /** The old order is on its way back into the playlist. */
@@ -24,6 +29,13 @@ export function putOrder(uri: string, order: NewOrder | null): void {
   if (order) orders.set(uri, order);
   else orders.delete(uri);
   notify();
+}
+
+/** A late reply must not put songs back after sign-out or replace a newer order. */
+export function finishOrder(uri: string, pending: NewOrder, order: NewOrder | null): boolean {
+  if (orders.get(uri) !== pending) return false;
+  putOrder(uri, order);
+  return true;
 }
 
 /** Forgets all of them, e.g. when another account signs in. */

@@ -675,14 +675,38 @@ describe('PlaylistPage', () => {
       expect(words('Undo reorder')).toBeDefined();
     });
 
+    it('can undo a save even when only the reply was lost', async () => {
+      await visit();
+      await press('Smart reorder');
+      isRefused = true;
+      await press('Save order');
+      expect(words('Save order')).toBeDefined();
+      // The next read confirms the change was made despite the error.
+      isRefused = false;
+      there = ['a', 'b', 'near', 'far'];
+      await visit();
+      expect(words('Undo reorder')).toBeDefined();
+      expect(unsavedOrder(uri)).toBeNull();
+      await press('Undo reorder');
+      expect(there.join(' ')).toBe('a far b near');
+      expect(shown()).toBe('a far b near');
+    });
+
     it('lets the player follow while the playlist is on', async () => {
       Object.assign(player, { context: { uri }, track: { uri: 'spotify:track:far' } });
+      const { fetch } = globalThis;
+      const keepShuffle: boolean[] = [];
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+        if (url === '/api/player/order') keepShuffle.push(JSON.parse(String(init?.body)).keeps_shuffle);
+        return fetch(url, init);
+      });
       await visit();
       await press('Smart reorder');
       // Somebody took a song out and put another one in.
       there = ['a', 'far', 'near', 'new'];
       await visit();
       expect(shown()).toBe('a near far new');
+      expect(keepShuffle).toEqual([false, true]);
       await press('Undo');
       const url = '/api/player/order';
       expect(sent).toEqual([

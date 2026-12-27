@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { testSong } from '@/components/library/testSongs';
-import { clearSongOrders, putOrder } from '@/lib/songOrders';
+import { clearSongOrders, finishOrder, putOrder, unsavedOrder } from '@/lib/songOrders';
 import type { PlayerSnapshot } from '@/types/player';
 import {
   computeInterpolatedPositionMs,
@@ -44,6 +44,16 @@ describe('requestPlaybackJson', () => {
 });
 
 describe('play', () => {
+  it('ignores a late reply to a save after a change of account', () => {
+    const uri = 'spotify:playlist:p';
+    const songs = [testSong('a')];
+    const pending = { state: 'saving', songs } as const;
+    putOrder(uri, pending);
+    clearSongOrders();
+    expect(finishOrder(uri, pending, { state: 'new', songs })).toBe(false);
+    expect(unsavedOrder(uri)).toBeNull();
+  });
+
   it('says the order that a playlist is shown in, wherever it is started', async () => {
     const uri = 'spotify:playlist:p';
     const sent: unknown[] = [];

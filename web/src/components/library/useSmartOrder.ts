@@ -5,7 +5,7 @@ import { smartOrder } from '@/components/library/smartOrder';
 import { usePlay } from '@/components/library/usePlay';
 import type { Songs } from '@/components/library/useSongs';
 import { playInOrder } from '@/lib/playerApi';
-import { putOrder, songsToPlay, useNewOrder, type NewOrder } from '@/lib/songOrders';
+import { finishOrder, putOrder, songsToPlay, useNewOrder, type NewOrder } from '@/lib/songOrders';
 import type { Song } from '@/types/library';
 
 type Rows = readonly (Song | null)[];
@@ -39,9 +39,9 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
 
   /** `null` for the order that the playlist has. */
   const follow = useCallback(
-    (songs: readonly Song[] | null) => {
+    (songs: readonly Song[] | null, options?: { keepsShuffle: boolean }) => {
       if (!isOn) return;
-      playInOrder(uri, songs && songsToPlay(songs)).catch(() =>
+      playInOrder(uri, songs && songsToPlay(songs), options).catch(() =>
         tellTrouble('The player goes on in the order it had.'),
       );
     },
@@ -61,13 +61,18 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
     if (isMissing) needAll();
   }, [isMissing, needAll]);
 
-  // Songs came or went meanwhile.
+  // Songs came or went meanwhile, or the order was saved after all.
   useEffect(() => {
-    if (!order || order.state === 'saved' || !songs || !isComplete) return;
+    if (order?.state !== 'new' || !own || !songs || !isComplete) return;
+    const after = idsOf(songs);
+    if (order.before && hasOrder(own, after)) {
+      putOrder(uri, { state: 'saved', before: order.before, after });
+      return;
+    }
     if (hasOrder(songs, idsOf(order.songs))) return;
     putOrder(uri, { ...order, songs: songs as readonly Song[] });
-    if (order.state === 'new') follow(songs as readonly Song[]);
-  }, [uri, order, songs, isComplete, follow]);
+    follow(songs as readonly Song[], { keepsShuffle: true });
+  }, [uri, order, own, songs, isComplete, follow]);
 
   const makeOrder = useCallback(() => {
     const before = own as readonly Song[];
@@ -92,11 +97,12 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   const save = () => {
     if (order?.state !== 'new' || !own || !songs || !isComplete) return;
     const [before, after] = [idsOf(own), idsOf(songs)];
-    putOrder(uri, { ...order, state: 'saving' });
+    const pending = { ...order, state: 'saving' } as const;
+    putOrder(uri, pending);
     // The player hears of it from the server.
     void arrange(after).then((isSaved) => {
-      putOrder(uri, isSaved ? { state: 'saved', before, after } : order);
-      if (isSaved) tell('Order saved.');
+      const done: NewOrder = isSaved ? { state: 'saved', before, after } : { ...order, before };
+      if (finishOrder(uri, pending, done) && isSaved) tell('Order saved.');
     });
   };
   const undo = () => {
@@ -105,8 +111,9 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
       follow(null);
     } else if (order?.state === 'saved' && own && isComplete) {
       const { before } = order;
-      putOrder(uri, { state: 'undoing', songs: inOrder(own as readonly Song[], before) });
-      void arrange(before).then((isBack) => putOrder(uri, isBack ? null : order));
+      const pending = { state: 'undoing', songs: inOrder(own as readonly Song[], before) } as const;
+      putOrder(uri, pending);
+      void arrange(before).then((isBack) => finishOrder(uri, pending, isBack ? null : order));
     }
   };
 

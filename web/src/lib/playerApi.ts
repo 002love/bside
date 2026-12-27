@@ -265,12 +265,20 @@ export function play(
   );
 }
 
-/** Lets a playlist that is on go on in this order, or in its own. The song that plays stays. */
+/**
+ * Lets a playlist that is on go on in this order, or in its own. The song that plays stays. Shuffle
+ * goes off for it, unless only the songs changed.
+ */
 export async function playInOrder(
   contextUri: string,
   songs: readonly string[] | null,
+  { keepsShuffle = false } = {},
 ): Promise<void> {
-  await postJson('/api/player/order', { context_uri: contextUri, songs });
+  await postJson('/api/player/order', {
+    context_uri: contextUri,
+    songs,
+    keeps_shuffle: keepsShuffle,
+  });
 }
 
 export function pause(
