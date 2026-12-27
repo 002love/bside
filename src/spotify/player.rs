@@ -31,6 +31,8 @@ use super::realtime::percent_encode_path_segment;
 use super::service::ServiceError;
 use crate::library::model::LIKED_SONGS_URI;
 
+/// Where Spotify keeps its picture of the DJ. Covers are elsewhere.
+const DJ_PICTURES: &str = "https://lexicon-assets.spotifycdn.com/";
 /// A player only knows it while it mixes.
 const MIX_SIGNAL: &str = "mix-state";
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
@@ -539,6 +541,15 @@ pub struct PlayRequest {
     pub order: Vec<String>,
 }
 
+impl PlayRequest {
+    /// The song to play, if it was picked from what the DJ plays.
+    pub fn song_of_dj(&self) -> Option<&str> {
+        is_spotify_dj_context(self.context_uri.as_deref(), None)
+            .then_some(self.skip_to_uri.as_deref()?.trim())
+            .filter(|uri| !uri.is_empty())
+    }
+}
+
 #[allow(dead_code)]
 pub type PlayOptionsInput = PlayRequest;
 
@@ -675,7 +686,9 @@ fn format_all_artists(artists: &[NamedUri]) -> String {
         .join(", ")
 }
 
-fn extract_cover_url(meta: &std::collections::HashMap<String, String>) -> Option<String> {
+/// The cover of a song. What the DJ says has none, only Spotify's picture of the DJ. The song it
+/// announces comes with that picture too, until its own cover is known.
+pub(super) fn cover_url_of(track: &ProvidedTrack) -> Option<String> {
     [
         "image_xlarge_url",
         "image_large_url",
@@ -683,7 +696,15 @@ fn extract_cover_url(meta: &std::collections::HashMap<String, String>) -> Option
         "image_small_url",
     ]
     .into_iter()
-    .find_map(|key| meta.get(key).and_then(|v| normalize_spotify_image_url(v)))
+    .find_map(|key| {
+        track
+            .metadata
+            .get(key)
+            .and_then(|v| normalize_spotify_image_url(v))
+    })
+    .filter(|url| {
+        !track.uri.trim().starts_with(SPOTIFY_VOICE_CLIP_PREFIX) && !url.starts_with(DJ_PICTURES)
+    })
 }
 
 fn parse_device(map_id: &str, info: &DeviceInfo, active_device_id: Option<&str>) -> PlayerDevice {
@@ -778,7 +799,7 @@ fn parse_current_track(track: &ProvidedTrack, state_duration_ms: i64) -> Option<
         None
     };
 
-    let cover_url = extract_cover_url(meta);
+    let cover_url = cover_url_of(track);
     let duration_ms = if state_duration_ms > 0 {
         state_duration_ms
     } else {
@@ -864,7 +885,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let cover_url = extract_cover_url(meta);
+    let cover_url = cover_url_of(track);
     let duration_ms = meta
         .get("duration")
         .and_then(|s| s.trim().parse::<i64>().ok())
@@ -1393,6 +1414,43 @@ fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
         && songs.iter().any(|(id, uri)| *id == track.uid && *uri == track.uri)
 }
 
+/// Goes to a song that is in the queue or was already played, and leaves everything around it as it
+/// is. The player only knows which one is meant by its place. `None` if the song is in neither.
+fn build_go_to_json(state: &PlayerState, track_uri: &str, now_ms: i64) -> Option<Value> {
+    let is_it = |track: &&ProvidedTrack| track.uri == track_uri && !track.uid.is_empty();
+    let ahead = state
+        .next_tracks
+        .iter()
+        .find(is_it)
+        .map(|track| ("skip_next", track));
+    let (endpoint, track) = ahead.or_else(|| {
+        state
+            .prev_tracks
+            .iter()
+            .rfind(is_it)
+            .map(|track| ("skip_prev", track))
+    })?;
+    Some(json!({
+        "command": {
+            "endpoint": endpoint,
+            "track": queue_track_json(track),
+            "logging_params": { "command_initiated_time": now_ms }
+        }
+    }))
+}
+
+/// The queue with a song before everything else in it.
+fn build_queue_first_json(state: &PlayerState, track_uri: &str, now_ms: i64) -> Value {
+    let next = std::iter::once(queued_song_json(track_uri))
+        .chain(state.next_tracks.iter().map(queue_track_json))
+        .collect();
+    build_set_queue_command_json(state, next, now_ms)
+}
+
+fn queued_song_json(track_uri: &str) -> Value {
+    json!({ "uri": track_uri, "provider": "queue", "metadata": { "is_queued": "true" } })
+}
+
 /// What is to change in the queue.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct QueueChange<'a> {
@@ -1443,9 +1501,7 @@ fn build_queue_change_json(
         return None;
     }
     let mut next: Vec<Value> = left.into_iter().map(queue_track_json).collect();
-    let new = new.iter().map(|uri| {
-        json!({ "uri": uri, "provider": "queue", "metadata": { "is_queued": "true" } })
-    });
+    let new = new.iter().map(|uri| queued_song_json(uri));
     next.splice(queued..queued, new);
     Some(build_set_queue_command_json(state, next, now_ms))
 }
@@ -1752,6 +1808,39 @@ pub async fn play(
         _ => None,
     };
     play_with_context_fallback(session, target_device_id, &req, context_url.as_deref()).await
+}
+
+/// Plays a song and leaves the DJ on, which goes on after it. `false` if the DJ is not on there.
+///
+/// The DJ has no list one could start in: told to play from a song of its own, it begins a new
+/// session with other songs.
+pub async fn play_within_dj(
+    session: &Session,
+    target_device_id: &str,
+    track_uri: &str,
+) -> Result<bool, PlayerError> {
+    let track_uri = validate_spotify_uri(track_uri, "skip_to_uri")?;
+    let cluster = read_cluster(session)
+        .await
+        .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    let Some(state) = cluster.player_state.as_ref().filter(|state| {
+        cluster.active_device_id.trim() == target_device_id.trim()
+            && state.track.is_some()
+            && is_spotify_dj_context(Some(&state.context_uri), None)
+    }) else {
+        return Ok(false);
+    };
+    let now_ms = Utc::now().timestamp_millis();
+    if let Some(payload) = build_go_to_json(state, track_uri, now_ms) {
+        send_connect_command(session, target_device_id, &payload).await?;
+        return Ok(true);
+    }
+    // From an answer of earlier: it comes in between, and then the DJ goes on where it was.
+    check_queue(state)?;
+    let payload = build_queue_first_json(state, track_uri, now_ms);
+    send_connect_command(session, target_device_id, &payload).await?;
+    skip_next(session, target_device_id).await?;
+    Ok(true)
 }
 
 fn no_dj(err: ServiceError) -> PlayerError {
@@ -2421,6 +2510,40 @@ mod tests {
     }
 
     #[test]
+    fn the_player_goes_to_a_song_around_the_one_that_plays() {
+        let mut state = state_with(&[("context", "two"), ("context", "three"), ("context", "two")]);
+        state.prev_tracks = state_with(&[("context", "zero"), ("context", "one")]).next_tracks;
+        state.prev_tracks[0].uid = "before".to_string();
+        state.next_tracks[2].uid = "later".to_string();
+        let go_to = |uri: &str| build_go_to_json(&state, uri, 1).map(|it| it["command"].clone());
+
+        let ahead = go_to("spotify:track:three").expect("in the queue");
+        assert_eq!(ahead["endpoint"], "skip_next");
+        assert_eq!(ahead["track"]["uid"], state.next_tracks[1].uid);
+        // The next one of two.
+        let twice = go_to("spotify:track:two").expect("in the queue");
+        assert_eq!(twice["track"]["uid"], state.next_tracks[0].uid);
+        let back = go_to("spotify:track:zero").expect("already played");
+        assert_eq!(
+            (&back["endpoint"], &back["track"]["uid"]),
+            (&json!("skip_prev"), &json!("before"))
+        );
+        assert!(go_to("spotify:track:nine").is_none());
+
+        let first = build_queue_first_json(&state, "spotify:track:nine", 1);
+        let next = first["command"]["next_tracks"]
+            .as_array()
+            .expect("a queue")
+            .clone();
+        assert_eq!(first["command"]["endpoint"], "set_queue");
+        assert_eq!(
+            (&next[0]["uri"], &next[0]["provider"]),
+            (&json!("spotify:track:nine"), &json!("queue"))
+        );
+        assert_eq!(next.len(), 4);
+    }
+
+    #[test]
     fn reordering_keeps_unknown_queued_songs_at_the_end_and_separates_duplicates() {
         let state = PlayerState {
             next_tracks: vec![
@@ -2836,6 +2959,25 @@ mod tests {
 
         let snap = cluster_to_player_snapshot(&cluster("spotify:playlist:p"), "self", 1_000);
         assert!(snap.restrictions.can_toggle_shuffle);
+    }
+
+    #[test]
+    fn spotifys_picture_of_the_dj_is_no_cover() {
+        let with = |uri: &str, url: &str| {
+            let mut track = sample_provided_track(uri, "Up next", "DJ X");
+            track.metadata.retain(|key, _| !key.starts_with("image_"));
+            track
+                .metadata
+                .insert("image_url".to_string(), url.to_string());
+            cover_url_of(&track)
+        };
+        let dj = "https://lexicon-assets.spotifycdn.com/Your-DJ-Cover-Art-300.png";
+        let cover = "https://i.scdn.co/image/ab67616d0000b273a6c9";
+        assert_eq!(with("spotify:media:4WF", dj), None);
+        assert_eq!(with("spotify:media:4WF", cover), None);
+        // The song that it announces.
+        assert_eq!(with("spotify:track:4WF", dj), None);
+        assert_eq!(with("spotify:track:4WF", cover).as_deref(), Some(cover));
     }
 
     #[test]

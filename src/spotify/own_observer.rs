@@ -22,7 +22,9 @@ use super::models::{
     FriendActivity, FriendTrack, FriendUser, NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, TrackContext,
     canonical_spotify_dj_uri, classify_context_type, is_spotify_dj_context, normalize_context_uri,
 };
-use super::player::{PlayerSnapshot, cluster_to_player_snapshot, is_made_of_liked_songs};
+use super::player::{
+    PlayerSnapshot, cluster_to_player_snapshot, cover_url_of, is_made_of_liked_songs,
+};
 use super::server_clock::ServerClock;
 
 const PUSHER_CONNECTIONS_URI: &str = "hm://pusher/v1/connections/";
@@ -587,9 +589,7 @@ pub(crate) fn cluster_to_activity(
         None
     };
 
-    let cover_url = ["image_xlarge_url", "image_large_url", "image_url", "image_small_url"]
-        .into_iter()
-        .find_map(|key| meta.get(key).and_then(|v| normalize_spotify_image_url(v)));
+    let cover_url = cover_url_of(track);
 
     let duration_ms =
         Some(full_duration_ms(track, player_state.duration.max(0))).filter(|&d| d > 0);

@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
-import { CoverArt } from '@/components/CoverArt';
 import { QrCode } from '@/components/QrCode';
 import { StageRecord } from '@/components/settings/StageRecord';
+import { SongCover } from '@/components/SongCover';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { usePlayerProgress, usePlayerState } from '@/headless';
 import { tintedPaper } from '@/lib/tintedPaper';
@@ -48,10 +48,10 @@ export function PartyStage({
       </motion.div>
       <div className="absolute inset-y-0 left-0 aspect-square overflow-hidden rounded-[4px] bg-[#151519] shadow-[8px_0_24px_rgba(0,0,0,0.55)]">
         {!isOn && (
-          <CoverArt
+          <SongCover
+            uri={track?.uri}
             src={track?.cover_url}
             alt={track?.name ?? 'Nothing playing'}
-            size="fluid"
             className="h-full rounded-none"
           />
         )}
@@ -91,10 +91,10 @@ function PlayingRecord({ className }: { className?: string }) {
   return (
     <StageRecord
       label={
-        <CoverArt
+        <SongCover
+          uri={track?.uri}
           src={track?.cover_url}
           alt={track?.name ?? ''}
-          size="fluid"
           className="h-full rounded-none"
         />
       }
