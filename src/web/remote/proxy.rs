@@ -28,6 +28,11 @@ use crate::web::static_files::logo;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// A new connection takes three times the way to the server, a kept one takes it once. So they
+/// stay open while somebody only listens for a while.
+const KEEP_CONNECTIONS_FOR: Duration = Duration::from_secs(15 * 60);
+/// Finds out which of them are dead before somebody presses something.
+const PROBE_CONNECTIONS_EVERY: Duration = Duration::from_secs(30);
 /// Event streams have something to say every 15 seconds. After a longer silence, for example
 /// because the computer slept, the connection is dead.
 const SILENCE_LIMIT: Duration = Duration::from_secs(45);
@@ -105,6 +110,8 @@ impl Proxy {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(SILENCE_LIMIT)
+            .pool_idle_timeout(KEEP_CONNECTIONS_FOR)
+            .tcp_keepalive(PROBE_CONNECTIONS_EVERY)
             .redirect(Policy::none())
             // The window unpacks what it gets.
             .no_gzip()
@@ -159,6 +166,22 @@ impl Proxy {
             .body(body)
             .send()
             .await
+    }
+
+    /// [`send`](Self::send), and once more if a kept connection turns out to be dead. Only for
+    /// questions: a change may have arrived.
+    async fn send_again(
+        &self,
+        request: &Parts,
+        wanted: Wanted,
+        body: Bytes,
+    ) -> reqwest::Result<reqwest::Response> {
+        match self.send(request, wanted, body.clone()).await {
+            Err(err) if request.method == Method::GET && !err.is_connect() && !err.is_timeout() => {
+                self.send(request, wanted, body).await
+            }
+            answer => answer,
+        }
     }
 
     fn request_headers(&self, from: &HeaderMap, wanted: Wanted) -> HeaderMap {
@@ -330,7 +353,7 @@ async fn forward(
             Ok(answer) if !is_missing(answer.status()) => proxy.explain(Some(answer.status())),
             _ => proxy.explain(None),
         },
-        Wanted::Other => match proxy.send(&parts, wanted, body).await {
+        Wanted::Other => match proxy.send_again(&parts, wanted, body).await {
             Ok(answer) => proxy.pass_on(answer).await,
             Err(_) => (
                 StatusCode::BAD_GATEWAY,
