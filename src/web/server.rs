@@ -152,10 +152,11 @@ pub async fn start_desktop_server(config: UiConfig) -> Result<EmbeddedServerHand
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    let soloist = SoloistManager::new(data_dir, config.db_path.clone());
     let own_port = listener.local_addr()?.port();
     let choice = Arc::new(ServerChoice::load(config.db_path.clone(), own_port)?);
-    match choice.server() {
+    let server = choice.server();
+    let soloist = SoloistManager::for_desktop(data_dir, config.db_path.clone(), server.is_some());
+    match server {
         Some(server) => show_bside_of(server, &config, listener, choice, soloist).await,
         None => start_own_bside(config, listener, Some(choice), Some(soloist)).await,
     }

@@ -33,6 +33,8 @@ export class PlaybackApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
+  /** Only the last untargeted Play that had nowhere to go. Never persisted. */
+  playRequest?: PlayCommandPayload;
 
   constructor(message: string, init: PlaybackApiErrorInit) {
     super(message);

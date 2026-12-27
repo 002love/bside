@@ -68,10 +68,11 @@ import { jamButtons } from '@/lib/jamApi';
 import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
+import { needsPlaybackSetup } from '@/lib/playbackSetup';
 import { getNextShuffleMode } from '@/lib/playerApi';
 import { canSave } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
-import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
+import { builtInPlayerActionLabel, builtInPlayerHint, canOfferBuiltInPlayer, isPlayerStarting } from '@/lib/soloistApi';
 import {
   formatListenAlongError,
   formatListenAlongStatus,
@@ -164,6 +165,7 @@ export interface PlayerBarProps {
   onPopoverOpenChange?: (open: boolean) => void;
   /** Opens Settings directly on the built-in Player tab. */
   onOpenPlayerSettings?: () => void;
+  onSetupPlayback?: () => void;
 }
 
 function formatFriendlyError(
@@ -174,7 +176,7 @@ function formatFriendlyError(
   switch (code) {
     case 'no_active_device':
       return offerBuiltInPlayer
-        ? 'No active Spotify device. Open Spotify on a device, or play right inside bside.'
+        ? 'Play music right in bside, or open Spotify on another device.'
         : 'No active Spotify device. Open Spotify on a device or pick one from Devices.';
     case 'unauthenticated':
       return 'Connect your Spotify account to control playback.';
@@ -512,7 +514,8 @@ export const PlayerBar = memo(function PlayerBar({
   onToggleQueue,
   onOpenThing,
   onPopoverOpenChange,
-  onOpenPlayerSettings,
+  onOpenPlayerSettings: openSettings,
+  onSetupPlayback,
 }: PlayerBarProps) {
   const jamState = jam?.isOn ? jam.state : null;
   const { canMove, canChangeModes } = jamButtons(jamState);
@@ -532,7 +535,6 @@ export const PlayerBar = memo(function PlayerBar({
     player.pendingAction === 'play' ||
     player.pendingAction === 'pause' ||
     player.pendingAction === 'resume';
-  const canPlayPause = Boolean(track || activeDevice);
 
   const handleSeek = useCallback(
     (positionMs: number) => {
@@ -571,10 +573,16 @@ export const PlayerBar = memo(function PlayerBar({
 
   const [devicesOpen, setDevicesOpen] = useState(false);
   const soloist = useSoloist(devicesOpen);
+  const onOpenPlayerSettings = onSetupPlayback ?? openSettings;
   const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
+  const localHint = builtInPlayerHint(soloist.status);
   const builtInPlayerLabel = soloist.status
     ? builtInPlayerActionLabel(soloist.status)
     : 'Set up player';
+  const setupLabel = needsPlaybackSetup(soloist.status) ? 'Set up playback' : builtInPlayerLabel;
+  const settingUp = isPlayerStarting(soloist.status);
+  const playerProblem = soloist.status?.phase === 'error' ? 'Player stopped'
+    : soloist.status?.pairing_mode === 'manual' ? 'Sign-in needs your help' : null;
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
@@ -624,7 +632,14 @@ export const PlayerBar = memo(function PlayerBar({
   }, [player.volumePercent]);
 
   const { togglePlay } = player;
-  useSpaceKey(() => void togglePlay(), Boolean(track || activeDevice));
+  const showSetup = !track && !activeDevice && player.connected && offerBuiltInPlayer &&
+    !player.devices.some((device) => !device.is_offline && !device.is_restricted);
+  const canPlayPause = Boolean(track || activeDevice || showSetup);
+  const handlePlay = () => {
+    if (showSetup) onOpenPlayerSettings?.();
+    else void togglePlay();
+  };
+  useSpaceKey(handlePlay, canPlayPause);
 
   const supportsVolume = Boolean(activeDevice?.supports_volume);
   const currentVolume = dragVolume ?? player.volumePercent ?? 0;
@@ -1473,33 +1488,31 @@ export const PlayerBar = memo(function PlayerBar({
             ) : (
               <>
                 <IdleRecord className="h-12 w-12 shrink-0 @dock/bar:h-14 @dock/bar:w-14" />
-                <div className="min-w-0">
-                  <div className="truncate text-[14px] leading-5 font-semibold text-white">
-                    Nothing playing
+                {showSetup ? (
+                  <button
+                    type="button"
+                    onClick={onOpenPlayerSettings}
+                    className="relative z-20 min-w-0 cursor-pointer rounded text-left focus-visible:ring-2 focus-visible:ring-white/60"
+                  >
+                    <span className="block truncate text-[14px] font-semibold text-white">{playerProblem ?? 'Play in bside'}</span>
+                    <span className="mt-0.5 block truncate text-[13px] text-[var(--ink-secondary)] underline underline-offset-2">
+                      {setupLabel}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] leading-5 font-semibold text-white">Nothing playing</div>
+                    <div className="mt-0.5 truncate text-[13px] leading-[18px] text-[var(--ink-secondary)]">
+                      {settingUp ? (
+                        <span role="status"><Loader2 aria-hidden className="mr-1 inline size-3 animate-spin" />{localHint}</span>
+                      ) : activeDevice
+                        ? `Ready on ${activeDevice.name}`
+                        : player.devices.length > 0
+                          ? `${player.devices.length} ${player.devices.length === 1 ? 'device' : 'devices'} available`
+                          : localHint ?? (player.connected ? 'Open Spotify on any device' : 'Playback idle')}
+                    </div>
                   </div>
-                  <div className="mt-0.5 truncate text-[13px] leading-[18px] text-[var(--ink-secondary)]">
-                    {activeDevice
-                      ? `Ready on ${activeDevice.name}`
-                      : player.devices.length > 0
-                        ? `${player.devices.length} ${player.devices.length === 1 ? 'device' : 'devices'} available`
-                        : player.connected
-                          ? offerBuiltInPlayer && onOpenPlayerSettings ? (
-                              <>
-                                Open Spotify, or{' '}
-                                <button
-                                  type="button"
-                                  onClick={onOpenPlayerSettings}
-                                  className="relative z-20 cursor-pointer rounded-[3px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                                >
-                                  play in bside
-                                </button>
-                              </>
-                            ) : (
-                              'Open Spotify on any device'
-                            )
-                          : 'Playback idle'}
-                  </div>
-                </div>
+                )}
               </>
             )}
           </div>
@@ -1553,9 +1566,9 @@ export const PlayerBar = memo(function PlayerBar({
 
             <button
               type="button"
-              onClick={() => void player.togglePlay()}
+              onClick={handlePlay}
               disabled={!canPlayPause}
-              aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
+              aria-label={showSetup ? setupLabel : isActivelyPlaying ? 'Pause' : 'Play'}
               className={cn(
                 'tactile-press-icon relative mx-1 inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white text-[#09090b] hover:bg-[var(--accent-cta-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#050507] disabled:pointer-events-none disabled:opacity-40',
                 immersive && 'max-sm:h-16 max-sm:w-16',
@@ -1712,9 +1725,9 @@ export const PlayerBar = memo(function PlayerBar({
               </button>
               <button
                 type="button"
-                onClick={() => void player.togglePlay()}
+                onClick={handlePlay}
                 disabled={!canPlayPause}
-                aria-label={isActivelyPlaying ? 'Pause' : 'Play'}
+                aria-label={showSetup ? setupLabel : isActivelyPlaying ? 'Pause' : 'Play'}
                 className={cn(transportButton, 'relative h-11 w-11 text-white')}
               >
                 <PlayToggleGlyph
@@ -1806,18 +1819,41 @@ export const PlayerBar = memo(function PlayerBar({
             </div>
 
             <div className="max-h-[320px] overflow-y-auto px-2 pb-2.5">
+              {(offerBuiltInPlayer || (settingUp && openSettings)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDevicesOpen(false);
+                    if (settingUp) openSettings?.();
+                    else onOpenPlayerSettings?.();
+                  }}
+                  className="tactile-press mb-1 flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] bg-white/[0.06] px-2.5 py-3 text-left text-xs text-white hover:bg-white/10"
+                >
+                  {settingUp ? <Loader2 aria-hidden className="size-5 shrink-0 animate-spin" /> :
+                    <DeviceIcon deviceType="computer" className="h-5 w-5 shrink-0" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">This computer · bside</span>
+                    <span className="mt-1 block text-[var(--ink-secondary)]">{settingUp ? localHint : playerProblem ?? 'Listen with Spotify closed'}</span>
+                  </span>
+                  <span className="font-semibold">{settingUp ? 'Details' : needsPlaybackSetup(soloist.status) ? 'Set up' : builtInPlayerLabel}</span>
+                </button>
+              )}
               {player.devices.length === 0 ? (
-                <div className="space-y-1 px-2.5 py-5 text-center">
-                  <div className="text-xs font-medium text-white/85">No devices found</div>
-                  <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
-                    {offerBuiltInPlayer
-                      ? 'Open Spotify on another device, or play right inside bside.'
-                      : 'Open Spotify on your computer, phone, or speaker to appear here.'}
-                  </p>
-                </div>
+                !offerBuiltInPlayer && !(settingUp && openSettings) && (
+                  <div className="space-y-1 px-2.5 py-5 text-center">
+                    <div className="text-xs font-medium text-white/85">{localHint ?? 'No devices found'}</div>
+                    {!localHint && (
+                      <p className="text-[12px] leading-relaxed text-[var(--ink-muted)]">
+                        Open Spotify on your computer, phone, or speaker to appear here.
+                      </p>
+                    )}
+                  </div>
+                )
               ) : (
                 <div className="space-y-0.5">
-                  {player.devices.map((device) => {
+                  {[...player.devices].sort((a, b) =>
+                    Number(b.id === soloist.status?.device_id) - Number(a.id === soloist.status?.device_id)
+                  ).map((device) => {
                     const isActive =
                       device.id === activeDevice?.id || device.is_active;
                     const unavailable = device.is_restricted || device.is_offline;
@@ -1887,28 +1923,19 @@ export const PlayerBar = memo(function PlayerBar({
                   })}
                 </div>
               )}
-              {soloist.status?.available &&
+              {!offerBuiltInPlayer && !settingUp && soloist.status?.available &&
                 soloist.status.supported &&
-                onOpenPlayerSettings && (
+                openSettings && (
                   <div className="mt-1.5 border-t border-[var(--hairline)] pt-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         setDevicesOpen(false);
-                        onOpenPlayerSettings();
+                        openSettings();
                       }}
-                      className={cn(
-                        'tactile-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium transition-colors',
-                        player.devices.length === 0 && offerBuiltInPlayer
-                          ? 'bg-white/[0.06] text-white hover:bg-white/[0.1]'
-                          : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
-                      )}
+                      className="tactile-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
                     >
-                      <span>
-                        {soloist.status.phase === 'ready'
-                          ? 'Built-in player settings'
-                          : 'Play right inside bside'}
-                      </span>
+                      <span>Built-in player settings</span>
                       <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
                     </button>
                   </div>

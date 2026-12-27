@@ -113,3 +113,20 @@ it('drops an answer from before a change', async () => {
   await wait(10);
   expect(container.textContent).toBe('starting');
 });
+
+it('picks up a late sign-in even after the setup screen is closed', async () => {
+  phase = 'pairing';
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    ...snapshot(), pairing_mode: phase === 'pairing' ? 'manual' : null,
+  })));
+  await render(false);
+  expect(container.textContent).toBe('pairing');
+  phase = 'ready';
+  await wait(4_000);
+  expect(container.textContent).toBe('pairing');
+  await wait(1_100);
+  expect(container.textContent).toBe('ready');
+  const before = vi.mocked(fetch).mock.calls.length;
+  await wait(12_000);
+  expect(fetch).toHaveBeenCalledTimes(before);
+});

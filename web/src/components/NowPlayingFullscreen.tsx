@@ -34,7 +34,7 @@ import {
   textSizeStep,
 } from '@/lib/nowPlaying';
 import { whatIsOnTop } from '@/lib/onTop';
-import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
+import { builtInPlayerActionLabel, builtInPlayerHint, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, AvatarMap } from '@/types/api';
 
@@ -350,8 +350,10 @@ function NowPlayingView({
     : player.devices.length > 0
       ? 'Pick a device from the player to start'
       : offerBuiltInPlayer
-        ? 'Open Spotify on any device, or play right inside bside'
-        : 'Open Spotify on any device';
+        ? soloist.status?.phase === 'error' ? 'The built-in player stopped.'
+          : soloist.status?.pairing_mode === 'manual' ? 'Finish signing in to play here.'
+          : 'Play right inside bside, or open Spotify on another device'
+        : builtInPlayerHint(soloist.status) ?? 'Open Spotify on any device';
 
   // While the controls show, the bar's strip already says who you listen along with.
   const hostChipClass = cn('transition-opacity duration-500', chromeVisible && 'opacity-0');

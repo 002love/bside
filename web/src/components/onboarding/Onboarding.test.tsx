@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SoloistProvider } from '@/hooks/useSoloist';
 import { Onboarding, type OnboardingProps } from './Onboarding';
 import type { LiveSnapshot } from '@/types/api';
 
@@ -81,6 +82,9 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       requests.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url === '/api/soloist') {
+        return json({ available: true, supported: true, demo: false, has_key: false, phase: 'disabled' });
+      }
       if (url === '/api/auth/login') {
         inProgress = true;
         return json({ auth_url: AUTH_URL, redirect_uri: 'http://127.0.0.1:8898/login' });
@@ -151,6 +155,26 @@ describe('Onboarding', () => {
     expect(text()).toContain('Keep bside running');
     await click('Open bside');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('introduces playback before the look and keeps the remaining steps after skipping', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await act(async () => root.render(
+      <SoloistProvider><Onboarding {...props} snapshot={live([])} /></SoloistProvider>,
+    ));
+    await settle();
+    expect(text()).toContain('with the Spotify app closed');
+    authenticated = true;
+    await settle(2000);
+    await click('Continue');
+    expect(text()).toContain('Play music right in bside');
+    await click('Maybe later');
+    expect(text()).toContain('How should bside look?');
+    await click('Continue');
+    expect(text()).toContain('Good to know');
+    expect(text()).not.toContain('Set up player');
+    expect(localStorage.getItem('bside:playback-offered')).toBe('yes');
+    vi.unstubAllGlobals();
   });
 
   it('lets people with a wide window choose how bside looks', async () => {
