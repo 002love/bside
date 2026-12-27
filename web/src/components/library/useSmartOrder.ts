@@ -64,13 +64,13 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   // Songs came or went meanwhile, or the order was saved after all.
   useEffect(() => {
     if (order?.state !== 'new' || !own || !songs || !isComplete) return;
-    const after = idsOf(songs);
+    const after = idsOf(order.songs);
     if (order.before && hasOrder(own, after)) {
       putOrder(uri, { state: 'saved', before: order.before, after });
       return;
     }
-    if (hasOrder(songs, idsOf(order.songs))) return;
-    putOrder(uri, { ...order, songs: songs as readonly Song[] });
+    if (hasOrder(songs, after)) return;
+    putOrder(uri, { state: 'new', songs: songs as readonly Song[] });
     follow(songs as readonly Song[], { keepsShuffle: true });
   }, [uri, order, own, songs, isComplete, follow]);
 
@@ -97,23 +97,31 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   const save = () => {
     if (order?.state !== 'new' || !own || !songs || !isComplete) return;
     const [before, after] = [idsOf(own), idsOf(songs)];
-    const pending = { ...order, state: 'saving' } as const;
+    const pending = { state: 'saving', songs: songs as readonly Song[] } as const;
     putOrder(uri, pending);
     // The player hears of it from the server.
-    void arrange(after).then((isSaved) => {
-      const done: NewOrder = isSaved ? { state: 'saved', before, after } : { ...order, before };
-      if (finishOrder(uri, pending, done) && isSaved) tell('Order saved.');
+    void arrange(before, after).then((result) => {
+      const done: NewOrder = result === 'saved'
+        ? { state: 'saved', before, after }
+        : { state: 'new', songs: pending.songs, before: result === 'unknown' ? before : undefined };
+      if (finishOrder(uri, pending, done) && result === 'saved') tell('Order saved.');
     });
   };
   const undo = () => {
     if (order?.state === 'new') {
-      putOrder(uri, null);
+      // Discard the preview immediately. If its save reply was lost, keep Undo reorder
+      // available in case the next read confirms Spotify actually saved it.
+      putOrder(uri, order.before
+        ? { state: 'saved', before: order.before, after: idsOf(order.songs) }
+        : null);
       follow(null);
     } else if (order?.state === 'saved' && own && isComplete) {
       const { before } = order;
       const pending = { state: 'undoing', songs: inOrder(own as readonly Song[], before) } as const;
       putOrder(uri, pending);
-      void arrange(before).then((isBack) => finishOrder(uri, pending, isBack ? null : order));
+      void arrange(order.after, before).then((result) =>
+        finishOrder(uri, pending, result === 'saved' ? null : order),
+      );
     }
   };
 

@@ -126,6 +126,8 @@ pub(in crate::web) struct SongsLeft {
 #[derive(Debug, Deserialize)]
 pub(in crate::web) struct ArrangeSongs {
     uri: String,
+    /// The order on which this change was based, including duplicate tracks as separate rows.
+    expected: Vec<String>,
     /// All rows, in the order they are to have.
     row_ids: Vec<String>,
 }
@@ -327,7 +329,7 @@ pub(in crate::web) async fn api_arrange_songs(
     State(state): State<AppState>,
     Json(body): Json<ArrangeSongs>,
 ) -> Answer<Value> {
-    let arranged = state.library.arrange_songs(&body.uri, &body.row_ids).await;
+    let arranged = state.library.arrange_songs(&body.uri, &body.expected, &body.row_ids).await;
     arranged.map_err(library_error_response)?;
     // In a Jam of somebody else, their player decides.
     if !state.jam.is_member() {

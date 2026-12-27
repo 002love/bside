@@ -38,6 +38,8 @@ import {
 import { showLikedSongs } from '@/lib/savedSongs';
 import { LIKED_SONGS_URI, type LibraryErrorCode, type Song } from '@/types/library';
 
+type EditResult = 'saved' | 'refused' | 'unknown';
+
 export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 'retry'> {
   /** As long as the list is, `null` for what is not loaded. `null` before the first answer. */
   songs: readonly (Song | null)[] | null;
@@ -53,7 +55,7 @@ export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 're
    */
   move: (rowId: string, beforeRowId: string | null, mayGoOn: boolean) => void;
   /** Puts all rows into this order. Shows at once, and says so itself if it is refused. */
-  arrange: (rowIds: readonly string[]) => Promise<boolean>;
+  arrange: (expected: readonly string[], rowIds: readonly string[]) => Promise<EditResult>;
 }
 
 interface Held extends Readings {
@@ -197,16 +199,16 @@ export function useSongs(uri: string): Songs {
   const needAll = useCallback(() => need(0, total), [need, total]);
 
   const send = useCallback(
-    (id: number, change: Promise<void>): Promise<boolean> =>
+    (id: number, change: Promise<void>): Promise<EditResult> =>
       change.then(
         () => {
           update((state) => finishEdit(state, id, touchedTimes(url)));
-          return true;
+          return 'saved';
         },
         (err: unknown) => {
           update((state) => dropEdit(state, id));
           tellProblem(err);
-          return false;
+          return libraryErrorOf(err) === 'invalid_input' ? 'refused' : 'unknown';
         },
       ),
     [update, url],
@@ -243,11 +245,11 @@ export function useSongs(uri: string): Songs {
     [update, send, uri],
   );
   const arrange = useCallback(
-    (rowIds: readonly string[]) => {
+    (expected: readonly string[], rowIds: readonly string[]) => {
       underway.current?.arrive();
       const id = (lastEdit += 1);
       update((state) => putEdit(state, id, { kind: 'arrange', rowIds }));
-      return send(id, arrangeSongs(uri, rowIds));
+      return send(id, arrangeSongs(uri, expected, rowIds));
     },
     [update, send, uri],
   );

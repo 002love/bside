@@ -530,24 +530,34 @@ impl LibraryHub {
         Ok(())
     }
 
-    /// Puts the rows into the order of `row_ids`. Songs that somebody added since follow them.
-    pub async fn arrange_songs(&self, uri: &str, row_ids: &[String]) -> Result<(), LibraryError> {
+    /// Save and Undo both require the order the listener saw. Never overwrite an intervening edit.
+    pub async fn arrange_songs(
+        &self,
+        uri: &str,
+        expected: &[String],
+        row_ids: &[String],
+    ) -> Result<(), LibraryError> {
         check_uri(uri, "playlist")?;
         self.connected().await?;
         let _changing = self.changing.lock().await;
         let rows = self.fresh_rows(uri).await?;
-        let places: HashMap<_, _> = row_ids.iter().map(String::as_str).zip(0..).collect();
-        let place = |row: &Row| row.row_id.as_deref().and_then(|id| places.get(id).copied());
-        if !rows.iter().any(|row| place(row).is_some()) {
+        let matches = |ids: &[String]| rows.iter().map(|row| row.row_id.as_ref()).eq(ids.iter().map(Some));
+        if !matches(expected) {
             return Err(LibraryError::InvalidInput(
-                "These songs are no longer in the playlist",
+                "The playlist changed on another device. Check the refreshed order and try again",
             ));
         }
-        let mut arranged = rows.to_vec();
-        arranged.sort_by_key(|row| place(row).unwrap_or(row_ids.len()));
-        if arranged.iter().map(|row| &row.row_id).eq(rows.iter().map(|row| &row.row_id)) {
+        if matches(row_ids) {
             return Ok(());
         }
+        let mut by_id: HashMap<_, _> = expected.iter().zip(rows.iter()).collect();
+        let invalid = || LibraryError::InvalidInput("Choose each row of the playlist once");
+        if by_id.len() != rows.len() || row_ids.len() != rows.len() {
+            return Err(invalid());
+        }
+        let arranged = row_ids.iter()
+            .map(|id| by_id.remove(id).cloned().ok_or_else(invalid))
+            .collect::<Result<Vec<_>, _>>()?;
         self.ask(self.source.arrange_rows(uri.to_string(), arranged.clone()))
             .await
             .inspect_err(|_| self.forget_playlist(uri))?;

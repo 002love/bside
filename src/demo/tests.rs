@@ -649,14 +649,19 @@ async fn the_library_of_the_demo_can_be_changed() {
     assert_eq!(state["player"]["track"]["uri"], songs[1]);
     assert_eq!(next(&state), [songs[0], songs[2]]);
     assert_eq!(listed().await[0]["uri"], songs[2], "the playlist is as it was");
+    let arrange = async |order: [&Value; 3]| {
+        let expected: Vec<_> = listed().await.iter().map(|row| row["row_id"].clone()).collect();
+        let change = json!({ "uri": uri, "expected": expected, "row_ids": order });
+        ok("/api/playlist/songs/arrange", change).await
+    };
     let order = [&rows[1]["row_id"], &rows[0]["row_id"], &rows[2]["row_id"]];
-    ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
+    arrange(order).await;
     let arranged = listed().await;
     assert_eq!([&arranged[0]["uri"], &arranged[2]["uri"]], [songs[1], songs[2]]);
     let order = [&rows[1]["row_id"], &rows[2]["row_id"], &rows[0]["row_id"]];
     let state = json!({ "player": get(&app, "/api/player").await });
     let coming = next(&state);
-    ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
+    arrange(order).await;
     let state = json!({ "player": get(&app, "/api/player").await });
     let turned: Vec<_> = coming.iter().rev().cloned().collect();
     assert_eq!((coming.len(), next(&state)), (2, turned), "what plays follows");
@@ -666,7 +671,7 @@ async fn the_library_of_the_demo_can_be_changed() {
     ok("/api/player/queue", json!({ "track_uri": queued })).await;
     ok("/api/player/next", json!({})).await;
     let order = [&rows[1]["row_id"], &rows[0]["row_id"], &rows[2]["row_id"]];
-    ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
+    arrange(order).await;
     let state = json!({ "player": get(&app, "/api/player").await });
     assert_eq!(&state["player"]["track"]["uri"], queued);
     assert_eq!(next(&state), [songs[0], songs[2]]);

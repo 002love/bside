@@ -591,7 +591,12 @@ describe('PlaylistPage', () => {
           const body = JSON.parse(String(init.body));
           sent.push([url, body.row_ids?.join(' ') ?? body.songs?.join(' ')]);
           if (isRefused) return Response.json({ code: 'busy' }, { status: 503 });
-          if (body.row_ids) there = body.row_ids;
+          if (body.row_ids) {
+            if (body.expected?.join(' ') !== there.join(' ')) {
+              return Response.json({ code: 'invalid_input' }, { status: 400 });
+            }
+            there = body.row_ids;
+          }
           return Response.json({ ok: true });
         }
         if (url.startsWith('/api/playlist/songs')) {
@@ -662,6 +667,28 @@ describe('PlaylistPage', () => {
       expect(words('Smart reorder')).toBeDefined();
     });
 
+    it('does not save over a remote edit or restore an order older than the edit', async () => {
+      await visit();
+      await press('Smart reorder');
+      there = ['near', 'a', 'b', 'far', 'new'];
+      await press('Save order');
+      expect(there.join(' ')).toBe('near a b far new');
+      await visit();
+      await press('Save order');
+      expect(there.join(' ')).toBe('a b near far new');
+      await press('Undo reorder');
+      expect(there.join(' ')).toBe('near a b far new');
+    });
+
+    it('keeps a remote reorder made after saving even before the next refresh', async () => {
+      await visit();
+      await press('Smart reorder');
+      await press('Save order');
+      there = ['near', 'a', 'b', 'far'];
+      await press('Undo reorder');
+      expect(there.join(' ')).toBe('near a b far');
+    });
+
     it('stays unsaved if Spotify refuses it', async () => {
       await visit();
       await press('Smart reorder');
@@ -692,6 +719,22 @@ describe('PlaylistPage', () => {
       await press('Undo reorder');
       expect(there.join(' ')).toBe('a far b near');
       expect(shown()).toBe('a far b near');
+    });
+
+    it('remembers a lost save reply when the preview is dismissed before the next read', async () => {
+      await visit();
+      await press('Smart reorder');
+      isRefused = true;
+      await press('Save order');
+      await press('Undo');
+      expect(shown()).toBe('a far b near');
+      expect(unsavedOrder(uri)).toBeNull();
+      isRefused = false;
+      there = ['a', 'b', 'near', 'far'];
+      await visit();
+      expect(words('Undo reorder')).toBeDefined();
+      await press('Undo reorder');
+      expect(there.join(' ')).toBe('a far b near');
     });
 
     it('lets the player follow while the playlist is on', async () => {

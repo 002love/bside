@@ -358,9 +358,13 @@ export async function moveSong(
 }
 
 /** Puts all rows of a playlist into another order. */
-export async function arrangeSongs(uri: string, rowIds: readonly string[]): Promise<void> {
+export async function arrangeSongs(
+  uri: string,
+  expected: readonly string[],
+  rowIds: readonly string[],
+): Promise<void> {
   try {
-    await inTurn(() => sendChange('/api/playlist/songs/arrange', { uri, row_ids: rowIds }));
+    await inTurn(() => sendChange('/api/playlist/songs/arrange', { uri, expected, row_ids: rowIds }));
   } finally {
     touchPlaylist(uri);
   }
