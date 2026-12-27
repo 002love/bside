@@ -489,17 +489,19 @@ impl PlayerHub {
         self.lock_play_order().as_ref().is_some_and(|order| order.is_of(playlist_uri))
     }
 
-    /// Lets a playlist go on in another order if it is on. The song that plays stays.
+    /// Lets a playlist go on in another order if it is on. The song that plays stays. While the
+    /// songs are shuffled there is no order, so that goes off unless `keeps_shuffle`.
     pub async fn play_in_order(
         &self,
         playlist_uri: &str,
         songs: Vec<String>,
+        keeps_shuffle: bool,
     ) -> Result<(), PlayerError> {
         let latest = self.latest.read().await.clone();
         if !latest.context.as_ref().is_some_and(|context| context.uri == playlist_uri) {
             return Ok(());
         }
-        if latest.shuffle {
+        if latest.shuffle && !keeps_shuffle {
             self.set_shuffle(ShuffleMode::Off, latest.active_device_id.as_deref()).await?;
         }
         self.go_on_in(playlist_uri, songs, false, &latest);
@@ -516,9 +518,9 @@ impl PlayerHub {
         is_own: bool,
     ) {
         let latest = self.latest.read().await.clone();
-        let songs = match self.lock_play_order().as_ref() {
-            Some(order) if order.is_of(playlist_uri) && is_own => there,
-            Some(order) if order.is_of(playlist_uri) => order.with_changes(there, added),
+        let (songs, is_own) = match self.lock_play_order().as_ref() {
+            Some(order) if order.is_of(playlist_uri) && (is_own || order.is_own()) => (there, true),
+            Some(order) if order.is_of(playlist_uri) => (order.with_changes(there, added), false),
             _ => return,
         };
         self.go_on_in(playlist_uri, songs, is_own, &latest);
@@ -527,7 +529,6 @@ impl PlayerHub {
     fn go_on_in(&self, playlist_uri: &str, songs: Vec<String>, is_own: bool, now: &PlayerSnapshot) {
         let mut current = self.lock_play_order();
         let before = current.as_ref().filter(|order| order.is_of(playlist_uri));
-        let is_own = is_own || before.is_some_and(PlayOrder::is_own);
         let order = PlayOrder::going_on(playlist_uri.to_string(), songs, is_own, now, before);
         match order {
             Some(order) => *current = Some(order),
@@ -570,21 +571,30 @@ impl PlayerHub {
         if let Some(at) = *changed {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
-        let Some((mut now, queue)) = spotify_player::read_queue(&session).await? else {
-            return Ok(());
-        };
-        let next = {
-            let mut order = self.lock_play_order();
-            let Some(order) = order.as_mut() else {
+        let (now, queue, next) = loop {
+            let Some((mut now, queue)) = spotify_player::read_queue(&session).await? else {
                 return Ok(());
             };
-            match order.observe(&mut now) {
-                Step::Due => {
-                    order.tried();
-                    Ok(order.hand_over(&now))
+            // Right after somebody did something, the player may still say what was before.
+            let settles_in = self.settles_in();
+            let next = {
+                let mut order = self.lock_play_order();
+                let Some(order) = order.as_mut() else {
+                    return Ok(());
+                };
+                match order.observe(&mut now) {
+                    Step::Due => {
+                        order.tried();
+                        Some(Ok(order.hand_over(&now)))
+                    }
+                    Step::Lost if !settles_in.is_zero() => None,
+                    Step::Lost => Some(Err(order.find_back(&now))),
+                    Step::Fine | Step::Done => return Ok(()),
                 }
-                Step::Lost => Err(order.find_back(&now)),
-                Step::Fine | Step::Done => return Ok(()),
+            };
+            match next {
+                Some(next) => break (now, queue, next),
+                None => tokio::time::sleep(settles_in).await,
             }
         };
         match next {
@@ -701,33 +711,37 @@ impl PlayerHub {
         spotify_player::load_again(&session, &place.device_id, &request).await
     }
 
-    /// Before all songs of a playlist are moved: where it is to go on afterwards. `None` if nothing
-    /// has to be done for that.
-    pub async fn before_new_order(&self, playlist_uri: &str) -> Option<Place> {
-        let session = self.active_session().await?;
-        let place = match self.place_in(&session, playlist_uri).await {
-            Ok(place) => place?,
-            Err(err) => {
-                log::warn!("Nobody knows where the playlist is before its songs move: {err}");
-                return None;
-            }
+    /// After all songs of a playlist were moved: goes on in the new order, from where it is by now.
+    /// A player only has a part of a long playlist at hand, so by itself it can miss the song that
+    /// is on, and go on with another one. `false` if it cannot be loaded there.
+    pub async fn load_new_order(&self, playlist_uri: &str) -> Result<bool, PlayerError> {
+        let Some(session) = self.active_session().await else {
+            return Ok(false);
         };
-        (!place.now.shuffle && place.request(playlist_uri).is_some()).then_some(place)
-    }
-
-    /// Goes on from there in the new order. A player only has a part of a long playlist at hand, so
-    /// by itself it can miss the song that is on, and go on with another one.
-    pub async fn go_on_from(&self, place: &Place, playlist_uri: &str) -> Result<(), PlayerError> {
-        let (Some(session), Some(request)) =
-            (self.active_session().await, place.request(playlist_uri))
-        else {
-            return Ok(());
+        let Some(place) = self.place_in(&session, playlist_uri).await? else {
+            return Ok(false);
+        };
+        // The song that is on may not be in the playlist any more.
+        let is_adrift = self.lock_play_order().as_ref().is_some_and(PlayOrder::is_adrift);
+        if place.now.shuffle || is_adrift || !self.settles_in().is_zero() {
+            return Ok(false);
+        }
+        let Some(request) = place.request(playlist_uri) else {
+            return Ok(false);
         };
         self.changes_song_by_hand();
         spotify_player::load_again(&session, &place.device_id, &request).await?;
         // The player knows its way through the playlist now.
-        self.change_play_order(None);
-        Ok(())
+        if self.settles_in().is_zero() {
+            self.change_play_order(None);
+        }
+        Ok(true)
+    }
+
+    /// How long the player may still say what was on before somebody last did something.
+    fn settles_in(&self) -> Duration {
+        let told_at = *self.told_at.lock().unwrap_or_else(PoisonError::into_inner);
+        told_at.map_or(Duration::ZERO, |at| SETTLES_IN.saturating_sub(at.elapsed()))
     }
 
     async fn place_in(
@@ -735,11 +749,8 @@ impl PlayerHub {
         session: &Session,
         playlist_uri: &str,
     ) -> Result<Option<Place>, PlayerError> {
-        let told_at = *self.told_at.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(told_at) = told_at {
-            // Or a song that was just skipped would come back.
-            tokio::time::sleep(SETTLES_IN.saturating_sub(told_at.elapsed())).await;
-        }
+        // Or a song that was just skipped would come back.
+        tokio::time::sleep(self.settles_in()).await;
         let (mut now, server_ms) = spotify_player::read_player(session).await?;
         let read = Instant::now();
         self.observe_order(&mut now);
@@ -834,6 +845,7 @@ impl PlayerHub {
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         self.changes_song_by_hand();
+        self.lock_play_order().iter_mut().for_each(PlayOrder::skips);
         let local_ok = match self.local_soloist_for(&target_device_id).await {
             Some(client) => went_through(client.skip_next().await),
             None => false,
@@ -1293,7 +1305,7 @@ fn play_instead(
 }
 
 /// Where a player is in the playlist that it has loaded.
-pub struct Place {
+struct Place {
     device_id: String,
     now: PlayerSnapshot,
     server_ms: i64,
@@ -1770,9 +1782,9 @@ mod tests {
             next.collect::<Vec<_>>().join(" ")
         };
         shown(plays("a")).await;
-        hub.play_in_order("spotify:playlist:other", uris("d a c b")).await.unwrap();
+        hub.play_in_order("spotify:playlist:other", uris("d a c b"), false).await.unwrap();
         assert!(!hub.keeps_order_of(LIST) && !hub.keeps_order_of("spotify:playlist:other"));
-        hub.play_in_order(LIST, uris("d a c b")).await.unwrap();
+        hub.play_in_order(LIST, uris("d a c b"), false).await.unwrap();
         assert_eq!(shown(plays("a")).await, "c b");
 
         // The connection was gone for a moment.
@@ -1788,6 +1800,16 @@ mod tests {
         assert_eq!(shown(plays("b")).await, "c d new");
         hub.follow_changes(LIST, uris("b new d"), &[], false).await;
         assert_eq!(shown(plays("b")).await, "new d");
+
+        // A second preview after Undo is again an order of its own.
+        hub.play_in_order(LIST, uris("b d new"), false).await.unwrap();
+        let row = PlayerSnapshot { source: TrackSource::Context, ..plays("b") };
+        assert_eq!(shown(row).await, "d new");
+        let shuffled = PlayerSnapshot { shuffle: true, ..plays("b") };
+        shown(shuffled).await;
+        hub.play_in_order(LIST, uris("b d new x"), true).await.unwrap();
+        assert!(hub.snapshot().await.shuffle);
+        assert_eq!(shown(plays("b")).await, "d new x");
 
         hub.change_play_order(None);
         assert!(!hub.keeps_order_of(LIST));

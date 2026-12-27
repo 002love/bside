@@ -325,6 +325,9 @@ pub(in crate::web) struct PlayInOrder {
     context_uri: String,
     /// `None` for the order that the playlist has.
     songs: Option<Vec<String>>,
+    /// Only the songs changed, so shuffle stays on if it is.
+    #[serde(default)]
+    keeps_shuffle: bool,
 }
 
 /// Lets a playlist that is on go on in this order. Changes nothing in the playlist.
@@ -337,7 +340,7 @@ pub(in crate::web) async fn api_player_order(
         match body.songs {
             Some(songs) => state
                 .player
-                .play_in_order(&body.context_uri, songs)
+                .play_in_order(&body.context_uri, songs, body.keeps_shuffle)
                 .await
                 .map_err(player_error_response)?,
             None => tell_player(&state, &body.context_uri, &[], true).await,

@@ -327,16 +327,13 @@ pub(in crate::web) async fn api_arrange_songs(
     State(state): State<AppState>,
     Json(body): Json<ArrangeSongs>,
 ) -> Answer<Value> {
-    // In a Jam of somebody else, their player decides.
-    let place = match state.jam.is_member() {
-        true => None,
-        false => state.player.before_new_order(&body.uri).await,
-    };
     let arranged = state.library.arrange_songs(&body.uri, &body.row_ids).await;
     arranged.map_err(library_error_response)?;
-    if let Some(place) = place {
-        match state.player.go_on_from(&place, &body.uri).await {
-            Ok(()) => return Ok(Json(json!({ "ok": true }))),
+    // In a Jam of somebody else, their player decides.
+    if !state.jam.is_member() {
+        match state.player.load_new_order(&body.uri).await {
+            Ok(true) => return Ok(Json(json!({ "ok": true }))),
+            Ok(false) => {}
             Err(err) => log::warn!("The player did not load the playlist in its new order: {err}"),
         }
     }
