@@ -21,6 +21,7 @@ import type { PartyHostState, PartyQueueEntry, PartyStats } from '@/types/party'
 
 export interface PartyTabProps {
   party: UsePartyHostResult;
+  onExit: () => void;
   /** To where the addresses of the relay and of this bside are entered. */
   onOpenLinks: () => void;
   /** Opens Settings directly on the built-in Player tab. */
@@ -31,7 +32,7 @@ function defaultRoomName(hostName: string | null | undefined): string {
   return hostName ? `${hostName}’s party` : 'Party queue';
 }
 
-export function PartyTab({ party, onOpenLinks, onOpenPlayerSettings }: PartyTabProps) {
+export function PartyTab({ party, onExit, onOpenLinks, onOpenPlayerSettings }: PartyTabProps) {
   const player = usePlayerState();
   const soloist = useSoloist();
   const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
@@ -75,6 +76,7 @@ export function PartyTab({ party, onOpenLinks, onOpenPlayerSettings }: PartyTabP
           {isOn ? (
             <RoomHero
               party={party}
+              onExit={onExit}
               room={room}
               name={name}
               url={share?.url ?? null}
@@ -188,6 +190,7 @@ function StartHero({
 
 function RoomHero({
   party,
+  onExit,
   room,
   name,
   url,
@@ -195,6 +198,7 @@ function RoomHero({
   onOpenSettings,
 }: {
   party: UsePartyHostResult;
+  onExit: () => void;
   /** `null` until the party has started. */
   room: PartyHostState | null;
   name: string;
@@ -271,7 +275,10 @@ function RoomHero({
               icon={<Power />}
               isDangerous
               disabled={isBusy}
-              onSelect={() => void party.stop()}
+              onSelect={async () => {
+                const next = await party.stop();
+                if (next && !next.active) onExit();
+              }}
             >
               End party
             </RoomMenuItem>

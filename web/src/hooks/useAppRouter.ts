@@ -52,6 +52,8 @@ export interface AppRouteState {
 
 export interface UseAppRouterResult extends AppRouteState {
   navigateTab: (tab: NavKey) => void;
+  /** Replaces the room with Home if this visit is still current when the request finishes. */
+  returnHomeFromRoom: () => void;
   /** Goes to what friends played from a playlist, for the ones Spotify does not show. */
   navigatePlaylist: (contextUri: string) => void;
   /** The same instead of the page one is on, so that going back does not end up there again. */
@@ -380,6 +382,15 @@ export function useAppRouter(): UseAppRouterResult {
     [replaceRoute],
   );
 
+  const returnHomeFromRoom = useCallback(() => {
+    if (stepsRef.current.key !== steps.key) return;
+    replaceRoute((prev) =>
+      prev.activeTab === 'jam' || prev.activeTab === 'party'
+        ? { ...NO_DETAILS, activeTab: 'home' }
+        : prev,
+    );
+  }, [replaceRoute, steps.key]);
+
   const navigateThing = useCallback(
     (uri: string) => {
       const key = thingKeyOf(uri);
@@ -433,6 +444,7 @@ export function useAppRouter(): UseAppRouterResult {
     thingUri: route.thingUri,
     searchText: route.searchText,
     navigateTab,
+    returnHomeFromRoom,
     navigatePlaylist,
     replaceWithPlaylist,
     navigateFriend,

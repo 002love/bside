@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, Link2, Loader2, LogOut, Users } from 'lucide-react';
+import { Check, Link2, Loader2, LogOut, QrCode, Users } from 'lucide-react';
 import { JamPeopleDialog } from '@/components/jam/JamPeopleDialog';
+import { JamQrDialog } from '@/components/jam/JamQrDialog';
 import { JamQueue } from '@/components/jam/JamQueue';
 import { JamRecord, type FreeSeat } from '@/components/jam/JamRecord';
 import { JamStart } from '@/components/jam/JamStart';
@@ -25,6 +26,7 @@ import type { JamPerson, JamState } from '@/types/jam';
 
 export interface JamTabProps {
   jam: UseJamResult;
+  onExit: () => void;
   profile: AccountProfile | null;
   /** Opens the window that asks before joining, or asks for the link with `null`. */
   onOpenLink: (link: string | null) => void;
@@ -35,7 +37,7 @@ export interface JamTabProps {
 const TITLE =
   'font-display text-[32px] leading-[1.06] font-bold tracking-[-0.04em] break-words text-white @min-[380px]:text-[38px] @min-[440px]:text-[50px]';
 
-export function JamTab({ jam, profile, onOpenLink, onOpenPlayerSettings }: JamTabProps) {
+export function JamTab({ jam, profile, onExit, onOpenLink, onOpenPlayerSettings }: JamTabProps) {
   const { state } = jam;
   const roomRef = useRef<HTMLDivElement>(null);
   const plan = useRoomPlan(roomRef);
@@ -61,6 +63,7 @@ export function JamTab({ jam, profile, onOpenLink, onOpenPlayerSettings }: JamTa
         <JamRoom
           jam={jam}
           state={state}
+          onExit={onExit}
           plan={plan}
           ownImageUrl={ownImageUrl}
           onOpenLink={onOpenLink}
@@ -81,6 +84,7 @@ export function JamTab({ jam, profile, onOpenLink, onOpenPlayerSettings }: JamTa
         <JamRoom
           jam={jam}
           state={soon}
+          onExit={onExit}
           plan={plan}
           ownImageUrl={ownImageUrl}
           onOpenLink={onOpenLink}
@@ -175,6 +179,7 @@ function RoomFrame({
 function JamRoom({
   jam,
   state,
+  onExit,
   plan,
   ownImageUrl,
   onOpenLink,
@@ -182,6 +187,7 @@ function JamRoom({
 }: {
   jam: UseJamResult;
   state: JamState;
+  onExit: () => void;
   plan: RoomPlan;
   ownImageUrl: string | null;
   onOpenLink: (link: string | null) => void;
@@ -193,7 +199,7 @@ function JamRoom({
   const cover = useCoverAccent(track?.cover_url, track?.uri || 'jam').accent;
   const accent = track ? cover : 'var(--accent-ember)';
   const host = people.find((person) => person.is_host)?.name ?? 'The host';
-  const [showsPeople, setShowsPeople] = useState(false);
+  const [dialog, setDialog] = useState<'people' | 'qr' | null>(null);
   const invite = useInvite(state.link);
 
   const freeSeat: FreeSeat | null = isAlone
@@ -228,7 +234,12 @@ function JamRoom({
             Everyone can pause and skip
           </RoomMenuSwitch>
         )}
-        <RoomMenuItem icon={<Users />} onSelect={() => setShowsPeople(true)}>
+        {state.link && (
+          <RoomMenuItem icon={<QrCode />} onSelect={() => setDialog('qr')}>
+            Show QR code
+          </RoomMenuItem>
+        )}
+        <RoomMenuItem icon={<Users />} onSelect={() => setDialog('people')}>
           {isAlone ? 'Who is here' : `Who is here (${people.length})`}
         </RoomMenuItem>
         <RoomMenuSeparator />
@@ -236,7 +247,9 @@ function JamRoom({
           icon={<LogOut />}
           isDangerous={isHost}
           disabled={jam.pending === 'leave'}
-          onSelect={() => void jam.leave()}
+          onSelect={async () => {
+            if (await jam.leave()) onExit();
+          }}
         >
           {isHost ? 'End Jam' : 'Leave'}
         </RoomMenuItem>
@@ -257,7 +270,7 @@ function JamRoom({
             ownImageUrl={ownImageUrl}
             accent={accent}
             freeSeat={freeSeat}
-            onOpenPeople={() => setShowsPeople(true)}
+            onOpenPeople={() => setDialog('people')}
           />
         }
       >
@@ -301,13 +314,21 @@ function JamRoom({
           </button>
         )}
       </RoomFrame>
+      {state.link && (
+        <JamQrDialog
+          open={dialog === 'qr'}
+          link={state.link}
+          accent={accent}
+          onClose={() => setDialog(null)}
+        />
+      )}
       <JamPeopleDialog
-        open={showsPeople}
+        open={dialog === 'people'}
         people={people}
         ownImageUrl={ownImageUrl}
         accent={accent}
         onRemove={isHost ? (guestId) => void jam.removePerson(guestId) : undefined}
-        onClose={() => setShowsPeople(false)}
+        onClose={() => setDialog(null)}
       />
     </>
   );
