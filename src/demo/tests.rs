@@ -1258,6 +1258,9 @@ async fn friends_come_to_a_jam_in_the_demo() {
     }
     let link = jam["link"].as_str().expect("a link");
     assert!(link.starts_with("http://127.0.0.1:"), "{link}");
+    let settings = get(&app, "/api/embeds/settings").await;
+    let (relay, _) = link.split_once("/p/").expect("a room link");
+    assert_eq!(settings["demo_jam_relay_url"], relay);
     let people = jam["people"].as_array().expect("people");
     assert_eq!(people.len(), 3, "{jam}");
     let has_face = |person: &Value| {

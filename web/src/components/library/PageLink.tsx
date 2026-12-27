@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react';
 import { askAhead } from '@/components/library/askAhead';
+import type { Glimpse } from '@/components/library/glimpse';
 import { buildUrl, thingKeyOf } from '@/hooks/useAppRouter';
 
 /** The address of the page about `uri`: an artist, an album, a playlist or a friend. */
@@ -18,10 +19,13 @@ function addressOf(uri: string): string {
 /** A name in a text or a row that leads to its page. Plain text if it has none. */
 export function PageLink({
   uri,
+  known,
   children,
   onOpen,
 }: {
   uri: string;
+  /** What its page can begin with. */
+  known?: Glimpse;
   children: ReactNode;
   onOpen: (uri: string) => void;
 }) {
@@ -36,7 +40,7 @@ export function PageLink({
     <a
       href={addressOf(uri)}
       draggable={false}
-      onPointerDown={(event) => askAhead(uri, event)}
+      onPointerDown={(event) => askAhead(uri, event, known)}
       onClick={handleClick}
       className="rounded-[2px] hover:text-white hover:underline focus-visible:text-white focus-visible:underline focus-visible:outline-none"
     >

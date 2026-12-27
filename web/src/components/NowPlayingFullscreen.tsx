@@ -498,6 +498,7 @@ function NowPlayingView({
                 <div className="truncate text-sm font-semibold text-white">
                   <ThingLink
                     uri={canOpenContext(player.context) ? player.context?.uri : null}
+                    known={{ name: contextLabel, imageUrl: player.context?.image_url }}
                     onOpen={openThing}
                   >
                     {contextLabel}

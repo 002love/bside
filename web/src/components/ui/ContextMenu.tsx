@@ -28,6 +28,7 @@ import {
 import { tellProblem } from '@/components/library/edit/notice';
 import { openPicker } from '@/components/library/edit/picker';
 import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
+import { noteGlimpse } from '@/components/library/glimpse';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt } from '@/components/library/ThingArt';
@@ -475,7 +476,10 @@ export function TrackContextMenu({
           id: `open-${artist.uri}`,
           label: `Go to ${artist.name}`,
           icon: <MicVocal />,
-          onSelect: () => openPage(artist.uri),
+          onSelect: () => {
+            noteGlimpse(artist.uri, artist);
+            openPage(artist.uri);
+          },
         });
       }
       const album = target.album;
@@ -485,7 +489,10 @@ export function TrackContextMenu({
           id: `open-${album.uri}`,
           label: `Go to ${album.name}`,
           icon: <Disc3 />,
-          onSelect: () => openPage(album.uri),
+          onSelect: () => {
+            noteGlimpse(album.uri, { name: album.name, imageUrl: target.coverUrl });
+            openPage(album.uri);
+          },
         });
       }
     }

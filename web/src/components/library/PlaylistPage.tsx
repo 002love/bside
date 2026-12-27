@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BlendLine } from '@/components/library/blend/BlendLine';
 import { BlendTaste } from '@/components/library/blend/BlendTaste';
+import { glimpsePlaylist } from '@/components/library/glimpse';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { FansSection, SongFansLine } from '@/components/library/FansSection';
 import { fansOf, type Fan } from '@/components/library/peopleNow';
@@ -15,6 +16,7 @@ import { findSongs, sortSongs, type SongOrder } from '@/components/library/songP
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
 import {
+  EmptyArt,
   RowsSkeleton,
   ThingPage,
   ThingTop,
@@ -32,8 +34,16 @@ import {
   totalLength,
 } from '@/components/library/words';
 import { UserAvatar } from '@/components/UserAvatar';
-import { blendUrl, isBlend as isBlendAnswer, isPlaylistDetails, playlistUrl } from '@/lib/libraryApi';
+import {
+  blendUrl,
+  isBlend as isBlendAnswer,
+  isPlaylistDetails,
+  isSongList,
+  playlistSongsUrl,
+  playlistUrl,
+} from '@/lib/libraryApi';
 import { contextsUrl, isContextList } from '@/lib/pageRequests';
+import { DEFAULT_STALE_TIME_MS, prefetchResource } from '@/lib/resourceCache';
 import { cn } from '@/lib/utils';
 import {
   LIKED_SONGS_URI,
@@ -66,8 +76,19 @@ export function PlaylistPage({ uri }: { uri: string }) {
     showRebuilt(uri, { instead: true });
   }, [isRebuilt, uri, showRebuilt]);
 
+  const isKnown = data !== null || error !== null;
+  const glimpse = useMemo(() => (isKnown ? null : glimpsePlaylist(uri)), [isKnown, uri]);
+  const playlist = data ?? glimpse;
+  // Otherwise they would only be asked for once it is known what the playlist is called.
+  const isBlank = playlist === null && error === null;
+  useEffect(() => {
+    if (isBlank) {
+      void prefetchResource(playlistSongsUrl(uri, 0), isSongList, DEFAULT_STALE_TIME_MS);
+    }
+  }, [isBlank, uri]);
+
   // The order and what is looked for belong to one playlist.
-  if (data) return <Playlist key={data.uri} playlist={data} />;
+  if (playlist) return <Playlist key={uri} playlist={playlist} isGlimpse={!data} />;
   return (
     <ThingPage>
       {error && !isRebuilt && !played.isLoading ? (
@@ -79,7 +100,8 @@ export function PlaylistPage({ uri }: { uri: string }) {
   );
 }
 
-function Playlist({ playlist }: { playlist: PlaylistDetails }) {
+/** `isGlimpse`: only what the library or the link here said is known so far. */
+function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimpse: boolean }) {
   const { selfUri, open } = useLibraryNav();
   const { liveFriends, avatarMap } = useLibraryPeople();
   const isStage = useStage();
@@ -153,6 +175,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
     [isComplete, list.songs],
   );
   const facts = [total !== null && songCount(total), length > 0 && totalLength(length)];
+  const isCounted = facts.some(Boolean);
+  const afterMaker = isCounted ? ', ' : '. ';
   const isPlayedNow = playingNow(
     fans.filter((fan) => fan.live).map((fan) => fan.name),
     'playlist',
@@ -177,20 +201,24 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           name,
           playlist,
           imageUrl: playlist.image_url,
-          isKept: playlist.is_saved,
+          isKept: isGlimpse ? undefined : playlist.is_saved,
           isPage: true,
         }}
         front={
-          <ThingArt
-            kind={isLiked ? 'liked' : 'playlist'}
-            imageUrl={playlist.image_url}
-            className="h-full w-full"
-          />
+          isGlimpse && !isLiked && !playlist.image_url ? (
+            <EmptyArt />
+          ) : (
+            <ThingArt
+              kind={isLiked ? 'liked' : 'playlist'}
+              imageUrl={playlist.image_url}
+              className="h-full w-full"
+            />
+          )
         }
         label={
           isBlend ? (
             <ThingArt kind="playlist" imageUrl={playlist.image_url} className="h-full w-full" />
-          ) : (
+          ) : isGlimpse && !makerFace?.imageUrl ? null : (
             <UserAvatar
               name={maker?.name || makerFace?.name || 'bside'}
               imageUrl={playlist.owner_image_url ?? makerFace?.imageUrl ?? null}
@@ -203,18 +231,19 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
         rimLabel={isBlend ? 'In this blend' : undefined}
         showRimMore={isBlend}
         canPlay={total !== 0}
+        isGlimpse={isGlimpse}
         line={
           <>
             {isBlend && (
               <>
                 <BlendLine people={blend?.people ?? []} />
-                {', '}
+                {afterMaker}
               </>
             )}
             {!isBlend && playlist.is_shared && collaborators.length > 0 && (
               <>
                 <CollaboratorsLine people={collaborators} total={collaboratorCount} />
-                {', '}
+                {afterMaker}
               </>
             )}
             {!isBlend && (!playlist.is_shared || collaborators.length === 0) && !playlist.is_own && owner && (
@@ -225,10 +254,10 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                     {owner.name}
                   </PageLink>
                 </span>
-                {', '}
+                {afterMaker}
               </>
             )}
-            {`${facts.filter(Boolean).join(', ')}. `}
+            {isCounted && `${facts.filter(Boolean).join(', ')}. `}
             {sentences.filter(Boolean).join(' ')}
           </>
         }
@@ -289,7 +318,8 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
           (fans.length > 0 ? (
             <FansSection fans={fans} few={3} />
           ) : (
-            <SongFansLine songs={list.songs ?? NO_SONGS} />
+            // Friends who play the playlist itself would take its place.
+            !isGlimpse && <SongFansLine songs={list.songs ?? NO_SONGS} />
           ))
         }
         className="mt-6"

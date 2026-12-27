@@ -318,8 +318,9 @@ function AnimatedCrossfadeImage({
             src={pictureUrl(layer.src)}
             alt={isFront ? alt : ''}
             aria-hidden={isFront ? undefined : true}
-            loading="lazy"
-            decoding="async"
+            // One that was ready before it was shown is there with the page, not a few frames later.
+            loading={layer.fade ? 'lazy' : 'eager'}
+            decoding={layer.fade ? 'async' : 'sync'}
             draggable={false}
             onLoad={layer.ready ? undefined : handleLoad(layer.id, layer.src)}
             onError={() => {

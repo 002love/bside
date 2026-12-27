@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlbumPage } from '@/components/library/AlbumPage';
 import { ArtistPage } from '@/components/library/ArtistPage';
+import { clearGlimpses, noteGlimpse } from '@/components/library/glimpse';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
@@ -102,6 +103,7 @@ const fire = (el: Element, type: string, init: MouseEventInit = {}) =>
 beforeEach(() => {
   clearResourceCache();
   clearSavedSongs();
+  clearGlimpses();
   refreshTick = 0;
   avatarMap = {};
   Object.assign(player, { track: null, context: null, isPlaying: false, isPaused: false });
@@ -1067,6 +1069,108 @@ describe('ArtistPage and AlbumPage', () => {
     await show(<AlbumPage uri={album.uri} />);
     expect(box.textContent).toContain('Plays');
     expect(rows()[0].textContent).toContain('1,026,996,905');
+  });
+});
+
+describe('a page that was opened from a link', () => {
+  const ID = '4uLU6hMCjMI75M1A2tKUQC';
+  /** Answers only when it is told to. */
+  const slowly = () => {
+    const waiting = new Map<string, (answer: Response) => void>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (url: string) =>
+          new Promise<Response>((resolve) => waiting.set(url.split('?')[0], resolve)),
+      ),
+    );
+    return (path: string, body: unknown, status = 200) =>
+      act(async () => waiting.get(path)!(new Response(JSON.stringify(body), { status })));
+  };
+  const title = () => box.querySelector('h1');
+  const line = () => box.querySelector('header p')?.textContent;
+  const nobody = { friends: [], own: null };
+
+  it('has the songs of a playlist before the rest of it, and loses nothing when that comes', async () => {
+    const uri = `spotify:playlist:${ID}`;
+    const answer = slowly();
+    noteGlimpse(uri, { name: '3am drive', imageUrl: 'https://pictures/cover' });
+    await show(<PlaylistPage uri={uri} />);
+    const name = title()!;
+    expect(name.textContent).toBe('3am drive');
+    expect(box.querySelector('header img')?.getAttribute('src')).toBe('https://pictures/cover');
+    expect(line()).toBe('');
+
+    await answer('/api/playlist/songs', { items: [testSong('1')], offset: 0, total: 1 });
+    expect(rows()).toHaveLength(1);
+    expect(line()).toBe('1 song, 4 min. ');
+    const row = rows()[0];
+
+    await answer('/api/playlist', {
+      uri,
+      name: '3am drive',
+      image_url: 'https://pictures/cover',
+      owner: { uri: 'spotify:user:kiki', name: 'kiki' },
+      total_songs: 1,
+      is_own: false,
+      can_edit: false,
+      is_public: true,
+      is_shared: false,
+      is_saved: false,
+      people: nobody,
+    });
+    expect(line()).toBe('by kiki, 1 song, 4 min. ');
+    expect(title()).toBe(name);
+    expect(rows()[0]).toBe(row);
+  });
+
+  it('asks for the songs of a playlist nobody has named without waiting either', async () => {
+    slowly();
+    await show(<PlaylistPage uri={`spotify:playlist:${ID}`} />);
+    expect(title()).toBeNull();
+    const asked = vi.mocked(fetch).mock.calls.map(([url]) => String(url).split('?')[0]);
+    expect(asked.sort()).toEqual(['/api/playlist', '/api/playlist/songs']);
+  });
+
+  it('names an album and who made it, can play it, and says nothing it does not know', async () => {
+    const uri = `spotify:album:${ID}`;
+    const answer = slowly();
+    noteGlimpse(uri, { name: 'Discovery', artists: [{ uri: 'spotify:artist:dp', name: 'Daft Punk' }] });
+    await show(<AlbumPage uri={uri} />);
+    expect(title()?.textContent).toBe('Discovery');
+    expect(line()).toBe('Daft Punk');
+    // The plus could be a check, and what is kept is not asked for because of that.
+    const labels = [...box.querySelectorAll('header button')].map((el) => el.textContent);
+    expect(labels).toEqual(['Play']);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await answer('/api/album', {
+      uri,
+      name: 'Discovery',
+      kind: 'album',
+      artists: [{ uri: 'spotify:artist:dp', name: 'Daft Punk' }],
+      cover_url: null,
+      year: 2001,
+      songs: [testSong('1')],
+      total_songs: 1,
+      is_saved: true,
+      more_by_artist: [],
+      people: nobody,
+    });
+    expect(line()).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+    expect(rows()).toHaveLength(1);
+    expect(button('Remove from your library', box)).toBeDefined();
+  });
+
+  it('goes away when there is no such artist', async () => {
+    const uri = `spotify:artist:${ID}`;
+    const answer = slowly();
+    noteGlimpse(uri, { name: 'Nobody' });
+    await show(<ArtistPage uri={uri} />);
+    expect(title()?.textContent).toBe('Nobody');
+    await answer('/api/artist', { error: 'gone', code: 'not_found' }, 404);
+    expect(title()).toBeNull();
+    expect(box.textContent).not.toContain('Nobody');
   });
 });
 
