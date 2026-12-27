@@ -60,7 +60,10 @@ export default defineConfig({
           if (
             id.includes('/node_modules/react-dom/') ||
             id.includes('/node_modules/react/') ||
-            id.includes('/node_modules/scheduler/')
+            id.includes('/node_modules/scheduler/') ||
+            // Every component uses it, and so do the charts. Left alone, it lands in their file and
+            // each start loads all of them.
+            id.includes('/node_modules/clsx/')
           ) {
             return 'vendor-react';
           }
