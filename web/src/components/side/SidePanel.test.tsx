@@ -240,6 +240,7 @@ describe('the queue', () => {
       'Add to playlist',
       'Save to Liked Songs',
       'Remove from queue',
+      'Go to radio',
       'Go to Frank Ocean',
       'Go to Blonde',
       'Open in Spotify',

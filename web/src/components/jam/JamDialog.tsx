@@ -1,5 +1,6 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useRef, type CSSProperties, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useMatches } from '@/components/jam/useMatches';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
@@ -17,6 +18,7 @@ export function JamDialog({
   children: ReactNode;
 }) {
   const isPhone = useMatches('(max-width: 639px)');
+  const opener = useRef<HTMLElement | null>(null);
   const isCalm = useReducedMotion();
   const hidden = isCalm
     ? { opacity: 0 }
@@ -48,8 +50,17 @@ export function JamDialog({
                 // A key that is still held down must not press the first button.
                 onOpenAutoFocus={(event) => {
                   event.preventDefault();
+                  opener.current =
+                    document.activeElement instanceof HTMLElement ? document.activeElement : null;
                   const content = event.currentTarget as HTMLElement;
                   (content.querySelector<HTMLElement>('[data-autofocus]') ?? content).focus();
+                }}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  if (document.activeElement === document.body && opener.current?.isConnected) {
+                    opener.current.focus({ preventScroll: true });
+                  }
+                  opener.current = null;
                 }}
               >
                 <motion.div
@@ -78,3 +89,19 @@ export function JamDialog({
 
 export const JAM_DIALOG_TITLE =
   'font-display text-[28px] leading-[1.1] font-bold tracking-[-0.04em] text-balance break-words text-white sm:text-[32px]';
+
+export function JamDialogHeader({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 pt-5 pr-3 pl-6">
+      <Dialog.Title className="font-display text-[22px] font-bold tracking-[-0.03em] text-white">
+        {children}
+      </Dialog.Title>
+      <Dialog.Close
+        aria-label="Close"
+        className="tactile-press inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
+      >
+        <X className="h-5 w-5" />
+      </Dialog.Close>
+    </div>
+  );
+}

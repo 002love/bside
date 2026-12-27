@@ -21,7 +21,7 @@ export type NavKey =
 export type LibraryKey = 'library' | 'library-playlists' | 'library-albums' | 'library-artists';
 
 /** Pages about one thing. Which one is in `thingUri`. */
-export type ThingKey = 'artist' | 'album' | 'playlist';
+export type ThingKey = 'artist' | 'album' | 'playlist' | 'radio';
 
 /**
  * Extracts a guest Party Queue room code from `/party/:code` (returns null for `/party` or other routes).
@@ -52,6 +52,8 @@ export interface AppRouteState {
 
 export interface UseAppRouterResult extends AppRouteState {
   navigateTab: (tab: NavKey) => void;
+  /** Replaces the room with Home if this visit is still current when the request finishes. */
+  returnHomeFromRoom: () => void;
   /** Goes to what friends played from a playlist, for the ones Spotify does not show. */
   navigatePlaylist: (contextUri: string) => void;
   /** The same instead of the page one is on, so that going back does not end up there again. */
@@ -91,6 +93,7 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   artist: '/artist',
   album: '/album',
   playlist: '/playlist',
+  radio: '/radio',
 };
 
 const TAB_TITLES: Record<NavKey, string> = {
@@ -112,6 +115,7 @@ const TAB_TITLES: Record<NavKey, string> = {
   artist: 'Artist — bside',
   album: 'Album — bside',
   playlist: 'Playlist — bside',
+  radio: 'Radio — bside',
 };
 
 const PATH_TO_TAB: Record<string, NavKey> = {
@@ -137,11 +141,16 @@ const PATH_TO_TAB: Record<string, NavKey> = {
 
 const THING_PATH = /^\/(artist|album|playlist)\/([A-Za-z0-9]+)$/;
 const THING_URI = /^spotify:(artist|album|playlist):([A-Za-z0-9]+)$/;
+const STATION_URI = /^spotify:station:(track|playlist):([A-Za-z0-9]+)$/;
+const STATION_PATH = /^\/radio\/(track|playlist)\/([A-Za-z0-9]+)$/;
 const LIKED_SONGS_ID = 'liked';
 
 /** `/album/<id>` to its page and Spotify address. */
 function thingFromPath(rawPathname: string): { key: ThingKey; uri: string } | null {
-  const match = THING_PATH.exec(rawPathname.replace(/\/+$/, ''));
+  const path = rawPathname.replace(/\/+$/, '');
+  const station = STATION_PATH.exec(path);
+  if (station) return { key: 'radio', uri: `spotify:station:${station[1]}:${station[2]}` };
+  const match = THING_PATH.exec(path);
   if (!match) return null;
   const key = match[1] as ThingKey;
   const isLiked = key === 'playlist' && match[2] === LIKED_SONGS_ID;
@@ -150,12 +159,15 @@ function thingFromPath(rawPathname: string): { key: ThingKey; uri: string } | nu
 
 /** Which page shows `uri`, if there is one. */
 export function thingKeyOf(uri: string): ThingKey | null {
+  if (STATION_URI.test(uri)) return 'radio';
   if (uri === LIKED_SONGS_URI) return 'playlist';
   return (THING_URI.exec(uri)?.[1] as ThingKey | undefined) ?? null;
 }
 
 function thingPath(uri: string): string | null {
   if (uri === LIKED_SONGS_URI) return `/playlist/${LIKED_SONGS_ID}`;
+  const station = STATION_URI.exec(uri);
+  if (station) return `/radio/${station[1]}/${station[2]}`;
   const match = THING_URI.exec(uri);
   return match ? `/${match[1]}/${match[2]}` : null;
 }
@@ -380,6 +392,15 @@ export function useAppRouter(): UseAppRouterResult {
     [replaceRoute],
   );
 
+  const returnHomeFromRoom = useCallback(() => {
+    if (stepsRef.current.key !== steps.key) return;
+    replaceRoute((prev) =>
+      prev.activeTab === 'jam' || prev.activeTab === 'party'
+        ? { ...NO_DETAILS, activeTab: 'home' }
+        : prev,
+    );
+  }, [replaceRoute, steps.key]);
+
   const navigateThing = useCallback(
     (uri: string) => {
       const key = thingKeyOf(uri);
@@ -433,6 +454,7 @@ export function useAppRouter(): UseAppRouterResult {
     thingUri: route.thingUri,
     searchText: route.searchText,
     navigateTab,
+    returnHomeFromRoom,
     navigatePlaylist,
     replaceWithPlaylist,
     navigateFriend,

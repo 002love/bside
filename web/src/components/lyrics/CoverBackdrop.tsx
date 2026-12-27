@@ -39,6 +39,7 @@ export function CoverBackdrop({
   const field = isDj ? 'var(--bg-canvas)' : palette.field;
   const { background } = useLyricsPrefs();
   const stage = useMoodStage();
+  const movesAnyway = stage?.movesAnyway || undefined;
   const isGradient = background === 'gradient';
   const glow = useCoverGlow(isGradient ? coverUrl : null);
   const flare = useCoverGlow(isGradient && stage?.isMoving ? coverUrl : null, true);
@@ -74,7 +75,7 @@ export function CoverBackdrop({
           {/* Small, and stretched: there is nothing sharp in it, and WebKit keeps every layer in the size
               it has here. In the size of the screen they take over 100 MB. */}
           <div className="absolute top-0 left-0 h-1/4 w-1/4 origin-top-left scale-[4]">
-            <div ref={driftPart} className="glow-drift absolute inset-[-16%]">
+            <div ref={driftPart} data-moves={movesAnyway} className="glow-drift absolute inset-[-16%]">
               <CrossfadeImage src={glow} alt="" fallback={null} />
               {/* A layer of its own, or a flash would paint everything in here again for every frame. */}
               <div ref={flarePart} className="absolute inset-0 opacity-0 will-change-[opacity]">
@@ -82,7 +83,7 @@ export function CoverBackdrop({
               </div>
             </div>
             <div ref={liftRef} className="absolute inset-0" style={{ opacity: LIFT_OPACITY }}>
-              <div ref={driftPart} className="glow-drift-back absolute inset-[-35%]">
+              <div ref={driftPart} data-moves={movesAnyway} className="glow-drift-back absolute inset-[-35%]">
                 <CrossfadeImage src={glow} alt="" fallback={null} />
               </div>
             </div>

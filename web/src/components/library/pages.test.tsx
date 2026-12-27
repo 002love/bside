@@ -7,6 +7,7 @@ import { ArtistPage } from '@/components/library/ArtistPage';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
+import { RadioPage } from '@/components/library/RadioPage';
 import { SongList } from '@/components/library/SongList';
 import { StageContext } from '@/components/library/stage';
 import { testSong } from '@/components/library/testSongs';
@@ -206,6 +207,7 @@ describe('SongList', () => {
       'Add to queue',
       'Add to playlist',
       'Save to Liked Songs',
+      'Go to radio',
       'Go to Artist A',
       'Open in Spotify',
       'Copy Spotify link',
@@ -368,6 +370,7 @@ describe('the menu of a song', () => {
     await show(<Anywhere />);
     await fire(box.querySelector('button')!, 'contextmenu');
     expect(menuLabels().filter((label) => label?.startsWith('Go to'))).toEqual([
+      'Go to radio',
       'Go to a',
       'Go to b',
       'Go to c',
@@ -379,6 +382,30 @@ describe('the menu of a song', () => {
     await fire(box.querySelector('button')!, 'contextmenu');
     expect(menuLabels()).toEqual(expect.arrayContaining(['Play', 'Add to queue']));
     expect(menuLabels().filter((label) => label?.startsWith('Go to'))).toEqual([]);
+  });
+});
+
+describe('RadioPage', () => {
+  it('opens the station without interrupting playback and plays a song in that station', async () => {
+    const uri = 'spotify:station:track:1';
+    await show(<SongList songs={[testSong('1')]} contextUri={null} layout="short" />);
+    await fire(rows()[0], 'contextmenu');
+    const radio = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (el) => el.textContent === 'Go to radio',
+    )!;
+    await fire(radio, 'click');
+    expect(open).toHaveBeenCalledWith(uri);
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ name: 'Song 1 Radio', image_url: null, songs: [testSong('2')] }),
+    );
+    await show(<RadioPage uri={uri} />);
+    expect(box.querySelector('h1')?.textContent).toBe('Song 1 Radio');
+    expect(player.play).not.toHaveBeenCalled();
+    await fire(rows()[0], 'dblclick');
+    expect(player.play).toHaveBeenCalledExactlyOnceWith({
+      context_uri: uri,
+      skip_to_uri: 'spotify:track:2',
+    });
   });
 });
 

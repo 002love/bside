@@ -334,3 +334,56 @@ describe('PlayerSettings', () => {
     expect(activate).toHaveBeenCalledOnce();
   });
 });
+
+describe('Equalizer', () => {
+  function ready(enabled = true) {
+    const status = baseSnapshot({ phase: 'ready', has_key: true, eq_status: 'routed' });
+    status.settings.equalizer = { enabled, bands: Array(10).fill(0) };
+    return status;
+  }
+
+  it('bypasses exclusive output and hides the EQ on unsupported players', async () => {
+    const status = ready();
+    status.settings.exclusive = true;
+    mockUseSoloist.mockReturnValue(makeHook({ status }));
+    await act(async () => root.render(<PlayerSettings />));
+    expect(container.textContent).toContain('Turn off “Only bside');
+    expect(container.querySelector('[aria-label="60 Hz"]')).toBeNull();
+    mockUseSoloist.mockReturnValue(makeHook({ status: { ...status, eq_status: 'unsupported' } }));
+    await act(async () => root.render(<PlayerSettings />));
+    expect(container.textContent).not.toContain('Equalizer');
+  });
+
+  it('edits a band with the keyboard, saves a named curve and resets it', async () => {
+    const status = ready();
+    const updateSettings = vi.fn(async (patch) => {
+      Object.assign(status.settings, patch);
+      return true;
+    });
+    mockUseSoloist.mockReturnValue(makeHook({ status, updateSettings }));
+    const render = () => act(async () => root.render(<PlayerSettings />));
+    await render();
+    expect(container.querySelectorAll('[role=slider][aria-orientation=vertical]')).toHaveLength(10);
+    const bass = container.querySelector('[aria-label="60 Hz"]')!;
+    await act(async () => {
+      bass.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    await render();
+    expect(bass.getAttribute('aria-valuenow')).toBe('12');
+    const click = (text: string) => act(async () => {
+      [...container.querySelectorAll('button')].find((b) => b.textContent === text)!.click();
+    });
+    await click('Save as preset');
+    const input = container.querySelector('input[aria-label="Preset name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Car');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Save');
+    await render();
+    expect(status.settings.equalizer_presets?.Car[0]).toBe(120);
+    await click('Reset');
+    expect(status.settings.equalizer?.bands).toEqual(Array(10).fill(0));
+    expect(status.settings.equalizer_presets?.Car[0]).toBe(120);
+  });
+});

@@ -7,6 +7,8 @@
 //! updates for lyrics, beat-sync effects, and Jam.
 
 pub mod audio_devices;
+#[cfg(all(feature = "desktop-eq", any(target_os = "linux", target_os = "macos")))]
+mod equalizer;
 pub mod install;
 pub mod media;
 pub mod owned;
@@ -74,8 +76,44 @@ pub const CACHE_LIMITS_MB: [u32; 6] = [256, 512, 1024, 2048, 5120, 10240];
 const DEFAULT_CACHE_LIMIT_MB: u32 = 512;
 const DEMO_CACHE_BYTES: u64 = 214 * 1024 * 1024;
 
+/// Ten gains in tenths of a decibel. Keep the saved curve when bypassed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct EqSettings {
+    pub enabled: bool,
+    pub bands: [i16; 10],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqStatus {
+    #[default]
+    Unsupported,
+    Direct,
+    Waiting,
+    Routed,
+    Failed,
+}
+
+impl EqStatus {
+    fn initial() -> Self {
+        #[cfg(all(feature = "desktop-eq", target_os = "macos"))]
+        if equalizer::available() {
+            return Self::Direct;
+        }
+        if cfg!(all(feature = "desktop-eq", target_os = "linux")) {
+            Self::Direct
+        } else {
+            Self::Unsupported
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SoloistSettings {
+    #[serde(default)]
+    pub equalizer: EqSettings,
+    #[serde(default)]
+    pub equalizer_presets: std::collections::BTreeMap<String, [i16; 10]>,
     #[serde(default)]
     pub enabled: bool,
     #[serde(default = "default_device_name")]
@@ -98,6 +136,8 @@ pub struct SoloistSettings {
 impl Default for SoloistSettings {
     fn default() -> Self {
         Self {
+            equalizer: EqSettings::default(),
+            equalizer_presets: Default::default(),
             enabled: false,
             device_name: default_device_name(),
             quality: AudioQuality::VeryHigh,
@@ -112,6 +152,8 @@ impl Default for SoloistSettings {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SoloistSettingsPatch {
+    pub equalizer: Option<EqSettings>,
+    pub equalizer_presets: Option<std::collections::BTreeMap<String, [i16; 10]>>,
     pub enabled: Option<bool>,
     pub device_name: Option<String>,
     pub quality: Option<AudioQuality>,
@@ -202,6 +244,8 @@ pub struct SoloistStateSnapshot {
     pub phase: SoloistPhase,
     pub pairing_mode: Option<String>,
     pub settings: SoloistSettings,
+    #[serde(default)]
+    pub eq_status: EqStatus,
     pub device_id: Option<String>,
     pub version: Option<String>,
     pub expires_at: Option<u64>,
@@ -226,6 +270,7 @@ impl SoloistStateSnapshot {
             phase: SoloistPhase::Disabled,
             pairing_mode: None,
             settings: SoloistSettings::default(),
+            eq_status: EqStatus::Unsupported,
             device_id: None,
             version: None,
             expires_at: None,
@@ -299,6 +344,7 @@ impl SoloistManager {
             phase,
             pairing_mode: None,
             settings,
+            eq_status: EqStatus::initial(),
             device_id: read_device_id(&soloist_data_dir(&root_dir)),
             version: None,
             expires_at: None,
@@ -768,9 +814,21 @@ impl SoloistManager {
         patch: SoloistSettingsPatch,
     ) -> Result<SoloistStateSnapshot> {
         let _guard = self.lifecycle.lock().await;
-        let (prev, next, has_key, supported) = {
+        let (prev, next, has_key, supported, attach_eq) = {
             let mut s = self.state.write().await;
             let prev = s.settings.clone();
+            if let Some(presets) = patch.equalizer_presets {
+                ensure!(presets.len() <= 64 && presets.keys().all(|name|
+                    !name.trim().is_empty() && name.chars().count() <= 48
+                ), "Choose up to 64 presets with names of 1 to 48 characters.");
+                s.settings.equalizer_presets = presets.into_iter()
+                    .map(|(name, bands)| (name, bands.map(|gain| gain.clamp(-120, 120))))
+                    .collect();
+            }
+            if let Some(mut eq) = patch.equalizer {
+                eq.bands = eq.bands.map(|gain| gain.clamp(-120, 120));
+                s.settings.equalizer = eq;
+            }
             if let Some(enabled) = patch.enabled {
                 s.settings.enabled = enabled;
             }
@@ -799,8 +857,20 @@ impl SoloistManager {
             {
                 s.settings.cache_limit_mb = limit;
             }
+            let attach_eq = cfg!(all(feature = "desktop-eq", target_os = "linux"))
+                && !prev.equalizer.enabled
+                && s.settings.equalizer.enabled
+                && !s.settings.exclusive
+                && matches!(s.eq_status, EqStatus::Direct | EqStatus::Failed);
+            if attach_eq
+                || prev.audio_device != s.settings.audio_device
+                || prev.exclusive != s.settings.exclusive
+                || !s.settings.enabled
+            {
+                s.eq_status = if self.demo { EqStatus::Routed } else { EqStatus::initial() };
+            }
             self.state_tx.send_replace(s.clone());
-            (prev, s.settings.clone(), s.has_key, s.supported)
+            (prev, s.settings.clone(), s.has_key, s.supported, attach_eq)
         };
 
         if self.demo {
@@ -854,7 +924,8 @@ impl SoloistManager {
             return Ok(self.snapshot().await);
         }
 
-        let needs_restart = !prev.enabled
+        let needs_restart = attach_eq
+            || !prev.enabled
             || prev.device_name != next.device_name
             || prev.audio_device != next.audio_device
             || prev.exclusive != next.exclusive
@@ -1101,6 +1172,7 @@ impl SoloistManager {
         if !self.closing.load(Ordering::SeqCst) {
             self.mutate(|s| {
                 if s.supported && s.settings.enabled && s.has_key {
+                    s.eq_status = EqStatus::initial();
                     s.phase = SoloistPhase::Starting;
                     s.playback = SoloistPlaybackSnapshot::default();
                 }
@@ -1596,6 +1668,14 @@ impl SoloistManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(all(feature = "desktop-eq", any(target_os = "linux", target_os = "macos")))]
+        let mut audio = {
+            let failed = self.state.read().await.eq_status == EqStatus::Failed;
+            equalizer::AudioRoute::prepare(&settings, failed).await
+        };
+        #[cfg(all(feature = "desktop-eq", any(target_os = "linux", target_os = "macos")))]
+        audio.output(&mut command, &settings);
+        #[cfg(not(all(feature = "desktop-eq", any(target_os = "linux", target_os = "macos"))))]
         if let Some(audio_dev) = settings.audio_device.as_deref() {
             command.args(["--audio-device", audio_dev]);
         }
@@ -1730,6 +1810,42 @@ impl SoloistManager {
         device_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let quality_poke = Arc::clone(&self.quality_poke);
 
+        // A failed PipeWire graph needs a fresh child on the ordinary output.
+        // On macOS dropping the tap restores the original output by itself.
+        #[cfg(all(feature = "desktop-eq", any(target_os = "linux", target_os = "macos")))]
+        let monitor_audio = {
+            let pid = child.id().context("The player has already stopped.")?;
+            let mut changes = self.subscribe();
+            async move {
+                loop {
+                    let (status, restart, old) = {
+                        let snap = changes.borrow_and_update();
+                        let pb = &snap.playback;
+                        let (status, restart) = audio.refresh(
+                            pid,
+                            &snap.settings,
+                            pb.is_active && (pb.is_playing || pb.is_buffering),
+                            pb.volume_percent,
+                        );
+                        (status, restart, snap.eq_status)
+                    };
+                    if old != status && old != EqStatus::Unsupported {
+                        self.mutate(|s| s.eq_status = status).await;
+                    }
+                    if restart {
+                        return;
+                    }
+                    tokio::select! {
+                        _ = changes.changed() => {},
+                        _ = tokio::time::sleep(Duration::from_millis(400)), if matches!(status, EqStatus::Routed | EqStatus::Waiting) => {},
+                    }
+                }
+            }
+        };
+        #[cfg(not(all(feature = "desktop-eq", any(target_os = "linux", target_os = "macos"))))]
+        let monitor_audio = std::future::pending::<()>();
+        tokio::pin!(monitor_audio);
+
         // Request initial auth state right away.
         let _ = protocol::send_command(&mut socket, json!({"command": "get_auth_state"})).await;
 
@@ -1753,6 +1869,7 @@ impl SoloistManager {
             }
             tokio::select! {
                 _ = stopped.changed() => break Ok(ChildOutcome::Stopped),
+                _ = &mut monitor_audio => break Ok(ChildOutcome::Restart),
                 saved = async { saving_quality.as_mut().expect("checked").await }, if saving_quality.is_some() => {
                     saving_quality = None;
                     quality_synced = saved.unwrap_or(false);
@@ -2376,6 +2493,8 @@ fn demo_state() -> SoloistStateSnapshot {
     let now = install::now();
     let expires_at = now + 87 * install::DAY;
     let settings = SoloistSettings {
+        equalizer: EqSettings::default(),
+        equalizer_presets: Default::default(),
         enabled: true,
         device_name: "bside (MacBook Pro)".to_string(),
         quality: AudioQuality::Lossless,
@@ -2395,6 +2514,7 @@ fn demo_state() -> SoloistStateSnapshot {
         phase: SoloistPhase::Ready,
         pairing_mode: None,
         settings,
+        eq_status: EqStatus::Routed,
         device_id: Some("demo-soloist-device".to_string()),
         version: Some("2.1.1".to_string()),
         expires_at: Some(expires_at),
@@ -2475,6 +2595,23 @@ fn demo_stream_for(quality: AudioQuality) -> StreamInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn equalizer_settings_survive_reopening_and_old_settings_start_flat() {
+        let old: SoloistSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.equalizer, EqSettings::default());
+        let (dir, manager) = turned_off_with_a_key();
+        let patch = serde_json::from_value(json!({
+            "equalizer": {"enabled": true, "bands": [150,-130,0,0,0,0,0,0,0,0]},
+            "equalizer_presets": {"Car": [10,0,0,0,0,0,0,0,0,0]}
+        })).unwrap();
+        manager.update_settings(patch).await.unwrap();
+        let settings = load_settings(&dir.join("history.db"));
+        assert!(settings.equalizer.enabled);
+        assert_eq!(&settings.equalizer.bands[..2], &[120,-120]);
+        assert_eq!(settings.equalizer_presets["Car"][0], 10);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn the_output_goes_back_to_the_system_default() {

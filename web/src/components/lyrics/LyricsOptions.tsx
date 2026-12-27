@@ -7,6 +7,7 @@ import {
   stepTiming,
   updateLyricsPrefs,
   useLyricsPrefs,
+  useSongMoves,
   type LyricsAlign,
   type LyricsBackground,
   type LyricsLayout,
@@ -26,7 +27,7 @@ const BACKGROUNDS = [
   { value: 'black', label: 'Black' },
 ] as const satisfies readonly { value: LyricsBackground; label: string }[];
 
-const MOODS = [
+const MOVES = [
   { value: 'full', label: 'Full' },
   { value: 'calm', label: 'Calm' },
   { value: 'off', label: 'Off' },
@@ -60,6 +61,8 @@ export function LyricsOptions({
   className?: string;
 }) {
   const prefs = useLyricsPrefs();
+  const moves = useSongMoves();
+  const isLeftOut = prefs.moves === null && moves === 'off';
   return (
     <SettingsGroup className={className}>
       <Pick<LyricsLook>
@@ -76,10 +79,16 @@ export function LyricsOptions({
       />
       <Pick<SongMood>
         label="Moves with the song"
-        value={prefs.mood}
-        options={MOODS}
-        onChange={(mood) => updateLyricsPrefs({ mood })}
-      />
+        value={moves}
+        options={MOVES}
+        onChange={(choice) => updateLyricsPrefs({ moves: choice })}
+      >
+        {isLeftOut && (
+          <p className="text-[13.5px] leading-snug text-[var(--ink-secondary)]">
+            Your device asks for less motion, so this is off until you choose.
+          </p>
+        )}
+      </Pick>
       {hasLayout && (
         <Pick<LyricsLayout>
           label="Show"

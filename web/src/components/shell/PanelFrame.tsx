@@ -25,7 +25,7 @@ export interface PanelFrameProps {
   onCloseLeft: () => void;
   /** The panel on the right, next to the page. */
   right: ReactNode;
-  /** The same over the page, or over the fullscreen player. */
+  /** The same over the page. */
   rightOver: ReactNode;
   onCloseRight: () => void;
   /** Above the page: the bar of a phone, the search field. */

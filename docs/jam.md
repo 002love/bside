@@ -38,7 +38,7 @@ Songs that somebody adds to the queue of their Spotify app show up there as well
 
 ## On a phone, or without bside
 
-The same link opens a page in the browser. It shows what plays and what comes next, and you can add songs there. **Music does not play on that page.**
+If your friends are nearby, open the three dots in the Jam and choose **Show QR code**. Scanning it opens the same link as **Invite**. The page shows what plays and what comes next, and you can add songs there. **Music does not play on that page.**
 
 ## When something is different for you
 

@@ -602,6 +602,9 @@ fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, Servi
     let (members, collaborator_count) = parse_collaborators(playlist);
     Ok(PlaylistDetails {
         is_saved: card.is_own || at(playlist, "/following") == true,
+        // Blend members can switch transitions without being able to edit Spotify's list.
+        // Confirm their changes against the Mix state, as a signal can be silently ignored.
+        can_mix: card.is_blend || at(playlist, "/currentUserCapabilities/canMixPlaylist") == true,
         card,
         description: text(playlist, "/description").map(plain_text),
         owner_image_url: largest_picture(at(playlist, "/ownerV2/data/avatar/sources")),
@@ -611,7 +614,6 @@ fn parse_playlist(data: &Value, username: &str) -> Result<PlaylistDetails, Servi
         collaborators: members,
         collaborator_count,
         is_mixed: None,
-        can_mix: at(playlist, "/currentUserCapabilities/canMixPlaylist") == true,
     })
 }
 
@@ -1076,6 +1078,10 @@ mod tests {
         let mut data = sample(include_str!("samples/playlist.json"));
         let can_mix = |data: &Value| parse_playlist(data, "sam").expect("playlist").can_mix;
         assert!(!can_mix(&data));
+        data["playlistV2"]["format"] = json!("blend");
+        assert!(can_mix(&data));
+        assert!(!parse_playlist(&data, "someone").unwrap().card.can_edit);
+        data["playlistV2"]["format"] = json!("ordinary");
         data["playlistV2"]["currentUserCapabilities"]["canMixPlaylist"] = json!(true);
         assert!(can_mix(&data));
     }

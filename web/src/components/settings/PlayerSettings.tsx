@@ -9,6 +9,7 @@ import {
   SettingsSection,
   SettingsSwitchRow,
 } from '@/components/settings/primitives';
+import { EqualizerSettings } from './EqualizerSettings';
 import { PlayerStage } from '@/components/settings/PlayerStage';
 import { SettingsScene } from '@/components/settings/SettingsScene';
 import { TEXT_INPUT_CLASS, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
@@ -390,6 +391,14 @@ function PlayerControls({
             />
           }
         />
+
+        {status.eq_status && status.eq_status !== 'unsupported' && settings.equalizer && (
+          <EqualizerSettings
+            status={status}
+            value={settings.equalizer}
+            update={soloist.updateSettings}
+          />
+        )}
 
         <SettingsRow
           label="Speakers"

@@ -49,7 +49,7 @@ export const SidePanel = memo(function SidePanel({
       onValueChange={(value) => onTabChange(value as SideTab)}
       className="flex h-full min-h-0 flex-col bg-[var(--bg-rail)] text-[14px] select-none"
     >
-      <div className="flex h-[58px] shrink-0 items-center px-4">
+      <div className="flex h-[58px] shrink-0 items-center px-4 transition-opacity duration-500 in-data-quiet:opacity-0">
         <Tabs.List aria-label="Queue, friends and history" className="flex gap-4">
           {TABS.map(({ value, label }) => (
             <Tabs.Trigger

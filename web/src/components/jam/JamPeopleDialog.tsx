@@ -1,6 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
-import { JamDialog } from '@/components/jam/JamDialog';
+import { JamDialog, JamDialogHeader } from '@/components/jam/JamDialog';
 import { personKey, seatPeople } from '@/components/jam/rim';
 import { UserAvatar } from '@/components/UserAvatar';
 import { syncLabel } from '@/lib/jamApi';
@@ -27,17 +26,7 @@ export function JamPeopleDialog({
   const { shown } = seatPeople(people, people.length);
   return (
     <JamDialog open={open} onClose={onClose}>
-      <div className="flex items-center justify-between gap-3 pt-5 pr-3 pl-6">
-        <Dialog.Title className="font-display text-[22px] font-bold tracking-[-0.03em] text-white">
-          In this Jam
-        </Dialog.Title>
-        <Dialog.Close
-          aria-label="Close"
-          className="tactile-press inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none"
-        >
-          <X className="h-5 w-5" />
-        </Dialog.Close>
-      </div>
+      <JamDialogHeader>In this Jam</JamDialogHeader>
       <Dialog.Description className="sr-only">Everyone who is here right now</Dialog.Description>
       <ul className="px-6 pt-2 pb-5">
         {shown.map((person, index) => {

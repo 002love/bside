@@ -169,7 +169,7 @@ describe('what the next songs come from', () => {
     const liked = context('spotify:user:robin:collection', 'liked_songs', null);
     expect(playsFrom(liked)).toEqual({ name: 'Liked Songs', uri: liked.uri });
     const radio = context('spotify:station:track:abc', 'station', 'Nights Radio');
-    expect(playsFrom(radio)).toEqual({ name: 'Nights Radio', uri: null });
+    expect(playsFrom(radio)).toEqual({ name: 'Nights Radio', uri: radio.uri });
   });
 
   it('is nothing for a song on its own, and without a name', () => {
