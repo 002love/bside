@@ -159,7 +159,11 @@ function useListenAlongCore(
 
   const applyState = useCallback((next: ListenAlongState) => {
     if (!mountedRef.current) return;
-    const serialized = JSON.stringify(next);
+    const serialized = JSON.stringify({
+      ...next,
+      updated_at_ms: 0,
+      drift_ms: next.drift_ms == null ? null : Math.round(next.drift_ms / 100),
+    });
     if (serialized === lastStateJsonRef.current) {
       setLoading(false);
       return;

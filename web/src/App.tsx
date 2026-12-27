@@ -992,10 +992,21 @@ function AppShell() {
     [selfUri, refreshTick, handleOpenUri, showRebuilt, leaveThing],
   );
 
-  const otherFriends = useMemo(
-    () => (live.snapshot?.friends ?? []).filter((f) => !f.is_self && f.user_uri !== selfUri),
-    [live.snapshot, selfUri],
-  );
+  const otherFriendsCacheRef = useRef<{ key: string; list: LiveFriendItem[] }>({
+    key: '',
+    list: [],
+  });
+  const otherFriends = useMemo(() => {
+    const filtered = (live.snapshot?.friends ?? []).filter(
+      (f) => !f.is_self && f.user_uri !== selfUri,
+    );
+    const key = JSON.stringify(filtered);
+    if (key === otherFriendsCacheRef.current.key) {
+      return otherFriendsCacheRef.current.list;
+    }
+    otherFriendsCacheRef.current = { key, list: filtered };
+    return filtered;
+  }, [live.snapshot, selfUri]);
   const playingFriends = useMemo(() => otherFriends.filter((f) => f.playing), [otherFriends]);
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
@@ -1201,13 +1212,27 @@ function AppShell() {
     />
   );
 
-  const arrows = { canGoBack, canGoForward, onBack: goBack, onForward: goForward };
-  const search = {
-    text: searchText,
-    onSearch: navigateSearch,
-    isWanted: isSearchWanted,
-    onFocused: handleSearchFocused,
-  };
+  const arrows = useMemo(
+    () => ({ canGoBack, canGoForward, onBack: goBack, onForward: goForward }),
+    [canGoBack, canGoForward, goBack, goForward],
+  );
+  const search = useMemo(
+    () => ({
+      text: searchText,
+      onSearch: navigateSearch,
+      isWanted: isSearchWanted,
+      onFocused: handleSearchFocused,
+    }),
+    [searchText, navigateSearch, isSearchWanted, handleSearchFocused],
+  );
+  const handleOpenJamLink = useCallback((link: string | null) => setJamInvite({ link }), []);
+  const handleCloseOnboarding = useCallback(() => setOnboardingOpen(false), []);
+  const handleSetupPlayerFromOnboarding = useCallback(() => {
+    setOnboardingOpen(false);
+    handleOpenPlayerSettings();
+  }, [handleOpenPlayerSettings]);
+  const handleCloseJamDoor = useCallback(() => closeJamDoor(), [closeJamDoor]);
+  const handleCloseDownload = useCallback(() => setDownloadOpen(false), []);
   const topRow = () => (
     <TopRow
       activeTab={activeTab}
@@ -1303,7 +1328,11 @@ function AppShell() {
       {isDjPage && <DjPage />}
 
       {(isLibraryKey(activeTab) || activeTab === 'search' || (thingUri !== null && !isDjPage)) && (
-        <PagePlace key={thingUri ?? activeTab} stepKey={stepKey} subject={shownSearch}>
+        <PagePlace
+          key={thingUri ?? (isLibraryKey(activeTab) ? 'library' : activeTab)}
+          stepKey={stepKey}
+          subject={shownSearch}
+        >
           {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
           {activeTab === 'search' && <SearchPage text={shownSearch} />}
           {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
@@ -1462,7 +1491,7 @@ function AppShell() {
             <JamTab
               jam={jam}
               profile={visibleAccountProfile}
-              onOpenLink={(link) => setJamInvite({ link })}
+              onOpenLink={handleOpenJamLink}
               onOpenPlayerSettings={handleOpenPlayerSettings}
             />
           </PageTransition>
@@ -1649,11 +1678,8 @@ function AppShell() {
                 snapshot={live.snapshot}
                 hasArchive={friends.length > 0}
                 onConnected={handleSpotifyConnected}
-                onClose={() => setOnboardingOpen(false)}
-                onSetupPlayer={() => {
-                  setOnboardingOpen(false);
-                  handleOpenPlayerSettings();
-                }}
+                onClose={handleCloseOnboarding}
+                onSetupPlayer={handleSetupPlayerFromOnboarding}
               />
             </Suspense>
           )}
@@ -1676,7 +1702,7 @@ function AppShell() {
                 isBlocked={jamDoorBlocked}
                 onInvite={setJamInvite}
                 onEnter={enterJam}
-                onClose={() => closeJamDoor()}
+                onClose={handleCloseJamDoor}
               />
             </Suspense>
           )}
@@ -1693,7 +1719,7 @@ function AppShell() {
             <Suspense fallback={null}>
               <DownloadDialog
                 open={publicDemo === true && downloadOpen}
-                onClose={() => setDownloadOpen(false)}
+                onClose={handleCloseDownload}
               />
             </Suspense>
           )}

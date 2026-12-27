@@ -24,6 +24,13 @@ function isLiveSnapshot(value: unknown): value is LiveSnapshot {
   );
 }
 
+function serializeStructuralLiveSnapshot(snapshot: LiveSnapshot): string {
+  return JSON.stringify({
+    ...snapshot,
+    updated_at_ms: null,
+  });
+}
+
 export function useLiveFeed({
   onHistoryAdded,
 }: {
@@ -37,16 +44,14 @@ export function useLiveFeed({
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [polling, setPolling] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
   const fallbackTimerRef = useRef<number | null>(null);
   const snapshotJsonRef = useRef<string | null>(null);
 
-  const commitSnapshot = useCallback((next: LiveSnapshot, rawJson?: string) => {
-    const serialized = rawJson ?? JSON.stringify(next);
+  const commitSnapshot = useCallback((next: LiveSnapshot) => {
+    const serialized = serializeStructuralLiveSnapshot(next);
     if (serialized === snapshotJsonRef.current) return;
     snapshotJsonRef.current = serialized;
     setSnapshot(next);
-    setNow(Date.now());
   }, []);
 
   const fetchSnapshot = useCallback(async () => {
@@ -155,6 +160,8 @@ export function useLiveFeed({
         : snapshot,
     [isGone, snapshot],
   );
+
+  const now = snapshot?.updated_at_ms ?? 0;
 
   return useMemo(
     () => ({ snapshot: known, loading, polling, now, pollNow }),

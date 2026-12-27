@@ -52,7 +52,10 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
   const stateJsonRef = useRef<string | null>(null);
 
   const commitState = useCallback((next: PartyHostState) => {
-    const serialized = JSON.stringify(next);
+    const serialized = JSON.stringify({
+      ...next,
+      updated_at_ms: 0,
+    });
     if (serialized === stateJsonRef.current) return;
     stateJsonRef.current = serialized;
     setState(next);
