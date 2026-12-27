@@ -592,8 +592,9 @@ mod tests {
         db.conn
             .execute_batch(
                 "DROP VIEW listens;
+                 DROP INDEX IF EXISTS idx_listen_events_user_track_nonskipped_time;
                  ALTER TABLE listen_events DROP COLUMN imported;
-                 DELETE FROM schema_meta WHERE key = 'listen_events_imported';",
+                 DELETE FROM schema_meta WHERE key IN ('listen_events_imported', 'dashboard_read_indexes_v4');",
             )
             .expect("back to the old schema");
 

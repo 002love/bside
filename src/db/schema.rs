@@ -37,6 +37,7 @@ const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
 const REPAIR_V7_KEY: &str = "repair_v7_voice_clips_and_verdicts";
 const READ_INDEXES_KEY: &str = "dashboard_read_indexes_v2";
 const READ_INDEXES_V3_KEY: &str = "dashboard_read_indexes_v3";
+const READ_INDEXES_V4_KEY: &str = "dashboard_read_indexes_v4";
 const IMPORTED_COLUMN_KEY: &str = "listen_events_imported";
 
 const LISTENS_VIEW_SQL: &str = "
@@ -175,6 +176,26 @@ fn ensure_read_indexes(conn: &Connection) -> Result<()> {
         tx.execute(
             "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
             [READ_INDEXES_V3_KEY],
+        )?;
+        tx.commit()?;
+    }
+
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key = ?1)",
+        [READ_INDEXES_V4_KEY],
+        |row| row.get::<_, bool>(0),
+    )? {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_listen_events_user_track_nonskipped_time
+                ON listen_events(user_id, track_id, played_at_ms, imported, id)
+                WHERE COALESCE(was_skipped, 0) = 0;
+            ",
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [READ_INDEXES_V4_KEY],
         )?;
         tx.commit()?;
     }
