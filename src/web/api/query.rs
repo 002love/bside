@@ -92,7 +92,9 @@ impl CachedBody {
     fn encode<T: Serialize>(value: &T) -> Result<Self> {
         let raw = Bytes::from(serde_json::to_vec(value)?);
         let gzip = if raw.len() >= MIN_GZIP_BYTES {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            // Packed once and kept, so a few more milliseconds are fine. The fastest level makes the
+            // answers up to three times as big, which the way to one's own server has to pay for.
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
             encoder.write_all(&raw)?;
             Some(Bytes::from(encoder.finish()?))
         } else {
