@@ -9,8 +9,8 @@ import {
   usePlayerProgress,
   usePlayerState,
 } from './usePlayer';
+import { useReportedPosition } from './useSongClock';
 import { useSungLine } from './useSungLine';
-import { computeInterpolatedPositionMs } from '@/lib/playerApi';
 import type { PlayerSnapshot, TrackLyrics } from '@/types/player';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -394,16 +394,13 @@ describe('PlayerProvider context split', () => {
 
     function LyricsSyncConsumer() {
       const clockSnapshot = usePlayerClockSnapshot();
-      const positionMs = computeInterpolatedPositionMs(clockSnapshot);
-      const clockAnchor = clockSnapshot
-        ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
-        : '';
+      const { positionMs, positionAt } = useReportedPosition();
       const { activeIndex } = useSungLine(
         lyrics,
         positionMs,
         Boolean(clockSnapshot?.is_playing && !clockSnapshot.is_paused),
         undefined,
-        clockAnchor,
+        positionAt,
       );
       latest.activeIndex = activeIndex;
       return null;

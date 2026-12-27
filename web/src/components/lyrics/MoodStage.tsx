@@ -12,12 +12,8 @@ import {
   type MoodParts,
   type MoodStageHandle,
 } from '@/hooks/useMoodStage';
-import {
-  computeInterpolatedPositionMs,
-  usePlayerClockSnapshot,
-  usePlayerState,
-} from '@/headless';
-import { useSongClock } from '@/hooks/useSongClock';
+import { usePlayerState } from '@/headless';
+import { useReportedPosition, useSongClock } from '@/hooks/useSongClock';
 import { useTrackMood } from '@/hooks/useTrackMood';
 import { useLyricsPrefs, useSongMoves } from '@/lib/lyricsPrefs';
 import { STILL, hasMood, readMood, type MoodFrame } from '@/lib/mood';
@@ -311,7 +307,7 @@ export function MoodStage({
   children: ReactNode;
 }) {
   const player = usePlayerState();
-  const clockSnapshot = usePlayerClockSnapshot();
+  const reportedPosition = useReportedPosition();
   const amount = useSongMoves();
   const isChosen = useLyricsPrefs().moves !== null;
   const pageHidden = useSyncExternalStore(watchVisibility, isPageHidden, () => false);
@@ -319,18 +315,11 @@ export function MoodStage({
   const loaded = useTrackMood(player.track?.uri, player.queueNext[0]?.uri, isOn && !example);
   const mood = example && isOn ? example.mood : loaded;
   const isRunning = example != null || (player.isPlaying && !player.isPaused && !player.isBuffering);
-  const livePositionMs = useMemo(
-    () => computeInterpolatedPositionMs(clockSnapshot),
-    [clockSnapshot],
-  );
-  const clockAnchor = clockSnapshot
-    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
-    : '';
   const getPositionMs = useSongClock(
-    example?.positionMs ?? livePositionMs,
+    example?.positionMs ?? reportedPosition.positionMs,
     isRunning,
     example?.mood.track_uri ?? player.track?.uri,
-    example ? undefined : clockAnchor,
+    example ? undefined : reportedPosition.positionAt,
   );
   const holdRef = useRef(0);
   const frameRef = useRef(STILL);

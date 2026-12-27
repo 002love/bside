@@ -97,7 +97,6 @@ afterEach(() => {
   updateLyricsPrefs(DEFAULT_LYRICS_PREFS);
 });
 
-let reports = 0;
 /** The player tells where the song is. */
 async function play(positionMs: number, overrides: Partial<LyricsViewProps> = {}) {
   await act(async () =>
@@ -108,7 +107,7 @@ async function play(positionMs: number, overrides: Partial<LyricsViewProps> = {}
         error={null}
         onRetry={vi.fn()}
         positionMs={positionMs}
-        clockAnchor={(reports += 1)}
+        positionAt={performance.now()}
         durationMs={SONG_MS}
         isActivelyPlaying
         isBuffering={false}
