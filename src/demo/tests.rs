@@ -661,6 +661,20 @@ async fn the_library_of_the_demo_can_be_changed() {
     let turned: Vec<_> = coming.iter().rev().cloned().collect();
     assert_eq!((coming.len(), next(&state)), (2, turned), "what plays follows");
 
+    // Saving while a song from the queue plays must not restart the playlist.
+    let queued = &rt.catalog.tracks[5].uri;
+    ok("/api/player/queue", json!({ "track_uri": queued })).await;
+    ok("/api/player/next", json!({})).await;
+    let order = [&rows[1]["row_id"], &rows[0]["row_id"], &rows[2]["row_id"]];
+    ok("/api/playlist/songs/arrange", json!({ "uri": uri, "row_ids": order })).await;
+    let state = json!({ "player": get(&app, "/api/player").await });
+    assert_eq!(&state["player"]["track"]["uri"], queued);
+    assert_eq!(next(&state), [songs[0], songs[2]]);
+    ok("/api/player/shuffle", json!({ "enabled": true })).await;
+    let changed = json!({ "context_uri": uri, "songs": songs, "keeps_shuffle": true });
+    ok("/api/player/order", changed).await;
+    assert_eq!(get(&app, "/api/player").await["shuffle"], true);
+
     let page = format!("/api/playlist?uri={uri}");
     assert_eq!(get(&app, &page).await["is_mixed"], false);
     ok("/api/playlist/mix", json!({ "uri": uri, "mixed": true })).await;

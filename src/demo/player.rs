@@ -699,11 +699,13 @@ impl DemoPlayer {
     }
 
     /// Lets a playlist that is on go on in this order, or in its own.
-    async fn play_in_order(&self, context_uri: &str, songs: Option<&[String]>) {
+    async fn play_in_order(&self, context_uri: &str, songs: Option<&[String]>, keeps_shuffle: bool) {
         {
             let mut st = self.state.lock().await;
             let Some(context) = st.context.as_ref() else { return };
-            if self.describe(context).uri != context_uri {
+            if self.describe(context).uri != context_uri
+                || keeps_shuffle && st.shuffle != ShuffleMode::Off
+            {
                 return;
             }
             let songs: Vec<usize> = match songs {
@@ -713,7 +715,9 @@ impl DemoPlayer {
             if songs.is_empty() {
                 return;
             }
-            let place = songs.iter().position(|song| Some(*song) == st.track);
+            // A song from the queue may not be in there, but one of those before it is.
+            let mut played = st.track.iter().chain(st.history.iter().rev());
+            let place = played.find_map(|song| songs.iter().position(|it| it == song));
             st.shuffle = ShuffleMode::Off;
             st.picks.clear();
             st.context_queue = songs[place.map_or(0, |place| place + 1)..].to_vec().into();
@@ -1418,6 +1422,8 @@ struct MoveInQueueBody {
 struct OrderBody {
     context_uri: String,
     songs: Option<Vec<String>>,
+    #[serde(default)]
+    keeps_shuffle: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1483,7 +1489,7 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                     Ok(b) => b,
                     Err(e) => return Ok(bad_body(e)),
                 };
-                player.play_in_order(&b.context_uri, b.songs.as_deref()).await;
+                player.play_in_order(&b.context_uri, b.songs.as_deref(), b.keeps_shuffle).await;
                 Json(serde_json::json!({ "ok": true })).into_response()
             }
             "pause" | "resume" | "toggle" | "next" | "previous" => {
@@ -1886,7 +1892,7 @@ pub async fn intercept_spotify_calls(
         if let Some(uri) = uri.filter(|_| answer.status().is_success())
             && !state.player.hub.snapshot().await.shuffle
         {
-            state.player.play_in_order(&uri, None).await;
+            state.player.play_in_order(&uri, None, false).await;
         }
         return answer;
     }
