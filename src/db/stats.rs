@@ -12,9 +12,17 @@ pub struct TopTrackStat {
     pub track_uri: String,
     pub track_name: String,
     pub artist_name: String,
+    pub artist_uri: Option<String>,
+    pub album_uri: Option<String>,
     pub cover_url: Option<String>,
     pub spotify_url: String,
     pub play_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtistLink {
+    pub uri: Option<String>,
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,6 +52,7 @@ pub struct StatsSummary {
     pub top_tracks: Vec<(String, String, i64)>,
     pub top_tracks_detailed: Vec<TopTrackStat>,
     pub top_artists: Vec<(String, i64)>,
+    pub artist_links: BTreeMap<String, ArtistLink>,
     pub hourly: [i64; 24],
     pub total_listened_ms: i64,
     pub known_duration_plays: i64,
@@ -278,7 +287,7 @@ impl Database {
 
         let mut play_recordings: HashMap<String, RecordingAgg> = HashMap::new();
         let mut skip_recordings: HashMap<String, RecordingAgg> = HashMap::new();
-        let mut artist_stats: HashMap<String, (i64, i64)> = HashMap::new();
+        let mut artist_stats: HashMap<String, (i64, i64, i64)> = HashMap::new();
         let mut decade_counts: HashMap<i64, i64> = HashMap::new();
         let mut explicit_plays = 0i64;
         let mut single_obscure_track: Option<(String, String, i32)> = None;
@@ -343,11 +352,14 @@ impl Database {
 
                     artist_stats
                         .entry(artist_name.clone())
-                        .and_modify(|(cnt, latest)| {
+                        .and_modify(|(cnt, latest, sample)| {
                             *cnt += agg.plays;
-                            *latest = (*latest).max(agg.last_play_ms);
+                            if (agg.last_play_ms, id) > (*latest, *sample) {
+                                *latest = agg.last_play_ms;
+                                *sample = id;
+                            }
                         })
-                        .or_insert((agg.plays, agg.last_play_ms));
+                        .or_insert((agg.plays, agg.last_play_ms, id));
 
                     play_recordings
                         .entry(rec_key.clone())
@@ -442,25 +454,35 @@ impl Database {
                 .then_with(|| a.track_uri.cmp(&b.track_uri))
         });
         ranked_plays.truncate(10);
+        // Only look up links for the winning versions, not every track in the archive.
+        let mut links = self
+            .conn
+            .prepare_cached("SELECT artist_uri, album_uri, cover_url FROM tracks WHERE id = ?1")?;
         let top_tracks_detailed: Vec<TopTrackStat> = ranked_plays
             .into_iter()
-            .map(|r| TopTrackStat {
-                spotify_url: spotify_uri_to_url(&r.track_uri),
-                track_uri: r.track_uri,
-                track_name: r.track_name,
-                artist_name: r.artist_name,
-                cover_url: r.cover_url,
-                play_count: r.total_count,
+            .map(|r| {
+                links.query_row([r.best_track_id], |row| {
+                    Ok(TopTrackStat {
+                        artist_uri: row.get(0)?,
+                        album_uri: row.get(1)?,
+                        spotify_url: spotify_uri_to_url(&r.track_uri),
+                        track_uri: r.track_uri,
+                        track_name: r.track_name,
+                        artist_name: r.artist_name,
+                        cover_url: r.cover_url,
+                        play_count: r.total_count,
+                    })
+                })
             })
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         let top_tracks: Vec<(String, String, i64)> = top_tracks_detailed
             .iter()
             .map(|t| (t.artist_name.clone(), t.track_name.clone(), t.play_count))
             .collect();
 
-        let mut ranked_artists: Vec<(String, i64, i64)> = artist_stats
+        let mut ranked_artists: Vec<(String, i64, i64, i64)> = artist_stats
             .into_iter()
-            .map(|(name, (cnt, latest))| (name, cnt, latest))
+            .map(|(name, (cnt, latest, sample))| (name, cnt, latest, sample))
             .collect();
         ranked_artists.sort_by(|a, b| {
             b.1.cmp(&a.1)
@@ -468,9 +490,19 @@ impl Database {
                 .then_with(|| a.0.cmp(&b.0))
         });
         ranked_artists.truncate(10);
+        let mut artist_links = BTreeMap::new();
+        for (name, _, _, sample) in &ranked_artists {
+            let artist = links.query_row([sample], |row| {
+                Ok(ArtistLink {
+                    uri: row.get(0)?,
+                    cover_url: row.get(2)?,
+                })
+            })?;
+            artist_links.insert(name.clone(), artist);
+        }
         let top_artists: Vec<(String, i64)> = ranked_artists
             .into_iter()
-            .map(|(name, cnt, _)| (name, cnt))
+            .map(|(name, cnt, _, _)| (name, cnt))
             .collect();
 
         let mut ranked_skips: Vec<RecordingAgg> = skip_recordings.into_values().collect();
@@ -640,6 +672,7 @@ impl Database {
             top_tracks,
             top_tracks_detailed,
             top_artists,
+            artist_links,
             hourly,
             total_listened_ms,
             known_duration_plays,

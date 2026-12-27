@@ -29,7 +29,7 @@ import { tellProblem } from '@/components/library/edit/notice';
 import { openPicker } from '@/components/library/edit/picker';
 import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
 import { noteGlimpse } from '@/components/library/glimpse';
-import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useOptionalLibraryNav } from '@/components/library/LibraryNav';
 import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt } from '@/components/library/ThingArt';
 import { MenuSheet, type SheetSubject } from '@/components/ui/MenuSheet';
@@ -299,15 +299,6 @@ export interface TrackContextMenuProps {
 
 const MOST_ARTISTS = 3;
 
-/** The way to the pages of the library. `null` where a list is shown without the app around it. */
-function useOpenPage(): ((uri: string) => void) | null {
-  try {
-    return useLibraryNav().open;
-  } catch {
-    return null;
-  }
-}
-
 export function TrackContextMenu({
   open,
   x,
@@ -316,7 +307,7 @@ export function TrackContextMenu({
   onClose,
   takesFocus,
 }: TrackContextMenuProps) {
-  const openPage = useOpenPage();
+  const openPage = useOptionalLibraryNav()?.open;
   const player = usePlayerState();
   const listenAlong = useListenAlongState();
   const isSaved = useSavedSong(target?.trackUri, target?.isSaved);

@@ -1,10 +1,10 @@
+import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ChartNoAxesColumn,
   Clock,
   Disc3,
-  ExternalLink,
   Flame,
   Sparkles,
 } from 'lucide-react';
@@ -693,22 +693,9 @@ function OverviewContent({
                           hoverZoom
                         />
                         <div className="min-w-0">
-                          {track.spotify_url ? (
-                            <a
-                              href={track.spotify_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="block truncate text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                            >
-                              {track.track_name}
-                            </a>
-                          ) : (
-                            <div className="truncate text-[13px] font-medium text-white">
-                              {track.track_name}
-                            </div>
-                          )}
+                          <TrackLink track={track} className="block max-w-full cursor-pointer truncate text-[13px] font-medium text-white hover:underline" />
                           <div className="truncate text-xs text-[var(--ink-secondary)]">
-                            {track.artist_name}
+                            <ArtistCredit name={track.artist_name} uri={track.artist_uri} />
                           </div>
                         </div>
                       </div>
@@ -768,7 +755,7 @@ function OverviewContent({
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className="truncate text-[13px] font-medium text-white">
-                          {artist}
+                          <ArtistCredit name={artist} uri={stats.artist_links?.[artist]?.uri} />
                         </span>
                       </div>
                       <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
@@ -1020,17 +1007,9 @@ function OverviewContent({
                           hoverZoom
                         />
                         <div className="min-w-0">
-                          <a
-                            href={listen.spotify_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex max-w-full items-center gap-1 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                          >
-                            <span className="truncate">{listen.track_name}</span>
-                            <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
-                          </a>
+                          <TrackLink track={listen} className="block max-w-full cursor-pointer truncate text-[13px] font-medium text-white hover:underline" />
                           <div className="truncate text-xs text-[var(--ink-secondary)]">
-                            {listen.all_artists || listen.artist_name}
+                            <ArtistCredit name={listen.artist_name} uri={listen.artist_uri} all={listen.all_artists} />
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--ink-muted)]">
                             <button

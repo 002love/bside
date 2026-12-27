@@ -30,11 +30,20 @@ it('keeps the picture and the makers when another link only says the name', () =
   expect(glimpseAlbum(ALBUM)).toMatchObject({ uri: ALBUM, cover_url: 'cover', artists, songs: [] });
 });
 
-it('knows nothing of what no link has named, of people and of radio', () => {
-  noteGlimpse('spotify:user:kiki', { name: 'kiki' });
+it('keeps the name and picture from a social link until the account changes', () => {
+  const uri = 'spotify:user:123';
+  noteGlimpse(uri, { name: 'kiki', imageUrl: 'portrait' });
+  expect(glimpseOf(uri)).toMatchObject({ name: 'kiki', imageUrl: 'portrait' });
+  expect(glimpseOf('spotify:user:1234')).toBeNull();
+  clearGlimpses();
+  expect(glimpseOf(uri)).toBeNull();
+});
+
+it('ignores unnamed links, unsupported addresses and radio', () => {
+  noteGlimpse('spotify:user:kiki:other', { name: 'kiki' });
   noteGlimpse(`spotify:station:track:${ID}`, { name: 'Radio' });
   noteGlimpse(ALBUM, { name: '' });
-  for (const uri of ['spotify:user:kiki', `spotify:station:track:${ID}`, ALBUM, PLAYLIST]) {
+  for (const uri of ['spotify:user:kiki:other', `spotify:station:track:${ID}`, ALBUM, PLAYLIST]) {
     expect(glimpseOf(uri)).toBeNull();
   }
 });

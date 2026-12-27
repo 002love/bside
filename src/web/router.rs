@@ -66,7 +66,7 @@ use super::api::soloist::{
 };
 use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
-    api_overview, api_profiles, api_rebuild,
+    api_overview, api_profiles, api_public_profile, api_rebuild,
 };
 use super::api::storage::{api_picture, api_storage, api_storage_clear, api_storage_limits};
 use super::api::stream::api_stream;
@@ -389,6 +389,7 @@ pub fn build_router_with_options(
         .route("/overlap", get(api_overlap))
         .route("/overlap/bridge", get(api_overlap_bridge))
         .route("/profiles", get(api_profiles))
+        .route("/profiles/public", get(api_public_profile))
         .route("/changes", get(api_changes))
         .route("/social", get(api_social))
         .route("/social/network", get(api_social_network))

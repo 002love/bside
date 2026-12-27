@@ -3,7 +3,6 @@ import { Lock } from 'lucide-react';
 import { formatPeriod, playedFrom, showsPrivateLock } from '@/components/friend/friendStats';
 import {
   COVER_GRID_CLASS,
-  EmptyNote,
   LoadError,
   SectionHeading,
   SkeletonCovers,
@@ -23,95 +22,99 @@ export interface FriendPlaylistsProps {
   onSelectPlaylist?: (contextUri: string) => void;
 }
 
-/** What they play from, most played first, then what they show publicly on their profile. */
+/** Listening sources stay with the period they describe. */
 export function FriendPlaylists({ person, contexts, onSelectPlaylist }: FriendPlaylistsProps) {
   const [expanded, setExpanded] = useState(false);
 
   const played = (contexts.data ?? []).filter((c) => sameUser(c.user_uri, person.uri));
   const visible = expanded ? played : played.slice(0, COLLAPSED_COVERS);
-  const publicPlaylists = person.profile?.public_playlists ?? [];
+  if (!contexts.loading && !contexts.failed && !played.length) return null;
   const their = person.isSelf ? 'your' : 'their';
 
   return (
-    <div className="space-y-9">
-      <section>
-        <SectionHeading
-          title={person.isSelf ? 'You play from' : 'They play from'}
-          detail={contexts.data && formatPeriod(contexts.dataDays)}
-          action={
-            played.length > COLLAPSED_COVERS && (
-              <button
-                type="button"
-                onClick={() => setExpanded((prev) => !prev)}
-                aria-expanded={expanded}
-                className={cn(TEXT_BUTTON_CLASS, '-mr-2.5 shrink-0')}
-              >
-                {expanded ? 'Show less' : `Show all ${played.length}`}
-              </button>
-            )
-          }
-        />
-        <div
-          aria-busy={contexts.stale}
-          className={cn('mt-4 transition-opacity duration-200', contexts.stale && 'opacity-60')}
-        >
-          {contexts.failed ? (
-            <LoadError what={`${their} playlists`} onRetry={contexts.retry} />
-          ) : contexts.loading ? (
-            <SkeletonCovers count={6} />
-          ) : played.length === 0 ? (
-            <EmptyNote>
-              No playlists or albums recorded {formatPeriod(contexts.dataDays)}. Try a longer time
-              range.
-            </EmptyNote>
-          ) : (
-            <ul className={COVER_GRID_CLASS}>
-              {visible.map((context) => (
-                <ContextCard
-                  key={context.context_uri || context.context_name}
-                  context={context}
-                  onSelectPlaylist={onSelectPlaylist}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-      </section>
+    <section>
+      <SectionHeading
+        title={person.isSelf ? 'You play from' : 'They play from'}
+        detail={contexts.data && formatPeriod(contexts.dataDays)}
+        action={
+          played.length > COLLAPSED_COVERS && (
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+              className={cn(TEXT_BUTTON_CLASS, '-mr-2.5 shrink-0')}
+            >
+              {expanded ? 'Show less' : `Show all ${played.length}`}
+            </button>
+          )
+        }
+      />
+      <div
+        aria-busy={contexts.stale}
+        className={cn('mt-4 transition-opacity duration-200', contexts.stale && 'opacity-60')}
+      >
+        {contexts.failed ? (
+          <LoadError what={`${their} playlists`} onRetry={contexts.retry} />
+        ) : contexts.loading ? (
+          <SkeletonCovers count={6} />
+        ) : (
+          <ul className={COVER_GRID_CLASS}>
+            {visible.map((context) => (
+              <ContextCard
+                key={context.context_uri || context.context_name}
+                context={context}
+                onSelectPlaylist={onSelectPlaylist}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
 
-      <section className="border-t border-white/[0.07] pt-7">
-        <SectionHeading title="Public playlists" detail={`On ${their} Spotify profile`} />
-        <div className="mt-4">
-          {!person.profile ? (
-            <EmptyNote>
-              {person.isSelf ? 'Your' : `${person.name}’s`} Spotify profile hasn&rsquo;t been synced
-              yet.
-            </EmptyNote>
-          ) : publicPlaylists.length === 0 ? (
-            <EmptyNote>No public playlists.</EmptyNote>
-          ) : (
-            <ul className={COVER_GRID_CLASS}>
-              {publicPlaylists.map((playlist) => (
-                <CoverCard
-                  key={playlist.uri}
-                  uri={playlist.uri}
-                  name={playlist.name}
-                  imageUrl={playlist.image_url}
-                  type="playlist"
-                  detail={
-                    playlist.followers_count != null
-                      ? `${playlist.followers_count.toLocaleString()} ${
-                          playlist.followers_count === 1 ? 'follower' : 'followers'
-                        }`
-                      : null
-                  }
-                  onSelectPlaylist={onSelectPlaylist}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-      </section>
-    </div>
+export function PublicPlaylists({
+  person,
+  onSelectPlaylist,
+}: Omit<FriendPlaylistsProps, 'contexts'>) {
+  const [expanded, setExpanded] = useState(false);
+  const playlists = person.profile?.public_playlists ?? [];
+  if (!playlists.length) return null;
+  return (
+    <section>
+      <SectionHeading
+        title="Public playlists"
+        action={
+          playlists.length > 5 && (
+            <button
+              type="button"
+              className={TEXT_BUTTON_CLASS}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? 'Show less' : `Show all ${playlists.length}`}
+            </button>
+          )
+        }
+      />
+      <ul className={cn(COVER_GRID_CLASS, 'mt-4')}>
+        {(expanded ? playlists : playlists.slice(0, 5)).map((playlist) => (
+          <CoverCard
+            key={playlist.uri || playlist.name}
+            uri={playlist.uri}
+            name={playlist.name}
+            imageUrl={playlist.image_url}
+            type="playlist"
+            detail={
+              playlist.followers_count != null
+                ? `${playlist.followers_count.toLocaleString()} ${playlist.followers_count === 1 ? 'follower' : 'followers'}`
+                : null
+            }
+            onSelectPlaylist={onSelectPlaylist}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }
 

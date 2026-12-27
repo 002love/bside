@@ -25,6 +25,7 @@ import {
   songCount,
   totalLength,
 } from '@/components/library/words';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { albumUrl, isAlbumDetails } from '@/lib/libraryApi';
 import { cn } from '@/lib/utils';
 import type { AlbumDetails } from '@/types/library';
@@ -60,7 +61,6 @@ function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }
   const length = songs.reduce((sum, song) => sum + song.duration_ms, 0);
   const isKept = isGlimpse ? isInSaved(uri) : album.is_saved;
   const facts = [
-    album.year,
     songCount(album.total_songs),
     // Without all songs it would say too little.
     songs.length >= album.total_songs && length > 0 && totalLength(length),
@@ -105,6 +105,12 @@ function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }
                 {(!isGlimpse || index < artists.length - 1) && ', '}
               </Fragment>
             ))}
+            {!isGlimpse && album.year ? (
+              <>
+                <ReleaseYear year={album.year} date={album.release_date} />
+                {', '}
+              </>
+            ) : null}
             {!isGlimpse && `${facts.filter(Boolean).join(', ')}. `}
             {!isGlimpse && sentence}
           </>
@@ -127,6 +133,26 @@ function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }
         artistName={artists[0]?.name ?? ''}
       />
     </ThingPage>
+  );
+}
+
+/** The year under the name. Pointed at, it says the day, as far as that is known. */
+function ReleaseYear({ year, date }: { year: number; date: string | null }) {
+  // With nothing but the year there is nothing to add.
+  if (!date?.includes('-')) return year;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <time
+          dateTime={date}
+          tabIndex={0}
+          className="cursor-help rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          {year}
+        </time>
+      </TooltipTrigger>
+      <TooltipContent side="top">{releaseDay(date)}</TooltipContent>
+    </Tooltip>
   );
 }
 

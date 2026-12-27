@@ -1,3 +1,4 @@
+import { useLibraryNav } from '@/components/library/LibraryNav';
 import { formatPeriod } from '@/components/friend/friendStats';
 import { LoadError, SectionHeading, SkeletonRows } from '@/components/friend/parts';
 import { sameUser, type FriendPerson } from '@/components/friend/people';
@@ -17,7 +18,6 @@ export interface FriendConnectionsProps {
   avatarMap: AvatarMap;
   requestedSubTab: { tab: SocialSubTab; seq: number } | null;
   changes: ResourceView<ProfileEvent[]> & { retry: () => void };
-  onOpenFriend: (userUri: string) => void;
 }
 
 export function FriendConnections({
@@ -27,8 +27,8 @@ export function FriendConnections({
   avatarMap,
   requestedSubTab,
   changes,
-  onOpenFriend,
 }: FriendConnectionsProps) {
+  const { open } = useLibraryNav();
   const events = (changes.data ?? []).filter((e) => sameUser(e.user_uri, person.uri));
 
   return (
@@ -40,7 +40,7 @@ export function FriendConnections({
         refreshTick={refreshTick}
         avatarMap={avatarMap}
         requestedSubTab={requestedSubTab}
-        onSelectFriend={onOpenFriend}
+        onSelectFriend={open}
       />
 
       <section className="border-t border-white/[0.07] pt-7">

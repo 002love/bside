@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSongClock } from '@/hooks/useSongClock';
+import { positionNow, useSongClock } from '@/hooks/useSongClock';
 import { findActiveLyricIndex, lineCues, withBreaks } from '@/lib/lyrics';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { LyricLine, TrackLyrics } from '@/types/player';
@@ -25,8 +25,8 @@ export function useSungLine(
   isRunning: boolean,
   /** Another line is being sung. */
   onLine?: () => void,
-  /** Changes whenever the playback clock re-anchors (e.g. restart/seek to the same positionMs). */
-  anchorKey?: string | number,
+  /** When the position was true. It also tells a restart or a seek to the same place apart. */
+  positionAt?: number,
 ): SungLine {
   const { offsetMs } = useLyricsPrefs();
   const isSynced = lyrics?.sync_type === 'synced';
@@ -36,21 +36,22 @@ export function useSungLine(
   }, [lyrics, isSynced]);
   const cues = useMemo(() => (isSynced ? lineCues(lines) : []), [lines, isSynced]);
 
-  const getPositionMs = useSongClock(positionMs, isRunning, lyrics?.track_uri, anchorKey);
-  const reportedRef = useRef({ baseMs: positionMs, anchorKey });
+  const getPositionMs = useSongClock(positionMs, isRunning, lyrics?.track_uri, positionAt);
+  const reportedRef = useRef({ baseMs: positionMs, positionAt });
   useEffect(() => {
-    reportedRef.current = { baseMs: positionMs, anchorKey };
-  }, [positionMs, anchorKey]);
+    reportedRef.current = { baseMs: positionMs, positionAt };
+  }, [positionMs, positionAt]);
 
+  // The line at once, also for words that open long after the report.
   const reported = useMemo(
-    () => findActiveLyricIndex(cues, positionMs, offsetMs),
-    [cues, positionMs, offsetMs],
+    () => findActiveLyricIndex(cues, positionNow(positionMs, isRunning, positionAt), offsetMs),
+    [cues, positionMs, isRunning, positionAt, offsetMs],
   );
   // Between two reports. It only counts for the report it was reckoned from.
   const [ticked, setTicked] = useState<{
     cues: SungLine['cues'];
     baseMs: number;
-    anchorKey: string | number | undefined;
+    positionAt: number | undefined;
     offsetMs: number;
     index: number;
   } | null>(null);
@@ -58,7 +59,7 @@ export function useSungLine(
     ticked &&
     ticked.cues === cues &&
     ticked.baseMs === positionMs &&
-    ticked.anchorKey === anchorKey &&
+    ticked.positionAt === positionAt &&
     ticked.offsetMs === offsetMs
       ? ticked.index
       : reported;
@@ -67,17 +68,17 @@ export function useSungLine(
     if (!isRunning || cues.length === 0) return;
     let timer: number | null = null;
     const tick = () => {
-      const { baseMs, anchorKey: currentAnchorKey } = reportedRef.current;
+      const { baseMs, positionAt: currentPositionAt } = reportedRef.current;
       const index = findActiveLyricIndex(cues, getPositionMs());
       setTicked((prev) =>
         prev &&
         prev.cues === cues &&
         prev.baseMs === baseMs &&
-        prev.anchorKey === currentAnchorKey &&
+        prev.positionAt === currentPositionAt &&
         prev.offsetMs === offsetMs &&
         prev.index === index
           ? prev
-          : { cues, baseMs, anchorKey: currentAnchorKey, offsetMs, index },
+          : { cues, baseMs, positionAt: currentPositionAt, offsetMs, index },
       );
     };
     const stop = () => {

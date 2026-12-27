@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   ChevronsUpDown,
-  ExternalLink,
+  UserRound,
   Loader2,
   LogIn,
   LogOut,
@@ -12,7 +12,7 @@ import { UserAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
 import { Button } from '@/components/ui/button';
 import { PopoverSurface } from '@/components/ui/popover';
-import { signOutOfSpotify, spotifyProfileUrl } from '@/lib/authApi';
+import { signOutOfSpotify } from '@/lib/authApi';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
@@ -20,6 +20,7 @@ import type { AccountProfile, LiveFriendItem } from '@/types/api';
 export interface AccountBadgeProps {
   profile: AccountProfile | null;
   liveItem?: LiveFriendItem | null;
+  onOpenProfile: (uri: string) => void;
   /** Opens your own stats. */
   onOpenStats?: () => void;
   onConnectSpotify?: () => void;
@@ -32,6 +33,7 @@ export interface AccountBadgeProps {
 export function AccountBadge({
   profile,
   liveItem,
+  onOpenProfile,
   onOpenStats,
   onConnectSpotify,
   onSignedOut,
@@ -93,7 +95,10 @@ export function AccountBadge({
 
   const displayName = profile.display_name || profile.username;
   const isListening = Boolean(liveItem?.playing);
-  const profileUrl = spotifyProfileUrl(profile.username);
+  const openProfile = () => {
+    setOpen(false);
+    onOpenProfile(profile.user_uri);
+  };
 
   return (
     <div ref={containerRef} className={cn('relative', !isStrip && 'w-full')}>
@@ -144,7 +149,7 @@ export function AccountBadge({
         aria-label="Connected Spotify account"
         className="overflow-y-auto p-1.5"
       >
-        <div className="flex items-center gap-3 px-2.5 py-2">
+        <button type="button" onClick={openProfile} className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-white/[0.07]">
           <UserAvatar
             name={displayName}
             imageUrl={profile.image_url}
@@ -161,7 +166,7 @@ export function AccountBadge({
               @{profile.username}
             </p>
           </div>
-        </div>
+        </button>
 
         {liveItem && (
           <>
@@ -190,6 +195,11 @@ export function AccountBadge({
         <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
         <div className="flex flex-col gap-0.5">
+          <button type="button" onClick={openProfile}
+            className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-white/90 hover:bg-white/[0.07] hover:text-white">
+            <UserRound className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />
+            Your profile
+          </button>
           {onOpenStats && (
             <button
               type="button"
@@ -203,15 +213,6 @@ export function AccountBadge({
               <span>Your stats</span>
             </button>
           )}
-          <a
-            href={profileUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="tactile-press flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.07] hover:text-white"
-          >
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-            <span>Open Spotify profile</span>
-          </a>
           {onOpenSettings && (
             <button
               type="button"
