@@ -129,6 +129,23 @@ pub struct LyricsQuery {
     pub duration_ms: Option<i64>,
 }
 
+impl LyricsQuery {
+    pub fn for_track(track: &super::PlayerTrack) -> Self {
+        let non_empty = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
+        Self {
+            track_uri: track.uri.clone(),
+            track_name: non_empty(&track.name),
+            artist_name: track
+                .artists
+                .first()
+                .and_then(|a| non_empty(&a.name))
+                .or_else(|| non_empty(&track.all_artists)),
+            album_name: track.album.as_ref().and_then(|a| non_empty(&a.name)),
+            duration_ms: (track.duration_ms > 0).then_some(track.duration_ms),
+        }
+    }
+}
+
 struct CachedLyricsEntry {
     lyrics: TrackLyrics,
     inserted_at: Instant,

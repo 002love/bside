@@ -20,7 +20,7 @@ use crate::jam::JamManager;
 use crate::listen_along::{BoxFuture, ListenAlongManager};
 use crate::party::{
     PartyManager, PartyNetworkInfo, PartyPlayerAdapter, PartyRelayState, PartyRelayStatus,
-    PartyRequestStatus, PartyStatus, StartPartyRequest, UpdatePartySettingsRequest,
+    PartyRequestStatus, PartyStatus, PlayerCommand, StartPartyRequest, UpdatePartySettingsRequest,
 };
 use crate::spotify::{PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem};
 use crate::web::embed::{EmbedHub, EmbedSettings};
@@ -120,6 +120,10 @@ impl Drop for TempFile {
 struct TestPlayer {
     snapshot: Mutex<PlayerSnapshot>,
     queued: Mutex<Vec<String>>,
+    /// How often somebody had the words of a song looked up.
+    looked_up: std::sync::atomic::AtomicUsize,
+    /// What it was told to do. It does none of it.
+    commands: Mutex<Vec<PlayerCommand>>,
 }
 
 fn song(uri: &str, name: &str) -> SearchTrackItem {
@@ -156,6 +160,22 @@ fn playing(name: &str) -> PlayerSnapshot {
 }
 
 impl PartyPlayerAdapter for TestPlayer {
+    fn lyrics(
+        &self,
+        track: PlayerTrack,
+    ) -> BoxFuture<'_, Result<crate::spotify::TrackLyrics, PlayerError>> {
+        use crate::spotify::{LyricLine, LyricsSyncType, TrackLyrics};
+        self.looked_up
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            Ok(TrackLyrics {
+                sync_type: LyricsSyncType::Synced,
+                lines: vec![LyricLine::new(Some(0), track.name)],
+                ..TrackLyrics::empty(track.uri)
+            })
+        })
+    }
+
     fn add_to_queue(
         &self,
         track_uri: String,
@@ -188,6 +208,11 @@ impl PartyPlayerAdapter for TestPlayer {
 
     fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
         Box::pin(async move { self.snapshot.lock().unwrap().clone() })
+    }
+
+    fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
+        self.commands.lock().unwrap().push(command);
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -400,6 +425,165 @@ impl Events {
 // --- Tests ---------------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn only_joined_guests_can_read_the_current_songs_words() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let link = host.start_online().await;
+    let guest = TestGuest::new(&link, "203.0.113.9");
+    assert_eq!(
+        guest.post("lyrics", json!({})).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let guest = TestGuest::join(&link, "203.0.113.9", "Sam").await;
+    let (status, words) = guest.post("lyrics", json!({"track_uri": OTHER_SONG})).await;
+    assert_eq!(status, StatusCode::OK, "{words}");
+    assert!(words["now_ms"].is_i64());
+    assert_eq!(words["lyrics"]["track_uri"], "spotify:track:First");
+    assert_eq!(words["lyrics"]["lines"][0]["text"], "First");
+    let mut events = guest.watch().await;
+    host.play("Second").await;
+    events
+        .next("party_room", |room| {
+            room["player"]["track"]["name"] == "Second"
+        })
+        .await;
+    let (_, next) = guest.post("lyrics", json!({})).await;
+    assert_eq!(next["lyrics"]["track_uri"], "spotify:track:Second");
+
+    let id = host.party.host_state().await.guests[0].id.clone();
+    host.party.block_guest(&id).await.unwrap();
+    events.next("party_you", |you| you["blocked"] == true).await;
+    assert_eq!(
+        guest.post("lyrics", json!({})).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn guests_control_the_music_only_if_the_host_lets_them() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let link = host.start_online().await;
+    let sam = TestGuest::join(&link, "203.0.113.9", "Sam").await;
+    let ann = TestGuest::join(&link, "203.0.113.10", "Ann").await;
+    let mut events = sam.watch().await;
+    let told = || std::mem::take(&mut *host.player.commands.lock().unwrap());
+    let allow = async |guests_control| {
+        let request = UpdatePartySettingsRequest {
+            guests_control: Some(guests_control),
+            ..Default::default()
+        };
+        host.party.update_settings(request).await.unwrap();
+    };
+    let next = json!({ "do": "control", "what": "next", "track_uri": "spotify:track:First" });
+    let pause = json!({ "do": "control", "what": "pause" });
+
+    let (status, refused) = sam.post("act", pause.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "not_allowed");
+
+    allow(true).await;
+    events
+        .next("party_room", |room| room["guests_control"] == true)
+        .await;
+    let seek = json!({
+        "do": "control", "what": "seek", "position_ms": 5_000, "track_uri": "spotify:track:First",
+    });
+    for action in [&pause, &seek] {
+        assert_eq!(sam.post("act", action.clone()).await.0, StatusCode::OK);
+    }
+    assert_eq!(told(), [PlayerCommand::Pause, PlayerCommand::Seek(5_000)]);
+
+    // Both had the same song on screen, so it is one skip, also before Spotify tells the next one.
+    let (one, two) = tokio::join!(sam.post("act", next.clone()), ann.post("act", next.clone()));
+    assert_eq!((one.0, two.0), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(told(), [PlayerCommand::Next]);
+    host.play("Second").await;
+    assert_eq!(ann.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(told(), []);
+    let next = json!({ "do": "control", "what": "next", "track_uri": "spotify:track:Second" });
+    assert_eq!(ann.post("act", next.clone()).await.0, StatusCode::OK);
+    assert_eq!(told(), [PlayerCommand::Next]);
+
+    // Whoever went back may skip the same song again at once.
+    let previous = json!({
+        "do": "control", "what": "previous", "track_uri": "spotify:track:Second",
+    });
+    assert_eq!(sam.post("act", previous).await.0, StatusCode::OK);
+    assert_eq!(sam.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(told(), [PlayerCommand::Previous, PlayerCommand::Next]);
+
+    // The relay cuts long addresses, which only local files have.
+    let title = "%D0%9F".repeat(60);
+    host.play(&title).await;
+    let next = json!({
+        "do": "control", "what": "next", "track_uri": format!("spotify:track:{title}"),
+    });
+    assert_eq!(sam.post("act", next).await.0, StatusCode::OK);
+    assert_eq!(told(), [PlayerCommand::Next]);
+
+    // The queue of a party is not a Jam's.
+    let remove = json!({ "do": "remove", "id": 1 });
+    assert_ne!(sam.post("act", remove).await.0, StatusCode::OK);
+
+    host.party.pause().await.unwrap();
+    assert_ne!(sam.post("act", pause.clone()).await.0, StatusCode::OK);
+    host.party.resume().await.unwrap();
+    allow(false).await;
+    events
+        .next("party_room", |room| room.get("guests_control").is_none())
+        .await;
+    assert_eq!(
+        sam.post("act", pause.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    allow(true).await;
+    let guests = host.party.host_state().await.guests;
+    let id = &guests.iter().find(|guest| guest.name == "Ann").unwrap().id;
+    host.party.block_guest(id).await.unwrap();
+    assert_eq!(ann.post("act", pause).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(told(), []);
+}
+
+#[tokio::test]
+async fn the_relay_asks_the_host_for_the_words_once_a_song() {
+    let relay = TestRelay::start(10).await;
+    let host = TestHost::new(&relay.url);
+    let link = host.start_online().await;
+    // More phones than the relay passes on at once.
+    let mut guests = Vec::new();
+    for n in 0..20 {
+        guests.push(TestGuest::join(&link, "203.0.113.9", &format!("Guest{n}")).await);
+    }
+
+    let asked = guests.iter().map(|guest| guest.post("lyrics", json!({})));
+    for (status, words) in futures_util::future::join_all(asked).await {
+        assert_eq!(status, StatusCode::OK, "{words}");
+        assert_eq!(words["lyrics"]["lines"][0]["text"], "First");
+    }
+    let looked_up = || {
+        host.player
+            .looked_up
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    assert_eq!(looked_up(), 1);
+
+    let mut events = guests[0].watch().await;
+    host.play("Second").await;
+    events
+        .next("party_room", |room| {
+            room["player"]["track"]["name"] == "Second"
+        })
+        .await;
+    for guest in &guests[..3] {
+        let (_, words) = guest.post("lyrics", json!({})).await;
+        assert_eq!(words["lyrics"]["lines"][0]["text"], "Second");
+    }
+    assert_eq!(looked_up(), 2);
+}
+
+#[tokio::test]
 async fn guests_join_search_and_queue_through_the_relay() {
     let relay = TestRelay::start(10).await;
     let host = TestHost::new(&relay.url);
@@ -422,6 +606,7 @@ async fn guests_join_search_and_queue_through_the_relay() {
     let room = events.next("party_room", |_| true).await;
     assert_eq!(room["room_name"], "Host's Party Queue");
     assert_eq!(room["player"]["track"]["name"], "First");
+    assert_eq!(room["supports_lyrics"], true);
     assert_eq!(room["player"]["track"]["cover_url"], COVER);
     assert!(!room.to_string().contains(&local_code));
     let you = events.next("party_you", |_| true).await;
@@ -952,6 +1137,7 @@ fn only_changes_are_news() {
     let was = room(10_000, 1_000_000);
     assert!(was.still_shows(&room(70_500, 1_060_000)));
     assert!(!was.still_shows(&room(20_000, 1_060_000)), "a seek");
+    assert!(!was.still_shows(&room(70_700, 1_060_000)), "a small one");
     let mut paused = room(10_100, 1_060_000);
     paused.player.is_paused = true;
     assert!(!was.still_shows(&paused));

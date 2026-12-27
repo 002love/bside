@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
@@ -7,12 +7,11 @@ import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { CloseIcon, TextSizeIcon } from '@/components/playerIcons';
 import {
-  computeInterpolatedPositionMs,
-  usePlayerClockSnapshot,
   usePlayerState,
 } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useRecordFace } from '@/hooks/useRecordFace';
+import { useReportedPosition } from '@/hooks/useSongClock';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
 import { stepSize, getLyricsPrefs, updateLyricsPrefs, useLyricsPrefs } from '@/lib/lyricsPrefs';
@@ -50,7 +49,7 @@ function LyricsPageView({
   canMove: boolean;
 }) {
   const player = usePlayerState();
-  const clockSnapshot = usePlayerClockSnapshot();
+  const reportedPosition = useReportedPosition();
   const { track, seek } = player;
   const { look } = useLyricsPrefs();
   const face = useRecordFace(profile, avatarMap);
@@ -59,15 +58,6 @@ function LyricsPageView({
   const { lyrics, loading, error, retry } = useLyrics(track, true, player.queueNext[0]);
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
   useWakeLock(isActivelyPlaying);
-  const anchorKey = `${look}:${lyrics?.track_uri ?? ''}`;
-  const positionMs = useMemo(
-    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
-    [clockSnapshot, anchorKey],
-  );
-  const clockAnchor = clockSnapshot
-    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
-    : '';
-
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsRef = useRef<HTMLButtonElement>(null);
   const handleSeek = useCallback((ms: number) => void seek(ms), [seek]);
@@ -98,8 +88,7 @@ function LyricsPageView({
     loading,
     error,
     onRetry: retry,
-    positionMs,
-    clockAnchor,
+    ...reportedPosition,
     durationMs: player.durationMs,
     isActivelyPlaying,
     isBuffering: player.isBuffering,

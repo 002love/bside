@@ -19,11 +19,13 @@ use super::query::run_db;
 use super::stream::{Events, answer, now_and_changes};
 use crate::db::Database;
 use crate::party::{
-    GuestQueueResponse, GuestTrackMetadataHint, GuestsVia, PartyGuestRoomSnapshot, PartyHostState,
-    StartPartyRequest, UpdatePartySettingsRequest, generate_guest_id,
+    GuestQueueResponse, GuestTrackMetadataHint, GuestsVia, PartyError, PartyErrorCode,
+    PartyGuestRoomSnapshot, PartyHostState, StartPartyRequest, UpdatePartySettingsRequest,
+    generate_guest_id,
 };
 use crate::spotify::SearchTrackItem;
 use crate::web::error::{ApiError, party_error_response};
+use crate::web::relay::party::Control;
 use crate::web::router::AppState;
 
 /// `app_settings` key of the way guests come in. The other room settings are for one evening, but
@@ -420,6 +422,22 @@ struct GuestSearchResponse {
     items: Vec<SearchTrackItem>,
 }
 
+pub(in crate::web) async fn api_party_guest_lyrics(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+) -> Response {
+    let (guest, _) = resolve_guest_id(&headers);
+    match state.party.guest_lyrics(&code, &guest, remote_ip.as_deref()).await {
+        Ok(lyrics) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({ "lyrics": lyrics, "now_ms": chrono::Utc::now().timestamp_millis() })),
+        ).into_response(),
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
 pub(in crate::web) async fn api_party_guest_search(
     State(state): State<AppState>,
     Path(code): Path<String>,
@@ -494,6 +512,40 @@ pub(in crate::web) async fn api_party_guest_queue(
             let resp: Response = Json::<GuestQueueResponse>(res).into_response();
             attach_guest_cookie(resp, &guest_id, needs_cookie)
         }
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct GuestControlBody {
+    what: Control,
+    #[serde(default)]
+    position_ms: i64,
+    #[serde(default)]
+    track_uri: Option<String>,
+}
+
+pub(in crate::web) async fn api_party_guest_control(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+    Json(body): Json<GuestControlBody>,
+) -> Response {
+    let (guest_id, _) = resolve_guest_id(&headers);
+    let Some(command) = body.what.command(body.position_ms.max(0)) else {
+        return party_error_with_retry(PartyError::new(
+            PartyErrorCode::InvalidInput,
+            "This bside does not know how to do that",
+        ));
+    };
+    let (seen, address) = (body.track_uri.as_deref(), remote_ip.as_deref());
+    let party = &state.party;
+    match party
+        .guest_control(&code, &guest_id, address, command, seen)
+        .await
+    {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(err) => party_error_with_retry(err),
     }
 }

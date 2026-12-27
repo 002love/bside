@@ -1250,10 +1250,85 @@ async fn party_queue_works_end_to_end_in_demo_mode() {
     // Guest room view reflects the queued request and guest count
     let room = get(&app, &format!("/api/party/room/{code}")).await;
     assert_eq!(room["room_name"], "Demo House Party");
+    let lyrics = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/party/room/{code}/lyrics"))
+                .header(header::HOST, "127.0.0.1:8787")
+                .header(
+                    "x-party-guest-id",
+                    room["you"]["guest_id"].as_str().unwrap(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lyrics.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(lyrics.into_body(), 128 * 1024)
+        .await
+        .unwrap();
+    let words: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(words["lyrics"]["track_uri"], room["player"]["track"]["uri"]);
+    assert_eq!(words["lyrics"]["source"], "demo");
+    assert!(words["lyrics"]["lines"][0]["syllables"].is_null());
     assert!(room["requests"].as_array().unwrap().iter().any(|r| {
         r["track_uri"].as_str() == Some(target_uri.as_str())
             && r["guest_name"].as_str() == Some("Jordan")
     }));
+
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn guests_control_the_music_of_a_demo_party() {
+    let (dir, rt) = start_runtime("control").await;
+    let app = rt.router(AllowedHosts::default());
+    let (_, started) = post(&app, "/api/party/start", json!({ "guests_control": true })).await;
+    let code = started["code"].as_str().expect("room code").to_string();
+    let act = async |guest: &'static str, what: Value| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/party/room/{code}/control"))
+            .header(header::HOST, "127.0.0.1:8787")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-party-guest-id", guest)
+            .body(Body::from(what.to_string()))
+            .unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        let wait = answer.headers().get(header::RETRY_AFTER).cloned();
+        (answer.status(), wait)
+    };
+    let pause = || json!({ "what": "pause" });
+
+    assert_eq!(act("g_sonya", pause()).await.0, StatusCode::NOT_FOUND);
+    let join = Request::builder()
+        .uri(format!("/api/party/room/{code}?name=Sonya"))
+        .header(header::HOST, "127.0.0.1:8787")
+        .header("x-party-guest-id", "g_sonya")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(join).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(act("g_sonya", pause()).await.0, StatusCode::OK);
+    assert_eq!(get(&app, "/api/player").await["is_paused"], true);
+    assert_eq!(
+        act("g_sonya", json!({ "what": "sing" })).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Nobody can keep pressing for long, and is told how long to wait.
+    let mut answer = act("g_sonya", pause()).await;
+    for _ in 0..40 {
+        answer = act("g_sonya", pause()).await;
+    }
+    assert_eq!(answer.0, StatusCode::TOO_MANY_REQUESTS);
+    let wait: u64 = answer.1.unwrap().to_str().unwrap().parse().unwrap();
+    assert!((50..=60).contains(&wait), "{wait}");
 
     drop(rt);
     let _ = std::fs::remove_dir_all(&dir);

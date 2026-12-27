@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { useFitScale } from '@/components/settings/useFitScale';
 import { SongCover } from '@/components/SongCover';
-import {
-  computeInterpolatedPositionMs,
-  usePlayerClockSnapshot,
-  usePlayerState,
-} from '@/headless';
+import { usePlayerState } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecordFace } from '@/hooks/useRecordFace';
+import { useReportedPosition } from '@/hooks/useSongClock';
 import { useCoverAccent } from '@/lib/extractColor';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { AccountProfile } from '@/types/api';
@@ -76,7 +73,7 @@ function useExampleClock(isOn: boolean): number {
  */
 export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
   const player = usePlayerState();
-  const clockSnapshot = usePlayerClockSnapshot();
+  const reportedPosition = useReportedPosition();
   const { layout, look } = useLyricsPrefs();
   const { track } = player;
   const palette = useCoverAccent(track?.cover_url, track?.uri);
@@ -84,16 +81,6 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
   const { lyrics } = useLyrics(track, isPlaying);
   const isLive = isPlaying && lyrics?.sync_type === 'synced';
   const exampleMs = useExampleClock(!isLive);
-  const anchorKey = `${look}:${layout}:${isLive}:${lyrics?.track_uri ?? ''}`;
-  const livePositionMs = useMemo(
-    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
-    [clockSnapshot, anchorKey],
-  );
-  const clockAnchor =
-    isLive && clockSnapshot
-      ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
-      : undefined;
-
   const face = useRecordFace(profile);
   const backdropRef = useRef<BackdropHandle>(null);
   const breathe = useCallback(() => backdropRef.current?.breathe(), []);
@@ -102,8 +89,8 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
     loading: false,
     error: null,
     onRetry: noop,
-    positionMs: isLive ? livePositionMs : exampleMs,
-    clockAnchor,
+    positionMs: isLive ? reportedPosition.positionMs : exampleMs,
+    positionAt: isLive ? reportedPosition.positionAt : undefined,
     isActivelyPlaying: isLive,
     isBuffering: player.isBuffering,
     canSeek: false,

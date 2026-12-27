@@ -18,6 +18,7 @@ import { testSong } from '@/components/library/testSongs';
 import { useReleases } from '@/components/library/useReleases';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import type { TrackContextMenuTarget } from '@/components/ui/ContextMenu';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { clearResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import type { AvatarMap } from '@/types/api';
@@ -81,12 +82,14 @@ let box: HTMLDivElement;
 const show = (page: ReactNode) =>
   act(async () =>
     root.render(
-      <LibraryProvider
-        nav={{ selfUri: 'spotify:user:me', refreshTick, open, showRebuilt }}
-        people={{ liveFriends: [], friends: [], avatarMap }}
-      >
-        {page}
-      </LibraryProvider>,
+      <TooltipProvider>
+        <LibraryProvider
+          nav={{ selfUri: 'spotify:user:me', refreshTick, open, showRebuilt }}
+          people={{ liveFriends: [], friends: [], avatarMap }}
+        >
+          {page}
+        </LibraryProvider>
+      </TooltipProvider>,
     ),
   );
 const rows = () => [...box.querySelectorAll<HTMLElement>('[role="listitem"]')];
@@ -1017,27 +1020,43 @@ describe('PlaylistPage', () => {
     expect(document.activeElement).toBe(button('Find in 3am drive'));
   });
 
-  it('shows tempo and key only if they are known', async () => {
+  it('shows tempo and key only when Mix is on and they are known', async () => {
     let items = [testSong('1')];
+    let is_mixed: boolean | null = false;
     vi.stubGlobal('fetch', async (url: string) =>
       Response.json(
         url.startsWith('/api/playlist/songs')
           ? { items, offset: 0, total: items.length }
-          : details,
+          : { ...details, is_mixed },
       ),
     );
     await show(<PlaylistPage uri={uri} />);
     expect(box.textContent).not.toContain('BPM');
+
     items = [
       testSong('1', { bpm: 124, key: { name: 'C♯m', camelot: '12A', color: '#56eff2' } }),
       testSong('2'),
     ];
     refreshTick += 1;
     await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).not.toContain('BPM');
+    expect(rows()[0].textContent).not.toContain('12412A');
+
+    is_mixed = true;
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
     expect(box.textContent).toContain('BPM');
     expect(rows()[0].textContent).toContain('12412A');
-    expect(rows()[0].querySelector('[title="C♯m"]')).not.toBeNull();
+    const key = rows()[0].querySelector<HTMLElement>('[title="C♯m"]');
+    expect(key).not.toBeNull();
+    expect(key?.style.color).toBe('rgb(86, 239, 242)');
     expect(rows()[0].textContent).toContain('124 beats per minute, key C sharp minor');
+
+    is_mixed = false;
+    refreshTick += 1;
+    await show(<PlaylistPage uri={uri} />);
+    expect(box.textContent).not.toContain('BPM');
+    expect(rows()[0].textContent).not.toContain('12412A');
   });
 
   it('has a plus that keeps a playlist of somebody else, and none for own ones', async () => {
@@ -1134,6 +1153,24 @@ describe('ArtistPage and AlbumPage', () => {
     await show(<AlbumPage uri={album.uri} />);
     expect(box.textContent).toContain('Plays');
     expect(rows()[0].textContent).toContain('1,026,996,905');
+  });
+
+  it('tells the day an album came out at its year', async () => {
+    vi.stubGlobal('fetch', async () => Response.json(album));
+    await show(<AlbumPage uri={album.uri} />);
+    const year = box.querySelector<HTMLElement>('header p time');
+    expect(year?.textContent).toBe('2001');
+    expect(box.querySelector('header p')?.textContent).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+
+    await act(async () => year!.focus());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('March 12, 2001');
+  });
+
+  it('has nothing to add at the year of an album with no known day or month', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ ...album, release_date: '2001' }));
+    await show(<AlbumPage uri={album.uri} />);
+    expect(box.querySelector('header p')?.textContent).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+    expect(box.querySelector('header p time')).toBeNull();
   });
 });
 

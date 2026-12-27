@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NowPlayingFullscreen, type NowPlayingFullscreenProps } from './NowPlayingFullscreen';
+import { DEFAULT_LYRICS_PREFS, updateLyricsPrefs } from '@/lib/lyricsPrefs';
+import type { TrackLyrics } from '@/types/player';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const LYRICS: TrackLyrics = {
+  track_uri: 'spotify:track:one',
+  sync_type: 'synced',
+  cached: false,
+  lines: [
+    { start_time_ms: 5_000, text: 'Line zero' },
+    { start_time_ms: 15_000, text: 'Line one' },
+    { start_time_ms: 25_000, text: 'Line two' },
+    { start_time_ms: 35_000, text: 'Line three' },
+  ],
+};
+
+/** What the player said last. It says nothing more while a test runs. */
+const playing = vi.hoisted(() => ({
+  state: {} as Record<string, unknown>,
+  clock: {} as Record<string, unknown>,
+}));
+
+vi.mock('@/headless', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/headless')>()),
+  usePlayerState: () => playing.state,
+  usePlayerClockSnapshot: () => playing.clock,
+  usePlayerProgress: () => ({ positionMs: 0, durationMs: 200_000, progress: 0 }),
+  useListenAlongState: () => ({ active: false, target: null }),
+}));
+vi.mock('@/hooks/useLyrics', () => ({
+  useLyrics: (_track: unknown, enabled: boolean) => ({
+    lyrics: enabled ? LYRICS : null,
+    loading: false,
+    error: null,
+    retry: () => {},
+  }),
+}));
+vi.mock('@/hooks/useSoloist', () => ({ useSoloist: () => ({ status: null }) }));
+vi.mock('@/components/library/LibraryNav', () => ({ useLibraryNav: () => ({ open: () => {} }) }));
+vi.mock('@/lib/playerApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/playerApi')>()),
+  getTrackMood: () => new Promise(() => {}),
+}));
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+  });
+  Element.prototype.scrollTo = () => {};
+  const track = {
+    uri: 'spotify:track:one',
+    name: 'Borderline',
+    artists: [],
+    all_artists: 'Tame Impala',
+    duration_ms: 200_000,
+    cover_url: null,
+    album: null,
+  };
+  playing.state = {
+    track,
+    activeDevice: null,
+    devices: [],
+    queueNext: [],
+    context: null,
+    durationMs: 200_000,
+    isPlaying: true,
+    isPaused: false,
+    isBuffering: false,
+    restrictions: { can_seek: true },
+    seek: async () => {},
+  };
+  playing.clock = {
+    connected: true,
+    is_playing: true,
+    is_paused: false,
+    is_buffering: false,
+    position_ms: 6_000,
+    position_timestamp_ms: Date.now(),
+    updated_at_ms: Date.now(),
+    playback_speed: 1,
+    duration_ms: 200_000,
+    track,
+  };
+  updateLyricsPrefs({ ...DEFAULT_LYRICS_PREFS, moves: 'off' });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  updateLyricsPrefs(DEFAULT_LYRICS_PREFS);
+  vi.useRealTimers();
+});
+
+async function show(props: Partial<NowPlayingFullscreenProps> = {}) {
+  await act(async () =>
+    root.render(
+      <NowPlayingFullscreen open lyricsOpen avatarMap={{}} onClose={() => {}} {...props} />,
+    ),
+  );
+}
+
+const play = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+/** The line that is lit, in the words that came last: the ones before them are fading out. */
+function sungLine() {
+  const words = [...document.querySelectorAll('.lyrics-scroll')];
+  return words.at(-1)?.querySelector('[aria-current="true"]')?.textContent;
+}
+
+describe('NowPlayingFullscreen lyrics', () => {
+  it('stay with the song while the queue opens and closes', async () => {
+    updateLyricsPrefs({ look: 'lines' });
+    await show();
+    expect(sungLine()).toBe('Line zero');
+
+    for (let press = 0; press < 20; press++) {
+      await play(500);
+      await show({ side: press % 2 === 0 ? 'beside' : null });
+    }
+    await play(100);
+    // 16 seconds into the song.
+    expect(sungLine()).toBe('Line one');
+  });
+
+  it('are where the song is when the record shows the whole text', async () => {
+    updateLyricsPrefs({ look: 'record' });
+    await show();
+    await play(20_000);
+
+    await act(async () => {
+      document
+        .querySelector('.lyrics-record-room')!
+        .dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 }));
+    });
+    // 26 seconds into the song, at once and not only at the next tick.
+    expect(sungLine()).toBe('Line two');
+  });
+});

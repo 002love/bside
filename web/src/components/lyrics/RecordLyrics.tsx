@@ -72,7 +72,7 @@ export function RecordLyrics({
     view.positionMs,
     isPlaying,
     onLine,
-    view.clockAnchor,
+    view.positionAt,
   );
   const line: LyricLine | undefined = lines[activeIndex];
   const isBreak = line != null && isInstrumentalLine(line);

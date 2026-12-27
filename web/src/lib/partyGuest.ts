@@ -1,3 +1,4 @@
+import type { TrackLyrics } from '@/types/player';
 import { PartyApiError, requestJson } from '@/lib/partyApi';
 import type {
   GuestQueueResponse,
@@ -8,6 +9,25 @@ import type {
   PartyTrackChoice,
 } from '@/types/party';
 
+export interface GuestLyricsResponse {
+  lyrics: TrackLyrics;
+  /** Time on the clock used for position_timestamp_ms when the reply went out. */
+  now_ms: number;
+}
+
+export function guestPositionMs(player: PartyGuestRoom['player'], now: number): number {
+  const running = player.is_playing && !player.is_paused && !player.is_buffering;
+  const speed =
+    player.playback_speed > 0 && Number.isFinite(player.playback_speed) ? player.playback_speed : 1;
+  const elapsed =
+    running && player.position_timestamp_ms > 0
+      ? Math.max(0, now - player.position_timestamp_ms) * speed
+      : 0;
+  const position = Math.max(0, player.position_ms) + elapsed;
+  const duration = player.duration_ms || player.track?.duration_ms || 0;
+  return duration > 0 ? Math.min(duration, position) : position;
+}
+
 /**
  * How the guest page talks to the party. There are two ways in: straight to the host's bside, and
  * through a relay when the guest is somewhere else.
@@ -17,10 +37,15 @@ export interface PartyGuestApi {
   savedName: () => string;
   /** Reports what happens in the room until the returned function is called. */
   watch: (events: PartyGuestEvents) => () => void;
+  lyrics: (signal: AbortSignal) => Promise<GuestLyricsResponse>;
   rename: (name: string) => Promise<void>;
   search: (query: string, signal: AbortSignal) => Promise<PartyTrackChoice[]>;
   queue: (track: PartyWish) => Promise<PartyGuestRequest>;
+  /** Steers the host's music. `trackUri` is the song the guest had in front of them. */
+  control: (what: GuestCommand, trackUri: string, positionMs: number) => Promise<void>;
 }
+
+export type GuestCommand = 'pause' | 'resume' | 'next' | 'previous' | 'seek';
 
 export interface PartyGuestEvents {
   onRoom: (room: PartyGuestRoom) => void;
@@ -182,6 +207,8 @@ export function directPartyGuest(code: string): PartyGuestApi {
       show(joined);
     },
 
+    lyrics: (signal) => request<GuestLyricsResponse>('/lyrics', { signal }),
+
     async search(query, signal) {
       const params = new URLSearchParams({ q: query, limit: String(SEARCH_LIMIT) });
       const found = await request<GuestSearchResponse>(`/search?${params}`, { signal });
@@ -193,6 +220,11 @@ export function directPartyGuest(code: string): PartyGuestApi {
       const { entry, you } = await request<GuestQueueResponse>('/queue', postJson(payload));
       if (room) show({ ...room, you, requests: withRequest(room.requests, entry) });
       return entry;
+    },
+
+    async control(what, trackUri, positionMs) {
+      const body = { what, track_uri: trackUri, position_ms: positionMs };
+      await request('/control', postJson(body));
     },
   };
 }
@@ -223,7 +255,7 @@ export function relayPartyGuest(code: string): PartyGuestApi {
     if (!room || !you) return;
     const mine = new Set(you.request_ids);
     const requests = room.requests.map((r) => ({ ...r, is_mine: mine.has(r.id) }));
-    events?.onRoom({ ...room, requests, you });
+    events?.onRoom({ ...room, supports_lyrics: !!room.supports_lyrics, requests, you });
   };
 
   /** The guest's id is in a cookie, which the relay sets here. */
@@ -331,6 +363,8 @@ export function relayPartyGuest(code: string): PartyGuestApi {
       show();
     },
 
+    lyrics: (signal) => post<GuestLyricsResponse>('lyrics', {}, signal),
+
     async search(query, signal) {
       const found = await post<{ items: PartyTrackChoice[] }>('search', { query }, signal);
       return found.items;
@@ -345,6 +379,10 @@ export function relayPartyGuest(code: string): PartyGuestApi {
       if (room) room = { ...room, requests: withRequest(room.requests, queued.entry) };
       show();
       return { ...queued.entry, is_mine: true };
+    },
+
+    async control(what, trackUri, positionMs) {
+      await post('act', { do: 'control', what, track_uri: trackUri, position_ms: positionMs });
     },
   };
 }

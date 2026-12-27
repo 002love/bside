@@ -19,6 +19,7 @@ use sha2::Sha256;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 use crate::party::{generate_room_code, is_room_code, normalize_room_code};
+use crate::spotify::TrackLyrics;
 use crate::web::relay::limits::{Limiter, network};
 
 use super::until_true;
@@ -361,6 +362,8 @@ pub struct Room {
     inner: Mutex<Inner>,
     actions: Limiter<String>,
     all_actions: Limiter<()>,
+    /// Whoever asks for words that the relay does not have asks the host alone. The others wait.
+    words_turn: tokio::sync::Mutex<()>,
 }
 
 struct Inner {
@@ -374,6 +377,10 @@ struct Inner {
     shown: Option<wire::Room>,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
     guests: HashMap<String, Guest>,
+    /// The words of the song that plays, once somebody has asked for them.
+    words: Option<TrackLyrics>,
+    /// How often the host was asked for words and had none to give.
+    words_failed: u64,
 }
 
 /// The host's connection.
@@ -403,9 +410,12 @@ impl Room {
                 shown: None,
                 waiting: HashMap::new(),
                 guests: HashMap::new(),
+                words: None,
+                words_failed: 0,
             }),
             actions: Limiter::new(60, MINUTE),
             all_actions: Limiter::new(600, MINUTE),
+            words_turn: tokio::sync::Mutex::default(),
         }
     }
 
@@ -488,6 +498,9 @@ impl Room {
             self.view
                 .send_replace(View::Room(event("party_room", &room)));
             inner.shown = Some(room);
+            if inner.words_now().is_none() {
+                inner.words = None;
+            }
         }
     }
 
@@ -520,7 +533,53 @@ impl Room {
         now: Instant,
     ) -> Result<Answer, Refused> {
         self.actions.take(guest.to_string(), now)?;
+        self.pass_on(guest, visitor, action, now).await
+    }
+
+    /// The words of the song that plays. The host is asked once a song, and everybody else is
+    /// answered from memory: a whole party opens them at the same moment.
+    pub async fn words(
+        &self,
+        guest: &str,
+        visitor: IpAddr,
+        now: Instant,
+    ) -> Result<Answer, Refused> {
+        self.actions.take(guest.to_string(), now)?;
+        self.lock().may_read(guest)?;
+        let failed = self.lock().words_failed;
+        let _turn = self.words_turn.lock().await;
+        {
+            let inner = self.lock();
+            if let Some(lyrics) = inner.words_now() {
+                return Ok(Answer::Lyrics { lyrics });
+            }
+            // The one ahead in line got nothing. Ask again a little later, not all at once.
+            if inner.words_failed != failed {
+                return Err(Refused::TooMany(Duration::from_secs(2)));
+            }
+        }
+        let answer = self.pass_on(guest, visitor, GuestAction::Lyrics, now).await;
+        let mut inner = self.lock();
+        match &answer {
+            Ok(Answer::Lyrics { lyrics }) => inner.words = Some(lyrics.clone()),
+            _ => inner.words_failed += 1,
+        }
+        answer
+    }
+
+    async fn pass_on(
+        &self,
+        guest: &str,
+        visitor: IpAddr,
+        action: GuestAction,
+        now: Instant,
+    ) -> Result<Answer, Refused> {
         self.all_actions.take((), now)?;
+        // The player may try two lyrics providers in succession.
+        let timeout = match action {
+            GuestAction::Lyrics => Duration::from_secs(20),
+            _ => ANSWER_TIMEOUT,
+        };
         let (sender, answer) = oneshot::channel();
         let question = {
             let mut inner = self.lock();
@@ -541,7 +600,7 @@ impl Room {
             inner.waiting.insert(id, sender);
             Question { room: self, id }
         };
-        let answer = tokio::time::timeout(ANSWER_TIMEOUT, answer).await;
+        let answer = tokio::time::timeout(timeout, answer).await;
         drop(question);
         match answer {
             Ok(Ok(answer)) => Ok(answer),
@@ -554,6 +613,21 @@ impl Room {
 impl Inner {
     fn is_current(&self, line: u64) -> bool {
         self.line.as_ref().is_some_and(|current| current.id == line)
+    }
+
+    fn words_now(&self) -> Option<TrackLyrics> {
+        let playing = self.shown.as_ref()?.player.track.as_ref()?;
+        let words = self.words.as_ref()?;
+        (words.track_uri == playing.uri).then(|| words.clone())
+    }
+
+    /// Only who has joined, and not whom the host removed, reads what the relay keeps.
+    fn may_read(&self, guest: &str) -> Result<(), Refused> {
+        let known = self.guests.get(guest).ok_or(Refused::NotJoined)?;
+        if known.you.borrow().0.blocked {
+            return Err(Refused::Removed);
+        }
+        Ok(())
     }
 
     fn remember(&mut self, guest: &str, you: You, now: Instant) {

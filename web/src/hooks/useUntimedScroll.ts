@@ -41,7 +41,7 @@ interface Options {
   durationMs: number;
   positionMs: number;
   /** Changes with every report about the position, even if it is the same one. */
-  clockAnchor?: string | number;
+  positionAt?: number;
   isRunning: boolean;
   getPositionMs: () => number;
   /** The room, which scrolls, and everything in it as one element. */
@@ -59,7 +59,7 @@ export function useUntimedScroll({
   trackUri,
   durationMs,
   positionMs,
-  clockAnchor,
+  positionAt,
   isRunning,
   getPositionMs,
   scrollRef,
@@ -164,17 +164,17 @@ export function useUntimedScroll({
   }, [isOn, trackUri, measure, settle]);
 
   // Every report about the position. A jump forgets what the reader has corrected.
-  const reportRef = useRef({ positionMs, clockAnchor, isRunning, at: 0 });
+  const reportRef = useRef({ positionMs, positionAt, isRunning, at: 0 });
   useLayoutEffect(() => {
     const now = performance.now();
     const last = reportRef.current;
     // Text that fits or no longer does is no news about the song.
     const isReport =
       last.positionMs !== positionMs ||
-      last.clockAnchor !== clockAnchor ||
+      last.positionAt !== positionAt ||
       last.isRunning !== isRunning;
     if (!isReport) return;
-    reportRef.current = { positionMs, clockAnchor, isRunning, at: now };
+    reportRef.current = { positionMs, positionAt, isRunning, at: now };
     if (!isOn) return;
     const expectedMs = last.positionMs + (last.isRunning ? now - last.at : 0);
     const isSeek = Math.abs(positionMs - expectedMs) > SEEK_MS;
@@ -183,7 +183,7 @@ export function useUntimedScroll({
       readerRef.current.touchedAt = null;
     }
     if (isSeek || isRunning) followRef.current(true);
-  }, [isOn, positionMs, clockAnchor, isRunning]);
+  }, [isOn, positionMs, positionAt, isRunning]);
 
   // Another size of the room or the text leaves the words in their place.
   useEffect(() => {

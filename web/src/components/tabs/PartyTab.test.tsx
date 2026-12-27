@@ -78,6 +78,7 @@ const NO_PARTY: PartyHostState = {
     cooldown_secs: 15,
     allow_duplicates: false,
     require_name: false,
+    guests_control: false,
     device_id: null,
     guests_via: 'relay',
   },

@@ -34,6 +34,8 @@ export interface PartySettings {
   cooldown_secs: number;
   allow_duplicates: boolean;
   require_name: boolean;
+  /** Whether guests may pause, skip and seek. */
+  guests_control: boolean;
   device_id: string | null;
   guests_via: GuestsVia;
 }
@@ -130,6 +132,7 @@ export interface StartPartyPayload {
   cooldown_secs?: number;
   allow_duplicates?: boolean;
   require_name?: boolean;
+  guests_control?: boolean;
   device_id?: string;
   guests_via?: GuestsVia;
 }
@@ -140,6 +143,7 @@ export interface UpdatePartySettingsPayload {
   cooldown_secs?: number;
   allow_duplicates?: boolean;
   require_name?: boolean;
+  guests_control?: boolean;
   device_id?: string | null;
   guests_via?: GuestsVia;
 }
@@ -190,6 +194,7 @@ export interface PartyGuestRoomSnapshot {
   cooldown_secs: number;
   allow_duplicates: boolean;
   require_name: boolean;
+  guests_control: boolean;
   guest_count: number;
   updated_at_ms: number;
   player: GuestPlayerSummary;
@@ -199,6 +204,10 @@ export interface PartyGuestRoomSnapshot {
 
 /** What the guest page shows, whichever way the guest came in. */
 export interface PartyGuestRoom {
+  /** A direct page comes from the same build. A relay can be newer than the host. */
+  supports_lyrics?: boolean;
+  /** Whether guests may pause, skip and seek. Missing from an older host. */
+  guests_control?: boolean;
   status: PartyStatus;
   room_name: string;
   max_tracks_per_guest: number;

@@ -108,11 +108,15 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
   const isBlend = playlist.is_blend === true;
+  const isMixed = playlist.is_mixed === true;
   const canEdit = playlist.can_edit && !isLiked;
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
   const [typed, setTyped] = useState('');
   const isFinding = typed.trim() !== '';
+  const effectiveOrder: SongOrder =
+    !isMixed && (order === 'tempo' || order === 'key') ? 'own' : order;
+  if (effectiveOrder !== order) setOrder(effectiveOrder);
   // The page is there without it, and says more as soon as it comes.
   const { data: blend } = useAnswer(isBlend ? blendUrl(uri) : null, isBlendAnswer);
   const { isFrom, isPlaying, playThing } = usePlay();
@@ -121,16 +125,16 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const { isComplete, needAll } = list;
   const smart = useSmartOrder(uri, list);
   const isSmart = smart.state === 'new' || smart.state === 'saving';
-  const isWaiting = ((order !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
+  const isWaiting = ((effectiveOrder !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
   useEffect(() => {
     if (isWaiting) needAll();
   }, [isWaiting, needAll]);
   const ordered = useMemo(
     () =>
-      smart.songs && isComplete && order !== 'own'
-        ? sortSongs(smart.songs as readonly Song[], order)
+      smart.songs && isComplete && effectiveOrder !== 'own'
+        ? sortSongs(smart.songs as readonly Song[], effectiveOrder)
         : smart.songs,
-    [smart.songs, isComplete, order],
+    [smart.songs, isComplete, effectiveOrder],
   );
   // What is there already shows at once, the rest as it comes.
   const songs = useMemo(
@@ -138,8 +142,8 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
     [ordered, isFinding, typed],
   );
   const hasTuning = useMemo(
-    () => list.songs?.some((song) => song?.bpm || song?.key) ?? false,
-    [list.songs],
+    () => isMixed && (list.songs?.some((song) => song?.bpm || song?.key) ?? false),
+    [isMixed, list.songs],
   );
 
   // A blend is about the people in it. Friends who play it as well have nothing to do with it.
@@ -297,12 +301,12 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
               {canEdit && (
                 <SmartOrderButtons
                   order={smart}
-                  canReorder={playlist.is_mixed === true && hasTuning}
+                  canReorder={hasTuning}
                   onShow={() => setOrder('own')}
                 />
               )}
               <SongOrderMenu
-                order={order}
+                order={effectiveOrder}
                 isLiked={isLiked}
                 isBlend={isBlend}
                 isSmart={isSmart}
@@ -349,11 +353,11 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
               contextUri={uri}
               layout={isBlend ? 'blend' : 'playlist'}
               hasTuning={hasTuning}
-              isByTuning={order === 'tempo' || order === 'key'}
+              isByTuning={effectiveOrder === 'tempo' || effectiveOrder === 'key'}
               onNeed={list.need}
               onRemove={canEdit ? list.remove : undefined}
               onMove={
-                canEdit && order === 'own' && !isFinding && !isSmart ? list.move : undefined
+                canEdit && effectiveOrder === 'own' && !isFinding && !isSmart ? list.move : undefined
               }
             />
           </div>

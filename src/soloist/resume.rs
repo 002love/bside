@@ -28,8 +28,22 @@ pub(super) fn should_reclaim_on_login(
     reclaim && !another_device_is_active(snap, device_id)
 }
 
+/// What is left to do, given what the player holds after its restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    Nothing,
+    /// It is still loading.
+    Wait,
+    /// It holds the song, paused.
+    PressPlay,
+    /// It holds nothing, or another song, and has to be told what to play.
+    Load,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Interrupted {
+    /// The song that was on. `play` has none for the DJ.
+    song: String,
     pub play: PlayRequest,
     pub shuffle: ShuffleMode,
     pub repeat_mode: RepeatMode,
@@ -56,6 +70,7 @@ impl Interrupted {
             None => &snap.queue_next[..snap.queue_next.len().min(SONGS_ALONG)],
         };
         Some(Self {
+            song: snap.track.as_ref()?.uri.clone(),
             play,
             shuffle: ShuffleMode::new(
                 snap.shuffle && !is_dj,
@@ -83,6 +98,7 @@ impl Interrupted {
             return None;
         }
         Some(Self {
+            song: uri.to_string(),
             play: PlayRequest {
                 track_uri: Some(uri.to_string()),
                 position_ms: Some(playback.estimated_position_ms(now_ms)),
@@ -96,6 +112,23 @@ impl Interrupted {
             queued: Vec::new(),
             at_ms: now_ms,
         })
+    }
+
+    /// A player that starts again may load its last song by itself, and then it waits, paused.
+    pub fn step(&self, playback: &SoloistPlaybackSnapshot) -> Step {
+        let Some(song) = playback.track_uri.as_deref() else {
+            return Step::Load;
+        };
+        let was_paused = self.play.initially_paused == Some(true);
+        if was_paused || (playback.is_playing && !playback.is_buffering) {
+            Step::Nothing
+        } else if !playback.is_paused {
+            Step::Wait
+        } else if song == self.song {
+            Step::PressPlay
+        } else {
+            Step::Load
+        }
     }
 
     /// Not if it took too long, or if the music went on somewhere else.
@@ -227,6 +260,30 @@ mod tests {
         assert_eq!(it.play.context_uri, None);
         assert_eq!(it.queued.len(), SONGS_ALONG);
         assert_eq!(it.queued[0], song(1));
+    }
+
+    #[test]
+    fn a_player_that_holds_the_song_only_has_to_go_on() {
+        let it = Interrupted::of(&playing(), HERE, 6_000).unwrap();
+        let holds = |uri: Option<String>, status: &str| SoloistPlaybackSnapshot {
+            status: status.to_string(),
+            is_playing: matches!(status, "playing" | "buffering"),
+            is_paused: status == "paused",
+            is_buffering: status == "buffering",
+            track_uri: uri,
+            ..SoloistPlaybackSnapshot::default()
+        };
+        assert_eq!(it.step(&holds(Some(song(0)), "paused")), Step::PressPlay);
+        assert_eq!(it.step(&holds(Some(song(0)), "playing")), Step::Nothing);
+        assert_eq!(it.step(&holds(Some(song(0)), "buffering")), Step::Wait);
+        assert_eq!(it.step(&holds(Some(song(0)), "")), Step::Wait);
+        assert_eq!(it.step(&holds(None, "")), Step::Load);
+        assert_eq!(it.step(&holds(Some(song(9)), "paused")), Step::Load);
+
+        let paused = PlayerSnapshot { is_playing: false, is_paused: true, ..playing() };
+        let it = Interrupted::of(&paused, HERE, 6_000).unwrap();
+        assert_eq!(it.step(&holds(Some(song(0)), "paused")), Step::Nothing);
+        assert_eq!(it.step(&holds(None, "")), Step::Load);
     }
 
     #[test]

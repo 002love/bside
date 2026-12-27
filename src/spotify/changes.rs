@@ -19,7 +19,7 @@ use super::models::{NamedUri, playlist_id_from_uri};
 use super::playlists::Row;
 use super::realtime::percent_encode_path_segment;
 use super::service::{Payload, ServiceError, send_change};
-use crate::library::model::PlaylistCard;
+use crate::library::model::{MixMode, PlaylistCard};
 
 pub async fn save_songs(
     session: &Session,
@@ -142,21 +142,35 @@ pub async fn mix_playlist(
     session: &Session,
     uri: &str,
     is_mixed: bool,
-    is_blend: bool,
+    mode: MixMode,
 ) -> Result<(), ServiceError> {
     // Without the lens Spotify answers that there is nothing to change.
     let path = format!("{}/signals?spotify-apply-lenses=mix", playlist_path(uri)?);
-    send_change(session, &path, protobuf(&mixing(is_mixed))?).await?;
-    if is_blend {
+    let signal = match mode {
+        MixMode::Playlist => mixing(is_mixed),
+        MixMode::Auto => auto_mixing(is_mixed),
+    };
+    send_change(session, &path, protobuf(&signal)?).await?;
+    if mode == MixMode::Auto {
         // Spotify can acknowledge a signal without applying it. Allow a short delay
         // for the new state to reach the metadata service. Never repeat the write.
-        let read = async || fetch_is_mixed(session, uri).await
-            .map_err(|err| ServiceError::NoAnswer(err.to_string()));
+        let read = async || {
+            fetch_is_mixed(session, uri)
+                .await
+                .map_err(|err| ServiceError::NoAnswer(err.to_string()))
+        };
         if read().await? != is_mixed {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if read().await? != is_mixed {
-                return Err(ServiceError::NotAllowed);
+            for delay_ms in [500, 1_000] {
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                if read().await? == is_mixed {
+                    return Ok(());
+                }
             }
+            log::warn!(
+                "Spotify accepted auto-mix signal for {uri}, but mix state stayed {}",
+                !is_mixed
+            );
+            return Err(ServiceError::NotAllowed);
         }
     }
     Ok(())
@@ -220,6 +234,25 @@ fn mixing(is_mixed: bool) -> ListSignals {
             identifier: "mix-state".to_string(),
             data: LENS.to_vec(),
             client_payload: vec![0x08, u8::from(is_mixed)],
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+/// Per-user auto-mix toggle for playlists without custom transitions (Blends, Made For You,
+/// editorial playlists, and playlists of others).
+fn auto_mixing(is_mixed: bool) -> ListSignals {
+    const LENS: &[u8] = b"\x0a\x03mix";
+    ListSignals {
+        emitted_signals: vec![Signal {
+            identifier: if is_mixed {
+                "mix-auto-toggle-on"
+            } else {
+                "mix-auto-toggle-off"
+            }
+            .to_string(),
+            data: LENS.to_vec(),
             ..Default::default()
         }],
         ..Default::default()
@@ -391,6 +424,18 @@ mod tests {
         let sent = |last: &str| format!("12160a096d69782d737461746512050a036d69781a02{last}");
         assert_eq!(hex(true), sent("0801"));
         assert_eq!(hex(false), sent("0800"));
+
+        let auto_on = auto_mixing(true).write_to_bytes().expect("bytes");
+        let parsed = ListSignals::parse_from_bytes(&auto_on).expect("signals");
+        assert_eq!(parsed.emitted_signals[0].identifier, "mix-auto-toggle-on");
+        assert_eq!(parsed.emitted_signals[0].data, b"\x0a\x03mix");
+        assert!(parsed.emitted_signals[0].client_payload.is_empty());
+
+        let auto_off = auto_mixing(false).write_to_bytes().expect("bytes");
+        let parsed = ListSignals::parse_from_bytes(&auto_off).expect("signals");
+        assert_eq!(parsed.emitted_signals[0].identifier, "mix-auto-toggle-off");
+        assert_eq!(parsed.emitted_signals[0].data, b"\x0a\x03mix");
+        assert!(parsed.emitted_signals[0].client_payload.is_empty());
 
         assert_eq!(
             playlist_path("spotify:playlist:7Kh6").as_deref(),

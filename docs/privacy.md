@@ -55,7 +55,7 @@ If you connect the desktop app to [the bside on your server](docker.md#one-histo
 
 When **Moves with the song** is set to **Full** or **Calm**, opening the fullscreen player or lyrics requests timing, loudness, notes and track descriptions from Spotify for the current song and the next one in the queue. The live preview in Settings can also request these details. The effects use that data without recording any sound. Choose **Off** in **Settings → Lyrics** to stop that.
 
-Lyrics come from Spotify. If you open them, or their page in the settings while music plays, and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. While lyrics are open it does the same for the next song in the queue, so that they are there when it starts. LRCLIB also sees your IP address and which version of bside you have.
+Lyrics come from Spotify. If you open them, or their page in the settings while music plays, and Spotify has no synced ones for a track, bside asks [LRCLIB](https://lrclib.net) and sends the title, artist, album and length of that track. The dashboard also looks ahead to the next song. When a party guest opens lyrics, the host’s bside looks up only the current song, using the same sources and cache. LRCLIB also sees your IP address and which version of bside you have.
 
 ### Cards through a relay
 
@@ -71,8 +71,8 @@ They are off by default, and bside does not contact a relay for them until you t
 
 It goes through the same relay by default, so guests can join from any network. bside contacts the relay for it when you start the party, not before, and closes the connection when the party ends. While it runs:
 
-- **What the relay passes on**: the name of the room, which contains your Spotify display name unless you choose another; what is playing and the next songs in your queue; the songs guests added and the names they gave; what guests search for and what is found. Never your credentials, your history or anything about your friends.
-- **What it keeps**: nothing. The current state is in memory until the party ends, or until you have been offline for 15 minutes. It is neither saved nor written to a log.
+- **What the relay passes on**: the name of the room, which contains your Spotify display name unless you choose another; what is playing and the next songs in your queue; the songs guests added and the names they gave; what guests search for and what is found; and, if you let guests control the music, when they pause, skip or seek. When a guest opens lyrics, the relay also passes on the words of the current song and their line times. Never your credentials, your history or anything about your friends.
+- **What it keeps**: nothing. The current state, and the words of the current song once a guest has opened them, are in memory until the party ends, or until you have been offline for 15 minutes. None of it is saved or written to a log.
 - **Who sees it**: anyone who has the link. The code in it is random, and guessing codes is limited. The relay itself could read what it passes on, so use your own address or [your own relay](relay.md) if you would rather not trust ours. Both are entered under **Settings → Links**.
 - **Your guests**: the relay sees their IP address, like any server, and tells it to your bside, so that blocking someone works. Both only keep it in memory. A cookie with a random id, valid for a day, lets the relay recognise a guest who comes back. Their browser loads covers from Spotify's CDN and fonts from Google Fonts.
 - **How to turn it off**: choose **Own address** or **Wi-Fi** under **Guests come in through** before you start. bside keeps to that, also after a restart, until you choose the relay again. The other room settings are back to their defaults after a restart.

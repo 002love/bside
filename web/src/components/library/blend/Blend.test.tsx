@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { testSong } from '@/components/library/testSongs';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { clearHeldSongs } from '@/lib/heldSongs';
 import { clearResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
@@ -36,7 +37,7 @@ const details: PlaylistDetails = {
   name: 'kiki + robin',
   image_url: null,
   owner: { uri: 'spotify:user:spotify', name: 'Spotify' },
-  total_songs: 2,
+  total_songs: 3,
   is_own: false,
   can_edit: false,
   added_at_ms: null,
@@ -86,7 +87,12 @@ const songs = [
     added_at_ms: Date.now(),
     blended_for: [share(kiki, 'plays_song'), share(me, 'plays_artist')],
   }),
-  testSong('2', { blended_for: [share(kiki, 'plays_song')] }),
+  testSong('2', {
+    blended_for: [share(kiki, 'plays_artist'), share(me, 'plays_song')],
+  }),
+  testSong('3', {
+    blended_for: [share(kiki, 'plays_song'), share(me, 'plays_song')],
+  }),
 ];
 
 let root: Root;
@@ -96,24 +102,26 @@ let blendAnswer: () => Response;
 const show = () =>
   act(async () =>
     root.render(
-      <LibraryProvider
-        nav={{ selfUri: me.uri, refreshTick: 0, open: openProfile, showRebuilt: vi.fn() }}
-        people={{
-          liveFriends: [
-            {
-              user_uri: 'spotify:user:leo',
-              user_name: 'leo',
-              context_uri: uri,
-              track_uri: 'spotify:track:1',
-              all_artists: '',
-            } as LiveFriendItem,
-          ],
-          friends: [],
-          avatarMap: { 'spotify:user:leo': { user_uri: 'x', name: 'leo', imageUrl: null } },
-        }}
-      >
-        <PlaylistPage uri={uri} />
-      </LibraryProvider>,
+      <TooltipProvider delayDuration={0}>
+        <LibraryProvider
+          nav={{ selfUri: me.uri, refreshTick: 0, open: openProfile, showRebuilt: vi.fn() }}
+          people={{
+            liveFriends: [
+              {
+                user_uri: 'spotify:user:leo',
+                user_name: 'leo',
+                context_uri: uri,
+                track_uri: 'spotify:track:1',
+                all_artists: '',
+              } as LiveFriendItem,
+            ],
+            friends: [],
+            avatarMap: { 'spotify:user:leo': { user_uri: 'x', name: 'leo', imageUrl: null } },
+          }}
+        >
+          <PlaylistPage uri={uri} />
+        </LibraryProvider>
+      </TooltipProvider>,
     ),
   );
 const button = (text: string) =>
@@ -135,7 +143,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.startsWith('/api/playlist/blend')) return blendAnswer();
     if (url.startsWith('/api/playlist/songs')) {
-      return Response.json({ items: songs, offset: 0, total: 2 });
+      return Response.json({ items: songs, offset: 0, total: songs.length });
     }
     return Response.json(url.startsWith('/api/playlist?') ? details : {});
   });
@@ -161,7 +169,7 @@ afterEach(async () => {
 describe('the page of a blend', () => {
   it('is about its people and says nothing of friends', async () => {
     await show();
-    expect(line()).toBe('Blend of you and kiki, 2 songs, 7 min. Updated today.');
+    expect(line()).toBe('Blend of you and kiki, 3 songs, 11 min. Updated today.');
     expect(box.textContent).toContain('Added by');
     expect(button('Mix')?.getAttribute('aria-pressed')).toBe('false');
     expect(box.textContent).not.toMatch(/Friends|Your friends|leo/);
@@ -189,13 +197,66 @@ describe('the page of a blend', () => {
     expect(rim?.textContent).toContain('+2');
   });
 
-  it('shows who each song is there for, oneself first', async () => {
+  it('puts who brought the song on the right and explains each face on hover', async () => {
     await show();
-    const faces = [...box.querySelectorAll('[role="listitem"] [role="group"]')];
-    expect(faces.map((group) => group.getAttribute('aria-label'))).toEqual([
-      'You play this artist, kiki plays this song',
-      'kiki plays this song',
+    const groups = [...box.querySelectorAll<HTMLElement>('[role="listitem"] [role="group"]')];
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+      'kiki plays this song, You play this artist',
+      'You play this song, kiki plays this artist',
+      'You play this song, kiki plays this song',
     ]);
+    // Visual left-to-right order: weaker reason on the left (behind), primary on the right (on top).
+    const order = (group: HTMLElement) =>
+      [...group.querySelectorAll('button')].map((el) => el.getAttribute('aria-label'));
+    expect(order(groups[0])).toEqual(['You play this artist', 'kiki plays this song']);
+    expect(order(groups[1])).toEqual(['kiki plays this artist', 'You play this song']);
+    // Same reason keeps Spotify's own order (me on the right, in front).
+    expect(order(groups[2])).toEqual(['kiki plays this song', 'You play this song']);
+
+    // Hovering opens the tooltip with primary person first.
+    await act(async () => {
+      const event = new MouseEvent('pointermove', { bubbles: true });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      groups[1].dispatchEvent(event);
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+    });
+    const tooltip = document.querySelector('[role="tooltip"]')!;
+    expect(tooltip.textContent).toContain('You play this song');
+    expect(tooltip.textContent).toContain('kiki plays this artist');
+    const items = [
+      ...document.querySelectorAll('[data-radix-popper-content-wrapper] li > span:last-child'),
+    ].map((el) => el.textContent);
+    expect(items).toEqual(['You play this song', 'kiki plays this artist']);
+
+    // Clicking a face on desktop still opens that person.
+    await press(groups[1].querySelector<HTMLButtonElement>('button') ?? undefined);
+    expect(openProfile).toHaveBeenCalledWith(kiki.uri);
+  });
+
+  it('opens a sheet with the reasons when tapped on a touch device', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(hover: none)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    await show();
+    const row = box.querySelector<HTMLElement>('[role="listitem"]')!;
+    const trigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    expect(trigger.getAttribute('aria-label')).toBe('kiki plays this song, You play this artist');
+    await press(trigger);
+    expect(player.play).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('kiki plays this song');
+    expect(dialog?.textContent).toContain('You play this artist');
+    const personButton = [...dialog!.querySelectorAll<HTMLButtonElement>('button')].find((el) =>
+      el.textContent?.includes('kiki plays this song'),
+    );
+    await press(personButton);
+    expect(openProfile).toHaveBeenCalledWith(kiki.uri);
   });
 
   it('tells its stories and plays it from the last one', async () => {
@@ -265,8 +326,8 @@ describe('the page of a blend', () => {
   it('is a page without people when Spotify does not say who they are', async () => {
     blendAnswer = () => Response.json({ code: 'spotify_failed' }, { status: 502 });
     await show();
-    expect(line()).toBe('Blend, 2 songs, 7 min. Updated today.');
+    expect(line()).toBe('Blend, 3 songs, 11 min. Updated today.');
     expect(button('taste match')).toBeUndefined();
-    expect(box.querySelectorAll('[role="listitem"]')).toHaveLength(2);
+    expect(box.querySelectorAll('[role="listitem"]')).toHaveLength(3);
   });
 });

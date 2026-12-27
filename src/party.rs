@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::{Arc, RwLock as StdRwLock};
+use std::time::Duration;
 
 use chrono::Utc;
 use oauth2::CsrfToken;
@@ -26,7 +27,7 @@ use url::Url;
 use self::jam::{Jam, JamRoom};
 use crate::listen_along::BoxFuture;
 use crate::spotify::{
-    PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem,
+    PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem, TrackLyrics,
     parse_spotify_track_uri, spotify_track_web_url,
 };
 use crate::update::Distribution;
@@ -47,8 +48,12 @@ const MAX_SHOWN_REQUESTS: usize = 30;
 const MAX_GUESTS: usize = 300;
 const MAX_GUEST_NAME_LEN: usize = 32;
 const MAX_ROOM_NAME_LEN: usize = 64;
-const SEARCH_RATE_WINDOW_MS: i64 = 60_000;
 const SEARCH_RATE_MAX_REQUESTS: usize = 30;
+const CONTROL_RATE_MAX_REQUESTS: usize = 40;
+/// Spotify reports the next song a moment after a skip. Until then the old one still seems to play.
+const SKIP_SETTLES_AFTER_MS: i64 = 4_000;
+/// Other guests wait for the one before them.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const BROADCAST_CAPACITY: usize = 64;
 
 /// Adapter bridging [`PartyManager`] to either the real [`crate::web::PlayerHub`]
@@ -73,13 +78,17 @@ pub trait PartyPlayerAdapter: Send + Sync {
 
     fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot>;
 
-    /// Only Jams need it.
+    fn lyrics(&self, track: PlayerTrack) -> BoxFuture<'_, Result<TrackLyrics, PlayerError>> {
+        Box::pin(async move { Ok(TrackLyrics::empty(track.uri)) })
+    }
+
+    /// For Jams, and for parties whose guests may control the music.
     fn command(&self, _command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
         Box::pin(async { Err(PlayerError::command_failed("This player takes no commands")) })
     }
 }
 
-/// What a Jam does with the host's Spotify.
+/// What a Jam or the guests of a party do with the host's Spotify.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerCommand {
     Play(String),
@@ -116,6 +125,9 @@ pub struct PartySettings {
     pub cooldown_secs: u64,
     pub allow_duplicates: bool,
     pub require_name: bool,
+    /// Whether guests may pause, skip and seek.
+    #[serde(default)]
+    pub guests_control: bool,
     pub device_id: Option<String>,
     pub guests_via: GuestsVia,
 }
@@ -141,6 +153,7 @@ impl Default for PartySettings {
             cooldown_secs: DEFAULT_COOLDOWN_SECS,
             allow_duplicates: false,
             require_name: false,
+            guests_control: false,
             device_id: None,
             guests_via: GuestsVia::default(),
         }
@@ -163,6 +176,8 @@ pub struct StartPartyRequest {
     #[serde(default)]
     pub require_name: Option<bool>,
     #[serde(default)]
+    pub guests_control: Option<bool>,
+    #[serde(default)]
     pub device_id: Option<String>,
     #[serde(default)]
     pub guests_via: Option<GuestsVia>,
@@ -183,6 +198,8 @@ pub struct UpdatePartySettingsRequest {
     pub allow_duplicates: Option<bool>,
     #[serde(default)]
     pub require_name: Option<bool>,
+    #[serde(default)]
+    pub guests_control: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     pub device_id: Option<Option<String>>,
     #[serde(default)]
@@ -457,6 +474,9 @@ pub struct PartyGuestRoomSnapshot {
     pub cooldown_secs: u64,
     pub allow_duplicates: bool,
     pub require_name: bool,
+    /// Whether guests may pause, skip and seek. In a Jam that is up to [`JamRoom`].
+    #[serde(default)]
+    pub guests_control: bool,
     pub guest_count: u32,
     pub updated_at_ms: i64,
     pub player: GuestPlayerSummary,
@@ -614,6 +634,7 @@ struct GuestRecord {
     queued_total: u32,
     blocked: bool,
     search_timestamps_ms: VecDeque<i64>,
+    control_timestamps_ms: VecDeque<i64>,
 }
 
 struct PartyInner {
@@ -634,6 +655,8 @@ struct PartyInner {
     own_address: Option<String>,
     /// What only a Jam has. A party has `None`.
     jam: Option<Jam>,
+    /// The song a guest has skipped, and when.
+    skipped: Option<(String, i64)>,
 }
 
 impl PartyInner {
@@ -654,6 +677,7 @@ impl PartyInner {
             relay: PartyRelayStatus::default(),
             own_address: None,
             jam: None,
+            skipped: None,
         }
     }
 
@@ -814,6 +838,7 @@ impl PartyInner {
                 queued_total: 0,
                 blocked: ip_blocked,
                 search_timestamps_ms: VecDeque::new(),
+                control_timestamps_ms: VecDeque::new(),
             });
 
         record.last_seen_ms = now_ms;
@@ -981,6 +1006,7 @@ impl PartyInner {
             cooldown_secs: self.settings.cooldown_secs,
             allow_duplicates: self.settings.allow_duplicates,
             require_name: self.settings.require_name && jam.is_none(),
+            guests_control: self.settings.guests_control && jam.is_none(),
             guest_count,
             updated_at_ms: self.updated_at_ms.max(player.updated_at_ms),
             player: summary,
@@ -1020,8 +1046,10 @@ pub struct PartyManager {
     guard_cache: StdRwLock<PartyGuardSnapshot>,
     host_tx: broadcast::Sender<PartyHostState>,
     guest_notify_tx: broadcast::Sender<i64>,
-    /// Held by whoever changes what the host's Spotify plays for a Jam.
+    /// Held by whoever changes what the host's Spotify plays for a Jam, or as a guest.
     jam_turn: Mutex<()>,
+    /// Guests who open the words together share the first lookup through the player's cache.
+    lyrics_turn: Mutex<()>,
 }
 
 impl PartyManager {
@@ -1035,6 +1063,7 @@ impl PartyManager {
             host_tx,
             guest_notify_tx,
             jam_turn: Mutex::default(),
+            lyrics_turn: Mutex::default(),
         }
     }
 
@@ -1061,7 +1090,7 @@ impl PartyManager {
 
     /// Keeps everybody else waiting.
     #[cfg(test)]
-    pub async fn occupy(&self, time: std::time::Duration) {
+    pub async fn occupy(&self, time: Duration) {
         let _inner = self.inner.lock().await;
         tokio::time::sleep(time).await;
     }
@@ -1440,6 +1469,47 @@ impl PartyManager {
         inner.guest_room_snapshot(&player, guest_id, remote_ip, now_ms)
     }
 
+    /// A guest can ask only for what is playing here. Never use guest input as a lookup key.
+    pub async fn guest_lyrics(
+        &self,
+        code: &str,
+        guest_id: &str,
+        remote_ip: Option<&str>,
+    ) -> Result<TrackLyrics, PartyError> {
+        let check = async || {
+            let inner = self.inner.lock().await;
+            if !inner.matches_code(code) || !inner.guests.contains_key(guest_id) {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomNotFound,
+                    "Join the party first",
+                ));
+            }
+            if inner.is_guest_blocked(guest_id, remote_ip) {
+                return Err(PartyError::new(
+                    PartyErrorCode::GuestBlocked,
+                    "Guest blocked",
+                ));
+            }
+            Ok(())
+        };
+        check().await?;
+        let _turn = self.lyrics_turn.lock().await;
+        check().await?;
+        let Some(track) = self.adapter.player_snapshot().await.track else {
+            return Ok(TrackLyrics::empty(""));
+        };
+        let mut lyrics =
+            self.adapter.lyrics(track).await.map_err(|_| {
+                PartyError::new(PartyErrorCode::CommandFailed, "Could not load lyrics")
+            })?;
+        check().await?;
+        // Line times are enough on phones. A syllable-by-syllable answer can exceed a relay frame.
+        for line in &mut lyrics.lines {
+            line.syllables.clear();
+        }
+        Ok(lyrics)
+    }
+
     /// Guest searches tracks via the host's Spotify session (or demo catalog).
     pub async fn guest_search(
         &self,
@@ -1466,20 +1536,13 @@ impl PartyManager {
             }
             inner.check_guest_fits(guest_id)?;
             let guest = inner.ensure_guest(guest_id, None, remote_ip, now_ms);
-            while let Some(&ts) = guest.search_timestamps_ms.front() {
-                if now_ms.saturating_sub(ts) > SEARCH_RATE_WINDOW_MS {
-                    guest.search_timestamps_ms.pop_front();
-                } else {
-                    break;
-                }
-            }
-            if guest.search_timestamps_ms.len() >= SEARCH_RATE_MAX_REQUESTS {
+            let searches = &mut guest.search_timestamps_ms;
+            if take_from_minute(searches, SEARCH_RATE_MAX_REQUESTS, now_ms).is_err() {
                 return Err(PartyError::rate_limited(
                     "Too many searches right now — wait a few seconds and try again",
                     5,
                 ));
             }
-            guest.search_timestamps_ms.push_back(now_ms);
         }
 
         let trimmed = query.trim();
@@ -1497,6 +1560,102 @@ impl PartyManager {
             .search_tracks(trimmed.to_string(), limit.clamp(1, 20))
             .await
             .map_err(PartyError::from_player_error)
+    }
+
+    /// A guest pauses, skips or seeks, if the host lets guests do that. `seen_uri` is the song they
+    /// had on screen: when two press Next together, only one song is skipped.
+    pub async fn guest_control(
+        &self,
+        code: &str,
+        guest_id: &str,
+        remote_ip: Option<&str>,
+        command: PlayerCommand,
+        seen_uri: Option<&str>,
+    ) -> Result<(), PartyError> {
+        let check = |inner: &PartyInner| {
+            if !inner.matches_code(code) || !inner.guests.contains_key(guest_id) {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomNotFound,
+                    "Join the party first",
+                ));
+            }
+            if inner.is_guest_blocked(guest_id, remote_ip) {
+                return Err(PartyError::new(
+                    PartyErrorCode::GuestBlocked,
+                    "You have been removed from this party room by the host",
+                ));
+            }
+            if inner.jam.is_some() || !inner.settings.guests_control {
+                return Err(PartyError::new(
+                    PartyErrorCode::NotAllowed,
+                    "The host keeps the controls to themselves",
+                ));
+            }
+            if inner.status != PartyStatus::Open {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomPaused,
+                    "The host paused the party",
+                ));
+            }
+            Ok(())
+        };
+        {
+            let now_ms = Utc::now().timestamp_millis();
+            let mut inner = self.inner.lock().await;
+            check(&inner)?;
+            let guest = inner.ensure_guest(guest_id, None, remote_ip, now_ms);
+            let controls = &mut guest.control_timestamps_ms;
+            take_from_minute(controls, CONTROL_RATE_MAX_REQUESTS, now_ms).map_err(|wait| {
+                let message = format!("That was a lot at once. Try again in {wait} s.");
+                PartyError::rate_limited(message, wait)
+            })?;
+        }
+
+        let _turn = self.jam_turn.lock().await;
+        let is_about_the_song = matches!(
+            command,
+            PlayerCommand::Next | PlayerCommand::Previous | PlayerCommand::Seek(_)
+        );
+        let playing = self.adapter.player_snapshot().await.track.map(|t| t.uri);
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut inner = self.inner.lock().await;
+            // The host may have thought otherwise while this guest waited for the others.
+            check(&inner)?;
+            // A relay cuts the long address of a local file.
+            let is_over = |seen: &str| !playing.as_deref().is_some_and(|uri| uri.starts_with(seen));
+            if is_about_the_song && seen_uri.is_some_and(is_over) {
+                return Ok(());
+            }
+            if inner.skipped.as_ref().map(|(skipped, _)| skipped) != playing.as_ref() {
+                inner.skipped = None;
+            }
+            if command == PlayerCommand::Next
+                && let Some(uri) = playing
+            {
+                let was_skipped = inner.skipped.as_ref().is_some_and(|(skipped, at_ms)| {
+                    *skipped == uri && now_ms.saturating_sub(*at_ms) < SKIP_SETTLES_AFTER_MS
+                });
+                if was_skipped {
+                    return Ok(());
+                }
+                inner.skipped = Some((uri, now_ms));
+            }
+        }
+        // After a step back, the same song may be skipped again.
+        let is_back = command == PlayerCommand::Previous;
+        let command = self.adapter.command(command);
+        let done = match tokio::time::timeout(COMMAND_TIMEOUT, command).await {
+            Ok(done) => done.map_err(PartyError::from_player_error),
+            Err(_) => Err(PartyError::new(
+                PartyErrorCode::CommandFailed,
+                "Spotify didn’t answer. Try again.",
+            )),
+        };
+        if is_back || done.is_err() {
+            self.inner.lock().await.skipped = None;
+        }
+        done
     }
 
     /// Guest adds a track (by Spotify URI or URL) to the host's Spotify queue.
@@ -1760,6 +1919,29 @@ fn host_name_of(url: &str) -> Option<String> {
     Some(host.trim_end_matches('.').to_ascii_lowercase())
 }
 
+/// Counts one more, unless there were `limit` of them in the last minute. Then it says after how
+/// many seconds there is room again.
+fn take_from_minute(
+    timestamps_ms: &mut VecDeque<i64>,
+    limit: usize,
+    now_ms: i64,
+) -> Result<(), u64> {
+    while timestamps_ms
+        .front()
+        .is_some_and(|at_ms| now_ms.saturating_sub(*at_ms) > 60_000)
+    {
+        timestamps_ms.pop_front();
+    }
+    if timestamps_ms.len() >= limit
+        && let Some(oldest) = timestamps_ms.front()
+    {
+        let wait_ms = 60_000 - now_ms.saturating_sub(*oldest);
+        return Err(wait_ms.unsigned_abs().div_ceil(1_000).max(1));
+    }
+    timestamps_ms.push_back(now_ms);
+    Ok(())
+}
+
 fn apply_start_settings(settings: &mut PartySettings, req: StartPartyRequest) {
     if let Some(room_name) = req.room_name {
         settings.room_name = sanitize_room_name(Some(room_name));
@@ -1775,6 +1957,9 @@ fn apply_start_settings(settings: &mut PartySettings, req: StartPartyRequest) {
     }
     if let Some(require_name) = req.require_name {
         settings.require_name = require_name;
+    }
+    if let Some(guests_control) = req.guests_control {
+        settings.guests_control = guests_control;
     }
     if let Some(device_id) = req.device_id {
         settings.device_id = non_empty_trimmed(Some(device_id));
@@ -1799,6 +1984,9 @@ fn apply_update_settings(settings: &mut PartySettings, req: UpdatePartySettingsR
     }
     if let Some(require_name) = req.require_name {
         settings.require_name = require_name;
+    }
+    if let Some(guests_control) = req.guests_control {
+        settings.guests_control = guests_control;
     }
     if let Some(device_id) = req.device_id {
         settings.device_id = non_empty_trimmed(device_id);

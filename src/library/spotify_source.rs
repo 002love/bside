@@ -6,8 +6,8 @@ use std::sync::Arc;
 use librespot_core::session::Session;
 
 use super::model::{
-    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, LibraryEntry, Page, PlaylistCard,
-    PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
+    AlbumCard, AlbumDetails, ArtistDetails, Blend, LIKED_SONGS_URI, LibraryEntry, MixMode, Page,
+    PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchKind, SearchResults, Song,
 };
 use super::{Answer, LibraryError, LibrarySource};
 use crate::listen_along::BoxFuture;
@@ -159,9 +159,9 @@ impl LibrarySource for SpotifySource {
         )
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool, is_blend: bool) -> Answer<'_, ()> {
+    fn mix_playlist(&self, uri: String, is_mixed: bool, mode: MixMode) -> Answer<'_, ()> {
         Box::pin(async move {
-            Ok(changes::mix_playlist(&self.session().await?, &uri, is_mixed, is_blend).await?)
+            Ok(changes::mix_playlist(&self.session().await?, &uri, is_mixed, mode).await?)
         })
     }
 

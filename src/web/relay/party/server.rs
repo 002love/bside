@@ -9,7 +9,8 @@
 //! | `GET /p/{code}/look` | everyone with the link | who is in the Jam and what plays, without joining |
 //! | `POST /p/{code}/join` | guests | enters the room or changes the name |
 //! | `POST /p/{code}/search`, `queue` | guests who joined | finds or adds a track |
-//! | `POST /p/{code}/act` | people in a Jam | everything else they can do |
+//! | `POST /p/{code}/lyrics` | guests who joined | words of the current song |
+//! | `POST /p/{code}/act` | people in a Jam, guests the host lets control the music | everything else they can do |
 //! | `GET /p/{code}/stream` | guests who joined | the room as an event stream |
 //!
 //! Names and searches travel in bodies and the guest's id in a cookie, never in an address:
@@ -78,6 +79,7 @@ pub fn party_router(parties: Arc<Parties>, client_ip: ClientIp) -> Router {
         .route("/{code}/look", get(look))
         .route("/{code}/join", post(join))
         .route("/{code}/search", post(search))
+        .route("/{code}/lyrics", post(lyrics))
         .route("/{code}/queue", post(queue))
         .route("/{code}/act", post(act))
         .route("/{code}/stream", get(stream))
@@ -299,7 +301,12 @@ impl PartyState {
 async fn ask(visit: &Visit, guest: &str, action: GuestAction) -> Result<Answer, Failure> {
     let action = action.checked().map_err(Failure::invalid)?;
     let answer = visit.room.ask(guest, visit.visitor, action, Instant::now());
-    match answer.await? {
+    accepted(answer.await?)
+}
+
+/// What the host would not do is as much a failure as what the relay would not pass on.
+fn accepted(answer: Answer) -> Result<Answer, Failure> {
+    match answer {
         Answer::Refused(refusal) => {
             let code = serde_json::from_value(refusal.code.into());
             Err(Failure::from_host(PartyError {
@@ -386,6 +393,23 @@ struct SearchBody {
 #[derive(Serialize)]
 struct Found {
     items: Vec<FoundTrack>,
+}
+
+async fn lyrics(
+    State(state): State<PartyState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let visit = state.visit(&code, peer, &headers)?;
+    let guest = state.known_guest(&visit)?;
+    let words = visit.room.words(&guest, visit.visitor, Instant::now());
+    match accepted(words.await?)? {
+        Answer::Lyrics { lyrics } => Ok(fresh(serde_json::json!({
+            "lyrics": lyrics, "now_ms": state.parties.now_ms(),
+        }))),
+        _ => Err(Failure::nonsense()),
+    }
 }
 
 async fn search(
