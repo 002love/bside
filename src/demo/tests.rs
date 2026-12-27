@@ -1250,6 +1250,29 @@ async fn party_queue_works_end_to_end_in_demo_mode() {
     // Guest room view reflects the queued request and guest count
     let room = get(&app, &format!("/api/party/room/{code}")).await;
     assert_eq!(room["room_name"], "Demo House Party");
+    let lyrics = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/party/room/{code}/lyrics"))
+                .header(header::HOST, "127.0.0.1:8787")
+                .header(
+                    "x-party-guest-id",
+                    room["you"]["guest_id"].as_str().unwrap(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lyrics.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(lyrics.into_body(), 128 * 1024)
+        .await
+        .unwrap();
+    let words: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(words["lyrics"]["track_uri"], room["player"]["track"]["uri"]);
+    assert_eq!(words["lyrics"]["source"], "demo");
+    assert!(words["lyrics"]["lines"][0]["syllables"].is_null());
     assert!(room["requests"].as_array().unwrap().iter().any(|r| {
         r["track_uri"].as_str() == Some(target_uri.as_str())
             && r["guest_name"].as_str() == Some("Jordan")

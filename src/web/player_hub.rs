@@ -18,13 +18,17 @@ use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::soloist::protocol::NoAnswer;
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
-    Crossfade, HandOver, PlayRequest, PlayerContext, PlayerError, PlayerErrorCode, PlayerQueueItem,
-    PlayerSnapshot, QueueChange, QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle,
-    TrackSource, lookup_track_by_uri, player as spotify_player, search_tracks,
+    Crossfade, HandOver, LyricsCache, LyricsQuery, PlayRequest, PlayerContext, PlayerError,
+    PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueuedSong,
+    RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle, TrackLyrics, TrackSource,
+    build_lrclib_client, fetch_track_lyrics, lookup_track_by_uri, player as spotify_player,
+    search_tracks,
 };
 
 pub struct PlayerHub {
     latest: RwLock<PlayerSnapshot>,
+    lyrics_cache: LyricsCache,
+    lrclib_client: reqwest::Client,
     tx: broadcast::Sender<PlayerSnapshot>,
     /// Only what Spotify said, without what we assume after a command.
     confirmed: broadcast::Sender<PlayerSnapshot>,
@@ -75,6 +79,8 @@ impl PlayerHub {
         let (confirmed, _rx) = broadcast::channel(32);
         Self {
             latest: RwLock::new(PlayerSnapshot::default()),
+            lyrics_cache: LyricsCache::new(),
+            lrclib_client: build_lrclib_client(),
             tx,
             confirmed,
             session: RwLock::new(None),
@@ -91,6 +97,24 @@ impl PlayerHub {
             order_due: Notify::new(),
             offline,
         }
+    }
+
+    /// The dashboard and party guests use the same in-memory lyrics cache.
+    pub(super) async fn lyrics(
+        &self,
+        query: LyricsQuery,
+        refresh: bool,
+    ) -> anyhow::Result<TrackLyrics> {
+        if self.is_offline() {
+            return Ok(TrackLyrics::empty(query.track_uri));
+        }
+        if !refresh && let Some(hit) = self.lyrics_cache.get(&query.track_uri).await {
+            return Ok(hit);
+        }
+        let session = self.active_session().await;
+        let lyrics = fetch_track_lyrics(session.as_ref(), &self.lrclib_client, &query).await?;
+        self.lyrics_cache.put(lyrics.clone()).await;
+        Ok(lyrics)
     }
 
     pub fn is_offline(&self) -> bool {
@@ -1528,6 +1552,16 @@ impl HubPartyAdapter {
 }
 
 impl PartyPlayerAdapter for HubPartyAdapter {
+    fn lyrics(&self, track: PlayerTrack) -> BoxFuture<'_, Result<TrackLyrics, PlayerError>> {
+        Box::pin(async move {
+            let query = LyricsQuery::for_track(&track);
+            self.player
+                .lyrics(query, false)
+                .await
+                .map_err(|err| PlayerError::command_failed(err.to_string()))
+        })
+    }
+
     fn add_to_queue(
         &self,
         track_uri: String,

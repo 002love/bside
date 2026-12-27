@@ -1,0 +1,352 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PartyApiError } from '@/lib/partyApi';
+import type { PartyGuestApi, PartyGuestEvents } from '@/lib/partyGuest';
+import type { PartyGuestRoom, PartyGuestRequest } from '@/types/party';
+import { PartyGuestPage } from './PartyGuestPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const song = {
+  uri: 'spotify:track:0123456789012345678901',
+  name: 'Midnight',
+  all_artists: 'Maya',
+  cover_url: null,
+  duration_ms: 180000,
+};
+const request: PartyGuestRequest = {
+  id: 1,
+  track_uri: song.uri,
+  track_name: song.name,
+  artist_name: song.all_artists,
+  cover_url: null,
+  guest_name: 'Sam',
+  queued_at_ms: 1,
+  status: 'pending',
+  is_mine: true,
+};
+const room: PartyGuestRoom = {
+  room_name: 'Friday',
+  guest_count: 2,
+  max_tracks_per_guest: 2,
+  require_name: false,
+  status: 'open',
+  requests: [],
+  player: {
+    track: null,
+    is_playing: false,
+    is_paused: false,
+    is_buffering: false,
+    playback_speed: 1,
+    position_ms: 0,
+    position_timestamp_ms: 0,
+    duration_ms: 0,
+    queue_next: [{ ...song, artist_name: song.all_artists }],
+  },
+};
+
+let root: Root;
+let container: HTMLDivElement;
+let events: PartyGuestEvents;
+const rename = vi.fn<PartyGuestApi['rename']>();
+const search = vi.fn<PartyGuestApi['search']>();
+const queue = vi.fn<PartyGuestApi['queue']>();
+const lyrics = vi.fn<PartyGuestApi['lyrics']>();
+/** The name this browser remembers. */
+let saved = 'Sam';
+const api: PartyGuestApi = {
+  lyrics,
+  watch: (handlers) => {
+    events = handlers;
+    return () => {};
+  },
+  savedName: () => saved,
+  rename,
+  search,
+  queue,
+};
+
+const update = (patch: Partial<PartyGuestRoom> = {}) =>
+  act(async () => events.onRoom({ ...room, ...patch }));
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find(
+    (node) => (node.getAttribute('aria-label') ?? node.textContent.trim()) === label,
+  );
+const click = (label: string) => act(async () => button(label)!.click());
+const type = (value: string) =>
+  act(async () => {
+    const field = document.querySelector('input')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const settle = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  lyrics.mockReset();
+  saved = 'Sam';
+  rename.mockReset().mockImplementation(async (name) => {
+    saved = name;
+  });
+  search.mockReset().mockResolvedValue([song]);
+  queue.mockReset().mockImplementation(async () => {
+    events.onRoom({ ...room, requests: [request] });
+    return request;
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(<PartyGuestPage api={api} />));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+});
+
+/** The page as somebody opens it who has never been to the party. */
+const arriveNew = async () => {
+  saved = '';
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await act(async () => root.render(<PartyGuestPage api={api} />));
+};
+
+describe('Party guest queue', () => {
+  it('asks a newcomer for a name first and greets them by it', async () => {
+    await arriveNew();
+    await update();
+    expect(button('Add a song')).toBeUndefined();
+    await type('  ');
+    expect(button('Join the party')!.disabled).toBe(true);
+    await type(' Sam ');
+    await click('Join the party');
+    expect(rename).toHaveBeenCalledWith('Sam');
+    expect(document.body.textContent).toContain('Hi, Sam!');
+    // Twice: React only starts the second clock once the first one has run out.
+    for (let part = 0; part < 2; part++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+    }
+    // Nothing of the greeting may stay, or it would lie over the page and take the taps.
+    expect(document.body.textContent).not.toContain('Hi, Sam!');
+    expect(button('Add a song')).toBeDefined();
+    expect(button('Change your name')!.textContent).toContain('Sam');
+  });
+
+  it('lets a friend of a Jam in without asking for a name', async () => {
+    await arriveNew();
+    await update({ jam: { people: [] } });
+    expect(button('Add a song')).toBeDefined();
+    expect(button('Join the party')).toBeUndefined();
+  });
+
+  it('loads lyrics only on demand, follows the room clock and drops the old song', async () => {
+    Element.prototype.scrollTo = vi.fn();
+    const player = {
+      ...room.player,
+      track: song,
+      is_playing: true,
+      position_ms: 1000,
+      position_timestamp_ms: 90000,
+    };
+    lyrics.mockResolvedValueOnce({
+      now_ms: 100000,
+      lyrics: {
+        track_uri: song.uri,
+        sync_type: 'synced',
+        cached: false,
+        lines: [
+          { start_time_ms: 0, text: 'First line' },
+          { start_time_ms: 10000, text: 'Next line' },
+        ],
+      },
+    });
+    await update({ player });
+    expect(lyrics).not.toHaveBeenCalled();
+    await click('Lyrics');
+    const active = () => document.querySelector<HTMLButtonElement>('[aria-current=true]');
+    expect(active()?.textContent).toBe('Next line');
+    expect(active()?.disabled).toBe(true);
+    await update({ player: { ...player, is_paused: true } });
+    expect(active()?.textContent).toBe('First line');
+    expect(lyrics).toHaveBeenCalledTimes(1);
+
+    lyrics.mockImplementationOnce(() => new Promise(() => {}));
+    await update({ player: { ...player, track: { ...song, uri: 'next' } } });
+    expect(lyrics).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain('First line');
+    await click('Back to queue');
+    expect(lyrics.mock.calls[1][0].aborted).toBe(true);
+    expect(button('Add a song')).toBeDefined();
+  });
+
+  it('can retry a missing connection without leaving lyrics', async () => {
+    lyrics.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      now_ms: 1000,
+      lyrics: {
+        track_uri: song.uri,
+        sync_type: 'instrumental',
+        cached: false,
+        lines: [],
+      },
+    });
+    await update({ player: { ...room.player, track: song } });
+    await click('Lyrics');
+    await click('Try again');
+    expect(document.body.textContent).toContain('No words in this one');
+  });
+
+  it('lets a guest change the size of the words and keeps it on the device', async () => {
+    lyrics.mockResolvedValueOnce({
+      now_ms: 1000,
+      lyrics: {
+        track_uri: song.uri,
+        sync_type: 'instrumental',
+        cached: false,
+        lines: [],
+      },
+    });
+    await update({ player: { ...room.player, track: song } });
+    await click('Lyrics');
+    expect(button('Larger text')).toBeUndefined();
+    await click('Text size');
+    await click('Larger text');
+    expect(document.querySelector('output')?.textContent).toBe('120%');
+    expect(window.localStorage.getItem('bside:lyrics')).toContain('"size":1.2');
+    await click('Smaller text');
+    expect(document.querySelector('output')?.textContent).toBe('100%');
+    await click('Text size');
+    expect(button('Larger text')).toBeUndefined();
+  });
+
+  it('asks again for the words when a full party is busy', async () => {
+    lyrics
+      .mockRejectedValueOnce(new PartyApiError('Busy', 'rate_limited', 429, 2))
+      .mockResolvedValueOnce({
+        now_ms: 1000,
+        lyrics: { track_uri: song.uri, sync_type: 'instrumental', cached: false, lines: [] },
+      });
+    await update({ player: { ...room.player, track: song } });
+    await click('Lyrics');
+    expect(button('Try again')).toBeUndefined();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(lyrics).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain('No words in this one');
+  });
+
+  it('holds the place of a first search and keeps the matches while a word grows', async () => {
+    const searching = () => document.body.textContent.includes('Searching…');
+    await update();
+    await click('Add a song');
+    await type('mid');
+    expect(searching()).toBe(true);
+    await settle();
+    expect(searching()).toBe(false);
+    search.mockImplementation(() => new Promise(() => {}));
+    await type('midn');
+    await settle();
+    expect(button('Add Midnight')).toBeDefined();
+    expect(searching()).toBe(false);
+    await type('other');
+    expect(button('Add Midnight')).toBeUndefined();
+    expect(searching()).toBe(true);
+  });
+
+  it('keeps a row when the queue moves up, so only new songs appear', async () => {
+    const first = { ...song, artist_name: 'Maya' };
+    const second = { ...song, uri: 'second', name: 'Second', artist_name: 'Leo' };
+    const row = () =>
+      [...document.querySelectorAll('[aria-label=Queue] div')].find(
+        (node) => node.textContent === 'Second',
+      );
+    await update({ player: { ...room.player, queue_next: [first, second] } });
+    const before = row();
+    expect(before).toBeDefined();
+    await update({ player: { ...room.player, queue_next: [second] } });
+    expect(row()).toBe(before);
+  });
+
+  it('shows the new pick only once and says who asked for it', async () => {
+    await update({ require_name: true });
+    await click('Add a song');
+    await type('mid');
+    await settle();
+    await click('Add Midnight');
+    expect(queue).toHaveBeenCalledWith(song);
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    expect(button('Your songs')?.getAttribute('aria-pressed')).toBe('true');
+    const list = document.querySelector('[aria-label=Queue]')!;
+    expect(list.textContent.match(/Midnight/g)).toHaveLength(1);
+    await click('Up next');
+    expect(list.textContent).toContain('You');
+  });
+
+  it('keeps the query when a host starts requiring names during a search', async () => {
+    await update();
+    await click('Add a song');
+    await type('mid');
+    await settle();
+    queue.mockRejectedValueOnce(new PartyApiError('Name needed', 'name_required'));
+    await click('Add Midnight');
+    expect(document.querySelector('[autocomplete=nickname]')).not.toBeNull();
+    await type('Sam');
+    await click('Continue');
+    expect(document.querySelector<HTMLInputElement>('[type=search]')?.value).toBe('mid');
+    expect(queue).toHaveBeenCalledTimes(1);
+    await click('Add Midnight');
+    expect(queue).toHaveBeenCalledTimes(2);
+  });
+
+  it('prevents a second request until the host allows it and closes search if blocked', async () => {
+    await update();
+    await click('Add a song');
+    await type('mid');
+    await settle();
+    queue.mockRejectedValueOnce(new PartyApiError('Wait', 'rate_limited', 429, 2));
+    await click('Add Midnight');
+    expect(button('Add Midnight')!.disabled).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(button('Add Midnight')!.disabled).toBe(false);
+    await update({
+      you: {
+        name: 'Guest',
+        active_queued: 0,
+        cooldown_remaining_secs: 0,
+        blocked: true,
+      },
+    });
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    expect(button('Add a song')).toBeUndefined();
+    await update();
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+  });
+
+  it('hides stale matches, honors a pause, and accepts a link when lookup fails', async () => {
+    await update();
+    await click('Add a song');
+    await type('mid');
+    await settle();
+    expect(button('Add Midnight')).toBeDefined();
+    search.mockRejectedValue(new Error('offline'));
+    await type(song.uri);
+    expect(button('Add Midnight')).toBeUndefined();
+    await settle();
+    await update({ status: 'paused' });
+    expect(button('Add the pasted song')).toBeUndefined();
+    await update();
+    await settle();
+    await click('Add the pasted song');
+    expect(queue).toHaveBeenCalledWith({ uri: song.uri });
+  });
+});

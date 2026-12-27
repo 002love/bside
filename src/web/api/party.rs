@@ -420,6 +420,22 @@ struct GuestSearchResponse {
     items: Vec<SearchTrackItem>,
 }
 
+pub(in crate::web) async fn api_party_guest_lyrics(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+    MaybeRemoteIp(remote_ip): MaybeRemoteIp,
+) -> Response {
+    let (guest, _) = resolve_guest_id(&headers);
+    match state.party.guest_lyrics(&code, &guest, remote_ip.as_deref()).await {
+        Ok(lyrics) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(serde_json::json!({ "lyrics": lyrics, "now_ms": chrono::Utc::now().timestamp_millis() })),
+        ).into_response(),
+        Err(err) => party_error_with_retry(err),
+    }
+}
+
 pub(in crate::web) async fn api_party_guest_search(
     State(state): State<AppState>,
     Path(code): Path<String>,

@@ -199,6 +199,8 @@ export interface PartyGuestRoomSnapshot {
 
 /** What the guest page shows, whichever way the guest came in. */
 export interface PartyGuestRoom {
+  /** A direct page comes from the same build. A relay can be newer than the host. */
+  supports_lyrics?: boolean;
   status: PartyStatus;
   room_name: string;
   max_tracks_per_guest: number;

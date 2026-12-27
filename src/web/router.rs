@@ -41,10 +41,10 @@ use super::api::notifications::{
     api_notifications_test, api_notifications_update,
 };
 use super::api::party::{
-    api_party_block_guest, api_party_dismiss_request, api_party_guest_join, api_party_guest_queue,
-    api_party_guest_room, api_party_guest_search, api_party_guest_stream, api_party_pause,
-    api_party_regenerate, api_party_resume, api_party_settings, api_party_start, api_party_state,
-    api_party_stop, api_party_stream, api_party_unblock_guest,
+    api_party_block_guest, api_party_dismiss_request, api_party_guest_join, api_party_guest_lyrics,
+    api_party_guest_queue, api_party_guest_room, api_party_guest_search, api_party_guest_stream,
+    api_party_pause, api_party_regenerate, api_party_resume, api_party_settings, api_party_start,
+    api_party_state, api_party_stop, api_party_stream, api_party_unblock_guest,
 };
 use super::api::password::{
     api_password_change, api_password_lock, api_password_status, api_password_unlock,
@@ -96,7 +96,6 @@ use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::pictures::PictureStore;
 use crate::soloist::SoloistManager;
-use crate::spotify::{LyricsCache, build_lrclib_client};
 use crate::update::UpdateHub;
 
 #[derive(Clone)]
@@ -122,8 +121,6 @@ pub(super) struct AppState {
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
     pub(super) library: Arc<LibraryHub>,
     pub(super) dj: Arc<DjHub>,
-    pub(super) lyrics_cache: Arc<LyricsCache>,
-    pub(super) lrclib_client: reqwest::Client,
 }
 
 impl FromRef<AppState> for Arc<UpdateHub> {
@@ -362,8 +359,6 @@ pub fn build_router_with_options(
         pending_auth: Arc::new(Mutex::new(None)),
         library: Arc::new(library),
         dj: Arc::new(dj),
-        lyrics_cache: Arc::new(LyricsCache::new()),
-        lrclib_client: build_lrclib_client(),
     };
     if let Some(shutdown) = options.relay_until {
         tokio::spawn(relay::client::publish(state.clone(), shutdown.clone()));
@@ -517,6 +512,7 @@ pub fn build_router_with_options(
         .route("/party/room/{code}/stream", get(api_party_guest_stream))
         .route("/party/room/{code}/join", post(api_party_guest_join))
         .route("/party/room/{code}/search", get(api_party_guest_search))
+        .route("/party/room/{code}/lyrics", get(api_party_guest_lyrics))
         .route("/party/room/{code}/queue", post(api_party_guest_queue))
         .route(
             "/embeds/settings",

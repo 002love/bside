@@ -78,6 +78,9 @@ describe('relayPartyGuest', () => {
     expect(FakeEventSource.last.url).toBe('/p/ABCDEFGH/stream');
 
     FakeEventSource.last.send('party_room', ROOM);
+    expect(guest.room()?.supports_lyrics).toBe(false);
+    FakeEventSource.last.send('party_room', { ...ROOM, supports_lyrics: true });
+    expect(guest.room()?.supports_lyrics).toBe(true);
     expect(guest.room()?.requests.map((r) => r.is_mine)).toEqual([false, true]);
     FakeEventSource.last.send('party_you', { ...YOU, blocked: true });
     expect(guest.room()?.requests.map((r) => r.is_mine)).toEqual([false, false]);

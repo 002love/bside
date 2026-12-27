@@ -1310,6 +1310,10 @@ impl DemoPartyAdapter {
 }
 
 impl PartyPlayerAdapter for DemoPartyAdapter {
+    fn lyrics(&self, track: PlayerTrack) -> BoxFuture<'_, Result<TrackLyrics, PlayerError>> {
+        Box::pin(async move { Ok(build_demo_lyrics(&track.uri, track.duration_ms)) })
+    }
+
     fn add_to_queue(
         &self,
         track_uri: String,

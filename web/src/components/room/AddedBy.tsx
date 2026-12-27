@@ -1,3 +1,4 @@
+import { GuestAvatar } from '@/components/party/GuestAvatar';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cn } from '@/lib/utils';
 
@@ -6,11 +7,14 @@ export function AddedBy({
   name,
   imageUrl = null,
   isYou = false,
+  isGuest = false,
   className,
 }: {
   name: string;
   imageUrl?: string | null;
   isYou?: boolean;
+  /** A guest of the party, who has the face their name gives them. */
+  isGuest?: boolean;
   className?: string;
 }) {
   return (
@@ -20,7 +24,11 @@ export function AddedBy({
         className,
       )}
     >
-      <UserAvatar name={name} imageUrl={imageUrl} size="sm" />
+      {isGuest ? (
+        <GuestAvatar name={name} className="size-8" />
+      ) : (
+        <UserAvatar name={name} imageUrl={imageUrl} size="sm" />
+      )}
       <span className="truncate max-sm:sr-only">{isYou ? 'You' : name}</span>
     </span>
   );

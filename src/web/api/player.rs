@@ -12,7 +12,7 @@ use super::stream::{Events, answer, now_and_changes};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::{
     LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, RepeatMode, ShuffleMode,
-    TrackLyrics, TrackMood, fetch_track_lyrics, fetch_track_mood, track_id_from_uri,
+    TrackLyrics, TrackMood, fetch_track_mood, track_id_from_uri,
 };
 use crate::web::error::{ApiError, library_error_response, player_error_response};
 use crate::web::router::AppState;
@@ -190,66 +190,31 @@ pub(in crate::web) async fn api_player_lyrics(
         _ => return Ok(Json(TrackLyrics::empty(""))),
     };
 
-    if state.player.is_offline() {
-        return Ok(Json(TrackLyrics::empty(track_uri)));
-    }
-
-    if !params.refresh
-        && let Some(cached) = state.lyrics_cache.get(&track_uri).await
-    {
-        return Ok(Json(cached));
-    }
-
-    let snap_track = snap.track.as_ref().filter(|t| t.uri == track_uri);
-
-    let non_empty = |opt: Option<String>| {
-        opt.map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-
-    let track_name = non_empty(params.track_name)
-        .or_else(|| snap_track.map(|t| t.name.clone()).filter(|s| !s.is_empty()));
-
-    let artist_name = non_empty(params.artist_name).or_else(|| {
-        snap_track.and_then(|t| {
-            t.artists
-                .first()
-                .map(|a| a.name.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    let all = t.all_artists.trim();
-                    (!all.is_empty()).then(|| all.to_string())
-                })
-        })
-    });
-
-    let album_name = non_empty(params.album_name).or_else(|| {
-        snap_track
-            .and_then(|t| t.album.as_ref())
-            .map(|a| a.name.trim().to_string())
-            .filter(|s| !s.is_empty())
-    });
-
-    let duration_ms = params
-        .duration_ms
-        .filter(|&ms| ms > 0)
-        .or_else(|| snap_track.map(|t| t.duration_ms).filter(|&ms| ms > 0))
-        .or_else(|| (snap_track.is_some() && snap.duration_ms > 0).then_some(snap.duration_ms));
-
+    let current = snap.track.as_ref().filter(|t| t.uri == track_uri);
+    let fallback = current.map(LyricsQuery::for_track).unwrap_or_default();
+    let non_empty = |s: String| (!s.trim().is_empty()).then(|| s.trim().to_string());
     let query = LyricsQuery {
-        track_uri: track_uri.clone(),
-        track_name,
-        artist_name,
-        album_name,
-        duration_ms,
+        track_uri,
+        track_name: params
+            .track_name
+            .and_then(non_empty)
+            .or(fallback.track_name),
+        artist_name: params
+            .artist_name
+            .and_then(non_empty)
+            .or(fallback.artist_name),
+        album_name: params
+            .album_name
+            .and_then(non_empty)
+            .or(fallback.album_name),
+        duration_ms: params
+            .duration_ms
+            .filter(|&ms| ms > 0)
+            .or(fallback.duration_ms)
+            .or_else(|| (current.is_some() && snap.duration_ms > 0).then_some(snap.duration_ms)),
     };
-
-    let session = state.player.active_session().await;
-    match fetch_track_lyrics(session.as_ref(), &state.lrclib_client, &query).await {
-        Ok(lyrics) => {
-            state.lyrics_cache.put(lyrics.clone()).await;
-            Ok(Json(lyrics))
-        }
+    match state.player.lyrics(query, params.refresh).await {
+        Ok(lyrics) => Ok(Json(lyrics)),
         Err(err) => Err((
             StatusCode::BAD_GATEWAY,
             Json(ApiError {

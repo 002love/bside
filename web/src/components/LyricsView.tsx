@@ -33,14 +33,19 @@ const LOADING_NOTE_AFTER_S = 0.45;
 /** Text that moves this soon after a key or a press was moved by it. */
 const INPUT_COUNTS_MS = 1_000;
 
-/** Where the lyrics are: next to the cover, on a page of the window, or with the screen to themselves. */
-export type LyricsRoom = 'beside' | 'page' | 'screen';
+/**
+ * Where the lyrics are: next to the cover, on a page of the window, with the screen to themselves,
+ * or on a guest's phone.
+ */
+export type LyricsRoom = 'beside' | 'page' | 'screen' | 'phone';
 
 /** The size at 100%, from the width of the lyrics themselves rather than of the window. */
 const ROOM_FONT_SIZE: Record<LyricsRoom, string> = {
   beside: 'clamp(26px, 11px + 4.1cqw, 96px)',
   page: 'clamp(27px, 13px + 3.2cqw, 80px)',
   screen: 'clamp(29px, 9px + 5cqw, 132px)',
+  // A phone held sideways is wide and low, so the height has a say, or only a few lines fit.
+  phone: 'clamp(29px, min(9px + 5cqw, 12cqh), 132px)',
 };
 
 /** The further from the line being sung, the darker. */

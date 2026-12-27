@@ -9,6 +9,8 @@ import type { PlayerQueueItem } from '@/types/player';
 export interface Adder {
   name: string;
   imageUrl: string | null;
+  /** A guest of the party, who has the face their name gives them. */
+  isGuest?: boolean;
 }
 
 export interface QueuedSong {
@@ -61,7 +63,7 @@ function guestsOf(requests: readonly PartyQueueEntry[]) {
     if (index === -1) return null;
     const [entry] = waiting.splice(index, 1);
     // Anybody can call themselves like one of your friends, so guests have no picture.
-    return { name: entry.guest_name, imageUrl: null };
+    return { name: entry.guest_name, imageUrl: null, isGuest: true };
   };
 }
 

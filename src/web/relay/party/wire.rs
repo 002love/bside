@@ -18,7 +18,7 @@ use crate::party::{
     GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyGuestView, PartyRequestStatus,
     PartyStatus, PublicPartyRequestItem,
 };
-use crate::spotify::{SearchTrackItem, parse_spotify_track_uri};
+use crate::spotify::{SearchTrackItem, TrackLyrics, parse_spotify_track_uri};
 use crate::web::relay::covers::spotify_cover_url;
 use crate::web::relay::wire::cut;
 
@@ -101,6 +101,7 @@ pub enum GuestAction {
     Search {
         query: String,
     },
+    Lyrics,
     Queue(Wish),
     /// Pause, play, skip or seek for everyone in a Jam.
     Control {
@@ -194,7 +195,11 @@ impl GuestAction {
                 what,
                 position_ms: track_ms(position_ms),
             },
-            Self::Move { .. } | Self::Remove { .. } | Self::Listening { .. } | Self::Leave => self,
+            Self::Lyrics
+            | Self::Move { .. }
+            | Self::Remove { .. }
+            | Self::Listening { .. }
+            | Self::Leave => self,
             Self::Unknown => return Err("This bside is too old for that"),
         })
     }
@@ -217,7 +222,11 @@ impl GuestAction {
             Self::Remove { id } => JamAct::Remove(*id),
             Self::Listening { sync } => JamAct::Listening(*sync),
             Self::Leave => JamAct::Leave,
-            Self::Join { .. } | Self::Search { .. } | Self::Queue(_) | Self::Unknown => {
+            Self::Join { .. }
+            | Self::Search { .. }
+            | Self::Lyrics
+            | Self::Queue(_)
+            | Self::Unknown => {
                 return None;
             }
         })
@@ -299,9 +308,19 @@ pub struct Guest {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Answer {
-    Joined { you: You },
-    Found { items: Vec<FoundTrack> },
-    Queued { entry: Request, you: You },
+    Joined {
+        you: You,
+    },
+    Found {
+        items: Vec<FoundTrack>,
+    },
+    Lyrics {
+        lyrics: TrackLyrics,
+    },
+    Queued {
+        entry: Request,
+        you: You,
+    },
     /// Only for what did not exist before Jams.
     Done {
         /// Missing for those who just left.
@@ -327,6 +346,9 @@ pub struct Room {
     pub room_name: String,
     pub max_tracks_per_guest: u32,
     pub require_name: bool,
+    /// An older host cannot answer a request for the current song's words.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub supports_lyrics: bool,
     pub guest_count: u32,
     pub player: Player,
     /// Newest first. In a Jam it is the queue instead: what plays now, then what comes next.
@@ -505,6 +527,7 @@ impl From<PartyGuestRoomSnapshot> for Room {
             room_name: room.room_name,
             max_tracks_per_guest: room.max_tracks_per_guest,
             require_name: room.require_name,
+            supports_lyrics: true,
             guest_count: room.guest_count,
             player: Player {
                 is_playing: player.is_playing,
@@ -757,6 +780,15 @@ impl Answer {
                     })
                     .collect(),
             },
+            Self::Lyrics { mut lyrics } => {
+                lyrics.lines.truncate(1000);
+                for line in &mut lyrics.lines {
+                    line.syllables.clear();
+                    line.start_time_ms = line.start_time_ms.map(track_ms);
+                    line.end_time_ms = line.end_time_ms.map(track_ms);
+                }
+                Self::Lyrics { lyrics }
+            }
             Self::Queued { entry, you } => Self::Queued {
                 entry: entry.checked(),
                 you: you.checked(),

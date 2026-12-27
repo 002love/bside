@@ -152,13 +152,13 @@ export function ListenToo({
               }}
               placeholder={DEFAULT_DASHBOARD}
               aria-invalid={isInvalid}
-              className="h-11 min-w-0 flex-1 rounded-[11px] bg-[var(--surface-control)] px-3 text-[16px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
+              className="h-11 min-w-0 flex-1 rounded-full bg-[var(--surface-control)] px-4 text-[16px] text-white transition-colors outline-none placeholder:text-[var(--ink-body)] hover:bg-[var(--surface-control-hover)] focus:bg-[var(--surface-control-hover)] focus:ring-1 focus:ring-[var(--border-active)]"
             />
             <button
               type="submit"
               disabled={!draft.trim()}
               style={{ backgroundColor: accent, color: 'var(--ink-on-accent)' }}
-              className="tactile-press h-11 shrink-0 cursor-pointer rounded-[11px] px-4 text-[14px] font-semibold disabled:opacity-45"
+              className="tactile-press h-11 shrink-0 cursor-pointer rounded-full px-5 text-[14px] font-semibold disabled:opacity-45"
             >
               Open
             </button>

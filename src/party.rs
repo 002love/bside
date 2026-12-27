@@ -26,7 +26,7 @@ use url::Url;
 use self::jam::{Jam, JamRoom};
 use crate::listen_along::BoxFuture;
 use crate::spotify::{
-    PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem,
+    PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem, TrackLyrics,
     parse_spotify_track_uri, spotify_track_web_url,
 };
 use crate::update::Distribution;
@@ -72,6 +72,10 @@ pub trait PartyPlayerAdapter: Send + Sync {
     ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>>;
 
     fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot>;
+
+    fn lyrics(&self, track: PlayerTrack) -> BoxFuture<'_, Result<TrackLyrics, PlayerError>> {
+        Box::pin(async move { Ok(TrackLyrics::empty(track.uri)) })
+    }
 
     /// Only Jams need it.
     fn command(&self, _command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
@@ -1022,6 +1026,8 @@ pub struct PartyManager {
     guest_notify_tx: broadcast::Sender<i64>,
     /// Held by whoever changes what the host's Spotify plays for a Jam.
     jam_turn: Mutex<()>,
+    /// Guests who open the words together share the first lookup through the player's cache.
+    lyrics_turn: Mutex<()>,
 }
 
 impl PartyManager {
@@ -1035,6 +1041,7 @@ impl PartyManager {
             host_tx,
             guest_notify_tx,
             jam_turn: Mutex::default(),
+            lyrics_turn: Mutex::default(),
         }
     }
 
@@ -1438,6 +1445,47 @@ impl PartyManager {
         }
         inner.sync_requests_with_player(&player, now_ms);
         inner.guest_room_snapshot(&player, guest_id, remote_ip, now_ms)
+    }
+
+    /// A guest can ask only for what is playing here. Never use guest input as a lookup key.
+    pub async fn guest_lyrics(
+        &self,
+        code: &str,
+        guest_id: &str,
+        remote_ip: Option<&str>,
+    ) -> Result<TrackLyrics, PartyError> {
+        let check = async || {
+            let inner = self.inner.lock().await;
+            if !inner.matches_code(code) || !inner.guests.contains_key(guest_id) {
+                return Err(PartyError::new(
+                    PartyErrorCode::RoomNotFound,
+                    "Join the party first",
+                ));
+            }
+            if inner.is_guest_blocked(guest_id, remote_ip) {
+                return Err(PartyError::new(
+                    PartyErrorCode::GuestBlocked,
+                    "Guest blocked",
+                ));
+            }
+            Ok(())
+        };
+        check().await?;
+        let _turn = self.lyrics_turn.lock().await;
+        check().await?;
+        let Some(track) = self.adapter.player_snapshot().await.track else {
+            return Ok(TrackLyrics::empty(""));
+        };
+        let mut lyrics =
+            self.adapter.lyrics(track).await.map_err(|_| {
+                PartyError::new(PartyErrorCode::CommandFailed, "Could not load lyrics")
+            })?;
+        check().await?;
+        // Line times are enough on phones. A syllable-by-syllable answer can exceed a relay frame.
+        for line in &mut lyrics.lines {
+            line.syllables.clear();
+        }
+        Ok(lyrics)
     }
 
     /// Guest searches tracks via the host's Spotify session (or demo catalog).
