@@ -1613,6 +1613,22 @@ fn run(
     Ok(())
 }
 
+/// The output reads `pw_buffer.requested`, which came with 0.3.50. A library older than that
+/// hands out a shorter struct.
+fn library_is_recent() -> bool {
+    // SAFETY: PipeWire returns a constant, null-terminated string.
+    let version = unsafe { std::ffi::CStr::from_ptr(pw::sys::pw_get_library_version()) };
+    is_recent(&version.to_string_lossy())
+}
+
+fn is_recent(version: &str) -> bool {
+    let mut parts = version
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
+    let mut part = || parts.next().unwrap_or(0);
+    (part(), part(), part()) >= (0, 3, 50)
+}
+
 pub(super) async fn open(
     state: Arc<State>,
     eq: SharedEq,
@@ -1626,6 +1642,10 @@ pub(super) async fn open(
         .name("bside-pipewire".into())
         .spawn(move || {
             if probe() != Server::Audio {
+                return;
+            }
+            if !library_is_recent() {
+                worker.fail("PipeWire is older than 0.3.50");
                 return;
             }
             if let Err(error) = run(&name, eq, worker.clone(), ready, output.as_deref()) {
@@ -1662,6 +1682,16 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         process::Command,
     };
+
+    #[test]
+    fn only_a_library_with_the_requested_field_is_used() {
+        for version in ["0.3.50", "0.3.65", "1.0.5", "1.4"] {
+            assert!(is_recent(version), "{version}");
+        }
+        for version in ["0.3.49", "0.2.99", "0.3", ""] {
+            assert!(!is_recent(version), "{version}");
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires an isolated PipeWire graph with a bside_test_output null sink"]

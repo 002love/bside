@@ -25,7 +25,15 @@
       "icons/icon.ico"
     ],
     "shortDescription": "Local-first Spotify listening & friend-circle analytics",
-    "category": "Music"
+    "category": "Music",
+    "linux": {
+      "deb": {
+        "depends": ["libpipewire-0.3-0"]
+      },
+      "rpm": {
+        "depends": ["libpipewire-0.3.so.0()(64bit)"]
+      }
+    }
   },
   "plugins": {
     "deep-link": {
