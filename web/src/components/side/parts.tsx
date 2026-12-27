@@ -35,7 +35,7 @@ export function Scroller({
         const { clientHeight, scrollTop } = event.currentTarget;
         if (clientHeight > 0) top.current = scrollTop;
       }}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
+      className="side-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3"
     >
       {children}
     </div>

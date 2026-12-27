@@ -10,7 +10,7 @@ export interface WideFrameProps {
   page: ReactNode;
   /** The page can ask for its own size with `@container/page`, `cqw` and `cqh`. */
   isContainer: boolean;
-  /** Queue, friends and history, over the page or over the fullscreen player. */
+  /** Queue, friends and history, over the page. */
   over: ReactNode;
   onCloseOver: () => void;
   /** Lies over everything here, like the lyrics. Nothing below can be reached then. */
