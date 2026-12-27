@@ -3,10 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider, type LibraryPeople } from '@/components/library/LibraryNav';
+import { testSong } from '@/components/library/testSongs';
 import type { UseJamResult } from '@/hooks/useJam';
 import type { SideTab } from '@/hooks/useSidePanel';
 import { clearResourceCache } from '@/lib/resourceCache';
 import { clearSavedSongs } from '@/lib/savedSongs';
+import { clearSongOrders, putOrder } from '@/lib/songOrders';
 import type { ListenRecord, LiveFriendItem } from '@/types/api';
 import type { JamState } from '@/types/jam';
 import type { PartyHostState } from '@/types/party';
@@ -132,6 +134,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearResourceCache();
   clearSavedSongs();
+  clearSongOrders();
   player = {
     snapshot: { queued: 1 },
     queueNext: [song('Nights'), song('Myth'), song('Alison')],
@@ -196,6 +199,17 @@ describe('the head', () => {
 });
 
 describe('the queue', () => {
+  it('keeps the preview when playing a later playlist song, leaving manual entries alone', async () => {
+    const uri = 'spotify:playlist:gold';
+    const songs = ['Nights', 'Myth', 'Alison'].map((id) => testSong(id));
+    putOrder(uri, { state: 'new', songs });
+    await render('queue');
+    await click(button('Alison'));
+    expect(play).toHaveBeenLastCalledWith({ context_uri: uri, skip_to_uri: 'spotify:track:Alison' });
+    await click(button('Nights'));
+    expect(play).toHaveBeenLastCalledWith({ track_uri: 'spotify:track:Nights' });
+  });
+
   it('says what was added and what follows from where, and plays what is pressed', async () => {
     await render('queue');
     expect(text()).toMatch(/^Added by handNights.*Next from golden hourMyth.*Alison/);

@@ -25,6 +25,7 @@ import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/u
 import { UserAvatar } from '@/components/UserAvatar';
 import { usePlayerState } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
+import { unsavedOrder } from '@/lib/songOrders';
 import { cn } from '@/lib/utils';
 import type { PartyHostState, PartyQueueEntry } from '@/types/party';
 
@@ -82,6 +83,17 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
 
   const from = playsFrom(context);
   const playSong = useCallback((uri: string) => void play({ track_uri: uri }), [play]);
+  const previewUri = snapshot?.shuffle ? undefined : context?.uri;
+  const playUpcoming = useCallback(
+    (uri: string) => {
+      if (previewUri && unsavedOrder(previewUri)?.includes(uri)) {
+        void play({ context_uri: previewUri, skip_to_uri: uri });
+      } else {
+        playSong(uri);
+      }
+    },
+    [previewUri, play, playSong],
+  );
   const { removeSong: removeFromJam, moveSong: moveInJam } = jam;
   const removeSong = useCallback(
     async ({ uri, name, removal }: QueuedSong) => {
@@ -183,7 +195,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     void moveSong(song, place.before);
   };
 
-  const renderSongs = (list: QueuedSong[], reorderable: boolean) =>
+  const renderSongs = (list: QueuedSong[], reorderable: boolean, onPlay: (uri: string) => void) =>
     list.map((song, index) => (
       <li key={song.key}>
         <QueueSong
@@ -192,7 +204,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
           canMove={reorderable && song.move !== null}
           isDragged={reorderable && dragged !== null && dragged.key === song.key}
           // In a Jam the next song is the same for everyone.
-          onPlay={isShared ? undefined : playSong}
+          onPlay={isShared ? undefined : onPlay}
           onRemove={removeSong}
           onMenu={openTrackMenu}
         />
@@ -216,7 +228,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                 onKeyDown={canReorder ? handleKeyDown : undefined}
                 className={cn('relative', dragged && 'cursor-grabbing')}
               >
-                {renderSongs(orderedAdded, canReorder)}
+                {renderSongs(orderedAdded, canReorder, playSong)}
                 {dragged && <SongDragLine lineRef={lineRef} />}
               </ol>
             }
@@ -242,7 +254,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                 'Next up'
               )
             }
-            list={<ol>{renderSongs(next, false)}</ol>}
+            list={<ol>{renderSongs(next, false, playUpcoming)}</ol>}
           />
         )}
       </Scroller>
