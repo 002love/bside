@@ -15,15 +15,15 @@ export interface LinkLane {
   from: string;
   /** `null` while nothing is shared. */
   route: LinkRoute | null;
-  action: string;
-  onAction: () => void;
+  label: string;
+  onAction?: () => void;
 }
 
 /** How people get to this bside, drawn as a line with stops. */
 export function LinkMap({ lanes }: { lanes: readonly LinkLane[] }) {
   return (
-    <div className="w-full self-center px-5 py-7 sm:px-8 lg:px-10 lg:py-0">
-      <div className="mx-auto max-w-[680px] space-y-12 lg:space-y-20">
+    <div className="w-full self-center px-5 py-7 sm:px-8 lg:max-h-full lg:overflow-y-auto lg:px-10 lg:py-3">
+      <div className="mx-auto max-w-[680px] space-y-8 lg:space-y-12 lg:[@media(max-height:640px)]:space-y-4">
         {lanes.map((lane) => (
           <Lane key={lane.title} {...lane} />
         ))}
@@ -32,7 +32,7 @@ export function LinkMap({ lanes }: { lanes: readonly LinkLane[] }) {
   );
 }
 
-function Lane({ title, from, route, action, onAction }: LinkLane) {
+function Lane({ title, from, route, label, onAction }: LinkLane) {
   const address = route && (route.address ? bareAddress(route.address) : 'No address yet');
   const home = { name: 'Your bside', address: route?.via === 'direct' ? address : null };
   const stops = [
@@ -51,13 +51,17 @@ function Lane({ title, from, route, action, onAction }: LinkLane) {
             </span>
           )}
         </h3>
-        <button type="button" onClick={onAction} className={TEXT_LINK_CLASS}>
-          {action}
-        </button>
+        {onAction ? (
+          <button type="button" onClick={onAction} className={TEXT_LINK_CLASS}>
+            {label}
+          </button>
+        ) : (
+          <span className="text-[14px] text-[var(--ink-secondary)]">{label}</span>
+        )}
       </div>
       <ol
         className={cn(
-          'relative mt-6 flex justify-between lg:mt-8',
+          'relative mt-6 flex justify-between lg:mt-8 lg:[@media(max-height:640px)]:mt-4',
           "before:absolute before:inset-x-1 before:top-[5px] before:h-0.5 before:content-['']",
           route ? 'before:bg-[var(--accent-ember)]' : 'before:bg-[var(--surface-raised)]',
         )}
