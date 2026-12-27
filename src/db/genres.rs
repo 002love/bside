@@ -174,4 +174,39 @@ impl Database {
         }
         Ok(out)
     }
+
+    /// Reads cached genre states only for the requested artist URIs, avoiding scanning and
+    /// deserializing the entire `artist_genres` table for narrow time windows.
+    pub(super) fn read_genre_states_for_uris<'a>(
+        &self,
+        uris: impl IntoIterator<Item = &'a str>,
+    ) -> Result<HashMap<String, ArtistGenreState>> {
+        let mut unique: Vec<&'a str> = uris
+            .into_iter()
+            .filter(|u| u.starts_with("spotify:artist:"))
+            .collect();
+        unique.sort_unstable();
+        unique.dedup();
+        let mut out = HashMap::with_capacity(unique.len());
+        for chunk in unique.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT artist_uri, genres_json, status FROM artist_genres WHERE artist_uri IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                let uri: String = row.get(0)?;
+                let genres_json: String = row.get(1)?;
+                let status: String = row.get(2)?;
+                let state = if status == STATUS_OK {
+                    ArtistGenreState::Known(parse_genres_json(&genres_json))
+                } else {
+                    ArtistGenreState::Missing
+                };
+                out.insert(uri, state);
+            }
+        }
+        Ok(out)
+    }
 }

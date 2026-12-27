@@ -1009,12 +1009,17 @@ impl Database {
         let mut artist_uris: HashMap<String, String> = HashMap::new();
         let mut stmt = self.conn.prepare(&format!(
             "
-            SELECT e.user_id, {RECORDING_KEY}, t.artist_name, t.artist_uri
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?1
-              AND COALESCE(e.was_skipped, 0) = 0
-            ORDER BY e.played_at_ms ASC
+            WITH plays AS (
+                SELECT e.user_id, e.track_id, MIN(e.played_at_ms) AS first_ms, e.id, COUNT(*) AS plays
+                FROM listen_events e INDEXED BY idx_listen_events_time_id
+                WHERE e.played_at_ms >= ?1
+                  AND COALESCE(e.was_skipped, 0) = 0
+                GROUP BY e.user_id, e.track_id
+            )
+            SELECT p.user_id, {RECORDING_KEY}, t.artist_name, t.artist_uri, p.plays
+            FROM plays p
+            JOIN tracks t ON t.id = p.track_id
+            ORDER BY p.first_ms ASC, p.id ASC
             "
         ))?;
         let mut rows = stmt.query(params![since_ms])?;
@@ -1023,15 +1028,17 @@ impl Database {
             if let Some(uri) = row.get::<_, Option<String>>(3)?.filter(|u| !u.is_empty()) {
                 artist_uris.entry(artist_name.clone()).or_insert(uri);
             }
+            let count = row.get::<_, i64>(4)? as u64;
             let user = plays.entry(row.get(0)?).or_default();
-            *user.tracks.entry(row.get(1)?).or_insert(0) += 1;
-            *user.artists.entry(artist_name).or_insert(0) += 1;
+            *user.tracks.entry(row.get(1)?).or_insert(0) += count;
+            *user.artists.entry(artist_name).or_insert(0) += count;
         }
         let Some(own) = plays.remove(&user_id) else {
             return Ok(HashMap::new());
         };
 
-        let genre_states = self.read_genre_states(None)?;
+        let genre_states =
+            self.read_genre_states_for_uris(artist_uris.values().map(String::as_str))?;
         let lookups: HashMap<String, ArtistGenreLookup> = plays
             .values()
             .chain([&own])
