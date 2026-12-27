@@ -1,13 +1,15 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { FriendConnections } from '@/components/friend/FriendConnections';
-import { FriendListening } from '@/components/friend/FriendListening';
-import { FriendPlaylists } from '@/components/friend/FriendPlaylists';
+import { FriendListening, RecentPlays } from '@/components/friend/FriendListening';
+import { FriendPlaylists, PublicPlaylists } from '@/components/friend/FriendPlaylists';
 import { FriendTop } from '@/components/friend/FriendTop';
-import { resolveHeroTrack, type FriendPerson } from '@/components/friend/people';
+import { resolveHeroTrack, sameUser, type FriendPerson } from '@/components/friend/people';
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import type { SocialSubTab } from '@/components/SocialConnectionsSection';
-import { SegmentedControl } from '@/components/ui/segmented';
-import { useCoverAccent, type AccentPalette } from '@/lib/extractColor';
+import { ProfileArtists } from './ProfileArtists';
+import { PublicConnections } from './PublicConnections';
+import { EmptyNote, LoadError, SkeletonCovers } from './parts';
+import type { AccentPalette } from '@/lib/extractColor';
 import {
   buildApiUrl,
   contextsUrl,
@@ -20,11 +22,11 @@ import {
 } from '@/lib/pageRequests';
 import type { AvatarMap, ProfileEvent } from '@/types/api';
 
-export type FriendTab = 'listening' | 'playlists' | 'connections';
+export type FriendTab = 'overview' | 'listening' | 'connections';
 
 const TABS: { value: FriendTab; label: string }[] = [
+  { value: 'overview', label: 'Overview' },
   { value: 'listening', label: 'Listening' },
-  { value: 'playlists', label: 'Playlists' },
   { value: 'connections', label: 'Connections' },
 ];
 
@@ -37,6 +39,7 @@ export interface FriendPageProps {
   tab: FriendTab;
   onTabChange: (tab: FriendTab) => void;
   /** Colors of what is playing, or of the avatar. */
+  personPalette: AccentPalette;
   heroPalette: AccentPalette;
   days: number | null;
   timeControl?: ReactNode;
@@ -52,6 +55,7 @@ export function FriendPage({
   self,
   tab,
   onTabChange,
+  personPalette,
   heroPalette,
   days,
   timeControl,
@@ -66,16 +70,13 @@ export function FriendPage({
     tab: SocialSubTab;
     seq: number;
   } | null>(null);
-  // The page keeps the person's own color; only the hero follows the current track.
-  const personPalette = useCoverAccent(person.imageUrl, person.uri, person.color);
 
   const { uri } = person;
   const scope = { owner: uri, days, refreshTick };
   const overview = useScopedResource({
     ...scope,
     url: overviewUrl(uri, days),
-    // The hero falls back to it for "last played" when the live feed has nothing on them.
-    enabled: tab === 'listening' || !person.live,
+    enabled: tab !== 'connections' || !person.live,
     isValid: isOverview,
   });
   const showMatch = self != null && !person.isSelf;
@@ -88,15 +89,25 @@ export function FriendPage({
   const contexts = useScopedResource({
     ...scope,
     url: contextsUrl(uri, days),
-    enabled: tab === 'playlists',
+    enabled: tab === 'listening',
     isValid: isContextList,
   });
   const changes = useScopedResource({
     ...scope,
     url: buildApiUrl('/api/changes', { users: uri, days, limit: 100 }),
-    enabled: tab === 'connections',
+    enabled: tab === 'connections' && !person.publicOnly,
     isValid: isEventList,
   });
+
+  const summary = overview.data?.friends_summary.find((f) => sameUser(f.user_uri, uri));
+  const stats = summary && overview.data?.stats;
+  const hasListening = !!(summary?.total_plays || person.live || stats?.total_plays);
+  const hasOverview = !!(
+    stats?.top_artists.length ||
+    person.profile?.public_playlists.length ||
+    person.profile?.recently_played_artists.length ||
+    overview.data?.recent_listens.some((listen) => sameUser(listen.user_uri, uri))
+  );
 
   const handleTabChange = (next: FriendTab) => {
     // Otherwise coming back to Connections would reopen the list the hero once asked for.
@@ -124,7 +135,6 @@ export function FriendPage({
       <FriendTop
         person={person}
         track={resolveHeroTrack(person, overview.data)}
-        loadingTrack={overview.loading}
         palette={heroPalette}
         onOpenConnections={handleOpenConnections}
         onOpenFriend={onOpenFriend}
@@ -133,19 +143,51 @@ export function FriendPage({
 
       <div
         ref={tabBarRef}
-        className="mt-8 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-white/[0.07] py-4"
+        className="mt-5 flex flex-wrap items-center justify-between gap-x-6 border-b border-white/10"
       >
-        <SegmentedControl
-          aria-label={`What to show about ${person.name}`}
-          value={tab}
-          options={TABS}
-          onChange={handleTabChange}
-          className="max-sm:w-full [&_button]:px-2 sm:[&_button]:px-4 [&_button]:text-[13px] max-sm:[&_button]:h-10"
-        />
-        {timeControl}
+        <nav aria-label={`What to show about ${person.name}`} className="flex gap-5">
+          {TABS.filter(({ value }) => value !== 'listening' || hasListening || tab === value).map(
+            ({ value, label }) => (
+              <button
+                type="button"
+                key={value}
+                onClick={() => handleTabChange(value)}
+                aria-current={tab === value ? 'page' : undefined}
+                style={{ borderColor: tab === value ? personPalette.accent : 'transparent' }}
+                className="cursor-pointer border-b-2 py-3.5 text-[14px] font-medium text-[var(--ink-secondary)] hover:text-white aria-[current=page]:text-white"
+              >
+                {label}
+              </button>
+            ),
+          )}
+        </nav>
+        {(tab === 'listening' || (tab === 'connections' && !person.publicOnly)) && timeControl}
       </div>
 
-      <div className="pt-3">
+      <div className="space-y-8 pt-6">
+        {tab === 'overview' && (
+          <>
+            <PublicPlaylists person={person} onSelectPlaylist={onSelectPlaylist} />
+            <ProfileArtists person={person} stats={stats} days={overview.dataDays} />
+            <RecentPlays
+              person={person}
+              overview={overview}
+              liveColor={heroPalette.accent}
+              onOpenFriend={onOpenFriend}
+              onSelectPlaylist={onSelectPlaylist}
+              onOpenHistory={onOpenHistory}
+              limit={5}
+            />
+            {!hasOverview &&
+              (overview.loading ? (
+                <SkeletonCovers count={5} />
+              ) : overview.failed ? (
+                <LoadError what="listening history" onRetry={overview.retry} />
+              ) : (
+                person.profile && <EmptyNote>No public music to show.</EmptyNote>
+              ))}
+          </>
+        )}
         {tab === 'listening' && (
           <FriendListening
             person={person}
@@ -158,14 +200,21 @@ export function FriendPage({
             onOpenHistory={onOpenHistory}
           />
         )}
-        {tab === 'playlists' && (
+        {tab === 'listening' && (
           <FriendPlaylists
             person={person}
             contexts={contexts}
             onSelectPlaylist={onSelectPlaylist}
           />
         )}
-        {tab === 'connections' && (
+        {tab === 'connections' && person.publicOnly && (
+          <PublicConnections
+            key={requestedSubTab?.seq}
+            uri={uri}
+            initial={requestedSubTab?.tab === 'following' ? 'following' : 'followers'}
+          />
+        )}
+        {tab === 'connections' && !person.publicOnly && (
           <FriendConnections
             person={person}
             days={days}
@@ -173,7 +222,6 @@ export function FriendPage({
             avatarMap={avatarMap}
             requestedSubTab={requestedSubTab}
             changes={changes}
-            onOpenFriend={onOpenFriend}
           />
         )}
       </div>

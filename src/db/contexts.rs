@@ -41,6 +41,9 @@ pub struct RebuiltTrack {
     pub track_uri: String,
     pub track_name: String,
     pub all_artists: String,
+    pub artist_name: String,
+    pub artist_uri: Option<String>,
+    pub album_uri: Option<String>,
     pub album_name: Option<String>,
     pub cover_url: Option<String>,
     pub duration_ms: Option<i64>,
@@ -274,6 +277,9 @@ impl Database {
                     play_count: row.get(8)?,
                     first_seen_ms: row.get(9)?,
                     last_seen_ms: row.get(10)?,
+                    artist_name: row.get(11)?,
+                    artist_uri: row.get(12)?,
+                    album_uri: row.get(13)?,
                     spotify_url,
                 })
             })?
@@ -320,7 +326,8 @@ impl Database {
                 MAX(e.popularity) AS popularity,
                 COUNT(*) FILTER (WHERE COALESCE(e.was_skipped, 0) = 0) AS play_count,
                 MIN(e.played_at_ms) AS first_seen_ms,
-                MAX(e.played_at_ms) AS last_seen_ms
+                MAX(e.played_at_ms) AS last_seen_ms,
+                t.artist_name, t.artist_uri, t.album_uri
             FROM listen_events e INDEXED BY idx_listen_events_context_time
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms >= ?

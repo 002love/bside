@@ -1,3 +1,5 @@
+import { ThingLink } from '@/components/side/ThingLink';
+import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -186,20 +188,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            {trackUrl ? (
-              <a
-                href={trackUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="truncate text-[13.5px] font-medium text-white hover:underline"
-              >
-                {item.track_name}
-              </a>
-            ) : (
-              <span className="truncate text-[13.5px] font-medium text-white">
-                {item.track_name}
-              </span>
-            )}
+            <TrackLink track={item} className="cursor-pointer truncate text-[13.5px] font-medium text-white hover:underline" />
             {item.explicit && (
               <span
                 title="Explicit content"
@@ -220,11 +209,11 @@ const HistoryListenRow = memo(function HistoryListenRow({
               {item.user_name}
             </button>
             <span className="@xl:hidden"> &middot; </span>
-            {artists}
+            <ArtistCredit name={item.artist_name} uri={item.artist_uri} all={artists} />
             {item.album_name && (
               <span className="hidden text-[var(--ink-muted)] @5xl:inline">
                 {' '}
-                &middot; {item.album_name}
+                &middot; <ThingLink uri={item.album_uri} onOpen={onSelectPlaylist}>{item.album_name}</ThingLink>
               </span>
             )}
           </div>

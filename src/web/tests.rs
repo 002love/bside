@@ -233,6 +233,10 @@ async fn test_api_endpoints_return_valid_json() {
     let (status, overview) = get_json(&app, "/api/overview?friend=&days=30").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(overview["stats"]["total_plays"], 2);
+    let song = &overview["stats"]["top_tracks_detailed"][0];
+    assert_eq!(song["album_uri"], "spotify:album:a1");
+    assert_eq!(song["artist_uri"], "spotify:artist:m83");
+    assert_eq!(overview["stats"]["artist_links"]["M83"]["uri"], "spotify:artist:m83");
     assert_eq!(overview["friends_summary"].as_array().unwrap().len(), 2);
     assert_eq!(overview["recent_listens"].as_array().unwrap().len(), 2);
 
@@ -288,6 +292,14 @@ async fn test_api_endpoints_return_valid_json() {
     assert_eq!(overlap["shared_tracks"].as_array().unwrap().len(), 1);
     assert_eq!(overlap["shared_tracks"][0]["first_player_name"], "Bob");
 
+    for (uri, expected) in [
+        ("spotify:artist:alice", StatusCode::BAD_REQUEST),
+        ("spotify:user:../alice", StatusCode::BAD_REQUEST),
+        ("spotify:user:alice", StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let (status, _) = get_json(&app, &format!("/api/profiles/public?uri={uri}")).await;
+        assert_eq!(status, expected);
+    }
     let (status, profiles) = get_json(&app, "/api/profiles?friend=alice").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(profiles.as_array().unwrap().len(), 1);

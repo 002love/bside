@@ -456,6 +456,78 @@ pub(in crate::web) async fn api_overlap_bridge(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PublicList {
+    Followers,
+    Following,
+}
+
+#[derive(Deserialize)]
+pub(in crate::web) struct PublicProfileQuery {
+    uri: String,
+    list: Option<PublicList>,
+}
+
+/// A visit outside the synced circle must not start tracking someone or record changes.
+pub(in crate::web) async fn api_public_profile(
+    State(state): State<AppState>,
+    Query(query): Query<PublicProfileQuery>,
+) -> JsonResponse {
+    use crate::spotify::{fetch_user_followers, fetch_user_following, fetch_user_profile};
+
+    let failure = |status, message: &str| {
+        (
+            status,
+            Json(ApiError {
+                error: message.into(),
+                code: None,
+                retry_after_secs: None,
+            }),
+        )
+    };
+    let uri = query.uri;
+    if !uri.strip_prefix("spotify:user:").is_some_and(|id| {
+        !id.is_empty()
+            && id.len() <= 256
+            && id != "."
+            && id != ".."
+            && id
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-._@+".contains(c))
+    }) {
+        return Err(failure(StatusCode::BAD_REQUEST, "Invalid Spotify user URI"));
+    }
+    let session = state
+        .player
+        .active_session()
+        .await
+        .ok_or_else(|| failure(StatusCode::SERVICE_UNAVAILABLE, "Spotify is not connected"))?;
+    let request = async {
+        match query.list {
+            None => fetch_user_profile(&session, &uri)
+                .await
+                .map(|p| Json(p).into_response()),
+            Some(list) => {
+                let snapshot = match list {
+                    PublicList::Followers => fetch_user_followers(&session, &uri).await?,
+                    PublicList::Following => fetch_user_following(&session, &uri).await?,
+                };
+                Ok(Json(snapshot.items).into_response())
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), request)
+        .await
+        .map_err(|_| failure(StatusCode::GATEWAY_TIMEOUT, "Spotify took too long"))?
+        .map_err(|_| {
+            failure(
+                StatusCode::BAD_GATEWAY,
+                "Spotify could not load this profile",
+            )
+        })
+}
+
 pub(in crate::web) async fn api_profiles(
     State(state): State<AppState>,
     Query(query): Query<ProfilesQuery>,

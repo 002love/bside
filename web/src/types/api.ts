@@ -6,6 +6,8 @@ export interface AccountProfile {
 }
 
 export interface TopTrackStat {
+  artist_uri?: string | null;
+  album_uri?: string | null;
   track_uri: string;
   track_name: string;
   artist_name: string;
@@ -55,6 +57,7 @@ export interface StatsSummary {
   heatmap_grid: number[][];
   session_count: number;
   avg_session_ms: number | null;
+  artist_links?: Record<string, { uri: string | null; cover_url: string | null }>;
   top_tracks_detailed?: TopTrackStat[];
   daily_plays?: DailyPlayCount[];
   recent_hourly_grid?: DailyHourlyRow[];
@@ -160,6 +163,9 @@ export interface ContextSummary {
 }
 
 export interface RebuiltTrack {
+  artist_name?: string;
+  artist_uri?: string | null;
+  album_uri?: string | null;
   track_uri: string;
   track_name: string;
   all_artists: string;
@@ -300,7 +306,7 @@ export interface PublicPlaylist {
   image_url: string | null;
 }
 
-export interface StoredProfile {
+export interface PublicProfile {
   user_uri: string;
   user_name: string;
   image_url: string | null;
@@ -309,6 +315,10 @@ export interface StoredProfile {
   following_count: number | null;
   recently_played_artists: NamedUri[];
   public_playlists: PublicPlaylist[];
+  total_public_playlists_count?: number | null;
+}
+
+export interface StoredProfile extends PublicProfile {
   first_seen_ms: number;
   updated_at_ms: number;
   is_self?: boolean;

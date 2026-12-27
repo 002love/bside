@@ -4,6 +4,7 @@ import type {
   LiveFriendItem,
   LiveSnapshot,
   OverviewResponse,
+  PublicProfile,
   StoredProfile,
 } from '@/types/api';
 
@@ -18,7 +19,9 @@ export interface FriendPerson {
   /** Their entry in the live snapshot, playing or not. */
   live: LiveFriendItem | null;
   /** Their synced public profile. People without one still get a page. */
-  profile: StoredProfile | null;
+  profile: PublicProfile | null;
+  /** Loaded for this visit only, without syncing history or social changes. */
+  publicOnly?: boolean;
 }
 
 export function sameUser(a: string | null | undefined, b: string | null | undefined): boolean {
