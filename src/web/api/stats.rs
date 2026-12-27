@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::IntoResponse;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -267,6 +267,7 @@ fn build_friends_summary(
 pub(in crate::web) async fn api_overview(
     State(state): State<AppState>,
     uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<OverviewQuery>,
 ) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
@@ -281,6 +282,7 @@ pub(in crate::web) async fn api_overview(
     cached_json(
         state.readers,
         uri,
+        &headers,
         account_profile.clone().as_ref(),
         move |db| {
             let stats = db.query_stats_for_users(&users, days)?;
@@ -304,11 +306,16 @@ pub(in crate::web) async fn api_overview(
     .await
 }
 
-pub(in crate::web) async fn api_friends(State(state): State<AppState>, uri: Uri) -> JsonResponse {
+pub(in crate::web) async fn api_friends(
+    State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> JsonResponse {
     let account_profile = state.account_profile.read().await.clone();
     cached_json(
         state.readers,
         uri,
+        &headers,
         account_profile.clone().as_ref(),
         move |db| build_friends_summary(db, account_profile.as_ref()),
     )
@@ -318,6 +325,7 @@ pub(in crate::web) async fn api_friends(State(state): State<AppState>, uri: Uri)
 pub(in crate::web) async fn api_feed(
     State(state): State<AppState>,
     uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<FeedQuery>,
 ) -> JsonResponse {
     let limit = parse_opt_usize(query.limit).unwrap_or(12).min(50);
@@ -327,6 +335,7 @@ pub(in crate::web) async fn api_feed(
     cached_json(
         state.readers,
         uri,
+        &headers,
         account_profile.as_ref(),
         move |db| db.query_feed(Utc::now().timestamp_millis(), self_uri.as_deref(), limit),
     )
@@ -368,13 +377,14 @@ pub(in crate::web) async fn api_history(
 pub(in crate::web) async fn api_contexts(
     State(state): State<AppState>,
     uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<ContextsQuery>,
 ) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
     let private_only = parse_bool(query.private_only);
 
-    cached_json(state.readers, uri, None, move |db| {
+    cached_json(state.readers, uri, &headers, None, move |db| {
         db.query_contexts_for_users(&users, days, private_only)
     })
     .await
@@ -383,6 +393,7 @@ pub(in crate::web) async fn api_contexts(
 pub(in crate::web) async fn api_rebuild(
     State(state): State<AppState>,
     uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<RebuildQuery>,
 ) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
@@ -391,7 +402,7 @@ pub(in crate::web) async fn api_rebuild(
         return Ok(Json(Vec::<RebuiltTrack>::new()).into_response());
     };
 
-    cached_json(state.readers, uri, None, move |db| {
+    cached_json(state.readers, uri, &headers, None, move |db| {
         db.rebuild_playlist_for_users(&users, days, &context)
     })
     .await
@@ -400,6 +411,7 @@ pub(in crate::web) async fn api_rebuild(
 pub(in crate::web) async fn api_overlap(
     State(state): State<AppState>,
     uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<OverlapQuery>,
 ) -> JsonResponse {
     let days = parse_opt_i64(query.days);
@@ -417,7 +429,7 @@ pub(in crate::web) async fn api_overlap(
         .and_then(|s| s.parse().ok())
         .or(compact.then_some(400))
         .filter(|&limit| limit > 0);
-    cached_json(state.readers, uri, None, move |db| {
+    cached_json(state.readers, uri, &headers, None, move |db| {
         db.query_overlap_with_options(
             days,
             &friends,
@@ -433,11 +445,12 @@ pub(in crate::web) async fn api_overlap(
 pub(in crate::web) async fn api_overlap_bridge(
     State(state): State<AppState>,
     uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<BridgeQuery>,
 ) -> JsonResponse {
     let users = parse_users_filter(None, query.users);
     let days = parse_opt_i64(query.days);
-    cached_json(state.readers, uri, None, move |db| {
+    cached_json(state.readers, uri, &headers, None, move |db| {
         db.query_pair_bridge(&query.a, &query.b, days, &users)
     })
     .await

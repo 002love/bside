@@ -3789,3 +3789,39 @@ fn songs_of_friends_put_the_shared_ones_first() {
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn writes_that_change_nothing_leave_the_data_version_alone() {
+    let (dir, path) = temp_db_path("quiet_writes");
+    let db = Database::open(&path).unwrap();
+    let observer = Database::open_read_only(&path).unwrap();
+    let sid = db.start_session("spotify:user:a", "A", 1_000).unwrap();
+    db.set_setting_json("theme", &"dark").unwrap();
+    db.replace_liked_tracks(&["a".into(), "b".into()], 1).unwrap();
+    let version = observer.data_version().unwrap();
+
+    db.touch_session(sid, 30_000, false).unwrap();
+    db.set_setting_json("theme", &"dark").unwrap();
+    db.replace_liked_tracks(&["b".into(), "a".into()], 2).unwrap();
+    assert_eq!(observer.data_version().unwrap(), version);
+
+    let mut last = version;
+    let mut moved = |what: &str| {
+        let now = observer.data_version().unwrap();
+        assert_ne!(now, last, "{what} was not written");
+        last = now;
+    };
+    db.touch_session(sid, 61_000, false).unwrap();
+    moved("a minute of a session");
+    db.touch_session(sid, 61_500, true).unwrap();
+    moved("a track of a session");
+    db.set_setting_json("theme", &"light").unwrap();
+    moved("a setting");
+    db.replace_liked_tracks(&["a".into(), "c".into()], 3).unwrap();
+    moved("another liked song");
+    assert_eq!(db.get_setting_json::<String>("theme").unwrap().as_deref(), Some("light"));
+    assert!(db.liked_track_uris().unwrap().contains("c"));
+
+    drop((db, observer));
+    let _ = std::fs::remove_dir_all(dir);
+}

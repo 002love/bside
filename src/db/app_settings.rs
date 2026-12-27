@@ -25,14 +25,21 @@ impl Database {
         let json = serde_json::to_string(value)?;
         self.conn.execute(
             "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value
+             WHERE value <> excluded.value",
             params![key, json],
         )?;
         Ok(())
     }
 
-    /// Replaces the stored set of the account's own Liked Songs in one transaction.
+    /// Replaces the stored set of the account's own Liked Songs in one transaction. Most syncs find
+    /// nothing new, and those write nothing.
     pub fn replace_liked_tracks(&self, uris: &[String], synced_at_ms: i64) -> Result<()> {
+        let stored = self.liked_track_uris()?;
+        let new: HashSet<&String> = uris.iter().collect();
+        if stored.len() == new.len() && new.iter().all(|uri| stored.contains(*uri)) {
+            return Ok(());
+        }
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM own_liked_tracks", [])?;
         {

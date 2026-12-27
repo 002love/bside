@@ -12,6 +12,10 @@ use crate::spotify::{
 
 use super::{Database, compute_context_key, format_timestamp_local, spotify_uri_to_url};
 
+/// How often it is noted that a session still goes on. It only matters when bside is closed in the
+/// middle of one.
+const SESSION_TOUCH_MS: i64 = 60_000;
+
 #[derive(Debug, Clone)]
 pub struct LatestUserListen {
     pub played_at_ms: i64,
@@ -507,6 +511,8 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Every write here makes the dashboard count everything again, so a session that merely goes on
+    /// is noted once a minute.
     #[allow(dead_code)]
     pub fn touch_session(
         &self,
@@ -521,8 +527,9 @@ impl Database {
             SET last_seen_ms = MAX(last_seen_ms, ?1),
                 tracks_played = tracks_played + ?2
             WHERE id = ?3
+              AND (?2 > 0 OR last_seen_ms <= ?1 - ?4)
             ",
-            params![last_seen_ms, inc, session_id],
+            params![last_seen_ms, inc, session_id, SESSION_TOUCH_MS],
         )?;
         Ok(())
     }

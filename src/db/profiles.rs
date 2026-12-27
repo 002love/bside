@@ -440,6 +440,29 @@ impl Database {
         }
     }
 
+    /// Point-lookup of a stored public playlist by URI (case-insensitive) via `idx_public_playlists_uri_nocase`.
+    #[allow(clippy::type_complexity)]
+    pub fn lookup_public_playlist_by_uri(
+        &self,
+        playlist_uri: &str,
+    ) -> Result<Option<(String, Option<String>, Option<String>)>> {
+        let row = self
+            .conn
+            .query_row(
+                "
+                SELECT name, owner_name, NULLIF(image_url, '')
+                FROM friend_public_playlists
+                WHERE playlist_uri = ?1 COLLATE NOCASE
+                ORDER BY last_seen_ms DESC
+                LIMIT 1
+                ",
+                params![playlist_uri],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        Ok(row)
+    }
+
     fn attach_public_playlists(
         &self,
         raw_profiles: Vec<StoredProfile>,

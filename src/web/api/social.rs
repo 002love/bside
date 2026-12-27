@@ -3,7 +3,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
-use super::query::{clean_opt_str, parse_bool, parse_opt_i64, parse_users_filter, run_db};
+use super::query::{clean_opt_str, parse_bool, parse_opt_i64, parse_users_filter, run_db_read};
 use crate::db::{SocialNetworkSummary, UserSocialReport};
 use crate::web::error::ApiError;
 use crate::web::router::AppState;
@@ -53,7 +53,7 @@ pub(in crate::web) async fn api_social(
         }
     };
 
-    let report = run_db(state.db_path, move |db| {
+    let report = run_db_read(state.readers, move |db| {
         db.query_user_social(&target_user, days, include_artists)
     })
     .await?;
@@ -68,7 +68,7 @@ pub(in crate::web) async fn api_social_network(
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
 
-    let summary = run_db(state.db_path, move |db| {
+    let summary = run_db_read(state.readers, move |db| {
         db.query_social_network(&users, days)
     })
     .await?;
