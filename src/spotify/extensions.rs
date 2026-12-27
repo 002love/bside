@@ -18,6 +18,8 @@ use crate::library::model::SongKey;
 
 /// `ExtensionKind.SMART_SHUFFLE`.
 const SMART_SHUFFLE: i32 = 86;
+/// `ExtensionKind.AUTO_LENS`, which lists lenses like `"mix"` applied automatically.
+const AUTO_LENS: i32 = 170;
 /// `ExtensionKind.AUDIO_ATTRIBUTES_V2`, newer than the list that librespot has.
 const AUDIO_ATTRIBUTES: i32 = 222;
 /// `ExtensionKind` of `MixState`, which is newer as well.
@@ -61,23 +63,55 @@ pub(super) async fn fetch_tunings(
         .collect())
 }
 
-/// Whether the songs of a playlist flow into each other.
+/// Whether the songs of a playlist flow into each other. Own playlists keep that in `MixState`
+/// (225), while auto-mixed playlists such as Blends apply the `"mix"` lens via `AutoLens` (170).
 pub(super) async fn fetch_is_mixed(session: &Session, playlist_uri: &str) -> Result<bool> {
     let asked = [playlist_uri.to_string()];
-    let answers = fetch(session, MIX_STATE, &asked).await?;
-    answers.get(playlist_uri).map_or(Ok(false), |answer| parse_is_mixed(answer))
+    let answer = fetch_batch(session, &[MIX_STATE, AUTO_LENS], &asked).await?;
+    is_mixed_in(&answer, playlist_uri)
+}
+
+fn is_mixed_in(answer: &BatchedExtensionResponse, playlist_uri: &str) -> Result<bool> {
+    let asked = [playlist_uri.to_string()];
+    let mix_state = read_answers(answer, MIX_STATE, &asked).and_then(|found| {
+        found
+            .get(playlist_uri)
+            .map_or(Ok(false), |body| parse_is_mixed(body))
+    });
+    let auto_lens = read_answers(answer, AUTO_LENS, &asked).and_then(|found| {
+        found
+            .get(playlist_uri)
+            .map_or(Ok(false), |body| parse_auto_lens_has_mix(body))
+    });
+    match (mix_state, auto_lens) {
+        (Ok(true), _) | (_, Ok(true)) => Ok(true),
+        (Ok(false), Ok(false)) => Ok(false),
+        (Err(err), _) | (_, Err(err)) => Err(err),
+    }
 }
 
 /// What Spotify says about each of them. See `read_answers`.
 async fn fetch(session: &Session, kind: i32, uris: &[String]) -> Result<HashMap<String, Vec<u8>>> {
+    let answer = fetch_batch(session, &[kind], uris).await?;
+    read_answers(&answer, kind, uris)
+}
+
+async fn fetch_batch(
+    session: &Session,
+    kinds: &[i32],
+    uris: &[String],
+) -> Result<BatchedExtensionResponse> {
     let entity_request = uris
         .iter()
         .map(|uri| EntityRequest {
             entity_uri: uri.clone(),
-            query: vec![ExtensionQuery {
-                extension_kind: EnumOrUnknown::from_i32(kind),
-                ..Default::default()
-            }],
+            query: kinds
+                .iter()
+                .map(|&kind| ExtensionQuery {
+                    extension_kind: EnumOrUnknown::from_i32(kind),
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         })
         .collect();
@@ -86,33 +120,33 @@ async fn fetch(session: &Session, kind: i32, uris: &[String]) -> Result<HashMap<
         ..Default::default()
     };
     let answer = session.spclient().get_extended_metadata(request);
-    let answer = tokio::time::timeout(REQUEST_TIMEOUT, answer)
+    tokio::time::timeout(REQUEST_TIMEOUT, answer)
         .await
-        .map_err(|_| anyhow!("Spotify did not answer in time"))??;
-    read_answers(answer, kind, uris)
+        .map_err(|_| anyhow!("Spotify did not answer in time"))?
+        .map_err(Into::into)
 }
 
 /// The answers about `uris`. Empty where Spotify knows nothing, and left out where something went
 /// wrong there, so that nobody takes that for an answer. It fails if that is so for all of them.
 fn read_answers(
-    answer: BatchedExtensionResponse,
+    answer: &BatchedExtensionResponse,
     kind: i32,
     uris: &[String],
 ) -> Result<HashMap<String, Vec<u8>>> {
     let is_failure = |status: i32| status == 429 || status >= 500;
     let mut found = HashMap::new();
     let mut failed = HashSet::new();
-    let lists = answer.extended_metadata.into_iter();
+    let lists = answer.extended_metadata.iter();
     for list in lists.filter(|list| list.extension_kind.value() == kind) {
         if is_failure(list.header.provider_error_status) {
             failed.extend(uris.iter().cloned());
         }
-        for one in list.extension_data {
+        for one in &list.extension_data {
             let status = one.header.status_code;
             if is_failure(status) {
-                failed.insert(one.entity_uri);
-            } else if let (0 | 200, Some(answer)) = (status, one.extension_data.into_option()) {
-                found.insert(one.entity_uri, answer.value);
+                failed.insert(one.entity_uri.clone());
+            } else if let (0 | 200, Some(answer)) = (status, one.extension_data.as_ref()) {
+                found.insert(one.entity_uri.clone(), answer.value.clone());
             }
         }
     }
@@ -151,6 +185,20 @@ fn parse_is_mixed(body: &[u8]) -> Result<bool> {
         Ok(())
     })?;
     Ok(is_mixed)
+}
+
+/// `AutoLens { repeated string lenses_to_apply = 1 }`.
+fn parse_auto_lens_has_mix(body: &[u8]) -> Result<bool> {
+    let mut has_mix = false;
+    read_fields(body, |field, value| {
+        if let (1, Value::Bytes(lens)) = (field, value)
+            && lens == b"mix"
+        {
+            has_mix = true;
+        }
+        Ok(())
+    })?;
+    Ok(has_mix)
 }
 
 /// `AudioAttributes { double bpm = 1, Key key = 2 { key = 1, mode = 2, CamelotKey = 3 } }`.
@@ -281,7 +329,7 @@ mod tests {
                 ..Default::default()
             };
             let asked = ["a", "b"].map(str::to_string);
-            let found = read_answers(answer, AUDIO_ATTRIBUTES, &asked).ok()?;
+            let found = read_answers(&answer, AUDIO_ATTRIBUTES, &asked).ok()?;
             Some(asked.map(|uri| found.get(&uri).map(Vec::len)))
         };
         assert_eq!(answer(0, &[("a", 200), ("b", 404)]), Some([Some(1), Some(0)]));
@@ -299,6 +347,41 @@ mod tests {
         assert!(parse_is_mixed(&[0x08, 1]).expect("readable"));
         assert!(!parse_is_mixed(&[0x08, 0]).expect("readable"));
         assert!(!parse_is_mixed(&[]).expect("readable"));
+
+        assert!(parse_auto_lens_has_mix(b"\x0a\x03mix").expect("readable"));
+        assert!(parse_auto_lens_has_mix(b"\x0a\x04auto\x0a\x03mix").expect("readable"));
+        assert!(!parse_auto_lens_has_mix(b"\x0a\x04auto").expect("readable"));
+        assert!(!parse_auto_lens_has_mix(&[]).expect("readable"));
+
+        let list = |kind: i32, status: i32, value: &[u8]| {
+            let mut item = EntityExtensionData {
+                entity_uri: "spotify:playlist:b".to_string(),
+                ..Default::default()
+            };
+            item.header.mut_or_insert_default().status_code = status;
+            if status == 200 {
+                item.extension_data.mut_or_insert_default().value = value.to_vec();
+            }
+            EntityExtensionDataArray {
+                extension_kind: EnumOrUnknown::from_i32(kind),
+                extension_data: vec![item],
+                ..Default::default()
+            }
+        };
+        let check = |mix_state: (i32, &[u8]), auto_lens: (i32, &[u8])| {
+            let answer = BatchedExtensionResponse {
+                extended_metadata: vec![
+                    list(MIX_STATE, mix_state.0, mix_state.1),
+                    list(AUTO_LENS, auto_lens.0, auto_lens.1),
+                ],
+                ..Default::default()
+            };
+            is_mixed_in(&answer, "spotify:playlist:b").ok()
+        };
+        assert_eq!(check((200, &[]), (200, b"\x0a\x03mix")), Some(true));
+        assert_eq!(check((200, &[0x08, 1]), (503, &[])), Some(true));
+        assert_eq!(check((200, &[]), (200, &[])), Some(false));
+        assert_eq!(check((200, &[]), (503, &[])), None);
     }
 
     #[test]
