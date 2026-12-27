@@ -37,7 +37,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::db::Database;
 use crate::pictures::{MB, empty_folder, folder_size};
-use crate::spotify::{RepeatMode, ShuffleMode};
+use crate::spotify::{PlayerSnapshot, RepeatMode, ShuffleMode};
 use crate::spotify::server_clock::ServerClock;
 use crate::web::PlayerHub;
 
@@ -47,7 +47,7 @@ use protocol::{LocalClient, SoloistPlaybackSnapshot, now_ms};
 use quality::{
     AudioQuality, LogStream, LoudnessNormalization, StreamInfo, StreamLogReader, redact_line,
 };
-use resume::Interrupted;
+use resume::{Interrupted, Step};
 
 pub const SETTINGS_KEY: &str = "soloist_settings";
 pub const SOLOIST_DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard/soloist";
@@ -1255,7 +1255,7 @@ impl SoloistManager {
             }
             // Remote-server desktop mode has no local PlayerHub: only reclaim if Soloist was
             // active right before this restart.
-            None => (reclaim, None),
+            None => (reclaim, music),
         };
 
         if !should_reclaim {
@@ -1272,12 +1272,12 @@ impl SoloistManager {
         // If a track was loaded before the restart, restore it BEFORE calling bare `activate`,
         // because `activate` alone may restore Soloist's last track paused and prevent resuming
         // playback at the right state and position.
-        let resumed = match (wanted_music, hub.as_ref()) {
-            (Some(mut music), Some(hub)) => {
-                self.resume_interrupted(Arc::clone(hub), device_id, &mut music)
+        let resumed = match wanted_music {
+            Some(mut music) => {
+                self.resume_interrupted(hub.as_deref(), device_id, &mut music)
                     .await
             }
-            _ => false,
+            None => false,
         };
 
         if !resumed && !self.client.is_active() {
@@ -1312,10 +1312,10 @@ impl SoloistManager {
     }
 
     /// Goes on with what played (or was paused) before the restart.
-    /// Returns `true` if playback was restored (or already loaded).
+    /// Returns `true` once it goes on, or if there is nothing to do.
     async fn resume_interrupted(
         &self,
-        hub: Arc<PlayerHub>,
+        hub: Option<&PlayerHub>,
         device_id: &str,
         music: &mut Interrupted,
     ) -> bool {
@@ -1323,15 +1323,36 @@ impl SoloistManager {
         // Spotify has to know the player again before it can send it anything.
         for _ in 0..12 {
             tokio::time::sleep(Duration::from_millis(700)).await;
-            let snap = hub.snapshot().await;
-            if self.state.read().await.playback.track_uri.is_some() {
-                *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                return true;
-            }
+            let snap = match hub {
+                Some(hub) => hub.snapshot().await,
+                None => PlayerSnapshot::default(),
+            };
             if !music.is_wanted(&snap, now_ms()) {
                 *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 return false;
             }
+            let step = music.step(&self.state.read().await.playback);
+            match step {
+                Step::Nothing => {
+                    *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    return true;
+                }
+                Step::Wait => continue,
+                Step::PressPlay => {
+                    if !self.client.is_active() {
+                        let _ = self.client.activate().await;
+                    }
+                    if self.client.resume().await.is_err() {
+                        continue;
+                    }
+                    *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    self.note("The music goes on where it was.");
+                    return true;
+                }
+                Step::Load => {}
+            }
+            // Without a PlayerHub only the player itself can load something.
+            let Some(hub) = hub else { continue };
             let is_known = snap.active_device_id.as_deref() == Some(device_id)
                 || snap
                     .devices
@@ -2973,6 +2994,94 @@ mod tests {
         assert_eq!(*commands.lock().unwrap(), vec!["activate".to_string()]);
         assert!(!manager.reclaim_on_start.load(Ordering::SeqCst));
         assert_eq!(manager.snapshot().await.phase, SoloistPhase::Ready);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn holds_a_song(status: &str) -> SoloistPlaybackSnapshot {
+        SoloistPlaybackSnapshot {
+            logged_in: true,
+            is_active: true,
+            status: status.to_string(),
+            is_playing: status == "playing",
+            is_paused: status == "paused",
+            track_uri: Some("spotify:track:1".to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn dj_on_here(is_playing: bool) -> crate::spotify::PlayerSnapshot {
+        crate::spotify::PlayerSnapshot {
+            connected: true,
+            active_device_id: Some("here".to_string()),
+            is_playing,
+            is_paused: !is_playing,
+            position_ms: 100_000,
+            duration_ms: 220_000,
+            track: Some(crate::spotify::PlayerTrack {
+                uri: "spotify:track:1".to_string(),
+                name: String::new(),
+                artists: Vec::new(),
+                all_artists: String::new(),
+                album: None,
+                cover_url: None,
+                duration_ms: 220_000,
+                item_type: "track".to_string(),
+                spotify_url: String::new(),
+            }),
+            context: Some(crate::spotify::PlayerContext {
+                uri: "spotify:playlist:37i9dQZF1EYkqdzj48dyYq".to_string(),
+                name: None,
+                context_type: "dj".to_string(),
+                image_url: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// What happens when the songs on the disk are cleared while one plays: the player starts
+    /// again, loads that song by itself and waits.
+    #[tokio::test]
+    async fn a_song_that_the_player_loads_paused_after_a_restart_goes_on() {
+        for (was_playing, told) in [(true, &["play"][..]), (false, &[][..])] {
+            let (port, commands, server) = spawn_mock_activate_server().await;
+            let (dir, manager) = turned_off_with_a_key();
+            let hub = Arc::new(PlayerHub::new(false));
+            manager.attach_player_hub(Arc::clone(&hub)).await;
+            manager.client.set_port(Some(port));
+            manager.client.set_device_id(Some("here".to_string()));
+            manager.client.set_active(true);
+            hub.publish(dj_on_here(was_playing)).await;
+            let before = holds_a_song(if was_playing { "playing" } else { "paused" });
+            manager.remember_music("here", &before).await;
+            manager.mutate(|s| s.playback = holds_a_song("paused")).await;
+
+            manager
+                .reclaim_on_login("here", Duration::from_millis(20))
+                .await;
+            assert_eq!(*commands.lock().unwrap(), told, "was playing: {was_playing}");
+
+            server.abort();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_mode_goes_on_with_a_song_that_is_loaded_paused() {
+        let (port, commands, server) = spawn_mock_activate_server().await;
+        let (dir, manager) = turned_off_with_a_key();
+        manager.client.set_port(Some(port));
+        manager.client.set_device_id(Some("here".to_string()));
+        manager.client.set_active(true);
+        manager.remember_music("here", &holds_a_song("playing")).await;
+        manager.reclaim_on_start.store(true, Ordering::SeqCst);
+        manager.mutate(|s| s.playback = holds_a_song("paused")).await;
+
+        manager
+            .reclaim_on_login("here", Duration::from_millis(20))
+            .await;
+        assert_eq!(*commands.lock().unwrap(), ["play"]);
 
         server.abort();
         let _ = std::fs::remove_dir_all(dir);
