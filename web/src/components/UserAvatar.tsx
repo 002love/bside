@@ -1,5 +1,5 @@
-import { memo } from 'react';
-import { CrossfadeImage } from '@/components/CrossfadeImage';
+import { memo, useMemo } from 'react';
+import { CrossfadeImage, type CrossfadeImageSize } from '@/components/CrossfadeImage';
 import { cn } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
 
@@ -78,29 +78,36 @@ export function AvatarPicture({
   imageUrl,
   textClassName,
   disableCrossfade = false,
+  imageSize = 'thumb',
 }: {
   name: string;
   imageUrl?: string | null;
   /** The size of the initials. */
   textClassName: string;
   disableCrossfade?: boolean;
+  imageSize?: CrossfadeImageSize;
 }) {
+  const fallback = useMemo(
+    () => (
+      <span
+        className={cn(
+          'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
+          textClassName,
+          FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length],
+        )}
+      >
+        {getInitials(name)}
+      </span>
+    ),
+    [name, textClassName],
+  );
   return (
     <CrossfadeImage
       src={imageUrl}
       alt={name}
       disableCrossfade={disableCrossfade}
-      fallback={
-        <span
-          className={cn(
-            'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
-            textClassName,
-            FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length],
-          )}
-        >
-          {getInitials(name)}
-        </span>
-      }
+      imageSize={imageSize}
+      fallback={fallback}
     />
   );
 }
@@ -149,6 +156,7 @@ export const UserAvatar = memo(function UserAvatar({
           imageUrl={imageUrl}
           textClassName={cfg.text}
           disableCrossfade={disableCrossfade}
+          imageSize={size === '2xl' ? 'full' : 'thumb'}
         />
       </span>
     </span>

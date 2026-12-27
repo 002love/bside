@@ -501,10 +501,12 @@ function AppShell() {
     openWhatsNew,
   );
 
-  // Every friend's current cover (the spotlight, the rows and Listen along switch
+  // Playing friends' current covers (the spotlight, the rows and Listen along switch
   // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
   usePreloadCovers([
-    ...(live.snapshot?.friends ?? []).map((friend) => friend.cover_url),
+    ...(live.snapshot?.friends ?? [])
+      .filter((friend) => friend.playing)
+      .map((friend) => friend.cover_url),
     ...(jam.state?.queue ?? []).slice(0, 3).map((song) => song.cover_url),
   ]);
 
