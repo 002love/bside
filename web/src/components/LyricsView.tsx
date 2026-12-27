@@ -71,8 +71,8 @@ export interface LyricsViewProps {
   error: string | null;
   onRetry: () => void;
   positionMs: number;
-  /** Changes whenever the underlying clock re-anchors (e.g. seek/restart to the same positionMs). */
-  clockAnchor?: string | number;
+  /** When the song was there, see `useReportedPosition`. */
+  positionAt?: number;
   /** Of the song. Without it, words without times stand still. */
   durationMs?: number;
   isActivelyPlaying: boolean;
@@ -98,7 +98,7 @@ export function LyricsView({
   error,
   onRetry,
   positionMs,
-  clockAnchor,
+  positionAt,
   durationMs = 0,
   isActivelyPlaying,
   isBuffering,
@@ -116,7 +116,7 @@ export function LyricsView({
     positionMs,
     isRunning,
     onLine,
-    clockAnchor,
+    positionAt,
   );
   const trackUri = lyrics?.track_uri ?? null;
   const credit = useMemo(() => formatLyricsCredit(lyrics), [lyrics]);
@@ -243,7 +243,7 @@ export function LyricsView({
     trackUri,
     durationMs,
     positionMs,
-    clockAnchor,
+    positionAt,
     isRunning,
     getPositionMs,
     scrollRef,

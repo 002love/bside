@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { LyricsView } from '@/components/LyricsView';
@@ -13,9 +13,7 @@ import { SongCover } from '@/components/SongCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import {
-  computeInterpolatedPositionMs,
   useListenAlongState,
-  usePlayerClockSnapshot,
   usePlayerProgress,
   usePlayerState,
 } from '@/headless';
@@ -23,6 +21,7 @@ import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecentActivity } from '@/hooks/useRecentActivity';
 import { useRecordFace } from '@/hooks/useRecordFace';
+import { useReportedPosition } from '@/hooks/useSongClock';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -217,7 +216,7 @@ function NowPlayingView({
   onOpenPlayerSettings,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
   const player = usePlayerState();
-  const clockSnapshot = usePlayerClockSnapshot();
+  const reportedPosition = useReportedPosition();
   const listenAlong = useListenAlongState();
   const soloist = useSoloist();
   const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
@@ -332,21 +331,12 @@ function NowPlayingView({
 
   const face = useRecordFace(profile, avatarMap);
   const coverPart = useMoodPart('cover');
-  const anchorKey = `${look}:${arrangement}:${lyrics?.track_uri ?? ''}`;
-  const positionMs = useMemo(
-    () => (anchorKey ? computeInterpolatedPositionMs(clockSnapshot) : 0),
-    [clockSnapshot, anchorKey],
-  );
-  const clockAnchor = clockSnapshot
-    ? `${clockSnapshot.position_ms}:${clockSnapshot.position_timestamp_ms > 0 ? clockSnapshot.position_timestamp_ms : clockSnapshot.updated_at_ms}`
-    : '';
   const view = {
     lyrics,
     loading: lyricsLoading,
     error: lyricsError,
     onRetry: retryLyrics,
-    positionMs,
-    clockAnchor,
+    ...reportedPosition,
     durationMs: player.durationMs,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
