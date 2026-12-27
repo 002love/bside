@@ -497,7 +497,7 @@ impl Database {
             SELECT e.user_id, e.track_id,
                    COUNT(*) + own.plays,
                    MAX(MAX(e.played_at_ms), own.last_ms)
-            FROM listen_events e INDEXED BY idx_listen_events_time
+            FROM listen_events e INDEXED BY idx_listen_events_time_id
             CROSS JOIN own ON own.track_id = e.track_id
             JOIN tracks t ON t.id = e.track_id
             WHERE e.played_at_ms BETWEEN ?1 AND ?2
