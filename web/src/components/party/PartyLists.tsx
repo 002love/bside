@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CoverArt } from '@/components/CoverArt';
 import { PixelEq } from '@/components/PixelEq';
-import { UserAvatar } from '@/components/UserAvatar';
+import { GuestAvatar } from '@/components/party/GuestAvatar';
 import { AddedBy } from '@/components/room/AddedBy';
 import { ROOM_QUIET_BUTTON } from '@/components/room/buttons';
 import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SMOOTH } from '@/components/ui/motion';
@@ -124,14 +124,14 @@ function SongRow({ entry, onRemove }: { entry: PartyQueueEntry; onRemove?: () =>
         </div>
         <div className="mt-0.5 flex min-w-0 text-[14px] text-[var(--ink-secondary)]">
           <span className="truncate">{entry.artist_name}</span>
-          {/* Guests have no pictures, so phones get the name instead of the initials. */}
+          {/* A face alone does not say who it is, so phones get the name. */}
           <span className="max-w-[45%] shrink-0 truncate whitespace-pre sm:hidden">
             {' · '}
             {entry.guest_name}
           </span>
         </div>
       </div>
-      <AddedBy name={entry.guest_name} className="max-sm:hidden" />
+      <AddedBy name={entry.guest_name} isGuest className="max-sm:hidden" />
       {onRemove && !isPlaying && (
         <button
           type="button"
@@ -202,12 +202,7 @@ function GuestRow({
 }) {
   return (
     <Row>
-      <UserAvatar
-        name={guest.name}
-        size="xl"
-        disableCrossfade
-        className={cn('h-12 w-12', guest.blocked && 'opacity-40')}
-      />
+      <GuestAvatar name={guest.name} className={cn('size-12', guest.blocked && 'opacity-40')} />
       <div className="min-w-0 flex-1">
         <div
           className={cn(

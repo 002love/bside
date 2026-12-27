@@ -22,6 +22,7 @@ import { queueLanding, reorderKeys, useQueueDrag } from '@/components/side/queue
 import { queueParts, type QueuedSong } from '@/components/side/queueParts';
 import { ThingLink } from '@/components/side/ThingLink';
 import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
+import { GuestAvatar } from '@/components/party/GuestAvatar';
 import { UserAvatar } from '@/components/UserAvatar';
 import { usePlayerState } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
@@ -348,7 +349,11 @@ function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
   }
   if (a.addedBy !== b.addedBy) {
     if (!a.addedBy || !b.addedBy) return false;
-    if (a.addedBy.name !== b.addedBy.name || a.addedBy.imageUrl !== b.addedBy.imageUrl) {
+    if (
+      a.addedBy.name !== b.addedBy.name ||
+      a.addedBy.imageUrl !== b.addedBy.imageUrl ||
+      a.addedBy.isGuest !== b.addedBy.isGuest
+    ) {
       return false;
     }
   }
@@ -410,14 +415,18 @@ const QueueSong = memo(
         extra={
           <>
             {addedBy && (
-              <span className="flex shrink-0">
-                <UserAvatar
-                  name={addedBy.name}
-                  imageUrl={addedBy.imageUrl}
-                  size="sm"
-                  disableCrossfade
-                  className="h-[22px] w-[22px]"
-                />
+              <span className="flex shrink-0" title={addedBy.name}>
+                {addedBy.isGuest ? (
+                  <GuestAvatar name={addedBy.name} className="size-[22px]" />
+                ) : (
+                  <UserAvatar
+                    name={addedBy.name}
+                    imageUrl={addedBy.imageUrl}
+                    size="sm"
+                    disableCrossfade
+                    className="h-[22px] w-[22px]"
+                  />
+                )}
                 <span className="sr-only">Added by {addedBy.name}</span>
               </span>
             )}

@@ -6,6 +6,7 @@ import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
 import { PixelEq } from '@/components/PixelEq';
 import { QrCode } from '@/components/QrCode';
+import { GuestAvatar } from '@/components/party/GuestAvatar';
 import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { SPACE_PLAYS } from '@/hooks/useSpaceKey';
 import type { AccentPalette } from '@/lib/extractColor';
@@ -167,10 +168,21 @@ function PresentSurface({
             <span />
           )}
           {latest && (
-            <p className="min-w-0 truncate text-[14px] text-[var(--ink-secondary)]">
-              <span className="font-medium text-white">{latest.guestName}</span> added{' '}
-              <span className="text-white/90">{latest.trackName}</span>
-            </p>
+            <div className="flex min-w-0 items-center gap-3">
+              {/* A new one hops in, so that the room sees who it was. */}
+              <motion.div
+                key={latest.guestName}
+                initial={{ scale: 0.6, rotate: -8 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 15 }}
+              >
+                <GuestAvatar name={latest.guestName} blinks className="size-14" />
+              </motion.div>
+              <p className="min-w-0 truncate text-[18px] text-[var(--ink-secondary)]">
+                <span className="font-medium text-white">{latest.guestName}</span> added{' '}
+                <span className="text-white/90">{latest.trackName}</span>
+              </p>
+            </div>
           )}
         </div>
       )}

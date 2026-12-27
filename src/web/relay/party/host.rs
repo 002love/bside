@@ -406,7 +406,7 @@ impl Host {
 
     /// The relay limits its guests, but it is somebody else's computer.
     fn has_capacity(&self, ask: &Ask, working: usize, now: Instant) -> bool {
-        let is_search = matches!(ask.action, GuestAction::Search { .. });
+        let is_search = matches!(ask.action, GuestAction::Search { .. } | GuestAction::Lyrics);
         working < MAX_WORKING && (!is_search || self.searches.take((), now.into_std()).is_ok())
     }
 }
@@ -523,6 +523,16 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
                 party.jam_listen(code, guest, image_url).await?;
             }
             Ok(Answer::Joined { you: you().await? })
+        }
+        GuestAction::Lyrics => {
+            let lyrics = party.guest_lyrics(code, guest, address).await?;
+            // Leave room for the envelope. An oversized message would disconnect the whole party.
+            if serde_json::to_vec(&lyrics).map_or(true, |v| {
+                v.len() + 256 > super::wire::MAX_HOST_MESSAGE_BYTES
+            }) {
+                return Err(invalid("These lyrics are too long to share"));
+            }
+            Ok(Answer::Lyrics { lyrics })
         }
         GuestAction::Search { query } => {
             let found = party

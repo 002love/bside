@@ -405,6 +405,42 @@
   animation: bsideFadeUp 200ms var(--motion-ease) both;
 }
 
+/* A sheet that comes up over a phone: the search and the words on the guest page. */
+@keyframes bsideSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+.animate-sheet-in {
+  animation: bsideSheetIn 260ms var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-in {
+    animation: none;
+  }
+}
+
+/* The big face of a guest is alive. */
+@keyframes guestFaceBlink {
+  0%,
+  94%,
+  100% {
+    transform: none;
+  }
+  97% {
+    transform: scaleY(0.08);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .guest-face-blink {
+    animation: guestFaceBlink 4.2s 1.2s infinite;
+  }
+}
+
 /* What the DJ says lights up word by word, and so do the covers of what it names. */
 .dj-ahead {
   color: rgb(255 255 255 / 0.4);

@@ -1,25 +1,23 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { AlertCircle, Check, Clock, Link2, Loader2, Plus, Search, Users, X } from 'lucide-react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Users } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
+import { JamLabel } from '@/components/jam/JamLabel';
 import { ListenToo } from '@/components/jam/ListenToo';
+import { GuestLyrics } from '@/components/party/GuestLyrics';
+import { GuestActions } from '@/components/party/GuestActions';
+import { GuestAvatar } from '@/components/party/GuestAvatar';
+import { GuestGreeting, GuestWelcome } from '@/components/party/GuestWelcome';
+import { GuestRowPlaceholders, GuestTrackRow } from '@/components/party/GuestTrackRow';
 import { PixelEq } from '@/components/PixelEq';
-import { AmbientArtGlow, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { StageRecord } from '@/components/settings/StageRecord';
+import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
+import { useLiveClock } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
-import { PartyApiError, parseSpotifyTrackInput } from '@/lib/partyApi';
-import type { PartyGuestApi, PartyWish } from '@/lib/partyGuest';
+import { guestPositionMs, type PartyGuestApi } from '@/lib/partyGuest';
 import { cn, formatDuration } from '@/lib/utils';
-import type { PartyGuestRequest, PartyGuestRoom, PartyTrackChoice } from '@/types/party';
+import type { PartyGuestRequest, PartyGuestRoom } from '@/types/party';
 
 function ordinal(n: number): string {
   const mod100 = n % 100;
@@ -36,77 +34,23 @@ function ordinal(n: number): string {
   }
 }
 
-type Toast = { id: number; kind: 'success' | 'error'; message: string };
-
 const GuestNowPlayingProgress = memo(function GuestNowPlayingProgress({
   isPlaying,
-  positionMsBase,
-  positionTimestampMs,
-  playbackSpeed,
+  player,
   durationMs,
   accent,
 }: {
   isPlaying: boolean;
-  positionMsBase: number;
-  positionTimestampMs: number;
-  playbackSpeed: number;
+  player: PartyGuestRoom['player'];
   durationMs: number;
   accent: string;
 }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!isPlaying) return;
-    let id: number | null = null;
-    const stop = () => {
-      if (id != null) {
-        window.clearInterval(id);
-        id = null;
-      }
-    };
-    const start = () => {
-      if (id != null) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      id = window.setInterval(() => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          stop();
-          return;
-        }
-        setNowMs(Date.now());
-      }, 1000);
-    };
-    setNowMs(Date.now());
-    start();
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') stop();
-      else {
-        setNowMs(Date.now());
-        start();
-      }
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibility);
-    }
-    return () => {
-      stop();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibility);
-      }
-    };
-  }, [isPlaying, positionTimestampMs]);
-
-  const base = Math.max(0, positionMsBase);
-  const speed = Number.isFinite(playbackSpeed) && playbackSpeed > 0 ? playbackSpeed : 1;
-  const est =
-    isPlaying && positionTimestampMs > 0
-      ? base + Math.max(0, nowMs - positionTimestampMs) * speed
-      : base;
-  const positionMs = durationMs > 0 ? Math.min(durationMs, est) : est;
+  const positionMs = guestPositionMs(player, useLiveClock(isPlaying));
   const progressRatio = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
 
   return (
-    <div className="mt-4 flex items-center gap-3">
-      <span className="w-9 text-[12px] tabular-nums text-white/60">
+    <div className="mt-3 flex items-center gap-3">
+      <span className="w-9 text-[12px] tabular-nums text-[var(--ink-secondary)]">
         {formatDuration(positionMs)}
       </span>
       <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.16]">
@@ -118,7 +62,7 @@ const GuestNowPlayingProgress = memo(function GuestNowPlayingProgress({
           }}
         />
       </div>
-      <span className="w-9 text-right text-[12px] tabular-nums text-white/60">
+      <span className="w-9 text-right text-[12px] tabular-nums text-[var(--ink-secondary)]">
         {formatDuration(durationMs)}
       </span>
     </div>
@@ -131,48 +75,18 @@ export interface PartyGuestPageProps {
 }
 
 export function PartyGuestPage({ api }: PartyGuestPageProps) {
-  const [guestName, setGuestName] = useState<string>(() => api.savedName());
-  const [editingName, setEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState(guestName);
-  const [savingName, setSavingName] = useState(false);
-
+  const reduceMotion = useReducedMotion();
+  const [selectedList, setSelectedList] = useState<'Up next' | 'Your songs'>('Up next');
   const [room, setRoom] = useState<PartyGuestRoom | null>(null);
   /** Why the party cannot be reached, while the page tries again. */
   const [awayReason, setAwayReason] = useState<string | null>(null);
   const [isClosed, setIsClosed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const [query, setQuery] = useState('');
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [searchResults, setSearchResults] = useState<PartyTrackChoice[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-
-  const [queueingUri, setQueueingUri] = useState<string | null>(null);
-  // Songs added from this page in the last few seconds, shown with a check instead of "+".
-  const [justAddedUris, setJustAddedUris] = useState<ReadonlySet<string>>(() => new Set());
-  const [toast, setToast] = useState<Toast | null>(null);
-
   const [cooldownLeft, setCooldownLeft] = useState(0);
-  const toastTimerRef = useRef<number | null>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchBarRef = useRef<HTMLDivElement>(null);
-
-  const showToast = useCallback((kind: Toast['kind'], message: string) => {
-    setToast({ id: Date.now(), kind, message });
-    if (toastTimerRef.current != null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => setToast(null), kind === 'error' ? 5_000 : 3_200);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current != null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, []);
+  const [guestName, setGuestName] = useState(() => api.savedName());
+  /** The name that is being greeted, for a moment after somebody has joined. */
+  const [greeting, setGreeting] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = room ? `${room.room_name} — bside` : 'Party queue — bside';
@@ -184,11 +98,12 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
         onRoom: (next) => {
           setRoom(next);
           setAwayReason(null);
-          if (next.you) setCooldownLeft(next.you.cooldown_remaining_secs);
+          setCooldownLeft(next.you?.cooldown_remaining_secs ?? 0);
         },
         onAway: setAwayReason,
         onClosed: () => {
           setIsClosed(true);
+          setSelectedList('Up next');
           setRoom(null);
           setAwayReason(null);
         },
@@ -201,152 +116,20 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
   );
 
   // Live 1s countdown for guest cooldown
+  const coolingDown = cooldownLeft > 0;
   useEffect(() => {
-    if (cooldownLeft <= 0) return;
+    if (!coolingDown) return;
     const id = window.setInterval(() => {
       setCooldownLeft((prev) => Math.max(0, prev - 1));
     }, 1_000);
     return () => window.clearInterval(id);
-  }, [cooldownLeft > 0]);
-
-  // Debounced search
-  const pastedUri = useMemo(() => parseSpotifyTrackInput(query), [query]);
-  const searchActive = query.trim().length > 0;
-
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (!trimmed) {
-      setSearchResults([]);
-      setSearchError(null);
-      setSearching(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    const timerId = window.setTimeout(async () => {
-      setSearching(true);
-      setSearchError(null);
-      try {
-        const found = await api.search(trimmed, controller.signal);
-        if (!controller.signal.aborted) {
-          setSearchResults(found);
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        const msg =
-          err instanceof PartyApiError
-            ? err.message
-            : 'Search isn’t working right now. A pasted Spotify song link still works.';
-        setSearchError(msg);
-        setSearchResults([]);
-      } finally {
-        if (!controller.signal.aborted) {
-          setSearching(false);
-        }
-      }
-    }, pastedUri ? 80 : 280);
-
-    return () => {
-      window.clearTimeout(timerId);
-      controller.abort();
-    };
-  }, [api, query, pastedUri]);
-
-  // When results take over, slide the search bar to the top so they get the whole screen.
-  const wasSearchActive = useRef(false);
-  useEffect(() => {
-    if (searchActive && !wasSearchActive.current) {
-      const bar = searchBarRef.current;
-      if (bar) {
-        const top = bar.getBoundingClientRect().top + window.scrollY;
-        if (window.scrollY < top - 1) {
-          window.scrollTo({ top, behavior: 'smooth' });
-        }
-      }
-    }
-    wasSearchActive.current = searchActive;
-  }, [searchActive]);
-
-  const clearSearch = useCallback((blur: boolean) => {
-    setQuery('');
-    setSearchResults([]);
-    setSearchError(null);
-    if (blur) {
-      searchInputRef.current?.blur();
-    } else {
-      searchInputRef.current?.focus();
-    }
-  }, []);
-
-  const handleSaveName = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault();
-      const cleaned = nameDraft.trim();
-      setSavingName(true);
-      try {
-        await api.rename(cleaned);
-        setGuestName(cleaned);
-        setEditingName(false);
-      } catch (err) {
-        showToast('error', err instanceof Error ? err.message : 'Couldn’t save your name.');
-      } finally {
-        setSavingName(false);
-      }
-    },
-    [api, nameDraft, showToast],
-  );
-
-  const handleQueueTrack = useCallback(
-    async (track: PartyWish) => {
-      if (queueingUri) return;
-      if (room?.require_name && !guestName.trim()) {
-        setNameDraft('');
-        setEditingName(true);
-        showToast('error', 'Add your name first, so everyone knows who picked the song.');
-        return;
-      }
-
-      setQueueingUri(track.uri);
-      try {
-        const entry = await api.queue(track);
-        const addedUri = entry.track_uri;
-        setJustAddedUris((prev) => new Set(prev).add(addedUri));
-        window.setTimeout(() => {
-          setJustAddedUris((prev) => {
-            const next = new Set(prev);
-            next.delete(addedUri);
-            return next;
-          });
-        }, 15_000);
-        showToast('success', `Added ${entry.track_name}`);
-        if (pastedUri && pastedUri === track.uri) {
-          setQuery('');
-          setSearchResults([]);
-        }
-      } catch (err) {
-        if (err instanceof PartyApiError) {
-          if (err.retryAfterSecs && err.retryAfterSecs > 0) {
-            setCooldownLeft(err.retryAfterSecs);
-          }
-          if (err.code === 'name_required') {
-            setEditingName(true);
-          }
-          showToast('error', err.message);
-        } else {
-          showToast('error', 'Couldn’t add that song right now.');
-        }
-      } finally {
-        setQueueingUri(null);
-      }
-    },
-    [api, guestName, pastedUri, queueingUri, room?.require_name, showToast],
-  );
+  }, [coolingDown]);
 
   const track = room?.player.track ?? null;
   const palette = useCoverAccent(track?.cover_url, track?.uri || 'party-queue');
 
   const durationMs =
-    room && room.player.duration_ms > 0 ? room.player.duration_ms : track?.duration_ms ?? 0;
+    room && room.player.duration_ms > 0 ? room.player.duration_ms : (track?.duration_ms ?? 0);
 
   // Where each song sits in the host's Spotify queue, and who asked for it.
   const queueIndexByUri = useMemo(() => {
@@ -409,27 +192,29 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
     );
   }
 
-  if (!room) {
+  if (!room) return <JoiningPlaceholder />;
+
+  // Nobody is just "Guest" at a party. A Jam is among friends, and many come only to listen along.
+  if (!guestName && !room.jam && !room.you?.blocked) {
     return (
-      <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] px-6 text-white">
-        <BrandMark size={28} animated />
-        <p className="text-[13px] text-[var(--ink-muted)]">Joining the party…</p>
-      </div>
+      <GuestWelcome
+        roomName={room.room_name}
+        coverUrl={track?.cover_url}
+        isPlaying={isPlaying}
+        awayReason={awayReason}
+        onJoin={async (name) => {
+          await api.rename(name);
+          setGuestName(name);
+          setGreeting(name);
+        }}
+      />
     );
   }
 
-  const isBlocked = Boolean(room.you?.blocked);
-  const isPaused = room.status === 'paused';
-  const activeCount = room.you?.active_queued ?? 0;
-  const maxCount = room.max_tracks_per_guest;
-  const remainingSlots = Math.max(0, maxCount - activeCount);
-  const isAway = awayReason !== null;
-  const canQueueNow =
-    !isAway && !isBlocked && !isPaused && remainingSlots > 0 && cooldownLeft === 0;
-  const displayGuestName = guestName.trim() || room.you?.name || 'Guest';
-  const needsName = room.require_name && !guestName.trim();
-  const showNameForm = editingName || needsName;
+  const mine = selectedList === 'Your songs' && mySongs.length > 0;
   const upNext = room.player.queue_next.slice(0, 12);
+  // By song and not by place in line, so that a row stays itself while the queue moves up.
+  const seen = new Map<string, number>();
 
   const songStatus = (req: PartyGuestRequest): { label: string; accent?: boolean } => {
     if (req.status === 'playing') return { label: 'Playing now', accent: true };
@@ -441,381 +226,230 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
   };
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-[100dvh] w-full bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-        {/* Now playing */}
-        <header className="relative overflow-hidden">
-          <AmbientArtGlow palette={palette} intensity="vivid" />
-          <div className="relative z-10 mx-auto max-w-2xl px-5 pt-[max(env(safe-area-inset-top),18px)] pb-6">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <BrandMark size={18} animated={isPlaying} />
-                <span className="truncate text-[15px] font-semibold tracking-[-0.015em] text-white">
-                  {room.room_name}
-                </span>
-              </div>
-              <span
-                className="inline-flex shrink-0 items-center gap-1.5 text-[13px] text-white/70"
-                aria-label={`${room.guest_count} ${room.guest_count === 1 ? 'guest' : 'guests'} here`}
-              >
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                {room.guest_count}
-              </span>
-            </div>
+    <div className="edge-x edge-b min-h-dvh bg-[var(--bg-canvas)] text-white">
+      <div className="mx-auto max-w-xl animate-[bsideFadeIn_240ms_ease-out] px-5 pt-[max(env(safe-area-inset-top),18px)] pb-10">
+        <header className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <BrandMark size={24} />
+            <h1 className="truncate text-[16px] font-semibold tracking-[-0.02em]">
+              {room.room_name}
+            </h1>
+          </div>
+          <span className="flex shrink-0 items-center gap-1.5 text-[14px] text-[var(--ink-secondary)]">
+            <Users className="size-4" aria-hidden="true" />
+            {room.guest_count}
+            <span className="sr-only">{room.guest_count === 1 ? ' guest' : ' guests'}</span>
+          </span>
+        </header>
 
-            <div className="mt-6 flex items-center gap-4">
-              <CoverArt
-                src={track?.cover_url}
-                alt={track?.name ?? 'Nothing playing'}
-                size="lg"
-                className="shadow-[var(--shadow-art)]"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-[12.5px] font-medium">
-                  {isPlaying ? (
-                    <span className="inline-flex items-center gap-1.5" style={{ color: palette.accent }}>
-                      <PixelEq active color={palette.accent} className="h-2.5" />
-                      Now playing
-                    </span>
-                  ) : (
-                    <span className="text-white/65">{track ? 'Paused' : 'Nothing playing yet'}</span>
-                  )}
+        <main>
+          <section aria-label="Player" className="py-6 short:py-4">
+            <div className="flex flex-col items-center gap-5 short:flex-row">
+              {track ? (
+                <div className="relative aspect-[1.62] w-[min(74%,32svh,19rem)] shrink-0 short:w-[32%]">
+                  <motion.div
+                    initial={reduceMotion ? false : { x: '-60%' }}
+                    animate={{ x: 0 }}
+                    transition={{ duration: 0.8, ease: EASE_SMOOTH_OUT }}
+                    className="absolute top-[2.5%] right-0 aspect-square h-[95%]"
+                  >
+                    <StageRecord
+                      label={<JamLabel coverUrl={track.cover_url} isTurning={isPlaying} />}
+                      className="h-full"
+                    />
+                  </motion.div>
+                  <CoverArt
+                    src={track.cover_url}
+                    alt=""
+                    size="xl"
+                    className="absolute inset-y-0 left-0 aspect-square h-full w-auto rounded-[5px] shadow-[8px_0_24px_rgba(0,0,0,0.55)]"
+                  />
                 </div>
-                <h1 className="mt-1 truncate font-display text-[21px] leading-tight font-bold tracking-[-0.03em] text-white">
-                  {track ? track.name : 'Pick the first song'}
-                </h1>
-                <p className="mt-0.5 truncate text-[14px] text-white/70">
-                  {track ? track.all_artists : 'Search below and it goes to the queue.'}
-                </p>
+              ) : (
+                <StageRecord
+                  label={<JamLabel coverUrl={null} isTurning={false} />}
+                  className="w-[min(40%,17svh,9rem)] shrink-0 short:w-[20%]"
+                />
+              )}
+              <div
+                key={track?.uri ?? 'nothing'}
+                className="animate-fade-up w-full min-w-0 text-center short:text-left"
+              >
+                {track && (
+                  <div
+                    className="mb-1 flex items-center justify-center gap-2 text-[13px] font-medium short:justify-start"
+                    style={{ color: isPlaying ? palette.accent : 'var(--ink-secondary)' }}
+                  >
+                    {isPlaying && <PixelEq color={palette.accent} />}
+                    {isPlaying ? 'Now playing' : room.player.is_buffering ? 'Buffering…' : 'Paused'}
+                  </div>
+                )}
+                <h2 className="line-clamp-2 font-display text-[26px] leading-tight font-bold [overflow-wrap:anywhere]">
+                  {track?.name ?? 'Nothing playing yet'}
+                </h2>
+                {track && (
+                  <p className="mt-1 truncate text-[16px] text-[var(--ink-secondary)]">
+                    {track.all_artists}
+                  </p>
+                )}
               </div>
             </div>
-
             {track && durationMs > 0 && (
               <GuestNowPlayingProgress
                 isPlaying={isPlaying}
-                positionMsBase={room.player.position_ms}
-                positionTimestampMs={room.player.position_timestamp_ms}
-                playbackSpeed={room.player.playback_speed}
+                player={room.player}
                 durationMs={durationMs}
                 accent={palette.accent}
               />
             )}
-          </div>
-        </header>
+          </section>
 
-        {/* Search, pinned to the top while scrolling */}
-        <div
-          ref={searchBarRef}
-          className="sticky top-0 z-30 border-b border-[var(--hairline)] bg-[var(--bg-canvas)]"
-        >
-          <div className="mx-auto max-w-2xl px-5 pt-3 pb-3">
-            {isAway && (
-              <p
-                role="status"
-                className="mb-3 flex items-start gap-2.5 text-[14px] leading-snug text-[var(--warning)]"
-              >
-                <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                {awayReason} This page keeps trying.
-              </p>
-            )}
-            {isBlocked ? (
-              <p className="py-2 text-[14px] leading-snug text-[#ffb1b4]">
-                The host turned off requests from you. You can still see what&rsquo;s playing.
-              </p>
-            ) : (
-              <>
-                <div className="flex items-center gap-2">
-                  <label className="relative flex min-w-0 flex-1 items-center">
-                    <span className="sr-only">Search for a song</span>
-                    <Search
-                      className="pointer-events-none absolute left-3.5 h-[18px] w-[18px] text-[var(--ink-muted)]"
-                      aria-hidden="true"
-                    />
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      inputMode="search"
-                      enterKeyHint="search"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onFocus={() => setSearchFocused(true)}
-                      onBlur={() => setSearchFocused(false)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') clearSearch(true);
-                        if (e.key === 'Enter') e.currentTarget.blur();
-                      }}
-                      disabled={isPaused || isAway}
-                      placeholder={isPaused ? 'Requests are paused' : 'Search for a song'}
-                      className="h-12 w-full appearance-none rounded-[14px] bg-[var(--surface-control)] pr-11 pl-11 text-[16px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] outline-none transition-shadow placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-55 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
-                    />
-                    {searching ? (
-                      <Loader2
-                        className="absolute right-3.5 h-4 w-4 animate-spin text-[var(--ink-muted)]"
-                        aria-label="Searching"
-                      />
-                    ) : query ? (
-                      <button
-                        type="button"
-                        onClick={() => clearSearch(false)}
-                        className="absolute right-2 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:text-white"
-                        aria-label="Clear search"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    ) : null}
-                  </label>
-                  <AnimatePresence initial={false}>
-                    {(searchFocused || searchActive) && (
-                      <motion.button
-                        type="button"
-                        initial={{ opacity: 0, width: 0 }}
-                        animate={{ opacity: 1, width: 'auto' }}
-                        exit={{ opacity: 0, width: 0 }}
-                        transition={{ duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT }}
-                        onPointerDown={(e) => e.preventDefault()}
-                        onClick={() => clearSearch(true)}
-                        className="shrink-0 cursor-pointer overflow-hidden px-1 text-[15px] font-medium whitespace-nowrap text-white"
-                      >
-                        Cancel
-                      </motion.button>
-                    )}
-                  </AnimatePresence>
-                </div>
+          {room.you?.blocked ? (
+            <p role="status" className="text-[15px] text-[var(--ink-secondary)]">
+              The host turned off requests from you. You can still see what’s playing.
+            </p>
+          ) : (
+            <GuestActions
+              api={api}
+              room={room}
+              accent={palette.accent}
+              awayReason={awayReason}
+              cooldownLeft={cooldownLeft}
+              onCooldown={setCooldownLeft}
+              onAdded={() => setSelectedList('Your songs')}
+              arriving={greeting !== null}
+              lyrics={
+                room.supports_lyrics !== false && (
+                  <GuestLyrics
+                    api={api}
+                    player={room.player}
+                    field={palette.field}
+                    awayReason={awayReason}
+                  />
+                )
+              }
+            />
+          )}
+          {room.jam && <ListenToo people={room.jam.people} accent={palette.accent} />}
 
-                {!searchActive && (
-                  <div className="mt-2.5">
-                    {showNameForm ? (
-                      <form onSubmit={handleSaveName} className="space-y-2">
-                        {needsName && !editingName && (
-                          <p className="text-[13px] text-[var(--ink-secondary)]">
-                            The host asks for a name, so everyone knows who picked what.
-                          </p>
-                        )}
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={nameDraft}
-                            onChange={(e) => setNameDraft(e.target.value)}
-                            placeholder="Your name"
-                            aria-label="Your name"
-                            maxLength={32}
-                            autoComplete="nickname"
-                            autoFocus={editingName}
-                            enterKeyHint="done"
-                            className="h-10 min-w-0 flex-1 rounded-[11px] bg-[var(--surface-control)] px-3 text-[16px] text-white shadow-[inset_0_0_0_1px_var(--hairline-strong)] outline-none placeholder:text-[var(--ink-muted)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
-                          />
-                          <button
-                            type="submit"
-                            disabled={savingName || (needsName && !nameDraft.trim())}
-                            style={{ backgroundColor: palette.accent, color: 'var(--ink-on-accent)' }}
-                            className="tactile-press h-10 shrink-0 cursor-pointer rounded-[11px] px-4 text-[14px] font-semibold disabled:opacity-45"
-                          >
-                            {savingName ? 'Saving…' : 'Save'}
-                          </button>
-                          {editingName && !needsName && (
-                            <button
-                              type="button"
-                              onClick={() => setEditingName(false)}
-                              className="h-10 shrink-0 cursor-pointer px-1 text-[14px] text-[var(--ink-secondary)] hover:text-white"
-                            >
-                              Cancel
-                            </button>
-                          )}
-                        </div>
-                      </form>
-                    ) : (
-                      <div className="flex items-center justify-between gap-3 text-[13px]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNameDraft(guestName);
-                            setEditingName(true);
-                          }}
-                          className="flex min-w-0 cursor-pointer text-left text-[var(--ink-secondary)]"
-                        >
-                          <span className="min-w-0 truncate">
-                            Adding as{' '}
-                            <span className="font-medium text-white">{displayGuestName}</span>
-                          </span>
-                          <span className="ml-1.5 shrink-0 text-[var(--ink-muted)] underline decoration-white/20 underline-offset-[3px]">
-                            Change
-                          </span>
-                        </button>
-                        {!room.jam && (
-                          <Allowance
-                            paused={isPaused}
-                            cooldownLeft={cooldownLeft}
-                            remaining={remainingSlots}
-                            max={maxCount}
-                            accent={palette.accent}
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        <main className="mx-auto max-w-2xl px-5 pb-28">
-          {searchActive && !isBlocked ? (
-            <div className="min-h-[calc(100dvh-80px)] pt-2">
-              {!canQueueNow && !isAway && (
-                <p className="flex items-center gap-2 py-2 text-[13px] text-[var(--ink-secondary)]">
-                  <Clock className="h-3.5 w-3.5 shrink-0" />
-                  {isPaused
-                    ? 'The host paused requests.'
-                    : cooldownLeft > 0
-                      ? `You can add another song in ${cooldownLeft}s.`
-                      : 'You’re out of songs until one of yours plays.'}
-                </p>
+          <section className="mt-4" aria-label="Queue">
+            <div className="mb-2 flex items-center gap-5 text-[19px] font-semibold tracking-[-0.025em]">
+              {mySongs.length > 0 ? (
+                (['Up next', 'Your songs'] as const).map((label) => {
+                  const active = selectedList === label;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSelectedList(label)}
+                      className={cn(
+                        'h-11 cursor-pointer transition-colors',
+                        !active && 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })
+              ) : (
+                <h2 className="leading-11">Up next</h2>
               )}
-
-              {pastedUri && searchResults.length === 0 && !searching && (
-                <TrackRow
-                  cover={
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[8px] bg-[var(--surface-raised)] text-[var(--ink-secondary)]">
-                      <Link2 className="h-5 w-5" />
-                    </span>
-                  }
-                  title="Spotify song link"
-                  subtitle={<span className="font-mono text-[12px]">{pastedUri}</span>}
-                  action={
-                    <AddButton
-                      label="Add the pasted song"
-                      accent={palette.accent}
-                      busy={queueingUri === pastedUri}
-                      added={false}
-                      disabled={!canQueueNow || queueingUri !== null}
-                      onClick={() => void handleQueueTrack({ uri: pastedUri })}
-                    />
-                  }
-                />
-              )}
-
-              {searchError && !pastedUri && (
-                <p className="py-6 text-[14px] text-[var(--ink-secondary)]">{searchError}</p>
-              )}
-
-              {searchResults.map((item) => {
-                const justAdded = justAddedUris.has(item.uri);
+            </div>
+            {mine ? (
+              mySongs.map((req, place) => {
+                const status = songStatus(req);
                 return (
-                  <TrackRow
-                    key={item.uri}
-                    cover={<CoverArt src={item.cover_url} alt={item.name} size="md" disableCrossfade />}
-                    title={item.name}
-                    subtitle={item.all_artists || 'Spotify'}
-                    meta={
-                      item.duration_ms != null && item.duration_ms > 0
-                        ? formatDuration(item.duration_ms)
-                        : undefined
-                    }
+                  <GuestTrackRow
+                    key={req.id}
+                    place={place}
+                    muted={req.status === 'played'}
+                    coverUrl={req.cover_url}
+                    title={req.track_name}
+                    subtitle={req.artist_name}
                     action={
-                      <AddButton
-                        label={`Add ${item.name}`}
-                        accent={palette.accent}
-                        busy={queueingUri === item.uri}
-                        added={justAdded}
-                        disabled={!canQueueNow || queueingUri !== null || justAdded}
-                        onClick={() => void handleQueueTrack(item)}
-                      />
+                      <span
+                        className="max-w-[35%] shrink-0 text-right text-[13px] font-medium text-[var(--ink-secondary)]"
+                        style={status.accent ? { color: palette.accent } : undefined}
+                      >
+                        {status.label}
+                      </span>
                     }
                   />
                 );
-              })}
-
-              {!searching && !searchError && searchResults.length === 0 && !pastedUri && (
-                <p className="py-8 text-[14px] leading-relaxed text-[var(--ink-secondary)]">
-                  Nothing found for &ldquo;{query.trim()}&rdquo;. Try the artist&rsquo;s name, or
-                  paste a link from Spotify.
-                </p>
-              )}
-            </div>
-          ) : (
-            <>
-              {room.jam && <ListenToo people={room.jam.people} accent={palette.accent} />}
-
-              {mySongs.length > 0 && (
-                <section className="pt-6" aria-labelledby="party-my-songs">
-                  <h2 id="party-my-songs" className="mb-1 text-[17px] font-semibold tracking-[-0.02em] text-white">
-                    Your songs
-                  </h2>
-                  {mySongs.map((req) => {
-                    const status = songStatus(req);
-                    return (
-                      <TrackRow
-                        key={req.id}
-                        muted={req.status === 'played'}
-                        cover={<CoverArt src={req.cover_url} alt={req.track_name} size="md" disableCrossfade />}
-                        title={req.track_name}
-                        subtitle={req.artist_name}
-                        action={
-                          <span
-                            className={cn(
-                              'shrink-0 text-[13px]',
-                              status.accent ? 'font-semibold' : 'text-[var(--ink-secondary)]',
-                            )}
-                            style={status.accent ? { color: palette.accent } : undefined}
-                          >
-                            {status.label}
+              })
+            ) : upNext.length === 0 ? (
+              <p className="text-[15px] text-[var(--ink-secondary)]">The queue is empty.</p>
+            ) : (
+              upNext.map((item, idx) => {
+                const picker = pickerByUri.get(item.uri);
+                const nth = seen.get(item.uri) ?? 0;
+                seen.set(item.uri, nth + 1);
+                return (
+                  <GuestTrackRow
+                    key={`${item.uri}-${nth}`}
+                    place={idx}
+                    coverUrl={item.cover_url}
+                    title={item.name}
+                    subtitle={item.artist_name}
+                    action={
+                      picker && (
+                        <span
+                          className="flex max-w-[34%] shrink-0 items-center gap-1.5 text-[13px] text-[var(--ink-secondary)]"
+                          style={picker.is_mine ? { color: palette.accent } : undefined}
+                        >
+                          <GuestAvatar name={picker.guest_name} className="size-5" />
+                          <span className="truncate">
+                            {picker.is_mine ? 'You' : picker.guest_name}
                           </span>
-                        }
-                      />
-                    );
-                  })}
-                </section>
-              )}
-
-              <section className="pt-6" aria-labelledby="party-up-next">
-                <h2 id="party-up-next" className="mb-1 text-[17px] font-semibold tracking-[-0.02em] text-white">
-                  Up next
-                </h2>
-                {upNext.length === 0 ? (
-                  <p className="py-4 text-[14px] text-[var(--ink-secondary)]">
-                    The queue is empty. Your song could be next.
-                  </p>
-                ) : (
-                  upNext.map((item, idx) => {
-                    const picker = pickerByUri.get(item.uri);
-                    return (
-                      <TrackRow
-                        key={`${item.uri}-${idx}`}
-                        cover={<CoverArt src={item.cover_url} alt={item.name} size="md" disableCrossfade />}
-                        title={item.name}
-                        subtitle={item.artist_name}
-                        action={
-                          picker ? (
-                            <span
-                              className={cn(
-                                'max-w-[38%] shrink-0 truncate text-right text-[13px]',
-                                picker.is_mine ? 'font-medium text-white' : 'text-[var(--ink-secondary)]',
-                              )}
-                            >
-                              {picker.is_mine ? 'You' : picker.guest_name}
-                            </span>
-                          ) : null
-                        }
-                      />
-                    );
-                  })
-                )}
-              </section>
-            </>
-          )}
+                        </span>
+                      )
+                    }
+                  />
+                );
+              })
+            )}
+          </section>
         </main>
-
-        <ToastView toast={toast} accent={palette.accent} onDismiss={() => setToast(null)} />
       </div>
-    </MotionConfig>
+      {greeting !== null && <GuestGreeting name={greeting} onDone={() => setGreeting(null)} />}
+    </div>
   );
 }
 
-/* ------------------------------------------------------------------------------------------ */
+/** The shape of the party while the phone is still joining it, so that nothing jumps. */
+function JoiningPlaceholder() {
+  return (
+    <div className="edge-x min-h-dvh bg-[var(--bg-canvas)]">
+      <p role="status" className="sr-only">
+        Joining the party…
+      </p>
+      <div
+        aria-hidden="true"
+        className="mx-auto max-w-xl animate-pulse px-5 pt-[max(env(safe-area-inset-top),18px)] motion-reduce:animate-none"
+      >
+        <div className="flex h-6 items-center gap-2">
+          <span className="size-6 rounded-full bg-white/[0.07]" />
+          <span className="h-3.5 w-40 rounded bg-white/[0.07]" />
+        </div>
+        <div className="flex flex-col items-center gap-5 py-6 short:flex-row short:py-4">
+          <div className="relative aspect-[1.62] w-[min(74%,32svh,19rem)] shrink-0 short:w-[32%]">
+            <span className="absolute top-[2.5%] right-0 aspect-square h-[95%] rounded-full bg-white/[0.03]" />
+            <span className="absolute inset-y-0 left-0 aspect-square h-full rounded-[5px] bg-[#151519]" />
+          </div>
+          <div className="flex w-full flex-col items-center gap-3 short:items-start">
+            <span className="h-6 w-52 rounded bg-white/[0.07]" />
+            <span className="h-4 w-32 rounded bg-white/[0.05]" />
+          </div>
+        </div>
+        <span className="block h-[52px] rounded-full bg-white/[0.05]" />
+        <div className="mt-12">
+          <GuestRowPlaceholders count={4} />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function FullScreenNote({
   title,
@@ -835,177 +469,6 @@ function FullScreenNote({
       <div className="mt-2 max-w-[20rem] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
         {children}
       </div>
-    </div>
-  );
-}
-
-function Allowance({
-  paused,
-  cooldownLeft,
-  remaining,
-  max,
-  accent,
-}: {
-  paused: boolean;
-  cooldownLeft: number;
-  remaining: number;
-  max: number;
-  accent: string;
-}) {
-  if (paused) {
-    return <span className="shrink-0 text-[var(--warning)]">Paused by the host</span>;
-  }
-  if (cooldownLeft > 0) {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 text-[var(--ink-secondary)]">
-        <Clock className="h-3.5 w-3.5" />
-        <span className="tabular-nums">Next in {cooldownLeft}s</span>
-      </span>
-    );
-  }
-  const label =
-    remaining === 0 ? 'No songs left' : `${remaining} ${remaining === 1 ? 'song' : 'songs'} left`;
-  return (
-    <span className="inline-flex shrink-0 items-center gap-2 text-[var(--ink-secondary)]">
-      {max <= 6 && (
-        <span className="flex items-center gap-1" aria-hidden="true">
-          {Array.from({ length: max }, (_, i) => (
-            <span
-              key={i}
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: i < remaining ? accent : 'rgba(255,255,255,0.18)' }}
-            />
-          ))}
-        </span>
-      )}
-      {label}
-    </span>
-  );
-}
-
-function TrackRow({
-  cover,
-  title,
-  subtitle,
-  meta,
-  action,
-  muted = false,
-}: {
-  cover: ReactNode;
-  title: ReactNode;
-  subtitle: ReactNode;
-  /** Short trailing detail (a duration) that never gets cut off by a long artist list. */
-  meta?: string;
-  action?: ReactNode;
-  muted?: boolean;
-}) {
-  return (
-    <div className={cn('flex min-h-[64px] items-center gap-3.5 py-2', muted && 'opacity-50')}>
-      {cover}
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[15px] font-medium tracking-[-0.01em] text-white">{title}</div>
-        <div className="mt-0.5 flex min-w-0 text-[13.5px] text-[var(--ink-secondary)]">
-          <span className="truncate">{subtitle}</span>
-          {meta && <span className="shrink-0 text-[var(--ink-muted)]">&nbsp;· {meta}</span>}
-        </div>
-      </div>
-      {action}
-    </div>
-  );
-}
-
-function AddButton({
-  label,
-  accent,
-  busy,
-  added,
-  disabled,
-  onClick,
-}: {
-  label: string;
-  accent: string;
-  busy: boolean;
-  added: boolean;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={added ? `${label}: added` : label}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'tactile-press-icon relative inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,box-shadow,opacity] duration-150',
-        added
-          ? 'text-[var(--ink-on-accent)]'
-          : 'text-white shadow-[inset_0_0_0_1.5px_rgba(255,255,255,0.22)] hover:shadow-[inset_0_0_0_1.5px_rgba(255,255,255,0.5)] active:shadow-none',
-        disabled && !added && !busy && 'opacity-35',
-        'disabled:cursor-not-allowed',
-      )}
-      style={added ? { backgroundColor: accent } : undefined}
-    >
-      {busy ? (
-        <Loader2 className="h-[18px] w-[18px] animate-spin" />
-      ) : added ? (
-        <Check className="h-[18px] w-[18px]" strokeWidth={2.75} />
-      ) : (
-        <Plus className="h-5 w-5" strokeWidth={2.25} />
-      )}
-    </button>
-  );
-}
-
-function ToastView({
-  toast,
-  accent,
-  onDismiss,
-}: {
-  toast: Toast | null;
-  accent: string;
-  onDismiss: () => void;
-}) {
-  return (
-    <div
-      aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),16px)]"
-    >
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            key={toast.id}
-            role={toast.kind === 'error' ? 'alert' : 'status'}
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              scale: 1,
-              transition: { duration: MOTION_DURATION.medium, ease: EASE_SMOOTH_OUT },
-            }}
-            exit={{
-              opacity: 0,
-              y: 8,
-              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
-            }}
-            className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-[14px] bg-[var(--surface-raised)] py-3 pr-2 pl-4 text-[14px] text-white shadow-[var(--shadow-popover)] ring-1 ring-[var(--hairline-strong)]"
-          >
-            {toast.kind === 'success' ? (
-              <Check className="h-4 w-4 shrink-0" style={{ color: accent }} strokeWidth={2.75} />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
-            )}
-            <span className="min-w-0 flex-1 leading-snug">{toast.message}</span>
-            <button
-              type="button"
-              onClick={onDismiss}
-              aria-label="Dismiss"
-              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-muted)] hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
