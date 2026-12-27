@@ -315,6 +315,9 @@ mod linux {
             let Some(node_name) = props["node.name"].as_str() else {
                 continue;
             };
+            if node_name.starts_with("bside.soloist.") {
+                continue;
+            }
             let label = props["node.description"]
                 .as_str()
                 .or_else(|| props["node.nick"].as_str())
