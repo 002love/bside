@@ -69,21 +69,6 @@ const GuestNowPlayingProgress = memo(function GuestNowPlayingProgress({
   );
 });
 
-const OVER = {
-  party: {
-    title: 'This party is over',
-    text: 'The host ended it or made a new link. If there is a new one, scan their QR code again.',
-  },
-  jam: {
-    title: 'This Jam is over',
-    text: 'The host ended it. If there is a new one, ask them for the link.',
-  },
-  unknown: {
-    title: 'This link has ended',
-    text: 'The party or Jam behind it is over, or there is a new link. Ask the host for it.',
-  },
-};
-
 export interface PartyGuestPageProps {
   /** The way to the party. */
   api: PartyGuestApi;
@@ -471,6 +456,22 @@ function JoiningPlaceholder() {
     </div>
   );
 }
+
+/** What is behind a link that leads nowhere anymore. */
+const OVER = {
+  party: {
+    title: 'This party is over',
+    text: 'The host ended it or made a new link. If there is a new one, scan their QR code again.',
+  },
+  jam: {
+    title: 'This Jam is over',
+    text: 'The host ended it. If there is a new one, ask them for the link.',
+  },
+  unknown: {
+    title: 'This link has ended',
+    text: 'The party or Jam behind it is over, or there is a new link. Ask the host for it.',
+  },
+};
 
 function FullScreenNote({
   title,
