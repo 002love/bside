@@ -187,6 +187,34 @@ describe('Party guest queue', () => {
     expect(button('Add a song')).toBeDefined();
   });
 
+  it('shows the right line at once when lyrics open between two ticks of the page', async () => {
+    Element.prototype.scrollTo = vi.fn();
+    await update({
+      player: {
+        ...room.player,
+        track: song,
+        is_playing: true,
+        position_ms: 1000,
+        position_timestamp_ms: Date.now(),
+      },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(900));
+    lyrics.mockResolvedValueOnce({
+      now_ms: Date.now(),
+      lyrics: {
+        track_uri: song.uri,
+        sync_type: 'synced',
+        cached: false,
+        lines: [
+          { start_time_ms: 0, text: 'First line' },
+          { start_time_ms: 1800, text: 'Next line' },
+        ],
+      },
+    });
+    await click('Lyrics');
+    expect(document.querySelector('[aria-current=true]')?.textContent).toBe('Next line');
+  });
+
   it('can retry a missing connection without leaving lyrics', async () => {
     lyrics.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
       now_ms: 1000,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ALargeSmall, ChevronDown } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
@@ -115,6 +115,12 @@ export function GuestLyrics({
   );
 }
 
+/** Where the song is by the clock of the party, which is `ahead` of this phone, and when that was. */
+const reportOf = (player: GuestPlayer, ahead: number) => ({
+  positionMs: guestPositionMs(player, Date.now() + ahead),
+  positionAt: performance.now(),
+});
+
 // Only mounted while the guest is reading. A new song discards the old text and cancels its request.
 function SongWords({
   api,
@@ -133,7 +139,11 @@ function SongWords({
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const running = player.is_playing && !player.is_paused && !player.is_buffering;
+  const ahead = result?.ahead ?? 0;
+  // Every second anew: the other clock can stand still while the phone is locked.
   const now = useLiveClock(running);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const position = useMemo(() => reportOf(player, ahead), [player, ahead, now]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -176,8 +186,7 @@ function SongWords({
       loading={!result && !error}
       error={error}
       onRetry={onRetry}
-      positionMs={guestPositionMs(player, now + (result?.ahead ?? 0))}
-      clockAnchor={player.position_timestamp_ms}
+      {...position}
       durationMs={player.duration_ms || player.track?.duration_ms}
       isActivelyPlaying={running}
       isBuffering={player.is_buffering}
