@@ -580,7 +580,7 @@ export function ListenAlongTab({
             </div>
 
             {resolvedDevice && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.12] bg-black/35 px-3 py-1 text-xs text-white/85 backdrop-blur-md">
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.12] bg-[#141418] px-3 py-1 text-xs text-white/85">
                 <DeviceIcon
                   deviceType={resolvedDevice.device_type}
                   className="h-3.5 w-3.5 text-white/70"
@@ -720,7 +720,7 @@ export function ListenAlongTab({
                           type="button"
                           onClick={() => void listenAlong.stop()}
                           disabled={listenAlong.pendingAction === 'stop'}
-                          className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:border-white/30 hover:bg-black/55 disabled:opacity-50"
+                          className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-[#15151a] px-3.5 text-xs font-medium text-white transition-colors hover:border-white/30 hover:bg-[#1f1f27] disabled:opacity-50"
                         >
                           <Square className="h-3 w-3 fill-current" />
                           <span>Stop</span>
@@ -732,7 +732,7 @@ export function ListenAlongTab({
                             void listenAlong.stop({ pause_playback: true })
                           }
                           disabled={listenAlong.pendingAction === 'stop'}
-                          className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-white/12 bg-black/25 px-3.5 text-xs font-medium text-white/80 backdrop-blur-md transition-colors hover:border-white/25 hover:bg-black/45 hover:text-white disabled:opacity-50"
+                          className="tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-white/12 bg-[#131317] px-3.5 text-xs font-medium text-white/80 transition-colors hover:border-white/25 hover:bg-[#1c1c23] hover:text-white disabled:opacity-50"
                         >
                           <Pause className="h-3 w-3" />
                           <span>Stop &amp; pause</span>
@@ -805,12 +805,12 @@ export function ListenAlongTab({
                   listenAlong.status === 'waiting') && (
                   <div
                     className={cn(
-                      'flex flex-wrap items-center justify-between gap-3 rounded-[9px] border px-4 py-3 text-xs backdrop-blur-md',
+                      'flex flex-wrap items-center justify-between gap-3 rounded-[9px] border px-4 py-3 text-xs',
                       listenAlong.status === 'error'
                         ? 'border-[var(--danger)]/35 bg-[var(--danger-soft)] text-white'
                         : listenAlong.diverged
                           ? 'border-[var(--warning)]/35 bg-[var(--warning-soft)] text-white'
-                          : 'border-white/[0.1] bg-black/30 text-white/85',
+                          : 'border-white/[0.1] bg-[#141418] text-white/85',
                     )}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
@@ -889,7 +889,7 @@ export function ListenAlongTab({
                 </div>
 
                 {leadLiveFriend && (
-                  <div className="flex items-center gap-3.5 rounded-[10px] border border-white/[0.1] bg-black/35 p-3 backdrop-blur-md">
+                  <div className="flex items-center gap-3.5 rounded-[10px] border border-white/[0.1] bg-[#141418] p-3">
                     <CoverArt
                       src={leadLiveFriend.cover_url}
                       alt={leadLiveFriend.track_name}

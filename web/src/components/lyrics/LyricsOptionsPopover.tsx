@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import { LyricsOptions } from '@/components/lyrics/LyricsOptions';
 import { PopoverSurface } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -17,6 +17,14 @@ export function LyricsOptionsPopover({
   anchorRef: RefObject<HTMLElement | null>;
   isFullscreen?: boolean;
 }) {
+  useEffect(() => {
+    if (!open || !isFullscreen || typeof document === 'undefined') return;
+    document.body.classList.add('bside-lyrics-options-full');
+    return () => {
+      document.body.classList.remove('bside-lyrics-options-full');
+    };
+  }, [open, isFullscreen]);
+
   return (
     <PopoverSurface
       open={open}

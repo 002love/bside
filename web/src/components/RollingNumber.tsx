@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import NumberFlow, { NumberFlowGroup, type Format } from '@number-flow/react';
 import { useReducedMotion } from 'motion/react';
 import { cn } from '@/lib/utils';
@@ -93,11 +94,22 @@ function tokenizeValue(input: string): Segment[] {
   return segments;
 }
 
-export function RollingNumber({ value, className, format }: RollingNumberProps) {
+export const RollingNumber = memo(function RollingNumber({
+  value,
+  className,
+  format,
+}: RollingNumberProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const animated = !prefersReducedMotion;
+  const isPlainNumber = typeof value === 'number' && !format;
+  const text = isPlainNumber
+    ? ''
+    : typeof value === 'number' && format
+      ? format(value)
+      : String(value);
+  const segments = useMemo(() => (isPlainNumber ? null : tokenizeValue(text)), [isPlainNumber, text]);
 
-  if (typeof value === 'number' && !format) {
+  if (isPlainNumber) {
     if (!Number.isFinite(value)) {
       return <span className={cn('tabular-nums', className)}>{String(value)}</span>;
     }
@@ -112,16 +124,15 @@ export function RollingNumber({ value, className, format }: RollingNumberProps) 
     );
   }
 
-  const text = typeof value === 'number' && format ? format(value) : String(value);
-  const segments = tokenizeValue(text);
-  const hasNumber = segments.some((seg) => seg.kind === 'number');
+  const resolvedSegments = segments ?? [];
+  const hasNumber = resolvedSegments.some((seg) => seg.kind === 'number');
 
   if (!hasNumber) {
     return <span className={cn('tabular-nums', className)}>{text}</span>;
   }
 
-  if (segments.length === 1 && segments[0].kind === 'number') {
-    const seg = segments[0];
+  if (resolvedSegments.length === 1 && resolvedSegments[0].kind === 'number') {
+    const seg = resolvedSegments[0];
     return (
       <NumberFlow
         value={seg.value}
@@ -137,7 +148,7 @@ export function RollingNumber({ value, className, format }: RollingNumberProps) 
   return (
     <NumberFlowGroup>
       <span className={cn('inline-flex items-baseline tabular-nums', className)}>
-        {segments.map((seg) =>
+        {resolvedSegments.map((seg) =>
           seg.kind === 'number' ? (
             <NumberFlow
               key={seg.key}
@@ -156,4 +167,4 @@ export function RollingNumber({ value, className, format }: RollingNumberProps) 
       </span>
     </NumberFlowGroup>
   );
-}
+});

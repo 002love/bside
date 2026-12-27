@@ -408,7 +408,7 @@ const QueueSong = memo(
                 title="Remove from queue"
                 onClick={remove}
                 // There under the pointer. Until then its room, with the gap, is for the name.
-                className="relative -ml-2 flex w-0 shrink-0 cursor-pointer justify-center text-[var(--ink-secondary)] opacity-0 group-hover:ml-0 group-hover:w-[18px] group-hover:opacity-100 group-has-[:focus-visible]:ml-0 group-has-[:focus-visible]:w-[18px] group-has-[:focus-visible]:opacity-100 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] hover:text-white focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none [@media(hover:none)]:ml-0 [@media(hover:none)]:w-[18px] [@media(hover:none)]:opacity-100"
+                className="relative -ml-2 flex w-0 shrink-0 cursor-pointer justify-center text-[var(--ink-secondary)] opacity-0 group-hover:ml-0 group-hover:w-[18px] group-hover:opacity-100 group-focus-within:ml-0 group-focus-within:w-[18px] group-focus-within:opacity-100 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] hover:text-white focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none [@media(hover:none)]:ml-0 [@media(hover:none)]:w-[18px] [@media(hover:none)]:opacity-100"
               >
                 <X aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
               </button>

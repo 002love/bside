@@ -391,10 +391,10 @@ export const ListenAlongButton = memo(function ListenAlongButton({
             : undefined
         }
         className={cn(
-          'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors',
+          'tactile-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition-colors',
           following
-            ? 'border-[var(--accent-ember)] bg-black/45 text-[var(--accent-ember)]'
-            : 'border-white/15 bg-black/30 text-white hover:border-white/30 hover:bg-black/50',
+            ? 'border-[var(--accent-ember)] bg-[#141418] text-[var(--accent-ember)]'
+            : 'border-white/15 bg-[#15151a] text-white hover:border-white/30 hover:bg-[#1f1f27]',
           className,
         )}
       >

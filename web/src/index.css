@@ -448,10 +448,10 @@
   animation: bsideCoverNamed 420ms var(--ease-smooth-out) both;
 }
 
-/* From the size of its button to its own. */
+/* From the size of its button to its own (transform-only to avoid per-frame layout). */
 @keyframes bsideFieldOpen {
   from {
-    width: 2.5rem;
+    transform: scaleX(0.18);
   }
 }
 
@@ -799,16 +799,16 @@
 
 /* A phone held sideways has room next to the 372px options panel under Aa. */
 @media (40rem <= width < 66rem) {
-  body:has(> .lyrics-options-full) .lyrics-fullscreen > :is(main, section) {
+  body.bside-lyrics-options-full .lyrics-fullscreen > :is(main, section) {
     margin-right: calc(2rem + 372px);
   }
 
-  body:has(> .lyrics-options-full) .lyrics-fullscreen > section {
+  body.bside-lyrics-options-full .lyrics-fullscreen > section {
     top: 3.5rem;
     bottom: 6rem;
   }
 
-  body:has(> .lyrics-options-full) .lyrics-fullscreen .lyrics-record {
+  body.bside-lyrics-options-full .lyrics-fullscreen .lyrics-record {
     overflow: visible;
   }
 }
@@ -874,14 +874,10 @@
 }
 
 /* While the music is paused. */
-/* One of the lamps around the room, in a color of the cover. Small and stretched as well. */
-@property --lamp {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-
+/* One of the lamps around the room, in a color of the cover. Static custom property (no @property
+   transition) so track changes never trigger 900ms of per-frame radial-gradient repaints. */
 .mood-lamp {
+  --lamp: transparent;
   position: absolute;
   top: 0;
   left: 0;
@@ -901,7 +897,6 @@
     color-mix(in srgb, var(--lamp) 3.5%, transparent) 86%,
     transparent 100%
   );
-  transition: --lamp 900ms ease;
 }
 
 .glow-still .glow-drift,

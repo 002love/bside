@@ -144,7 +144,6 @@ export const UserAvatar = memo(function UserAvatar({
         style={customRingStyle}
         className={cn(
           'relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-[var(--bg-elevated)] ring-1 ring-inset ring-white/12',
-          (isLive || ringColor) && 'transition-shadow duration-300',
           isLive &&
             !ringColor &&
             'ring-[1.5px] ring-[var(--accent-ember)] ring-offset-[1.5px] ring-offset-[var(--bg-canvas)]',

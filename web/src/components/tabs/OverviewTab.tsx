@@ -256,9 +256,82 @@ function PeriodChange({
   );
 }
 
+const ListeningRhythmSection = memo(function ListeningRhythmSection({
+  stats,
+  days,
+}: {
+  stats: StatsSummary;
+  days: number | null;
+}) {
+  const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
+
+  const heatmapSubtitle =
+    days === 7
+      ? 'Hourly listening density across the last 7 days'
+      : days === 30
+        ? 'Daily listening calendar across the last 30 days'
+        : days === 90
+          ? 'Contribution activity across the last 90 days'
+          : 'All-time daily listening activity';
+
+  return (
+    <section className="border-b border-white/[0.07] px-6 py-8 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-6">
+        <div>
+          <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+            Listening rhythm
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+            {rhythmMode === 'charts'
+              ? 'Hourly cadence and weekday volume in local time'
+              : heatmapSubtitle}
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Listening rhythm view"
+          className="isolate inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.03] p-1"
+        >
+          {(
+            [
+              { id: 'charts', label: 'Activity' },
+              { id: 'heatmap', label: 'Heatmap' },
+            ] as const
+          ).map((tab) => {
+            const active = rhythmMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setRhythmMode(tab.id)}
+                className={cn(
+                  'tactile-press relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                  active
+                    ? 'bg-white/[0.11] text-white ring-1 ring-inset ring-white/[0.1]'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {rhythmMode === 'charts' ? (
+        <RhythmCharts stats={stats} />
+      ) : (
+        <ActivityHeatmap stats={stats} days={days} />
+      )}
+    </section>
+  );
+});
+
 export const OverviewTab = memo(function OverviewTab(props: OverviewTabProps) {
   const { selectedUsers, days } = props;
-  const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
   const users = buildUsersParam(selectedUsers);
   const include_friends = selectedUsers.length === 1 ? 0 : null;
   const url = buildApiUrl('/api/overview', { users, days, include_friends });
@@ -273,8 +346,6 @@ export const OverviewTab = memo(function OverviewTab(props: OverviewTabProps) {
       url={url}
       fullUrl={overviewUrl(users, days)}
       previousUrl={previousUrl}
-      rhythmMode={rhythmMode}
-      setRhythmMode={setRhythmMode}
     />
   );
 });
@@ -289,14 +360,10 @@ function OverviewContent({
   url,
   fullUrl,
   previousUrl,
-  rhythmMode,
-  setRhythmMode,
 }: OverviewTabProps & {
   url: string;
   fullUrl: string;
   previousUrl: string | null;
-  rhythmMode: RhythmMode;
-  setRhythmMode: (mode: RhythmMode) => void;
 }) {
   // Friend pages can prefetch a full overview for the same listener. Its stats
   // are interchangeable, but all single-listener network requests stay compact.
@@ -377,6 +444,22 @@ function OverviewContent({
   }, [stats, trackCoverLookup]);
 
   const onePerson = selectedUsers.length === 1;
+  const friendsSummary = useMemo(
+    () =>
+      onePerson
+        ? []
+        : (data?.friends_summary ?? []).filter((f) =>
+            matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
+          ),
+    [onePerson, data?.friends_summary, selectedUsers],
+  );
+  const recentListens = useMemo(
+    () =>
+      (data?.recent_listens ?? []).filter((l) =>
+        matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+      ),
+    [data?.recent_listens, selectedUsers],
+  );
   const person = onePerson ? avatarMap[selectedUsers[0]] : undefined;
   const whoListens = !person
     ? 'People listen'
@@ -442,24 +525,6 @@ function OverviewContent({
     stats.most_obscure_track ??
     (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
     null;
-
-  const friendsSummary = onePerson
-    ? []
-    : (data?.friends_summary ?? []).filter((f) =>
-        matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
-      );
-  const recentListens = (data?.recent_listens ?? []).filter((l) =>
-    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
-  );
-
-  const heatmapSubtitle =
-    days === 7
-      ? 'Hourly listening density across the last 7 days'
-      : days === 30
-        ? 'Daily listening calendar across the last 30 days'
-        : days === 90
-          ? 'Contribution activity across the last 90 days'
-          : 'All-time daily listening activity';
 
   const kpiItems: {
     id: string;
@@ -573,58 +638,7 @@ function OverviewContent({
       </section>
 
       {/* Listening Rhythm & Heatmap — Painted directly on #09090b */}
-      <section className="border-b border-white/[0.07] px-6 py-8 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-6">
-          <div>
-            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-              Listening rhythm
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              {rhythmMode === 'charts'
-                ? 'Hourly cadence and weekday volume in local time'
-                : heatmapSubtitle}
-            </p>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Listening rhythm view"
-            className="isolate inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.03] p-1"
-          >
-            {(
-              [
-                { id: 'charts', label: 'Activity' },
-                { id: 'heatmap', label: 'Heatmap' },
-              ] as const
-            ).map((tab) => {
-              const active = rhythmMode === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setRhythmMode(tab.id)}
-                  className={cn(
-                    'tactile-press relative rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                    active
-                      ? 'bg-white/[0.11] text-white ring-1 ring-inset ring-white/[0.1]'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {rhythmMode === 'charts' ? (
-          <RhythmCharts stats={stats} />
-        ) : (
-          <ActivityHeatmap stats={stats} days={days} />
-        )}
-      </section>
+      <ListeningRhythmSection stats={stats} days={days} />
 
       {/* Top Tracks & Top Artists — 2-col Full-Width Borderless Ranked Lists */}
       <section

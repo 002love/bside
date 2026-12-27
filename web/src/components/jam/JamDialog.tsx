@@ -33,7 +33,7 @@ export function JamDialog({
           <Dialog.Portal forceMount>
             <Dialog.Overlay forceMount asChild>
               <motion.div
-                className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-[6px]"
+                className="fixed inset-0 z-[80] bg-black/75"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1, transition: { duration: enter, ease: EASE_SMOOTH_OUT } }}
                 exit={{ opacity: 0, transition: { duration: leave, ease: EASE_SMOOTH_OUT } }}
