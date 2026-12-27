@@ -17,6 +17,7 @@ depends=(
   'gtk3'
   'libayatana-appindicator'
   'libgcc'
+  'libpipewire'
   'libsoup3'
   'openssl-3'
   'webkit2gtk-4.1'

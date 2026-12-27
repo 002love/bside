@@ -29,6 +29,7 @@ import { tellProblem } from '@/components/library/edit/notice';
 import { openPicker } from '@/components/library/edit/picker';
 import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt } from '@/components/library/ThingArt';
 import { MenuSheet, type SheetSubject } from '@/components/ui/MenuSheet';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
@@ -466,6 +467,7 @@ export function TrackContextMenu({
     }
 
     if (openPage) {
+      pageItems.push(...radioEntry(trackUri, openPage));
       const artists = (target.artists ?? []).filter((artist) => artist.uri && artist.name);
       for (const artist of artists.slice(0, MOST_ARTISTS)) {
         pageItems.push({

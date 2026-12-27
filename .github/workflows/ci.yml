@@ -61,13 +61,13 @@ jobs:
 
   desktop-check:
     name: Clippy & desktop crate check
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Name the Linux package cache
         id: debs
-        run: echo "key=desktop-debs-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
+        run: echo "key=desktop-debs-eq-${ImageOS}-${ImageVersion}-$(date -u +%G-%V)" >> "${GITHUB_OUTPUT}"
       - name: Cache Linux desktop packages
         uses: actions/cache@v5
         with:
@@ -91,6 +91,7 @@ jobs:
           sudo apt-get clean
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
+            libpipewire-0.3-dev libclang-dev \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
@@ -108,5 +109,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - name: Test desktop crate
         run: cargo test -p bside-desktop
+      - name: Test the desktop equalizer
+        run: cargo test -p bside --lib --features desktop-eq soloist::equalizer
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings

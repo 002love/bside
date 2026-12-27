@@ -88,6 +88,15 @@ pub(in crate::web) async fn api_library_saved(
     Ok(Json((*saved).clone()))
 }
 
+pub(in crate::web) async fn api_radio(
+    State(state): State<AppState>,
+    Query(query): Query<ThingQuery>,
+) -> Result<Json<crate::library::model::Radio>, Failed> {
+    let mut radio = state.library.radio(query.uri.trim()).await.map_err(library_error_response)?;
+    complete_songs(&state, radio.songs.iter_mut().collect()).await?;
+    Ok(Json(radio))
+}
+
 pub(in crate::web) async fn api_playlist(
     State(state): State<AppState>,
     Query(query): Query<ThingQuery>,

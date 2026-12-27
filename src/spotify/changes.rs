@@ -14,6 +14,7 @@ use librespot_protocol::signal_model::Signal;
 use protobuf::{Message, MessageField};
 use serde_json::{Value, json};
 
+use super::extensions::fetch_is_mixed;
 use super::models::{NamedUri, playlist_id_from_uri};
 use super::playlists::Row;
 use super::realtime::percent_encode_path_segment;
@@ -137,10 +138,27 @@ pub async fn arrange_rows(session: &Session, uri: &str, rows: &[Row]) -> Result<
 }
 
 /// Lets the songs of a playlist flow into each other, or no longer.
-pub async fn mix_playlist(session: &Session, uri: &str, is_mixed: bool) -> Result<(), ServiceError> {
+pub async fn mix_playlist(
+    session: &Session,
+    uri: &str,
+    is_mixed: bool,
+    is_blend: bool,
+) -> Result<(), ServiceError> {
     // Without the lens Spotify answers that there is nothing to change.
     let path = format!("{}/signals?spotify-apply-lenses=mix", playlist_path(uri)?);
     send_change(session, &path, protobuf(&mixing(is_mixed))?).await?;
+    if is_blend {
+        // Spotify can acknowledge a signal without applying it. Allow a short delay
+        // for the new state to reach the metadata service. Never repeat the write.
+        let read = async || fetch_is_mixed(session, uri).await
+            .map_err(|err| ServiceError::NoAnswer(err.to_string()));
+        if read().await? != is_mixed {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if read().await? != is_mixed {
+                return Err(ServiceError::NotAllowed);
+            }
+        }
+    }
     Ok(())
 }
 

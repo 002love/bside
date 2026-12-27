@@ -170,6 +170,10 @@ impl LibrarySource for FakeSource {
         self.answer(Saved::default())
     }
 
+    fn radio_tracks(&self, _: String) -> Answer<'_, Vec<String>> {
+        self.answer(vec!["spotify:track:b".into(), "spotify:track:a".into()])
+    }
+
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails> {
         let is_own = !uri.ends_with(":theirs");
         self.answer(PlaylistDetails {
@@ -362,7 +366,7 @@ impl LibrarySource for FakeSource {
         })
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+    fn mix_playlist(&self, uri: String, is_mixed: bool, _is_blend: bool) -> Answer<'_, ()> {
         self.take(format!("mix {uri} {is_mixed}"), |_| {})
     }
 
@@ -443,6 +447,20 @@ impl Drop for Setup {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+#[tokio::test]
+async fn radio_keeps_the_station_order_and_only_accepts_song_or_playlist_seeds() {
+    let setup = Setup::new("radio");
+    let hub = setup.hub();
+    for invalid in ["spotify:track:one", "spotify:station:artist:a", "spotify:station:playlist:a/b"] {
+        assert!(matches!(hub.radio(invalid).await, Err(LibraryError::InvalidInput(_))));
+    }
+    let radio = hub.radio("spotify:station:track:c").await.unwrap();
+    assert_eq!(radio.name, "Song spotify:track:c Radio");
+    assert_eq!(radio.songs, [song("spotify:track:b"), song("spotify:track:a")]);
+    let radio = hub.radio("spotify:station:playlist:one").await.unwrap();
+    assert_eq!(radio.name, "one Radio");
 }
 
 #[tokio::test]

@@ -377,8 +377,8 @@ impl DemoLibrary {
                 followers: None,
                 collaborators: Vec::new(),
                 collaborator_count: None,
-                is_mixed: None,
-                can_mix: false,
+                is_mixed: self.lists.is_mixed(uri),
+                can_mix: true,
             });
         }
         let index = self.open_playlist(uri)?;
@@ -703,6 +703,13 @@ impl LibrarySource for DemoLibrary {
         ready(Ok(self.read_saved()))
     }
 
+    fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>> {
+        let tracks = self.lists.radio(&station).map(|indices| {
+            indices.into_iter().map(|i| self.cat.tracks[i].uri.clone()).collect()
+        });
+        ready(tracks.ok_or_else(|| ServiceError::NotFound.into()))
+    }
+
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails> {
         ready(self.read_playlist(&uri))
     }
@@ -810,7 +817,7 @@ impl LibrarySource for DemoLibrary {
         ready(self.lists.rename(&uri, name).map_err(Into::into))
     }
 
-    fn mix_playlist(&self, uri: String, is_mixed: bool) -> Answer<'_, ()> {
+    fn mix_playlist(&self, uri: String, is_mixed: bool, _is_blend: bool) -> Answer<'_, ()> {
         ready(self.lists.mix(&uri, is_mixed).map_err(Into::into))
     }
 

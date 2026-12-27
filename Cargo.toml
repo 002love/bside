@@ -13,6 +13,12 @@ repository = "https://github.com/002love/bside"
 keywords = ["spotify", "librespot", "analytics", "cli", "sqlite"]
 categories = ["command-line-utilities", "multimedia::audio"]
 
+[features]
+desktop-eq = ["dep:pipewire", "dep:cc"]
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = { version = "1", optional = true }
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
@@ -60,6 +66,7 @@ zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+pipewire = { version = "0.10.1", features = ["v0_3_49"], optional = true }
 
 [target.'cfg(not(windows))'.dependencies]
 tar = { version = "0.4", default-features = false }

@@ -176,10 +176,12 @@ function About({
             {isOn ? 'Pause' : 'Play'}
           </button>
         )}
-        <div className="flex items-center">
-          <KeepButton thing={thing} />
-          <ThingMenu thing={thing} art={front} />
-        </div>
+        {!uri.startsWith('spotify:station:') && (
+          <div className="flex items-center">
+            <KeepButton thing={thing} />
+            <ThingMenu thing={thing} art={front} />
+          </div>
+        )}
         {end && <div className="ml-auto max-w-full min-w-0">{end}</div>}
       </div>
     </>

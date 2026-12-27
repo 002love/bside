@@ -52,6 +52,7 @@ enum PlaysFrom {
     Catalog(PlayContext),
     /// A blend or a playlist somebody made in the demo, by its address.
     New(String),
+    Radio(String),
 }
 
 struct Queued {
@@ -134,6 +135,7 @@ fn device(id: &str, name: &str, device_type: &str, volume: u8, active: bool) -> 
 fn has_smart_shuffle(from: &PlaysFrom) -> bool {
     match from {
         PlaysFrom::New(_) => true,
+        PlaysFrom::Radio(_) => false,
         PlaysFrom::Catalog(context) => {
             matches!(context, PlayContext::Playlist(_) | PlayContext::Liked(OWNER))
         }
@@ -463,6 +465,12 @@ impl DemoPlayer {
                     image_url: context.image_url,
                 }
             }
+            PlaysFrom::Radio(uri) => PlayerContext {
+                name: Some("Radio".to_string()),
+                uri: uri.clone(),
+                context_type: "radio".to_string(),
+                image_url: None,
+            },
             PlaysFrom::New(uri) => {
                 let blend = self.lists.blend(uri);
                 PlayerContext {
@@ -504,13 +512,16 @@ impl DemoPlayer {
         };
         let context = match &st.context {
             Some(PlaysFrom::Catalog(ctx)) => Some(ctx.clone()),
-            Some(PlaysFrom::New(_)) | None => None,
+            Some(PlaysFrom::New(_) | PlaysFrom::Radio(_)) | None => None,
         };
         Some((track, context, started, st.is_playing))
     }
 
     fn context_from_uri(&self, uri: &str) -> Option<PlaysFrom> {
         let uri = uri.trim();
+        if uri.starts_with("spotify:station:") {
+            return Some(PlaysFrom::Radio(uri.to_string()));
+        }
         if let Some(ctx) = self.catalog_context(uri) {
             return Some(PlaysFrom::Catalog(ctx));
         }
@@ -563,6 +574,7 @@ impl DemoPlayer {
         let cat = &self.cat;
         let ctx = match from {
             PlaysFrom::New(uri) => return self.lists.tracks(uri).unwrap_or_default(),
+            PlaysFrom::Radio(uri) => return self.lists.radio(uri).unwrap_or_default(),
             PlaysFrom::Catalog(ctx) => ctx,
         };
         match ctx {

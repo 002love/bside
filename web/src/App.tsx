@@ -32,9 +32,11 @@ import { ArtistPage } from '@/components/library/ArtistPage';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
+import { RadioPage } from '@/components/library/RadioPage';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SearchPage } from '@/components/library/SearchPage';
 import { startAnew } from '@/components/library/LibraryVisit';
+import { NowPlayingSide, SIDE_BESIDE_COVER } from '@/components/side/NowPlayingSide';
 import { SidePanel } from '@/components/side/SidePanel';
 import { GoneStrip } from '@/components/shell/GoneStrip';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
@@ -217,6 +219,10 @@ function AppShell() {
   const sidePanel = useSidePanel(hasRightRoom, nowPlayingOpen, isRoom);
   const { closeOver: closeLeftOver } = leftPanel;
   const { closeOver: closeRightOver } = sidePanel;
+  const hasRoomBesideCover = useMatches(SIDE_BESIDE_COVER);
+  const nowPlayingSide =
+    nowPlayingOpen && sidePanel.isOver ? (hasRoomBesideCover ? 'beside' : 'instead') : null;
+  const nowPlayingLyricsShown = nowPlayingLyricsOpen && nowPlayingSide !== 'instead';
 
   const [lyricsPageOpen, setLyricsPageOpen] = useState(false);
   /** Whatever lies over the page has done its part once somebody goes on, also to that very page. */
@@ -289,11 +295,17 @@ function AppShell() {
     });
   }, []);
 
+  const toggleNowPlayingLyrics = useCallback(() => {
+    // The queue has the place of the lyrics as well, and gives it back.
+    if (nowPlayingSide === 'instead') closeRightOver();
+    setLyricsPreference(!nowPlayingLyricsShown);
+  }, [nowPlayingSide, closeRightOver, setLyricsPreference, nowPlayingLyricsShown]);
+
   const handleToggleLyricsFromBar = useCallback(() => {
     setFiltersOpen(false);
-    if (nowPlayingOpen) setLyricsPreference((prev) => !prev);
+    if (nowPlayingOpen) toggleNowPlayingLyrics();
     else setLyricsPageOpen((prev) => !prev);
-  }, [nowPlayingOpen, setLyricsPreference]);
+  }, [nowPlayingOpen, toggleNowPlayingLyrics]);
 
   /** The fullscreen view takes the lyrics along if they are open in the window. */
   const toggleNowPlaying = useCallback(() => {
@@ -971,11 +983,6 @@ function AppShell() {
     handleNavigateTab('party');
   }, [handleNavigateTab]);
 
-  const handleToggleLyricsOnly = useCallback(
-    () => setLyricsPreference((prev) => !prev),
-    [setLyricsPreference],
-  );
-
   const closeJamDoor = useCallback(
     (tab?: NavKey) => {
       setJamInvite(null);
@@ -1185,6 +1192,7 @@ function AppShell() {
           {activeTab === 'search' && <SearchPage text={shownSearch} />}
           {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
           {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
+          {activeTab === 'radio' && thingUri && <RadioPage uri={thingUri} />}
           {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
         </PagePlace>
       )}
@@ -1363,31 +1371,41 @@ function AppShell() {
           >
             {publicDemo && <DemoStrip onGet={handleGetBside} />}
             {serverGone && <GoneStrip />}
-            {isWide ? (
-              <WideFrame
-                top={topRow()}
-                page={page}
-                isContainer={activeTab !== 'party'}
-                over={sidePanel.isOver && rightSide}
-                onCloseOver={closeRightOver}
-                cover={cover}
-              />
-            ) : (
-              <PanelFrame
-                left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
-                isLeftStrip={leftPanel.isStrip}
-                onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
-                leftOver={leftPanel.isOver && leftSide('sidebar')}
-                onCloseLeft={closeLeftOver}
-                right={sidePanel.isBeside && rightSide}
-                rightOver={sidePanel.isOver && rightSide}
-                onCloseRight={closeRightOver}
-                top={topBars()}
-                page={page}
-                isContainer={activeTab !== 'party'}
-                cover={cover}
-              />
-            )}
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              {isWide ? (
+                <WideFrame
+                  top={topRow()}
+                  page={page}
+                  isContainer={activeTab !== 'party'}
+                  over={sidePanel.isOver && !nowPlayingOpen && rightSide}
+                  onCloseOver={closeRightOver}
+                  cover={cover}
+                />
+              ) : (
+                <PanelFrame
+                  left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
+                  isLeftStrip={leftPanel.isStrip}
+                  onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
+                  leftOver={leftPanel.isOver && leftSide('sidebar')}
+                  onCloseLeft={closeLeftOver}
+                  right={sidePanel.isBeside && rightSide}
+                  rightOver={sidePanel.isOver && !nowPlayingOpen && rightSide}
+                  onCloseRight={closeRightOver}
+                  top={topBars()}
+                  page={page}
+                  isContainer={activeTab !== 'party'}
+                  cover={cover}
+                />
+              )}
+              {/* Here and not in the view itself, so that it ends where the player bar begins. */}
+              <NowPlayingSide
+                open={nowPlayingSide !== null}
+                isQuiet={!nowPlayingChromeVisible}
+                onClose={closeRightOver}
+              >
+                {rightSide}
+              </NowPlayingSide>
+            </div>
 
             <AppAccent />
             <EditLayer />
@@ -1395,7 +1413,7 @@ function AppShell() {
             <PlayerBar
               avatarMap={avatarMap}
               onToggleNowPlaying={toggleNowPlaying}
-              lyricsOpen={nowPlayingOpen ? nowPlayingLyricsOpen : lyricsPageOpen}
+              lyricsOpen={nowPlayingOpen ? nowPlayingLyricsShown : lyricsPageOpen}
               onToggleLyrics={handleToggleLyricsFromBar}
               immersive={nowPlayingOpen}
               immersiveHidden={nowPlayingOpen && !nowPlayingChromeVisible}
@@ -1486,9 +1504,10 @@ function AppShell() {
               profile={visibleAccountProfile}
               onChromeVisibleChange={setNowPlayingChromeVisible}
               topActionsRef={setNowPlayingTopSlot}
-              keepChrome={playerPopoverOpen || sidePanel.isOver}
-              lyricsOpen={nowPlayingLyricsOpen}
-              onToggleLyrics={handleToggleLyricsOnly}
+              keepChrome={playerPopoverOpen}
+              lyricsOpen={nowPlayingLyricsShown}
+              onToggleLyrics={toggleNowPlayingLyrics}
+              side={nowPlayingSide}
               canMove={canMoveInSong}
               onOpenPlayerSettings={handleOpenPlayerSettings}
             />

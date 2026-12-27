@@ -8,6 +8,7 @@ import type {
   LibraryErrorCode,
   ListPart,
   PlaylistDetails,
+  RadioDetails,
   LibraryPlaylist,
   ReleaseGroup,
   Saved,
@@ -39,6 +40,7 @@ function url(path: string, params: Params): string {
   return `${path}?${query}`;
 }
 
+export const radioUrl = (uri: string) => url('/api/radio', { uri });
 export const playlistUrl = (uri: string) => url('/api/playlist', { uri });
 export const playlistSongsUrl = (uri: string, offset: number, limit = SONGS_PER_REQUEST) =>
   url('/api/playlist/songs', { uri, offset, limit });
@@ -61,6 +63,8 @@ function has(value: unknown, ...lists: string[]): value is Record<string, unknow
 export const isLibrary = (value: unknown): value is Library => has(value, 'entries', 'pins');
 export const isSaved = (value: unknown): value is Saved => has(value, 'albums', 'artists');
 const hasPeople = (value: Record<string, unknown>) => has(value.people, 'friends');
+export const isRadio = (value: unknown): value is RadioDetails =>
+  has(value, 'songs') && typeof value.name === 'string';
 export const isPlaylistDetails = (value: unknown): value is PlaylistDetails =>
   has(value) && typeof value.uri === 'string' && hasPeople(value);
 export const isBlend = (value: unknown): value is Blend => has(value, 'people', 'stories');

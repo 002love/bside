@@ -24,7 +24,15 @@ export interface StreamInfo {
   lossless: boolean;
 }
 
+export interface Equalizer {
+  enabled: boolean;
+  /** Tenths of a decibel, from -120 to 120. */
+  bands: number[];
+}
+
 export interface SoloistSettings {
+  equalizer?: Equalizer;
+  equalizer_presets?: Record<string, number[]>;
   enabled: boolean;
   device_name: string;
   quality: AudioQuality;
@@ -35,6 +43,8 @@ export interface SoloistSettings {
 }
 
 export interface SoloistSettingsPatch {
+  equalizer?: Equalizer;
+  equalizer_presets?: Record<string, number[]>;
   enabled?: boolean;
   device_name?: string;
   quality?: AudioQuality;
@@ -74,6 +84,7 @@ export interface SoloistStateSnapshot {
   phase: SoloistPhase;
   pairing_mode: 'auto' | 'manual' | null;
   settings: SoloistSettings;
+  eq_status?: 'unsupported' | 'direct' | 'waiting' | 'routed' | 'failed';
   device_id: string | null;
   version: string | null;
   expires_at: number | null;

@@ -24,7 +24,7 @@ use super::api::jam::{
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
-    api_playlist_blend, api_playlist_songs, api_search,
+    api_playlist_blend, api_playlist_songs, api_radio, api_search,
 };
 use super::api::library_edits::{
     api_add_songs, api_create_folder, api_create_playlist, api_delete_folder, api_delete_playlist,
@@ -410,6 +410,7 @@ pub fn build_router_with_options(
         .route("/library/pin", post(api_pin))
         .route("/library/unpin", post(api_unpin))
         .route("/playlist", get(api_playlist))
+        .route("/radio", get(api_radio))
         .route("/playlist/blend", get(api_playlist_blend))
         .route("/playlist/create", post(api_create_playlist))
         .route("/playlist/rename", post(api_rename_playlist))

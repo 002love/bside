@@ -258,7 +258,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
       )}
       {dragged && <SongDragLabel name={dragged.name} labelRef={labelRef} />}
 
-      <div className="shrink-0 px-2 pb-2">
+      <div className="shrink-0 px-2 pb-2 transition-opacity duration-500 in-data-quiet:opacity-0">
         {(jamState || !party) && (
           <RoomButton icon={AudioLines} onClick={onOpenJam}>
             {jamState ? 'Open the Jam' : 'Listen together in a Jam'}
