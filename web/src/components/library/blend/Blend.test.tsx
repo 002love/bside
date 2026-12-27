@@ -47,7 +47,7 @@ const details: PlaylistDetails = {
   is_shared: false,
   is_saved: true,
   followers: null,
-  is_mixed: null,
+  is_mixed: false,
   people: {
     friends: [
       {
@@ -163,6 +163,7 @@ describe('the page of a blend', () => {
     await show();
     expect(line()).toBe('Blend of you and kiki, 2 songs, 7 min. Updated today.');
     expect(box.textContent).toContain('Added by');
+    expect(button('Mix')?.getAttribute('aria-pressed')).toBe('false');
     expect(box.textContent).not.toMatch(/Friends|Your friends|leo/);
     expect(box.querySelector('[aria-label="Friends who listen"]')).toBeNull();
     const rim = box.querySelector('[aria-label="In this blend"]');

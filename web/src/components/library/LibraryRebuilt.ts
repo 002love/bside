@@ -29,6 +29,7 @@ const OPEN_LABELS: Record<ThingKey, string> = {
   playlist: 'Open playlist',
   album: 'Open album',
   artist: 'Open artist',
+  radio: 'Go to radio',
 };
 
 /** The way to the page of what was played, unless Spotify shows it to nobody but its owner. */

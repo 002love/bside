@@ -32,6 +32,7 @@ import { ArtistPage } from '@/components/library/ArtistPage';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LibraryPage, LibrarySort } from '@/components/library/LibraryPage';
+import { RadioPage } from '@/components/library/RadioPage';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
 import { SearchPage } from '@/components/library/SearchPage';
 import { startAnew } from '@/components/library/LibraryVisit';
@@ -1181,6 +1182,7 @@ function AppShell() {
           {activeTab === 'search' && <SearchPage text={shownSearch} />}
           {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
           {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
+          {activeTab === 'radio' && thingUri && <RadioPage uri={thingUri} />}
           {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
         </PagePlace>
       )}

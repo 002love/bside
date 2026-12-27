@@ -259,7 +259,7 @@ function Playlist({ playlist }: { playlist: PlaylistDetails }) {
                   (songs.length > 0 ? songCount(songs.length) : NOTHING_FOUND)}
               </span>
               {typeof playlist.is_mixed === 'boolean' && (
-                <MixButton uri={uri} isMixed={playlist.is_mixed} />
+                <MixButton playlist={playlist} isMixed={playlist.is_mixed} />
               )}
               <SongOrderMenu
                 order={order}

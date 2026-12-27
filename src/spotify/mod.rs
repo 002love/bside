@@ -19,6 +19,7 @@ pub mod player;
 pub mod playlists;
 mod premium;
 mod profile;
+pub(crate) mod radio;
 mod realtime;
 pub mod search;
 pub(crate) mod server_clock;

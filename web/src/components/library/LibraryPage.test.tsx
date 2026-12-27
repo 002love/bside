@@ -255,11 +255,15 @@ describe('LibraryPage', () => {
       'Pin to the panel',
       'Move to folder',
       'Rename',
+      'Go to radio',
       'What friends played from it',
       'Open in Spotify',
       'Copy link',
       'Delete',
     ]);
+    await choose('Go to radio');
+    expect(open).toHaveBeenCalledWith('spotify:station:playlist:golden');
+    await onTile('golden', rightClick());
     await choose('Rename');
     expect(host.querySelector('output')?.textContent).toBe('rename-playlist');
 

@@ -46,7 +46,7 @@
 - Without a talk the moods are the page. A new way to begin one belongs there, as words or as a record, not as a card or a button with a plate.
 
 ### The Songs of a Playlist (`web/src/components/library/SongList.tsx`)
-- Mix (`MixButton`) stands with the magnifier and the order of a playlist, as an icon with its name. It is there only where the account can switch it. On, it has the color of the cover and a heavier icon, like shuffle.
+- Mix (`MixButton`) stands with the magnifier and the order of a playlist, as an outlined button with a waveform and its name. When on, it fills with the color of the cover. Blends can have Mix even when their songs cannot be edited.
 - Tempo and key are two quiet columns, there from 960px. In a list sorted by one of them they stand at every width, and only then the key has its color, the one Spotify gives it.
 - A song that Spotify put into the queue with Smart Shuffle has a star there (`PickIcon`), the same as in the sign of the shuffle button. It is not marked anywhere else.
 
@@ -58,7 +58,7 @@
 ### Changing the Library (`web/src/components/library/edit/`)
 - A plus stands wherever a song is shown (`SaveButton`). It is a check in the color of the cover as soon as the song is in Liked Songs or in any playlist of one's own (`lib/heldSongs.ts`). A press on the plus saves the song to Liked Songs, a press on the check opens the list of playlists (`SongPicker`), with Liked Songs on top. There is no heart.
 - The same plus is on the page of an album, an artist and somebody else's playlist (`KeepButton`). It keeps the thing in the library, and a press on the check takes it out again. No words on the page repeat what the sign says.
-- A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`.
+- A thing has the same menu everywhere (`useThingEntries`): tile, row, search result and the three dots on its page. New entries go there. The menu of a song is `TrackContextMenu`. Go to radio opens the station for a song or playlist and leaves playback alone until Play is pressed.
 - Songs of a playlist one may change are dragged with the mouse, only in the playlist's own order. A small label follows the pointer, a thin line in the color of the cover shows where the song lands, and Alt with the arrows does the same.
 - Questions about playlists and folders are one small window with one field or one sentence. What fails is said in that window.
 - Every change is shown at once and has no Done button. When Spotify refuses, the list goes back to what is true and one line says so in plain words (`ChangeNotice`).

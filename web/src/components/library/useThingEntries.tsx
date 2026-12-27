@@ -3,6 +3,7 @@ import { tell, tellProblem } from '@/components/library/edit/notice';
 import { usePlaylistActions } from '@/components/library/edit/playlistActions';
 import { CheckSign, PlusSign } from '@/components/library/edit/SaveButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
 import { useLibrary } from '@/components/library/useLibrary';
@@ -132,6 +133,7 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
       icon: <MicVocal />,
       onSelect: () => open(artist.uri),
     }));
+  if (!isEmpty && isPlaylist(uri)) leading.push(...radioEntry(uri, open));
   // Nobody else can play from one's own Liked Songs, a blend is only for the people in it, and
   // artists and people have all plays on their page.
   if (!isLiked && !card?.is_blend && !isArtist(uri) && !isPerson(uri)) {

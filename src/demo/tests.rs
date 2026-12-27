@@ -679,6 +679,24 @@ async fn the_library_of_the_demo_can_be_changed() {
 }
 
 #[tokio::test]
+async fn radio_plays_the_songs_shown_for_the_seed() {
+    let (dir, rt) = start_runtime("radio").await;
+    let app = rt.router(AllowedHosts::default());
+    for seed in [&rt.catalog.tracks[0].uri, &rt.catalog.playlists[0].uri] {
+        let station = seed.replacen("spotify:", "spotify:station:", 1);
+        let radio = get(&app, &format!("/api/radio?uri={station}")).await;
+        assert!(radio["name"].as_str().unwrap().ends_with(" Radio"));
+        let first = &radio["songs"][0]["uri"];
+        assert!(first.is_string());
+        let (status, result) = post(&app, "/api/player/play", json!({ "context_uri": station })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["player"]["context"]["uri"], station);
+        assert_eq!(&result["player"]["track"]["uri"], first);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn the_demo_has_blends_with_their_people_and_stories() {
     let (dir, rt) = start_runtime("blends").await;
     let app = rt.router(AllowedHosts::default());
@@ -688,6 +706,15 @@ async fn the_demo_has_blends_with_their_people_and_stories() {
     assert_eq!(blends.len(), 2);
     for (blend, people) in blends.iter().zip([2, 4]) {
         let uri = blend["uri"].as_str().unwrap();
+        let page = format!("/api/playlist?uri={uri}");
+        assert_eq!(get(&app, &page).await["is_mixed"], false);
+        for mixed in [true, false] {
+            let body = json!({ "uri": uri, "mixed": mixed });
+            assert_eq!(post(&app, "/api/playlist/mix", body).await.0, StatusCode::OK);
+            let playlist = get(&app, &page).await;
+            assert_eq!(playlist["is_mixed"], mixed);
+            assert_eq!(playlist["can_edit"], false);
+        }
         let details = get(&app, &format!("/api/playlist/blend?uri={uri}")).await;
         assert_eq!(details["people"].as_array().unwrap().len(), people);
         assert_eq!(details["people"][0]["uri"], json!(rt.catalog.owner().uri));
