@@ -36,6 +36,9 @@ const REPAIR_V5_KEY: &str = "repair_v5_stuck_and_pause_resume";
 const REPAIR_V6_KEY: &str = "repair_v6_phantom_playlist_churn";
 const REPAIR_V7_KEY: &str = "repair_v7_voice_clips_and_verdicts";
 const READ_INDEXES_KEY: &str = "dashboard_read_indexes_v2";
+const READ_INDEXES_V3_KEY: &str = "dashboard_read_indexes_v3";
+const READ_INDEXES_V4_KEY: &str = "dashboard_read_indexes_v4";
+const READ_INDEXES_V5_KEY: &str = "dashboard_read_indexes_v5";
 const IMPORTED_COLUMN_KEY: &str = "listen_events_imported";
 
 const LISTENS_VIEW_SQL: &str = "
@@ -119,46 +122,117 @@ fn is_schema_fully_initialized(conn: &Connection) -> bool {
 }
 
 fn ensure_read_indexes(conn: &Connection) -> Result<()> {
-    if conn.query_row(
+    if !conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key = ?1)",
         [READ_INDEXES_KEY],
         |row| row.get::<_, bool>(0),
     )? {
-        return Ok(());
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_listen_events_context_time
+                ON listen_events(context_id, played_at_ms DESC) WHERE context_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_listen_events_time_id
+                ON listen_events(played_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_listen_events_user_time_id
+                ON listen_events(user_id, played_at_ms DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_listen_events_skipped_time
+                ON listen_events(played_at_ms DESC) WHERE was_skipped = 1;
+            CREATE INDEX IF NOT EXISTS idx_listen_events_user_nonskipped
+                ON listen_events(user_id) WHERE COALESCE(was_skipped, 0) = 0;
+            CREATE INDEX IF NOT EXISTS idx_public_playlists_uri
+                ON friend_public_playlists(playlist_uri);
+            CREATE INDEX IF NOT EXISTS idx_public_playlists_uri_nocase
+                ON friend_public_playlists(playlist_uri COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_tracks_artist_name
+                ON tracks(artist_name);
+            CREATE INDEX IF NOT EXISTS idx_tracks_album_uri
+                ON tracks(album_uri) WHERE album_uri IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_contexts_uri_nocase
+                ON contexts(context_uri COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_sessions_user_nocase_time
+                ON presence_sessions(user_uri COLLATE NOCASE, started_at_ms DESC);
+            ",
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [READ_INDEXES_KEY],
+        )?;
+        tx.commit()?;
     }
 
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-    tx.execute_batch(
-        "
-        CREATE INDEX IF NOT EXISTS idx_listen_events_context_time
-            ON listen_events(context_id, played_at_ms DESC) WHERE context_id IS NOT NULL;
-        CREATE INDEX IF NOT EXISTS idx_listen_events_time_id
-            ON listen_events(played_at_ms DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_listen_events_user_time_id
-            ON listen_events(user_id, played_at_ms DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_listen_events_skipped_time
-            ON listen_events(played_at_ms DESC) WHERE was_skipped = 1;
-        CREATE INDEX IF NOT EXISTS idx_listen_events_user_nonskipped
-            ON listen_events(user_id) WHERE COALESCE(was_skipped, 0) = 0;
-        CREATE INDEX IF NOT EXISTS idx_public_playlists_uri
-            ON friend_public_playlists(playlist_uri);
-        CREATE INDEX IF NOT EXISTS idx_public_playlists_uri_nocase
-            ON friend_public_playlists(playlist_uri COLLATE NOCASE);
-        CREATE INDEX IF NOT EXISTS idx_tracks_artist_name
-            ON tracks(artist_name);
-        CREATE INDEX IF NOT EXISTS idx_tracks_album_uri
-            ON tracks(album_uri) WHERE album_uri IS NOT NULL;
-        CREATE INDEX IF NOT EXISTS idx_contexts_uri_nocase
-            ON contexts(context_uri COLLATE NOCASE);
-        CREATE INDEX IF NOT EXISTS idx_sessions_user_nocase_time
-            ON presence_sessions(user_uri COLLATE NOCASE, started_at_ms DESC);
-        ",
-    )?;
-    tx.execute(
-        "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
-        [READ_INDEXES_KEY],
-    )?;
-    tx.commit()?;
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key = ?1)",
+        [READ_INDEXES_V3_KEY],
+        |row| row.get::<_, bool>(0),
+    )? {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_listen_events_context_user_track_time
+                ON listen_events(context_id, user_id, played_at_ms DESC, track_id, was_skipped)
+                WHERE context_id IS NOT NULL;
+            ",
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [READ_INDEXES_V3_KEY],
+        )?;
+        tx.commit()?;
+    }
+
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key = ?1)",
+        [READ_INDEXES_V4_KEY],
+        |row| row.get::<_, bool>(0),
+    )? {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_listen_events_user_track_nonskipped_time
+                ON listen_events(user_id, track_id, played_at_ms, imported, id)
+                WHERE COALESCE(was_skipped, 0) = 0;
+            ",
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [READ_INDEXES_V4_KEY],
+        )?;
+        tx.commit()?;
+    }
+
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_meta WHERE key = ?1)",
+        [READ_INDEXES_V5_KEY],
+        |row| row.get::<_, bool>(0),
+    )? {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_listen_events_repeats_time
+                ON listen_events(played_at_ms DESC, id DESC) WHERE inferred_repeat = 1;
+            CREATE INDEX IF NOT EXISTS idx_listen_events_completed_time
+                ON listen_events(played_at_ms DESC, id DESC)
+                WHERE COALESCE(was_skipped, 0) = 0
+                  AND NOT (COALESCE(imported, 0) = 1 AND was_skipped IS NULL);
+            CREATE INDEX IF NOT EXISTS idx_friend_profiles_uri_nocase
+                ON friend_profiles(user_uri COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_listen_events_track_nonskipped_user_time
+                ON listen_events(track_id, user_id, played_at_ms DESC)
+                WHERE COALESCE(was_skipped, 0) = 0;
+            DROP INDEX IF EXISTS idx_listen_events_user_time;
+            DROP INDEX IF EXISTS idx_listen_events_time;
+            DROP INDEX IF EXISTS idx_listen_events_context;
+            DROP INDEX IF EXISTS idx_public_playlists_user;
+            ",
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, '1')",
+            [READ_INDEXES_V5_KEY],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
 
@@ -351,18 +425,10 @@ pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
             ON tracks(artist_uri);
         CREATE INDEX IF NOT EXISTS idx_contexts_uri_type
             ON contexts(context_uri, context_type);
-        CREATE INDEX IF NOT EXISTS idx_listen_events_user_time
-            ON listen_events(user_id, played_at_ms DESC);
-        CREATE INDEX IF NOT EXISTS idx_listen_events_time
-            ON listen_events(played_at_ms DESC);
         CREATE INDEX IF NOT EXISTS idx_listen_events_track
             ON listen_events(track_id);
-        CREATE INDEX IF NOT EXISTS idx_listen_events_context
-            ON listen_events(context_id) WHERE context_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_sessions_user
             ON presence_sessions(user_uri, started_at_ms DESC);
-        CREATE INDEX IF NOT EXISTS idx_public_playlists_user
-            ON friend_public_playlists(user_uri);
         CREATE INDEX IF NOT EXISTS idx_profile_events_time
             ON profile_events(detected_at_ms DESC);
         CREATE INDEX IF NOT EXISTS idx_social_edges_owner

@@ -300,6 +300,52 @@ interface QueueSongProps {
   onMenu: (event: MouseEvent, target: TrackContextMenuTarget) => void;
 }
 
+function sameNamedUri(
+  a: { uri: string; name: string } | null | undefined,
+  b: { uri: string; name: string } | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.uri === b.uri && a.name === b.name;
+}
+
+function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
+  if (a === b) return true;
+  if (
+    a.uri !== b.uri ||
+    a.name !== b.name ||
+    a.artist !== b.artist ||
+    a.coverUrl !== b.coverUrl ||
+    a.isPick !== b.isPick ||
+    !sameNamedUri(a.album, b.album)
+  ) {
+    return false;
+  }
+  if (a.addedBy !== b.addedBy) {
+    if (!a.addedBy || !b.addedBy) return false;
+    if (a.addedBy.name !== b.addedBy.name || a.addedBy.imageUrl !== b.addedBy.imageUrl) {
+      return false;
+    }
+  }
+  if (a.removal !== b.removal) {
+    if (!a.removal || !b.removal) return false;
+    const aJam = 'jamId' in a.removal ? a.removal.jamId : null;
+    const bJam = 'jamId' in b.removal ? b.removal.jamId : null;
+    const aQueue = 'queueId' in a.removal ? a.removal.queueId : null;
+    const bQueue = 'queueId' in b.removal ? b.removal.queueId : null;
+    if (aJam !== bJam || aQueue !== bQueue) return false;
+  }
+  const aArtists = a.artists;
+  const bArtists = b.artists;
+  if (aArtists !== bArtists) {
+    if (!aArtists || !bArtists || aArtists.length !== bArtists.length) return false;
+    for (let i = 0; i < aArtists.length; i++) {
+      if (!sameNamedUri(aArtists[i], bArtists[i])) return false;
+    }
+  }
+  return true;
+}
+
 /** Drawn anew only when it is another song, not with everything the player reports. */
 const QueueSong = memo(
   function QueueSong({
@@ -362,7 +408,7 @@ const QueueSong = memo(
                 title="Remove from queue"
                 onClick={remove}
                 // There under the pointer. Until then its room, with the gap, is for the name.
-                className="relative -ml-2 flex w-0 shrink-0 cursor-pointer justify-center text-[var(--ink-secondary)] opacity-0 group-hover:ml-0 group-hover:w-[18px] group-hover:opacity-100 group-has-[:focus-visible]:ml-0 group-has-[:focus-visible]:w-[18px] group-has-[:focus-visible]:opacity-100 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] hover:text-white focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none [@media(hover:none)]:ml-0 [@media(hover:none)]:w-[18px] [@media(hover:none)]:opacity-100"
+                className="relative -ml-2 flex w-0 shrink-0 cursor-pointer justify-center text-[var(--ink-secondary)] opacity-0 group-hover:ml-0 group-hover:w-[18px] group-hover:opacity-100 group-focus-within:ml-0 group-focus-within:w-[18px] group-focus-within:opacity-100 after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] hover:text-white focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:outline-none [@media(hover:none)]:ml-0 [@media(hover:none)]:w-[18px] [@media(hover:none)]:opacity-100"
               >
                 <X aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
               </button>
@@ -379,7 +425,7 @@ const QueueSong = memo(
     before.onPlay === after.onPlay &&
     before.onRemove === after.onRemove &&
     before.onMenu === after.onMenu &&
-    JSON.stringify(before.song) === JSON.stringify(after.song),
+    sameQueueSong(before.song, after.song),
 );
 
 function RoomButton({

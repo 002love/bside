@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { Disc3, Lock, Music2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
@@ -53,6 +53,25 @@ export const CoverArt = memo(function CoverArt({
   const cfg = SIZE_CLASSES[size];
   const gradient = FALLBACK_GRADIENTS[hashString(alt || 'bside') % FALLBACK_GRADIENTS.length];
   const Icon = isPrivate ? Lock : kind === 'album' ? Disc3 : Music2;
+  const imageSize = size === 'xl' || size === 'fluid' ? 'full' : 'thumb';
+  const fallback = useMemo(
+    () => (
+      <div
+        className={cn(
+          'flex h-full w-full items-center justify-center bg-gradient-to-br',
+          gradient,
+        )}
+      >
+        <Icon
+          className={cn(
+            cfg.icon,
+            isPrivate ? 'text-[var(--warning)]/80' : 'text-white/30',
+          )}
+        />
+      </div>
+    ),
+    [gradient, Icon, cfg.icon, isPrivate],
+  );
 
   return (
     <div
@@ -66,25 +85,12 @@ export const CoverArt = memo(function CoverArt({
         src={src}
         alt={alt}
         disableCrossfade={disableCrossfade}
+        imageSize={imageSize}
         imgClassName={cn(
           'transition-transform duration-300 ease-out',
           hoverZoom && 'group-hover:scale-[1.04]',
         )}
-        fallback={
-          <div
-            className={cn(
-              'flex h-full w-full items-center justify-center bg-gradient-to-br',
-              gradient,
-            )}
-          >
-            <Icon
-              className={cn(
-                cfg.icon,
-                isPrivate ? 'text-[var(--warning)]/80' : 'text-white/30',
-              )}
-            />
-          </div>
-        }
+        fallback={fallback}
       />
     </div>
   );

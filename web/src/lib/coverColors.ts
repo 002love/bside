@@ -103,6 +103,161 @@ const GLOW_BLUR = 0.11;
 /** Blurring brings everything close to the average. This much further apart it looks like the cover again. */
 const GLOW_CONTRAST = 1.7;
 
+/** Precomputed flat Gaussian weights table keyed by `${sourceSize}:${size}`. */
+const weightTableCache = new Map<string, Float32Array>();
+
+function getGlowWeights(sourceSize: number, size: number): Float32Array {
+  const key = `${sourceSize}:${size}`;
+  let table = weightTableCache.get(key);
+  if (table) return table;
+  table = new Float32Array(size * sourceSize);
+  const invSigma = 1 / (sourceSize * GLOW_BLUR);
+  for (let out = 0; out < size; out += 1) {
+    const center = ((out + 0.5) / size) * sourceSize - 0.5;
+    const rowOff = out * sourceSize;
+    for (let x = 0; x < sourceSize; x += 1) {
+      const d = (x - center) * invSigma;
+      table[rowOff + x] = Math.exp(-0.5 * d * d);
+    }
+  }
+  weightTableCache.set(key, table);
+  return table;
+}
+
+export interface BlurredCoverOklab {
+  /** Flat `size * size * 3` OKLab triplets `[L, a, b, ...]`. */
+  lab: Float32Array;
+  meanL: number;
+  meanA: number;
+  meanB: number;
+  size: number;
+}
+
+/**
+ * Separable Gaussian blur of `data` in OKLab into a flat `Float32Array`, shared between dark and
+ * bright glow variants so a cover is only blurred once.
+ */
+export function blurCoverOklab(
+  data: Uint8ClampedArray,
+  sourceSize: number,
+  size: number,
+): BlurredCoverOklab {
+  const srcCount = sourceSize * sourceSize;
+  const source = new Float32Array(srcCount * 4);
+  for (let i = 0; i < srcCount; i += 1) {
+    const p = i * 4;
+    const [L, a, b] = rgbToOklab(data[p], data[p + 1], data[p + 2]);
+    const say = 0.15 + Math.min(0.2, Math.hypot(a, b)) * 5;
+    source[p] = L * say;
+    source[p + 1] = a * say;
+    source[p + 2] = b * say;
+    source[p + 3] = say;
+  }
+
+  const weights = getGlowWeights(sourceSize, size);
+  const wide = new Float32Array(sourceSize * size * 4);
+
+  // Horizontal pass: sourceSize x sourceSize -> sourceSize x size
+  for (let y = 0; y < sourceSize; y += 1) {
+    const srcRow = y * sourceSize;
+    const wideRow = y * size;
+    for (let ox = 0; ox < size; ox += 1) {
+      const wRow = ox * sourceSize;
+      let sL = 0;
+      let sA = 0;
+      let sB = 0;
+      let sW = 0;
+      for (let x = 0; x < sourceSize; x += 1) {
+        const w = weights[wRow + x];
+        const sp = (srcRow + x) * 4;
+        sL += source[sp] * w;
+        sA += source[sp + 1] * w;
+        sB += source[sp + 2] * w;
+        sW += source[sp + 3] * w;
+      }
+      const wp = (wideRow + ox) * 4;
+      wide[wp] = sL;
+      wide[wp + 1] = sA;
+      wide[wp + 2] = sB;
+      wide[wp + 3] = sW;
+    }
+  }
+
+  // Vertical pass: sourceSize x size -> size x size (normalized OKLab)
+  const outCount = size * size;
+  const lab = new Float32Array(outCount * 3);
+  let sumL = 0;
+  let sumA = 0;
+  let sumB = 0;
+
+  for (let oy = 0; oy < size; oy += 1) {
+    const wRow = oy * sourceSize;
+    const outRow = oy * size;
+    for (let ox = 0; ox < size; ox += 1) {
+      let sL = 0;
+      let sA = 0;
+      let sB = 0;
+      let sW = 0;
+      for (let y = 0; y < sourceSize; y += 1) {
+        const w = weights[wRow + y];
+        const wp = (y * size + ox) * 4;
+        sL += wide[wp] * w;
+        sA += wide[wp + 1] * w;
+        sB += wide[wp + 2] * w;
+        sW += wide[wp + 3] * w;
+      }
+      const invSay = 1 / sW;
+      const L = sL * invSay;
+      const a = sA * invSay;
+      const b = sB * invSay;
+      const lp = (outRow + ox) * 3;
+      lab[lp] = L;
+      lab[lp + 1] = a;
+      lab[lp + 2] = b;
+      sumL += L;
+      sumA += a;
+      sumB += b;
+    }
+  }
+
+  return {
+    lab,
+    meanL: sumL / outCount,
+    meanA: sumA / outCount,
+    meanB: sumB / outCount,
+    size,
+  };
+}
+
+/** Tone-maps a pre-blurred OKLab cover into RGBA pixels for dark or bright glow. */
+export function renderGlowFromBlur(
+  blurred: BlurredCoverOklab,
+  isBright = false,
+): Uint8ClampedArray<ArrayBuffer> {
+  const { lab, meanL, meanA, meanB, size } = blurred;
+  const [low, middle, high] = isBright ? [0.22, 0.47, 0.6] : [0.14, 0.33, 0.43];
+  const darken = Math.min(isBright ? 1.15 : 0.78, middle / Math.max(meanL, 0.01));
+  const most = isBright ? 0.19 : 0.14;
+  const count = size * size;
+  const out = new Uint8ClampedArray(count * 4);
+
+  for (let i = 0; i < count; i += 1) {
+    const lp = i * 3;
+    const L = meanL + (lab[lp] - meanL) * GLOW_CONTRAST;
+    const a = meanA + (lab[lp + 1] - meanA) * GLOW_CONTRAST;
+    const b = meanB + (lab[lp + 2] - meanB) * GLOW_CONTRAST;
+    const chroma = Math.hypot(a, b);
+    const keep = chroma > most ? most / chroma : 1;
+    const [r, g, bl] = oklabToRgb(clamp(L * darken, low, high), a * keep, b * keep);
+    const op = i * 4;
+    out[op] = r;
+    out[op + 1] = g;
+    out[op + 2] = bl;
+    out[op + 3] = 255;
+  }
+  return out;
+}
+
 /**
  * The cover with nothing left but its light: `size` × `size` pixels, dark and without an edge, to
  * be stretched over the whole screen. Blurred here once, because blurring in CSS costs every frame.
@@ -114,46 +269,7 @@ export function glowPixels(
   /** The same light when it shines. */
   isBright = false,
 ): Uint8ClampedArray<ArrayBuffer> {
-  // Red next to grey should glow red, not greyish: a pixel counts the more, the more color it has.
-  const source = Array.from({ length: sourceSize * sourceSize }, (_, i) => {
-    const [L, a, b] = rgbToOklab(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
-    const say = 0.15 + Math.min(0.2, Math.hypot(a, b)) * 5;
-    return [L * say, a * say, b * say, say];
-  });
-
-  // How much every pixel of the cover adds to each row (and column) of the glow.
-  const weights = Array.from({ length: size }, (_, out) => {
-    const center = ((out + 0.5) / size) * sourceSize - 0.5;
-    return Array.from({ length: sourceSize }, (_unused, x) =>
-      Math.exp(-(((x - center) / (sourceSize * GLOW_BLUR)) ** 2) / 2),
-    );
-  });
-  const mix = (pick: (index: number) => number[], row: readonly number[]) => {
-    const sum = [0, 0, 0, 0];
-    row.forEach((weight, index) => pick(index).forEach((part, c) => (sum[c] += part * weight)));
-    return sum;
-  };
-  const wide = Array.from({ length: sourceSize * size }, (_, i) => {
-    const y = Math.floor(i / size);
-    return mix((x) => source[y * sourceSize + x], weights[i % size]);
-  });
-  const blurred = Array.from({ length: size * size }, (_, i): Lab => {
-    const [L, a, b, say] = mix((y) => wide[y * size + (i % size)], weights[Math.floor(i / size)]);
-    return [L / say, a / say, b / say];
-  });
-
-  const mean = [0, 1, 2].map((c) => blurred.reduce((sum, lab) => sum + lab[c], 0) / blurred.length);
-  const [low, middle, high] = isBright ? [0.22, 0.47, 0.6] : [0.14, 0.33, 0.43];
-  const darken = Math.min(isBright ? 1.15 : 0.78, middle / Math.max(mean[0], 0.01));
-  const out = new Uint8ClampedArray(size * size * 4);
-  blurred.forEach((lab, i) => {
-    const [L, a, b] = lab.map((part, c) => mean[c] + (part - mean[c]) * GLOW_CONTRAST);
-    const chroma = Math.hypot(a, b);
-    const most = isBright ? 0.19 : 0.14;
-    const keep = chroma > most ? most / chroma : 1;
-    out.set([...oklabToRgb(clamp(L * darken, low, high), a * keep, b * keep), 255], i * 4);
-  });
-  return out;
+  return renderGlowFromBlur(blurCoverOklab(data, sourceSize, size), isBright);
 }
 
 /** How much of a cover has to be in a color for it to have a lamp. A strong one needs less. */

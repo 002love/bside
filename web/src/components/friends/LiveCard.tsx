@@ -28,7 +28,9 @@ export interface LiveCardProps {
   onContextMenu: (event: MouseEvent, friend: LiveFriendItem) => void;
 }
 
-/** Ticks once a second on its own so neither NowTab nor the rest of LiveCard re-renders. */
+const RING_RADIUS = 46;
+
+/** Ticks once a second on a shared clock so neither FriendsTab nor the rest of LiveCard re-renders. */
 const LiveProgressRing = memo(function LiveProgressRing({
   timestampMs,
   durationMs,
@@ -45,12 +47,31 @@ const LiveProgressRing = memo(function LiveProgressRing({
     trackProgress(timestampMs, durationMs ?? null, explicitNow ?? liveNow)?.percent ?? 100;
 
   return (
-    <div
-      className="absolute inset-[27.5%] rounded-full"
-      style={{
-        background: `conic-gradient(${accent} ${played}%, rgba(255,255,255,0.16) 0)`,
-      }}
-    />
+    <svg
+      viewBox="0 0 100 100"
+      fill="none"
+      aria-hidden="true"
+      data-progress={Math.round(played)}
+      className="pointer-events-none absolute inset-[27.5%] h-[45%] w-[45%] -rotate-90"
+    >
+      <circle
+        cx="50"
+        cy="50"
+        r={RING_RADIUS}
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="8"
+      />
+      <circle
+        cx="50"
+        cy="50"
+        r={RING_RADIUS}
+        pathLength={100}
+        stroke={accent}
+        strokeWidth="8"
+        strokeDasharray="100"
+        strokeDashoffset={100 - played}
+      />
+    </svg>
   );
 });
 

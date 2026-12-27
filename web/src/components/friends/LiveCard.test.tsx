@@ -44,7 +44,8 @@ const render = (friend: LiveFriendItem, now: number) =>
       </TooltipProvider>,
     ),
   );
-const ring = () => container.querySelector<HTMLElement>('[style*="conic-gradient"]')?.style.background;
+const ringOffset = () =>
+  container.querySelector<SVGCircleElement>('circle[stroke-dasharray="100"]')?.getAttribute('stroke-dashoffset');
 
 beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'));
@@ -70,9 +71,9 @@ it('says who is playing what and opens the friend', async () => {
 
 it('fills the ring around the label as the song plays', async () => {
   await render(maya, STARTED + 50_000);
-  expect(ring()).toContain('25%');
+  expect(Number(ringOffset())).toBeCloseTo(75, 1);
   await render(maya, STARTED + 900_000);
-  expect(ring()).toContain('100%');
+  expect(Number(ringOffset())).toBeCloseTo(0, 1);
 });
 
 it('ticks its progress ring internally when no explicit clock is passed', async () => {
@@ -91,12 +92,12 @@ it('ticks its progress ring internally when no explicit clock is passed', async 
         </TooltipProvider>,
       ),
     );
-    expect(ring()).toContain('10%');
+    expect(Number(ringOffset())).toBeCloseTo(90, 1);
 
     await act(async () => {
       vi.advanceTimersByTime(20_000);
     });
-    expect(ring()).toContain('20%');
+    expect(Number(ringOffset())).toBeCloseTo(80, 1);
   } finally {
     vi.useRealTimers();
   }

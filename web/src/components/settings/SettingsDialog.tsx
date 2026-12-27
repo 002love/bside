@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -91,9 +92,21 @@ export interface SettingsDialogProps {
 }
 
 /** The settings, over the whole window: what you choose on the left, what it does on the right. */
-export function SettingsDialog({
+export const SettingsDialog = memo(function SettingsDialog({
   open,
   onOpenChange,
+  ...rest
+}: SettingsDialogProps) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <AnimatePresence>
+        {open && <SettingsDialogContent {...rest} />}
+      </AnimatePresence>
+    </Dialog.Root>
+  );
+});
+
+function SettingsDialogContent({
   tab,
   onTabChange,
   profile,
@@ -105,9 +118,9 @@ export function SettingsDialog({
   onOpenNotes,
   onConnectSpotify,
   onSignedOut,
-}: SettingsDialogProps) {
+}: Omit<SettingsDialogProps, 'open' | 'onOpenChange'>) {
   const listenAlong = useListenAlongState();
-  const soloist = useSoloist(open);
+  const soloist = useSoloist(true);
   const updates = useUpdates();
   const hidden = {
     player: !soloist.status?.available,
@@ -143,11 +156,10 @@ export function SettingsDialog({
   };
 
   useEffect(() => {
-    if (open) tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
-  }, [open, activeTab]);
+    tabRefs.current[activeTab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [activeTab]);
 
   useEffect(() => {
-    if (!open) return;
     const el = panelRef.current;
     if (!el) return;
     let isScrolled = el.scrollTop > 2;
@@ -160,7 +172,7 @@ export function SettingsDialog({
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [open, activeTab]);
+  }, [activeTab]);
 
   const name = profile?.display_name || profile?.username;
   const labels: Record<SettingsTab, ReactNode> = {
@@ -263,11 +275,8 @@ export function SettingsDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <AnimatePresence>
-        {open && (
-          <Dialog.Portal forceMount>
-            <Dialog.Content
+    <Dialog.Portal forceMount>
+      <Dialog.Content
               forceMount
               asChild
               aria-describedby={undefined}
@@ -392,8 +401,5 @@ export function SettingsDialog({
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>
-        )}
-      </AnimatePresence>
-    </Dialog.Root>
   );
 }

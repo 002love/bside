@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -37,6 +38,93 @@ function ordinal(n: number): string {
 
 type Toast = { id: number; kind: 'success' | 'error'; message: string };
 
+const GuestNowPlayingProgress = memo(function GuestNowPlayingProgress({
+  isPlaying,
+  positionMsBase,
+  positionTimestampMs,
+  playbackSpeed,
+  durationMs,
+  accent,
+}: {
+  isPlaying: boolean;
+  positionMsBase: number;
+  positionTimestampMs: number;
+  playbackSpeed: number;
+  durationMs: number;
+  accent: string;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    let id: number | null = null;
+    const stop = () => {
+      if (id != null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      if (id != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      id = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        setNowMs(Date.now());
+      }, 1000);
+    };
+    setNowMs(Date.now());
+    start();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else {
+        setNowMs(Date.now());
+        start();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [isPlaying, positionTimestampMs]);
+
+  const base = Math.max(0, positionMsBase);
+  const speed = Number.isFinite(playbackSpeed) && playbackSpeed > 0 ? playbackSpeed : 1;
+  const est =
+    isPlaying && positionTimestampMs > 0
+      ? base + Math.max(0, nowMs - positionTimestampMs) * speed
+      : base;
+  const positionMs = durationMs > 0 ? Math.min(durationMs, est) : est;
+  const progressRatio = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
+
+  return (
+    <div className="mt-4 flex items-center gap-3">
+      <span className="w-9 text-[12px] tabular-nums text-white/60">
+        {formatDuration(positionMs)}
+      </span>
+      <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.16]">
+        <div
+          className="h-full w-full origin-left rounded-full"
+          style={{
+            transform: `scaleX(${progressRatio})`,
+            backgroundColor: accent,
+          }}
+        />
+      </div>
+      <span className="w-9 text-right text-[12px] tabular-nums text-white/60">
+        {formatDuration(durationMs)}
+      </span>
+    </div>
+  );
+});
+
 export interface PartyGuestPageProps {
   /** The way to the party. */
   api: PartyGuestApi;
@@ -65,7 +153,6 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
   const [justAddedUris, setJustAddedUris] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<Toast | null>(null);
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const toastTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -109,16 +196,9 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
     [api, attempt],
   );
 
-  // Smooth Now Playing progress ticker
   const isPlaying = Boolean(
     room?.player.is_playing && !room.player.is_paused && !room.player.is_buffering,
   );
-  useEffect(() => {
-    if (!isPlaying) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [isPlaying, room?.player.position_timestamp_ms]);
 
   // Live 1s countdown for guest cooldown
   useEffect(() => {
@@ -268,22 +348,6 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
   const durationMs =
     room && room.player.duration_ms > 0 ? room.player.duration_ms : track?.duration_ms ?? 0;
 
-  const positionMs = useMemo(() => {
-    if (!room) return 0;
-    const base = Math.max(0, room.player.position_ms);
-    if (isPlaying && room.player.position_timestamp_ms > 0) {
-      const speed =
-        Number.isFinite(room.player.playback_speed) && room.player.playback_speed > 0
-          ? room.player.playback_speed
-          : 1;
-      const est = base + Math.max(0, nowMs - room.player.position_timestamp_ms) * speed;
-      return durationMs > 0 ? Math.min(durationMs, est) : est;
-    }
-    return durationMs > 0 ? Math.min(durationMs, base) : base;
-  }, [room, isPlaying, nowMs, durationMs]);
-
-  const progressRatio = durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0;
-
   // Where each song sits in the host's Spotify queue, and who asked for it.
   const queueIndexByUri = useMemo(() => {
     const map = new Map<string, number>();
@@ -427,23 +491,14 @@ export function PartyGuestPage({ api }: PartyGuestPageProps) {
             </div>
 
             {track && durationMs > 0 && (
-              <div className="mt-4 flex items-center gap-3">
-                <span className="w-9 text-[12px] tabular-nums text-white/60">
-                  {formatDuration(positionMs)}
-                </span>
-                <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.16]">
-                  <div
-                    className="h-full w-full origin-left rounded-full transition-transform duration-500 ease-linear"
-                    style={{
-                      transform: `scaleX(${progressRatio})`,
-                      backgroundColor: palette.accent,
-                    }}
-                  />
-                </div>
-                <span className="w-9 text-right text-[12px] tabular-nums text-white/60">
-                  {formatDuration(durationMs)}
-                </span>
-              </div>
+              <GuestNowPlayingProgress
+                isPlaying={isPlaying}
+                positionMsBase={room.player.position_ms}
+                positionTimestampMs={room.player.position_timestamp_ms}
+                playbackSpeed={room.player.playback_speed}
+                durationMs={durationMs}
+                accent={palette.accent}
+              />
             )}
           </div>
         </header>

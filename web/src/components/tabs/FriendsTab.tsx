@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Users } from 'lucide-react';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadError, SkeletonRows } from '@/components/friend/parts';
@@ -30,7 +30,7 @@ export interface FriendsTabProps {
 }
 
 /** Every friend at once: who plays right now, what the others had on last, and the latest facts. */
-export function FriendsTab({ live, summaries, onConnectSpotify }: FriendsTabProps) {
+export const FriendsTab = memo(function FriendsTab({ live, summaries, onConnectSpotify }: FriendsTabProps) {
   const { snapshot, loading } = live;
   const { selfUri, refreshTick, open } = useLibraryNav();
   const { liveFriends, avatarMap } = useLibraryPeople();
@@ -142,4 +142,4 @@ export function FriendsTab({ live, summaries, onConnectSpotify }: FriendsTabProp
       {menu}
     </div>
   );
-}
+});

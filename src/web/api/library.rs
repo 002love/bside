@@ -222,7 +222,9 @@ pub(in crate::web) async fn api_friends_songs(
     let library = state.library.clone();
     let (songs, saved) = run_db_read(state.readers.clone(), move |db| {
         let songs = db.query_friends_songs(since_ms, own_uri.as_deref(), limit)?;
-        Ok((songs, library.liked_track_uris(db)?))
+        let uris: Vec<String> = songs.iter().map(|song| song.uri.clone()).collect();
+        let saved = library.liked_among(db, &uris)?;
+        Ok((songs, saved))
     })
     .await?;
     let items: Vec<Song> = songs
@@ -305,7 +307,7 @@ async fn complete_songs(state: &AppState, songs: Vec<&mut Song>) -> Result<(), F
     let library = state.library.clone();
     let (listeners, saved): (HashMap<String, Vec<String>>, HashSet<String>) =
         run_db_read(state.readers.clone(), move |db| {
-            Ok((db.query_song_listeners(&uris)?, library.liked_track_uris(db)?))
+            Ok((db.query_song_listeners(&uris)?, library.liked_among(db, &uris)?))
         })
         .await?;
     for song in songs {

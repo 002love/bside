@@ -77,7 +77,7 @@ impl DemoLibrary {
 
     /// Another account each time the lists start over, so that the folders and pins of the visitors
     /// go as well.
-    fn account_now(&self) -> String {
+    async fn account_now(&self) -> String {
         let (round, liked) = {
             let state = self.lists.read();
             let liked: Vec<usize> = state.liked.iter().map(|(track, _)| *track).collect();
@@ -89,10 +89,15 @@ impl DemoLibrary {
                 .map(|&track| self.cat.tracks[track].uri.clone())
                 .collect();
             let now_ms = chrono::Utc::now().timestamp_millis();
-            let kept = Database::open(&self.db_path)
-                .and_then(|db| db.replace_liked_tracks(&uris, now_ms));
-            if let Err(err) = kept {
-                log::warn!("Could not start the demo over: {err:#}");
+            let db_path = self.db_path.clone();
+            let kept = tokio::task::spawn_blocking(move || {
+                Database::open(&db_path).and_then(|db| db.replace_liked_tracks(&uris, now_ms))
+            })
+            .await;
+            match kept {
+                Ok(Err(err)) => log::warn!("Could not start the demo over: {err:#}"),
+                Err(err) => log::warn!("Could not start the demo over: {err}"),
+                Ok(Ok(())) => {}
             }
         }
         match round {
@@ -684,7 +689,7 @@ fn ready<'a, T: Send + 'a>(answer: Result<T, LibraryError>) -> Answer<'a, T> {
 
 impl LibrarySource for DemoLibrary {
     fn account(&self) -> BoxFuture<'_, Option<String>> {
-        Box::pin(std::future::ready(Some(self.account_now())))
+        Box::pin(async move { Some(self.account_now().await) })
     }
 
     fn entries(&self) -> Answer<'_, Vec<LibraryEntry>> {

@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from 'react';
+import { askAhead } from '@/components/library/askAhead';
 import { buildUrl, thingKeyOf } from '@/hooks/useAppRouter';
 
 /** The address of the page about `uri`: an artist, an album, a playlist or a friend. */
@@ -35,6 +36,7 @@ export function PageLink({
     <a
       href={addressOf(uri)}
       draggable={false}
+      onPointerDown={(event) => askAhead(uri, event)}
       onClick={handleClick}
       className="rounded-[2px] hover:text-white hover:underline focus-visible:text-white focus-visible:underline focus-visible:outline-none"
     >

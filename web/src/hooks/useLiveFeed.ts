@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { listenToServer } from '@/lib/appStream';
 import { reportIfLocked } from '@/lib/passwordApi';
 import { useServerGone } from '@/lib/serverReach';
@@ -24,6 +24,13 @@ function isLiveSnapshot(value: unknown): value is LiveSnapshot {
   );
 }
 
+function serializeStructuralLiveSnapshot(snapshot: LiveSnapshot): string {
+  return JSON.stringify({
+    ...snapshot,
+    updated_at_ms: null,
+  });
+}
+
 export function useLiveFeed({
   onHistoryAdded,
 }: {
@@ -37,16 +44,14 @@ export function useLiveFeed({
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [polling, setPolling] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
   const fallbackTimerRef = useRef<number | null>(null);
   const snapshotJsonRef = useRef<string | null>(null);
 
-  const commitSnapshot = useCallback((next: LiveSnapshot, rawJson?: string) => {
-    const serialized = rawJson ?? JSON.stringify(next);
+  const commitSnapshot = useCallback((next: LiveSnapshot) => {
+    const serialized = serializeStructuralLiveSnapshot(next);
     if (serialized === snapshotJsonRef.current) return;
     snapshotJsonRef.current = serialized;
     setSnapshot(next);
-    setNow(Date.now());
   }, []);
 
   const fetchSnapshot = useCallback(async () => {
@@ -156,27 +161,111 @@ export function useLiveFeed({
     [isGone, snapshot],
   );
 
+  const now = snapshot?.updated_at_ms ?? 0;
+
   return useMemo(
     () => ({ snapshot: known, loading, polling, now, pollNow }),
     [known, loading, polling, now, pollNow],
   );
 }
 
+interface SharedClock {
+  now: number;
+  listeners: Set<() => void>;
+  timer: number | null;
+  onVisibility: (() => void) | null;
+}
+
+const sharedClocks = new Map<number, SharedClock>();
+
+function getSharedClock(intervalMs: number): SharedClock {
+  const key = Math.max(50, intervalMs);
+  let clock = sharedClocks.get(key);
+  if (!clock) {
+    clock = { now: Date.now(), listeners: new Set(), timer: null, onVisibility: null };
+    sharedClocks.set(key, clock);
+  }
+  return clock;
+}
+
+function tickClock(clock: SharedClock): void {
+  clock.now = Date.now();
+  clock.listeners.forEach((listener) => listener());
+}
+
+function startSharedClock(intervalMs: number, clock: SharedClock): void {
+  if (clock.timer != null) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  clock.timer = window.setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      stopSharedClock(clock);
+      return;
+    }
+    tickClock(clock);
+  }, intervalMs);
+}
+
+function stopSharedClock(clock: SharedClock): void {
+  if (clock.timer != null) {
+    window.clearInterval(clock.timer);
+    clock.timer = null;
+  }
+}
+
+function subscribeSharedClock(intervalMs: number, listener: () => void): () => void {
+  const key = Math.max(50, intervalMs);
+  const clock = getSharedClock(key);
+  if (clock.listeners.size === 0) {
+    clock.now = Date.now();
+    startSharedClock(key, clock);
+    if (typeof document !== 'undefined') {
+      const onVisibility = () => {
+        if (document.visibilityState === 'hidden') {
+          stopSharedClock(clock);
+        } else {
+          tickClock(clock);
+          startSharedClock(key, clock);
+        }
+      };
+      clock.onVisibility = onVisibility;
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+  }
+  clock.listeners.add(listener);
+  return () => {
+    clock.listeners.delete(listener);
+    if (clock.listeners.size === 0) {
+      stopSharedClock(clock);
+      if (clock.onVisibility && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', clock.onVisibility);
+        clock.onVisibility = null;
+      }
+      sharedClocks.delete(key);
+    }
+  };
+}
+
+const NOOP_SUBSCRIBE = () => () => {};
+
 /**
- * Local ticking wall-clock for live progress bars. Kept out of `useLiveFeed` so
- * mounting `useLiveFeed` at the app root never re-renders inactive/non-live views every second.
+ * Shared ticking wall-clock for live progress bars. All callers sharing an interval coalesce into
+ * a single timer that pauses automatically while the tab is hidden.
  */
 export function useLiveClock(enabled: boolean, intervalMs = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!enabled) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [enabled, intervalMs]);
-
-  return now;
+  const key = Math.max(50, intervalMs);
+  const [mountedAt] = useState(() => Date.now());
+  const disabledNowRef = useRef(mountedAt);
+  const subscribe = useCallback(
+    (listener: () => void) => (enabled ? subscribeSharedClock(key, listener) : NOOP_SUBSCRIBE()),
+    [enabled, key],
+  );
+  const getSnapshot = useCallback(() => {
+    if (!enabled) return disabledNowRef.current;
+    const clock = sharedClocks.get(key);
+    if (clock && clock.listeners.size > 0) return clock.now;
+    const now = Date.now();
+    disabledNowRef.current = now;
+    return now;
+  }, [enabled, key]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

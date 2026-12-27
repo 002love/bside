@@ -756,12 +756,12 @@ const SongRow = memo(function SongRow({
 
 const TUNING_CELL = 'grid-cols-[28px_minmax(0,1fr)] gap-3';
 /** Numbers and lengths make room for the controls while the pointer or the focus is on the row. */
-const HIDDEN_BY_POINTER = 'group-has-[:focus-visible]/song:opacity-0 group-hover/song:opacity-0';
+const HIDDEN_BY_POINTER = 'group-focus-within/song:opacity-0 group-hover/song:opacity-0';
 /** Where nothing points, it is always there. */
 const PLUS =
-  'opacity-0 group-has-[:focus-visible]/song:opacity-100 group-hover/song:opacity-100 [@media(hover:none)]:opacity-100';
+  'opacity-0 group-focus-within/song:opacity-100 group-hover/song:opacity-100 [@media(hover:none)]:opacity-100';
 const SHOWN_BY_POINTER =
-  'flex cursor-pointer items-center opacity-0 group-has-[:focus-visible]/song:opacity-100 group-hover/song:opacity-100 focus-visible:outline-none';
+  'flex cursor-pointer items-center opacity-0 group-focus-within/song:opacity-100 group-hover/song:opacity-100 focus-visible:outline-none';
 
 function Artists({
   artists,
@@ -785,8 +785,11 @@ function Artists({
   );
 }
 
+const NO_LIVE_FOR_SONG: readonly import('@/types/api').LiveFriendItem[] = [];
+
 /** Asks for the friends on its own: they change with every song somebody starts, the row does not. */
-function SongFaces({ song }: { song: Song }) {
-  const { liveFriends, avatarMap } = useLibraryPeople();
-  return <FaceStack faces={songFaces(song.uri, song.listeners, liveFriends, avatarMap)} />;
-}
+const SongFaces = memo(function SongFaces({ song }: { song: Song }) {
+  const { liveFriends, liveByTrack, avatarMap } = useLibraryPeople();
+  const liveForSong = liveByTrack ? (liveByTrack.get(song.uri) ?? NO_LIVE_FOR_SONG) : liveFriends;
+  return <FaceStack faces={songFaces(song.uri, song.listeners, liveForSong, avatarMap)} />;
+});

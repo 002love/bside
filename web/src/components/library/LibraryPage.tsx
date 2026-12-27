@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Plus } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { askNewPlaylist } from '@/components/library/edit/dialogs';
 import { folderActions } from '@/components/library/edit/folderActions';
 import { useEntryMenu } from '@/components/library/edit/folderMenu';
-import { NewButton } from '@/components/library/edit/FolderNew';
 import { tellProblem } from '@/components/library/edit/notice';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import {
@@ -17,14 +16,13 @@ import {
 import { EmptyRows, LibraryList, rowWords } from '@/components/library/LibraryList';
 import { listRows } from '@/components/library/LibraryListRows';
 import { LibraryNotice } from '@/components/library/LibraryNotice';
-import {
-  inOrder,
-  LIBRARY_ORDERS,
-  setLibraryOrder,
-  useLibraryOrder,
-} from '@/components/library/LibraryOrder';
-import { LibraryOrderSelect } from '@/components/library/LibraryOrderSelect';
+import { inOrder, useLibraryOrder } from '@/components/library/LibraryOrder';
 import { usePlayedAt } from '@/components/library/LibraryPlayed';
+import {
+  LIBRARY_FOLDER_PATH_KEY,
+  LibrarySort,
+  recallLibraryFolderPath,
+} from '@/components/library/LibrarySort';
 import {
   EmptyLikedTile,
   EmptyTile,
@@ -32,7 +30,7 @@ import {
   LikedTile,
   PlaylistTile,
 } from '@/components/library/LibraryTiles';
-import { onStartAnew, recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
+import { onStartAnew, rememberVisit } from '@/components/library/LibraryVisit';
 import { useOpenFolders } from '@/components/library/openFolders';
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
@@ -55,13 +53,6 @@ const EMPTY: Record<LibraryKey, string> = {
   'library-playlists': 'Playlists you make or keep on Spotify are here.',
   'library-albums': 'Albums you save on Spotify are here.',
   'library-artists': 'Artists you follow on Spotify are here.',
-};
-
-const ORDERED: Record<LibraryKey, string> = {
-  library: 'the library',
-  'library-playlists': 'the playlists',
-  'library-albums': 'the albums',
-  'library-artists': 'the artists',
 };
 
 const DJ = { type: 'dj', key: DJ_URI } as const;
@@ -102,18 +93,11 @@ const thingOf = (item: Extract<LibraryItem, { type: 'thing' }>): Thing => ({
   playlist: item.card ?? undefined,
 });
 
-const PATH = 'libraryFolder';
-
-function recallPath(): string[] {
-  const known = recallVisit(PATH);
-  return Array.isArray(known) ? known.filter((id) => typeof id === 'string') : [];
-}
-
 /** The way into the open folder, by the ids of the folders. Going back to the page finds it again. */
 function useFolderPath(): [readonly string[], (path: readonly string[]) => void] {
-  const [path, setPath] = useState<readonly string[]>(recallPath);
+  const [path, setPath] = useState<readonly string[]>(recallLibraryFolderPath);
   const change = useCallback((next: readonly string[]) => {
-    rememberVisit(PATH, next);
+    rememberVisit(LIBRARY_FOLDER_PATH_KEY, next);
     setPath(next);
   }, []);
   // "Library" and "All" lead to the top of it, also from inside a folder.
@@ -255,7 +239,14 @@ function Kept({ view }: { view: LibraryKey }) {
           renderTile={(item) => {
             if (item.type === 'dj') {
               return (
-                <Tile uri={DJ_URI} kind="dj" name="DJ" detail="Picks songs for you" imageUrl={null} />
+                <Tile
+                  uri={DJ_URI}
+                  kind="dj"
+                  name="DJ"
+                  detail="Picks songs for you"
+                  imageUrl={null}
+                  menu={menuOf(() => DJ_THING)}
+                />
               );
             }
             if (item.type === 'folder') {
@@ -290,6 +281,7 @@ function Kept({ view }: { view: LibraryKey }) {
                 detail={item.detail}
                 imageUrl={item.imageUrl}
                 artists={item.artists}
+                menu={menuOf(() => thingOf(item))}
               />
             );
           }}
@@ -343,32 +335,4 @@ function EmptyFolder({ onNew }: { onNew: () => void }) {
   );
 }
 
-/**
- * At the right end of the title bar: something new, and the order of the library. All its pages
- * share one.
- */
-export function LibrarySort({ view }: { view: LibraryKey }) {
-  const order = useLibraryOrder();
-  const { data } = useLibrary();
-  const hasFolders = view === 'library' || view === 'library-playlists';
-  return (
-    <div className="flex items-center gap-6 max-sm:-mr-2.5 max-sm:flex-row-reverse max-sm:gap-0">
-      {hasFolders && data && (
-        <NewButton
-          findFolder={() => foldersAt(data.entries, recallPath()).at(-1)?.id ?? null}
-          className="tactile-press flex h-10 items-center gap-2 rounded-[4px] text-[14px] text-[var(--ink-secondary)] max-sm:h-11 max-sm:w-11 max-sm:justify-center"
-        >
-          <Plus aria-hidden="true" className="h-[18px] w-[18px] max-sm:h-[26px] max-sm:w-[26px]" />
-          <span className="max-sm:hidden">New</span>
-        </NewButton>
-      )}
-      <LibraryOrderSelect
-        label={`Order of ${ORDERED[view]}`}
-        value={order}
-        options={LIBRARY_ORDERS}
-        isShort
-        onChange={setLibraryOrder}
-      />
-    </div>
-  );
-}
+export { LibrarySort };

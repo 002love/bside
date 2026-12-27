@@ -1,4 +1,6 @@
+import { memo, useCallback, useMemo } from 'react';
 import { Pin } from 'lucide-react';
+import { askAhead } from '@/components/library/askAhead';
 import type { MenuHandlers } from '@/components/library/edit/folderMenu';
 import { countOf, folderDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
@@ -13,7 +15,11 @@ import {
 } from '@/components/library/LibraryTileParts';
 import { ThingArt } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
-import { usePlay } from '@/components/library/usePlay';
+import {
+  useContextPlaybackStatus,
+  useFolderPlaybackActive,
+  usePlayerCommands,
+} from '@/hooks/usePlayerSelector';
 import { LikedHeart, LIKED_TILE_GRADIENT } from '@/components/LikedCoverArt';
 import { PixelEq } from '@/components/PixelEq';
 import { allPlaylists, isSongList, playlistSongsUrl } from '@/lib/libraryApi';
@@ -23,15 +29,32 @@ import { LIKED_SONGS_URI, type LibraryFolder, type PlaylistCard } from '@/types/
 const NEWEST_LIKED = playlistSongsUrl(LIKED_SONGS_URI, 0, 1);
 
 /** Liked Songs, as wide as two covers. */
-export function LikedTile({ total, menu }: { total: number | null; menu: MenuHandlers }) {
-  const { open } = useLibraryNav();
-  const { isFrom, isPlaying, playThing } = usePlay();
+export const LikedTile = memo(function LikedTile({
+  total,
+  menu,
+}: {
+  total: number | null;
+  menu: MenuHandlers;
+}) {
+  const { open, selfUri } = useLibraryNav();
+  const contextStatus = useContextPlaybackStatus(LIKED_SONGS_URI, selfUri);
+  const { play, togglePlay } = usePlayerCommands();
   const newest = useAnswer(NEWEST_LIKED, isSongList).data?.items[0];
-  const isPlayingThis = isPlaying && isFrom(LIKED_SONGS_URI);
+  const isPlayingThis = contextStatus === 'playing';
+  const isFromThis = contextStatus !== 'none';
+  const handlePlay = useCallback(() => {
+    if (isFromThis) void togglePlay();
+    else void play({ context_uri: LIKED_SONGS_URI });
+  }, [isFromThis, play, togglePlay]);
   const by = newest?.artists.map((artist) => artist.name).join(', ');
   return (
     <div className={TILE} {...menu}>
-      <button type="button" onClick={() => open(LIKED_SONGS_URI)} className={TILE_OPEN}>
+      <button
+        type="button"
+        onPointerDown={(event) => askAhead(LIKED_SONGS_URI, event)}
+        onClick={() => open(LIKED_SONGS_URI)}
+        className={TILE_OPEN}
+      >
         <span
           className={cn(
             'relative flex h-[var(--tile)] items-end justify-between gap-4 rounded-[4px] p-5 @3xl:p-6',
@@ -63,15 +86,15 @@ export function LikedTile({ total, menu }: { total: number | null; menu: MenuHan
         <TilePlay
           name="Liked Songs"
           isPlaying={isPlayingThis}
-          onPlay={() => playThing(LIKED_SONGS_URI)}
+          onPlay={handlePlay}
         />
       </span>
     </div>
   );
-}
+});
 
 /** Like any other tile, with a sign that pins it. */
-export function PlaylistTile({
+export const PlaylistTile = memo(function PlaylistTile({
   card,
   isPinned,
   pinLabel,
@@ -85,13 +108,24 @@ export function PlaylistTile({
   onPin: () => void;
   menu: MenuHandlers;
 }) {
-  const { open } = useLibraryNav();
-  const { isFrom, isPlaying, playThing } = usePlay();
+  const { open, selfUri } = useLibraryNav();
   const { uri, name } = card;
-  const isPlayingThis = isPlaying && isFrom(uri);
+  const contextStatus = useContextPlaybackStatus(uri, selfUri);
+  const { play, togglePlay } = usePlayerCommands();
+  const isPlayingThis = contextStatus === 'playing';
+  const isFromThis = contextStatus !== 'none';
+  const handlePlay = useCallback(() => {
+    if (isFromThis) void togglePlay();
+    else void play({ context_uri: uri });
+  }, [isFromThis, play, togglePlay, uri]);
   return (
     <div className={TILE} {...menu}>
-      <button type="button" onClick={() => open(uri)} className={TILE_OPEN}>
+      <button
+        type="button"
+        onPointerDown={(event) => askAhead(uri, event)}
+        onClick={() => open(uri)}
+        className={TILE_OPEN}
+      >
         <span className={cn('relative block rounded-[4px]', COVER_FOCUS)}>
           <ThingArt
             kind="playlist"
@@ -110,7 +144,7 @@ export function PlaylistTile({
         />
       </button>
       <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
-        <TilePlay name={name} isPlaying={isPlayingThis} onPlay={() => playThing(uri)} />
+        <TilePlay name={name} isPlaying={isPlayingThis} onPlay={handlePlay} />
         <button
           type="button"
           // The menu of the tile has it for the keyboard.
@@ -129,10 +163,10 @@ export function PlaylistTile({
       </span>
     </div>
   );
-}
+});
 
 /** Opens in place, so there is nothing to play. */
-export function FolderTile({
+export const FolderTile = memo(function FolderTile({
   folder,
   onOpen,
   menu,
@@ -141,7 +175,12 @@ export function FolderTile({
   onOpen: () => void;
   menu: MenuHandlers;
 }) {
-  const { isFrom, isPlaying } = usePlay();
+  const { selfUri } = useLibraryNav();
+  const playlistUris = useMemo(
+    () => allPlaylists(folder.entries).map(({ uri }) => uri),
+    [folder.entries],
+  );
+  const isPlaying = useFolderPlaybackActive(playlistUris, selfUri);
   return (
     <div className={TILE} {...menu}>
       <button type="button" onClick={onOpen} className={TILE_OPEN}>
@@ -154,12 +193,12 @@ export function FolderTile({
         <TileCaption
           name={folder.name}
           detail={folderDetail(folder)}
-          isPlaying={isPlaying && allPlaylists(folder.entries).some(({ uri }) => isFrom(uri))}
+          isPlaying={isPlaying}
         />
       </button>
     </div>
   );
-}
+});
 
 /** Where a tile will be. */
 export function EmptyTile({ isRound = false }: { isRound?: boolean }) {

@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
-use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
-use rusqlite::{OptionalExtension, params_from_iter, types::Value as SqlValue};
+use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Utc};
+use rusqlite::{params_from_iter, types::Value as SqlValue};
 use serde::Serialize;
 
-use super::{Database, RECORDING_KEY, build_users_filter_sql, single_user_vec, spotify_uri_to_url};
+use super::{Database, build_users_filter_sql, millis_to_local, single_user_vec, spotify_uri_to_url};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TopTrackStat {
@@ -123,185 +123,391 @@ impl Database {
 
         let mut base_params: Vec<SqlValue> = vec![SqlValue::Integer(since_ms)];
         let user_clause = self.build_user_ids_filter_sql(users, "e.user_id", &mut base_params)?;
-        // A skipped track is no play. Only the skip counters below look at skips.
         let plays_clause = format!("{user_clause} AND COALESCE(e.was_skipped, 0) = 0");
 
-        struct AggregateStatsRow {
-            skipped_plays: i64,
-            total_plays: i64,
-            imported_plays: i64,
-            unique_tracks: i64,
-            unique_artists: i64,
-            first_played_ms: Option<i64>,
-            last_played_ms: Option<i64>,
-            total_listened_ms: i64,
-            known_duration_plays: i64,
-            completed_plays: i64,
-            avg_popularity: Option<f64>,
-            explicit_plays: i64,
+        #[derive(Default)]
+        struct TrackAgg {
+            plays: i64,
+            last_play_ms: i64,
+            skips: i64,
+            last_skip_ms: i64,
+            missing_listened_plays: i64,
+            min_pop: Option<i32>,
+            max_pop: Option<i32>,
         }
 
-        let play = "FILTER (WHERE COALESCE(e.was_skipped, 0) = 0)";
-        let agg_sql = format!(
-            "
-            SELECT
-                COUNT(*) {play},
-                COUNT(DISTINCT {RECORDING_KEY}) {play},
-                COUNT(DISTINCT t.artist_name) {play},
-                MIN(e.played_at_ms) {play},
-                MAX(e.played_at_ms) {play},
-                COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)) {play}, 0),
-                COUNT(COALESCE(e.listened_ms, t.duration_ms)) {play},
-                COUNT(*) FILTER (WHERE e.was_skipped = 0),
-                AVG(CAST(e.popularity AS REAL)) {play},
-                COUNT(*) FILTER (WHERE t.explicit = 1 AND COALESCE(e.was_skipped, 0) = 0),
-                COALESCE(SUM(e.imported) {play}, 0),
-                COUNT(*) FILTER (WHERE e.was_skipped = 1)
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {user_clause}
-            "
-        );
-        let agg = self.conn.query_row(
-            &agg_sql,
-            params_from_iter(base_params.iter()),
-            |row| {
-                Ok(AggregateStatsRow {
-                    total_plays: row.get(0)?,
-                    unique_tracks: row.get(1)?,
-                    unique_artists: row.get(2)?,
-                    first_played_ms: row.get(3)?,
-                    last_played_ms: row.get(4)?,
-                    total_listened_ms: row.get(5)?,
-                    known_duration_plays: row.get(6)?,
-                    completed_plays: row.get(7)?,
-                    avg_popularity: row.get(8)?,
-                    explicit_plays: row.get(9)?,
-                    imported_plays: row.get(10)?,
-                    skipped_plays: row.get(11)?,
-                })
-            },
-        )?;
-        let AggregateStatsRow {
-            total_plays,
-            unique_tracks,
-            unique_artists,
-            first_played_ms,
-            last_played_ms,
-            total_listened_ms,
-            known_duration_plays,
-            completed_plays,
-            avg_popularity,
-            explicit_plays,
-            imported_plays,
-            skipped_plays,
-        } = agg;
+        let mut total_plays = 0i64;
+        let mut imported_plays = 0i64;
+        let mut first_played_ms: Option<i64> = None;
+        let mut last_played_ms: Option<i64> = None;
+        let mut total_listened_ms = 0i64;
+        let mut known_duration_plays = 0i64;
+        let mut completed_plays = 0i64;
+        let mut skipped_plays = 0i64;
+        let mut pop_sum = 0f64;
+        let mut pop_count = 0i64;
+        let mut global_min_pop: Option<i32> = None;
+        let mut global_max_pop: Option<i32> = None;
 
-        let top_tracks_detailed = self.query_top_recordings(&plays_clause, &base_params)?;
+        let mut track_stats: HashMap<i64, TrackAgg> = HashMap::new();
+
+        // Pass 1: Aggregate `listen_events` by `track_id` in SQLite (no `tracks` join per event).
+        {
+            let play = "FILTER (WHERE COALESCE(e.was_skipped, 0) = 0)";
+            let track_agg_sql = format!(
+                "
+                SELECT
+                    e.track_id,
+                    COUNT(*) {play},
+                    COALESCE(MAX(e.played_at_ms) {play}, 0),
+                    MIN(e.played_at_ms) {play},
+                    COUNT(*) FILTER (WHERE e.was_skipped = 1),
+                    COALESCE(MAX(e.played_at_ms) FILTER (WHERE e.was_skipped = 1), 0),
+                    COUNT(*) FILTER (WHERE e.was_skipped = 0),
+                    COALESCE(SUM(e.imported) {play}, 0),
+                    COALESCE(SUM(e.listened_ms) {play}, 0),
+                    COUNT(e.listened_ms) {play},
+                    COALESCE(SUM(CAST(e.popularity AS REAL)) {play}, 0.0),
+                    COUNT(e.popularity) {play},
+                    MIN(e.popularity) {play},
+                    MAX(e.popularity) {play}
+                FROM listen_events e
+                WHERE e.played_at_ms >= ?
+                  AND {user_clause}
+                GROUP BY e.track_id
+                "
+            );
+            let mut stmt = self.conn.prepare(&track_agg_sql)?;
+            let mut rows = stmt.query(params_from_iter(base_params.iter()))?;
+            while let Some(row) = rows.next()? {
+                let track_id: i64 = row.get(0)?;
+                let plays: i64 = row.get(1)?;
+                let max_play_ms: i64 = row.get(2)?;
+                let min_play_ms: Option<i64> = row.get(3)?;
+                let skips: i64 = row.get(4)?;
+                let max_skip_ms: i64 = row.get(5)?;
+                let completed: i64 = row.get(6)?;
+                let imported: i64 = row.get(7)?;
+                let sum_listened: i64 = row.get(8)?;
+                let cnt_listened: i64 = row.get(9)?;
+                let t_pop_sum: f64 = row.get(10)?;
+                let t_pop_cnt: i64 = row.get(11)?;
+                let t_min_pop: Option<i32> = row.get(12)?;
+                let t_max_pop: Option<i32> = row.get(13)?;
+
+                total_plays += plays;
+                skipped_plays += skips;
+                completed_plays += completed;
+                imported_plays += imported;
+                total_listened_ms += sum_listened;
+                known_duration_plays += cnt_listened;
+                pop_sum += t_pop_sum;
+                pop_count += t_pop_cnt;
+
+                if plays > 0 {
+                    if let Some(min_ms) = min_play_ms {
+                        first_played_ms = Some(match first_played_ms {
+                            Some(prev) => prev.min(min_ms),
+                            None => min_ms,
+                        });
+                    }
+                    last_played_ms = Some(match last_played_ms {
+                        Some(prev) => prev.max(max_play_ms),
+                        None => max_play_ms,
+                    });
+                }
+
+                if let Some(p) = t_min_pop {
+                    global_min_pop = Some(match global_min_pop {
+                        Some(prev) => prev.min(p),
+                        None => p,
+                    });
+                }
+                if let Some(p) = t_max_pop {
+                    global_max_pop = Some(match global_max_pop {
+                        Some(prev) => prev.max(p),
+                        None => p,
+                    });
+                }
+
+                track_stats.insert(
+                    track_id,
+                    TrackAgg {
+                        plays,
+                        last_play_ms: max_play_ms,
+                        skips,
+                        last_skip_ms: max_skip_ms,
+                        missing_listened_plays: plays - cnt_listened,
+                        min_pop: t_min_pop,
+                        max_pop: t_max_pop,
+                    },
+                );
+            }
+        }
+
+        let avg_popularity = (pop_count > 0).then_some(pop_sum / pop_count as f64);
+
+        let obscure_candidates: Vec<i64> = match global_min_pop {
+            Some(min_p) => track_stats
+                .iter()
+                .filter(|(_, a)| a.min_pop == Some(min_p))
+                .map(|(&id, _)| id)
+                .collect(),
+            None => Vec::new(),
+        };
+        let mainstream_candidates: Vec<i64> = match global_max_pop {
+            Some(max_p) => track_stats
+                .iter()
+                .filter(|(_, a)| a.max_pop == Some(max_p))
+                .map(|(&id, _)| id)
+                .collect(),
+            None => Vec::new(),
+        };
+
+        struct RecordingAgg {
+            total_count: i64,
+            latest_ms: i64,
+            best_version_count: i64,
+            best_version_ms: i64,
+            best_track_id: i64,
+            track_uri: String,
+            track_name: String,
+            artist_name: String,
+            cover_url: Option<String>,
+        }
+
+        let mut play_recordings: HashMap<String, RecordingAgg> = HashMap::new();
+        let mut skip_recordings: HashMap<String, RecordingAgg> = HashMap::new();
+        let mut artist_stats: HashMap<String, (i64, i64)> = HashMap::new();
+        let mut decade_counts: HashMap<i64, i64> = HashMap::new();
+        let mut explicit_plays = 0i64;
+        let mut single_obscure_track: Option<(String, String, i32)> = None;
+        let mut single_mainstream_track: Option<(String, String, i32)> = None;
+        let sole_obscure_tid = (obscure_candidates.len() == 1).then(|| obscure_candidates[0]);
+        let sole_mainstream_tid =
+            (mainstream_candidates.len() == 1).then(|| mainstream_candidates[0]);
+
+        let track_ids: Vec<i64> = track_stats.keys().copied().collect();
+        for chunk in track_ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "
+                SELECT id, track_uri, track_name, artist_name, duration_ms,
+                       explicit, isrc, release_date, NULLIF(cover_url, '')
+                FROM tracks
+                WHERE id IN ({placeholders})
+                "
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                let Some(agg) = track_stats.get(&id) else {
+                    continue;
+                };
+                let track_uri: String = row.get(1)?;
+                let track_name: String = row.get(2)?;
+                let artist_name: String = row.get(3)?;
+                let duration_ms: Option<i64> = row.get(4)?;
+                let explicit: Option<i64> = row.get(5)?;
+                let isrc: Option<String> = row.get(6)?;
+                let release_date: Option<String> = row.get(7)?;
+                let cover_url: Option<String> = row.get(8)?;
+
+                let rec_key = recording_key(isrc.as_deref(), &artist_name, &track_uri);
+
+                if agg.plays > 0 {
+                    if agg.missing_listened_plays > 0
+                        && let Some(dur) = duration_ms
+                    {
+                        total_listened_ms += agg.missing_listened_plays * dur;
+                        known_duration_plays += agg.missing_listened_plays;
+                    }
+                    if explicit == Some(1) {
+                        explicit_plays += agg.plays;
+                    }
+                    if let Some(year) = parse_sqlite_release_year(release_date.as_deref()) {
+                        *decade_counts.entry(year / 10 * 10).or_default() += agg.plays;
+                    }
+                    if sole_obscure_tid == Some(id)
+                        && let Some(pop) = global_min_pop
+                    {
+                        single_obscure_track = Some((artist_name.clone(), track_name.clone(), pop));
+                    }
+                    if sole_mainstream_tid == Some(id)
+                        && let Some(pop) = global_max_pop
+                    {
+                        single_mainstream_track =
+                            Some((artist_name.clone(), track_name.clone(), pop));
+                    }
+
+                    artist_stats
+                        .entry(artist_name.clone())
+                        .and_modify(|(cnt, latest)| {
+                            *cnt += agg.plays;
+                            *latest = (*latest).max(agg.last_play_ms);
+                        })
+                        .or_insert((agg.plays, agg.last_play_ms));
+
+                    play_recordings
+                        .entry(rec_key.clone())
+                        .and_modify(|entry| {
+                            entry.total_count += agg.plays;
+                            entry.latest_ms = entry.latest_ms.max(agg.last_play_ms);
+                            let better = (agg.plays, agg.last_play_ms, std::cmp::Reverse(id))
+                                > (
+                                    entry.best_version_count,
+                                    entry.best_version_ms,
+                                    std::cmp::Reverse(entry.best_track_id),
+                                );
+                            if better {
+                                entry.best_version_count = agg.plays;
+                                entry.best_version_ms = agg.last_play_ms;
+                                entry.best_track_id = id;
+                                entry.track_uri = track_uri.clone();
+                                entry.track_name = track_name.clone();
+                                entry.artist_name = artist_name.clone();
+                                entry.cover_url = cover_url.clone();
+                            }
+                        })
+                        .or_insert_with(|| RecordingAgg {
+                            total_count: agg.plays,
+                            latest_ms: agg.last_play_ms,
+                            best_version_count: agg.plays,
+                            best_version_ms: agg.last_play_ms,
+                            best_track_id: id,
+                            track_uri: track_uri.clone(),
+                            track_name: track_name.clone(),
+                            artist_name: artist_name.clone(),
+                            cover_url: cover_url.clone(),
+                        });
+                }
+
+                if agg.skips > 0 {
+                    skip_recordings
+                        .entry(rec_key)
+                        .and_modify(|entry| {
+                            entry.total_count += agg.skips;
+                            entry.latest_ms = entry.latest_ms.max(agg.last_skip_ms);
+                            let better = (agg.skips, agg.last_skip_ms, std::cmp::Reverse(id))
+                                > (
+                                    entry.best_version_count,
+                                    entry.best_version_ms,
+                                    std::cmp::Reverse(entry.best_track_id),
+                                );
+                            if better {
+                                entry.best_version_count = agg.skips;
+                                entry.best_version_ms = agg.last_skip_ms;
+                                entry.best_track_id = id;
+                                entry.track_uri = track_uri.clone();
+                                entry.track_name = track_name.clone();
+                                entry.artist_name = artist_name.clone();
+                                entry.cover_url = cover_url.clone();
+                            }
+                        })
+                        .or_insert_with(|| RecordingAgg {
+                            total_count: agg.skips,
+                            latest_ms: agg.last_skip_ms,
+                            best_version_count: agg.skips,
+                            best_version_ms: agg.last_skip_ms,
+                            best_track_id: id,
+                            track_uri,
+                            track_name,
+                            artist_name,
+                            cover_url,
+                        });
+                }
+            }
+        }
+
+        let most_obscure_track = match (single_obscure_track, global_min_pop) {
+            (Some(found), _) => Some(found),
+            (None, Some(pop)) => self.resolve_popularity_tie(pop, &plays_clause, &base_params)?,
+            (None, None) => None,
+        };
+        let most_mainstream_track = match (single_mainstream_track, global_max_pop) {
+            (Some(found), _) => Some(found),
+            (None, Some(pop)) => self.resolve_popularity_tie(pop, &plays_clause, &base_params)?,
+            (None, None) => None,
+        };
+
+        let unique_tracks = play_recordings.len() as i64;
+        let unique_artists = artist_stats.len() as i64;
+
+        let mut ranked_plays: Vec<RecordingAgg> = play_recordings.into_values().collect();
+        ranked_plays.sort_by(|a, b| {
+            b.total_count
+                .cmp(&a.total_count)
+                .then_with(|| b.latest_ms.cmp(&a.latest_ms))
+                .then_with(|| a.track_uri.cmp(&b.track_uri))
+        });
+        ranked_plays.truncate(10);
+        let top_tracks_detailed: Vec<TopTrackStat> = ranked_plays
+            .into_iter()
+            .map(|r| TopTrackStat {
+                spotify_url: spotify_uri_to_url(&r.track_uri),
+                track_uri: r.track_uri,
+                track_name: r.track_name,
+                artist_name: r.artist_name,
+                cover_url: r.cover_url,
+                play_count: r.total_count,
+            })
+            .collect();
         let top_tracks: Vec<(String, String, i64)> = top_tracks_detailed
             .iter()
             .map(|t| (t.artist_name.clone(), t.track_name.clone(), t.play_count))
             .collect();
 
-        let top_artists_sql = format!(
-            "
-            SELECT t.artist_name, COUNT(*) as cnt
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {plays_clause}
-            GROUP BY t.artist_name
-            ORDER BY cnt DESC, MAX(e.played_at_ms) DESC
-            LIMIT 10
-            "
-        );
-        let mut top_artists_stmt = self.conn.prepare(&top_artists_sql)?;
-        let top_artists = top_artists_stmt
-            .query_map(params_from_iter(base_params.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-
-        let most_skipped_tracks = self
-            .query_top_recordings(&format!("{user_clause} AND e.was_skipped = 1"), &base_params)?
+        let mut ranked_artists: Vec<(String, i64, i64)> = artist_stats
             .into_iter()
-            .map(|t| (t.artist_name, t.track_name, t.play_count))
+            .map(|(name, (cnt, latest))| (name, cnt, latest))
+            .collect();
+        ranked_artists.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        ranked_artists.truncate(10);
+        let top_artists: Vec<(String, i64)> = ranked_artists
+            .into_iter()
+            .map(|(name, cnt, _)| (name, cnt))
             .collect();
 
-        let most_obscure_sql = format!(
-            "
-            SELECT t.artist_name, t.track_name, e.popularity
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {plays_clause}
-              AND e.popularity IS NOT NULL
-            ORDER BY e.popularity ASC, e.played_at_ms DESC
-            LIMIT 1
-            "
-        );
-        let most_obscure_track: Option<(String, String, i32)> = self
-            .conn
-            .query_row(
-                &most_obscure_sql,
-                params_from_iter(base_params.iter()),
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
+        let mut ranked_skips: Vec<RecordingAgg> = skip_recordings.into_values().collect();
+        ranked_skips.sort_by(|a, b| {
+            b.total_count
+                .cmp(&a.total_count)
+                .then_with(|| b.latest_ms.cmp(&a.latest_ms))
+                .then_with(|| a.track_uri.cmp(&b.track_uri))
+        });
+        ranked_skips.truncate(10);
+        let most_skipped_tracks: Vec<(String, String, i64)> = ranked_skips
+            .into_iter()
+            .map(|r| (r.artist_name, r.track_name, r.total_count))
+            .collect();
 
-        let most_mainstream_sql = format!(
-            "
-            SELECT t.artist_name, t.track_name, e.popularity
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {plays_clause}
-              AND e.popularity IS NOT NULL
-            ORDER BY e.popularity DESC, e.played_at_ms DESC
-            LIMIT 1
-            "
-        );
-        let most_mainstream_track: Option<(String, String, i32)> = self
-            .conn
-            .query_row(
-                &most_mainstream_sql,
-                params_from_iter(base_params.iter()),
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
+        let mut decade_vec: Vec<(i64, i64)> = decade_counts.into_iter().collect();
+        decade_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        let release_decades: Vec<(String, i64)> = decade_vec
+            .into_iter()
+            .map(|(decade, cnt)| (format!("{decade}s"), cnt))
+            .collect();
 
-        let dec_sql = format!(
-            "
-            SELECT CAST(substr(t.release_date, 1, 4) AS INTEGER) / 10 * 10 AS decade, COUNT(*) AS cnt
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms >= ?
-              AND {plays_clause}
-              AND CAST(substr(t.release_date, 1, 4) AS INTEGER) BETWEEN 1900 AND 2100
-            GROUP BY decade
-            ORDER BY cnt DESC, decade DESC
-            "
-        );
-        let release_decades = self
-            .conn
-            .prepare(&dec_sql)?
-            .query_map(params_from_iter(&base_params), |row| {
-                Ok((format!("{}s", row.get::<_, i64>(0)?), row.get(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-
-        // The Spotify history never says where a song was played from.
+        // Pass 2: Context breakdown grouped by integer `context_id` first, then joined to `contexts`.
         let ctx_sql = format!(
             "
-            SELECT COALESCE(NULLIF(c.context_type, ''), 'unknown') AS ct, COUNT(*) as cnt
-            FROM listen_events e
-            LEFT JOIN contexts c ON c.id = e.context_id
-            WHERE e.played_at_ms >= ?
-              AND {plays_clause}
-              AND e.imported = 0
+            SELECT COALESCE(NULLIF(c.context_type, ''), 'unknown') AS ct, SUM(g.cnt) AS total
+            FROM (
+                SELECT e.context_id, COUNT(*) AS cnt
+                FROM listen_events e
+                WHERE e.played_at_ms >= ?
+                  AND {plays_clause}
+                  AND e.imported = 0
+                GROUP BY e.context_id
+            ) g
+            LEFT JOIN contexts c ON c.id = g.context_id
             GROUP BY ct
-            ORDER BY cnt DESC, ct ASC
+            ORDER BY total DESC, ct ASC
             "
         );
         let mut ctx_stmt = self.conn.prepare(&ctx_sql)?;
@@ -336,38 +542,41 @@ impl Database {
             .enumerate()
             .map(|(idx, (d, _))| (*d, idx))
             .collect();
+
+        // Pass 3: Group by 15-minute UTC integer buckets in SQLite (no `strftime('localtime')`
+        // per row, and only join `tracks` for rows whose `listened_ms` is NULL).
         {
-            // One local-time conversion per play. Grouping by the local wall hour
-            // also folds the repeated hour at the end of daylight saving time.
             let ts_sql = format!(
                 "
-                SELECT strftime('%Y-%m-%d %H', e.played_at_ms / 1000, 'unixepoch', 'localtime') AS bucket,
-                       COUNT(*), SUM(COALESCE(e.listened_ms, t.duration_ms, 0))
+                SELECT e.played_at_ms / 900000 AS bucket,
+                       COUNT(*),
+                       COALESCE(SUM(COALESCE(e.listened_ms, t.duration_ms, 0)), 0)
                 FROM listen_events e
-                JOIN tracks t ON t.id = e.track_id
+                LEFT JOIN tracks t ON e.listened_ms IS NULL AND t.id = e.track_id
                 WHERE e.played_at_ms >= ?
                   AND {plays_clause}
                 GROUP BY bucket
                 "
             );
             let mut stmt = self.conn.prepare(&ts_sql)?;
-            let mut rows = stmt.query(params_from_iter(&base_params))?;
+            let mut rows = stmt.query(params_from_iter(base_params.iter()))?;
             while let Some(row) = rows.next()? {
-                let Some(bucket) = row.get::<_, Option<String>>(0)? else {
+                let bucket: i64 = row.get(0)?;
+                let plays: i64 = row.get(1)?;
+                let listened_ms: i64 = row.get(2)?;
+                let Some(local_dt) = millis_to_local(bucket * 900_000) else {
                     continue;
                 };
-                let (date, hour) = bucket.split_once(' ').expect("SQLite date and hour");
-                let local_date = NaiveDate::parse_from_str(date, "%Y-%m-%d")?;
-                let hour = hour.parse::<usize>()?;
+                let local_date = local_dt.date_naive();
+                let hour = local_dt.hour() as usize;
                 let wd = local_date.weekday().num_days_from_monday() as usize;
-                let plays: i64 = row.get(1)?;
                 hourly[hour] += plays;
                 weekday[wd] += plays;
                 heatmap_grid[wd][hour] += plays;
                 active_date_set.insert(local_date);
                 let entry = daily_map.entry(local_date).or_default();
                 entry.0 += plays;
-                entry.1 += row.get::<_, i64>(2)?;
+                entry.1 += listened_ms;
                 if let Some(&idx) = recent_index.get(&local_date) {
                     recent_hourly_rows[idx].1.hours[hour] += plays;
                 }
@@ -455,56 +664,75 @@ impl Database {
         })
     }
 
-    /// The ten recordings with the most events matching `clause`, shown as their most frequent
-    /// version. `params` bind the start of the window, then `clause`.
-    fn query_top_recordings(
+    /// Walks `played_at_ms DESC` (already indexed) and stops at the first play with `popularity`.
+    fn resolve_popularity_tie(
         &self,
-        clause: &str,
-        params: &[SqlValue],
-    ) -> Result<Vec<TopTrackStat>> {
-        let mut stmt = self.conn.prepare(&format!(
+        popularity: i32,
+        plays_clause: &str,
+        base_params: &[SqlValue],
+    ) -> Result<Option<(String, String, i32)>> {
+        let mut params = base_params.to_vec();
+        params.push(SqlValue::Integer(i64::from(popularity)));
+        let sql = format!(
             "
-            WITH versions AS (
-                SELECT {RECORDING_KEY} AS recording, t.id AS track_id,
-                       COUNT(*) AS plays, MAX(e.played_at_ms) AS last_ms
-                FROM listen_events e
-                JOIN tracks t ON t.id = e.track_id
-                WHERE e.played_at_ms >= ?
-                  AND {clause}
-                GROUP BY t.id
-            ),
-            ranked AS (
-                SELECT track_id,
-                       SUM(plays) OVER (PARTITION BY recording) AS cnt,
-                       MAX(last_ms) OVER (PARTITION BY recording) AS latest_ms,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY recording ORDER BY plays DESC, last_ms DESC
-                       ) AS version
-                FROM versions
-            )
-            SELECT t.track_uri, t.track_name, t.artist_name, NULLIF(t.cover_url, ''), r.cnt
-            FROM ranked r
-            JOIN tracks t ON t.id = r.track_id
-            WHERE r.version = 1
-            ORDER BY r.cnt DESC, r.latest_ms DESC
-            LIMIT 10
+            SELECT t.artist_name, t.track_name, e.popularity
+            FROM listen_events e
+            JOIN tracks t ON t.id = e.track_id
+            WHERE e.played_at_ms >= ?
+              AND {plays_clause}
+              AND e.popularity = ?
+            ORDER BY e.played_at_ms DESC
+            LIMIT 1
             "
-        ))?;
-        let tracks = stmt
-            .query_map(params_from_iter(params), |row| {
-                let track_uri: String = row.get(0)?;
-                Ok(TopTrackStat {
-                    spotify_url: spotify_uri_to_url(&track_uri),
-                    track_uri,
-                    track_name: row.get(1)?,
-                    artist_name: row.get(2)?,
-                    cover_url: row.get(3)?,
-                    play_count: row.get(4)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(tracks)
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(params.iter()))?;
+        if let Some(row) = rows.next()? {
+            Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?)))
+        } else {
+            Ok(None)
+        }
     }
+}
+
+fn recording_key(isrc: Option<&str>, artist_name: &str, track_uri: &str) -> String {
+    if let Some(isrc) = isrc {
+        let mut cleaned = String::with_capacity(isrc.len());
+        let mut char_count = 0usize;
+        for ch in isrc.chars() {
+            if ch != '-' {
+                cleaned.push(ch.to_ascii_uppercase());
+                char_count += 1;
+            }
+        }
+        if char_count == 12 {
+            cleaned.push(' ');
+            cleaned.push_str(artist_name);
+            return cleaned;
+        }
+    }
+    track_uri.to_string()
+}
+
+/// Mirrors SQLite `CAST(substr(release_date, 1, 4) AS INTEGER) BETWEEN 1900 AND 2100`.
+fn parse_sqlite_release_year(release_date: Option<&str>) -> Option<i64> {
+    let raw = release_date?;
+    let prefix: String = raw.chars().take(4).collect();
+    let trimmed = prefix.trim_start();
+    let bytes = trimmed.as_bytes();
+    let mut idx = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        idx = 1;
+    }
+    let start_digits = idx;
+    while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+        idx += 1;
+    }
+    if idx == start_digits {
+        return None;
+    }
+    let year: i64 = trimmed[..idx].parse().ok()?;
+    (1900..=2100).contains(&year).then_some(year)
 }
 
 fn compute_streaks(dates: &BTreeSet<NaiveDate>, today: NaiveDate) -> (i64, i64) {

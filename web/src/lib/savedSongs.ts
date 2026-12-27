@@ -31,7 +31,8 @@ const changing = new Map<string, number>();
 let changes = 0;
 /** How many places show a song and want to know about it. */
 const watched = new Map<string, number>();
-const listeners = new Set<() => void>();
+const listenersByUri = new Map<string, Set<() => void>>();
+const NOOP_SUBSCRIBE = () => () => {};
 let waiting = new Set<string>();
 let gathering: ReturnType<typeof setTimeout> | null = null;
 let again: ReturnType<typeof setInterval> | null = null;
@@ -42,8 +43,28 @@ let generation = 0;
 export const canSave = (uri: string | null | undefined): uri is string =>
   uri?.startsWith('spotify:track:') ?? false;
 
-function notify(): void {
-  for (const listener of [...listeners]) listener();
+function notifyUris(uris: Iterable<string>): void {
+  const notified = new Set<() => void>();
+  for (const uri of uris) {
+    const bucket = listenersByUri.get(uri);
+    if (!bucket) continue;
+    for (const listener of [...bucket]) {
+      if (notified.has(listener)) continue;
+      notified.add(listener);
+      listener();
+    }
+  }
+}
+
+function notifyAll(): void {
+  const notified = new Set<() => void>();
+  for (const bucket of listenersByUri.values()) {
+    for (const listener of [...bucket]) {
+      if (notified.has(listener)) continue;
+      notified.add(listener);
+      listener();
+    }
+  }
 }
 
 function inLikedSongs(uri: string): boolean {
@@ -58,17 +79,17 @@ export function showLikedSongs(
 ): () => void {
   const list = new Set<string>();
   const saved = { isSaved: true, at: Date.now() };
-  let changed = false;
+  const changed: string[] = [];
   for (const song of songs) {
     if (!song || !canSave(song.uri)) continue;
     list.add(song.uri);
     const previous = known.get(song.uri);
     if (changing.has(song.uri) || (!isCurrent && previous?.edited)) continue;
-    if (!previous?.isSaved) changed = true;
+    if (!previous?.isSaved) changed.push(song.uri);
     known.set(song.uri, saved);
   }
   likedLists.add(list);
-  if (changed) notify();
+  if (changed.length > 0) notifyUris(changed);
   return () => {
     likedLists.delete(list);
   };
@@ -99,12 +120,16 @@ async function lookUp(uris: readonly string[]): Promise<void> {
   const answer = await fetchResource(likedUrl(uris), isLiked).catch(() => null);
   if (!answer || askedIn !== generation) return;
   const saved = new Set(answer.saved);
+  const changed: string[] = [];
   for (const uri of uris) {
     // Changed while the answer was on its way, or the server does not have the change yet.
-    if (inLikedSongs(uri) || changing.has(uri) || (known.get(uri)?.at ?? 0) > at) continue;
-    known.set(uri, { isSaved: saved.has(uri), at });
+    const previous = known.get(uri);
+    if (inLikedSongs(uri) || changing.has(uri) || (previous?.at ?? 0) > at) continue;
+    const isSaved = saved.has(uri);
+    known.set(uri, { isSaved, at });
+    if (previous?.isSaved !== isSaved) changed.push(uri);
   }
-  notify();
+  if (changed.length > 0) notifyUris(changed);
 }
 
 /** What is known here, which a change made in bside always is. Null if nothing is. */
@@ -127,8 +152,14 @@ export function endSaving(uris: readonly string[], number: number): string[] {
 
 /** Takes over what is true from now on. */
 export function noteSaved(uris: readonly string[], isSaved: boolean): void {
-  for (const uri of uris) known.set(uri, { isSaved, at: Date.now(), edited: true });
-  notify();
+  const changed: string[] = [];
+  const at = Date.now();
+  for (const uri of uris) {
+    const previous = known.get(uri);
+    known.set(uri, { isSaved, at, edited: true });
+    if (previous?.isSaved !== isSaved) changed.push(uri);
+  }
+  if (changed.length > 0) notifyUris(changed);
 }
 
 /** Asks the server about songs on the screen, whatever is known about them. */
@@ -144,7 +175,7 @@ export function clearSavedSongs(): void {
   if (gathering !== null) clearTimeout(gathering);
   gathering = null;
   waiting.clear();
-  notify();
+  notifyAll();
   ask([...watched.keys()]);
 }
 
@@ -164,10 +195,16 @@ function watch(uri: string): () => void {
   };
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
+function subscribeUri(uri: string, listener: () => void): () => void {
+  let bucket = listenersByUri.get(uri);
+  if (!bucket) {
+    bucket = new Set();
+    listenersByUri.set(uri, bucket);
+  }
+  bucket.add(listener);
   return () => {
-    listeners.delete(listener);
+    bucket.delete(listener);
+    if (bucket.size === 0) listenersByUri.delete(uri);
   };
 }
 
@@ -180,6 +217,10 @@ export function useSavedSong(
   told: boolean | null = null,
 ): boolean | null {
   const song = canSave(uri) ? uri : null;
+  const subscribe = useCallback(
+    (listener: () => void) => (song === null ? NOOP_SUBSCRIBE() : subscribeUri(song, listener)),
+    [song],
+  );
   const own = useSyncExternalStore(
     subscribe,
     useCallback(() => (song === null ? null : savedSong(song)), [song]),

@@ -44,29 +44,20 @@ fn enrich_own_context_from_db(db_path: &Path, activity: &mut FriendActivity) {
     if !needs_name && !needs_image {
         return;
     }
-    let Ok(db) = Database::open(db_path) else {
+    let Ok(db) = Database::open_read_only(db_path).or_else(|_| Database::open(db_path)) else {
         return;
     };
-    let Ok(profiles) = db.query_profiles(None) else {
+    let Ok(Some((name, owner_name, image_url))) = db.lookup_public_playlist_by_uri(&ctx.uri) else {
         return;
     };
-    for profile in profiles {
-        if let Some(pl) = profile
-            .public_playlists
-            .into_iter()
-            .find(|p| p.uri.eq_ignore_ascii_case(&ctx.uri))
-        {
-            if needs_name && !pl.name.is_empty() {
-                ctx.name = pl.name;
-            }
-            if ctx.owner.is_none() {
-                ctx.owner = pl.owner_name;
-            }
-            if needs_image && pl.image_url.as_deref().is_some_and(|s| !s.is_empty()) {
-                ctx.image_url = pl.image_url;
-            }
-            break;
-        }
+    if needs_name && !name.is_empty() {
+        ctx.name = name;
+    }
+    if ctx.owner.is_none() {
+        ctx.owner = owner_name;
+    }
+    if needs_image && image_url.as_deref().is_some_and(|s| !s.is_empty()) {
+        ctx.image_url = image_url;
     }
 }
 

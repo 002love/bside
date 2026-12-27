@@ -1,3 +1,4 @@
+import { memo, type ReactElement } from 'react';
 import { Disc3, Folder, FolderOpen, ListMusic, UserRound } from 'lucide-react';
 import { CrossfadeImage } from '@/components/CrossfadeImage';
 import { DjCoverArt } from '@/components/DjCoverArt';
@@ -21,8 +22,42 @@ const ICONS = {
   artist: UserRound,
 } satisfies Record<Exclude<ThingArtKind, 'dj' | 'liked'>, typeof Folder>;
 
+const SIGNS: Record<Exclude<ThingArtKind, 'dj' | 'liked'>, ReactElement> = {
+  folder: (
+    <Folder
+      className="absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 text-[#c3c3cc]"
+      strokeWidth={1.75}
+    />
+  ),
+  'folder-open': (
+    <FolderOpen
+      className="absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 text-[#c3c3cc]"
+      strokeWidth={1.75}
+    />
+  ),
+  playlist: (
+    <ListMusic
+      className="absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 text-[#c3c3cc]"
+      strokeWidth={1.75}
+    />
+  ),
+  album: (
+    <Disc3
+      className="absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 text-[#c3c3cc]"
+      strokeWidth={1.75}
+    />
+  ),
+  artist: (
+    <UserRound
+      className="absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 text-[#c3c3cc]"
+      strokeWidth={1.75}
+    />
+  ),
+};
+void ICONS;
+
 /** The picture of something in the library, or its sign if it has none. Fills its box: give it a size. */
-export function ThingArt({
+export const ThingArt = memo(function ThingArt({
   kind,
   imageUrl = null,
   isStill = false,
@@ -57,13 +92,11 @@ export function ThingArt({
       />
     );
   }
-  const Icon = ICONS[kind];
-  const sign = (
-    <Icon
-      className="absolute top-1/2 left-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2 text-[#c3c3cc]"
-      strokeWidth={1.75}
-    />
-  );
+  const sign = SIGNS[kind];
+  const imageSize =
+    isSmall || (isStill && typeof window !== 'undefined' && window.devicePixelRatio < 1.5)
+      ? 'thumb'
+      : 'full';
   return (
     <span
       aria-hidden="true"
@@ -81,8 +114,7 @@ export function ThingArt({
             fallback={sign}
             imgClassName="object-cover"
             disableCrossfade={isStill}
-            // Sharp enough for a tile on most screens, and a quarter of the pixels.
-            imageSize={isStill && window.devicePixelRatio < 1.5 ? 'thumb' : undefined}
+            imageSize={imageSize}
           />
           <span className="absolute inset-0 rounded-[inherit] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]" />
         </>
@@ -91,4 +123,4 @@ export function ThingArt({
       )}
     </span>
   );
-}
+});

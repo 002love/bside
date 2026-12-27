@@ -38,11 +38,42 @@ export function SungText({
   useEffect(() => {
     const update = () =>
       setBegun(countSungSyllables(syllables, getPositionMs() + WORD_LEAD_MS));
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (timer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      timer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        update();
+      }, TICK_MS);
+    };
     const frame = window.requestAnimationFrame(update);
-    const timer = window.setInterval(update, TICK_MS);
+    start();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else {
+        update();
+        start();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     return () => {
       window.cancelAnimationFrame(frame);
-      window.clearInterval(timer);
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
     };
   }, [syllables, getPositionMs]);
 

@@ -87,17 +87,30 @@ const MIN_SCORE_OPTIONS: { value: string; label: string }[] = [
   { value: '60', label: '60%+ match' },
 ];
 
+const avatarNameIndexCache = new WeakMap<AvatarMap, ReadonlyMap<string, string>>();
+
+function getAvatarNameIndex(avatarMap: AvatarMap): ReadonlyMap<string, string> {
+  let index = avatarNameIndexCache.get(avatarMap);
+  if (!index) {
+    const map = new Map<string, string>();
+    for (const entry of Object.values(avatarMap)) {
+      if (entry.name && entry.user_uri) {
+        const lower = entry.name.toLowerCase();
+        if (!map.has(lower)) map.set(lower, entry.user_uri);
+      }
+    }
+    avatarNameIndexCache.set(avatarMap, map);
+    index = map;
+  }
+  return index;
+}
+
 function findUserUri(avatarMap: AvatarMap, name: string): string | null {
   if (!name) return null;
   if (avatarMap[name]?.user_uri) return avatarMap[name].user_uri;
   const lower = name.toLowerCase();
   if (avatarMap[lower]?.user_uri) return avatarMap[lower].user_uri;
-  for (const entry of Object.values(avatarMap)) {
-    if (entry.name.toLowerCase() === lower) {
-      return entry.user_uri;
-    }
-  }
-  return null;
+  return getAvatarNameIndex(avatarMap).get(lower) ?? null;
 }
 
 function findSelfName(avatarMap: AvatarMap): string | null {
@@ -816,7 +829,13 @@ function NearViewport({ children }: { children: () => ReactNode }) {
     return () => observer.disconnect();
   }, [visible]);
 
-  return visible ? children() : <div ref={ref} className="h-96" aria-hidden="true" />;
+  return visible ? (
+    <div style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 600px' }}>
+      {children()}
+    </div>
+  ) : (
+    <div ref={ref} className="h-96" aria-hidden="true" />
+  );
 }
 
 function pairKey(pair: FriendPairOverlap): string {
@@ -951,21 +970,21 @@ export const OverlapTab = memo(function OverlapTab({
     () => new Set(availablePeople.map((person) => person.name.toLowerCase())),
     [availablePeople],
   );
-  if (baseReport && filters.selectedPeople.some((name) => !availableNames.has(name.toLowerCase()))) {
-    setFilters({
-      ...filters,
-      selectedPeople: filters.selectedPeople.filter((name) => availableNames.has(name.toLowerCase())),
-    });
-  }
+
+  const sanitizedSelectedPeople = useMemo(() => {
+    if (!baseReport || filters.selectedPeople.length === 0) return filters.selectedPeople;
+    const valid = filters.selectedPeople.filter((name) => availableNames.has(name.toLowerCase()));
+    return valid.length === filters.selectedPeople.length ? filters.selectedPeople : valid;
+  }, [baseReport, filters.selectedPeople, availableNames]);
 
   const effectiveFilters = useMemo<OverlapFilterState>(() => ({
     ...filters,
     query,
     includeZeroOverlap: showZeroPairs,
-    selectedPeople: !filters.selectedPeople.length && globalFocusName
+    selectedPeople: !sanitizedSelectedPeople.length && globalFocusName
       ? [globalFocusName]
-      : filters.selectedPeople,
-  }), [filters, query, globalFocusName, showZeroPairs]);
+      : sanitizedSelectedPeople,
+  }), [filters, query, globalFocusName, showZeroPairs, sanitizedSelectedPeople]);
 
   const filtered = useMemo(
     () => (baseReport ? filterOverlapReport(baseReport, effectiveFilters, avatarMap) : null),
@@ -981,9 +1000,9 @@ export const OverlapTab = memo(function OverlapTab({
         filters.minScorePct,
         filters.onlyWithSharedTracks ? '1' : '0',
         filters.sortBy,
-        filters.selectedPeople.join('\x1f'),
+        sanitizedSelectedPeople.join('\x1f'),
       ].join('\0'),
-    [url, globalFocusName, filters, query],
+    [url, globalFocusName, filters, query, sanitizedSelectedPeople],
   );
 
   const handleTogglePerson = useCallback((name: string) => {
@@ -1094,7 +1113,7 @@ export const OverlapTab = memo(function OverlapTab({
           {/* People Multi-Select Picker */}
           <OverlapPeoplePicker
             people={availablePeople}
-            selectedPeople={filters.selectedPeople}
+            selectedPeople={sanitizedSelectedPeople}
             peopleMode={filters.peopleMode}
             avatarMap={avatarMap}
             onChangePeople={handleSetPeople}

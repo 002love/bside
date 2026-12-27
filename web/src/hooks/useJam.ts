@@ -50,11 +50,29 @@ export function useJam(): UseJamResult {
   const streamedRef = useRef(0);
   const askedRef = useRef(0);
   const stateJsonRef = useRef<string | null>(null);
+  const lastPositionRef = useRef<{ positionMs: number; timestampMs: number } | null>(null);
 
   const commitState = useCallback((next: JamState) => {
-    const serialized = JSON.stringify(next);
-    if (serialized === stateJsonRef.current) return;
+    const serialized = JSON.stringify({
+      ...next,
+      position_ms: 0,
+      position_timestamp_ms: 0,
+      drift_ms: next.drift_ms == null ? null : Math.round(next.drift_ms / 200),
+    });
+    const prevPos = lastPositionRef.current;
+    let positionJumped = prevPos === null;
+    if (!positionJumped && prevPos) {
+      const expectedMs = next.is_playing
+        ? prevPos.positionMs + Math.max(0, next.position_timestamp_ms - prevPos.timestampMs)
+        : prevPos.positionMs;
+      positionJumped = Math.abs(next.position_ms - expectedMs) > 1_500;
+    }
+    if (serialized === stateJsonRef.current && !positionJumped) return;
     stateJsonRef.current = serialized;
+    lastPositionRef.current = {
+      positionMs: next.position_ms,
+      timestampMs: next.position_timestamp_ms,
+    };
     setState(next);
   }, []);
 

@@ -169,7 +169,6 @@ function CoverCard({
         size="fluid"
         hoverZoom
         disableCrossfade
-        className="shadow-[var(--shadow-art)]"
       />
       <span className="mt-2.5 flex min-w-0 items-center gap-1.5">
         {locked && <Lock aria-label="Private" className="h-3 w-3 shrink-0 text-[var(--warning)]" />}

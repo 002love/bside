@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import { ExternalLink, LogIn } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
@@ -15,6 +15,7 @@ import {
 import { SettingsScene } from '@/components/settings/SettingsScene';
 import { TEXT_LINK_CLASS } from '@/components/settings/shared';
 import { StageRecord } from '@/components/settings/StageRecord';
+import { useLiveClock } from '@/hooks/useLiveFeed';
 import { signOutOfSpotify, spotifyProfileUrl } from '@/lib/authApi';
 import { useCoverAccent } from '@/lib/extractColor';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
@@ -144,6 +145,31 @@ function SignOutRow({ onSignedOut }: { onSignedOut: () => void }) {
   );
 }
 
+/** Ticks once a second on the shared live clock so AccountStage never re-renders. */
+const AccountStageRecord = memo(function AccountStageRecord({
+  label,
+  timestampMs,
+  durationMs,
+  color,
+}: {
+  label: ReactNode;
+  timestampMs: number;
+  durationMs: number | null | undefined;
+  color: string;
+}) {
+  const now = useLiveClock(true);
+  const played = (trackProgress(timestampMs, durationMs ?? null, now)?.percent ?? 100) / 100;
+  return (
+    <StageRecord
+      label={label}
+      progress={played}
+      color={color}
+      spinning
+      className="absolute top-[2.5%] right-0 h-[95%]"
+    />
+  );
+});
+
 /** You as your friends are shown on Now: what you play, and your face on the record. */
 function AccountStage({
   profile,
@@ -154,16 +180,6 @@ function AccountStage({
 }) {
   const playing = liveItem?.playing && liveItem.track_name ? liveItem : null;
   const palette = useCoverAccent(playing?.cover_url, playing?.track_uri);
-  const isPlaying = playing !== null;
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!isPlaying) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isPlaying]);
-  const played = playing
-    ? (trackProgress(playing.timestamp_ms, playing.duration_ms, now)?.percent ?? 100) / 100
-    : null;
   const face = profile ? (
     <UserAvatar
       name={profile.display_name || profile.username}
@@ -188,12 +204,11 @@ function AccountStage({
   return (
     <div className="w-[min(86vw,420px)] self-center justify-self-center max-lg:my-5 lg:mb-10 lg:w-[min(84%,100vh)]">
       <div className="relative aspect-[1.66]">
-        <StageRecord
+        <AccountStageRecord
           label={face}
-          progress={played}
+          timestampMs={playing.timestamp_ms}
+          durationMs={playing.duration_ms}
           color={palette.accent}
-          spinning
-          className="absolute top-[2.5%] right-0 h-[95%]"
         />
         <CoverArt
           src={playing.cover_url}
