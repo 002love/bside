@@ -138,7 +138,10 @@ function Found({
   onShowAll: (view: SearchView) => void;
 }) {
   const { friends, avatarMap } = useLibraryPeople();
-  const { text, results, resultsText, isCurrent, error, retry } = useSearch(typed, view);
+  const { text, results, resultsText, isCurrent, error, retryAfterSecs, retry } = useSearch(
+    typed,
+    view,
+  );
   const people = useMemo(
     () => (view === 'all' || view === 'friends' ? matchFriends(text, friends, avatarMap) : []),
     [view, text, friends, avatarMap],
@@ -150,7 +153,9 @@ function Found({
   }
 
   if (view !== 'all') {
-    if (error !== null) return <LibraryNotice error={error} onRetry={retry} />;
+    if (error !== null) {
+      return <LibraryNotice error={error} retryAfterSecs={retryAfterSecs} onRetry={retry} />;
+    }
     if (results === null) return <Soon view={view} />;
     return (
       <Everything
@@ -176,7 +181,7 @@ function Found({
     <div className="flex flex-col gap-8">
       {friendsFirst && friendsHere}
       {error !== null ? (
-        <LibraryNotice error={error} onRetry={retry} />
+        <LibraryNotice error={error} retryAfterSecs={retryAfterSecs} onRetry={retry} />
       ) : results === null ? (
         <Soon view="all" />
       ) : !isNothing(results) ? (
@@ -276,7 +281,13 @@ function Everything({
       {more.canLoad && <NearEnd key={more.items.length} onReach={more.load} />}
       {more.hasFailed && (
         <div className="mt-6">
-          <LibraryNotice onRetry={more.load}>The rest did not load.</LibraryNotice>
+          <LibraryNotice
+            error={more.error === 'busy' ? 'busy' : undefined}
+            retryAfterSecs={more.retryAfterSecs}
+            onRetry={more.load}
+          >
+            The rest did not load.
+          </LibraryNotice>
         </div>
       )}
     </>

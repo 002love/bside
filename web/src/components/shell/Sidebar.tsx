@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react';
 import { Maximize2, PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { RollingNumber } from '@/components/RollingNumber';
+import { useLibraryNav } from '@/components/library/LibraryNav';
 import { NewButton } from '@/components/library/edit/FolderNew';
 import { LibraryTree } from '@/components/shell/LibraryTree';
 import { useRunning, type Running, type RunningParty } from '@/components/shell/running';
@@ -31,6 +32,8 @@ export interface SidebarProps {
   foot: (layout: SidebarLayout) => ReactNode;
   onSelectSection: (section: SectionKey) => void;
   onNavigate: (tab: NavKey) => void;
+  onPreloadSection?: (section: SectionKey) => void;
+  onPreloadTab?: (tab: NavKey) => void;
   onOpenSettings: () => void;
   onShrink: () => void;
   onExpand: (folderId?: string) => void;
@@ -62,12 +65,15 @@ export const Sidebar = memo(function Sidebar({
   foot,
   onSelectSection,
   onNavigate,
+  onPreloadSection,
+  onPreloadTab,
   onOpenSettings,
   onShrink,
   onExpand,
   onToggleFolder,
 }: SidebarProps) {
   const isStrip = layout === 'strip';
+  const { open } = useLibraryNav();
   const running = useRunning({ activeTab, party, jamListeners, isShort: isStrip });
   const Item = isStrip ? StripButton : NavButton;
 
@@ -145,6 +151,7 @@ export const Sidebar = memo(function Sidebar({
             label={section.label}
             active={section.key === activeSection}
             onClick={() => onSelectSection(section.key)}
+            onPreload={onPreloadSection ? () => onPreloadSection(section.key) : undefined}
           >
             {section.key === 'friends' && liveCount > 0 && (
               <span className="font-semibold text-[var(--accent-ember)]">
@@ -155,14 +162,19 @@ export const Sidebar = memo(function Sidebar({
           </Item>
         ))}
 
-        {running.map(({ tab, icon, label, title, note }) => (
+        {running.map(({ key, tab, userUri, icon, label, title, note }) => (
           <Item
-            key={tab}
+            key={key}
             icon={icon}
             label={label}
             title={title}
-            active={tab === activeTab}
-            onClick={() => onNavigate(tab)}
+            active={tab != null && tab === activeTab}
+            onClick={() => {
+              if (userUri) open(userUri);
+              else if (tab) onNavigate(tab);
+              else onNavigate('profiles');
+            }}
+            onPreload={onPreloadTab ? () => onPreloadTab(tab ?? 'profiles') : undefined}
           >
             {note}
           </Item>
@@ -181,6 +193,7 @@ export const Sidebar = memo(function Sidebar({
           active={activeSection === 'library'}
           isStrong
           onClick={() => onSelectSection('library')}
+          onPreload={onPreloadSection ? () => onPreloadSection('library') : undefined}
         >
           {!isStrip && (
             <Maximize2
@@ -231,15 +244,18 @@ interface ItemProps {
   /** Stands above what follows it. */
   isStrong?: boolean;
   onClick: () => void;
+  onPreload?: () => void;
   /** What there is to say about it: a number, or that it plays. */
   children?: ReactNode;
 }
 
-function NavButton({ icon: Icon, label, title, active, isStrong, onClick, children }: ItemProps) {
+function NavButton({ icon: Icon, label, title, active, isStrong, onClick, onPreload, children }: ItemProps) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onMouseEnter={onPreload}
+      onFocus={onPreload}
       title={title}
       aria-current={active ? 'page' : undefined}
       className={cn(
@@ -266,12 +282,14 @@ function NavButton({ icon: Icon, label, title, active, isStrong, onClick, childr
 }
 
 /** The same as an icon. The one of the page on the screen has the color of the track. */
-function StripButton({ icon: Icon, label, title, active, onClick, children }: ItemProps) {
+function StripButton({ icon: Icon, label, title, active, onClick, onPreload, children }: ItemProps) {
   return (
     <Named name={title ?? label} side="right">
       <button
         type="button"
         onClick={onClick}
+        onMouseEnter={onPreload}
+        onFocus={onPreload}
         aria-label={title ?? label}
         aria-current={active ? 'page' : undefined}
         className={cn(

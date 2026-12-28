@@ -5,14 +5,13 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, ArrowUpRight, Check, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Loader2 } from 'lucide-react';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
 import { TooltipSuppressed } from '@/components/ui/tooltip';
@@ -24,8 +23,8 @@ import { InfoTooltip } from '@/components/InfoTooltip';
 import { JamStrip } from '@/components/jam/JamStrip';
 import { useOpenedPicker } from '@/components/library/edit/picker';
 import { SaveButton } from '@/components/library/edit/SaveButton';
+import { ListenAlongPopover } from '@/components/ListenAlongPopover';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
-import { ListenAlongSettingsFields } from '@/components/ListenAlongControls';
 import { PixelEq } from '@/components/PixelEq';
 import { SIDE_PANEL_ID } from '@/components/side/panelId';
 import { canOpenContext } from '@/components/side/playsFrom';
@@ -54,7 +53,6 @@ import {
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import * as headless from '@/headless';
 import type {
-  ListenAlongProgress,
   PlayerProgress,
   UseListenAlongStateResult,
   UsePlayerStateResult,
@@ -123,22 +121,12 @@ function useListenAlongStateSafe(): UseListenAlongStateResult {
     : headless.useListenAlongContext();
 }
 
-function useListenAlongProgressSafe(): ListenAlongProgress {
-  if (HAS_SPLIT_LISTEN_ALONG_HOOKS) {
-    return headless.useListenAlongProgress();
-  }
-  const ctx = headless.useListenAlongContext();
-  return {
-    estimatedHostPositionMs: ctx.estimatedHostPositionMs ?? null,
-    hostProgress: ctx.hostProgress ?? null,
-  };
-}
-
 export interface PlayerBarProps {
   avatarMap: AvatarMap;
   liveFriends?: LiveFriendItem[];
   onSelectPlaylist?: (contextUri: string) => void;
-  onOpenListenAlong?: () => void;
+  /** Opens Settings directly on the Listen along tab. */
+  onOpenListenAlongSettings?: () => void;
   jam?: UseJamResult;
   /** The Jam's own page is on screen, which says everything the strip would. */
   jamOpen?: boolean;
@@ -462,37 +450,6 @@ const MiniProgressLine = memo(function MiniProgressLine({
   );
 });
 
-/** Isolated 500ms clock consumer inside the Listen Along popover. */
-const ListenAlongProgress = memo(function ListenAlongProgress({
-  durationMs,
-  accentColor,
-}: {
-  durationMs: number;
-  accentColor: string;
-}) {
-  const { estimatedHostPositionMs, hostProgress } = useListenAlongProgressSafe();
-  if (hostProgress == null) return null;
-  return (
-    <div className="space-y-1">
-      <div className="h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.12]">
-        <div
-          className="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-500 ease-linear"
-          style={{
-            transform: `scaleX(${hostProgress})`,
-            backgroundColor: accentColor,
-          }}
-        />
-      </div>
-      <div className="flex justify-between text-[12px] tabular-nums text-white/60">
-        <span>
-          {estimatedHostPositionMs != null ? formatDuration(estimatedHostPositionMs) : '--:--'}
-        </span>
-        <span>{formatDuration(durationMs)}</span>
-      </div>
-    </div>
-  );
-});
-
 /** Matches `--container-dock: 45rem` (720px) in index.css. */
 const DOCK_MIN_PX = 720;
 
@@ -500,7 +457,7 @@ export const PlayerBar = memo(function PlayerBar({
   avatarMap,
   liveFriends = [],
   onSelectPlaylist,
-  onOpenListenAlong,
+  onOpenListenAlongSettings,
   jam,
   jamOpen = false,
   onOpenJam,
@@ -587,15 +544,9 @@ export const PlayerBar = memo(function PlayerBar({
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
   const [djJumping, setDjJumping] = useState(false);
-  // The strip has its own settings button; on phones the one in the bar is not there at all.
-  const [laPopoverAnchor, setLaPopoverAnchor] = useState<'bar' | 'strip'>('bar');
-  const [laPopoverTab, setLaPopoverTab] = useState<'hosts' | 'settings'>('hosts');
-  const [laCustomInput, setLaCustomInput] = useState('');
-  const [laCustomBusy, setLaCustomBusy] = useState(false);
 
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
-  const laStripBtnRef = useRef<HTMLButtonElement>(null);
   const volumeBtnRef = useRef<HTMLButtonElement>(null);
   const textBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -761,24 +712,6 @@ export const PlayerBar = memo(function PlayerBar({
   const liveHosts = useMemo(
     () => liveFriends.filter((f) => f.playing && !f.is_self),
     [liveFriends],
-  );
-
-  const handleQuickFollowSubmit = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault();
-      const trimmed = laCustomInput.trim();
-      if (!trimmed || laCustomBusy) return;
-      setLaCustomBusy(true);
-      try {
-        const res = await listenAlong.start(trimmed);
-        if (res) {
-          setLaCustomInput('');
-        }
-      } finally {
-        setLaCustomBusy(false);
-      }
-    },
-    [laCustomInput, laCustomBusy, listenAlong],
   );
 
   const laStatusInfo = useMemo(
@@ -1003,8 +936,6 @@ export const PlayerBar = memo(function PlayerBar({
           onClick={() => {
             const next = !laPopoverOpen;
             closePopovers();
-            setLaPopoverTab('hosts');
-            setLaPopoverAnchor('bar');
             setLaPopoverOpen(next);
           }}
           aria-label="Listen along"
@@ -1200,15 +1131,17 @@ export const PlayerBar = memo(function PlayerBar({
               <button
                 type="button"
                 onClick={() => {
-                  if (onOpenListenAlong) {
-                    onOpenListenAlong();
+                  if (onOpenThing && listenAlong.target?.user_uri) {
+                    onOpenThing(listenAlong.target.user_uri);
                   } else {
-                    setLaPopoverTab('hosts');
-                    setLaPopoverAnchor('strip');
                     setLaPopoverOpen(true);
                   }
                 }}
-                title="Open Listen along view"
+                title={
+                  listenAlong.target?.user_name
+                    ? `Open ${listenAlong.target.user_name}`
+                    : 'Listen along'
+                }
                 className={cn(
                   'tactile-press flex h-11 w-fit max-w-full min-w-0 cursor-pointer items-center gap-3 rounded-[8px] text-left text-[var(--ink-secondary)] hover:text-white @dock/bar:h-9 @wide/bar:gap-3.5',
                   FOCUS_RING,
@@ -1272,29 +1205,24 @@ export const PlayerBar = memo(function PlayerBar({
                   </button>
                 </InfoTooltip>
 
-                <InfoTooltip content="Listen along settings" side="top">
-                  <button
-                    ref={laStripBtnRef}
-                    type="button"
-                    onClick={() => {
-                      const next = !(laPopoverOpen && laPopoverTab === 'settings');
-                      closePopovers();
-                      setLaPopoverTab('settings');
-                      setLaPopoverAnchor('strip');
-                      setLaPopoverOpen(next);
-                    }}
-                    aria-expanded={laPopoverOpen && laPopoverTab === 'settings'}
-                    aria-label="Listen along settings"
-                    className={cn(
-                      STRIP_BUTTON,
-                      laPopoverOpen && laPopoverTab === 'settings'
-                        ? 'text-white'
-                        : 'text-[var(--ink-secondary)] hover:text-white',
-                    )}
-                  >
-                    <SlidersIcon className="h-[18px] w-[18px]" />
-                  </button>
-                </InfoTooltip>
+                {onOpenListenAlongSettings && (
+                  <InfoTooltip content="Listen along settings" side="top">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closePopovers();
+                        onOpenListenAlongSettings();
+                      }}
+                      aria-label="Listen along settings"
+                      className={cn(
+                        STRIP_BUTTON,
+                        'text-[var(--ink-secondary)] hover:text-white',
+                      )}
+                    >
+                      <SlidersIcon className="h-[18px] w-[18px]" />
+                    </button>
+                  </InfoTooltip>
+                )}
 
                 <button
                   type="button"
@@ -1945,306 +1873,19 @@ export const PlayerBar = memo(function PlayerBar({
         )}
       </PopoverSurface>
 
-      {/* Listen Along Popover (Session / Hosts + Settings) */}
-      <PopoverSurface
+      <ListenAlongPopover
         open={laPopoverOpen}
         onClose={() => setLaPopoverOpen(false)}
-        anchorRef={laPopoverAnchor === 'strip' ? laStripBtnRef : laTriggerBtnRef}
-        sideOffset={laPopoverAnchor === 'strip' ? 14 : popoverOffset}
-        preferredWidth={340}
-        align="end"
-        aria-label="Listen along"
-        className="flex flex-col overflow-hidden"
-      >
-        {laPopoverOpen && (
-          <>
-            <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
-              <div className="flex items-center gap-2">
-                <HeadphonesIcon className="h-[18px] w-[18px] text-[var(--ink-secondary)]" />
-                <span className="text-[13px] font-semibold tracking-tight text-white">
-                  Listen along
-                </span>
-              </div>
-
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setLaPopoverTab('hosts')}
-                  className={cn(
-                    'cursor-pointer rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors',
-                    laPopoverTab === 'hosts'
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-white',
-                  )}
-                >
-                  Session
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLaPopoverTab('settings')}
-                  className={cn(
-                    'cursor-pointer rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors',
-                    laPopoverTab === 'settings'
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-[var(--ink-muted)] hover:bg-white/[0.05] hover:text-white',
-                  )}
-                >
-                  Settings
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-[430px] overflow-y-auto px-3.5 pt-1 pb-3 text-xs">
-              {laPopoverTab === 'hosts' ? (
-                <div className="space-y-4">
-                  {/* Active Session Section */}
-                  {listenAlong.active && listenAlong.target && (
-                    <div className="space-y-2.5 rounded-[10px] bg-[var(--surface-group)] p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <UserAvatar
-                            name={listenAlong.target.user_name}
-                            imageUrl={hostAvatarUrl}
-                            size="xs"
-                            isLive={listenAlong.target.playing}
-                            ringColor={hostPalette.accent}
-                          />
-                          <span className="truncate font-semibold text-white">
-                            {listenAlong.target.user_name}
-                          </span>
-                        </div>
-                        <span
-                          className={cn(
-                            'shrink-0 text-[12px] tabular-nums',
-                            laStatusInfo.tone === 'accent' && 'text-white/85',
-                            laStatusInfo.tone === 'warning' && 'text-[var(--warning)]',
-                            laStatusInfo.tone === 'danger' && 'text-[var(--danger)]',
-                            laStatusInfo.tone === 'default' && 'text-[var(--ink-muted)]',
-                          )}
-                        >
-                          {laStatusInfo.shortLabel}
-                        </span>
-                      </div>
-
-                      {listenAlong.target.track_name ? (
-                        <div className="flex items-center gap-2.5">
-                          <CoverArt
-                            src={listenAlong.target.cover_url}
-                            alt={listenAlong.target.track_name}
-                            size="sm"
-                            className="h-9 w-9 shrink-0 rounded-[6px]"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-white">
-                                {listenAlong.target.track_name}
-                              </span>
-                            </div>
-                            <div className="truncate text-[12px] text-[var(--ink-secondary)]">
-                              {listenAlong.target.all_artists}
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="text-[12px] text-[var(--ink-secondary)]">
-                          Waiting for {listenAlong.target.user_name} to play a track…
-                        </div>
-                      )}
-
-                      {listenAlong.target.playing && listenAlong.target.duration_ms != null && (
-                        <ListenAlongProgress
-                          durationMs={listenAlong.target.duration_ms}
-                          accentColor={hostPalette.accent}
-                        />
-                      )}
-
-                      <div className="flex items-center gap-1.5 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => void listenAlong.resync()}
-                          disabled={listenAlong.pendingAction === 'resync'}
-                          className={cn(
-                            'tactile-press inline-flex h-7 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] text-[12px] font-medium transition-colors disabled:opacity-50',
-                            listenAlong.diverged || listenAlong.status === 'error'
-                              ? 'bg-[var(--warning)] text-[#09090b] hover:bg-[#f5c470]'
-                              : 'bg-white/[0.12] text-white hover:bg-white/[0.18]',
-                          )}
-                        >
-                          <SyncIcon
-                            className={cn(
-                              'h-4 w-4',
-                              listenAlong.pendingAction === 'resync' && 'animate-spin',
-                            )}
-                          />
-                          <span>{listenAlong.diverged ? 'Rejoin' : 'Resync'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void listenAlong.stop()}
-                          disabled={listenAlong.pendingAction === 'stop'}
-                          className="tactile-press inline-flex h-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] px-2.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
-                        >
-                          Stop
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void listenAlong.stop({ pause_playback: true })}
-                          disabled={listenAlong.pendingAction === 'stop'}
-                          title="Stop listen along and pause Spotify playback"
-                          className="tactile-press-icon inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] bg-white/[0.07] text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.13] hover:text-white disabled:opacity-50"
-                        >
-                          <PauseIcon className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Live Friends Quick Picker */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-[var(--ink-muted)]">
-                      <span>Live friends</span>
-                      {liveHosts.length > 0 && (
-                        <span className="tabular-nums">{liveHosts.length}</span>
-                      )}
-                    </div>
-
-                    {liveHosts.length === 0 ? (
-                      <p className="px-0.5 py-1 text-[12px] text-[var(--ink-muted)]">
-                        No friends playing right now. Follow someone below to join automatically.
-                      </p>
-                    ) : (
-                      <div className="-mx-1.5 space-y-0.5">
-                        {liveHosts.map((friend) => {
-                          const following = listenAlong.isFollowing(friend.user_uri);
-                          const fAvatar =
-                            friend.user_image_url ??
-                            lookupAvatar(avatarMap, friend.user_uri, friend.user_name);
-                          return (
-                            <button
-                              key={friend.user_uri}
-                              type="button"
-                              onClick={() => void listenAlong.toggle(friend.user_uri)}
-                              disabled={listenAlong.pendingAction === 'start'}
-                              className={cn(
-                                'tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors',
-                                following
-                                  ? 'bg-white/[0.08] text-white'
-                                  : 'hover:bg-white/[0.06]',
-                              )}
-                            >
-                              <UserAvatar
-                                name={friend.user_name}
-                                imageUrl={fAvatar}
-                                size="sm"
-                                isLive
-                                ringColor={following ? hostPalette.accent : undefined}
-                                disableCrossfade
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-medium text-white">
-                                  {friend.user_name}
-                                </div>
-                                <div className="truncate text-[12px] text-[var(--ink-secondary)]">
-                                  {friend.track_name} · {friend.all_artists}
-                                </div>
-                              </div>
-                              {following ? (
-                                <PixelEq
-                                  active
-                                  color={hostPalette.accent}
-                                  className="h-2.5 shrink-0"
-                                />
-                              ) : (
-                                <HeadphonesIcon className="h-[18px] w-[18px] shrink-0 text-[var(--ink-muted)]" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Follow Custom Spotify User */}
-                  <form
-                    onSubmit={(e) => void handleQuickFollowSubmit(e)}
-                    className="space-y-2 border-t border-white/[0.06] pt-3.5"
-                  >
-                    <label className="block px-0.5 text-[12px] font-medium text-[var(--ink-muted)]">
-                      Follow any Spotify user
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={laCustomInput}
-                        onChange={(e) => setLaCustomInput(e.target.value)}
-                        placeholder="Username, URI, or profile link"
-                        aria-label="Spotify username, URI, or profile link"
-                        className="h-8 flex-1 rounded-[8px] border-0 bg-white/[0.05] px-2.5 text-[12px] text-white placeholder:text-[var(--ink-muted)] transition-colors focus:bg-white/[0.08] focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={!laCustomInput.trim() || laCustomBusy}
-                        className="tactile-press inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white px-3 text-[12px] font-semibold text-[#09090b] transition-colors hover:bg-white/90 disabled:pointer-events-none disabled:opacity-45"
-                      >
-                        {laCustomBusy ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <span>Follow</span>
-                        )}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              ) : (
-                <div className="space-y-3 pt-1">
-                  <ListenAlongSettingsFields
-                    compact
-                    accentColor={listenAlong.active ? hostPalette.accent : undefined}
-                  />
-
-                  {listenAlong.active && (
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLaPopoverOpen(false);
-                          void listenAlong.stop({ pause_playback: true });
-                        }}
-                        className="tactile-press flex-1 cursor-pointer rounded-[8px] bg-white/[0.06] px-2.5 py-1.5 text-center text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.11] hover:text-white"
-                      >
-                        Stop &amp; pause playback
-                      </button>
-                      {listenAlong.syncCount > 0 && (
-                        <span className="inline-flex items-center gap-1 text-[12px] tabular-nums text-[var(--ink-muted)]">
-                          <Check className="h-3 w-3 text-[var(--accent-sage)]" />
-                          {listenAlong.syncCount}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {onOpenListenAlong && (
-              <div className="px-2 pb-2">
-                <div className="mx-1.5 mb-1.5 h-px bg-white/[0.06]" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLaPopoverOpen(false);
-                    onOpenListenAlong();
-                  }}
-                  className="tactile-press flex w-full cursor-pointer items-center justify-between rounded-[8px] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white"
-                >
-                  <span>All listen along options</span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                </button>
-              </div>
-            )}
-          </>
-        )}
-      </PopoverSurface>
+        anchorRef={laTriggerBtnRef}
+        sideOffset={popoverOffset}
+        listenAlong={listenAlong}
+        liveHosts={liveHosts}
+        avatarMap={avatarMap}
+        hostAvatarUrl={hostAvatarUrl}
+        hostAccent={hostPalette.accent}
+        onOpenFriend={onOpenThing}
+        onOpenSettings={onOpenListenAlongSettings}
+      />
       </footer>
     </TooltipSuppressed>
   );

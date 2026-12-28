@@ -4,7 +4,6 @@ import { LIKED_SONGS_URI } from '@/types/library';
 
 export type NavKey =
   | 'home'
-  | 'listen-along'
   | 'party'
   | 'jam'
   | 'overview'
@@ -76,7 +75,6 @@ export interface UseAppRouterResult extends AppRouteState {
 
 const TAB_TO_PATH: Record<NavKey, string> = {
   home: '/',
-  'listen-along': '/listen-along',
   party: '/party',
   jam: '/jam',
   overview: '/overview',
@@ -98,7 +96,6 @@ const TAB_TO_PATH: Record<NavKey, string> = {
 
 const TAB_TITLES: Record<NavKey, string> = {
   home: 'bside',
-  'listen-along': 'Listen along — bside',
   party: 'Party queue — bside',
   jam: 'Jam — bside',
   overview: 'Your stats — bside',
@@ -120,7 +117,6 @@ const TAB_TITLES: Record<NavKey, string> = {
 
 const PATH_TO_TAB: Record<string, NavKey> = {
   '/': 'home',
-  '/listen-along': 'listen-along',
   '/party': 'party',
   '/jam': 'jam',
   '/overview': 'overview',
@@ -129,9 +125,10 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/overlap': 'overlap',
   '/friends': 'profiles',
   '/friends/activity': 'activity',
-  // Addresses from before Home, when who is playing had a page of its own.
+  // Addresses from before Home, when who is playing or Listen along had pages of their own.
   '/live': 'profiles',
   '/profiles': 'profiles',
+  '/listen-along': 'profiles',
   '/library': 'library',
   '/library/playlists': 'library-playlists',
   '/library/albums': 'library-albums',

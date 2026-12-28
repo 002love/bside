@@ -103,6 +103,7 @@ const ERROR_CODES: readonly string[] = [
   'outdated',
   'spotify_failed',
   'not_allowed',
+  'dj_unavailable',
   'not_kept',
 ] satisfies LibraryErrorCode[];
 
@@ -111,6 +112,14 @@ export function libraryErrorOf(err: unknown): LibraryErrorCode {
   if (isNoAnswer(err)) return 'no_answer';
   const code = err instanceof ResourceError ? err.code : null;
   return code !== null && ERROR_CODES.includes(code) ? (code as LibraryErrorCode) : 'spotify_failed';
+}
+
+/** Seconds Spotify asked to wait before retrying, when the server reported one. */
+export function retryAfterOf(err: unknown): number | undefined {
+  if (!(err instanceof ResourceError)) return undefined;
+  return typeof err.retryAfterSecs === 'number' && err.retryAfterSecs > 0
+    ? err.retryAfterSecs
+    : undefined;
 }
 
 /**

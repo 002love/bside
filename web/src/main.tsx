@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { restoreAppAccent } from './hooks/useAppAccent';
 import { extractGuestPartyCode } from './hooks/useAppRouter';
 import { keepInstallOffer } from './lib/homeScreen';
@@ -15,6 +16,8 @@ if (extractGuestPartyCode(window.location.pathname)) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary variant="root">
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

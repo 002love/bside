@@ -37,7 +37,9 @@ pub use auth::{
     parse_auth_completion_input,
 };
 pub use crossfade::Crossfade;
-pub use dj::{DjBlock, DjNow, dj_uri, fetch_dj_blocks, fetch_dj_ideas};
+pub use dj::{
+    DJ_UNAVAILABLE_MESSAGE, DjBlock, DjNow, dj_uri, fetch_dj_blocks, fetch_dj_ideas,
+};
 pub use extensions::{SmartShuffle, Tuning, fetch_smart_shuffle};
 #[allow(unused_imports)]
 pub use feed::{

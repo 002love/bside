@@ -218,6 +218,40 @@ describe('LibraryPage', () => {
     expect(tiles()).toHaveLength(5);
   });
 
+  it('counts down and auto-retries when 429 includes retry_after_secs', async () => {
+    vi.useFakeTimers();
+    try {
+      const kept = answers;
+      let rateLimited = true;
+      vi.stubGlobal('fetch', async (path: string) => {
+        if (rateLimited) {
+          return Response.json(
+            { error: 'Slow down', code: 'busy', retry_after_secs: 2 },
+            { status: 429 },
+          );
+        }
+        const answer = kept[path.split('?')[0]];
+        return answer ? Response.json(answer) : Response.json({ code: 'busy' }, { status: 429 });
+      });
+
+      await show('library');
+      expect(host.textContent).toContain('Spotify asks for a moment. Retrying in 2s.');
+      expect(buttons().find((button) => button.textContent === 'Try again')?.disabled).toBe(true);
+
+      rateLimited = false;
+      await act(async () => vi.advanceTimersByTime(1000));
+      expect(host.textContent).toContain('Spotify asks for a moment. Retrying in 1s.');
+
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+      });
+      expect(tiles()).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows what there is when only the albums are missing', async () => {
     delete answers['/api/library/saved'];
     await show('library');

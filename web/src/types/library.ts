@@ -262,5 +262,7 @@ export type LibraryErrorCode =
   | 'no_answer'
   /** Spotify does not let the account change this. */
   | 'not_allowed'
+  /** Spotify DJ is not available in the account's country or region. */
+  | 'dj_unavailable'
   /** bside could not store it on the server. */
   | 'not_kept';
