@@ -5,6 +5,8 @@
 //! unofficial endpoint, Soloist stays running and automatically falls back to official
 //! Spotify Connect pairing.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -13,6 +15,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use librespot_core::session::Session;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// All steps together.
@@ -20,15 +23,75 @@ const PAIR_WITHIN: Duration = Duration::from_secs(20);
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
-struct ZeroConfInfo {
-    auth_info_id: String,
-    client_id: String,
-    jkt: String,
-    challenge: String,
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZeroConfInfo {
+    pub auth_info_id: String,
+    pub client_id: String,
+    pub jkt: String,
+    pub challenge: String,
+}
+
+/// Single-use authorization code minted for a specific Soloist ZeroConf challenge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MintedPairCode {
+    pub username: String,
+    pub code: String,
+}
+
+/// Classified error returned when asking a remote bside server to pair a local Soloist instance.
+#[derive(Debug)]
+pub enum RemotePairError {
+    /// Remote server does not expose `/api/soloist/pair-code` (404 / 405).
+    Unsupported,
+    /// Remote dashboard requires authentication (401).
+    Unauthorized,
+    /// Remote server has no active Spotify session yet (503 `no_session`).
+    NoSession,
+    /// Spotify rejected the pairing token exchange (`"rate_limited"` or `"declined"`).
+    Rejected(&'static str),
+    /// Transient network, timeout, local ZeroConf, or upstream failure.
+    Transient(anyhow::Error),
+}
+
+impl std::fmt::Display for RemotePairError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsupported => write!(f, "Remote server does not support automatic pairing"),
+            Self::Unauthorized => write!(f, "Remote server requires dashboard authentication"),
+            Self::NoSession => write!(f, "Remote server has no active Spotify session yet"),
+            Self::Rejected(reason) => write!(f, "Spotify rejected player pairing ({reason})"),
+            Self::Transient(err) => write!(f, "{err:#}"),
+        }
+    }
+}
+
+impl std::error::Error for RemotePairError {}
+
+/// Client that asks a remote bside server to mint a single-use Soloist pairing code.
+pub trait RemotePairingClient: Send + Sync {
+    /// Exchanges Soloist's local ZeroConf challenge parameters for a single-use
+    /// `(username, code)` pair via the remote bside server's Spotify session.
+    fn mint_pair_code<'a>(
+        &'a self,
+        client_id: &'a str,
+        jkt: &'a str,
+        challenge: &'a str,
+    ) -> BoxFuture<'a, std::result::Result<MintedPairCode, RemotePairError>>;
+
+    /// Subscribes to remote dashboard auth-session changes (e.g. password unlock) so
+    /// pairing can resume immediately once the user unlocks the remote server.
+    fn subscribe_session(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 #[derive(Debug)]
 struct Declined(reqwest::StatusCode);
+
+#[cfg(test)]
+pub(crate) fn test_declined_error(status: reqwest::StatusCode) -> anyhow::Error {
+    Declined(status).into()
+}
 
 impl std::fmt::Display for Declined {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -40,7 +103,7 @@ impl std::error::Error for Declined {}
 
 /// Network and local startup failures can clear. Repeating a rejected authorization
 /// (including rate limiting) with the same session is not useful.
-pub(super) fn rejection(err: &anyhow::Error) -> Option<&'static str> {
+pub(crate) fn rejection(err: &anyhow::Error) -> Option<&'static str> {
     let status = err.downcast_ref::<Declined>().map(|err| err.0)
         .or_else(|| err.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status))?;
     match status {
@@ -48,6 +111,53 @@ pub(super) fn rejection(err: &anyhow::Error) -> Option<&'static str> {
         status if status.is_client_error() => Some("declined"),
         _ => None,
     }
+}
+
+/// Mints a single-use DPoP+PKCE-bound authorization code using `session`.
+///
+/// Only the resulting `(username, code)` pair is returned — the session's Spotify access token
+/// (`subject_token`) never leaves this function.
+pub async fn mint_pairing_code(
+    http: &reqwest::Client,
+    session: &Session,
+    client_id: &str,
+    jkt: &str,
+    challenge: &str,
+) -> Result<MintedPairCode> {
+    tokio::time::timeout(
+        PAIR_WITHIN,
+        mint_pairing_code_inner(http, session, client_id, jkt, challenge),
+    )
+    .await
+    .context("Pairing code minting took too long")?
+}
+
+async fn mint_pairing_code_inner(
+    http: &reqwest::Client,
+    session: &Session,
+    client_id: &str,
+    jkt: &str,
+    challenge: &str,
+) -> Result<MintedPairCode> {
+    let subject_token = session
+        .login5()
+        .auth_token()
+        .await
+        .context("Failed to read Spotify session access token")?
+        .access_token;
+    let username = session.username();
+    let session_client_id = session.client_id();
+    let code = mint_dpop_auth_code(
+        http,
+        &session_client_id,
+        &subject_token,
+        client_id,
+        jkt,
+        challenge,
+    )
+    .await
+    .context("Token exchange for Soloist pairing failed")?;
+    Ok(MintedPairCode { username, code })
 }
 
 /// Attempts to pair a running Soloist listening on ZeroConf HTTP `port` using `session`.
@@ -70,31 +180,78 @@ async fn pair(
 ) -> Result<()> {
     // A proxy of this computer does not know what runs on it.
     let here = reqwest::Client::builder().no_proxy().build()?;
-    let subject_token = session
-        .login5()
-        .auth_token()
-        .await
-        .context("Failed to read Spotify session access token")?
-        .access_token;
-    let username = session.username();
-    let session_client_id = session.client_id();
-
     let info = get_info(&here, zeroconf_port)
         .await
         .context("Could not query Soloist ZeroConf getInfo")?;
-    let code = mint_dpop_auth_code(http, &session_client_id, &subject_token, &info)
-        .await
-        .context("Token exchange for Soloist pairing failed")?;
+    let minted = mint_pairing_code_inner(
+        http,
+        session,
+        &info.client_id,
+        &info.jkt,
+        &info.challenge,
+    )
+    .await?;
     add_user(
         &here,
         zeroconf_port,
-        &username,
+        &minted.username,
         device_name,
         &info.auth_info_id,
-        &code,
+        &minted.code,
     )
     .await
     .context("Soloist ZeroConf addUser rejected")?;
+    Ok(())
+}
+
+/// Attempts to pair a running local Soloist listening on ZeroConf HTTP `port` by asking a remote
+/// bside server to mint the single-use DPoP+PKCE authorization code.
+pub async fn auto_pair_remote(
+    zeroconf_port: u16,
+    device_name: &str,
+    remote: &dyn RemotePairingClient,
+) -> std::result::Result<(), RemotePairError> {
+    match tokio::time::timeout(PAIR_WITHIN, pair_remote(zeroconf_port, device_name, remote)).await {
+        Ok(result) => result,
+        Err(_) => Err(RemotePairError::Transient(anyhow::anyhow!(
+            "Pairing took too long"
+        ))),
+    }
+}
+
+async fn pair_remote(
+    zeroconf_port: u16,
+    device_name: &str,
+    remote: &dyn RemotePairingClient,
+) -> std::result::Result<(), RemotePairError> {
+    // A proxy of this computer does not know what runs on it.
+    let here = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .map_err(|err| RemotePairError::Transient(err.into()))?;
+    let info = get_info(&here, zeroconf_port)
+        .await
+        .context("Could not query Soloist ZeroConf getInfo")
+        .map_err(RemotePairError::Transient)?;
+    let minted = remote
+        .mint_pair_code(&info.client_id, &info.jkt, &info.challenge)
+        .await?;
+    if minted.username.is_empty() || minted.code.is_empty() {
+        return Err(RemotePairError::Transient(anyhow::anyhow!(
+            "Remote server returned an incomplete pairing code"
+        )));
+    }
+    add_user(
+        &here,
+        zeroconf_port,
+        &minted.username,
+        device_name,
+        &info.auth_info_id,
+        &minted.code,
+    )
+    .await
+    .context("Soloist ZeroConf addUser rejected")
+    .map_err(RemotePairError::Transient)?;
     Ok(())
 }
 
@@ -144,7 +301,9 @@ async fn mint_dpop_auth_code(
     http: &reqwest::Client,
     session_client_id: &str,
     subject_token: &str,
-    info: &ZeroConfInfo,
+    client_id: &str,
+    jkt: &str,
+    challenge: &str,
 ) -> Result<String> {
     let dpop = DpopSigner::new()?;
     let form = [
@@ -162,12 +321,12 @@ async fn mint_dpop_auth_code(
             "requested_token_type",
             "urn:spotify:params:oauth:authorization_code",
         ),
-        ("audience", &info.client_id),
+        ("audience", client_id),
         ("resource", "urn:spotify:resources:connect"),
         ("scope", "streaming"),
-        ("code_challenge", &info.challenge),
+        ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
-        ("dpop_jkt", &info.jkt),
+        ("dpop_jkt", jkt),
     ];
 
     let res = http
@@ -429,5 +588,112 @@ mod tests {
             Some(51234)
         );
         assert_eq!(parse_zeroconf_port("unrelated log"), None);
+    }
+
+    #[tokio::test]
+    async fn auto_pair_remote_exchanges_zeroconf_info_and_posts_add_user() {
+        use axum::extract::Query;
+        use axum::routing::get;
+        use axum::{Form, Json, Router};
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        let mut dpop = pb_string(1, "jkt-thumbprint-123");
+        dpop.extend(pb_string(2, "pkce-challenge-456"));
+        let info = pb_len(1, &dpop);
+        let mut auth_info = pb_string(1, "auth-info-id-789");
+        auth_info.extend(pb_string(2, "soloist-client-id"));
+        auth_info.extend(pb_len(3, &info));
+        let auth_info_b64 = STANDARD.encode(&auth_info);
+
+        let recorded_add = Arc::new(Mutex::new(None::<HashMap<String, String>>));
+        let recorded_add_clone = Arc::clone(&recorded_add);
+
+        let app = Router::new().route(
+            "/zc",
+            get({
+                let auth_info_b64 = auth_info_b64.clone();
+                move |Query(params): Query<HashMap<String, String>>| {
+                    let auth_info_b64 = auth_info_b64.clone();
+                    async move {
+                        assert_eq!(params.get("action").map(String::as_str), Some("getInfo"));
+                        Json(json!({ "authInfo": auth_info_b64 }))
+                    }
+                }
+            })
+            .post(move |Form(form): Form<HashMap<String, String>>| {
+                let recorded = Arc::clone(&recorded_add_clone);
+                async move {
+                    *recorded.lock().unwrap() = Some(form);
+                    Json(json!({ "status": 101 }))
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        struct FakeRemote {
+            seen: Mutex<Option<(String, String, String)>>,
+            tx: tokio::sync::watch::Sender<u64>,
+        }
+
+        impl RemotePairingClient for FakeRemote {
+            fn mint_pair_code<'a>(
+                &'a self,
+                client_id: &'a str,
+                jkt: &'a str,
+                challenge: &'a str,
+            ) -> BoxFuture<'a, std::result::Result<MintedPairCode, RemotePairError>> {
+                *self.seen.lock().unwrap() = Some((
+                    client_id.to_string(),
+                    jkt.to_string(),
+                    challenge.to_string(),
+                ));
+                Box::pin(async {
+                    Ok(MintedPairCode {
+                        username: "alice".to_string(),
+                        code: "minted-auth-code".to_string(),
+                    })
+                })
+            }
+
+            fn subscribe_session(&self) -> tokio::sync::watch::Receiver<u64> {
+                self.tx.subscribe()
+            }
+        }
+
+        let remote = FakeRemote {
+            seen: Mutex::new(None),
+            tx: tokio::sync::watch::channel(0).0,
+        };
+
+        auto_pair_remote(port, "bside (Laptop)", &remote)
+            .await
+            .expect("remote pairing should succeed");
+
+        assert_eq!(
+            remote.seen.lock().unwrap().clone(),
+            Some((
+                "soloist-client-id".to_string(),
+                "jkt-thumbprint-123".to_string(),
+                "pkce-challenge-456".to_string(),
+            ))
+        );
+
+        let form = recorded_add.lock().unwrap().clone().expect("addUser sent");
+        assert_eq!(form.get("action").map(String::as_str), Some("addUser"));
+        assert_eq!(form.get("userName").map(String::as_str), Some("alice"));
+        assert_eq!(
+            form.get("deviceName").map(String::as_str),
+            Some("bside (Laptop)")
+        );
+        let blob = STANDARD.decode(form.get("blob").unwrap()).unwrap();
+        assert_eq!(pb_str(&blob, 1).as_deref(), Some("auth-info-id-789"));
+        let inner = pb_field(&blob, 10).unwrap();
+        assert_eq!(pb_str(inner, 1).as_deref(), Some("minted-auth-code"));
+
+        server.abort();
     }
 }

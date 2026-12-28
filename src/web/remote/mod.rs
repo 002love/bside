@@ -16,7 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use url::Url;
 
 use crate::db::Database;
@@ -45,7 +45,7 @@ pub struct ServerChoice {
     own_port: u16,
     stored: Mutex<Option<Stored>>,
     changed: Notify,
-    session_changed: Notify,
+    session_changes: watch::Sender<u64>,
 }
 
 impl ServerChoice {
@@ -60,7 +60,7 @@ impl ServerChoice {
             own_port,
             stored: Mutex::new(stored),
             changed: Notify::new(),
-            session_changed: Notify::new(),
+            session_changes: watch::channel(0).0,
         })
     }
 
@@ -117,12 +117,13 @@ impl ServerChoice {
             stored.session = session;
             stored.clone()
         };
-        self.session_changed.notify_one();
+        self.session_changes
+            .send_modify(|rev| *rev = rev.wrapping_add(1));
         self.save(Some(next)).await
     }
 
-    async fn session_changed(&self) {
-        self.session_changed.notified().await;
+    pub(super) fn subscribe_session(&self) -> watch::Receiver<u64> {
+        self.session_changes.subscribe()
     }
 
     async fn save(&self, stored: Option<Stored>) -> Result<()> {

@@ -173,7 +173,10 @@ describe('Onboarding', () => {
     await click('Continue');
     expect(text()).toContain('Good to know');
     expect(text()).not.toContain('Set up player');
-    expect(localStorage.getItem('bside:playback-offered')).toBe('yes');
+    const stored = JSON.parse(localStorage.getItem('bside:playback-offered') ?? 'null');
+    expect(stored).toMatchObject({ count: 1 });
+    expect(typeof stored.nextAt).toBe('number');
+    expect(stored.nextAt).toBeGreaterThan(Date.now());
     vi.unstubAllGlobals();
   });
 

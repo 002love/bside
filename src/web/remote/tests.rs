@@ -551,3 +551,194 @@ async fn a_dead_connection_costs_nobody_an_answer_and_repeats_no_change() {
     let times = |line: &str| asked.lock().unwrap().iter().filter(|asked| asked.starts_with(line)).count();
     assert_eq!((times("GET /api/thing"), times("POST /api/thing")), (2, 1));
 }
+
+#[tokio::test]
+async fn remote_soloist_pair_code_proxy_handles_password_unlock_and_errors() {
+    use std::sync::Mutex;
+
+    use axum::routing::post;
+    use url::Url;
+
+    use super::Proxy;
+    use crate::soloist::pairing::{MintedPairCode, RemotePairError, RemotePairingClient};
+
+    // 1. Against a real password-protected Bside server:
+    //    - Before unlock -> Unauthorized (401)
+    //    - Unlock via desktop proxy -> subscribe_session wakes immediately
+    //    - After unlock -> passes RequestGuard & password cookie, reaches handler -> NoSession (503)
+    let server = Bside::server("remote-pair-password").await;
+    let set = json!({ "current": "", "password": PASSWORD });
+    server.json(Method::PUT, "/api/password", set).await;
+
+    let mut app = Bside::app("remote-pair-password-app").await;
+    app.connect_to(&server).await;
+
+    let choice = app.handle().server_choice.clone().unwrap();
+    let proxy = Proxy::new(Url::parse(&server.address()).unwrap(), Arc::clone(&choice)).unwrap();
+    let mut session_rx = proxy.subscribe_session();
+
+    let err = proxy
+        .mint_pair_code("cid", "jkt", "chal")
+        .await
+        .expect_err("locked server must reject unauthenticated pair-code");
+    assert!(matches!(err, RemotePairError::Unauthorized), "got {err:?}");
+
+    let unlock = app
+        .request(Method::POST, "/api/password/unlock")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({ "password": PASSWORD }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unlock.status(), StatusCode::NO_CONTENT);
+    timeout(SOON, session_rx.changed())
+        .await
+        .expect("session change should notify promptly")
+        .unwrap();
+
+    let err = proxy
+        .mint_pair_code("cid", "jkt", "chal")
+        .await
+        .expect_err("offline server has no Spotify session");
+    assert!(matches!(err, RemotePairError::NoSession), "got {err:?}");
+
+    // 2. Against a mock remote server returning every mapped status code & checking headers:
+    let next_response = Arc::new(Mutex::new((StatusCode::OK, json!({}))));
+    let seen_headers = Arc::new(Mutex::new(None::<(Option<String>, Option<String>, Option<String>, Option<String>)>));
+
+    let mock_addr = website(Router::new().route(
+        "/api/soloist/pair-code",
+        post({
+            let next_response = Arc::clone(&next_response);
+            let seen_headers = Arc::clone(&seen_headers);
+            move |req: axum::extract::Request| {
+                let next_response = Arc::clone(&next_response);
+                let seen_headers = Arc::clone(&seen_headers);
+                async move {
+                    let h = req.headers();
+                    let get = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+                    *seen_headers.lock().unwrap() = Some((
+                        get("cookie"),
+                        get("origin"),
+                        get("sec-fetch-site"),
+                        get("content-type"),
+                    ));
+                    let (status, body) = next_response.lock().unwrap().clone();
+                    (status, Json(body))
+                }
+            }
+        }),
+    ))
+    .await;
+
+    let mock_proxy = Proxy::new(
+        Url::parse(&format!("http://{mock_addr}")).unwrap(),
+        Arc::clone(&choice),
+    )
+    .unwrap();
+
+    *next_response.lock().unwrap() = (
+        StatusCode::OK,
+        json!({ "username": "alice", "code": "single-use-code" }),
+    );
+    let minted = mock_proxy
+        .mint_pair_code("cid", "jkt", "chal")
+        .await
+        .expect("200 OK should parse MintedPairCode");
+    assert_eq!(
+        minted,
+        MintedPairCode {
+            username: "alice".to_string(),
+            code: "single-use-code".to_string(),
+        }
+    );
+    let (cookie, origin, sec_fetch_site, content_type) = seen_headers.lock().unwrap().clone().unwrap();
+    assert!(cookie.is_some(), "stored remote session cookie should be sent");
+    assert_eq!(origin, None, "must not spoof Origin");
+    assert_eq!(sec_fetch_site, None, "must not spoof Sec-Fetch-Site");
+    assert!(
+        content_type.as_deref().is_some_and(|v| v.starts_with("application/json")),
+        "expected application/json, got {content_type:?}"
+    );
+
+    *next_response.lock().unwrap() = (StatusCode::NOT_FOUND, json!({ "error": "not found" }));
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Unsupported)
+    ));
+
+    *next_response.lock().unwrap() = (StatusCode::METHOD_NOT_ALLOWED, json!({}));
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Unsupported)
+    ));
+
+    *next_response.lock().unwrap() = (
+        StatusCode::TOO_MANY_REQUESTS,
+        json!({ "error": "busy", "code": "rate_limited" }),
+    );
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Rejected("rate_limited"))
+    ));
+
+    *next_response.lock().unwrap() = (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({ "error": "declined", "code": "declined" }),
+    );
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Rejected("declined"))
+    ));
+
+    *next_response.lock().unwrap() = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "error": "not connected", "code": "no_session" }),
+    );
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::NoSession)
+    ));
+
+    // A plain 503 from a reverse proxy (without code == "no_session") is Transient.
+    *next_response.lock().unwrap() = (StatusCode::SERVICE_UNAVAILABLE, json!({}));
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Transient(_))
+    ));
+
+    *next_response.lock().unwrap() = (
+        StatusCode::BAD_GATEWAY,
+        json!({ "error": "failed", "code": "pair_failed" }),
+    );
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Transient(_))
+    ));
+
+    // 403 Forbidden (e.g. forbidden_host / WAF) must NOT spin as Unauthorized waiting for unlock.
+    *next_response.lock().unwrap() = (
+        StatusCode::FORBIDDEN,
+        json!({ "error": "forbidden", "code": "forbidden_host" }),
+    );
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Transient(_))
+    ));
+
+    // Redirects (Proxy disables following redirects) and incomplete 200 payloads are Transient.
+    *next_response.lock().unwrap() = (StatusCode::FOUND, json!({}));
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Transient(_))
+    ));
+
+    *next_response.lock().unwrap() = (
+        StatusCode::OK,
+        json!({ "username": "", "code": "single-use-code" }),
+    );
+    assert!(matches!(
+        mock_proxy.mint_pair_code("cid", "jkt", "chal").await,
+        Err(RemotePairError::Transient(_))
+    ));
+}

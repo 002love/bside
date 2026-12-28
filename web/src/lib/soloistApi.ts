@@ -145,7 +145,7 @@ export function playerSetupProgress(status: SoloistStateSnapshot) {
     const title = 'Finish signing in';
     switch (code) {
       case 'remote_server':
-        return { title, text: `You’re connected to a remote bside server. ${select}`, action: null };
+        return { title, text: `Your remote bside server needs an update for automatic sign-in. ${select}`, action: null };
       case 'rate_limited':
         return { title, text: `Spotify paused automatic sign-in after too many requests. ${select}`, action: null };
       case 'declined':

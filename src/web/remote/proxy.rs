@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{FromRef, OriginalUri, Request, State};
@@ -11,22 +11,28 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use reqwest::redirect::Policy;
+use serde::Serialize;
+use serde_json::Value;
+use tokio::sync::watch;
 use url::Url;
 
 use super::ServerChoice;
+use crate::pictures::PictureStore;
+use crate::soloist::pairing::{BoxFuture, MintedPairCode, RemotePairError, RemotePairingClient};
 use crate::update::UpdateHub;
 use crate::web::autostart::Autostart;
 use crate::web::error::ApiError;
 use crate::web::guard::{RequestGuard, local_request_guard};
 use crate::web::password::{COOKIE_HTTP, COOKIE_HTTPS};
 use crate::web::relay::read_capped;
-use crate::pictures::PictureStore;
 use crate::web::router::app_routes;
 use crate::web::static_files::logo;
 
 /// The same limit as axum has for the bside at the other end.
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 1024 * 1024;
+const MAX_PAIR_RESPONSE_BYTES: usize = 64 * 1024;
+const PAIR_CODE_PATH: &str = "/api/soloist/pair-code";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A new connection takes three times the way to the server, a kept one takes it once. So they
 /// stay open while somebody only listens for a while.
@@ -144,11 +150,36 @@ impl Proxy {
 
     /// Asks for something on behalf of the app itself.
     pub(super) async fn get(&self, path: &str) -> reqwest::Result<reqwest::Response> {
-        let mut request = self.http.get(self.url(path, None));
+        let mut request = self
+            .http
+            .get(self.url(path, None))
+            .header(header::ACCEPT_ENCODING, "identity");
         if let Some(session) = self.choice.session() {
             request = request.header(header::COOKIE, session);
         }
         request.send().await
+    }
+
+    /// Posts JSON on behalf of the app itself. Satisfies the remote server's `RequestGuard`:
+    /// `reqwest` supplies the target `Host`, `Cookie` carries the stored dashboard session, and
+    /// neither `Origin` nor `Sec-Fetch-Site` is sent.
+    pub(super) async fn post_json<T: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &T,
+    ) -> Result<reqwest::Response> {
+        let payload = serde_json::to_vec(body)?;
+        let mut request = self
+            .http
+            .post(self.url(path, None))
+            .header(header::ACCEPT, "application/json")
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(payload);
+        if let Some(session) = self.choice.session() {
+            request = request.header(header::COOKIE, session);
+        }
+        Ok(request.send().await?)
     }
 
     async fn send(
@@ -297,6 +328,87 @@ impl Proxy {
             .replace("{{problem}}", &problem);
         let headers = [(header::CACHE_CONTROL, "no-store")];
         (StatusCode::SERVICE_UNAVAILABLE, headers, Html(page)).into_response()
+    }
+}
+
+#[derive(Serialize)]
+struct PairCodeBody<'a> {
+    client_id: &'a str,
+    jkt: &'a str,
+    challenge: &'a str,
+}
+
+impl RemotePairingClient for Proxy {
+    fn mint_pair_code<'a>(
+        &'a self,
+        client_id: &'a str,
+        jkt: &'a str,
+        challenge: &'a str,
+    ) -> BoxFuture<'a, std::result::Result<MintedPairCode, RemotePairError>> {
+        Box::pin(async move {
+            let response = self
+                .post_json(
+                    PAIR_CODE_PATH,
+                    &PairCodeBody {
+                        client_id,
+                        jkt,
+                        challenge,
+                    },
+                )
+                .await
+                .context("Could not reach the remote server for Soloist pairing")
+                .map_err(RemotePairError::Transient)?;
+
+            let status = response.status();
+            if status.is_success() {
+                let Some(bytes) = read_capped(response, MAX_PAIR_RESPONSE_BYTES).await else {
+                    return Err(RemotePairError::Transient(anyhow::anyhow!(
+                        "Remote server sent an unreadable pairing response"
+                    )));
+                };
+                let minted: MintedPairCode = serde_json::from_slice(&bytes)
+                    .context("Invalid pairing response from remote server")
+                    .map_err(RemotePairError::Transient)?;
+                if minted.username.is_empty() || minted.code.is_empty() {
+                    return Err(RemotePairError::Transient(anyhow::anyhow!(
+                        "Remote server returned an incomplete pairing code"
+                    )));
+                }
+                return Ok(minted);
+            }
+
+            if matches!(status, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED) {
+                return Err(RemotePairError::Unsupported);
+            }
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(RemotePairError::Unauthorized);
+            }
+
+            let code = read_capped(response, MAX_PAIR_RESPONSE_BYTES)
+                .await
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|value| value["code"].as_str().map(str::to_string));
+
+            if status == StatusCode::SERVICE_UNAVAILABLE && code.as_deref() == Some("no_session") {
+                return Err(RemotePairError::NoSession);
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS || code.as_deref() == Some("rate_limited") {
+                return Err(RemotePairError::Rejected("rate_limited"));
+            }
+            if status == StatusCode::UNPROCESSABLE_ENTITY || code.as_deref() == Some("declined") {
+                return Err(RemotePairError::Rejected("declined"));
+            }
+
+            let detail = match code {
+                Some(code) => format!("Remote pairing failed ({status}, code={code})"),
+                None => format!("Remote pairing failed ({status})"),
+            };
+            Err(RemotePairError::Transient(anyhow::anyhow!(detail)))
+        })
+    }
+
+    fn subscribe_session(&self) -> watch::Receiver<u64> {
+        self.choice.subscribe_session()
     }
 }
 
