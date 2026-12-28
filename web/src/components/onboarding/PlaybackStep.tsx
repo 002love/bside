@@ -4,7 +4,11 @@ import { PixelEq } from '@/components/PixelEq';
 import { KeyForm } from '@/components/SoloistKeyForm';
 import { usePlayerState } from '@/headless';
 import { useSoloist } from '@/hooks/useSoloist';
-import { rememberPlaybackOffer, type PlaybackSetup } from '@/lib/playbackSetup';
+import {
+  markPlaybackOfferDone,
+  rememberPlaybackOffer,
+  type PlaybackSetup,
+} from '@/lib/playbackSetup';
 import { isPlayingElsewhere, isPlayerStarting, playerSetupProgress } from '@/lib/soloistApi';
 import { Lead, PrimaryButton, Problem, Step, TEXT_BUTTON_CLASS, WHITE_PILL_CLASS } from './steps';
 
@@ -25,10 +29,14 @@ export function PlaybackStep({
   );
   const pending = typeof request !== 'string';
   useEffect(() => {
-    rememberPlaybackOffer();
+    rememberPlaybackOffer(request);
     clearActionError();
     return clearActionError;
-  }, [clearActionError]);
+  }, [request, clearActionError]);
+
+  useEffect(() => {
+    if (status?.has_key) markPlaybackOfferDone();
+  }, [status?.has_key]);
 
   if (!status) return null;
   const needsKey = !status.has_key || status.phase === 'needs_key';
@@ -46,7 +54,9 @@ export function PlaybackStep({
           ? 'Continue without playing'
           : 'Continue in background'
         : stage === 'offer' && needsKey
-          ? 'Maybe later'
+          ? request === 'remind'
+            ? 'Don’t ask again'
+            : 'Maybe later'
           : pending
             ? 'Cancel playback'
             : 'Skip for now'}

@@ -23,7 +23,9 @@ pub async fn pass_on_notices(
 ) {
     let listen = async {
         let mut wait = FIRST_RETRY;
+        let mut session_rx = proxy.choice().subscribe_session();
         loop {
+            let _ = *session_rx.borrow_and_update();
             match proxy.get(STREAM_PATH).await {
                 Ok(answer) if answer.status().is_success() => {
                     wait = FIRST_RETRY;
@@ -31,7 +33,7 @@ pub async fn pass_on_notices(
                 }
                 Ok(answer) if answer.status() == StatusCode::UNAUTHORIZED => {
                     // Nothing to do before the person has entered the password.
-                    let _ = tokio::time::timeout(LAST_RETRY, proxy.choice().session_changed()).await;
+                    let _ = tokio::time::timeout(LAST_RETRY, session_rx.changed()).await;
                     continue;
                 }
                 _ => {}

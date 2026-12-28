@@ -61,9 +61,9 @@ use super::api::query::ReadPool;
 use super::api::server::{api_server_connect, api_server_disconnect, api_server_status};
 use super::api::social::{api_social, api_social_network};
 use super::api::soloist::{
-    api_soloist_activate, api_soloist_devices, api_soloist_open_dashboard, api_soloist_remove_key,
-    api_soloist_repair, api_soloist_save_key, api_soloist_settings, api_soloist_status,
-    api_soloist_update,
+    api_soloist_activate, api_soloist_devices, api_soloist_open_dashboard, api_soloist_pair_code,
+    api_soloist_remove_key, api_soloist_repair, api_soloist_save_key, api_soloist_settings,
+    api_soloist_status, api_soloist_update,
 };
 use super::api::stats::{
     api_changes, api_contexts, api_feed, api_friends, api_history, api_overlap, api_overlap_bridge,
@@ -122,6 +122,7 @@ pub(super) struct AppState {
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
     pub(super) library: Arc<LibraryHub>,
     pub(super) dj: Arc<DjHub>,
+    pub(super) http: reqwest::Client,
 }
 
 impl FromRef<AppState> for Arc<UpdateHub> {
@@ -336,6 +337,10 @@ pub fn build_router_with_options(
     let pictures = options
         .pictures
         .unwrap_or_else(|| PictureStore::beside(&db_path));
+    let http = reqwest::Client::builder()
+        .user_agent(format!("bside/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
     let state = AppState {
         readers: Arc::new(ReadPool::new(&db_path)),
         db_path: Arc::new(db_path),
@@ -360,6 +365,7 @@ pub fn build_router_with_options(
         pending_auth: Arc::new(Mutex::new(None)),
         library: Arc::new(library),
         dj: Arc::new(dj),
+        http,
     };
     if let Some(shutdown) = options.relay_until {
         tokio::spawn(relay::client::publish(state.clone(), shutdown.clone()));
@@ -532,6 +538,7 @@ pub fn build_router_with_options(
         .route("/embeds/preview/stats.svg", get(preview_stats_svg))
         .route("/embeds/preview/overlay", get(preview_overlay_html))
         .route("/embeds/preview/stream", get(preview_player_stream))
+        .route("/soloist/pair-code", post(api_soloist_pair_code))
         .merge(app_routes())
         .fallback(api_not_found)
         .layer(axum::middleware::from_fn_with_state(

@@ -72,6 +72,10 @@ const PAIRED_WITHIN: Duration = Duration::from_secs(8);
 const PAIR_INPUT_WAIT: Duration = Duration::from_secs(10);
 /// A slow network must not multiply the full request timeout by the number of retries.
 const PAIR_ATTEMPT_BUDGET: Duration = Duration::from_secs(25);
+const REMOTE_NO_SESSION_POLL_FAST: Duration = Duration::from_millis(500);
+const REMOTE_NO_SESSION_POLL_SLOW: Duration = Duration::from_secs(1);
+const REMOTE_NO_SESSION_POLL_MAX: Duration = Duration::from_secs(15);
+const REMOTE_AUTH_RECHECK: Duration = Duration::from_secs(15);
 /// The demo starts over when the last visitor left it alone for this long.
 const DEMO_STARTS_OVER_AFTER: Duration = Duration::from_secs(30 * 60);
 /// How much room the songs may take, in MB.
@@ -309,6 +313,7 @@ pub struct SoloistManager {
     state_tx: watch::Sender<SoloistStateSnapshot>,
     session: RwLock<Option<Session>>,
     player_hub: RwLock<Option<Arc<PlayerHub>>>,
+    remote_pairer: RwLock<Option<Arc<dyn pairing::RemotePairingClient>>>,
     client: LocalClient,
     runtime: Mutex<RuntimeSlot>,
     /// Serializes lifecycle transitions (`save_key`, `remove_key`, `update_settings`, `re_pair`, `shutdown`).
@@ -399,6 +404,7 @@ impl SoloistManager {
             state_tx,
             session: RwLock::new(None),
             player_hub: RwLock::new(None),
+            remote_pairer: RwLock::new(None),
             client: LocalClient::default(),
             runtime: Mutex::default(),
             lifecycle: Mutex::new(()),
@@ -579,6 +585,13 @@ impl SoloistManager {
 
     pub async fn attach_player_hub(self: &Arc<Self>, player: Arc<PlayerHub>) {
         *self.player_hub.write().await = Some(player);
+    }
+
+    pub(crate) async fn attach_remote_pairer(
+        &self,
+        pairer: Arc<dyn pairing::RemotePairingClient>,
+    ) {
+        *self.remote_pairer.write().await = Some(pairer);
     }
 
     /// `None` while there is no connection to Spotify. Signing out is `sign_out`.
@@ -1876,7 +1889,10 @@ impl SoloistManager {
         let sign_in = |session: Session, port| async move {
             pairing::auto_pair(&self.http, &session, port, name).await
         };
-        let pairing = self.pair_player(&zc_rx, &sign_in);
+        let remote_sign_in = |remote: Arc<dyn pairing::RemotePairingClient>, port| async move {
+            pairing::auto_pair_remote(port, name, remote.as_ref()).await
+        };
+        let pairing = self.pair_player_with(&zc_rx, &sign_in, &remote_sign_in);
         tokio::pin!(pairing);
         let auth_started = Instant::now();
         let mut auth_poll = tokio::time::interval(Duration::from_secs(1));
@@ -2157,7 +2173,7 @@ impl SoloistManager {
                         if became_logged_in {
                             needs_pairing = false;
                             waiting_for_id = known_device_id.is_none().then(Instant::now);
-                            pairing.set(self.pair_player(&zc_rx, &sign_in));
+                            pairing.set(self.pair_player_with(&zc_rx, &sign_in, &remote_sign_in));
                             if let Some(dev_id) = known_device_id {
                                 self.client.set_device_id(Some(dev_id.clone()));
                                 if will_reclaim {
@@ -2256,26 +2272,67 @@ impl SoloistManager {
 
     /// Polled alongside the socket only after an explicit signed-out auth_state.
     /// The local listener and the Spotify session can come up in either order.
+    #[cfg(test)]
     async fn pair_player<F: Future<Output = Result<()>>>(
         &self,
         port: &watch::Receiver<Option<u16>>,
         sign_in: &impl Fn(Session, u16) -> F,
     ) -> ! {
+        let remote_sign_in = |remote: Arc<dyn pairing::RemotePairingClient>, port| async move {
+            pairing::auto_pair_remote(port, "bside", remote.as_ref()).await
+        };
+        self.pair_player_with(port, sign_in, &remote_sign_in).await
+    }
+
+    async fn pair_player_with<
+        F: Future<Output = Result<()>>,
+        RF: Future<Output = std::result::Result<(), pairing::RemotePairError>>,
+    >(
+        &self,
+        port: &watch::Receiver<Option<u16>>,
+        sign_in: &impl Fn(Session, u16) -> F,
+        remote_sign_in: &impl Fn(Arc<dyn pairing::RemotePairingClient>, u16) -> RF,
+    ) -> ! {
         loop {
             tokio::select! {
                 biased;
                 _ = self.retry_pair.notified() => {},
-                _ = self.try_pairing(port, sign_in) => self.retry_pair.notified().await,
+                _ = self.try_pairing_with(port, sign_in, remote_sign_in) => {
+                    self.retry_pair.notified().await
+                }
             }
             self.set_pairing(0, None).await;
         }
     }
 
+    #[cfg(test)]
     async fn try_pairing<F: Future<Output = Result<()>>>(
         &self,
         port: &watch::Receiver<Option<u16>>,
         sign_in: &impl Fn(Session, u16) -> F,
     ) {
+        let remote_sign_in = |remote: Arc<dyn pairing::RemotePairingClient>, port| async move {
+            pairing::auto_pair_remote(port, "bside", remote.as_ref()).await
+        };
+        self.try_pairing_with(port, sign_in, &remote_sign_in).await;
+    }
+
+    async fn try_pairing_with<
+        F: Future<Output = Result<()>>,
+        RF: Future<Output = std::result::Result<(), pairing::RemotePairError>>,
+    >(
+        &self,
+        port: &watch::Receiver<Option<u16>>,
+        sign_in: &impl Fn(Session, u16) -> F,
+        remote_sign_in: &impl Fn(Arc<dyn pairing::RemotePairingClient>, u16) -> RF,
+    ) {
+        if self.remote_server
+            && let Some(remote) = self.remote_pairer.read().await.clone()
+        {
+            self.try_pairing_remote(port, remote, remote_sign_in).await;
+            return;
+        }
+
         let mut fallback = None;
         let mut waiting = tokio::time::Instant::now();
         let mut deadline = None;
@@ -2290,7 +2347,7 @@ impl SoloistManager {
             let zc = *port.borrow();
             let (Some(port), Some(session)) = (zc, session) else {
                 if self.remote_server && zc.is_some() {
-                    // The Spotify session stays on the server. Retrying locally cannot use it.
+                    // The Spotify session stays on the server and no remote pairer is attached.
                     self.set_pairing(0, Some("remote_server")).await;
                     return;
                 }
@@ -2344,6 +2401,160 @@ impl SoloistManager {
         self.set_pairing(0, Some("unconfirmed")).await;
     }
 
+    async fn try_pairing_remote<
+        RF: Future<Output = std::result::Result<(), pairing::RemotePairError>>,
+    >(
+        &self,
+        port: &watch::Receiver<Option<u16>>,
+        remote: Arc<dyn pairing::RemotePairingClient>,
+        remote_sign_in: &impl Fn(Arc<dyn pairing::RemotePairingClient>, u16) -> RF,
+    ) {
+        let mut fallback: Option<&'static str> = None;
+        let mut waiting = tokio::time::Instant::now();
+        let mut deadline: Option<tokio::time::Instant> = None;
+        let mut tries: u8 = 0;
+        let mut no_session_poll = REMOTE_NO_SESSION_POLL_SLOW;
+        let mut session_rx = remote.subscribe_session();
+
+        loop {
+            let Some(zc_port) = *port.borrow() else {
+                if waiting.elapsed() >= PAIR_INPUT_WAIT && fallback != Some("no_listener") {
+                    self.note("Waiting for player sign-in: no_listener");
+                    self.set_pairing(0, Some("no_listener")).await;
+                    fallback = Some("no_listener");
+                }
+                tokio::time::sleep(Duration::from_millis(if fallback.is_some() { 1000 } else { 200 })).await;
+                continue;
+            };
+
+            if fallback == Some("no_listener") {
+                fallback = None;
+                waiting = tokio::time::Instant::now();
+                self.set_pairing(0, None).await;
+            }
+
+            // Snapshot the remote dashboard session revision BEFORE sending the request so an
+            // unlock arriving concurrently with a 401 response still wakes us immediately.
+            let _ = *session_rx.borrow_and_update();
+
+            if tries > 0 {
+                self.set_pairing(tries + 1, None).await;
+            }
+
+            let started = tokio::time::Instant::now();
+            let until = deadline.unwrap_or(started + PAIR_ATTEMPT_BUDGET);
+
+            match tokio::time::timeout_at(until, remote_sign_in(Arc::clone(&remote), zc_port)).await {
+                Err(_) => {
+                    self.note("Timed out signing the player in automatically.");
+                    break;
+                }
+                Ok(Ok(())) => {
+                    fallback = None;
+                    tries += 1;
+                    let until = *deadline.get_or_insert(started + PAIR_ATTEMPT_BUDGET);
+                    self.set_pairing(tries, None).await;
+                    // addUser accepted the request. Only auth_state confirms the login.
+                    tokio::time::sleep_until(
+                        until.min(tokio::time::Instant::now() + PAIRED_WITHIN),
+                    )
+                    .await;
+                    self.note("The player accepted sign-in but has not confirmed it.");
+                }
+                Ok(Err(pairing::RemotePairError::Unsupported)) => {
+                    self.note("Remote server does not support automatic player pairing.");
+                    self.set_pairing(0, Some("remote_server")).await;
+                    return;
+                }
+                Ok(Err(pairing::RemotePairError::Rejected(reason))) => {
+                    self.note(&format!("Remote pairing rejected by Spotify: {reason}"));
+                    self.set_pairing(0, Some(reason)).await;
+                    return;
+                }
+                Ok(Err(pairing::RemotePairError::Unauthorized)) => {
+                    if tries > 0 {
+                        tries = 0;
+                        deadline = None;
+                        waiting = tokio::time::Instant::now();
+                        self.set_pairing(0, None).await;
+                    }
+                    let wait_until = waiting + PAIR_INPUT_WAIT;
+                    if fallback.is_none() && tokio::time::Instant::now() < wait_until {
+                        tokio::select! {
+                            () = wait_for_session_change(&mut session_rx) => {
+                                waiting = tokio::time::Instant::now();
+                                continue;
+                            }
+                            _ = tokio::time::sleep_until(wait_until) => {}
+                        }
+                    }
+                    if fallback != Some("no_session") && waiting.elapsed() >= PAIR_INPUT_WAIT {
+                        self.note("Waiting for player sign-in: no_session");
+                        self.set_pairing(0, Some("no_session")).await;
+                        fallback = Some("no_session");
+                    }
+                    tokio::select! {
+                        () = wait_for_session_change(&mut session_rx) => {
+                            waiting = tokio::time::Instant::now();
+                        }
+                        _ = tokio::time::sleep(REMOTE_AUTH_RECHECK) => {}
+                    }
+                    continue;
+                }
+                Ok(Err(pairing::RemotePairError::NoSession)) => {
+                    if tries > 0 {
+                        tries = 0;
+                        deadline = None;
+                        waiting = tokio::time::Instant::now();
+                        no_session_poll = REMOTE_NO_SESSION_POLL_SLOW;
+                        self.set_pairing(0, None).await;
+                    }
+                    if waiting.elapsed() >= PAIR_INPUT_WAIT && fallback != Some("no_session") {
+                        self.note("Waiting for player sign-in: no_session");
+                        self.set_pairing(0, Some("no_session")).await;
+                        fallback = Some("no_session");
+                        no_session_poll = REMOTE_NO_SESSION_POLL_SLOW;
+                    }
+                    let poll = if fallback.is_some() {
+                        let current = no_session_poll;
+                        no_session_poll = (no_session_poll * 2).min(REMOTE_NO_SESSION_POLL_MAX);
+                        current
+                    } else {
+                        REMOTE_NO_SESSION_POLL_FAST
+                    };
+                    tokio::time::sleep(poll).await;
+                    continue;
+                }
+                Ok(Err(pairing::RemotePairError::Transient(err))) => {
+                    fallback = None;
+                    no_session_poll = REMOTE_NO_SESSION_POLL_SLOW;
+                    tries += 1;
+                    let until = *deadline.get_or_insert(started + PAIR_ATTEMPT_BUDGET);
+                    self.set_pairing(tries, None).await;
+                    self.note(&format!(
+                        "Could not pair the player via remote server (attempt {tries}): {err:#}"
+                    ));
+                    let delay = Duration::from_secs(tries.into());
+                    if tries == 3 || tokio::time::Instant::now() + delay >= until {
+                        break;
+                    }
+                    tokio::time::sleep(delay).await;
+                    waiting = tokio::time::Instant::now();
+                    continue;
+                }
+            }
+
+            let until = deadline.expect("set on Ok(Ok(()))");
+            let delay = Duration::from_secs(tries.into());
+            if tries == 3 || tokio::time::Instant::now() + delay >= until {
+                break;
+            }
+            tokio::time::sleep(delay).await;
+            waiting = tokio::time::Instant::now();
+        }
+        self.set_pairing(0, Some("unconfirmed")).await;
+    }
+
     async fn set_pairing(&self, attempt: u8, reason: Option<&str>) {
         self.mutate(|s| {
             if s.phase == SoloistPhase::Pairing {
@@ -2360,6 +2571,12 @@ impl SoloistManager {
             return;
         };
         hub.apply_soloist_snapshot(snap).await;
+    }
+}
+
+async fn wait_for_session_change(rx: &mut watch::Receiver<u64>) {
+    if rx.changed().await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -3371,6 +3588,365 @@ mod tests {
         assert_eq!(*commands.lock().unwrap(), ["play"]);
 
         server.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    type RemotePairOutcome = std::result::Result<(), pairing::RemotePairError>;
+
+    struct ScriptedRemotePairer {
+        session_tx: watch::Sender<u64>,
+        calls: AtomicU64,
+        outcomes: std::sync::Mutex<VecDeque<RemotePairOutcome>>,
+        default_outcome: std::sync::Mutex<Option<fn() -> RemotePairOutcome>>,
+    }
+
+    impl ScriptedRemotePairer {
+        fn new(outcomes: Vec<RemotePairOutcome>) -> Arc<Self> {
+            Arc::new(Self {
+                session_tx: watch::channel(0).0,
+                calls: AtomicU64::new(0),
+                outcomes: std::sync::Mutex::new(outcomes.into()),
+                default_outcome: std::sync::Mutex::new(None),
+            })
+        }
+
+        fn with_default(
+            outcomes: Vec<RemotePairOutcome>,
+            default_outcome: fn() -> RemotePairOutcome,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                session_tx: watch::channel(0).0,
+                calls: AtomicU64::new(0),
+                outcomes: std::sync::Mutex::new(outcomes.into()),
+                default_outcome: std::sync::Mutex::new(Some(default_outcome)),
+            })
+        }
+
+        fn push(&self, outcome: RemotePairOutcome) {
+            self.outcomes.lock().unwrap().push_back(outcome);
+        }
+
+        fn set_default(&self, f: fn() -> RemotePairOutcome) {
+            *self.default_outcome.lock().unwrap() = Some(f);
+        }
+
+        fn notify_session_changed(&self) {
+            self.session_tx.send_modify(|v| *v += 1);
+        }
+
+        fn next(&self) -> RemotePairOutcome {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(next) = self.outcomes.lock().unwrap().pop_front() {
+                return next;
+            }
+            if let Some(f) = *self.default_outcome.lock().unwrap() {
+                return f();
+            }
+            Ok(())
+        }
+    }
+
+    impl pairing::RemotePairingClient for ScriptedRemotePairer {
+        fn mint_pair_code<'a>(
+            &'a self,
+            _client_id: &'a str,
+            _jkt: &'a str,
+            _challenge: &'a str,
+        ) -> pairing::BoxFuture<'a, std::result::Result<pairing::MintedPairCode, pairing::RemotePairError>>
+        {
+            let res = self.next().map(|()| pairing::MintedPairCode {
+                username: "alice".to_string(),
+                code: "code-123".to_string(),
+            });
+            Box::pin(async move { res })
+        }
+
+        fn subscribe_session(&self) -> watch::Receiver<u64> {
+            self.session_tx.subscribe()
+        }
+    }
+
+    async fn remote_manager_in_pairing(
+        pairer: Arc<ScriptedRemotePairer>,
+    ) -> (PathBuf, Arc<SoloistManager>) {
+        let (dir, _) = turned_off_with_a_key();
+        let manager = SoloistManager::for_desktop(dir.clone(), dir.join("history.db"), true);
+        manager
+            .attach_remote_pairer(Arc::clone(&pairer) as Arc<dyn pairing::RemotePairingClient>)
+            .await;
+        manager
+            .mutate(|s| {
+                s.phase = SoloistPhase::Pairing;
+                s.pairing_mode = Some("auto".into());
+                s.pairing_attempt = 0;
+            })
+            .await;
+        (dir, manager)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_succeeds_after_transient_failure() {
+        let pairer = ScriptedRemotePairer::new(vec![
+            Err(pairing::RemotePairError::Transient(anyhow::anyhow!("network blip"))),
+            Ok(()),
+        ]);
+        let (dir, manager) = remote_manager_in_pairing(Arc::clone(&pairer)).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+
+        let task = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move {
+                manager
+                    .pair_player_with(
+                        &rx,
+                        &|_, _| async { panic!("local session must not be used in remote mode") },
+                        &|remote, port| async move {
+                            assert_eq!(port, 1234);
+                            remote.mint_pair_code("cid", "jkt", "chal").await.map(|_| ())
+                        },
+                    )
+                    .await;
+            }
+        });
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(pairer.calls.load(Ordering::SeqCst), 2);
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_attempt, 2);
+        assert_eq!(snap.pairing_mode.as_deref(), Some("auto"));
+
+        task.abort();
+        let _ = task.await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_falls_back_immediately_on_404_unsupported() {
+        let pairer = ScriptedRemotePairer::new(vec![Err(pairing::RemotePairError::Unsupported)]);
+        let (dir, manager) = remote_manager_in_pairing(Arc::clone(&pairer)).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+        let start = tokio::time::Instant::now();
+
+        manager
+            .try_pairing_with(
+                &rx,
+                &|_, _| async { panic!("local session") },
+                &|remote, _| async move {
+                    remote.mint_pair_code("cid", "jkt", "chal").await.map(|_| ())
+                },
+            )
+            .await;
+
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(pairer.calls.load(Ordering::SeqCst), 1);
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(snap.error_code.as_deref(), Some("remote_server"));
+
+        // Unsupported remote server stays non-retriable.
+        let after_retry = manager.retry_pairing().await;
+        assert_eq!(after_retry.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(after_retry.error_code.as_deref(), Some("remote_server"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_waits_for_remote_no_session_and_recovers() {
+        let pairer = ScriptedRemotePairer::with_default(vec![], || {
+            Err(pairing::RemotePairError::NoSession)
+        });
+        let (dir, manager) = remote_manager_in_pairing(Arc::clone(&pairer)).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+
+        let task = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move {
+                manager
+                    .pair_player_with(
+                        &rx,
+                        &|_, _| async { panic!("local session") },
+                        &|remote, _| async move {
+                            remote.mint_pair_code("cid", "jkt", "chal").await.map(|_| ())
+                        },
+                    )
+                    .await;
+            }
+        });
+
+        // Before PAIR_INPUT_WAIT: still auto with attempt 0.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("auto"));
+        assert_eq!(snap.pairing_attempt, 0);
+
+        // After PAIR_INPUT_WAIT: transitions to manual + no_session while still polling.
+        tokio::time::sleep(PAIR_INPUT_WAIT).await;
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(snap.error_code.as_deref(), Some("no_session"));
+        assert_eq!(snap.pairing_attempt, 0);
+
+        // Remote server connects to Spotify -> pairing recovers automatically without Retry.
+        pairer.set_default(|| Ok(()));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("auto"));
+        assert_eq!(snap.error_code, None);
+        assert_eq!(snap.pairing_attempt, 1);
+
+        task.abort();
+        let _ = task.await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_waits_for_dashboard_unlock_and_resumes_immediately() {
+        let pairer = ScriptedRemotePairer::with_default(vec![], || {
+            Err(pairing::RemotePairError::Unauthorized)
+        });
+        let (dir, manager) = remote_manager_in_pairing(Arc::clone(&pairer)).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+
+        let task = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move {
+                manager
+                    .pair_player_with(
+                        &rx,
+                        &|_, _| async { panic!("local session") },
+                        &|remote, _| async move {
+                            remote.mint_pair_code("cid", "jkt", "chal").await.map(|_| ())
+                        },
+                    )
+                    .await;
+            }
+        });
+
+        // One initial 401, then waits cleanly without spamming requests while locked.
+        tokio::time::sleep(PAIR_INPUT_WAIT + Duration::from_secs(1)).await;
+        assert_eq!(pairer.calls.load(Ordering::SeqCst), 1);
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(snap.error_code.as_deref(), Some("no_session"));
+
+        // User unlocks the remote dashboard -> session_changed wakes pairing immediately.
+        pairer.set_default(|| Ok(()));
+        pairer.notify_session_changed();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(pairer.calls.load(Ordering::SeqCst), 2);
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("auto"));
+        assert_eq!(snap.error_code, None);
+        assert_eq!(snap.pairing_attempt, 1);
+
+        task.abort();
+        let _ = task.await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_stops_on_rate_limited_and_declined() {
+        for reason in ["rate_limited", "declined"] {
+            let pairer =
+                ScriptedRemotePairer::new(vec![Err(pairing::RemotePairError::Rejected(reason))]);
+            let (dir, manager) = remote_manager_in_pairing(Arc::clone(&pairer)).await;
+            let (_tx, rx) = watch::channel(Some(1234));
+
+            manager
+                .try_pairing_with(
+                    &rx,
+                    &|_, _| async { panic!("local session") },
+                    &|remote, _| async move {
+                        remote.mint_pair_code("cid", "jkt", "chal").await.map(|_| ())
+                    },
+                )
+                .await;
+
+            assert_eq!(pairer.calls.load(Ordering::SeqCst), 1);
+            let snap = manager.snapshot().await;
+            assert_eq!(snap.pairing_mode.as_deref(), Some("manual"));
+            assert_eq!(snap.error_code.as_deref(), Some(reason));
+
+            let after_retry = manager.retry_pairing().await;
+            assert_eq!(after_retry.pairing_mode.as_deref(), Some("manual"));
+            assert_eq!(after_retry.error_code.as_deref(), Some(reason));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_retries_transient_errors_and_supports_manual_retry() {
+        let pairer = ScriptedRemotePairer::new(vec![
+            Err(pairing::RemotePairError::Transient(anyhow::anyhow!("err 1"))),
+            Err(pairing::RemotePairError::Transient(anyhow::anyhow!("err 2"))),
+            Err(pairing::RemotePairError::Transient(anyhow::anyhow!("err 3"))),
+        ]);
+        let (dir, manager) = remote_manager_in_pairing(Arc::clone(&pairer)).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+
+        let task = tokio::spawn({
+            let manager = Arc::clone(&manager);
+            async move {
+                manager
+                    .pair_player_with(
+                        &rx,
+                        &|_, _| async { panic!("local session") },
+                        &|remote, _| async move {
+                            remote.mint_pair_code("cid", "jkt", "chal").await.map(|_| ())
+                        },
+                    )
+                    .await;
+            }
+        });
+
+        // 3 attempts (0s, +1s, +2s) -> manual + unconfirmed.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(pairer.calls.load(Ordering::SeqCst), 3);
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(snap.error_code.as_deref(), Some("unconfirmed"));
+
+        // Clicking "Try again" works in remote mode when the error was transient.
+        pairer.push(Ok(()));
+        let after = manager.retry_pairing().await;
+        assert_eq!(after.pairing_mode.as_deref(), Some("auto"));
+        assert_eq!(after.error_code, None);
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(pairer.calls.load(Ordering::SeqCst), 4);
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("auto"));
+        assert_eq!(snap.pairing_attempt, 1);
+
+        task.abort();
+        let _ = task.await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_pairing_slow_request_respects_single_budget() {
+        let pairer = ScriptedRemotePairer::new(vec![]);
+        let (dir, manager) = remote_manager_in_pairing(pairer).await;
+        let (_tx, rx) = watch::channel(Some(1234));
+        let started = tokio::time::Instant::now();
+
+        manager
+            .try_pairing_with(
+                &rx,
+                &|_, _| async { panic!("local session") },
+                &|_, _| async {
+                    tokio::time::sleep(Duration::from_secs(16)).await;
+                    Err(pairing::RemotePairError::Transient(anyhow::anyhow!(
+                        "slow upstream"
+                    )))
+                },
+            )
+            .await;
+
+        assert!(started.elapsed() <= PAIR_ATTEMPT_BUDGET + Duration::from_millis(5));
+        let snap = manager.snapshot().await;
+        assert_eq!(snap.pairing_mode.as_deref(), Some("manual"));
+        assert_eq!(snap.error_code.as_deref(), Some("unconfirmed"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
