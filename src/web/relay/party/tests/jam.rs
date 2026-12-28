@@ -164,7 +164,9 @@ fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
         queue_next: sim
             .upcoming
             .iter()
-            .map(|uri| PlayerQueueItem {
+            .enumerate()
+            .map(|(index, uri)| PlayerQueueItem {
+                is_queued: index < sim.queued,
                 uri: uri.clone(),
                 name: format!("Song {}", number(uri)),
                 artist_name: "Someone".to_string(),

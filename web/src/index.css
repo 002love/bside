@@ -876,6 +876,14 @@
   --ink-muted: rgba(255, 255, 255, 0.6);
 }
 
+/* The fullscreen queue stays quiet until a row is being used. */
+@media (hover: hover) {
+  .now-side [data-queue] [data-row]:not(:hover, :focus-within) [data-row-save],
+  .now-side[data-quiet] [data-queue] :is([data-row-save], [data-row-drag]) {
+    opacity: 0;
+  }
+}
+
 /* The songs go out at the edges instead of being cut off. */
 .now-side .side-scroll {
   scrollbar-width: none;

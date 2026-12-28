@@ -336,7 +336,7 @@ fn songs_of_mix(player: &PlayerSnapshot) -> Vec<Song> {
         .iter()
         .filter(|track| player.source != TrackSource::Queue && is_song(&track.uri))
         .map(song_of_track);
-    let next = player.queue_next.iter().skip(player.queued);
+    let next = player.queue_next.iter().filter(|item| !item.is_queued);
     let next = next.map(|item| (is_song(&item.uri), item));
     let has_current = current.clone().next().is_some();
     current
@@ -515,6 +515,7 @@ pub(super) mod tests {
     fn what_somebody_queued_is_not_from_the_dj() {
         let mut player = playing(dj("two", None, true), &["a", "mine", "b", "clip:b"]);
         player.queued = 1;
+        player.queue_next[0].is_queued = true;
         let mut answer = Answer::to(dj("one", None, false));
         answer.read(&player);
         assert_eq!(names(&answer), ["a", "b"]);

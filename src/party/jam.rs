@@ -303,7 +303,7 @@ impl Jam {
         snap: &PlayerSnapshot,
         is_same_track: bool,
     ) -> bool {
-        let queued: Vec<String> = snap.queued().iter().map(|t| t.uri.clone()).collect();
+        let queued: Vec<String> = snap.queued().map(|t| t.uri.clone()).collect();
         let is_same_device =
             snap.active_device_id.is_some() && self.device == snap.active_device_id;
         // A long queue is not shown to the end, so songs at the end can also come and go.
@@ -462,7 +462,7 @@ impl PartyInner {
             });
         let mut upcoming: Vec<PlayerQueueItem> = waiting.collect();
         // What Spotify has queued is among those already, unless it was removed here.
-        for track in snap.queue_next.iter().skip(snap.queued) {
+        for track in snap.queue_next.iter().filter(|item| !item.is_queued) {
             if !upcoming.iter().any(|item| item.uri == track.uri) {
                 upcoming.push(track.clone());
             }
@@ -992,7 +992,7 @@ impl PartyManager {
                     if snap.repeat_mode == RepeatMode::Track {
                         command(PlayerCommand::StopRepeatingTrack).await?;
                     }
-                    if snap.queued().iter().any(|track| track.uri == uri) {
+                    if snap.queued().any(|track| track.uri == uri) {
                         return Ok(());
                     }
                     self.adapter
@@ -1171,6 +1171,7 @@ mod tests {
         let mut snap = playing(track, position_ms, "Planned", now_ms);
         let planned = snap.queue_next[0].clone();
         let queued_songs = queued.iter().map(|name| PlayerQueueItem {
+            is_queued: true,
             uri: uri(name),
             name: name.to_string(),
             ..planned.clone()

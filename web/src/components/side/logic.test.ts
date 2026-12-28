@@ -52,19 +52,26 @@ const names = (songs: QueuedSong[]) => songs.map((song) => song.name);
 const adders = (songs: QueuedSong[]) => songs.map((song) => song.addedBy?.name ?? null);
 
 describe('the queue', () => {
-  it('keeps what somebody added apart from what follows by itself', () => {
-    const none = queueParts(NOTHING);
-    expect(names(none.added)).toEqual([]);
-    expect(names(none.next)).toEqual(['a', 'b', 'c']);
-
-    const two = queueParts({ ...NOTHING, queued: 2 });
-    expect(names(two.added)).toEqual(['a', 'b']);
-    expect(names(two.next)).toEqual(['c']);
-    expect(two.isShared).toBe(false);
+  it('keeps playback order and identifies a manual copy anywhere in it', () => {
+    const { songs, isShared } = queueParts({
+      ...NOTHING,
+      queued: 1,
+      queueNext: [
+        { ...item('a'), is_queued: false },
+        { ...item('a'), is_queued: true, queue_id: 'q1' },
+        item('b'),
+      ],
+      requests: [request(1, 'a', 'Robin')],
+    });
+    expect(names(songs)).toEqual(['a', 'a', 'b']);
+    expect(songs.map((song) => song.isQueued)).toEqual([false, true, false]);
+    expect(adders(songs)).toEqual([null, 'Robin', null]);
+    expect(songs.map((song) => song.removal)).toEqual([null, { queueId: 'q1' }, null]);
+    expect(isShared).toBe(false);
   });
 
   it('knows which guest of the party added a song', () => {
-    const { added, next } = queueParts({
+    const { songs } = queueParts({
       ...NOTHING,
       queueNext: [item('a'), item('b'), item('a'), item('c'), item('d')],
       queued: 4,
@@ -76,21 +83,19 @@ describe('the queue', () => {
       ],
       avatarMap: { first: { imageUrl: 'friend.jpg' } } as unknown as AvatarMap,
     });
-    expect(adders(added)).toEqual(['First', null, 'Second', null]);
-    expect(added[0].addedBy!.imageUrl).toBeNull();
-    // It comes from the playlist too, which nobody added.
-    expect(adders(next)).toEqual([null]);
+    expect(adders(songs)).toEqual(['First', null, 'Second', null, null]);
+    expect(songs[0].addedBy!.imageUrl).toBeNull();
   });
 
   it('knows what Smart Shuffle put between the songs of the playlist', () => {
     const queueNext = [item('a'), { ...item('b'), is_pick: true }, item('c')];
-    const { next } = queueParts({ ...NOTHING, queueNext });
-    expect(next.map((song) => song.isPick)).toEqual([false, true, false]);
+    const { songs } = queueParts({ ...NOTHING, queueNext });
+    expect(songs.map((song) => song.isPick)).toEqual([false, true, false]);
   });
 
   it('gives every song a key that stays when the ones before it are gone', () => {
     const keys = (queue: string[]) =>
-      queueParts({ ...NOTHING, queueNext: queue.map(item) }).next.map((song) => song.key);
+      queueParts({ ...NOTHING, queueNext: queue.map(item) }).songs.map((song) => song.key);
     const [, second, third] = keys(['x', 'a', 'b', 'a']);
     expect(keys(['a', 'b', 'a']).slice(0, 2)).toEqual([second, third]);
     expect(new Set(keys(['a', 'b', 'a'])).size).toBe(3);
@@ -100,9 +105,8 @@ describe('the queue', () => {
     const avatarMap = { [SELF]: { imageUrl: 'me.jpg' } } as unknown as AvatarMap;
     const shared = queueParts({ ...NOTHING, jam: JAM, avatarMap });
     expect(shared.isShared).toBe(true);
-    expect(names(shared.added)).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
-    expect(shared.next).toEqual([]);
-    expect(shared.added.map((song) => song.addedBy)).toEqual([
+    expect(names(shared.songs)).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
+    expect(shared.songs.map((song) => song.addedBy)).toEqual([
       { name: 'Maya', imageUrl: 'maya.jpg' },
       { name: 'Robin', imageUrl: 'me.jpg' },
       { name: 'Sam', imageUrl: null },
@@ -111,34 +115,35 @@ describe('the queue', () => {
 
     // Everybody takes out their own songs, and whoever has the say takes out any.
     const canGo = (jam: JamState) =>
-      queueParts({ ...NOTHING, jam }).added.filter((song) => song.removal).map((song) => song.name);
+      queueParts({ ...NOTHING, jam }).songs.filter((song) => song.removal).map((song) => song.name);
     expect(canGo(JAM)).toEqual(['jam2']);
     expect(canGo({ ...JAM, can_control: true })).toHaveLength(4);
 
     // Only whoever has the say can reorder the Jam queue.
     const canMove = (jam: JamState) =>
-      queueParts({ ...NOTHING, jam }).added.filter((song) => song.move).map((song) => song.name);
+      queueParts({ ...NOTHING, jam }).songs.filter((song) => song.move).map((song) => song.name);
     expect(canMove(JAM)).toEqual([]);
     expect(canMove({ ...JAM, can_control: true })).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
 
     const left = queueParts({ ...NOTHING, jam: { ...JAM, sync: 'stepped_out' } });
     expect(left.isShared).toBe(false);
-    expect(names(left.next)).toEqual(['a', 'b', 'c']);
+    expect(names(left.songs)).toEqual(['a', 'b', 'c']);
   });
 
   it('computes landing targets and reordered keys across queued and upcoming songs', () => {
     const queued = (id: string) => ({ ...item(id), queue_id: `q-${id}` });
-    const { added, next } = queueParts({
+    const { songs } = queueParts({
       ...NOTHING,
       queueNext: [queued('a'), queued('b'), queued('c'), item('d')],
       queued: 3,
     });
+    const added = songs.slice(0, 3);
     expect(added.map((s) => s.move)).toEqual([
       { queueId: 'q-a', index: 0 },
       { queueId: 'q-b', index: 1 },
       { queueId: 'q-c', index: 2 },
     ]);
-    expect(next[0].move).toEqual({ index: 3 });
+    expect(songs[3].move).toEqual({ index: 3 });
 
     // In a Smart Reorder preview, upcoming playlist songs are not individually movable.
     const preview = queueParts({
@@ -146,17 +151,16 @@ describe('the queue', () => {
       queueNext: [queued('a'), { ...item('d'), order_index: 1 }],
       queued: 1,
     });
-    expect(preview.next[0].move).toBeNull();
+    expect(preview.songs[1].move).toBeNull();
 
     // Same place is a no-op; moving before another song or to the end lands cleanly.
-    const all = [...added, ...next];
     expect(queueLanding(added, added[0].key, 0)).toBeNull();
     expect(queueLanding(added, added[0].key, 1)).toBeNull();
     expect(queueLanding(added, added[0].key, 2)).toEqual({ toIndex: 2, before: added[2] });
     expect(queueLanding(added, added[0].key, 3)).toEqual({ toIndex: 3, before: null });
     expect(queueLanding(added, added[2].key, 0)).toEqual({ toIndex: 0, before: added[0] });
-    expect(queueLanding(all, next[0].key, 0)).toEqual({ toIndex: 0, before: added[0] });
-    expect(queueLanding(preview.next, preview.next[0].key, 0)).toBeNull();
+    expect(queueLanding(songs, songs[3].key, 0)).toEqual({ toIndex: 0, before: added[0] });
+    expect(queueLanding(preview.songs, preview.songs[1].key, 0)).toBeNull();
 
     const keys = added.map((s) => s.key);
     expect(reorderKeys(keys, keys[2], keys[0])).toEqual([keys[2], keys[0], keys[1]]);

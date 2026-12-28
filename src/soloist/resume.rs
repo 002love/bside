@@ -65,10 +65,11 @@ impl Interrupted {
         // The DJ always starts with something new.
         let is_dj = play.track_uri.is_none();
         let play_has_context = play.context_uri.is_some();
-        let queued = match play.context_uri {
-            Some(_) => snap.queued(),
-            None => &snap.queue_next[..snap.queue_next.len().min(SONGS_ALONG)],
-        };
+        let queued = snap.queue_next.iter()
+            .filter(|item| !play_has_context || item.is_queued)
+            .take(if play_has_context { usize::MAX } else { SONGS_ALONG })
+            .map(|item| item.uri.clone())
+            .collect();
         Some(Self {
             song: snap.track.as_ref()?.uri.clone(),
             play,
@@ -82,7 +83,7 @@ impl Interrupted {
             } else {
                 snap.repeat_mode
             },
-            queued: queued.iter().map(|item| item.uri.clone()).collect(),
+            queued,
             at_ms: now_ms,
         })
     }
@@ -200,7 +201,7 @@ mod tests {
                 context_type: "playlist".to_string(),
                 image_url: None,
             }),
-            queue_next: (1..40).map(|n| next(song(n))).collect(),
+            queue_next: (1..40).map(|n| PlayerQueueItem { is_queued: n <= 2, ..next(song(n)) }).collect(),
             queued: 2,
             ..PlayerSnapshot::default()
         }

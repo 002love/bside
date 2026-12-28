@@ -23,6 +23,8 @@ export interface QueuedSong {
   /** Stays with the song when others before it are gone. */
   key: string;
   orderIndex?: number;
+  isQueued: boolean;
+  uid?: string;
   uri: string;
   name: string;
   artist: string;
@@ -43,10 +45,8 @@ export interface QueuedSong {
 export interface QueueParts {
   /** The queue of a Jam that everyone hears. Its songs cannot be played one by one. */
   isShared: boolean;
-  /** What somebody put into the queue. Spotify plays it first. */
-  added: QueuedSong[];
-  /** What follows from the playlist or album. */
-  next: QueuedSong[];
+  /** In playback order, including manually added songs at their actual positions. */
+  songs: QueuedSong[];
 }
 
 /** The same song can be in the queue more than once. */
@@ -80,7 +80,8 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
   };
   return {
     isShared: true,
-    added: jam.queue.map((song) => ({
+    songs: jam.queue.map((song) => ({
+      isQueued: false,
       key: `jam:${song.id}`,
       uri: song.uri,
       name: song.name,
@@ -93,7 +94,6 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
       isPick: false,
       addedBy: { name: song.added_by, imageUrl: imageOf(song.added_by, song.is_mine) },
     })),
-    next: [],
   };
 }
 
@@ -120,11 +120,13 @@ export function queueParts({
 
   const keyOf = keysByUri();
   const guestOf = guestsOf(requests);
-  const isPreview = queueNext.some((item, index) => index >= queued && item.order_index !== undefined);
+  const isPreview = queueNext.some((item) => item.order_index !== undefined);
   const songs = queueNext.map((item, index) => {
-    const isQueued = index < queued;
+    const isQueued = item.is_queued ?? index < queued;
     return {
-      key: isQueued && item.queue_id ? `q:${item.queue_id}` : keyOf(item.uri),
+      isQueued,
+      uid: item.queue_id ?? item.context_uid,
+      key: item.queue_id ? `q:${item.queue_id}` : keyOf(item.context_uid ?? item.uri),
       orderIndex: isQueued ? undefined : item.order_index,
       uri: item.uri,
       name: item.name,
@@ -134,18 +136,14 @@ export function queueParts({
       album:
         item.album_uri && item.album_name ? { uri: item.album_uri, name: item.album_name } : null,
       removal: item.queue_id ? { queueId: item.queue_id } : null,
-      move: isDjVoiceClip(item.uri)
+      move: isDjVoiceClip(item.uri) || (isPreview && !isQueued)
         ? null
-        : isQueued
-          ? item.queue_id
-            ? { queueId: item.queue_id, index }
-            : { index }
-          : isPreview
-            ? null
-            : { index },
+        : item.queue_id
+          ? { queueId: item.queue_id, index }
+          : { index },
       addedBy: isQueued ? guestOf(item.uri) : null,
       isPick: item.is_pick ?? false,
     };
   });
-  return { isShared: false, added: songs.slice(0, queued), next: songs.slice(queued) };
+  return { isShared: false, songs };
 }

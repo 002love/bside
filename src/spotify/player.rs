@@ -161,9 +161,15 @@ pub struct PlayerQueueItem {
     pub cover_url: Option<String>,
     pub duration_ms: Option<i64>,
     pub item_type: String,
+    /// Somebody explicitly added this occurrence, regardless of its position or whether it has an id.
+    #[serde(default)]
+    pub is_queued: bool,
     /// Its place in the queue, to move it or take it out again. Only for what somebody put there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_id: Option<String>,
+    /// The original playlist row, for skipping to a particular copy without making it removable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_uid: Option<String>,
     /// Position in the active preview, so a pick can name a particular copy of a song.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_index: Option<usize>,
@@ -281,7 +287,7 @@ pub struct PlayerSnapshot {
     #[serde(skip)]
     pub dj: Option<DjNow>,
     pub queue_next: Vec<PlayerQueueItem>,
-    /// How many of `queue_next` somebody put into the queue. They come first.
+    /// Number of manually added songs. They can be interleaved with context songs.
     pub queued: usize,
     pub restrictions: PlayerRestrictions,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -326,8 +332,8 @@ impl Default for PlayerSnapshot {
 
 impl PlayerSnapshot {
     /// The songs somebody put into the queue, in order.
-    pub fn queued(&self) -> &[PlayerQueueItem] {
-        &self.queue_next[..self.queued.min(self.queue_next.len())]
+    pub fn queued(&self) -> impl Iterator<Item = &PlayerQueueItem> + Clone {
+        self.queue_next.iter().filter(|item| item.is_queued)
     }
 
     pub fn estimated_position_ms(&self, now_ms: i64) -> i64 {
@@ -519,7 +525,18 @@ impl fmt::Display for PlayerError {
 impl std::error::Error for PlayerError {}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueTarget {
+    pub index: usize,
+    pub uri: String,
+    #[serde(default)]
+    pub uid: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayRequest {
+    /// Jump within the active session, leaving its context and remaining queue intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_item: Option<QueueTarget>,
     #[serde(default)]
     pub track_uri: Option<String>,
     #[serde(default)]
@@ -854,10 +871,6 @@ fn track_source(track: &ProvidedTrack) -> TrackSource {
     }
 }
 
-fn waits_in_queue(track: &ProvidedTrack) -> bool {
-    matches!(track_source(track), TrackSource::Queue | TrackSource::Handed)
-}
-
 fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
     let uri = track.uri.trim();
     if !is_valid_playable_track_uri(uri) {
@@ -899,6 +912,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
     };
 
     let some = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+    let source = track_source(track);
     Some(PlayerQueueItem {
         uri: uri.to_string(),
         name,
@@ -909,9 +923,11 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         cover_url,
         duration_ms,
         item_type,
-        queue_id: some(track.uid.trim()).filter(|_| waits_in_queue(track)),
+        is_queued: source == TrackSource::Queue,
+        queue_id: some(track.uid.trim()).filter(|_| source == TrackSource::Queue),
+        context_uid: some(track.uid.trim()).filter(|_| source != TrackSource::Queue),
         order_index: None,
-        is_pick: track_source(track) == TrackSource::SmartShuffle,
+        is_pick: source == TrackSource::SmartShuffle,
     })
 }
 
@@ -1128,11 +1144,7 @@ pub fn cluster_to_player_snapshot(
         .next_tracks
         .iter()
         .filter(|track| is_valid_playable_track_uri(track.uri.trim()));
-    let queued = playable
-        .clone()
-        .take_while(|track| waits_in_queue(track))
-        .count()
-        .min(queue_next.len());
+    let queued = queue_next.iter().filter(|item| item.is_queued).count();
     let next = playable
         .map(|track| NextSong {
             uri: track.uri.trim().to_string(),
@@ -1412,7 +1424,7 @@ fn queue_track_json(track: &ProvidedTrack) -> Value {
 }
 
 fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
-    waits_in_queue(track)
+    track_source(track) == TrackSource::Queue
         && songs
             .iter()
             .any(|(id, uri)| *id == track.uid.trim() && *uri == track.uri)
@@ -1434,13 +1446,49 @@ fn build_go_to_json(state: &PlayerState, track_uri: &str, now_ms: i64) -> Option
             .rfind(is_it)
             .map(|track| ("skip_prev", track))
     })?;
-    Some(json!({
+    Some(skip_to_track_json(endpoint, track, now_ms))
+}
+
+fn skip_to_track_json(endpoint: &str, track: &ProvidedTrack, now_ms: i64) -> Value {
+    json!({
         "command": {
             "endpoint": endpoint,
             "track": queue_track_json(track),
             "logging_params": { "command_initiated_time": now_ms }
         }
-    }))
+    })
+}
+
+fn queue_skip_json(state: &PlayerState, target: &QueueTarget, now_ms: i64) -> Option<Value> {
+    let track = state.next_tracks.iter()
+        .filter(|t| is_valid_playable_track_uri(t.uri.trim()))
+        .nth(target.index)?;
+    if track.uri.trim() != target.uri || target.uid.as_deref().is_some_and(|id| id != track.uid.trim()) {
+        return None;
+    }
+    if target.index == 0 && track.uid.is_empty() {
+        return Some(build_simple_command_json("skip_next", now_ms));
+    }
+    Some(skip_to_track_json("skip_next", track, now_ms))
+}
+
+pub async fn skip_to_queue_item(
+    session: &Session,
+    device_id: &str,
+    target: &QueueTarget,
+) -> Result<(), PlayerError> {
+    let changed = || PlayerError::command_failed("The queue changed. Choose the song again.");
+    let cluster = read_cluster(session).await
+        .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    let state = cluster.player_state.as_ref()
+        .filter(|_| cluster.active_device_id.trim() == device_id.trim())
+        .ok_or_else(changed)?;
+    let payload = queue_skip_json(state, target, Utc::now().timestamp_millis()).ok_or_else(changed)?;
+    send_connect_command(session, device_id, &payload).await?;
+    if state.is_paused {
+        resume(session, device_id).await?;
+    }
+    Ok(())
 }
 
 /// The queue with a song before everything else in it.
@@ -1455,8 +1503,7 @@ fn queued_song_json(track_uri: &str) -> Value {
     json!({ "uri": track_uri, "provider": "queue", "metadata": { "is_queued": "true" } })
 }
 
-/// A single drag/keyboard move across the queue, including promoting upcoming context tracks into
-/// the manual queue so Spotify honors the new order.
+/// Move one occurrence before another, without changing where either came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueMove {
     pub queue_id: Option<String>,
@@ -1475,8 +1522,7 @@ pub struct QueueChange<'a> {
     pub clear: bool,
     /// The queued songs in the order they are to have.
     pub order: &'a [QueuedSong],
-    /// A move that involves upcoming songs outside the manual queue (or an optimistic queued entry
-    /// that does not yet have a Spotify queue id).
+    /// A move by position in playback order, including context tracks.
     pub move_item: Option<&'a QueueMove>,
     pub new: &'a [String],
     /// A playlist plays in an order that it does not have, and what somebody puts into the queue
@@ -1484,19 +1530,40 @@ pub struct QueueChange<'a> {
     pub keeps_order: bool,
 }
 
-fn find_track_near(
-    tracks: &[&ProvidedTrack],
-    indices: &[usize],
-    uri: &str,
-    hint: usize,
-    start: usize,
-) -> Option<usize> {
-    let best_in = |range: std::ops::Range<usize>| {
-        range
-            .filter(|&i| tracks[indices[i]].uri == uri)
-            .min_by_key(|&i| i.abs_diff(hint))
-    };
-    best_in(start..indices.len()).or_else(|| best_in(0..start.min(indices.len())))
+impl QueueMove {
+    /// Match the same playable occurrences in the UI snapshot and the fresh Connect queue.
+    /// A queued copy and a playlist copy of the same recording are distinct.
+    pub(crate) fn positions<'a>(
+        &self,
+        tracks: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone,
+    ) -> Option<(usize, usize)> {
+        let find = |uri: &str, id: Option<&str>, hint: usize| {
+            tracks.clone().enumerate()
+                .filter(|(_, (u, q))| *u == uri && *q == id)
+                .min_by_key(|(i, _)| i.abs_diff(hint))
+                .map(|(i, _)| i)
+        };
+        if self.track_uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) {
+            return None;
+        }
+        let from = find(&self.track_uri, self.queue_id.as_deref(), self.from_index)?;
+        let to = match &self.before_track_uri {
+            Some(uri) => find(uri, self.before_queue_id.as_deref(), self.to_index)?,
+            None => self.to_index.min(tracks.count()),
+        };
+        (to != from && to != from + 1).then_some((from, to))
+    }
+}
+
+/// An id-only reorder changes just the manual slots, even in a mixed queue.
+pub(crate) fn sort_manual<T: Clone>(tracks: &mut [T], rank: impl Fn(&T) -> Option<usize>) {
+    let (slots, mut entries): (Vec<_>, Vec<_>) = tracks.iter().enumerate()
+        .filter_map(|(i, track)| Some((i, (rank(track)?, track.clone()))))
+        .unzip();
+    entries.sort_by_key(|(rank, _)| *rank);
+    for (i, (_, track)) in slots.into_iter().zip(entries) {
+        tracks[i] = track;
+    }
 }
 
 /// The queue after the `change`, with the new songs behind those that somebody put there before.
@@ -1507,150 +1574,51 @@ fn build_queue_change_json(
     now_ms: i64,
 ) -> Option<Value> {
     let QueueChange { unwanted, clear, order, move_item, new, keeps_order } = change;
-    let is_queued_track = |track: &ProvidedTrack| match keeps_order {
-        true => track_source(track) == TrackSource::Queue,
-        false => waits_in_queue(track),
+    let manual = |track: &ProvidedTrack| {
+        is_valid_playable_track_uri(track.uri.trim()) && track_source(track) == TrackSource::Queue
     };
     let mut left: Vec<&ProvidedTrack> = state
         .next_tracks
         .iter()
-        .filter(|track| !(clear && is_queued_track(track)) && !is_among(track, unwanted))
+        .filter(|track| !(clear && manual(track)) && !is_among(track, unwanted))
         .collect();
-    let mut queued = left.iter().take_while(|track| is_queued_track(track)).count();
     if !order.is_empty() {
-        left[..queued].sort_by_key(|track| {
-            order
-                .iter()
-                .position(|(id, uri)| *id == track.uid && *uri == track.uri)
+        sort_manual(&mut left, |track| manual(track).then(|| {
+            order.iter().position(|(id, uri)| *id == track.uid && *uri == track.uri)
                 .unwrap_or(order.len())
-        });
+        }));
     }
-    let mut promote_until_playable: Option<usize> = None;
     if let Some(mv) = move_item {
-        // Match indices over playable tracks so delimiters/ads never shift from_index/to_index
-        // relative to `PlayerSnapshot::queue_next`.
-        let playable: Vec<usize> = left
-            .iter()
-            .enumerate()
+        // Reorder only playable slots. Delimiters, ads and the original track payloads survive.
+        let playable: Vec<_> = left.iter().enumerate()
             .filter_map(|(i, track)| is_valid_playable_track_uri(track.uri.trim()).then_some(i))
             .collect();
-        let queued_playable = playable
-            .iter()
-            .take_while(|&&i| is_queued_track(left[i]))
-            .count();
-        let from_p = match mv.queue_id.as_deref() {
-            Some(id) => playable[..queued_playable]
-                .iter()
-                .position(|&i| left[i].uid == id && left[i].uri == mv.track_uri),
-            None => find_track_near(
-                &left,
-                &playable,
-                &mv.track_uri,
-                mv.from_index,
-                if mv.from_index >= queued_playable { queued_playable } else { 0 },
-            ),
-        };
-        let to_p = match (mv.before_queue_id.as_deref(), mv.before_track_uri.as_deref()) {
-            (Some(bid), Some(buri)) => playable[..queued_playable]
-                .iter()
-                .position(|&i| left[i].uid == bid && left[i].uri == buri),
-            (None, Some(buri)) => find_track_near(
-                &left,
-                &playable,
-                buri,
-                mv.to_index,
-                if mv.to_index >= queued_playable { queued_playable } else { 0 },
-            )
-            .or_else(|| Some(mv.to_index.min(playable.len()))),
-            _ => Some(mv.to_index.min(playable.len())),
-        };
-        if let (Some(from_p), Some(to_p)) = (from_p, to_p)
-            && to_p != from_p
-            && to_p != from_p + 1
-            && !left[playable[from_p]].uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX)
-            && !(keeps_order && (from_p >= queued_playable || to_p > queued_playable))
-        {
-            let dest_p = if to_p > from_p { to_p - 1 } else { to_p };
-            let new_queued_playable = if from_p < queued_playable && to_p <= queued_playable {
-                queued_playable
-            } else if from_p >= queued_playable && to_p <= queued_playable {
-                queued_playable + 1
-            } else {
-                dest_p + 1
-            };
-            // Do not promote DJ voice clips into the manual queue.
-            let from_raw = playable[from_p];
-            let to_raw = if to_p < playable.len() { playable[to_p] } else { left.len() };
-            let dest_raw = if to_raw > from_raw { to_raw - 1 } else { to_raw };
-            let mut reordered = left.clone();
-            let moved = reordered.remove(from_raw);
-            reordered.insert(dest_raw, moved);
-            // Drop non-playable delimiters that would fall inside the promoted manual queue prefix
-            // (Spotify re-inserts delimiters on `set_queue`).
-            let mut seen_playable = 0usize;
-            let mut promotes_voice_clip = false;
-            reordered.retain(|track| {
-                let valid = is_valid_playable_track_uri(track.uri.trim());
-                if valid {
-                    if seen_playable < new_queued_playable
-                        && !waits_in_queue(track)
-                        && track.uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX)
-                    {
-                        promotes_voice_clip = true;
+        let tracks = playable.iter().map(|&i| {
+            let t = left[i];
+            (t.uri.trim(), (manual(t) && !t.uid.trim().is_empty()).then_some(t.uid.trim()))
+        });
+        if let Some((from, to)) = mv.positions(tracks) {
+            let leading = playable.iter().take_while(|&&i| manual(left[i])).count();
+            if !keeps_order || (from < leading && to <= leading) {
+                let dest = if to > from { to - 1 } else { to };
+                let slots = &playable[from.min(dest)..=from.max(dest)];
+                if dest < from {
+                    for pair in slots.windows(2).rev() {
+                        left.swap(pair[0], pair[1]);
                     }
-                    seen_playable += 1;
-                    true
                 } else {
-                    seen_playable >= new_queued_playable
-                }
-            });
-            if !promotes_voice_clip {
-                left = reordered;
-                // Count raw prefix length covering `new_queued_playable` playable tracks.
-                let mut count = 0usize;
-                let mut raw_end = 0usize;
-                for (i, track) in left.iter().enumerate() {
-                    if is_valid_playable_track_uri(track.uri.trim()) {
-                        count += 1;
-                        if count == new_queued_playable {
-                            raw_end = i + 1;
-                            break;
-                        }
+                    for pair in slots.windows(2) {
+                        left.swap(pair[0], pair[1]);
                     }
                 }
-                queued = raw_end;
-                promote_until_playable = Some(new_queued_playable);
             }
         }
     }
-    let promotes_context = promote_until_playable.is_some()
-        && left[..queued]
-            .iter()
-            .any(|track| is_valid_playable_track_uri(track.uri.trim()) && !waits_in_queue(track));
-    let unchanged = new.is_empty()
-        && !promotes_context
-        && left.len() == state.next_tracks.len()
-        && left
-            .iter()
-            .zip(&state.next_tracks)
-            .all(|(after, before)| after.uid == before.uid && after.uri == before.uri);
-    if unchanged {
+    if new.is_empty() && left.iter().copied().eq(&state.next_tracks) {
         return None;
     }
-    let mut next: Vec<Value> = left
-        .into_iter()
-        .enumerate()
-        .map(|(index, track)| {
-            if index < queued
-                && is_valid_playable_track_uri(track.uri.trim())
-                && !waits_in_queue(track)
-            {
-                queued_song_json(&track.uri)
-            } else {
-                queue_track_json(track)
-            }
-        })
-        .collect();
+    let queued = left.iter().rposition(|track| manual(track)).map_or(0, |i| i + 1);
+    let mut next: Vec<Value> = left.into_iter().map(queue_track_json).collect();
     let new = new.iter().map(|uri| queued_song_json(uri));
     next.splice(queued..queued, new);
     Some(build_set_queue_command_json(state, next, now_ms))
@@ -2472,8 +2440,8 @@ mod tests {
             ..Default::default()
         };
         let snap = cluster_to_player_snapshot(&playing("context"), "self", 1);
-        let queued: Vec<&str> = snap.queued().iter().map(|t| t.uri.as_str()).collect();
-        assert_eq!(queued, ["spotify:track:one", "spotify:track:flagged"]);
+        let queued: Vec<&str> = snap.queued().map(|t| t.uri.as_str()).collect();
+        assert_eq!(queued, ["spotify:track:one", "spotify:track:flagged", "spotify:track:odd"]);
         assert_eq!(snap.source, TrackSource::Context);
         for (provider, source) in [
             ("queue", TrackSource::Queue),
@@ -2575,8 +2543,7 @@ mod tests {
             names.collect::<Vec<_>>().join(" ")
         };
         assert_eq!(after(true), "a x h c");
-        // Nobody keeps an order, so whoever left it there did queue it.
-        assert_eq!(after(false), "a h x c");
+        assert_eq!(after(false), "a x h c");
     }
 
     #[test]
@@ -2602,7 +2569,7 @@ mod tests {
             Some(names.collect::<Vec<_>>().join(" "))
         };
         assert_eq!(after(true).as_deref(), Some("h c"));
-        assert_eq!(after(false).as_deref(), Some("c"));
+        assert_eq!(after(false).as_deref(), Some("h c"));
 
         // Nothing queued by hand -> sends nothing.
         let empty = state_with(&[("context", "c"), ("context", "d")]);
@@ -2735,6 +2702,22 @@ mod tests {
     }
 
     #[test]
+    fn skipping_to_a_queue_row_targets_the_selected_copy_in_the_current_session() {
+        let mut state = state_with(&[("queue", "same"), ("context", "same"), ("context", "last")]);
+        state.next_tracks[1].uid = "second".into();
+        state.next_tracks.insert(1, ProvidedTrack { uri: "spotify:delimiter".into(), ..Default::default() });
+        let mut target = QueueTarget { index: 1, uri: "spotify:track:same".into(), uid: Some("second".into()) };
+        let cmd = queue_skip_json(&state, &target, 1).unwrap();
+        assert_eq!(cmd["command"]["endpoint"], "skip_next");
+        assert_eq!(cmd["command"]["track"], queue_track_json(&state.next_tracks[2]));
+        target.index = 0;
+        assert!(queue_skip_json(&state, &target, 1).is_none());
+        target.uid = None;
+        target.index = 2;
+        assert!(queue_skip_json(&state, &target, 1).is_none());
+    }
+
+    #[test]
     fn reordering_keeps_unknown_queued_songs_at_the_end_and_separates_duplicates() {
         let state = PlayerState {
             next_tracks: vec![
@@ -2778,7 +2761,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_context_tracks_promotes_needed_prefix_into_queue() {
+    fn moving_tracks_preserves_their_source_and_delimiters() {
         let state = state_with(&[
             ("queue", "q1"),
             ("context", "c1"),
@@ -2799,7 +2782,7 @@ mod tests {
             )
         };
 
-        // Drag c3 into the manual queue before q1 -> only c3 is promoted.
+        // Drag c3 ahead of a manually queued song.
         assert_eq!(
             run(QueueMove {
                 queue_id: None,
@@ -2810,10 +2793,10 @@ mod tests {
                 to_index: 0,
             })
             .unwrap(),
-            ["c3 queue", "q1 queue", "c1 context", "c2 context"]
+            ["c3 context", "q1 queue", "c1 context", "c2 context"]
         );
 
-        // Drag c3 before c2 inside the context list -> c1 and c3 become queued so Spotify honors the order.
+        // Drag c3 before c2 inside the context list.
         assert_eq!(
             run(QueueMove {
                 queue_id: None,
@@ -2824,10 +2807,10 @@ mod tests {
                 to_index: 2,
             })
             .unwrap(),
-            ["q1 queue", "c1 queue", "c3 queue", "c2 context"]
+            ["q1 queue", "c1 context", "c3 context", "c2 context"]
         );
 
-        // Drag q1 down after c1 -> c1 and q1 are queued in the new order.
+        // Drag q1 down after c1.
         assert_eq!(
             run(QueueMove {
                 queue_id: Some("id-q1".to_string()),
@@ -2838,7 +2821,7 @@ mod tests {
                 to_index: 2,
             })
             .unwrap(),
-            ["c1 queue", "q1 queue", "c2 context", "c3 context"]
+            ["c1 context", "q1 queue", "c2 context", "c3 context"]
         );
 
         // Delimiters between queued and context tracks are never promoted and do not skew indices.
@@ -2874,7 +2857,10 @@ mod tests {
                 format!("{name} {}", t["provider"].as_str().unwrap())
             })
             .collect();
-        assert_eq!(next, ["q1 queue", "c1 queue", "c3 queue", "c2 context"]);
+        assert_eq!(next, ["q1 queue", "delimiter context", "c1 context", "c3 context", "c2 context"]);
+        let tracks = &cmd["command"]["next_tracks"];
+        assert_eq!(tracks[3], queue_track_json(&state.next_tracks[3]));
+        assert_eq!(tracks[2], queue_track_json(&state.next_tracks[1]));
     }
 
     #[test]

@@ -259,6 +259,7 @@ export function getPlayerDevices(): Promise<PlayerDevicesResponse> {
 export function play(
   payload?: PlayCommandPayload,
 ): Promise<PlayerCommandResponse> {
+  if (payload?.queue_item) return postJson<PlayerCommandResponse>('/api/player/play', payload);
   // A playlist plays in the order it is shown in, wherever somebody starts it.
   const order = payload?.context_uri ? unsavedOrder(payload.context_uri) : null;
   const request = postJson<PlayerCommandResponse>(
