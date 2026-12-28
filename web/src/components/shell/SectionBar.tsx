@@ -7,6 +7,7 @@ export interface SectionBarProps {
   section: Section;
   activeTab: NavKey;
   onTabChange: (tab: NavKey) => void;
+  onPreloadTab?: (tab: NavKey) => void;
   /** A detail page has taken over the screen on phones and brings its own way back. */
   hiddenOnPhones?: boolean;
   /** The controls fit next to the title on phones, and the words have a line of their own there. */
@@ -23,6 +24,7 @@ export const SectionBar = memo(function SectionBar({
   section,
   activeTab,
   onTabChange,
+  onPreloadTab,
   hiddenOnPhones,
   hasShortControls = false,
   children,
@@ -81,6 +83,8 @@ export const SectionBar = memo(function SectionBar({
                 type="button"
                 aria-current={value === activeTab ? 'page' : undefined}
                 onClick={() => onTabChange(value)}
+                onMouseEnter={onPreloadTab ? () => onPreloadTab(value) : undefined}
+                onFocus={onPreloadTab ? () => onPreloadTab(value) : undefined}
                 className={cn(
                   'h-10 shrink-0 cursor-pointer rounded-[6px] text-[14px] whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none focus-visible:ring-inset',
                   value === activeTab ? 'text-white' : 'text-[var(--ink-body)] hover:text-white',

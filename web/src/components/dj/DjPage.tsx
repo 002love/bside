@@ -1,9 +1,19 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { DjCoverArt } from '@/components/DjCoverArt';
 import { AskField } from '@/components/dj/AskField';
 import { DjTurnView } from '@/components/dj/DjTurnView';
 import { MoodGrid, MoodShelf } from '@/components/dj/Moods';
 import { SideScroll } from '@/components/dj/SideScroll';
-import { clearTalk, rerouteDj, tellDj, useDjIdeas, useDjTalk, useMoodPlay } from '@/components/dj/useDj';
+import {
+  clearTalk,
+  DJ_UNAVAILABLE_MESSAGE,
+  isDjUnavailableError,
+  rerouteDj,
+  tellDj,
+  useDjIdeas,
+  useDjTalk,
+  useMoodPlay,
+} from '@/components/dj/useDj';
 import { Problem, TextButton } from '@/components/library/Section';
 import { useStage } from '@/components/library/stage';
 import { usePlay } from '@/components/library/usePlay';
@@ -42,7 +52,11 @@ export function DjPage() {
       >
         <div className={cn('flex min-h-full flex-col pb-6', sides)}>
           {error ? (
-            <Problem error={error} thing="DJ" onRetry={retry} className="pt-6" />
+            isDjUnavailableError(error) ? (
+              <DjUnavailable />
+            ) : (
+              <Problem error={error} thing="DJ" onRetry={retry} className="pt-6" />
+            )
           ) : !talk ? null : isEmpty ? (
             <div className="pt-5">
               <h2 className="mb-7 font-display text-[34px] leading-[1.1] font-bold tracking-[-0.04em] text-balance text-white @min-[600px]/page:text-[44px]">
@@ -69,6 +83,24 @@ export function DjPage() {
           <AskField />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Shown when Spotify does not offer its DJ in the account's country or region. */
+function DjUnavailable() {
+  return (
+    <div role="status" className="flex max-w-[420px] flex-col items-start gap-4 pt-8">
+      <DjCoverArt className="h-12 w-12 rounded-[8px] opacity-60" />
+      <div className="space-y-1.5">
+        <h2 className="font-display text-[24px] leading-[1.2] font-bold tracking-[-0.03em] text-white">
+          {DJ_UNAVAILABLE_MESSAGE}
+        </h2>
+        <p className="text-[14px] leading-6 text-[var(--ink-secondary)]">
+          Spotify rolls out DJ region by region. Once it opens for your account, it will work here
+          automatically.
+        </p>
+      </div>
     </div>
   );
 }

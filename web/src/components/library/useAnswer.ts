@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { useAsking } from '@/components/library/useAsking';
-import { libraryErrorOf } from '@/lib/libraryApi';
+import { libraryErrorOf, retryAfterOf } from '@/lib/libraryApi';
 import {
   cachedResource,
   forgetResource,
@@ -22,6 +22,8 @@ export interface Answer<T> {
   isLoading: boolean;
   /** Why there is nothing to show. */
   error: LibraryErrorCode | null;
+  /** Seconds Spotify asked to wait before retrying on 429 rate limits. */
+  retryAfterSecs?: number;
   retry: () => void;
 }
 
@@ -29,6 +31,7 @@ interface Known<T> {
   key: string;
   data: T | null;
   error: LibraryErrorCode | null;
+  retryAfterSecs?: number;
 }
 
 /**
@@ -62,10 +65,13 @@ export function useAnswer<T>(
         (err: unknown) => {
           if (signal.aborted) return;
           const error = libraryErrorOf(err);
+          const retryAfterSecs = error === 'busy' ? retryAfterOf(err) : undefined;
           const discard = requireFresh || error === 'not_found';
           if (discard) forgetResource(url);
           setKnown((prev) =>
-            prev?.key === key && prev.data && !discard ? prev : { key, data: null, error },
+            prev?.key === key && prev.data && !discard
+              ? prev
+              : { key, data: null, error, retryAfterSecs },
           );
         },
       );
@@ -83,5 +89,12 @@ export function useAnswer<T>(
   // The cache has changes made here before the server confirms them, but it does not keep all.
   const data = requireFresh && !own?.data ? null : (cached ?? own?.data ?? null);
   const error = data === null ? (own?.error ?? null) : null;
-  return { data, error, isLoading: url !== null && data === null && error === null, retry };
+  const retryAfterSecs = error === 'busy' ? own?.retryAfterSecs : undefined;
+  return {
+    data,
+    error,
+    retryAfterSecs,
+    isLoading: url !== null && data === null && error === null,
+    retry,
+  };
 }

@@ -5,6 +5,7 @@ import {
   DEFAULT_REDIRECT_URI,
   fetchAuthStatus,
   startSignIn,
+  type AuthFlowError,
   type AuthStatus,
   type SignInLink,
 } from '@/lib/authApi';
@@ -16,9 +17,17 @@ const STATUS_POLL_MS = 1000;
 export interface SpotifySignIn {
   authUrl: string | null;
   redirectUri: string;
+  /** Whether bside could bind the local OAuth callback port (127.0.0.1:8898). */
+  localListenerActive: boolean | null;
   /** Why there is no sign-in link. */
   linkError: string | null;
+  /** Structured error returned from Spotify's local OAuth callback. */
+  lastError: AuthFlowError | null;
+  /** Whether a fresh sign-in link is being requested right now. */
+  restarting: boolean;
   retryLink: () => void;
+  /** Starts a fresh sign-in attempt with `restart: true`, clearing any previous error. */
+  restartSignIn: () => Promise<SignInLink | null>;
   submitting: boolean;
   submitError: string | null;
   clearSubmitError: () => void;
@@ -31,13 +40,18 @@ export interface SpotifySignIn {
 /** One Spotify sign-in, from asking for the link until the server has an account. */
 export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
   const [link, setLink] = useState<SignInLink | null>(null);
+  const [localListenerActive, setLocalListenerActive] = useState<boolean | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [lastError, setLastError] = useState<AuthFlowError | null>(null);
+  const [restarting, setRestarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const connectedRef = useRef(false);
   const onConnectedRef = useRef(onConnected);
+  const lastErrorRef = useRef<AuthFlowError | null>(null);
+  const attemptRef = useRef(0);
 
   useEffect(() => {
     onConnectedRef.current = onConnected;
@@ -46,21 +60,41 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
   const markConnected = useCallback(() => {
     if (connectedRef.current) return;
     connectedRef.current = true;
+    lastErrorRef.current = null;
+    setLastError(null);
     setConnected(true);
     onConnectedRef.current();
   }, []);
 
   const loadingLinkRef = useRef(false);
-  const loadLink = useCallback(async () => {
+  const loadLink = useCallback(async (options?: { restart?: boolean }): Promise<SignInLink | null> => {
+    const attempt = ++attemptRef.current;
     loadingLinkRef.current = true;
-    try {
-      const next = await startSignIn();
-      setLink(next);
+    if (options?.restart) {
+      setRestarting(true);
       setLinkError(null);
+    }
+    try {
+      const next = await startSignIn(options);
+      if (attempt !== attemptRef.current) return null;
+      setLink(next);
+      setLocalListenerActive(next.localListenerActive);
+      setLinkError(null);
+      lastErrorRef.current = null;
+      setLastError(null);
+      return next;
     } catch (err) {
-      setLinkError(wordsOf(err, NO_ANSWER));
+      if (attempt === attemptRef.current) {
+        setLinkError(wordsOf(err, NO_ANSWER));
+      }
+      return null;
     } finally {
-      loadingLinkRef.current = false;
+      if (attempt === attemptRef.current) {
+        loadingLinkRef.current = false;
+        if (options?.restart) {
+          setRestarting(false);
+        }
+      }
     }
   }, []);
 
@@ -85,9 +119,10 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
     if (finished) return;
     let active = true;
     const check = async () => {
+      const attempt = attemptRef.current;
       try {
         const status = await fetchAuthStatus();
-        if (!active) return;
+        if (!active || attempt !== attemptRef.current) return;
         beforeRef.current ??= status;
         const before = beforeRef.current;
         const isSignedIn =
@@ -96,9 +131,19 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
         if (isSignedIn) {
           setProfile(status.profile);
           markConnected();
-        } else if (hasLink && !status.inProgress && !loadingLinkRef.current) {
-          // The link expired, or another tab gave up on it: people need one that works.
-          void loadLink();
+        } else if (status.lastError) {
+          if (!loadingLinkRef.current) {
+            lastErrorRef.current = status.lastError;
+            setLastError(status.lastError);
+          }
+        } else {
+          if (status.inProgress && status.localListenerActive !== null) {
+            setLocalListenerActive(status.localListenerActive);
+          }
+          if (hasLink && !status.inProgress && !loadingLinkRef.current && !lastErrorRef.current) {
+            // The link expired, or another tab gave up on it: people need one that works.
+            void loadLink();
+          }
         }
       } catch {
         // The next check may get through.
@@ -133,11 +178,15 @@ export function useSpotifySignIn(onConnected: () => void): SpotifySignIn {
   return {
     authUrl: link?.authUrl ?? null,
     redirectUri: link?.redirectUri ?? DEFAULT_REDIRECT_URI,
+    localListenerActive,
     linkError,
+    lastError,
+    restarting,
     retryLink: useCallback(() => {
       setLinkError(null);
       void loadLink();
     }, [loadLink]),
+    restartSignIn: useCallback(() => loadLink({ restart: true }), [loadLink]),
     submitting,
     submitError,
     clearSubmitError: useCallback(() => setSubmitError(null), []),

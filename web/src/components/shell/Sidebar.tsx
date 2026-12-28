@@ -32,6 +32,8 @@ export interface SidebarProps {
   foot: (layout: SidebarLayout) => ReactNode;
   onSelectSection: (section: SectionKey) => void;
   onNavigate: (tab: NavKey) => void;
+  onPreloadSection?: (section: SectionKey) => void;
+  onPreloadTab?: (tab: NavKey) => void;
   onOpenSettings: () => void;
   onShrink: () => void;
   onExpand: (folderId?: string) => void;
@@ -63,6 +65,8 @@ export const Sidebar = memo(function Sidebar({
   foot,
   onSelectSection,
   onNavigate,
+  onPreloadSection,
+  onPreloadTab,
   onOpenSettings,
   onShrink,
   onExpand,
@@ -147,6 +151,7 @@ export const Sidebar = memo(function Sidebar({
             label={section.label}
             active={section.key === activeSection}
             onClick={() => onSelectSection(section.key)}
+            onPreload={onPreloadSection ? () => onPreloadSection(section.key) : undefined}
           >
             {section.key === 'friends' && liveCount > 0 && (
               <span className="font-semibold text-[var(--accent-ember)]">
@@ -169,6 +174,7 @@ export const Sidebar = memo(function Sidebar({
               else if (tab) onNavigate(tab);
               else onNavigate('profiles');
             }}
+            onPreload={onPreloadTab ? () => onPreloadTab(tab ?? 'profiles') : undefined}
           >
             {note}
           </Item>
@@ -187,6 +193,7 @@ export const Sidebar = memo(function Sidebar({
           active={activeSection === 'library'}
           isStrong
           onClick={() => onSelectSection('library')}
+          onPreload={onPreloadSection ? () => onPreloadSection('library') : undefined}
         >
           {!isStrip && (
             <Maximize2
@@ -237,15 +244,18 @@ interface ItemProps {
   /** Stands above what follows it. */
   isStrong?: boolean;
   onClick: () => void;
+  onPreload?: () => void;
   /** What there is to say about it: a number, or that it plays. */
   children?: ReactNode;
 }
 
-function NavButton({ icon: Icon, label, title, active, isStrong, onClick, children }: ItemProps) {
+function NavButton({ icon: Icon, label, title, active, isStrong, onClick, onPreload, children }: ItemProps) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onMouseEnter={onPreload}
+      onFocus={onPreload}
       title={title}
       aria-current={active ? 'page' : undefined}
       className={cn(
@@ -272,12 +282,14 @@ function NavButton({ icon: Icon, label, title, active, isStrong, onClick, childr
 }
 
 /** The same as an icon. The one of the page on the screen has the color of the track. */
-function StripButton({ icon: Icon, label, title, active, onClick, children }: ItemProps) {
+function StripButton({ icon: Icon, label, title, active, onClick, onPreload, children }: ItemProps) {
   return (
     <Named name={title ?? label} side="right">
       <button
         type="button"
         onClick={onClick}
+        onMouseEnter={onPreload}
+        onFocus={onPreload}
         aria-label={title ?? label}
         aria-current={active ? 'page' : undefined}
         className={cn(

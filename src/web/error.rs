@@ -5,7 +5,9 @@ use serde::Serialize;
 use crate::library::LibraryError;
 use crate::listen_along::{ListenAlongError, ListenAlongErrorCode};
 use crate::party::{PartyError, PartyErrorCode};
-use crate::spotify::{PlayerError, PlayerErrorCode, ServiceError};
+use crate::spotify::{DJ_UNAVAILABLE_MESSAGE, PlayerError, PlayerErrorCode, ServiceError};
+
+pub(super) const DJ_UNAVAILABLE_CODE: &str = "dj_unavailable";
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ApiError {
@@ -107,7 +109,10 @@ pub(super) fn library_error_response(err: LibraryError) -> (StatusCode, Json<Api
         LibraryError::NotKept => (StatusCode::INTERNAL_SERVER_ERROR, "not_kept"),
     };
     let retry_after_secs = match &err {
-        LibraryError::Spotify(ServiceError::Busy(pause)) => Some(pause.as_secs().max(1)),
+        LibraryError::Spotify(ServiceError::Busy(pause)) => {
+            let secs = pause.as_secs() + u64::from(pause.subsec_nanos() > 0);
+            Some(secs.max(1))
+        }
         _ => None,
     };
     (
@@ -120,6 +125,34 @@ pub(super) fn library_error_response(err: LibraryError) -> (StatusCode, Json<Api
     )
 }
 
+pub(super) fn dj_error_response(err: LibraryError) -> (StatusCode, Json<ApiError>) {
+    match &err {
+        LibraryError::Spotify(ServiceError::NotFound | ServiceError::NotAllowed) => (
+            StatusCode::FORBIDDEN,
+            Json(ApiError {
+                error: DJ_UNAVAILABLE_MESSAGE.to_string(),
+                code: Some(DJ_UNAVAILABLE_CODE.to_string()),
+                retry_after_secs: None,
+            }),
+        ),
+        _ => library_error_response(err),
+    }
+}
+
+pub(super) fn dj_player_error_response(err: PlayerError) -> (StatusCode, Json<ApiError>) {
+    if err.message == DJ_UNAVAILABLE_MESSAGE {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ApiError {
+                error: DJ_UNAVAILABLE_MESSAGE.to_string(),
+                code: Some(DJ_UNAVAILABLE_CODE.to_string()),
+                retry_after_secs: None,
+            }),
+        );
+    }
+    player_error_response(err)
+}
+
 pub(super) async fn api_not_found() -> (StatusCode, Json<ApiError>) {
     (
         StatusCode::NOT_FOUND,
@@ -129,4 +162,62 @@ pub(super) async fn api_not_found() -> (StatusCode, Json<ApiError>) {
             retry_after_secs: None,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn dj_error_response_maps_regional_unavailability() {
+        for err in [
+            LibraryError::Spotify(ServiceError::NotFound),
+            LibraryError::Spotify(ServiceError::NotAllowed),
+        ] {
+            let (status, Json(body)) = dj_error_response(err);
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(body.code.as_deref(), Some(DJ_UNAVAILABLE_CODE));
+            assert_eq!(body.error, DJ_UNAVAILABLE_MESSAGE);
+            assert_eq!(body.retry_after_secs, None);
+        }
+
+        // Other library errors keep their existing status, code, and retry_after_secs.
+        let (status, Json(body)) =
+            dj_error_response(LibraryError::Spotify(ServiceError::Busy(Duration::from_secs(7))));
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(body.code.as_deref(), Some("busy"));
+        assert_eq!(body.retry_after_secs, Some(7));
+
+        let (status, Json(body)) = dj_error_response(LibraryError::NotConnected);
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body.code.as_deref(), Some("unauthenticated"));
+
+        // Non-DJ library error mapping remains unchanged.
+        let (status, Json(body)) =
+            library_error_response(LibraryError::Spotify(ServiceError::NotFound));
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body.code.as_deref(), Some("not_found"));
+
+        let (status, Json(body)) =
+            library_error_response(LibraryError::Spotify(ServiceError::NotAllowed));
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body.code.as_deref(), Some("not_allowed"));
+    }
+
+    #[test]
+    fn dj_player_error_response_maps_regional_unavailability() {
+        let (status, Json(body)) =
+            dj_player_error_response(PlayerError::command_failed(DJ_UNAVAILABLE_MESSAGE));
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body.code.as_deref(), Some(DJ_UNAVAILABLE_CODE));
+        assert_eq!(body.error, DJ_UNAVAILABLE_MESSAGE);
+
+        let (status, Json(body)) =
+            dj_player_error_response(PlayerError::no_active_device("No active device"));
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body.code.as_deref(), Some("no_active_device"));
+        assert_eq!(body.error, "No active device");
+    }
 }

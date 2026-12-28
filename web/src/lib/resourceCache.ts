@@ -21,23 +21,39 @@ export class ResourceError extends Error {
   readonly code: string | null;
   /** The same in a sentence. */
   readonly detail: string | null;
+  /** Seconds the server asked to wait before trying again (e.g. HTTP 429). */
+  readonly retryAfterSecs?: number;
 
-  constructor(status: number, code: string | null, detail: string | null = null) {
+  constructor(
+    status: number,
+    code: string | null,
+    detail: string | null = null,
+    retryAfterSecs?: number,
+  ) {
     super(`HTTP ${status}`);
     this.name = 'ResourceError';
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.retryAfterSecs = retryAfterSecs;
   }
 }
 
 async function refusal(res: Response): Promise<ResourceError> {
   const body: unknown = await Promise.resolve(res.json?.()).catch(() => null);
-  const { code, error } = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const { code, error, retry_after_secs } = (body && typeof body === 'object' ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const retryAfterSecs =
+    typeof retry_after_secs === 'number' && Number.isFinite(retry_after_secs) && retry_after_secs > 0
+      ? Math.ceil(retry_after_secs)
+      : undefined;
   return new ResourceError(
     res.status,
     typeof code === 'string' ? code : null,
     typeof error === 'string' ? error : null,
+    retryAfterSecs,
   );
 }
 

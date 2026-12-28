@@ -37,6 +37,9 @@ const SESSION_ADDRESS: &str = "hm://lexicon-session-provider/";
 /// In the clip for somebody who wanted another vibe.
 const JUMP_CLIP: &[u8] = b"narration/jump";
 
+/// Shown when Spotify does not offer its DJ to the account (typically unsupported countries).
+pub const DJ_UNAVAILABLE_MESSAGE: &str = "Spotify DJ isn't available in your country yet.";
+
 /// What the DJ does right now, as far as the player says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DjNow {

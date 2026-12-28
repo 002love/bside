@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { useAnswer } from '@/components/library/useAnswer';
-import { isSearchResults, searchUrl } from '@/lib/libraryApi';
+import { isSearchResults, libraryErrorOf, retryAfterOf, searchUrl } from '@/lib/libraryApi';
 import { cachedResource, fetchResource } from '@/lib/resourceCache';
 import type { LibraryErrorCode, ListPart, SearchKind, SearchResults } from '@/types/library';
 
@@ -47,6 +47,7 @@ export interface SearchAnswer {
   /** `results` are the ones for `text`, and all of what was asked for. */
   isCurrent: boolean;
   error: LibraryErrorCode | null;
+  retryAfterSecs?: number;
   retry: () => void;
 }
 
@@ -82,6 +83,7 @@ export function useSearch(typed: string, view: SearchView): SearchAnswer {
     resultsText: forText || !canStay ? text : shown.text,
     isCurrent: answer.data !== null,
     error: answer.error,
+    retryAfterSecs: answer.retryAfterSecs,
     retry: answer.retry,
   };
 }
@@ -90,6 +92,8 @@ interface Parts<T> {
   key: string;
   parts: ListPart<T>[];
   hasFailed: boolean;
+  error?: LibraryErrorCode;
+  retryAfterSecs?: number;
 }
 
 export interface MoreResults<T> {
@@ -98,6 +102,8 @@ export interface MoreResults<T> {
   canLoad: boolean;
   load: () => void;
   hasFailed: boolean;
+  error?: LibraryErrorCode;
+  retryAfterSecs?: number;
 }
 
 /** Everything of one kind, part by part. `first` is the part that `useSearch` has. */
@@ -115,6 +121,8 @@ export function useMoreResults<K extends ResultList>(
   const own = known.key === key ? known : null;
   const parts = useMemo(() => own?.parts ?? [], [own]);
   const hasFailed = own?.hasFailed ?? false;
+  const error = own?.error;
+  const retryAfterSecs = own?.retryAfterSecs;
 
   const offset = (parts.length + 1) * MANY;
   const lastPart = parts.at(-1) ?? first;
@@ -136,12 +144,27 @@ export function useMoreResults<K extends ResultList>(
         const part = results[kind] as ListPart<Item>;
         change((prev) => ({ parts: [...prev, part], hasFailed: false }));
       })
-      .catch(() => change((prev) => ({ parts: prev, hasFailed: true })));
+      .catch((err: unknown) => {
+        const code = libraryErrorOf(err);
+        const retryAfter = code === 'busy' ? retryAfterOf(err) : undefined;
+        change((prev) => ({
+          parts: prev,
+          hasFailed: true,
+          error: code,
+          retryAfterSecs: retryAfter,
+        }));
+      });
     return () => controller.abort();
   }, [isWanted, url, key, kind]);
 
   const load = useCallback(() => {
-    if (url !== null) setWanted(`${key} ${url}`);
+    if (url === null) return;
+    setKnown((prev) =>
+      prev.key === key && prev.hasFailed
+        ? { key, parts: prev.parts, hasFailed: false }
+        : prev,
+    );
+    setWanted(`${key} ${url}`);
   }, [key, url]);
 
   const items = useMemo(() => {
@@ -153,5 +176,12 @@ export function useMoreResults<K extends ResultList>(
     return [...byUri.values()];
   }, [first, parts]);
 
-  return { items, canLoad: hasMore && !isWanted && !hasFailed, load, hasFailed };
+  return {
+    items,
+    canLoad: hasMore && !isWanted && !hasFailed,
+    load,
+    hasFailed,
+    error,
+    retryAfterSecs,
+  };
 }

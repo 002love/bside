@@ -198,4 +198,22 @@ describe('resourceCache', () => {
     expect(await loadResource('/json-only', isNumber)).toBe(99);
     expect(cachedResource('/json-only', isNumber)).toBe(99);
   });
+
+  it('extracts retry_after_secs from 429 JSON error responses into ResourceError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { error: 'Slow down', code: 'busy', retry_after_secs: 6 },
+          { status: 429 },
+        ),
+      ),
+    );
+    await expect(loadResource('/rate-limited', isNumber)).rejects.toMatchObject({
+      status: 429,
+      code: 'busy',
+      detail: 'Slow down',
+      retryAfterSecs: 6,
+    });
+  });
 });

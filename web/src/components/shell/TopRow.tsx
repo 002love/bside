@@ -27,6 +27,8 @@ export interface TopRowProps {
   account: ReactNode;
   onSelectSection: (section: SectionKey) => void;
   onNavigate: (tab: NavKey) => void;
+  onPreloadSection?: (section: SectionKey) => void;
+  onPreloadTab?: (tab: NavKey) => void;
   onOpenSettings: () => void;
 }
 
@@ -53,6 +55,8 @@ export const TopRow = memo(function TopRow({
   account,
   onSelectSection,
   onNavigate,
+  onPreloadSection,
+  onPreloadTab,
   onOpenSettings,
 }: TopRowProps) {
   const isWide = useMatches(WIDE_ROW);
@@ -84,6 +88,7 @@ export const TopRow = memo(function TopRow({
               label={label}
               isOpen={key === activeSection}
               onClick={() => onSelectSection(key)}
+              onPreload={onPreloadSection ? () => onPreloadSection(key) : undefined}
             />
           ))}
           {running.map(({ key, tab, userUri, label, title, note }) => (
@@ -98,6 +103,7 @@ export const TopRow = memo(function TopRow({
                 else if (tab) onNavigate(tab);
                 else onNavigate('profiles');
               }}
+              onPreload={onPreloadTab ? () => onPreloadTab(tab ?? 'profiles') : undefined}
             />
           ))}
         </nav>
@@ -136,17 +142,21 @@ function Word({
   isOpen,
   note,
   onClick,
+  onPreload,
 }: {
   label: string;
   title?: string;
   isOpen: boolean;
   note?: ReactNode;
   onClick: () => void;
+  onPreload?: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onMouseEnter={onPreload}
+      onFocus={onPreload}
       title={title}
       aria-current={isOpen ? 'page' : undefined}
       className={cn(

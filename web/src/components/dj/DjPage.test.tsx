@@ -37,6 +37,7 @@ vi.mock('@/headless', () => ({
 let root: Root;
 let host: HTMLDivElement;
 let talk: DjTalk;
+let loadRefusal: { status: number; body: unknown } | null;
 let refusal: { status: number; body: unknown } | null;
 let sent: { path: string; body: Record<string, unknown> }[];
 
@@ -78,11 +79,17 @@ beforeEach(() => {
   player.track = null;
   player.context = null;
   talk = { turns: [], moods: [ready('Night drive'), ready('Workout')], takes_pictures: true };
+  loadRefusal = null;
   refusal = null;
   sent = [];
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     if (path === '/api/dj/ideas') return Response.json({ ideas: ['Lo-fi for the evening'] });
-    if (!init?.method) return Response.json(path.startsWith('/api/dj') ? talk : {});
+    if (!init?.method) {
+      if (path.startsWith('/api/dj') && loadRefusal) {
+        return Response.json(loadRefusal.body, { status: loadRefusal.status });
+      }
+      return Response.json(path.startsWith('/api/dj') ? talk : {});
+    }
     sent.push({ path, body: JSON.parse(init.body as string) });
     if (refusal) return Response.json(refusal.body, { status: refusal.status });
     if (path === '/api/dj/clear') {
@@ -150,6 +157,47 @@ describe('the field', () => {
     await send();
     expect(field().value).toBe('rain');
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Only the host picks the music.');
+  });
+
+  it('explains calmly when Spotify DJ is unavailable in the user country', async () => {
+    refusal = {
+      status: 403,
+      body: { error: "Spotify DJ isn't available in your country yet.", code: 'dj_unavailable' },
+    };
+    await show();
+    await fill(FIELD, 'rain');
+    await send();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "Spotify DJ isn't available in your country yet.",
+    );
+  });
+});
+
+describe('when DJ is unavailable in the region', () => {
+  it('shows a calm regional message instead of a generic error for dj_unavailable', async () => {
+    loadRefusal = {
+      status: 403,
+      body: { error: "Spotify DJ isn't available in your country yet.", code: 'dj_unavailable' },
+    };
+    await show();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      "Spotify DJ isn't available in your country yet.",
+    );
+    expect(host.textContent).not.toContain('Spotify did not answer.');
+    expect(button('Try again')).toBeUndefined();
+    expect(host.querySelector('form')).toBeNull();
+  });
+
+  it('also shows the regional message when the DJ endpoint responds with not_allowed', async () => {
+    loadRefusal = {
+      status: 403,
+      body: { error: 'Forbidden', code: 'not_allowed' },
+    };
+    await show();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      "Spotify DJ isn't available in your country yet.",
+    );
+    expect(button('Try again')).toBeUndefined();
   });
 });
 

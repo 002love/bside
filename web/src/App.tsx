@@ -15,7 +15,9 @@ import { MotionConfig } from 'motion/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { PageTransition } from '@/components/ui/motion';
 import { AccountBadge } from '@/components/AccountBadge';
+import { BrandMark } from '@/components/BrandMark';
 import { DemoStrip } from '@/components/demo/DemoStrip';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useDjNews } from '@/components/dj/useDj';
 import { HomePage } from '@/components/home/HomePage';
 import { StartButtons } from '@/components/home/StartButtons';
@@ -103,6 +105,7 @@ import {
   isSettingsShortcut,
   type SettingsTab,
 } from '@/lib/settingsUi';
+import { cn } from '@/lib/utils';
 import type {
   AccountProfile,
   AvatarMap,
@@ -126,8 +129,44 @@ const loadPlaylistsTab = () => import('@/components/tabs/PlaylistsTab');
 const loadHistoryTab = () => import('@/components/tabs/HistoryTab');
 const loadOverviewTab = () => import('@/components/tabs/OverviewTab');
 const loadOverlapTab = () => import('@/components/tabs/OverlapTab');
+const loadPartyTab = () => import('@/components/tabs/PartyTab');
+const loadJamTab = () => import('@/components/tabs/JamTab');
 const loadNowPlayingFullscreen = () => import('@/components/NowPlayingFullscreen');
 const loadLyricsPage = () => import('@/components/lyrics/LyricsPage');
+
+const ROUTE_LOADERS: Partial<Record<NavKey | SectionKey, () => Promise<unknown>>> = {
+  friends: loadFriendsTab,
+  profiles: loadFriendsTab,
+  activity: loadActivityTab,
+  library: loadLibraryPage,
+  'library-playlists': loadLibraryPage,
+  'library-albums': loadLibraryPage,
+  'library-artists': loadLibraryPage,
+  playlists: loadPlaylistsTab,
+  history: loadHistoryTab,
+  you: loadOverviewTab,
+  overview: loadOverviewTab,
+  overlap: loadOverlapTab,
+  party: loadPartyTab,
+  jam: loadJamTab,
+  search: loadSearchPage,
+  artist: loadArtistPage,
+  album: loadAlbumPage,
+  playlist: loadPlaylistPage,
+  radio: loadRadioPage,
+};
+
+const preloadedRoutes = new Set<() => Promise<unknown>>();
+
+/** Preloads the lazy chunk for a route or section at most once (retries after transient failure). */
+function preloadRoute(routeOrTab: NavKey | SectionKey): void {
+  const load = ROUTE_LOADERS[routeOrTab];
+  if (!load || preloadedRoutes.has(load)) return;
+  preloadedRoutes.add(load);
+  void load().catch(() => {
+    preloadedRoutes.delete(load);
+  });
+}
 
 const FriendsTab = lazy(() => loadFriendsTab().then((m) => ({ default: m.FriendsTab })));
 const ActivityTab = lazy(() => loadActivityTab().then((m) => ({ default: m.ActivityTab })));
@@ -136,10 +175,8 @@ const HistoryTab = lazy(() => loadHistoryTab().then((m) => ({ default: m.History
 const PlaylistsTab = lazy(() => loadPlaylistsTab().then((m) => ({ default: m.PlaylistsTab })));
 const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
 const PersonTab = lazy(() => loadPersonTab().then((m) => ({ default: m.PersonTab })));
-const PartyTab = lazy(() =>
-  import('@/components/tabs/PartyTab').then((m) => ({ default: m.PartyTab })),
-);
-const JamTab = lazy(() => import('@/components/tabs/JamTab').then((m) => ({ default: m.JamTab })));
+const PartyTab = lazy(() => loadPartyTab().then((m) => ({ default: m.PartyTab })));
+const JamTab = lazy(() => loadJamTab().then((m) => ({ default: m.JamTab })));
 const DjPage = lazy(() => loadDjPage().then((m) => ({ default: m.DjPage })));
 const LibraryPage = lazy(() => loadLibraryPage().then((m) => ({ default: m.LibraryPage })));
 const AlbumPage = lazy(() => loadAlbumPage().then((m) => ({ default: m.AlbumPage })));
@@ -185,8 +222,40 @@ const ListenerPicker = lazy(() =>
   import('@/components/ListenerPicker').then((m) => ({ default: m.ListenerPicker })),
 );
 
+/** How long a first visit waits to learn whether it needs the start screen. */
+const START_WAIT_MS = 1500;
+/** Delay before showing the logo on a slow start so fast responses (<200ms) never flash it. */
+const START_MARK_DELAY_MS = 200;
+
+function ColdStartOverlay() {
+  const [showMark, setShowMark] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowMark(true), START_MARK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-[var(--bg-canvas)]"
+      role="status"
+      aria-live="polite"
+      aria-label="Loading bside"
+    >
+      <div
+        className={cn(
+          'transition-opacity duration-300 ease-out',
+          showMark ? 'opacity-100' : 'opacity-0',
+        )}
+      >
+        <BrandMark size={40} animated={showMark} />
+      </div>
+    </div>
+  );
+}
+
 const ROUTE_FALLBACK = <div className="min-h-0 w-full flex-1 bg-[var(--bg-canvas)]" />;
-const START_FALLBACK = <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />;
+const START_FALLBACK = <ColdStartOverlay />;
 const FULLSCREEN_FALLBACK = <div className="fixed inset-0 z-[45] bg-[var(--bg-canvas)]" />;
 const LYRICS_FALLBACK = <div className="absolute inset-0 z-20 bg-[var(--bg-canvas)]" />;
 
@@ -198,8 +267,6 @@ function useMountedOnce(open: boolean): boolean {
 }
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
-/** How long a first visit waits to learn whether it needs the start screen. */
-const START_WAIT_MS = 1500;
 const LIBRARY_KEYS: readonly NavKey[] = [
   'library',
   'library-playlists',
@@ -380,6 +447,7 @@ function AppShell() {
   }, [lyricsPageOpen, nowPlayingOpen, setLyricsPreference]);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
 
   const handleHistoryAdded = useCallback(() => {
     invalidateResourceCache();
@@ -482,45 +550,26 @@ function AppShell() {
     return () => document.removeEventListener('paste', handlePaste);
   }, [jamDoorMounted, jamDoorBlocked]);
 
-  // Quietly loads the code of the pages once the first one is there. Without it the first visit to
-  // each waits for a file, which is long when bside runs on another computer.
+  // Quietly loads only the most likely next screens when idle so startup stays light.
+  // Less frequent routes preload on navigation hover/focus via `preloadRoute`.
   useEffect(() => {
     if (!startSettled) return;
-    const loaders = [
-      loadFriendsTab,
-      loadLibraryPage,
-      loadPlaylistPage,
-      loadArtistPage,
-      loadAlbumPage,
-      loadRadioPage,
-      loadSearchPage,
-      loadPersonTab,
-      loadDjPage,
-      loadActivityTab,
-      loadPlaylistsTab,
-      loadHistoryTab,
-      loadOverviewTab,
-      loadOverlapTab,
-      loadNowPlayingFullscreen,
-      loadLyricsPage,
-    ];
+    const initialRoutes: readonly NavKey[] = ['profiles', 'library', 'playlist'];
     let cancelled = false;
     let idleId: number | undefined;
+    let timerId: number | undefined;
     const schedule = () => {
       if (cancelled) return;
-      for (const load of loaders) void load();
+      for (const route of initialRoutes) preloadRoute(route);
     };
-    const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      if (typeof window.requestIdleCallback === 'function') {
-        idleId = window.requestIdleCallback(schedule, { timeout: 2500 });
-      } else {
-        schedule();
-      }
-    }, 1200);
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(schedule, { timeout: 2500 });
+    } else {
+      timerId = window.setTimeout(schedule, 2000);
+    }
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (timerId !== undefined) window.clearTimeout(timerId);
       if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
     };
   }, [startSettled]);
@@ -658,6 +707,17 @@ function AppShell() {
     },
     [handleNavigateTab],
   );
+
+  const handlePreloadSection = useCallback((key: SectionKey) => {
+    const target = SECTIONS.find((s) => s.key === key);
+    if (!target) return;
+    const last = key === 'friends' ? undefined : lastTabRef.current[key];
+    preloadRoute(last ?? target.tabs[0].value);
+  }, []);
+
+  const handlePreloadTab = useCallback((tab: NavKey) => {
+    preloadRoute(tab);
+  }, []);
 
   /** What friends played from a playlist or an album, whether Spotify shows it or not. */
   const handleSelectRebuilt = useCallback(
@@ -815,6 +875,7 @@ function AppShell() {
       .then((data: unknown) => {
         if (!active) return;
         if (Array.isArray(data)) {
+          setFriendsLoaded(true);
           const serialized = JSON.stringify(data);
           if (serialized !== lastFriendsJsonRef.current) {
             lastFriendsJsonRef.current = serialized;
@@ -1056,7 +1117,12 @@ function AppShell() {
     [liveFriends, otherFriends, avatarMap],
   );
 
-  useWarmPages({ days, selfUri, snapshot: live.snapshot });
+  useWarmPages({
+    days,
+    selfUri,
+    snapshot: live.snapshot,
+    summaries: friendsLoaded ? friends : null,
+  });
 
   const statsUsers = useMemo(
     () => scopeUsers(statsScope, selfUri),
@@ -1231,6 +1297,8 @@ function AppShell() {
       foot={sidebarFoot}
       onSelectSection={handleSelectSection}
       onNavigate={handleNavigateTab}
+      onPreloadSection={handlePreloadSection}
+      onPreloadTab={handlePreloadTab}
       onOpenSettings={handleOpenSettings}
       onShrink={leftPanel.shrink}
       onExpand={leftPanel.expand}
@@ -1287,6 +1355,8 @@ function AppShell() {
       account={accountBadge('strip')}
       onSelectSection={handleSelectSection}
       onNavigate={handleNavigateTab}
+      onPreloadSection={handlePreloadSection}
+      onPreloadTab={handlePreloadTab}
       onOpenSettings={handleOpenSettings}
     />
   );
@@ -1306,6 +1376,7 @@ function AppShell() {
     </>
   );
 
+  const routeResetKey = `${activeTab}:${thingUri ?? ''}:${focusedFriendUri ?? ''}:${focusedContextUri ?? ''}`;
   const page = (
     <>
       {/* The page of one friend is about them, like that of an artist. */}
@@ -1314,6 +1385,7 @@ function AppShell() {
           section={section}
           activeTab={activeTab}
           onTabChange={handleNavigateTab}
+          onPreloadTab={handlePreloadTab}
           hiddenOnPhones={focusedContextUri != null}
           hasShortControls={section.key === 'library' || section.key === 'home'}
         >
@@ -1356,6 +1428,85 @@ function AppShell() {
         </SectionBar>
       )}
 
+      {visitedTabs.has('playlists') && (
+        <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
+          <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
+            <ErrorBoundary variant="route" resetKey={focusedContextUri ?? 'playlists'}>
+              <Suspense fallback={ROUTE_FALLBACK}>
+                <PlaylistsTab
+                  selectedUsers={selectedUsers}
+                  days={days}
+                  refreshTick={refreshTick}
+                  liveSnapshot={live.snapshot}
+                  avatarMap={avatarMap}
+                  focusedContextUri={focusedContextUri}
+                  onClearFocusedContext={clearPlaylistContext}
+                  onSelectContextUri={handleSelectRebuilt}
+                  onOpenFriend={handleOpenFriend}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        </Activity>
+      )}
+
+      {visitedTabs.has('history') && (
+        <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
+          <PagePlace stepKey={stepKey}>
+            <ErrorBoundary variant="route" resetKey="history">
+              <Suspense fallback={ROUTE_FALLBACK}>
+                <HistoryTab
+                  selectedUsers={selectedUsers}
+                  days={days}
+                  refreshTick={refreshTick}
+                  avatarMap={avatarMap}
+                  onSelectPlaylist={handleSelectPlaylist}
+                  onOpenFriend={handleOpenFriend}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </PagePlace>
+        </Activity>
+      )}
+
+      {visitedTabs.has('overview') && (
+        <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
+          <PagePlace stepKey={stepKey}>
+            <ErrorBoundary variant="route" resetKey="overview">
+              <Suspense fallback={ROUTE_FALLBACK}>
+                <OverviewTab
+                  selectedUsers={statsUsers}
+                  days={days}
+                  refreshTick={refreshTick}
+                  avatarMap={avatarMap}
+                  onSelectPlaylist={handleSelectPlaylist}
+                  onOpenFriend={handleOpenFriend}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </PagePlace>
+        </Activity>
+      )}
+
+      {visitedTabs.has('overlap') && (
+        <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
+          <PagePlace stepKey={stepKey}>
+            <ErrorBoundary variant="route" resetKey="overlap">
+              <Suspense fallback={ROUTE_FALLBACK}>
+                <OverlapTab
+                  selectedUsers={statsUsers}
+                  days={days}
+                  refreshTick={refreshTick}
+                  avatarMap={avatarMap}
+                  onOpenFriend={handleOpenFriend}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </PagePlace>
+        </Activity>
+      )}
+
+      <ErrorBoundary variant="route" resetKey={routeResetKey}>
       <Suspense fallback={ROUTE_FALLBACK}>
       {isDjPage && <DjPage />}
 
@@ -1372,76 +1523,6 @@ function AppShell() {
           {activeTab === 'radio' && thingUri && <RadioPage uri={thingUri} />}
           {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
         </PagePlace>
-      )}
-
-      {visitedTabs.has('playlists') && (
-        <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
-          <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
-            <Suspense fallback={ROUTE_FALLBACK}>
-              <PlaylistsTab
-                selectedUsers={selectedUsers}
-                days={days}
-                refreshTick={refreshTick}
-                liveSnapshot={live.snapshot}
-                avatarMap={avatarMap}
-                focusedContextUri={focusedContextUri}
-                onClearFocusedContext={clearPlaylistContext}
-                onSelectContextUri={handleSelectRebuilt}
-                onOpenFriend={handleOpenFriend}
-              />
-            </Suspense>
-          </div>
-        </Activity>
-      )}
-
-      {visitedTabs.has('history') && (
-        <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
-          <PagePlace stepKey={stepKey}>
-            <Suspense fallback={ROUTE_FALLBACK}>
-              <HistoryTab
-                selectedUsers={selectedUsers}
-                days={days}
-                refreshTick={refreshTick}
-                avatarMap={avatarMap}
-                onSelectPlaylist={handleSelectPlaylist}
-                onOpenFriend={handleOpenFriend}
-              />
-            </Suspense>
-          </PagePlace>
-        </Activity>
-      )}
-
-      {visitedTabs.has('overview') && (
-        <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
-          <PagePlace stepKey={stepKey}>
-            <Suspense fallback={ROUTE_FALLBACK}>
-              <OverviewTab
-                selectedUsers={statsUsers}
-                days={days}
-                refreshTick={refreshTick}
-                avatarMap={avatarMap}
-                onSelectPlaylist={handleSelectPlaylist}
-                onOpenFriend={handleOpenFriend}
-              />
-            </Suspense>
-          </PagePlace>
-        </Activity>
-      )}
-
-      {visitedTabs.has('overlap') && (
-        <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
-          <PagePlace stepKey={stepKey}>
-            <Suspense fallback={ROUTE_FALLBACK}>
-              <OverlapTab
-                selectedUsers={statsUsers}
-                days={days}
-                refreshTick={refreshTick}
-                avatarMap={avatarMap}
-                onOpenFriend={handleOpenFriend}
-              />
-            </Suspense>
-          </PagePlace>
-        </Activity>
       )}
 
       {activeTab === 'home' && (
@@ -1517,6 +1598,7 @@ function AppShell() {
         </PagePlace>
       )}
       </Suspense>
+      </ErrorBoundary>
     </>
   );
 
@@ -1609,6 +1691,7 @@ function AppShell() {
                 activeSection={tabBarSection(activeTab)}
                 liveCount={liveFriends.length}
                 onSelectSection={handleSelectSection}
+                onPreloadSection={handlePreloadSection}
               />
             )}
 
@@ -1701,7 +1784,7 @@ function AppShell() {
               </Suspense>
             )}
           </div>
-          {!startSettled && <div className="fixed inset-0 z-[90] bg-[var(--bg-canvas)]" />}
+          {!startSettled && <ColdStartOverlay />}
           {onboardingMounted && (
             <Suspense fallback={onboardingOpen ? START_FALLBACK : null}>
               <Onboarding

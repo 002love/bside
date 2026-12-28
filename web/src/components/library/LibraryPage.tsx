@@ -186,9 +186,13 @@ function Kept({ view }: { view: LibraryKey }) {
 
   const failed = needed.filter((answer) => answer.error !== null);
   const error = failed[0]?.error ?? null;
+  const retryAfterSecs = failed.reduce<number | undefined>((max, answer) => {
+    if (answer.retryAfterSecs === undefined) return max;
+    return max === undefined ? answer.retryAfterSecs : Math.max(max, answer.retryAfterSecs);
+  }, undefined);
   const retry = () => failed.forEach((answer) => answer.retry());
   if (error !== null && failed.length === needed.length) {
-    return <LibraryNotice error={error} onRetry={retry} />;
+    return <LibraryNotice error={error} retryAfterSecs={retryAfterSecs} onRetry={retry} />;
   }
 
   const goTo = (way: LibraryFolder[]) => {
@@ -290,7 +294,7 @@ function Kept({ view }: { view: LibraryKey }) {
       {menu}
       {error !== null && (
         <div className="mt-8">
-          <LibraryNotice error={error} onRetry={retry}>
+          <LibraryNotice error={error} retryAfterSecs={retryAfterSecs} onRetry={retry}>
             {library.data ? 'Your albums are missing.' : 'Your playlists are missing.'}
           </LibraryNotice>
         </div>

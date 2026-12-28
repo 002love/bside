@@ -3,7 +3,13 @@ import { ready, turn } from '@/components/dj/testTalk';
 import { ResourceError } from '@/lib/resourceCache';
 import type { DjTurn } from '@/types/dj';
 import { labelFor } from './moodColors';
-import { askProblem, moodOfTurn, onAir } from './useDj';
+import {
+  askProblem,
+  DJ_UNAVAILABLE_MESSAGE,
+  isDjUnavailableError,
+  moodOfTurn,
+  onAir,
+} from './useDj';
 
 const MOODS = [ready('Night drive'), ready('Workout')];
 const talk = (...turns: DjTurn[]) => ({ turns, moods: MOODS, takes_pictures: true });
@@ -45,7 +51,19 @@ describe('askProblem', () => {
     const refused = new ResourceError(400, 'invalid_input', 'This mood is no longer there');
     expect(askProblem(refused)).toBe('This mood is no longer there.');
     expect(askProblem(new ResourceError(401, 'unauthenticated', 'x'))).toContain('Sign in');
+    expect(askProblem(new ResourceError(403, 'dj_unavailable', 'x'))).toBe(DJ_UNAVAILABLE_MESSAGE);
+    expect(askProblem(new ResourceError(403, 'not_allowed', null))).toBe(DJ_UNAVAILABLE_MESSAGE);
+    expect(askProblem(new ResourceError(403, 'not_allowed', 'Only the host picks the music'))).toBe(
+      'Only the host picks the music.',
+    );
     expect(askProblem(new TypeError('gone'))).toContain('did not answer');
+  });
+
+  it('recognizes regional unavailability error codes', () => {
+    expect(isDjUnavailableError('dj_unavailable')).toBe(true);
+    expect(isDjUnavailableError('not_allowed')).toBe(true);
+    expect(isDjUnavailableError('busy')).toBe(false);
+    expect(isDjUnavailableError(null)).toBe(false);
   });
 });
 

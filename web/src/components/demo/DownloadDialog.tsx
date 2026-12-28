@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowUpRight, Check, Download, Send, Server, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Download,
+  Send,
+  Server,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import { AppleIcon, LinuxIcon, WindowsIcon } from '@/components/demo/systemIcons';
 import { CopyButton } from '@/components/settings/CopyButton';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
@@ -68,20 +77,54 @@ const ROWS: Row[] = [
   },
 ];
 
-function Command({ children }: { children: string }) {
+const MAC_GATEKEEPER_COMMAND = 'xattr -cr /Applications/bside.app';
+
+function Command({ children, label = 'Copy' }: { children: string; label?: string }) {
   return (
-    <span className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <code className="min-w-0 rounded-[8px] bg-[#1b1b21] px-3 py-2 font-mono text-[13px] break-all text-white">
+    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--hairline-strong)] bg-[#0c0c0f] px-3.5 py-2.5">
+      <code className="min-w-0 flex-1 font-mono text-[13px] leading-snug break-all text-white select-all">
         {children}
       </code>
-      <CopyButton look="link" text={children} label="Copy" />
-    </span>
+      <CopyButton look="button" text={children} label={label} />
+    </div>
+  );
+}
+
+/** Calm, visible callout for the macOS Gatekeeper / Windows SmartScreen prompt. */
+function SecurityNotice({
+  title,
+  children,
+  className,
+}: {
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      role="note"
+      className={cn(
+        'rounded-[14px] border border-[color-mix(in_srgb,var(--warning)_26%,transparent)] bg-[color-mix(in_srgb,var(--warning)_6%,#141418)] px-4 py-3.5 text-[14px] leading-relaxed text-[var(--ink-secondary)]',
+        className,
+      )}
+    >
+      <div className="flex items-start gap-2.5">
+        <ShieldAlert
+          aria-hidden="true"
+          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]"
+        />
+        <div className="min-w-0 flex-1 text-pretty">
+          <p className="font-semibold text-white">{title}</p>
+          <div className="mt-1">{children}</div>
+        </div>
+      </div>
+    </div>
   );
 }
 
 /** The name of a button or place on the visitor's screen, easy to spot in the text. */
 function Name({ children }: { children: string }) {
-  return <strong className="font-semibold">{children}</strong>;
+  return <strong className="font-semibold text-white">{children}</strong>;
 }
 
 const SIGN_IN = (
@@ -106,7 +149,7 @@ function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[
           in the list of downloads and choose <Name>Keep</Name>.
         </>,
         <>
-          If Windows says it protected your PC, press <Name>More info</Name>, then{' '}
+          When Windows says “Windows protected your PC”, press <Name>More info</Name>, then{' '}
           <Name>Run anyway</Name>.
         </>,
         SIGN_IN,
@@ -115,17 +158,14 @@ function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[
     case 'mac-intel':
       return [
         <>
-          Open the file and drag bside into <Name>Applications</Name>.
+          Open the downloaded file and drag bside into <Name>Applications</Name>.
         </>,
         <>
-          Open bside. Your Mac blocks it the first time, so press <Name>Done</Name>.
+          Open <Name>Terminal</Name> and run this once to clear macOS quarantine:
+          <Command>{MAC_GATEKEEPER_COMMAND}</Command>
         </>,
         <>
-          Go to <Name>System Settings</Name>, <Name>Privacy & Security</Name>, scroll down and press{' '}
-          <Name>Open Anyway</Name>.
-        </>,
-        <>
-          In bside, press <Name>Continue with Spotify</Name>.
+          Open bside from <Name>Applications</Name> and press <Name>Continue with Spotify</Name>.
         </>,
       ];
     case 'deb':
@@ -151,18 +191,56 @@ function installSteps(installer: Installer, { name }: InstallerFile): ReactNode[
   }
 }
 
-function installNote(installer: Installer): ReactNode {
+function installNotice(installer: Installer): ReactNode {
   switch (installer) {
     case 'windows':
-      return 'Windows warns about new apps that few people have installed yet, and bside is one of them.';
+      return (
+        <SecurityNotice
+          title="Windows may show “Windows protected your PC”"
+          className="mt-5"
+        >
+          bside isn’t signed yet, so SmartScreen warns on first launch. Choose{' '}
+          <Name>More info</Name> → <Name>Run anyway</Name> to install.
+        </SecurityNotice>
+      );
     case 'mac-arm':
     case 'mac-intel':
       return (
-        <>
-          Macs block apps without a paid Apple certificate, and bside doesn’t have one. If yours
-          says that bside is damaged, paste this into Terminal and open it again:
-          <Command>xattr -cr /Applications/bside.app</Command>
-        </>
+        <SecurityNotice
+          title="macOS may say bside is damaged because it isn’t notarized yet"
+          className="mt-5"
+        >
+          Drag bside to <Name>Applications</Name>, run the command below once in{' '}
+          <Name>Terminal</Name>, then open it normally.
+        </SecurityNotice>
+      );
+    default:
+      return null;
+  }
+}
+
+function systemPreviewNotice(system: System): ReactNode {
+  switch (system) {
+    case 'mac':
+      return (
+        <SecurityNotice
+          title="macOS may say bside is damaged because it isn’t notarized yet"
+          className="mt-1 w-full"
+        >
+          After dragging bside to <Name>Applications</Name>, run this once in{' '}
+          <Name>Terminal</Name> before opening it:
+          <Command>{MAC_GATEKEEPER_COMMAND}</Command>
+        </SecurityNotice>
+      );
+    case 'windows':
+      return (
+        <SecurityNotice
+          title="Windows may show “Windows protected your PC”"
+          className="mt-1 w-full"
+        >
+          bside isn’t signed yet. On the SmartScreen prompt, press <Name>More info</Name>, then{' '}
+          <Name>Run anyway</Name>.
+        </SecurityNotice>
       );
     default:
       return null;
@@ -274,6 +352,7 @@ function Choice({
                 );
               })}
             </div>
+            {row.system === system && systemPreviewNotice(row.system)}
           </li>
         ))}
         <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4 text-white">
@@ -317,7 +396,7 @@ function AfterDownload({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
-  const note = installNote(installer);
+  const notice = installNotice(installer);
   return (
     <>
       <Dialog.Title
@@ -333,6 +412,7 @@ function AfterDownload({
           Download it again
         </a>
       </p>
+      {notice}
       <ol className="mt-6 space-y-5">
         {installSteps(installer, file).map((step, index) => (
           <li key={index} className="flex gap-4 text-[16px] leading-relaxed text-white">
@@ -343,11 +423,6 @@ function AfterDownload({
           </li>
         ))}
       </ol>
-      {note && (
-        <div className="mt-6 border-t border-[var(--hairline)] pt-5 text-[14px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
-          {note}
-        </div>
-      )}
       <button type="button" onClick={onBack} className={cn(QUIET_CLASS, 'mt-7')}>
         <ArrowLeft className="h-4 w-4" />
         Other systems
