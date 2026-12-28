@@ -11,7 +11,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { AudioLines, QrCode, X } from 'lucide-react';
+import { AudioLines, GripVertical, QrCode, X } from 'lucide-react';
 import { tell } from '@/components/library/edit/notice';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
@@ -61,25 +61,54 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   );
 
   // Keeps a dragged order on screen immediately while the command is in flight.
-  const [order, setOrder] = useState<{ isShared: boolean; keys: string[] } | null>(null);
+  const [order, setOrder] = useState<{
+    isShared: boolean;
+    items: { key: string; uri: string }[];
+    queued: number;
+  } | null>(null);
   const inFlightRef = useRef(0);
-  const activeOrder = order && order.isShared === isShared ? order.keys : null;
-  const orderedAdded = useMemo(() => {
-    if (!activeOrder) return added;
-    const byKey = new Map(added.map((song) => [song.key, song]));
-    const seen = new Set(activeOrder);
-    return [
-      ...activeOrder.flatMap((key) => {
-        const found = byKey.get(key);
-        return found ? [found] : [];
-      }),
-      ...added.filter((song) => !seen.has(song.key)),
-    ];
-  }, [activeOrder, added]);
+  const activeOrder = order && order.isShared === isShared ? order : null;
+  const { orderedAdded, orderedNext } = useMemo(() => {
+    if (!activeOrder) return { orderedAdded: added, orderedNext: next };
+    const all = [...added, ...next];
+    const remainingByKey = new Map(all.map((song) => [song.key, song]));
+    const used = new Set<QueuedSong>();
+    const merged: QueuedSong[] = [];
+    let matchedQueued = 0;
+    for (let i = 0; i < activeOrder.items.length; i++) {
+      const entry = activeOrder.items[i];
+      let found = remainingByKey.get(entry.key);
+      if (found && used.has(found)) found = undefined;
+      if (!found) {
+        // When Spotify or Demo assigns a real `queue_id`, `key` transitions from `${uri} ${nth}` to `q:${id}`.
+        found = all.find((song) => !used.has(song) && song.uri === entry.uri);
+      }
+      if (found) {
+        used.add(found);
+        merged.push(found);
+        if (i < activeOrder.queued) matchedQueued += 1;
+      }
+    }
+    for (const song of all) {
+      if (!used.has(song)) merged.push(song);
+    }
+    return {
+      orderedAdded: merged.slice(0, matchedQueued),
+      orderedNext: merged.slice(matchedQueued),
+    };
+  }, [activeOrder, added, next]);
 
+  const canReorderNext = useMemo(
+    () => !isShared && orderedNext.some((song) => song.move !== null),
+    [isShared, orderedNext],
+  );
+  const draggableSongs = useMemo(
+    () => (canReorderNext ? [...orderedAdded, ...orderedNext] : orderedAdded),
+    [canReorderNext, orderedAdded, orderedNext],
+  );
   const canReorder = useMemo(
-    () => orderedAdded.filter((song) => song.move !== null).length > 1,
-    [orderedAdded],
+    () => draggableSongs.filter((song) => song.move !== null).length > 1,
+    [draggableSongs],
   );
 
   const from = playsFrom(context);
@@ -121,21 +150,55 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   );
 
   const moveSong = useCallback(
-    async (song: QueuedSong, before: QueuedSong | null) => {
-      if (!song.move) return;
-      if (before && !before.move) return;
+    async (song: QueuedSong, toIndex: number, before: QueuedSong | null): Promise<boolean> => {
+      if (!song.move) return false;
+      if (before && !before.move) return false;
+      const fromIndex = draggableSongs.findIndex((item) => item.key === song.key);
+      if (fromIndex < 0) return false;
       const nextKeys = reorderKeys(
-        orderedAdded.map((item) => item.key),
+        draggableSongs.map((item) => item.key),
         song.key,
         before?.key ?? null,
       );
+      const addedCount = orderedAdded.length;
+      const nextQueued = isShared
+        ? nextKeys.length
+        : fromIndex < addedCount && toIndex <= addedCount
+          ? addedCount
+          : fromIndex >= addedCount && toIndex <= addedCount
+            ? addedCount + 1
+            : (toIndex > fromIndex ? toIndex - 1 : toIndex) + 1;
+      const byKey = new Map(
+        [...draggableSongs, ...orderedNext].map((item) => [item.key, item.uri]),
+      );
+      const mergedKeys = canReorderNext
+        ? nextKeys
+        : [...nextKeys, ...orderedNext.map((item) => item.key)];
       inFlightRef.current += 1;
-      setOrder({ isShared, keys: nextKeys });
+      setOrder({
+        isShared,
+        items: mergedKeys.map((key) => ({ key, uri: byKey.get(key) ?? '' })),
+        queued: nextQueued,
+      });
+      const allAddedHaveIds = orderedAdded.every(
+        (item) => item.move !== null && 'queueId' in item.move,
+      );
+      const isAddedTruncated = queued > addedCount;
       let ok: boolean;
       try {
-        if ('queueId' in song.move) {
+        if ('jamId' in song.move) {
+          const beforeJamId = before?.move && 'jamId' in before.move ? before.move.jamId : null;
+          ok = await moveInJam(song.move.jamId, beforeJamId);
+        } else if (
+          'queueId' in song.move &&
+          allAddedHaveIds &&
+          fromIndex < addedCount &&
+          toIndex <= addedCount &&
+          ((toIndex === addedCount && !isAddedTruncated) ||
+            (toIndex < addedCount && before?.move && 'queueId' in before.move))
+        ) {
           const beforeQueue =
-            before?.move && 'queueId' in before.move
+            toIndex < addedCount && before?.move && 'queueId' in before.move
               ? { before_queue_id: before.move.queueId, before_track_uri: before.uri }
               : {};
           ok =
@@ -145,8 +208,20 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
               ...beforeQueue,
             })) !== null;
         } else {
-          const beforeJamId = before?.move && 'jamId' in before.move ? before.move.jamId : null;
-          ok = await moveInJam(song.move.jamId, beforeJamId);
+          const beforeFields =
+            before?.move && 'queueId' in before.move
+              ? { before_queue_id: before.move.queueId, before_track_uri: before.uri }
+              : before
+                ? { before_track_uri: before.uri }
+                : {};
+          ok =
+            (await moveInQueue({
+              ...('queueId' in song.move ? { queue_id: song.move.queueId } : {}),
+              track_uri: song.uri,
+              from_index: fromIndex,
+              ...beforeFields,
+              to_index: toIndex,
+            })) !== null;
         }
       } finally {
         inFlightRef.current -= 1;
@@ -155,17 +230,29 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
       if (!ok) {
         tell(`${song.name} could not be moved. Try again.`);
       }
+      return ok;
     },
-    [isShared, orderedAdded, moveInQueue, moveInJam],
+    [
+      isShared,
+      queued,
+      draggableSongs,
+      orderedAdded,
+      orderedNext,
+      canReorderNext,
+      moveInQueue,
+      moveInJam,
+    ],
   );
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const { dragged, listRef, lineRef, labelRef, handlers } = useQueueDrag({
-    scrollerRef,
-    songs: orderedAdded,
-    rowHeight: SONG_ROW_PX,
-    onMove: canReorder ? moveSong : undefined,
-  });
+  const { dragged, addedListRef, nextListRef, addedLineRef, nextLineRef, labelRef, handlers } =
+    useQueueDrag({
+      scrollerRef,
+      addedCount: orderedAdded.length,
+      songs: draggableSongs,
+      rowHeight: SONG_ROW_PX,
+      onMove: canReorder ? moveSong : undefined,
+    });
 
   const hintId = useId();
   const [said, setSaid] = useState('');
@@ -174,7 +261,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     if (!focusNext.current) return;
     const { row, control } = focusNext.current;
     focusNext.current = null;
-    const element = listRef.current?.querySelector<HTMLElement>(`[data-row="${row}"]`);
+    const element = scrollerRef.current?.querySelector<HTMLElement>(`[data-row="${row}"]`);
     if (!element) return;
     if (control < 0) {
       element.focus({ preventScroll: true });
@@ -185,7 +272,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     element.scrollIntoView?.({ block: 'nearest' });
   });
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
     if (!canReorder || !by || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
@@ -195,24 +282,32 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     if (!row) return;
     event.preventDefault();
     const index = Number(row.dataset.row);
-    const song = orderedAdded[index];
-    const place = song && queueLanding(orderedAdded, song.key, by < 0 ? index - 1 : index + 2);
+    const song = draggableSongs[index];
+    const place = song && queueLanding(draggableSongs, song.key, by < 0 ? index - 1 : index + 2);
     if (!song || !place) return;
     const controls = [...row.querySelectorAll(CONTROLS)];
+    const targetRow = index + by;
+    const total = draggableSongs.length;
     focusNext.current = {
-      row: index + by,
+      row: targetRow,
       control: controls.findIndex((control) => control === document.activeElement),
     };
-    setSaid(`${song.name}, now ${index + by + 1} of ${orderedAdded.length}`);
-    void moveSong(song, place.before);
+    void moveSong(song, place.toIndex, place.before).then((ok) => {
+      if (ok) setSaid(`${song.name}, now ${targetRow + 1} of ${total}`);
+    });
   };
 
-  const renderSongs = (list: QueuedSong[], reorderable: boolean, onPlay: QueueSongProps['onPlay']) =>
+  const renderSongs = (
+    list: QueuedSong[],
+    reorderable: boolean,
+    offset: number,
+    onPlay: QueueSongProps['onPlay'],
+  ) =>
     list.map((song, index) => (
       <li key={song.key}>
         <QueueSong
           song={song}
-          rowIndex={reorderable ? index : undefined}
+          rowIndex={reorderable ? offset + index : undefined}
           canMove={reorderable && song.move !== null}
           isDragged={reorderable && dragged !== null && dragged.key === song.key}
           // In a Jam the next song is the same for everyone.
@@ -226,49 +321,67 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   return (
     <>
       <Scroller scrollerRef={scrollerRef}>
-        {orderedAdded.length === 0 && next.length === 0 && (
+        {orderedAdded.length === 0 && orderedNext.length === 0 && (
           <EmptyLine>Nothing is up next.</EmptyLine>
         )}
-        {orderedAdded.length > 0 && (
-          <Songs
-            caption={isShared ? 'Next up' : 'Added by hand'}
-            list={
-              <ol
-                ref={listRef}
-                aria-describedby={canReorder ? hintId : undefined}
-                {...(canReorder ? handlers : undefined)}
-                onKeyDown={canReorder ? handleKeyDown : undefined}
-                className={cn('relative', dragged && 'cursor-grabbing')}
-              >
-                {renderSongs(orderedAdded, canReorder, playSong)}
-                {dragged && <SongDragLine lineRef={lineRef} />}
-              </ol>
-            }
-          />
-        )}
-        {next.length > 0 && (
-          <Songs
-            caption={
-              from ? (
-                <>
-                  Next from{' '}
-                  <ThingLink
-                    uri={from.uri}
-                    known={{ name: from.name, imageUrl: context?.image_url }}
-                    onOpen={open}
-                    title={from.name}
-                    className="hover:text-white focus-visible:text-white"
-                  >
-                    {from.name}
-                  </ThingLink>
-                </>
-              ) : (
-                'Next up'
-              )
-            }
-            list={<ol>{renderSongs(next, false, playUpcoming)}</ol>}
-          />
-        )}
+        <div
+          {...(canReorder ? handlers : undefined)}
+          onKeyDown={canReorder ? handleKeyDown : undefined}
+          className={cn(dragged && 'cursor-grabbing [&_*]:!cursor-grabbing')}
+        >
+          {orderedAdded.length > 0 && (
+            <Songs
+              caption={isShared ? 'Next up' : 'Added by hand'}
+              list={
+                <ol
+                  ref={addedListRef}
+                  aria-describedby={canReorder ? hintId : undefined}
+                  className="relative"
+                >
+                  {renderSongs(orderedAdded, canReorder, 0, playSong)}
+                  {dragged && <SongDragLine lineRef={addedLineRef} />}
+                </ol>
+              }
+            />
+          )}
+          {orderedNext.length > 0 && (
+            <Songs
+              caption={
+                from ? (
+                  <>
+                    Next from{' '}
+                    <ThingLink
+                      uri={from.uri}
+                      known={{ name: from.name, imageUrl: context?.image_url }}
+                      onOpen={open}
+                      title={from.name}
+                      className="hover:text-white focus-visible:text-white"
+                    >
+                      {from.name}
+                    </ThingLink>
+                  </>
+                ) : (
+                  'Next up'
+                )
+              }
+              list={
+                <ol
+                  ref={canReorderNext ? nextListRef : undefined}
+                  aria-describedby={canReorder && canReorderNext ? hintId : undefined}
+                  className="relative"
+                >
+                  {renderSongs(
+                    orderedNext,
+                    canReorder && canReorderNext,
+                    orderedAdded.length,
+                    playUpcoming,
+                  )}
+                  {dragged && canReorderNext && <SongDragLine lineRef={nextLineRef} />}
+                </ol>
+              }
+            />
+          )}
+        </div>
       </Scroller>
 
       {canReorder && (
@@ -337,6 +450,7 @@ function sameNamedUri(
 function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
   if (a === b) return true;
   if (
+    a.key !== b.key ||
     a.uri !== b.uri ||
     a.orderIndex !== b.orderIndex ||
     a.name !== b.name ||
@@ -346,6 +460,16 @@ function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
     !sameNamedUri(a.album, b.album)
   ) {
     return false;
+  }
+  if (a.move !== b.move) {
+    if (!a.move || !b.move) return false;
+    const aJam = 'jamId' in a.move ? a.move.jamId : null;
+    const bJam = 'jamId' in b.move ? b.move.jamId : null;
+    const aQueue = 'queueId' in a.move ? a.move.queueId : null;
+    const bQueue = 'queueId' in b.move ? b.move.queueId : null;
+    const aIdx = 'index' in a.move ? a.move.index : null;
+    const bIdx = 'index' in b.move ? b.move.index : null;
+    if (aJam !== bJam || aQueue !== bQueue || aIdx !== bIdx) return false;
   }
   if (a.addedBy !== b.addedBy) {
     if (!a.addedBy || !b.addedBy) return false;
@@ -447,6 +571,16 @@ const QueueSong = memo(
               >
                 <X aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
               </button>
+            )}
+            {canMove && (
+              <span
+                data-row-drag=""
+                aria-hidden="true"
+                title="Drag to reorder"
+                className="relative z-[1] flex w-4 shrink-0 touch-none cursor-grab justify-center text-white/20 transition-colors after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] group-hover:text-[var(--ink-secondary)] group-focus-within:text-[var(--ink-secondary)] hover:text-white active:cursor-grabbing [@media(hover:none)]:w-6 [@media(hover:none)]:text-[var(--ink-secondary)]"
+              >
+                <GripVertical className="h-4 w-4 shrink-0" />
+              </span>
             )}
           </>
         }

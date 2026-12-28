@@ -385,15 +385,18 @@ describe('the queue', () => {
     };
     await render('queue');
 
-    const list = shown().querySelector('ol')!;
+    const lists = shown().querySelectorAll('ol');
+    const list = lists[0]!;
+    const nextList = lists[1]!;
     const scroller = shown().firstElementChild as HTMLElement;
     vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 150));
+    vi.spyOn(nextList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 190, 280, 50));
     vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
 
-    const pointer = (type: string, y: number, buttons = 1) => {
+    const pointer = (type: string, y: number, buttons = 1, pointerType = 'mouse') => {
       const event = new MouseEvent(type, { bubbles: true, clientX: 60, clientY: y, button: 0, buttons });
       Object.defineProperty(event, 'pointerId', { value: 1 });
-      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      Object.defineProperty(event, 'pointerType', { value: pointerType });
       return event;
     };
 
@@ -422,7 +425,7 @@ describe('the queue', () => {
 
     await act(async () => finishMove({ ok: true }));
 
-    // Dragging the first row to the end omits before_*.
+    // Dragging the first row to the end of Added by hand omits before_*.
     moveInQueue.mockClear();
     await act(async () => {
       button('First')!.dispatchEvent(pointer('pointerdown', 25));
@@ -444,6 +447,128 @@ describe('the queue', () => {
       window.dispatchEvent(pointer('pointerup', 10, 0));
     });
     expect(moveInQueue).not.toHaveBeenCalled();
+  });
+
+  it('drags upcoming songs from Next from even when nothing was added by hand, and survives WebKit pointer-capture errors', async () => {
+    player = {
+      ...player,
+      snapshot: { queued: 0 },
+      queueNext: [song('Alpha'), song('Beta'), song('Gamma')],
+    };
+    await render('queue');
+
+    const nextList = shown().querySelector('ol')!;
+    const scroller = shown().firstElementChild as HTMLElement;
+    const host = nextList.closest('div')!;
+    vi.spyOn(nextList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 280, 150));
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
+    // Simulate WebKit throwing on setPointerCapture and firing lostpointercapture.
+    host.setPointerCapture = vi.fn(() => {
+      throw new DOMException('capture failed', 'InvalidStateError');
+    });
+
+    const pointer = (type: string, y: number, buttons = 1, pointerType = 'mouse') => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: 60, clientY: y, button: 0, buttons });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      Object.defineProperty(event, 'pointerType', { value: pointerType });
+      return event;
+    };
+
+    // Drag Gamma (index 2) above Alpha (gap 0).
+    await act(async () => {
+      button('Gamma')!.dispatchEvent(pointer('pointerdown', 165));
+      window.dispatchEvent(pointer('pointermove', 110));
+      host.dispatchEvent(new Event('lostpointercapture'));
+      window.dispatchEvent(pointer('pointermove', 45));
+      window.dispatchEvent(pointer('pointerup', 45, 0));
+    });
+
+    expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      track_uri: 'spotify:track:Gamma',
+      from_index: 2,
+      before_track_uri: 'spotify:track:Alpha',
+      to_index: 0,
+    });
+    expect(play).not.toHaveBeenCalled();
+
+    // Touch drag works from the grip handle, while touching the row body does not hijack scroll.
+    moveInQueue.mockClear();
+    await act(async () => {
+      button('Beta')!.dispatchEvent(pointer('pointerdown', 115, 1, 'touch'));
+      window.dispatchEvent(pointer('pointermove', 45, 1, 'touch'));
+      window.dispatchEvent(pointer('pointerup', 45, 0, 'touch'));
+    });
+    expect(moveInQueue).not.toHaveBeenCalled();
+
+    const grips = shown().querySelectorAll('[data-row-drag]');
+    await act(async () => {
+      grips[1]!.dispatchEvent(pointer('pointerdown', 115, 1, 'touch'));
+      window.dispatchEvent(pointer('pointermove', 45, 1, 'touch'));
+      window.dispatchEvent(pointer('pointerup', 45, 0, 'touch'));
+    });
+    expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      track_uri: 'spotify:track:Beta',
+      from_index: 1,
+      before_track_uri: 'spotify:track:Alpha',
+      to_index: 0,
+    });
+
+    // A normal click outside the queue right after a drag is not swallowed.
+    const closeBtn = container.querySelector('[aria-label="Close"]') as HTMLElement;
+    await act(async () => {
+      closeBtn.dispatchEvent(pointer('pointerdown', 10));
+      closeBtn.click();
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps optimistic order when a promoted track receives a real queue_id mid-flight', async () => {
+    let finishMove!: (value: { ok: true }) => void;
+    moveInQueue.mockImplementationOnce(
+      () => new Promise((resolve) => { finishMove = resolve; }),
+    );
+    player = {
+      ...player,
+      snapshot: { queued: 0 },
+      queueNext: [song('Alpha'), song('Beta'), song('Gamma')],
+    };
+    await render('queue');
+
+    const nextList = shown().querySelector('ol')!;
+    const scroller = shown().firstElementChild as HTMLElement;
+    vi.spyOn(nextList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 280, 150));
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
+
+    const pointer = (type: string, y: number, buttons = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: 60, clientY: y, button: 0, buttons });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      return event;
+    };
+
+    await act(async () => {
+      button('Gamma')!.dispatchEvent(pointer('pointerdown', 165));
+      window.dispatchEvent(pointer('pointermove', 45));
+    });
+    // While dragging, [data-drag-active] is mounted so panel Escape handlers yield.
+    expect(document.querySelector('[data-drag-active]')).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(pointer('pointerup', 45, 0));
+    });
+
+    // Simulate SSE assigning a real queue_id to Gamma while moveInQueue is still in flight.
+    player = {
+      ...player,
+      snapshot: { queued: 1 },
+      queueNext: [{ ...song('Gamma'), queue_id: 'q1' }, song('Alpha'), song('Beta')],
+    };
+    await render('queue');
+
+    const sections = shown().querySelectorAll('ol');
+    expect(sections).toHaveLength(2);
+    expect(sections[0]!.textContent).toContain('Gamma');
+    expect(sections[1]!.textContent).not.toContain('Gamma');
+    await act(async () => finishMove({ ok: true }));
   });
 
   it('reorders queued songs with Alt and the arrow keys', async () => {

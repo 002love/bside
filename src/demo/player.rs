@@ -29,7 +29,8 @@ use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::spotify::player::{MAX_QUEUED_AT_ONCE, percent_to_spotify_volume};
 use crate::spotify::{
     DjNow, ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
-    PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerQueueItem, PlayerRestrictions,
+    PlayRequest, PlayerContext, PlayerDevice, PlayerError, PlayerErrorCode, PlayerQueueItem,
+    PlayerRestrictions,
     PlayerSnapshot, PlayerTrack, RepeatMode, SPOTIFY_VOICE_CLIP_PREFIX, SearchTrackItem,
     ShuffleMode, SongDrop, TrackLyrics,
     TrackMood, is_spotify_dj_context, parse_spotify_track_uri,
@@ -55,6 +56,7 @@ enum PlaysFrom {
     Radio(String),
 }
 
+#[derive(Clone, Copy)]
 struct Queued {
     id: usize,
     track: usize,
@@ -1158,34 +1160,153 @@ impl DemoPlayer {
         self.publish().await
     }
 
-    async fn move_in_queue(
-        &self,
-        queue_id: &str,
-        before_queue_id: Option<&str>,
-    ) -> PlayerSnapshot {
+    async fn move_in_queue(&self, req: &MoveInQueueBody) -> Result<PlayerSnapshot, PlayerError> {
+        if req.before_queue_id.is_some() && req.before_track_uri.is_none() {
+            return Err(PlayerError::invalid_input(
+                "before_queue_id and before_track_uri must be provided together",
+            ));
+        }
         {
             let mut st = self.state.lock().await;
-            let find = |st: &PlayerState, id: &str| {
+            let find_queued = |st: &PlayerState, id: &str| {
                 st.user_queue
                     .iter()
                     .position(|queued| format!("q{}", queued.id) == id)
             };
-            if let Some(from) = find(&st, queue_id) {
-                let to = match before_queue_id {
-                    Some(before) => find(&st, before),
-                    None => Some(st.user_queue.len()),
-                };
-                if let Some(to) = to
-                    && to != from
-                    && to != from + 1
-                    && let Some(moved) = st.user_queue.remove(from)
-                {
-                    let dest = if to > from { to - 1 } else { to };
-                    st.user_queue.insert(dest, moved);
+            match (req.from_index, req.to_index) {
+                (Some(from_index), Some(to_index)) => {
+                    let queued = st.user_queue.len();
+                    let announced_offset = usize::from(!st.voice.is_empty() && st.track.is_some());
+                    let cat = &self.cat;
+                    let mut combined: Vec<(Option<Queued>, usize)> = st
+                        .user_queue
+                        .iter()
+                        .map(|q| (Some(*q), q.track))
+                        .chain(st.context_queue.iter().map(|&t| (None, t)))
+                        .collect();
+                    let adjust = |idx: usize| -> Option<usize> {
+                        if announced_offset == 0 || idx < queued {
+                            Some(idx)
+                        } else if idx == queued {
+                            None
+                        } else {
+                            Some(idx - announced_offset)
+                        }
+                    };
+                    let find_near = |uri: &str, hint: usize, start: usize| -> Option<usize> {
+                        let best_in = |range: std::ops::Range<usize>| {
+                            range
+                                .filter(|&i| cat.tracks[combined[i].1].uri == uri)
+                                .min_by_key(|&i| i.abs_diff(hint))
+                        };
+                        best_in(start..combined.len())
+                            .or_else(|| best_in(0..start.min(combined.len())))
+                    };
+                    let from = match req.queue_id.as_deref() {
+                        Some(id) => find_queued(&st, id),
+                        None => adjust(from_index).and_then(|adj| match req.track_uri.as_deref() {
+                            Some(uri) if !uri.trim().is_empty() => find_near(
+                                uri.trim(),
+                                adj,
+                                if adj >= queued { queued } else { 0 },
+                            ),
+                            _ => (adj < combined.len()).then_some(adj),
+                        }),
+                    };
+                    let to = match (
+                        req.before_queue_id.as_deref(),
+                        req.before_track_uri.as_deref(),
+                    ) {
+                        (Some(bid), _) => find_queued(&st, bid),
+                        (None, Some(buri)) if !buri.trim().is_empty() => {
+                            let adj = if announced_offset > 0 && to_index > queued {
+                                to_index - announced_offset
+                            } else {
+                                to_index
+                            };
+                            find_near(buri.trim(), adj, if adj >= queued { queued } else { 0 })
+                                .or_else(|| Some(adj.min(combined.len())))
+                        }
+                        _ => {
+                            let adj = if announced_offset > 0 && to_index > queued {
+                                to_index - announced_offset
+                            } else {
+                                to_index
+                            };
+                            Some(adj.min(combined.len()))
+                        }
+                    };
+                    if let (Some(from), Some(to)) = (from, to)
+                        && to != from
+                        && to != from + 1
+                    {
+                        if st.preview_len.is_some() && (from >= queued || to > queued) {
+                            return Err(PlayerError::new(
+                                PlayerErrorCode::Refused,
+                                "Save or undo Smart order before moving playlist songs",
+                            ));
+                        }
+                        let dest = if to > from { to - 1 } else { to };
+                        let moved = combined.remove(from);
+                        combined.insert(dest, moved);
+                        let new_queued = if from < queued && to <= queued {
+                            queued
+                        } else if from >= queued && to <= queued {
+                            queued + 1
+                        } else {
+                            dest + 1
+                        };
+                        let mut next_user = VecDeque::with_capacity(new_queued);
+                        let mut next_context =
+                            VecDeque::with_capacity(combined.len().saturating_sub(new_queued));
+                        for (idx, (existing, track)) in combined.into_iter().enumerate() {
+                            if idx < new_queued {
+                                st.picks.remove(&track);
+                                let entry = match existing {
+                                    Some(q) => q,
+                                    None => {
+                                        st.queued_ever += 1;
+                                        Queued { id: st.queued_ever, track }
+                                    }
+                                };
+                                next_user.push_back(entry);
+                            } else {
+                                next_context.push_back(track);
+                            }
+                        }
+                        st.user_queue = next_user;
+                        st.context_queue = next_context;
+                    }
+                }
+                (None, None) => {
+                    let Some(queue_id) = req.queue_id.as_deref() else {
+                        return Err(PlayerError::invalid_input(
+                            "queue_id or from_index/to_index must be provided",
+                        ));
+                    };
+                    if let Some(from) = find_queued(&st, queue_id) {
+                        let to = match req.before_queue_id.as_deref() {
+                            Some(before) => find_queued(&st, before),
+                            None => Some(st.user_queue.len()),
+                        };
+                        if let Some(to) = to
+                            && to != from
+                            && to != from + 1
+                            && let Some(moved) = st.user_queue.remove(from)
+                        {
+                            let dest = if to > from { to - 1 } else { to };
+                            st.user_queue.insert(dest, moved);
+                        }
+                    }
+                }
+                _ => {
+                    return Err(PlayerError::invalid_input(
+                        "from_index and to_index must be provided together",
+                    ));
                 }
             }
         }
-        self.publish().await
+        Ok(self.publish().await)
     }
 
     pub async fn transfer(
@@ -1440,9 +1561,18 @@ struct RemoveFromQueueBody {
 
 #[derive(Debug, Deserialize)]
 struct MoveInQueueBody {
-    queue_id: String,
+    #[serde(default)]
+    queue_id: Option<String>,
+    #[serde(default)]
+    track_uri: Option<String>,
+    #[serde(default)]
+    from_index: Option<usize>,
     #[serde(default)]
     before_queue_id: Option<String>,
+    #[serde(default)]
+    before_track_uri: Option<String>,
+    #[serde(default)]
+    to_index: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1607,9 +1737,7 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                     Ok(b) => b,
                     Err(e) => return Ok(bad_body(e)),
                 };
-                let s = player
-                    .move_in_queue(&b.queue_id, b.before_queue_id.as_deref())
-                    .await;
+                let s = player.move_in_queue(&b).await?;
                 command_response(s.active_device_id.clone().unwrap_or_default(), s, &[])
             }
             "queue/remove" => {

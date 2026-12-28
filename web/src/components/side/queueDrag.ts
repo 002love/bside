@@ -25,22 +25,25 @@ export interface DraggedQueueSong {
 
 export interface QueueDrag {
   dragged: DraggedQueueSong | null;
-  listRef: RefObject<HTMLOListElement | null>;
-  lineRef: RefObject<HTMLDivElement | null>;
+  addedListRef: RefObject<HTMLOListElement | null>;
+  nextListRef: RefObject<HTMLOListElement | null>;
+  addedLineRef: RefObject<HTMLDivElement | null>;
+  nextLineRef: RefObject<HTMLDivElement | null>;
   labelRef: RefObject<HTMLDivElement | null>;
   handlers: {
-    onPointerDown: (event: ReactPointerEvent<HTMLOListElement>) => void;
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
     onDragStart: (event: ReactMouseEvent) => void;
-    onClickCapture: (event: ReactMouseEvent) => void;
   };
 }
 
 interface Options {
   scrollerRef: RefObject<HTMLDivElement | null>;
+  /** How many leading songs of `songs` are in the `Added by hand` / Jam list. */
+  addedCount: number;
   songs: readonly QueuedSong[];
   rowHeight: number;
   /** Without it nothing can be dragged. */
-  onMove?: (song: QueuedSong, before: QueuedSong | null) => void;
+  onMove?: (song: QueuedSong, toIndex: number, before: QueuedSong | null) => void;
 }
 
 /**
@@ -51,13 +54,13 @@ export function queueLanding(
   songs: readonly QueuedSong[],
   key: string,
   gap: number,
-): { before: QueuedSong | null } | null {
+): { toIndex: number; before: QueuedSong | null } | null {
   const from = songs.findIndex((song) => song.key === key);
   if (from < 0 || !songs[from].move) return null;
   if (gap < 0 || gap > songs.length || gap === from || gap === from + 1) return null;
-  if (gap === songs.length) return { before: null };
+  if (gap === songs.length) return { toIndex: gap, before: null };
   const before = songs[gap];
-  return before?.move ? { before } : null;
+  return before?.move ? { toIndex: gap, before } : null;
 }
 
 /** Moves `key` in front of `beforeKey`, or to the end when `beforeKey` is null. */
@@ -75,150 +78,307 @@ export function reorderKeys(
   return next;
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
 /**
- * Dragging queued songs with the mouse. Only the line and the name move while dragging; React
- * hears of the start and the end, and a drop never clicks the row underneath.
+ * Dragging queued songs with the mouse (or via the grip handle on touch). Window listeners track
+ * the pointer from press to release so WebKit pointer-capture quirks cannot drop or freeze a drag,
+ * while React only hears of the start and the end, and a drop never clicks the row underneath.
  */
-export function useQueueDrag({ scrollerRef, songs, rowHeight, onMove }: Options): QueueDrag {
-  const listRef = useRef<HTMLOListElement>(null);
-  const lineRef = useRef<HTMLDivElement>(null);
+export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove }: Options): QueueDrag {
+  const addedListRef = useRef<HTMLOListElement>(null);
+  const nextListRef = useRef<HTMLOListElement>(null);
+  const addedLineRef = useRef<HTMLDivElement>(null);
+  const nextLineRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<DraggedQueueSong | null>(null);
-  const isClickOfDrag = useRef(false);
 
-  const latest = useRef({ scrollerRef, songs, rowHeight, onMove });
+  const latest = useRef({ scrollerRef, addedCount, songs, rowHeight, onMove });
   useLayoutEffect(() => {
-    latest.current = { scrollerRef, songs, rowHeight, onMove };
+    latest.current = { scrollerRef, addedCount, songs, rowHeight, onMove };
   });
-  const drag = useRef<{ stop: () => void; draw: () => void } | null>(null);
-  useEffect(() => () => drag.current?.stop(), []);
+
+  const suppressClick = useRef<(() => void) | null>(null);
+  const clearClickGuard = useCallback(() => {
+    suppressClick.current?.();
+    suppressClick.current = null;
+  }, []);
+  const guardNextClick = useCallback(() => {
+    clearClickGuard();
+    const stopClick = (event: globalThis.MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      clearClickGuard();
+    };
+    const clearOnPress = () => clearClickGuard();
+    window.addEventListener('click', stopClick, true);
+    window.addEventListener('pointerdown', clearOnPress, true);
+    const timer = window.setTimeout(clearClickGuard, 0);
+    suppressClick.current = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('click', stopClick, true);
+      window.removeEventListener('pointerdown', clearOnPress, true);
+    };
+  }, [clearClickGuard]);
+
+  const drag = useRef<{ stop: (blockClick?: boolean) => void; draw: () => void } | null>(null);
+  useEffect(
+    () => () => {
+      drag.current?.stop(false);
+      clearClickGuard();
+    },
+    [clearClickGuard],
+  );
   useLayoutEffect(() => {
     if (dragged) drag.current?.draw();
-  }, [dragged, songs]);
+  }, [dragged, songs, addedCount]);
 
-  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLOListElement>) => {
-    const list = listRef.current;
-    // A finger scrolls, and with Ctrl a press on a Mac opens the menu.
-    if (event.button !== 0 || event.ctrlKey || event.pointerType === 'touch') return;
-    if (!list || !latest.current.onMove || drag.current) return;
-    if (event.target instanceof Element && event.target.closest('button:not([data-row-play]), a')) {
-      return;
-    }
-    const row = Math.floor(
-      (event.clientY - list.getBoundingClientRect().top) / latest.current.rowHeight,
-    );
-    const song = latest.current.songs[row];
-    if (!song?.move) return;
-
-    const { pointerId, clientX: fromX, clientY: fromY } = event;
-    let x = fromX;
-    let y = fromY;
-    let isOn = false;
-    let target: ReturnType<typeof queueLanding> = null;
-    let frame = 0;
-    let drawnAt = 0;
-    const scroller = latest.current.scrollerRef.current ?? document.documentElement;
-
-    const draw = () => {
-      const { songs, rowHeight } = latest.current;
-      const page = scroller.getBoundingClientRect();
-      const inPage = Math.min(page.bottom, Math.max(page.top, y));
-      const gap = Math.round((inPage - list.getBoundingClientRect().top) / rowHeight);
-      const place = Math.min(songs.length, Math.max(0, gap));
-      const isNear = x >= page.left - REACH && x <= page.right + REACH;
-      target = isNear ? queueLanding(songs, song.key, place) : null;
-      if (lineRef.current) {
-        lineRef.current.style.transform = `translateY(${place * rowHeight}px)`;
-        lineRef.current.style.opacity = target ? '1' : '0';
+  const onPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLElement>) => {
+      clearClickGuard();
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const isTouch = event.pointerType === 'touch';
+      // A finger scrolls unless it grabs the drag handle; Ctrl-click on Mac opens the menu.
+      if (isTouch) {
+        if (!targetEl?.closest('[data-row-drag]')) return;
+      } else if (event.button !== 0 || event.ctrlKey) {
+        return;
       }
-      if (labelRef.current) {
-        labelRef.current.style.transform = `translate(${x + LABEL.x}px, ${y + LABEL.y}px)`;
-      }
-    };
-    const step = (time: number) => {
-      const page = scroller.getBoundingClientRect();
-      const speed = edgeSpeed(y, page.top, page.bottom);
-      const way = (speed * Math.min(40, drawnAt ? time - drawnAt : 16)) / 1000;
-      const before = scroller.scrollTop;
-      scroller.scrollTop += Math.sign(way) * Math.ceil(Math.abs(way));
-      const isScrolling = scroller.scrollTop !== before;
-      draw();
-      drawnAt = isScrolling ? time : 0;
-      frame = isScrolling ? requestAnimationFrame(step) : 0;
-    };
-    const follow = () => {
-      if (isOn) frame ||= requestAnimationFrame(step);
-    };
+      if (!latest.current.onMove) return;
+      if (targetEl?.closest('button:not([data-row-play]), a')) return;
 
-    const stop = () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', stop);
-      window.removeEventListener('blur', stop);
-      window.removeEventListener('keydown', handleKey, true);
-      window.removeEventListener('scroll', follow, true);
-      list.removeEventListener('lostpointercapture', stop);
-      drag.current = null;
-      if (!isOn) return;
-      if (list.hasPointerCapture?.(pointerId)) list.releasePointerCapture(pointerId);
-      setDragged(null);
-      // The browser may still send a click to the row's play button.
-      isClickOfDrag.current = true;
-      window.setTimeout(() => {
-        isClickOfDrag.current = false;
-      });
-    };
-    const handleMove = (move: PointerEvent) => {
-      if (move.pointerId !== pointerId) return;
-      if (move.buttons === 0) return stop();
-      x = move.clientX;
-      y = move.clientY;
-      if (!isOn && Math.hypot(x - fromX, y - fromY) >= DRAG_FROM) {
-        isOn = true;
-        list.setPointerCapture?.(pointerId);
-        list.addEventListener('lostpointercapture', stop);
-        setDragged({ key: song.key, name: song.name });
+      // Resolve the pressed row from `[data-row]` first, falling back to list coordinates.
+      const rowEl = targetEl?.closest<HTMLElement>('[data-row]') ?? null;
+      let rowIndex = rowEl?.dataset.row !== undefined ? Number(rowEl.dataset.row) : Number.NaN;
+      if (!Number.isInteger(rowIndex)) {
+        const addedList = addedListRef.current;
+        const nextList = nextListRef.current;
+        if (addedList && targetEl && addedList.contains(targetEl)) {
+          rowIndex = Math.floor(
+            (event.clientY - addedList.getBoundingClientRect().top) / latest.current.rowHeight,
+          );
+        } else if (nextList && targetEl && nextList.contains(targetEl)) {
+          rowIndex =
+            latest.current.addedCount +
+            Math.floor(
+              (event.clientY - nextList.getBoundingClientRect().top) / latest.current.rowHeight,
+            );
+        }
       }
-      follow();
-    };
-    const handleUp = (up: PointerEvent) => {
-      if (up.pointerId !== pointerId) return;
-      if (isOn) {
-        x = up.clientX;
-        y = up.clientY;
+      const song = Number.isInteger(rowIndex) ? latest.current.songs[rowIndex] : undefined;
+      if (!song?.move) return;
+
+      // Clean up any stale drag before starting a fresh one.
+      drag.current?.stop(false);
+
+      const { pointerId, clientX: fromX, clientY: fromY } = event;
+      const captureHost = event.currentTarget;
+      let activeSong = song;
+      let x = fromX;
+      let y = fromY;
+      let isOn = false;
+      let target: ReturnType<typeof queueLanding> = null;
+      let frame = 0;
+      let drawnAt = 0;
+      const scroller = latest.current.scrollerRef.current ?? document.documentElement;
+
+      const hideLines = () => {
+        if (addedLineRef.current) addedLineRef.current.style.opacity = '0';
+        if (nextLineRef.current) nextLineRef.current.style.opacity = '0';
+      };
+
+      const resolveActiveSong = (list: readonly QueuedSong[]): QueuedSong | null => {
+        const byKey = list.find((item) => item.key === activeSong.key);
+        if (byKey) {
+          activeSong = byKey;
+          return byKey;
+        }
+        // If Spotify/demo assigns a real `queue_id` mid-drag, `key` changes from `${uri} 0` to `q:${id}`.
+        const byUri = list.find((item) => item.uri === activeSong.uri && item.move !== null);
+        if (byUri) {
+          activeSong = byUri;
+          setDragged((prev) =>
+            prev && prev.key !== byUri.key ? { key: byUri.key, name: byUri.name } : prev,
+          );
+          return byUri;
+        }
+        return null;
+      };
+
+      const draw = () => {
+        const { songs, addedCount, rowHeight } = latest.current;
+        const currentSong = resolveActiveSong(songs);
+        const nextCount = Math.max(0, songs.length - addedCount);
+        const page = scroller.getBoundingClientRect();
+        const inPage = clamp(y, page.top, page.bottom);
+        const addedRect = addedCount > 0 ? addedListRef.current?.getBoundingClientRect() : null;
+        const nextRect = nextCount > 0 ? nextListRef.current?.getBoundingClientRect() : null;
+
+        let section: 'added' | 'next' | null = null;
+        let localGap = 0;
+        let unifiedGap = 0;
+
+        if (addedRect && nextRect) {
+          const mid = (addedRect.bottom + nextRect.top) / 2;
+          if (inPage <= mid) {
+            section = 'added';
+            localGap = clamp(Math.round((inPage - addedRect.top) / rowHeight), 0, addedCount);
+            unifiedGap = localGap;
+          } else {
+            section = 'next';
+            localGap = clamp(Math.round((inPage - nextRect.top) / rowHeight), 0, nextCount);
+            unifiedGap = addedCount + localGap;
+          }
+        } else if (addedRect) {
+          section = 'added';
+          localGap = clamp(Math.round((inPage - addedRect.top) / rowHeight), 0, addedCount);
+          unifiedGap = localGap;
+        } else if (nextRect) {
+          section = 'next';
+          localGap = clamp(Math.round((inPage - nextRect.top) / rowHeight), 0, nextCount);
+          unifiedGap = addedCount + localGap;
+        }
+
+        const isNear = x >= page.left - REACH && x <= page.right + REACH;
+        target = isNear && section && currentSong ? queueLanding(songs, currentSong.key, unifiedGap) : null;
+
+        // Visually keep an `Added by hand` song targeting the end of `Added by hand` inside its own list.
+        if (target && currentSong && section === 'next' && localGap === 0 && addedRect) {
+          const fromIdx = songs.findIndex((item) => item.key === currentSong.key);
+          if (fromIdx >= 0 && fromIdx < addedCount) {
+            section = 'added';
+            localGap = addedCount;
+          }
+        }
+
+        if (addedLineRef.current) {
+          if (target && section === 'added') {
+            addedLineRef.current.style.transform = `translateY(${localGap * rowHeight}px)`;
+            addedLineRef.current.style.opacity = '1';
+          } else {
+            addedLineRef.current.style.opacity = '0';
+          }
+        }
+        if (nextLineRef.current) {
+          if (target && section === 'next') {
+            nextLineRef.current.style.transform = `translateY(${localGap * rowHeight}px)`;
+            nextLineRef.current.style.opacity = '1';
+          } else {
+            nextLineRef.current.style.opacity = '0';
+          }
+        }
+        if (labelRef.current) {
+          labelRef.current.style.transform = `translate(${x + LABEL.x}px, ${y + LABEL.y}px)`;
+        }
+      };
+
+      const step = (time: number) => {
+        const page = scroller.getBoundingClientRect();
+        const isNear = x >= page.left - REACH && x <= page.right + REACH;
+        const speed = isNear ? edgeSpeed(y, page.top, page.bottom) : 0;
+        const way = (speed * Math.min(40, drawnAt ? time - drawnAt : 16)) / 1000;
+        const before = scroller.scrollTop;
+        if (way !== 0) scroller.scrollTop += Math.sign(way) * Math.ceil(Math.abs(way));
+        const isScrolling = scroller.scrollTop !== before;
         draw();
-      }
-      const landed = isOn ? target : null;
-      stop();
-      if (landed) latest.current.onMove?.(song, landed.before);
-    };
-    const handleKey = (key: KeyboardEvent) => {
-      if (key.key !== 'Escape' || !isOn) return;
-      key.preventDefault();
-      key.stopPropagation();
-      stop();
-    };
+        drawnAt = isScrolling ? time : 0;
+        frame = isScrolling ? requestAnimationFrame(step) : 0;
+      };
+      const follow = () => {
+        if (isOn) frame ||= requestAnimationFrame(step);
+      };
 
-    drag.current = { stop, draw };
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', stop);
-    window.addEventListener('blur', stop);
-    window.addEventListener('keydown', handleKey, true);
-    window.addEventListener('scroll', follow, { capture: true, passive: true });
-  }, []);
+      const stop = (blockClick = false) => {
+        cancelAnimationFrame(frame);
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleCancel);
+        window.removeEventListener('blur', handleBlur);
+        window.removeEventListener('keydown', handleKey, true);
+        window.removeEventListener('scroll', follow, true);
+        drag.current = null;
+        hideLines();
+        if (!isOn) return;
+        try {
+          if (captureHost.hasPointerCapture?.(pointerId)) {
+            captureHost.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Capture may already be gone.
+        }
+        setDragged(null);
+        if (blockClick) guardNextClick();
+      };
+
+      const handleMove = (move: PointerEvent) => {
+        if (move.pointerId !== pointerId) return;
+        if (!isTouch && (move.buttons & 1) === 0) {
+          stop(isOn);
+          return;
+        }
+        x = move.clientX;
+        y = move.clientY;
+        if (!isOn && Math.hypot(x - fromX, y - fromY) >= DRAG_FROM) {
+          isOn = true;
+          try {
+            captureHost.setPointerCapture?.(pointerId);
+          } catch {
+            // Window listeners still track the drag if pointer capture is unavailable in WebKit.
+          }
+          setDragged({ key: song.key, name: song.name });
+        }
+        follow();
+      };
+
+      const handleUp = (up: PointerEvent) => {
+        if (up.pointerId !== pointerId) return;
+        if (isOn) {
+          x = up.clientX;
+          y = up.clientY;
+          draw();
+        }
+        const landed = isOn ? target : null;
+        const movedSong = activeSong;
+        stop(isOn);
+        if (landed) latest.current.onMove?.(movedSong, landed.toIndex, landed.before);
+      };
+
+      const handleCancel = (cancel: PointerEvent) => {
+        if (cancel.pointerId !== pointerId) return;
+        stop(isOn);
+      };
+
+      const handleBlur = () => stop(isOn);
+
+      const handleKey = (key: KeyboardEvent) => {
+        if (key.key !== 'Escape' || !isOn) return;
+        key.preventDefault();
+        key.stopImmediatePropagation();
+        stop(true);
+      };
+
+      drag.current = { stop, draw };
+      window.addEventListener('pointermove', handleMove);
+      window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', handleCancel);
+      window.addEventListener('blur', handleBlur);
+      window.addEventListener('keydown', handleKey, true);
+      window.addEventListener('scroll', follow, { capture: true, passive: true });
+    },
+    [clearClickGuard, guardNextClick],
+  );
 
   const onDragStart = useCallback((event: ReactMouseEvent) => event.preventDefault(), []);
-  const onClickCapture = useCallback((event: ReactMouseEvent) => {
-    if (isClickOfDrag.current) event.stopPropagation();
-  }, []);
 
   return {
     dragged,
-    listRef,
-    lineRef,
+    addedListRef,
+    nextListRef,
+    addedLineRef,
+    nextLineRef,
     labelRef,
-    handlers: { onPointerDown, onDragStart, onClickCapture },
+    handlers: { onPointerDown, onDragStart },
   };
 }

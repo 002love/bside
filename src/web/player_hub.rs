@@ -19,8 +19,8 @@ use crate::soloist::protocol::NoAnswer;
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
     Crossfade, HandOver, LyricsCache, LyricsQuery, PlayRequest, PlayerContext, PlayerError,
-    PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueuedSong,
-    RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle, TrackLyrics, TrackSource,
+    PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueueMove,
+    QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle, TrackLyrics, TrackSource,
     build_lrclib_client, fetch_track_lyrics, lookup_track_by_uri, player as spotify_player,
     search_tracks,
 };
@@ -58,10 +58,22 @@ pub struct PlayerHub {
 
 #[derive(Clone)]
 struct QueueOrder {
-    order: Vec<QueuedSong>,
+    plan: QueuePlan,
     version: u64,
     at: Instant,
     sent: bool,
+}
+
+#[derive(Clone)]
+enum QueuePlan {
+    Reorder(Vec<QueuedSong>),
+    Promote {
+        playing_uri: Option<String>,
+        playing_instance: String,
+        expected_queued_uris: Vec<String>,
+        queue_next: Vec<PlayerQueueItem>,
+        queued: usize,
+    },
 }
 
 /// How long a player takes to show what it was told. Read too early, it is as before.
@@ -264,11 +276,11 @@ impl PlayerHub {
                 snapshot.playback_speed = s.playback.playback_speed;
             }
         }
+        self.reconcile_queue_order(&mut snapshot);
         let unwanted = self.unwanted_songs();
         if !unwanted.is_empty() {
             leave_out(&mut snapshot, &unwanted);
         }
-        self.reconcile_queue_order(&mut snapshot);
         {
             let mut guard = self.latest.write().await;
             self.add_smart_shuffle(&mut snapshot);
@@ -1049,6 +1061,7 @@ impl PlayerHub {
         }
         spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
         *self.queue_changed.lock().await = Some(Instant::now());
+        self.clear_promote_plan();
         Ok((uri.to_string(), target_device_id, self.snapshot().await))
     }
 
@@ -1061,6 +1074,7 @@ impl PlayerHub {
         let session = self.resolve_session_only().await?;
         let song: QueuedSong = (queue_id.to_string(), track_uri.to_string());
         self.lock_unwanted().push((song.clone(), Instant::now()));
+        self.prune_promote_plan(&song);
         let before = self.snapshot().await;
         let place = before.queued().iter().position(|item| is_queued_as(item, &song));
         let shown = self
@@ -1119,7 +1133,7 @@ impl PlayerHub {
             guard.0 += 1;
             let version = guard.0;
             let prev = guard.1.replace(QueueOrder {
-                order: new_order.clone(),
+                plan: QueuePlan::Reorder(new_order.clone()),
                 version,
                 at: Instant::now(),
                 sent: false,
@@ -1129,7 +1143,7 @@ impl PlayerHub {
         let shown = self
             .update_optimistic(|snap, _| reorder_queued(snap, &new_order))
             .await;
-        match self.change_queue(&session, &[]).await {
+        match self.change_queue_with_move(&session, &[], Some(&new_order), None).await {
             Ok(()) => {
                 let mut guard = self.lock_queue_order();
                 if let Some(planned) = guard.1.as_mut()
@@ -1143,7 +1157,7 @@ impl PlayerHub {
                 let should_revert = {
                     let mut guard = self.lock_queue_order();
                     if guard.1.as_ref().is_some_and(|p| p.version == version) {
-                        guard.1 = prev_order;
+                        guard.1 = prev_order.filter(|p| p.sent);
                         true
                     } else {
                         false
@@ -1158,29 +1172,249 @@ impl PlayerHub {
         }
     }
 
+    /// Moves any upcoming song in the queue (including from `Next from ...` into `Added by hand`
+    /// or reordering upcoming tracks by promoting the needed prefix into the manual queue).
+    pub async fn move_queue_item(&self, mut mv: QueueMove) -> Result<PlayerSnapshot, PlayerError> {
+        mv.track_uri = mv.track_uri.trim().to_string();
+        if mv.track_uri.is_empty() {
+            return Err(PlayerError::invalid_input("track_uri must not be empty"));
+        }
+        mv.queue_id = mv
+            .queue_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        mv.before_queue_id = mv
+            .before_queue_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        mv.before_track_uri = mv
+            .before_track_uri
+            .map(|uri| uri.trim().to_string())
+            .filter(|uri| !uri.is_empty());
+
+        let session = self.resolve_session_only().await?;
+        let current = self.snapshot().await;
+        let queued = current.queued.min(current.queue_next.len());
+        let from = match mv.queue_id.as_deref() {
+            Some(id) => current.queue_next[..queued]
+                .iter()
+                .position(|item| item.queue_id.as_deref() == Some(id) && item.uri == mv.track_uri),
+            None => find_snapshot_item_near(
+                &current.queue_next,
+                &mv.track_uri,
+                mv.from_index,
+                if mv.from_index >= queued { queued } else { 0 },
+            ),
+        };
+        let Some(from) = from else {
+            return Ok(current);
+        };
+        let to = match (mv.before_queue_id.as_deref(), mv.before_track_uri.as_deref()) {
+            (Some(bid), Some(buri)) => current.queue_next[..queued]
+                .iter()
+                .position(|item| item.queue_id.as_deref() == Some(bid) && item.uri == buri),
+            (None, Some(buri)) => find_snapshot_item_near(
+                &current.queue_next,
+                buri,
+                mv.to_index,
+                if mv.to_index >= queued { queued } else { 0 },
+            )
+            .or_else(|| Some(mv.to_index.min(current.queue_next.len()))),
+            _ => Some(mv.to_index.min(current.queue_next.len())),
+        };
+        let Some(to) = to else {
+            return Ok(current);
+        };
+        if to == from || to == from + 1 {
+            return Ok(current);
+        }
+
+        // Pure reorder inside the manual queue uses the existing path only when every queued song
+        // already has a real Spotify queue id and no promotion override is pending.
+        let all_queued_have_ids = current.queue_next[..queued]
+            .iter()
+            .all(|item| item.queue_id.is_some());
+        let has_promote = matches!(
+            self.lock_queue_order().1.as_ref().map(|p| &p.plan),
+            Some(QueuePlan::Promote { .. })
+        );
+        if from < queued
+            && to <= queued
+            && all_queued_have_ids
+            && !has_promote
+            && current.queued <= current.queue_next.len()
+            && let Some(id) = current.queue_next[from].queue_id.clone()
+        {
+            if to == queued {
+                return self.move_in_queue((id, mv.track_uri), None).await;
+            }
+            if let Some(bid) = current.queue_next[to].queue_id.clone() {
+                let buri = current.queue_next[to].uri.clone();
+                return self
+                    .move_in_queue((id, mv.track_uri), Some((bid, buri)))
+                    .await;
+            }
+        }
+
+        if self.keeps_order() && (from >= queued || to > queued) {
+            return Err(PlayerError::new(
+                PlayerErrorCode::Refused,
+                "Save or undo Smart order before moving playlist songs",
+            ));
+        }
+
+        let dest = if to > from { to - 1 } else { to };
+        let new_queued = if from < queued && to <= queued {
+            queued
+        } else if from >= queued && to <= queued {
+            queued + 1
+        } else {
+            dest + 1
+        };
+
+        let mut next_items = current.queue_next.clone();
+        let moved = next_items.remove(from);
+        next_items.insert(dest, moved);
+        for item in &mut next_items[..new_queued] {
+            item.is_pick = false;
+        }
+        let expected_queued_uris: Vec<String> = next_items[..new_queued]
+            .iter()
+            .map(|item| item.uri.clone())
+            .collect();
+        let before_items = current.queue_next.clone();
+        let before_queued = current.queued;
+        let playing_uri = current.track.as_ref().map(|t| t.uri.clone());
+        let playing_instance = current.track_instance.clone();
+
+        mv.from_index = from;
+        mv.to_index = to;
+
+        let (version, prev_order) = {
+            let mut guard = self.lock_queue_order();
+            guard.0 += 1;
+            let version = guard.0;
+            let prev = guard.1.replace(QueueOrder {
+                plan: QueuePlan::Promote {
+                    playing_uri,
+                    playing_instance,
+                    expected_queued_uris,
+                    queue_next: next_items.clone(),
+                    queued: new_queued,
+                },
+                version,
+                at: Instant::now(),
+                sent: false,
+            });
+            (version, prev)
+        };
+        let shown = self
+            .update_optimistic(|snap, _| {
+                snap.queue_next = next_items;
+                snap.queued = new_queued;
+            })
+            .await;
+        match self.change_queue_with_move(&session, &[], None, Some(&mv)).await {
+            Ok(()) => {
+                let mut guard = self.lock_queue_order();
+                if let Some(planned) = guard.1.as_mut()
+                    && planned.version == version
+                {
+                    planned.sent = true;
+                }
+                Ok(shown)
+            }
+            Err(err) => {
+                let should_revert = {
+                    let mut guard = self.lock_queue_order();
+                    if guard.1.as_ref().is_some_and(|p| p.version == version) {
+                        guard.1 = prev_order.filter(|p| p.sent);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if should_revert {
+                    self.update_optimistic(|snap, _| {
+                        snap.queue_next = before_items;
+                        snap.queued = before_queued;
+                    })
+                    .await;
+                }
+                Err(err)
+            }
+        }
+    }
+
     /// Puts several songs into the queue at once, behind what is there already.
     pub async fn queue_songs(&self, uris: &[String]) -> Result<PlayerSnapshot, PlayerError> {
         let session = self.resolve_session_only().await?;
         self.change_queue(&session, uris).await?;
+        self.clear_promote_plan();
         Ok(self.snapshot().await)
     }
 
     /// One change after the other, and each one with all the songs that are unwanted or moved by
     /// then: otherwise the second of two quick ones would undo the first.
     async fn change_queue(&self, session: &Session, new: &[String]) -> Result<(), PlayerError> {
+        self.change_queue_with_move(session, new, None, None).await
+    }
+
+    async fn change_queue_with_move(
+        &self,
+        session: &Session,
+        new: &[String],
+        explicit_order: Option<&[QueuedSong]>,
+        move_item: Option<&QueueMove>,
+    ) -> Result<(), PlayerError> {
         let mut changed = self.queue_changed.lock().await;
         if let Some(at) = *changed {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
+        let wanted = self.wanted_order();
+        let order = match explicit_order {
+            Some(explicit) if wanted.is_empty() => explicit,
+            _ => &wanted,
+        };
         let change = QueueChange {
             unwanted: &self.unwanted_songs(),
-            order: &self.wanted_order(),
+            order,
+            move_item,
             new,
             keeps_order: self.keeps_order(),
         };
         spotify_player::change_queue(session, change).await?;
         *changed = Some(Instant::now());
         Ok(())
+    }
+
+    fn clear_promote_plan(&self) {
+        let mut guard = self.lock_queue_order();
+        if matches!(guard.1.as_ref().map(|p| &p.plan), Some(QueuePlan::Promote { .. })) {
+            guard.1 = None;
+        }
+    }
+
+    fn prune_promote_plan(&self, song: &QueuedSong) {
+        let mut guard = self.lock_queue_order();
+        if let Some(planned) = guard.1.as_mut()
+            && let QueuePlan::Promote {
+                expected_queued_uris,
+                queue_next,
+                queued,
+                ..
+            } = &mut planned.plan
+        {
+            if let Some(pos) = queue_next.iter().position(|item| is_queued_as(item, song)) {
+                queue_next.remove(pos);
+                if pos < *queued {
+                    *queued = queued.saturating_sub(1);
+                    if pos < expected_queued_uris.len() {
+                        expected_queued_uris.remove(pos);
+                    }
+                }
+            }
+        }
     }
 
     fn lock_unwanted(&self) -> std::sync::MutexGuard<'_, Vec<(QueuedSong, Instant)>> {
@@ -1211,12 +1445,15 @@ impl PlayerHub {
         guard
             .1
             .as_ref()
-            .map(|planned| planned.order.clone())
+            .and_then(|planned| match &planned.plan {
+                QueuePlan::Reorder(order) => Some(order.clone()),
+                QueuePlan::Promote { .. } => None,
+            })
             .unwrap_or_default()
     }
 
     fn reconcile_queue_order(&self, snapshot: &mut PlayerSnapshot) {
-        let order = {
+        let plan = {
             let mut guard = self.lock_queue_order();
             let Some(planned) = guard.1.as_ref() else {
                 return;
@@ -1225,13 +1462,51 @@ impl PlayerHub {
                 guard.1 = None;
                 return;
             }
-            if planned.sent && is_confirmed_order(snapshot.queued(), &planned.order) {
-                guard.1 = None;
-                return;
+            match &planned.plan {
+                QueuePlan::Reorder(order) => {
+                    if planned.sent && is_confirmed_order(snapshot.queued(), order) {
+                        guard.1 = None;
+                        return;
+                    }
+                    QueuePlan::Reorder(order.clone())
+                }
+                QueuePlan::Promote {
+                    playing_uri,
+                    playing_instance,
+                    expected_queued_uris,
+                    queue_next,
+                    queued,
+                } => {
+                    let current_playing = snapshot.track.as_ref().map(|t| t.uri.as_str());
+                    if current_playing != playing_uri.as_deref()
+                        || snapshot.track_instance != *playing_instance
+                    {
+                        guard.1 = None;
+                        return;
+                    }
+                    if planned.sent
+                        && is_confirmed_promotion(snapshot, expected_queued_uris, *queued)
+                    {
+                        guard.1 = None;
+                        return;
+                    }
+                    QueuePlan::Promote {
+                        playing_uri: playing_uri.clone(),
+                        playing_instance: playing_instance.clone(),
+                        expected_queued_uris: expected_queued_uris.clone(),
+                        queue_next: queue_next.clone(),
+                        queued: *queued,
+                    }
+                }
             }
-            planned.order.clone()
         };
-        reorder_queued(snapshot, &order);
+        match plan {
+            QueuePlan::Reorder(order) => reorder_queued(snapshot, &order),
+            QueuePlan::Promote { queue_next, queued, .. } => {
+                snapshot.queue_next = queue_next;
+                snapshot.queued = queued;
+            }
+        }
     }
 
     pub async fn transfer(
@@ -1285,6 +1560,34 @@ fn order_of(item: &PlayerQueueItem, order: &[QueuedSong]) -> usize {
         .iter()
         .position(|song| is_queued_as(item, song))
         .unwrap_or(order.len())
+}
+
+fn find_snapshot_item_near(
+    items: &[PlayerQueueItem],
+    uri: &str,
+    hint: usize,
+    start: usize,
+) -> Option<usize> {
+    let best_in = |range: std::ops::Range<usize>| {
+        range
+            .filter(|&i| items[i].uri == uri)
+            .min_by_key(|&i| i.abs_diff(hint))
+    };
+    best_in(start..items.len()).or_else(|| best_in(0..start.min(items.len())))
+}
+
+fn is_confirmed_promotion(
+    snapshot: &PlayerSnapshot,
+    expected_queued_uris: &[String],
+    expected_queued: usize,
+) -> bool {
+    snapshot.queued >= expected_queued
+        && snapshot
+            .queued()
+            .iter()
+            .take(expected_queued_uris.len())
+            .map(|item| item.uri.as_str())
+            .eq(expected_queued_uris.iter().map(String::as_str))
 }
 
 fn is_confirmed_order(queued: &[PlayerQueueItem], order: &[QueuedSong]) -> bool {
@@ -1922,7 +2225,7 @@ mod tests {
 
         hub.publish(with_queue(&["a", "b", "c"])).await;
         hub.lock_queue_order().1 = Some(QueueOrder {
-            order: vec![song("c"), song("a"), song("b")],
+            plan: QueuePlan::Reorder(vec![song("c"), song("a"), song("b")]),
             version: 1,
             at: Instant::now(),
             sent: false,
@@ -1944,6 +2247,43 @@ mod tests {
         let refused = hub.move_in_queue(song("a"), Some(song("b"))).await;
         assert_eq!(refused.unwrap_err().code, PlayerErrorCode::Unauthenticated);
         assert_eq!(ids().await, ["b", "c", "a"]);
+
+        // Promoting an upcoming context song keeps the optimistic order until Spotify confirms it.
+        let mut stale = fades_in(0);
+        stale.queue_next = ["c1", "c2", "c3"]
+            .into_iter()
+            .map(|id| PlayerQueueItem {
+                uri: format!("spotify:track:{id}"),
+                ..Default::default()
+            })
+            .collect();
+        stale.queued = 0;
+        let mut optimistic = stale.clone();
+        let moved = optimistic.queue_next.remove(2);
+        optimistic.queue_next.insert(0, moved);
+        optimistic.queued = 1;
+        hub.lock_queue_order().1 = Some(QueueOrder {
+            plan: QueuePlan::Promote {
+                playing_uri: stale.track.as_ref().map(|t| t.uri.clone()),
+                playing_instance: stale.track_instance.clone(),
+                expected_queued_uris: vec!["spotify:track:c3".to_string()],
+                queue_next: optimistic.queue_next.clone(),
+                queued: 1,
+            },
+            version: 2,
+            at: Instant::now(),
+            sent: true,
+        });
+        hub.publish(stale).await;
+        let shown = hub.snapshot().await;
+        assert_eq!(shown.queued, 1);
+        assert_eq!(shown.queue_next[0].uri, "spotify:track:c3");
+
+        let mut confirmed = optimistic;
+        confirmed.queue_next[0].queue_id = Some("q-new".to_string());
+        hub.publish(confirmed).await;
+        assert!(hub.lock_queue_order().1.is_none());
+        assert_eq!(hub.snapshot().await.queue_next[0].queue_id.as_deref(), Some("q-new"));
     }
 
     #[tokio::test]

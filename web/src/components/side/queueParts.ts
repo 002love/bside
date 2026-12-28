@@ -1,5 +1,6 @@
 import { lookupAvatar } from '@/components/UserAvatar';
 import { jamButtons } from '@/lib/jamApi';
+import { isDjVoiceClip } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
 import type { JamState } from '@/types/jam';
 import type { NamedUri } from '@/types/library';
@@ -12,6 +13,11 @@ export interface Adder {
   /** A guest of the party, who has the face their name gives them. */
   isGuest?: boolean;
 }
+
+export type QueueMoveHandle =
+  | { jamId: number }
+  | { queueId: string; index: number }
+  | { index: number };
 
 export interface QueuedSong {
   /** Stays with the song when others before it are gone. */
@@ -31,7 +37,7 @@ export interface QueuedSong {
   /** How to take it out. Null for what follows by itself, and for what others added to their Jam. */
   removal: { jamId: number } | { queueId: string } | null;
   /** How to move it in the queue. Null when this queue or song cannot be reordered. */
-  move: { jamId: number } | { queueId: string } | null;
+  move: QueueMoveHandle | null;
 }
 
 export interface QueueParts {
@@ -114,6 +120,7 @@ export function queueParts({
 
   const keyOf = keysByUri();
   const guestOf = guestsOf(requests);
+  const isPreview = queueNext.some((item, index) => index >= queued && item.order_index !== undefined);
   const songs = queueNext.map((item, index) => {
     const isQueued = index < queued;
     return {
@@ -127,7 +134,15 @@ export function queueParts({
       album:
         item.album_uri && item.album_name ? { uri: item.album_uri, name: item.album_name } : null,
       removal: item.queue_id ? { queueId: item.queue_id } : null,
-      move: isQueued && item.queue_id ? { queueId: item.queue_id } : null,
+      move: isDjVoiceClip(item.uri)
+        ? null
+        : isQueued
+          ? item.queue_id
+            ? { queueId: item.queue_id, index }
+            : { index }
+          : isPreview
+            ? null
+            : { index },
       addedBy: isQueued ? guestOf(item.uri) : null,
       isPick: item.is_pick ?? false,
     };

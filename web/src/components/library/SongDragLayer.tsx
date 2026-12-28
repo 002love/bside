@@ -12,6 +12,7 @@ export function SongDragLabel({
   return createPortal(
     <div
       ref={labelRef}
+      data-drag-active=""
       aria-hidden="true"
       className="pointer-events-none fixed top-0 left-0 z-[100] max-w-[260px] truncate rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--bg-popover)] px-3 py-1.5 text-[13px] text-white shadow-[var(--shadow-popover)]"
     >
