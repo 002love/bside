@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react';
 import { Maximize2, PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { RollingNumber } from '@/components/RollingNumber';
+import { useLibraryNav } from '@/components/library/LibraryNav';
 import { NewButton } from '@/components/library/edit/FolderNew';
 import { LibraryTree } from '@/components/shell/LibraryTree';
 import { useRunning, type Running, type RunningParty } from '@/components/shell/running';
@@ -68,6 +69,7 @@ export const Sidebar = memo(function Sidebar({
   onToggleFolder,
 }: SidebarProps) {
   const isStrip = layout === 'strip';
+  const { open } = useLibraryNav();
   const running = useRunning({ activeTab, party, jamListeners, isShort: isStrip });
   const Item = isStrip ? StripButton : NavButton;
 
@@ -155,14 +157,18 @@ export const Sidebar = memo(function Sidebar({
           </Item>
         ))}
 
-        {running.map(({ tab, icon, label, title, note }) => (
+        {running.map(({ key, tab, userUri, icon, label, title, note }) => (
           <Item
-            key={tab}
+            key={key}
             icon={icon}
             label={label}
             title={title}
-            active={tab === activeTab}
-            onClick={() => onNavigate(tab)}
+            active={tab != null && tab === activeTab}
+            onClick={() => {
+              if (userUri) open(userUri);
+              else if (tab) onNavigate(tab);
+              else onNavigate('profiles');
+            }}
           >
             {note}
           </Item>

@@ -21,7 +21,10 @@ export interface RunningInput {
 }
 
 export interface Running {
-  tab: Extract<NavKey, 'jam' | 'listen-along' | 'party'>;
+  key: 'jam' | 'listen-along' | 'party';
+  tab?: Extract<NavKey, 'jam' | 'party'>;
+  /** Opens the host's profile page while listening along. */
+  userUri?: string;
   icon: typeof Headphones;
   label: string;
   /** All of it in words, where the label leaves something out. */
@@ -39,6 +42,7 @@ export function useRunning({ activeTab, party, jamListeners, isShort }: RunningI
   const running: Running[] = [];
   if (jamListeners !== null || activeTab === 'jam') {
     running.push({
+      key: 'jam',
       tab: 'jam',
       icon: AudioLines,
       label: 'Jam',
@@ -47,9 +51,10 @@ export function useRunning({ activeTab, party, jamListeners, isShort }: RunningI
       ),
     });
   }
-  if (listenAlong.active || activeTab === 'listen-along') {
+  if (listenAlong.active) {
     running.push({
-      tab: 'listen-along',
+      key: 'listen-along',
+      userUri: host?.user_uri,
       icon: Headphones,
       label: host ? `With ${host.user_name}` : 'Listen along',
       title: host ? `Listening along with ${host.user_name}` : undefined,
@@ -64,6 +69,7 @@ export function useRunning({ activeTab, party, jamListeners, isShort }: RunningI
   }
   if (party !== null || activeTab === 'party') {
     running.push({
+      key: 'party',
       tab: 'party',
       icon: QrCode,
       label: 'Party queue',

@@ -46,7 +46,6 @@ vi.mock('@/headless', () => ({
 vi.mock('@/hooks/useSoloist', () => ({
   useSoloist: () => ({ status: soloistStatus, watch: () => () => undefined }),
 }));
-vi.mock('@/components/ListenAlongControls', () => ({ ListenAlongSettingsFields: () => null }));
 
 let container: HTMLDivElement;
 let root: Root;
@@ -267,7 +266,7 @@ describe('PlayerBar', () => {
       },
     };
     render();
-    const strip = container.querySelector('[title="Open Listen along view"]');
+    const strip = container.querySelector('[title="Open frogboy"]');
     expect(strip?.textContent).toContain('frogboy');
     expect(strip?.textContent?.endsWith(line)).toBe(true);
     expect(byLabel('Stop listening along')).not.toBeNull();
@@ -535,5 +534,97 @@ describe('PlayerBar', () => {
     player.restrictions = { ...player.restrictions!, can_dj_jump: false };
     render();
     expect((byLabel('Switch DJ vibe') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows live friends in the Listen along popover and opens settings directly', () => {
+    const toggle = vi.fn().mockResolvedValue(null);
+    const onOpenListenAlongSettings = vi.fn();
+    listenAlong = {
+      ...listenAlong,
+      toggle,
+      isFollowing: () => false,
+    };
+
+    render({
+      onOpenListenAlongSettings,
+      liveFriends: [
+        {
+          user_uri: 'spotify:user:hgg',
+          user_name: 'hgg',
+          user_image_url: null,
+          playing: true,
+          timestamp_ms: Date.now(),
+          item_type: 'track',
+          track_uri: 'spotify:track:halcyon',
+          track_name: 'Halcyon Age',
+          all_artists: 'Vansire',
+          album_name: null,
+          cover_url: 'https://i.scdn.co/image/halcyon',
+          duration_ms: 221_000,
+          popularity: null,
+          explicit: false,
+          release_date: null,
+          context_name: null,
+          context_uri: null,
+          context_type: null,
+          context_owner: null,
+          context_is_private: false,
+          spotify_url: 'https://open.spotify.com/track/halcyon',
+        },
+      ],
+    });
+
+    click('Listen along');
+    const pop = popover('Listen along');
+    expect(pop).not.toBeNull();
+    expect(pop!.textContent).toContain('hgg');
+    expect(pop!.textContent).toContain('Halcyon Age · Vansire');
+    expect(pop!.textContent).not.toContain('Follow any Spotify user');
+
+    const settingsBtn = [...pop!.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Listen along settings'),
+    )!;
+    act(() => settingsBtn.click());
+    expect(onOpenListenAlongSettings).toHaveBeenCalledOnce();
+    expect(byLabel('Listen along')?.getAttribute('aria-expanded')).toBe('false');
+
+    click('Listen along');
+    const friendBtn = [...popover('Listen along')!.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('hgg'),
+    )!;
+    act(() => friendBtn.click());
+    expect(toggle).toHaveBeenCalledWith('spotify:user:hgg');
+    expect(byLabel('Listen along')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('opens the host profile and settings directly from the active strip', () => {
+    const onOpenThing = vi.fn();
+    const onOpenListenAlongSettings = vi.fn();
+    listenAlong = {
+      ...listenAlong,
+      active: true,
+      status: 'synced',
+      target: {
+        user_uri: 'spotify:user:hgg',
+        user_name: 'hgg',
+        user_image_url: null,
+        playing: true,
+        track_uri: TRACK.uri,
+        track_name: 'Halcyon Age',
+        all_artists: 'Vansire',
+        cover_url: null,
+      },
+      resync: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    render({ onOpenThing, onOpenListenAlongSettings });
+    const strip = container.querySelector('[title="Open hgg"]') as HTMLButtonElement;
+    act(() => strip.click());
+    expect(onOpenThing).toHaveBeenCalledWith('spotify:user:hgg');
+
+    click('Listen along settings');
+    expect(onOpenListenAlongSettings).toHaveBeenCalledOnce();
+    expect(byLabel('Listen along')?.getAttribute('aria-expanded')).toBe('false');
   });
 });
