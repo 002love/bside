@@ -11,11 +11,15 @@ use std::sync::Arc;
 use block2::RcBlock;
 use bside::soloist::{MediaCommand, MediaPlaybackStatus, SystemMediaState};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::AnyThread;
-use objc2_app_kit::NSImage;
+use objc2_app_kit::{
+    NSImage, NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+};
 use objc2_core_foundation::CGSize;
-use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSString};
+use objc2_foundation::{
+    NSData, NSMutableDictionary, NSNotification, NSNotificationCenter, NSNumber, NSString,
+};
 use objc2_media_player::{
     MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
     MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
@@ -32,6 +36,7 @@ use super::{now_ms, BackendEvent, MediaArtwork};
 
 struct MainThreadState {
     targets: Vec<(Retained<MPRemoteCommand>, Retained<AnyObject>)>,
+    power_observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     commands_enabled: bool,
     seek_enabled: bool,
     cached_artwork: Option<(String, Retained<MPMediaItemArtwork>)>,
@@ -41,9 +46,29 @@ impl MainThreadState {
     fn new() -> Self {
         Self {
             targets: Vec::new(),
+            power_observers: Vec::new(),
             commands_enabled: false,
             seek_enabled: false,
             cached_artwork: None,
+        }
+    }
+
+    fn observe_power(
+        &mut self,
+        center: &NSNotificationCenter,
+        events: mpsc::UnboundedSender<BackendEvent>,
+    ) {
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            let _ = events.send(BackendEvent::SleepOrWake);
+        });
+        // The block only sends to a thread-safe channel. Keep the observer tokens
+        // until teardown, including when Now Playing is temporarily empty.
+        unsafe {
+            for name in [NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification] {
+                self.power_observers.push(center.addObserverForName_object_queue_usingBlock(
+                    Some(name), None, None, &block,
+                ));
+            }
         }
     }
 
@@ -108,7 +133,14 @@ impl MainThreadState {
         self.set_commands_enabled(false, false);
     }
 
+    fn stop_observing_power(&mut self, center: &NSNotificationCenter) {
+        for token in self.power_observers.drain(..) {
+            unsafe { center.removeObserver((*token).as_ref()) };
+        }
+    }
+
     fn tear_down(&mut self) {
+        self.stop_observing_power(&NSWorkspace::sharedWorkspace().notificationCenter());
         self.clear_now_playing();
         for (command, target) in self.targets.drain(..) {
             unsafe {
@@ -150,6 +182,7 @@ impl MacOsBackend {
         let register_result = app.run_on_main_thread(move || {
             TORN_DOWN.store(false, Ordering::SeqCst);
             let mut state = MainThreadState::new();
+            state.observe_power(&NSWorkspace::sharedWorkspace().notificationCenter(), events.clone());
             register_commands(&mut state, events);
             MAIN_STATE.with(|slot| {
                 *slot.borrow_mut() = Some(state);
@@ -346,6 +379,24 @@ fn apply_now_playing(
 mod tests {
     use super::*;
     use bside::spotify::RepeatMode;
+
+    #[test]
+    fn observes_sleep_and_wake_even_without_now_playing() {
+        let mut main = MainThreadState::new();
+        let center = NSNotificationCenter::new();
+        let (events, mut received) = mpsc::unbounded_channel();
+        main.observe_power(&center, events);
+        // Post only to this test's private notification center.
+        unsafe {
+            for name in [NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification] {
+                center.postNotificationName_object(name, None);
+                assert!(matches!(received.try_recv(), Ok(BackendEvent::SleepOrWake)));
+            }
+            main.stop_observing_power(&center);
+            center.postNotificationName_object(NSWorkspaceDidWakeNotification, None);
+            assert!(received.try_recv().is_err());
+        }
+    }
 
     #[test]
     fn updates_and_clears_now_playing_info_with_artwork() {

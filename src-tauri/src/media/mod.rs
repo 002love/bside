@@ -38,6 +38,8 @@ pub(crate) struct MediaArtwork {
 /// Commands coming back from the OS media backend.
 pub(crate) enum BackendEvent {
     Command(MediaCommand),
+    #[cfg(target_os = "macos")]
+    SleepOrWake,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     RaiseWindow,
 }
@@ -218,6 +220,8 @@ async fn run_loop(
             }
             Some(event) = event_rx.recv() => {
                 match event {
+                    #[cfg(target_os = "macos")]
+                    BackendEvent::SleepOrWake => soloist.on_sleep_or_wake(),
                     BackendEvent::Command(cmd) => {
                         let soloist = Arc::clone(&soloist);
                         tauri::async_runtime::spawn(async move {
