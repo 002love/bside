@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BrandMark } from '@/components/BrandMark';
 import { JoinStage } from '@/components/jam/JoinStage';
 import { OwnDashboardForm } from '@/components/jam/OwnDashboardForm';
@@ -13,9 +13,12 @@ import {
   saveDashboard,
   savedDashboard,
 } from '@/lib/jamLink';
-import { DOWNLOAD_URL } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import type { JamLook } from '@/types/jam';
+
+const DownloadDialog = lazy(() =>
+  import('@/components/demo/DownloadDialog').then((m) => ({ default: m.DownloadDialog })),
+);
 
 /** The browser asks, and the app takes a moment to start. After this, something is missing. */
 const OPENS_WITHIN_MS = 6_000;
@@ -55,6 +58,7 @@ export function JamLinkPage({
   const link = linkOfThisPage();
   const [dashboard, setDashboard] = useState(savedDashboard);
   const [isTyping, setIsTyping] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
   /** Counts the tries. */
   const [tries, setTries] = useState(0);
   const [isOpening, setIsOpening] = useState(false);
@@ -143,14 +147,13 @@ export function JamLinkPage({
           </p>
 
           <div className="mt-3 grid grid-cols-2 gap-3">
-            <a
-              href={DOWNLOAD_URL}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              onClick={() => setInstallOpen(true)}
               className={cn(ROOM_BUTTON, 'h-[50px]')}
             >
-              Download bside
-            </a>
+              Install bside
+            </button>
             <button type="button" onClick={onStay} className={cn(ROOM_BUTTON, 'h-[50px]')}>
               Continue in browser
             </button>
@@ -191,6 +194,18 @@ export function JamLinkPage({
           </div>
         </main>
       </div>
+      {installOpen && (
+        <Suspense fallback={null}>
+          <DownloadDialog
+            open={installOpen}
+            onClose={() => setInstallOpen(false)}
+            onOpenApp={() => {
+              setInstallOpen(false);
+              open();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

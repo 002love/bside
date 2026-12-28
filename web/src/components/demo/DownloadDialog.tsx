@@ -9,6 +9,7 @@ import {
   Send,
   Server,
   ShieldAlert,
+  Terminal,
   X,
 } from 'lucide-react';
 import { AppleIcon, LinuxIcon, WindowsIcon } from '@/components/demo/systemIcons';
@@ -25,7 +26,13 @@ import {
   type InstallerFiles,
   type System,
 } from '@/lib/download';
-import { INSTALL_URL, LATEST_RELEASE_URL, REPO_URL } from '@/lib/project';
+import {
+  INSTALL_APP_UNIX_COMMAND,
+  INSTALL_APP_WINDOWS_COMMAND,
+  INSTALL_URL,
+  LATEST_RELEASE_URL,
+  REPO_URL,
+} from '@/lib/project';
 import { cn } from '@/lib/utils';
 
 const TITLE_CLASS =
@@ -37,8 +44,10 @@ const BRIGHT_CLASS = cn(BUTTON_CLASS, 'bg-white text-[#09090b] hover:bg-white/90
 const LINK_CLASS =
   'rounded-[4px] font-medium text-white underline decoration-white/35 underline-offset-4 hover:decoration-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 
+type DesktopSystem = Exclude<System, 'phone'>;
+
 type Row = {
-  system: System;
+  system: DesktopSystem;
   name: string;
   note: string;
   icon: ReactNode;
@@ -76,6 +85,44 @@ const ROWS: Row[] = [
     ],
   },
 ];
+
+const QUICK_INSTALL: Record<
+  DesktopSystem,
+  { label: string; prompt: ReactNode; command: string; note: string }
+> = {
+  mac: {
+    label: 'Mac',
+    prompt: (
+      <>
+        Open <Name>Terminal</Name>, paste and press <Name>Return</Name>.
+      </>
+    ),
+    command: INSTALL_APP_UNIX_COMMAND,
+    note: 'Picks Apple Silicon or Intel automatically, installs to Applications, and skips the macOS warning.',
+  },
+  windows: {
+    label: 'Windows',
+    prompt: (
+      <>
+        Open <Name>PowerShell</Name>, paste and press <Name>Enter</Name>.
+      </>
+    ),
+    command: INSTALL_APP_WINDOWS_COMMAND,
+    note: 'Downloads, verifies the checksum, and installs bside without browser download warnings.',
+  },
+  linux: {
+    label: 'Linux',
+    prompt: (
+      <>
+        Open a terminal, paste and press <Name>Enter</Name>.
+      </>
+    ),
+    command: INSTALL_APP_UNIX_COMMAND,
+    note: 'Picks the right package for Ubuntu/Debian, Fedora, Arch, or AppImage automatically.',
+  },
+};
+
+const QUICK_SYSTEMS: DesktopSystem[] = ['mac', 'windows', 'linux'];
 
 const MAC_GATEKEEPER_COMMAND = 'xattr -cr /Applications/bside.app';
 
@@ -219,32 +266,61 @@ function installNotice(installer: Installer): ReactNode {
   }
 }
 
-function systemPreviewNotice(system: System): ReactNode {
-  switch (system) {
-    case 'mac':
-      return (
-        <SecurityNotice
-          title="macOS may say bside is damaged because it isn’t notarized yet"
-          className="mt-1 w-full"
-        >
-          After dragging bside to <Name>Applications</Name>, run this once in{' '}
-          <Name>Terminal</Name> before opening it:
-          <Command>{MAC_GATEKEEPER_COMMAND}</Command>
-        </SecurityNotice>
-      );
-    case 'windows':
-      return (
-        <SecurityNotice
-          title="Windows may show “Windows protected your PC”"
-          className="mt-1 w-full"
-        >
-          bside isn’t signed yet. On the SmartScreen prompt, press <Name>More info</Name>, then{' '}
-          <Name>Run anyway</Name>.
-        </SecurityNotice>
-      );
-    default:
-      return null;
-  }
+function QuickInstall({
+  initialSystem,
+  onOpenApp,
+}: {
+  initialSystem: DesktopSystem;
+  onOpenApp?: () => void;
+}) {
+  const [selected, setSelected] = useState<DesktopSystem>(initialSystem);
+  const info = QUICK_INSTALL[selected];
+
+  return (
+    <section
+      aria-label="Install in one command"
+      className="mt-5 rounded-[16px] border border-[var(--hairline-strong)] bg-[#17171c] p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[14px] font-semibold text-white">
+          <Terminal aria-hidden="true" className="h-4 w-4 text-[var(--ink-secondary)]" />
+          <span>Install in one command</span>
+        </div>
+        <div role="group" aria-label="Operating system" className="flex items-center gap-1">
+          {QUICK_SYSTEMS.map((os) => {
+            const active = os === selected;
+            return (
+              <button
+                key={os}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelected(os)}
+                className={cn(
+                  'tactile-press cursor-pointer rounded-full px-3 py-1 text-[12.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70',
+                  active
+                    ? 'bg-white text-[#09090b]'
+                    : 'text-[var(--ink-secondary)] hover:bg-white/8 hover:text-white',
+                )}
+              >
+                {QUICK_INSTALL[os].label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <p className="mt-3 text-[14px] leading-snug text-[var(--ink-secondary)]">{info.prompt}</p>
+      <Command key={selected}>{info.command}</Command>
+      <p className="mt-2.5 text-[13px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
+        {info.note}
+      </p>
+      {onOpenApp && (
+        <button type="button" onClick={onOpenApp} className={cn(BRIGHT_CLASS, 'mt-3.5')}>
+          Installed? Open bside
+        </button>
+      )}
+    </section>
+  );
 }
 
 /** On a phone there is nothing to install, so the page goes to the computer instead. */
@@ -264,7 +340,7 @@ function OnPhone() {
     <div ref={ref}>
       <Dialog.Title className={TITLE_CLASS}>bside runs on a computer</Dialog.Title>
       <p className="mt-2 text-[15px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
-        Open this page on your Windows, Mac or Linux computer to download it. bside is free, and you
+        Open this page on your Windows, Mac or Linux computer to install it. bside is free, and you
         need Spotify Premium.
       </p>
       <button type="button" onClick={() => void send()} className={cn(BRIGHT_CLASS, 'mt-6')}>
@@ -280,11 +356,13 @@ function Choice({
   files,
   failed,
   onDownload,
+  onOpenApp,
 }: {
-  system: System | null;
+  system: DesktopSystem | null;
   files: InstallerFiles;
   failed: boolean;
   onDownload: (installer: Installer, file: InstallerFile) => void;
+  onOpenApp?: () => void;
 }) {
   const [intel, setIntel] = useState(false);
   useEffect(() => {
@@ -295,7 +373,7 @@ function Choice({
     };
   }, [system]);
 
-  const suggested: Partial<Record<System, Installer>> = {
+  const suggested: Partial<Record<DesktopSystem, Installer>> = {
     windows: 'windows',
     mac: intel ? 'mac-intel' : 'mac-arm',
   };
@@ -311,7 +389,12 @@ function Choice({
         Free and open source. You need Spotify Premium.
       </p>
 
-      <ul className="mt-5 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
+      <QuickInstall initialSystem={system ?? 'mac'} onOpenApp={onOpenApp} />
+
+      <p className="mt-6 text-[13px] font-semibold tracking-[0.02em] text-[var(--ink-secondary)]">
+        Or download an installer
+      </p>
+      <ul className="mt-2 divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
         {rows.map((row) => (
           <li
             key={row.system}
@@ -352,7 +435,6 @@ function Choice({
                 );
               })}
             </div>
-            {row.system === system && systemPreviewNotice(row.system)}
           </li>
         ))}
         <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4 text-white">
@@ -431,7 +513,7 @@ function AfterDownload({
   );
 }
 
-function DownloadPages() {
+function DownloadPages({ onOpenApp }: { onOpenApp?: () => void }) {
   const [system] = useState(() => detectSystem());
   const [files, setFiles] = useState<InstallerFiles>({});
   const [failed, setFailed] = useState(false);
@@ -468,6 +550,7 @@ function DownloadPages() {
             files={files}
             failed={failed}
             onDownload={(installer, file) => setChosen({ installer, file })}
+            onOpenApp={onOpenApp}
           />
         )}
       </motion.div>
@@ -475,8 +558,16 @@ function DownloadPages() {
   );
 }
 
-/** Where visitors of the public demo get bside: a file for their system, then how to open it. */
-export function DownloadDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Where visitors get bside: a one-line install command or a file for their system. */
+export function DownloadDialog({
+  open,
+  onClose,
+  onOpenApp,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onOpenApp?: () => void;
+}) {
   const openerRef = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
@@ -524,7 +615,7 @@ export function DownloadDialog({ open, onClose }: { open: boolean; onClose: () =
                   }}
                   className="pointer-events-auto relative max-h-[92dvh] w-full max-w-[620px] overflow-y-auto overscroll-contain rounded-t-[20px] border border-[var(--hairline-strong)] bg-[#111114] p-6 pb-[max(2rem,calc(env(safe-area-inset-bottom)+0.5rem))] text-white shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none sm:rounded-[20px] sm:p-8"
                 >
-                  <DownloadPages />
+                  <DownloadPages onOpenApp={onOpenApp} />
                   <Dialog.Close
                     aria-label="Close"
                     className="tactile-press absolute top-4 right-4 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:top-6 sm:right-6"

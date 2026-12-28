@@ -41,6 +41,7 @@ jobs:
       skip: ${{ steps.meta.outputs.skip }}
       tag: ${{ steps.meta.outputs.tag }}
       ref: ${{ steps.meta.outputs.ref }}
+      is_rebuild: ${{ steps.meta.outputs.is_rebuild }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -109,6 +110,7 @@ jobs:
             echo "Rebuilding existing tag ${TAG} (${TAG_SHA})"
             git checkout -- .
             echo "skip=false" >> "${GITHUB_OUTPUT}"
+            echo "is_rebuild=true" >> "${GITHUB_OUTPUT}"
             echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
             echo "ref=${TAG_SHA}" >> "${GITHUB_OUTPUT}"
             exit 0
@@ -1016,6 +1018,37 @@ jobs:
           if [[ -f latest.json ]]; then
             gh release upload "${TAG}" --clobber latest.json
           fi
+
+  publish-winget:
+    name: Submit Windows Package Manager (winget) update
+    needs: [prepare, publish-release]
+    if: needs.prepare.outputs.skip != 'true' && needs.prepare.outputs.is_rebuild != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check winget configuration
+        id: winget-config
+        shell: bash
+        env:
+          HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+        run: |
+          if [[ "${HAS_TOKEN}" == "true" ]]; then
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::WINGET_TOKEN is not set; skipping winget-pkgs submission."
+          fi
+
+      - name: Submit updated manifest to microsoft/winget-pkgs
+        if: steps.winget-config.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: 002love.bside
+          release-tag: ${{ needs.prepare.outputs.tag }}
+          installers-regex: 'x86_64-windows-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
 
   docker:
     name: Publish Docker image (GHCR)

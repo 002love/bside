@@ -1,6 +1,6 @@
 # Code signing policy
 
-A signature tells Windows who made a program. **The Windows files of bside are not signed yet**, so Windows warns when you download or open them: it doesn't know who made the file, and few people have opened it so far. That is not a virus alert. How to get past it is in the [install guide](install.md#desktop-app).
+A signature tells Windows who made a program. **The Windows files of bside are not signed yet**, so Windows warns when you download or open them in a browser (and Windows 11 **Smart App Control**, if turned on, blocks unsigned installers even from PowerShell): it doesn't know who made the file, and few people have opened it so far. That is not a virus alert. How to get past it is in the [install guide](install.md#desktop-app).
 
 We want to change that with a program for open source projects: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). bside has not been accepted there yet. This page says so once it has.
 

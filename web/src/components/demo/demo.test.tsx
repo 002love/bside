@@ -5,6 +5,7 @@ import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
+import { INSTALL_APP_UNIX_COMMAND, INSTALL_APP_WINDOWS_COMMAND } from '@/lib/project';
 import { DemoStrip } from './DemoStrip';
 import { DemoWelcome } from './DemoWelcome';
 import { DownloadDialog } from './DownloadDialog';
@@ -138,20 +139,21 @@ describe('DownloadDialog', () => {
   const show = () => act(async () => root.render(<DownloadDialog open onClose={noop} />));
 
   // A good answer is kept for the whole visit, so the failures in this file have to come first.
-  it('leads to GitHub when the files are not known', async () => {
-    visitWith('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+  it('shows the Windows one-line installer and falls back to GitHub when files are not known', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    visitWith('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', { writeText });
     reply({ message: 'rate limited' }, 403);
     await show();
+    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_WINDOWS_COMMAND);
+    await act(async () => button('Copy')?.click());
+    expect(writeText).toHaveBeenCalledWith(INSTALL_APP_WINDOWS_COMMAND);
     expect(link('Download for Windows')?.href).toBe(
       'https://github.com/002love/bside/releases/latest',
     );
     expect(document.body.textContent).toContain('GitHub isn’t answering');
-    expect(document.body.textContent).toContain('Windows protected your PC');
-    expect(document.body.textContent).toContain('More info');
-    expect(document.body.textContent).toContain('Run anyway');
   });
 
-  it('starts with the system of the visitor and explains what to do with the file', async () => {
+  it('starts with the system of the visitor and explains what to do with a downloaded file', async () => {
     visitWith('Mozilla/5.0 (X11; Linux x86_64)');
     reply([
       {
@@ -165,12 +167,17 @@ describe('DownloadDialog', () => {
       },
     ]);
     await show();
+    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_UNIX_COMMAND);
     expect([...document.querySelectorAll('h3')].map((el) => el.textContent)).toEqual([
       'Linux',
       'Windows',
       'Mac',
       'Home server',
     ]);
+
+    // Switching OS tab updates the one-line install command.
+    await act(async () => button('Windows')?.click());
+    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_WINDOWS_COMMAND);
 
     const windows = link('Download for Windows');
     expect(windows?.href).toBe(RELEASE + SETUP);
@@ -182,21 +189,24 @@ describe('DownloadDialog', () => {
     expect(link('Download for Windows')).not.toBeNull();
   });
 
-  it('shows macOS Gatekeeper guidance and 1-click xattr copy before and after download', async () => {
+  it('shows macOS curl installer up front and Gatekeeper guidance after direct DMG download', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     visitWith('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', { writeText });
     await show();
 
-    // Visible immediately before clicking download on macOS.
-    expect(document.body.textContent).toContain(
-      'macOS may say bside is damaged because it isn’t notarized yet',
-    );
-    expect(document.querySelector('code')?.textContent).toBe('xattr -cr /Applications/bside.app');
+    // Recommended one-line installer is visible immediately on macOS.
+    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_UNIX_COMMAND);
     await act(async () => button('Copy')?.click());
-    expect(writeText).toHaveBeenCalledWith('xattr -cr /Applications/bside.app');
+    expect(writeText).toHaveBeenCalledWith(INSTALL_APP_UNIX_COMMAND);
     expect(button('Copied')).toBeDefined();
 
-    // Immediately after clicking download, shows clear Applications -> Terminal -> Open order.
+    // Switching OS resets Copy button state so it doesn't show "Copied" for another OS command.
+    await act(async () => button('Windows')?.click());
+    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_WINDOWS_COMMAND);
+    expect(button('Copied')).toBeUndefined();
+    expect(button('Copy')).toBeDefined();
+
+    // Direct DMG download still shows clear Applications -> Terminal (xattr) -> Open order.
     const mac = link('Download for Mac, Apple M chip');
     expect(mac?.href).toBe(RELEASE + MAC_ARM);
     await act(async () => mac?.click());
