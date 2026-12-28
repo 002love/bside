@@ -38,12 +38,17 @@ afterEach(() => {
 
 const SONG = { uri: 'spotify:track:one', name: 'Borderline', artists: 'Tame Impala', coverUrl: null };
 
-async function show(positionMs: number, lyrics: TrackLyrics | null = LYRICS, song: RecordSong = SONG) {
+async function show(
+  positionMs: number,
+  lyrics: TrackLyrics | null = LYRICS,
+  song: RecordSong = SONG,
+  imageUrl: string | null = null,
+) {
   await act(async () =>
     root.render(
       <RecordLyrics
         song={song}
-        face={{ name: 'Robin', imageUrl: null }}
+        face={{ name: 'Robin', imageUrl }}
         progress={0.4}
         color="rgb(1, 2, 3)"
         lyrics={lyrics}
@@ -66,6 +71,21 @@ const wheel = () =>
   act(async () => void room().dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 })));
 
 describe('RecordLyrics', () => {
+  it.each([null, 'https://example.com/missing.jpg'])(
+    'keeps the initials on either side of the spindle when the photo is unavailable (%s)',
+    async (imageUrl) => {
+      await show(9_000, LYRICS, SONG, imageUrl);
+      const label = container.querySelector('.lyrics-record-spin')!;
+      if (imageUrl) {
+        const photo = label.querySelector(':scope > img.absolute.inset-0')!;
+        act(() => void photo.dispatchEvent(new Event('error')));
+      }
+      const fallback = label.querySelector(':scope > .absolute.inset-0')!;
+      const letters = fallback.querySelectorAll('.grid-cols-2 > span');
+      expect([...letters].map((letter) => letter.textContent)).toEqual(['R', 'O']);
+    },
+  );
+
   it('shows the line being sung and the one after it', async () => {
     await show(9_000);
     expect(hero()).toBe('Static fades');

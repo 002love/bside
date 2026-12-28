@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNod
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { SongCover } from '@/components/SongCover';
-import { UserAvatar } from '@/components/UserAvatar';
+import { AvatarPicture } from '@/components/UserAvatar';
 import { LeaveInPlace } from '@/components/lyrics/LeaveInPlace';
 import { LyricsBreak } from '@/components/lyrics/LyricsBreak';
 import { MoodLamps } from '@/components/lyrics/MoodLamps';
@@ -411,9 +411,7 @@ function Disc({
             className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
             style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
           >
-            {face && (
-              <UserAvatar name={face.name} imageUrl={face.imageUrl} size="2xl" className="h-full w-full" />
-            )}
+            {face && <AvatarPicture name={face.name} imageUrl={face.imageUrl} onRecord />}
           </div>
           <div className="absolute inset-[47.2%] rounded-full bg-[#09090b]" />
         </div>

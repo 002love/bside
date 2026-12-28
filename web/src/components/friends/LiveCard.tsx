@@ -1,7 +1,7 @@
 import { memo, type MouseEvent } from 'react';
 import { ListenAlongButton, PlayableCover } from '@/components/PlaybackActions';
 import { trackProgress } from '@/components/friend/friendStats';
-import { UserAvatar } from '@/components/UserAvatar';
+import { AvatarPicture } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -122,12 +122,7 @@ export const LiveCard = memo(function LiveCard({
           />
           <div className="absolute inset-[29.6%] rounded-full bg-[#0d0d11]" />
           <div className="record-label-spin absolute inset-[31%] overflow-hidden rounded-full">
-            <UserAvatar
-              name={friend.user_name}
-              imageUrl={avatarUrl}
-              size="2xl"
-              className="h-full w-full"
-            />
+            <AvatarPicture name={friend.user_name} imageUrl={avatarUrl} onRecord />
           </div>
           <div className="absolute inset-[48.4%] rounded-full bg-[var(--bg-canvas)]" />
         </div>
