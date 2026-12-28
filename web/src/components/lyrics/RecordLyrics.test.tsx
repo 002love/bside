@@ -71,8 +71,15 @@ const wheel = () =>
   act(async () => void room().dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 })));
 
 describe('RecordLyrics', () => {
+  it('sizes the progress ring from the label before scaling it around the center', async () => {
+    await show(9_000);
+    const ring = container.querySelector('.lyrics-record-face > svg')!;
+    expect(ring.classList.contains('inset-0')).toBe(true);
+    expect(ring.classList.contains('size-full')).toBe(true);
+  });
+
   it.each([null, 'https://example.com/missing.jpg'])(
-    'keeps the initials on either side of the spindle when the photo is unavailable (%s)',
+    'shows the initials together on the record when the photo is unavailable (%s)',
     async (imageUrl) => {
       await show(9_000, LYRICS, SONG, imageUrl);
       const label = container.querySelector('.lyrics-record-spin')!;
@@ -80,9 +87,9 @@ describe('RecordLyrics', () => {
         const photo = label.querySelector(':scope > img.absolute.inset-0')!;
         act(() => void photo.dispatchEvent(new Event('error')));
       }
-      const fallback = label.querySelector(':scope > .absolute.inset-0')!;
-      const letters = fallback.querySelectorAll('.grid-cols-2 > span');
-      expect([...letters].map((letter) => letter.textContent)).toEqual(['R', 'O']);
+      const initials = label.querySelector('.record-initials')!;
+      expect(initials.textContent).toBe('RO');
+      expect(initials.childElementCount).toBe(0);
     },
   );
 

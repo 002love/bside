@@ -39,14 +39,14 @@ export function StageRecord({
       />
       <div
         className={cn(
-          'absolute overflow-hidden rounded-full',
+          'record-label absolute overflow-hidden rounded-full',
           spinning && 'record-label-spin',
         )}
         style={{ inset: `${edge}%` }}
       >
         {label}
       </div>
-      <div className="absolute inset-[49%] rounded-full bg-[var(--bg-canvas)]" />
+      <div className="record-spindle absolute inset-[49%] rounded-full bg-[var(--bg-canvas)]" />
     </div>
   );
 }

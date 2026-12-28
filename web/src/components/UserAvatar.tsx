@@ -82,32 +82,31 @@ export function AvatarPicture({
 }: {
   name: string;
   imageUrl?: string | null;
-  /** Leave room between the initials for the hole in the record. */
+  /** Keep initials legible when the picture is the label of a spinning record. */
   onRecord?: boolean;
   disableCrossfade?: boolean;
   imageSize?: CrossfadeImageSize;
 }) {
-  const fallback = useMemo(() => {
-    const initials = getInitials(name);
-    const letters = Array.from(initials);
-    return (
+  const fallback = useMemo(
+    () => (
       <span
         className={cn(
           '@container absolute inset-0 grid place-items-center rounded-full font-semibold leading-none select-none',
           FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length],
         )}
       >
-        {onRecord && letters.length === 2 ? (
-          <span className="grid w-full grid-cols-2 gap-[9cqw] text-[length:34cqw]">
-            <span className="text-end">{letters[0]}</span>
-            <span className="text-start">{letters[1]}</span>
-          </span>
-        ) : (
-          <span className="text-[length:clamp(36cqw,10px,47cqw)] tracking-tight">{initials}</span>
-        )}
+        <span
+          className={cn(
+            'tracking-tight',
+            onRecord ? 'record-initials text-[length:28cqw]' : 'text-[length:clamp(36cqw,10px,47cqw)]',
+          )}
+        >
+          {getInitials(name)}
+        </span>
       </span>
-    );
-  }, [name, onRecord]);
+    ),
+    [name, onRecord],
+  );
   return (
     <CrossfadeImage
       src={imageUrl}

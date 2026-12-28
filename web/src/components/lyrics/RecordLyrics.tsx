@@ -389,7 +389,8 @@ function Disc({
         />
         <MoodRings />
         <div className="lyrics-record-face absolute top-1/2 left-1/2">
-          <svg viewBox="0 0 100 100" className="absolute -inset-[7%] -rotate-90">
+          {/* Scale from the label's center so the ring never depends on intrinsic SVG sizing. */}
+          <svg viewBox="0 0 100 100" className="absolute inset-0 size-full scale-[1.14] -rotate-90">
             <circle cx="50" cy="50" r="49.4" fill="#0d0d11" />
             <circle
               cx="50"
@@ -408,12 +409,12 @@ function Disc({
           <div
             ref={spinPart}
             data-moves={stage?.movesAnyway || undefined}
-            className="lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
+            className="record-label lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
             style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
           >
             {face && <AvatarPicture name={face.name} imageUrl={face.imageUrl} onRecord />}
           </div>
-          <div className="absolute inset-[47.2%] rounded-full bg-[#09090b]" />
+          <div className="record-spindle absolute inset-[47.2%] rounded-full bg-[#09090b]" />
         </div>
       </div>
     </div>
