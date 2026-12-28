@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JamLinkPage } from '@/components/jam/JamLinkPage';
+import { INSTALL_APP_UNIX_COMMAND } from '@/lib/project';
 import type { JamLook } from '@/types/jam';
 import { RelayGuestPage } from './RelayGuestPage';
 
@@ -56,6 +58,7 @@ const showDoor = (isAsked = false) =>
   );
 
 beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
   vi.useFakeTimers();
   asked = [];
   go.mockReset();
@@ -66,6 +69,9 @@ beforeEach(() => {
   // Here nothing leaves the page by itself: jsdom cannot, and says so.
   window.sessionStorage.setItem('bside:jam-opened', `${window.location.origin}/p/ABCD2345`);
   vi.stubGlobal('fetch', async (url: string) => {
+    if (url.startsWith('https://api.github.com/')) {
+      return new Response(JSON.stringify({ message: 'rate limited' }), { status: 403 });
+    }
     asked.push(url);
     if (url.endsWith('/look')) return { ok: true, status: 200, json: answerLook };
     return new Promise(() => {});
@@ -87,8 +93,19 @@ describe('the page behind the link of a relay', () => {
     await visit(MAC);
     expect(container.textContent).toContain('robin’s Jam');
     expect(container.textContent).toContain('Midnight by Luna is playing.');
-    expect(button('Download bside')!.getAttribute('href')).toContain('#download');
     expect(asked).toEqual(['/p/ABCD2345/look']);
+
+    await click('Install bside');
+    // Allow React.lazy chunk for DownloadDialog to resolve.
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(document.body.textContent).toContain('Install in one command');
+    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_UNIX_COMMAND);
+    expect(button('Installed? Open bside')).toBeDefined();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click(),
+    );
 
     await click('Continue in browser');
     expect(asked).toContain('/p/ABCD2345/join');
