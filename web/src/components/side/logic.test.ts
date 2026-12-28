@@ -126,7 +126,7 @@ describe('the queue', () => {
     expect(names(left.next)).toEqual(['a', 'b', 'c']);
   });
 
-  it('computes landing targets and reordered keys for queued songs only', () => {
+  it('computes landing targets and reordered keys across queued and upcoming songs', () => {
     const queued = (id: string) => ({ ...item(id), queue_id: `q-${id}` });
     const { added, next } = queueParts({
       ...NOTHING,
@@ -134,19 +134,29 @@ describe('the queue', () => {
       queued: 3,
     });
     expect(added.map((s) => s.move)).toEqual([
-      { queueId: 'q-a' },
-      { queueId: 'q-b' },
-      { queueId: 'q-c' },
+      { queueId: 'q-a', index: 0 },
+      { queueId: 'q-b', index: 1 },
+      { queueId: 'q-c', index: 2 },
     ]);
-    expect(next[0].move).toBeNull();
+    expect(next[0].move).toEqual({ index: 3 });
+
+    // In a Smart Reorder preview, upcoming playlist songs are not individually movable.
+    const preview = queueParts({
+      ...NOTHING,
+      queueNext: [queued('a'), { ...item('d'), order_index: 1 }],
+      queued: 1,
+    });
+    expect(preview.next[0].move).toBeNull();
 
     // Same place is a no-op; moving before another song or to the end lands cleanly.
+    const all = [...added, ...next];
     expect(queueLanding(added, added[0].key, 0)).toBeNull();
     expect(queueLanding(added, added[0].key, 1)).toBeNull();
-    expect(queueLanding(added, added[0].key, 2)).toEqual({ before: added[2] });
-    expect(queueLanding(added, added[0].key, 3)).toEqual({ before: null });
-    expect(queueLanding(added, added[2].key, 0)).toEqual({ before: added[0] });
-    expect(queueLanding(next, next[0].key, 0)).toBeNull();
+    expect(queueLanding(added, added[0].key, 2)).toEqual({ toIndex: 2, before: added[2] });
+    expect(queueLanding(added, added[0].key, 3)).toEqual({ toIndex: 3, before: null });
+    expect(queueLanding(added, added[2].key, 0)).toEqual({ toIndex: 0, before: added[0] });
+    expect(queueLanding(all, next[0].key, 0)).toEqual({ toIndex: 0, before: added[0] });
+    expect(queueLanding(preview.next, preview.next[0].key, 0)).toBeNull();
 
     const keys = added.map((s) => s.key);
     expect(reorderKeys(keys, keys[2], keys[0])).toEqual([keys[2], keys[0], keys[1]]);

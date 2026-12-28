@@ -168,11 +168,15 @@ export interface RemoveFromQueuePayload {
 }
 
 export interface MoveInQueuePayload {
-  queue_id: string;
+  queue_id?: string | null;
   track_uri: string;
+  /** Index in `queue_next` when moving upcoming songs across sections. */
+  from_index?: number;
   /** The queued song it should come before, or omitted/null to put it at the end. */
   before_queue_id?: string | null;
   before_track_uri?: string | null;
+  /** Target gap index in `queue_next` (0..=queue_next.length) before removal. */
+  to_index?: number;
 }
 
 export interface TransferCommandPayload {

@@ -935,7 +935,12 @@ async fn smart_shuffle_puts_songs_of_its_own_between_those_of_a_playlist() {
 async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
     let (dir, rt) = start_runtime("queue").await;
     let app = rt.router(AllowedHosts::default());
-    let album = rt.catalog.albums.iter().find(|album| album.tracks.len() > 2).unwrap();
+    let album = rt
+        .catalog
+        .albums
+        .iter()
+        .find(|album| album.tracks.len() > 2 && album.tracks.len() < 10)
+        .unwrap();
     let songs = album.tracks.len();
     let first = json!({ "track_uri": rt.catalog.tracks[5].uri });
     post(&app, "/api/player/queue", first).await;
@@ -975,6 +980,19 @@ async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
     assert_eq!(status, StatusCode::OK, "{at_end}");
     assert_eq!(at_end["player"]["queue_next"][0], *first_left);
     assert_eq!(at_end["player"]["queue_next"][songs - 1], *second);
+
+    // Promote an upcoming context track to the very top of the queue.
+    let ctx_track = at_end["player"]["queue_next"][songs].clone();
+    let promote = json!({
+        "track_uri": ctx_track["uri"],
+        "from_index": songs,
+        "to_index": 0,
+    });
+    let (status, promoted) = post(&app, "/api/player/queue/move", promote).await;
+    assert_eq!(status, StatusCode::OK, "{promoted}");
+    assert_eq!(promoted["player"]["queued"], songs + 1);
+    assert_eq!(promoted["player"]["queue_next"][0]["uri"], ctx_track["uri"]);
+    assert!(promoted["player"]["queue_next"][0]["queue_id"].is_string());
 
     let nothing = json!({ "uri": "spotify:album:nothing" });
     let (status, _) = post(&app, "/api/player/queue/all", nothing).await;

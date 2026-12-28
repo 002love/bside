@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::stream::{Events, answer, now_and_changes};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::{
-    LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, RepeatMode, ShuffleMode,
-    TrackLyrics, TrackMood, fetch_track_mood, track_id_from_uri,
+    LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, QueueMove, RepeatMode,
+    ShuffleMode, TrackLyrics, TrackMood, fetch_track_mood, track_id_from_uri,
 };
 use crate::web::error::{ApiError, library_error_response, player_error_response};
 use crate::web::router::AppState;
@@ -69,12 +69,17 @@ pub(in crate::web) struct RemoveFromQueueBody {
 
 #[derive(Debug, Deserialize)]
 pub(in crate::web) struct MoveInQueueBody {
-    queue_id: String,
+    #[serde(default)]
+    queue_id: Option<String>,
     track_uri: String,
+    #[serde(default)]
+    from_index: Option<usize>,
     #[serde(default)]
     before_queue_id: Option<String>,
     #[serde(default)]
     before_track_uri: Option<String>,
+    #[serde(default)]
+    to_index: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -583,21 +588,52 @@ pub(in crate::web) async fn api_player_queue_move(
     State(state): State<AppState>,
     Json(body): Json<MoveInQueueBody>,
 ) -> Result<Json<PlayerCommandResponse>, (StatusCode, Json<ApiError>)> {
-    let before = match (body.before_queue_id, body.before_track_uri) {
-        (Some(id), Some(uri)) => Some((id, uri)),
-        (None, None) => None,
+    if body.before_queue_id.is_some() && body.before_track_uri.is_none() {
+        return Err(player_error_response(PlayerError::invalid_input(
+            "before_queue_id and before_track_uri must be provided together",
+        )));
+    }
+    let track_uri = body.track_uri.clone();
+    let player = match (body.from_index, body.to_index) {
+        (Some(from_index), Some(to_index)) => state
+            .player
+            .move_queue_item(QueueMove {
+                queue_id: body.queue_id,
+                track_uri: body.track_uri,
+                from_index,
+                before_queue_id: body.before_queue_id,
+                before_track_uri: body.before_track_uri,
+                to_index,
+            })
+            .await
+            .map_err(player_error_response)?,
+        (None, None) => {
+            let Some(queue_id) = body.queue_id else {
+                return Err(player_error_response(PlayerError::invalid_input(
+                    "queue_id or from_index/to_index must be provided",
+                )));
+            };
+            let before = match (body.before_queue_id, body.before_track_uri) {
+                (Some(id), Some(uri)) => Some((id, uri)),
+                (None, None) => None,
+                _ => {
+                    return Err(player_error_response(PlayerError::invalid_input(
+                        "before_queue_id and before_track_uri must be provided together",
+                    )));
+                }
+            };
+            state
+                .player
+                .move_in_queue((queue_id, body.track_uri), before)
+                .await
+                .map_err(player_error_response)?
+        }
         _ => {
             return Err(player_error_response(PlayerError::invalid_input(
-                "before_queue_id and before_track_uri must be provided together",
+                "from_index and to_index must be provided together",
             )));
         }
     };
-    let track_uri = body.track_uri.clone();
-    let player = state
-        .player
-        .move_in_queue((body.queue_id, body.track_uri), before)
-        .await
-        .map_err(player_error_response)?;
     Ok(Json(PlayerCommandResponse {
         ok: true,
         device_id: player.active_device_id.clone().unwrap_or_default(),
