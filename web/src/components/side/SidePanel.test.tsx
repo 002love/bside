@@ -227,7 +227,7 @@ describe('the queue', () => {
     await click(button('Alison'));
     expect(play).toHaveBeenLastCalledWith({ context_uri: uri, skip_to_uri: 'spotify:track:Alison' });
     await click(button('Nights'));
-    expect(play).toHaveBeenLastCalledWith({ track_uri: 'spotify:track:Nights' });
+    expect(play).toHaveBeenLastCalledWith({ queue_item: { index: 0, uri: 'spotify:track:Nights' } });
   });
 
   it('leaves the DJ on when one of its songs is pressed', async () => {
@@ -235,16 +235,38 @@ describe('the queue', () => {
     player.context = { uri, name: 'DJ', context_type: 'dj' };
     await render('queue');
     await click(button('Myth'));
-    expect(play).toHaveBeenCalledWith({ context_uri: uri, skip_to_uri: 'spotify:track:Myth' });
+    expect(play).toHaveBeenCalledWith({ queue_item: { index: 1, uri: 'spotify:track:Myth' } });
   });
 
   it('says what was added and what follows from where, and plays what is pressed', async () => {
     await render('queue');
-    expect(text()).toMatch(/^Added by handClear queueNights.*Next from golden hourMyth.*Alison/);
+    expect(text()).toMatch(/^Next from golden hourClear queueNights.*Added by handMyth.*Alison/);
     await click(button('Myth'));
-    expect(play).toHaveBeenCalledWith({ track_uri: 'spotify:track:Myth' });
+    expect(play).toHaveBeenCalledWith({ queue_item: { index: 1, uri: 'spotify:track:Myth' } });
     await click(shown().querySelector('[role="link"]'));
     expect(open).toHaveBeenCalledWith('spotify:playlist:gold');
+  });
+
+  it('skips to the selected occurrence in a mixed queue, also through the menu', async () => {
+    player.queueNext = [
+      { ...song('Myth'), is_queued: false, context_uid: 'first' },
+      { ...song('Myth'), is_queued: true, queue_id: 'manual' },
+      { ...song('Myth'), is_queued: false, context_uid: 'last' },
+    ];
+    await render('queue');
+    const rows = shown().querySelectorAll('li');
+    expect(rows).toHaveLength(3);
+    expect(shown().querySelectorAll('[title="Added by hand"]')).toHaveLength(1);
+    expect(rows[1].querySelector('[title="Added by hand"]')).not.toBeNull();
+    await click(rows[2].querySelector('[data-row-play]'));
+    expect(play).toHaveBeenLastCalledWith({
+      queue_item: { index: 2, uri: 'spotify:track:Myth', uid: 'last' },
+    });
+    await rightClick(rows[1].querySelector('[data-row-play]')!);
+    await choose('Play');
+    expect(play).toHaveBeenLastCalledWith({
+      queue_item: { index: 1, uri: 'spotify:track:Myth', uid: 'manual' },
+    });
   });
 
   it('clears only user-added songs with the Clear queue button, and hides it when none are added or in a Jam', async () => {
@@ -402,10 +424,9 @@ describe('the queue', () => {
 
     const lists = shown().querySelectorAll('ol');
     const list = lists[0]!;
-    const nextList = lists[1]!;
+    expect(lists).toHaveLength(1);
     const scroller = shown().firstElementChild as HTMLElement;
-    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 150));
-    vi.spyOn(nextList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 190, 280, 50));
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 200));
     vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 400));
 
     const pointer = (type: string, y: number, buttons = 1, pointerType = 'mouse') => {
@@ -426,6 +447,8 @@ describe('the queue', () => {
     });
 
     expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      from_index: 2,
+      to_index: 0,
       queue_id: 'q-Third',
       track_uri: 'spotify:track:Third',
       before_queue_id: 'q-First',
@@ -440,7 +463,7 @@ describe('the queue', () => {
 
     await act(async () => finishMove({ ok: true }));
 
-    // Dragging the first row to the end of Added by hand omits before_*.
+    // Move the first row just before the playlist song.
     moveInQueue.mockClear();
     await act(async () => {
       button('First')!.dispatchEvent(pointer('pointerdown', 25));
@@ -449,6 +472,9 @@ describe('the queue', () => {
       window.dispatchEvent(pointer('pointerup', 148, 0));
     });
     expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      from_index: 0,
+      to_index: 3,
+      before_track_uri: 'spotify:track:FromPlaylist',
       queue_id: 'q-First',
       track_uri: 'spotify:track:First',
     });
@@ -537,7 +563,7 @@ describe('the queue', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('keeps optimistic order when a promoted track receives a real queue_id mid-flight', async () => {
+  it('reorders playlist songs without giving them a manual badge or Clear queue during the move', async () => {
     let finishMove!: (value: { ok: true }) => void;
     moveInQueue.mockImplementationOnce(
       () => new Promise((resolve) => { finishMove = resolve; }),
@@ -571,18 +597,48 @@ describe('the queue', () => {
       window.dispatchEvent(pointer('pointerup', 45, 0));
     });
 
-    // Simulate SSE assigning a real queue_id to Gamma while moveInQueue is still in flight.
-    player = {
-      ...player,
-      snapshot: { queued: 1 },
-      queueNext: [{ ...song('Gamma'), queue_id: 'q1' }, song('Alpha'), song('Beta')],
+    const check = () => {
+      expect(shown().querySelectorAll('ol')).toHaveLength(1);
+      expect(shown().querySelector('li')!.textContent).toContain('Gamma');
+      expect(shown().querySelector('[title="Added by hand"]')).toBeNull();
+      expect(button('Clear queue')).toBeUndefined();
     };
+    check();
+    player = { ...player, queueNext: [song('Gamma'), song('Alpha'), song('Beta')] };
     await render('queue');
+    check();
+    await act(async () => finishMove({ ok: true }));
+  });
 
-    const sections = shown().querySelectorAll('ol');
-    expect(sections).toHaveLength(2);
-    expect(sections[0]!.textContent).toContain('Gamma');
-    expect(sections[1]!.textContent).not.toContain('Gamma');
+  it('keeps the marker, removal and play target on the moved manual entry', async () => {
+    let finishMove!: (value: { ok: true }) => void;
+    moveInQueue.mockImplementationOnce(
+      () => new Promise((resolve) => { finishMove = resolve; }),
+    );
+    player.queueNext = [
+      { ...song('Nights'), is_queued: true, queue_id: 'q1' },
+      { ...song('Myth'), is_queued: false },
+      { ...song('Alison'), is_queued: false },
+    ];
+    await render('queue');
+    await act(async () => {
+      button('Nights')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }),
+      );
+    });
+    expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      queue_id: 'q1', track_uri: 'spotify:track:Nights', from_index: 0,
+      before_track_uri: 'spotify:track:Alison', to_index: 2,
+    });
+    const rows = shown().querySelectorAll('li');
+    expect(rows[0].textContent).toContain('Myth');
+    expect(rows[0].querySelector('[title="Added by hand"]')).toBeNull();
+    expect(rows[1].querySelector('[title="Added by hand"]')).not.toBeNull();
+    expect(rows[1].contains(named('Remove Nights from the queue'))).toBe(true);
+    await click(button('Nights'));
+    expect(play).toHaveBeenLastCalledWith({
+      queue_item: { index: 1, uri: 'spotify:track:Nights', uid: 'q1' },
+    });
     await act(async () => finishMove({ ok: true }));
   });
 
@@ -601,6 +657,8 @@ describe('the queue', () => {
       two.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }));
     });
     expect(moveInQueue).toHaveBeenCalledExactlyOnceWith({
+      from_index: 1,
+      to_index: 0,
       queue_id: 'q-Two',
       track_uri: 'spotify:track:Two',
       before_queue_id: 'q-One',

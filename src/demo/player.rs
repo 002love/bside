@@ -58,6 +58,8 @@ enum PlaysFrom {
 
 #[derive(Clone, Copy)]
 struct Queued {
+    /// How many context songs precede this entry in playback order.
+    after: usize,
     id: usize,
     track: usize,
 }
@@ -108,7 +110,44 @@ impl PlayerState {
     fn queue(&mut self, track: usize) {
         self.queued_ever += 1;
         let id = self.queued_ever;
-        self.user_queue.push_back(Queued { id, track });
+        let after = self.user_queue.back().map_or(0, |entry| entry.after);
+        self.user_queue.push_back(Queued { id, track, after });
+    }
+
+    fn upcoming(&self) -> impl Iterator<Item = (usize, Option<usize>)> + '_ {
+        let mut manual = self.user_queue.iter().peekable();
+        let mut context = self.context_queue.iter();
+        let mut played = 0;
+        std::iter::from_fn(move || {
+            if let Some(q) = manual.next_if(|q| q.after <= played || context.len() == 0) {
+                return Some((q.track, Some(q.id)));
+            }
+            played += 1;
+            context.next().map(|&track| (track, None))
+        })
+    }
+
+    fn replace_context(&mut self, tracks: VecDeque<usize>) {
+        self.context_queue = tracks;
+        for entry in &mut self.user_queue {
+            entry.after = 0;
+        }
+    }
+
+    fn pop_upcoming(&mut self, announced: &mut Option<usize>) -> Option<usize> {
+        if self.user_queue.front().is_some_and(|q| q.after == 0 || self.context_queue.is_empty()) {
+            self.user_queue.pop_front().map(|q| q.track)
+        } else {
+            announced.take().or_else(|| self.pop_context())
+        }
+    }
+
+    fn pop_context(&mut self) -> Option<usize> {
+        let track = self.context_queue.pop_front()?;
+        for entry in &mut self.user_queue {
+            entry.after = entry.after.saturating_sub(1);
+        }
+        Some(track)
     }
 }
 
@@ -370,11 +409,16 @@ impl DemoPlayer {
             can_jump: st.is_playing,
             ..st.dj.clone()
         });
-        let queue_next = st
-            .user_queue
-            .iter()
-            .map(|queued| (queued.track, Some(queued.id)))
-            .chain(announced.iter().chain(&st.context_queue).map(|&track| (track, None)))
+        let mut upcoming = st.upcoming().peekable();
+        let mut announced = announced;
+        let queue_next = std::iter::from_fn(|| {
+            if upcoming.peek().is_none_or(|(_, id)| id.is_none())
+                && let Some(track) = announced.take()
+            {
+                return Some((track, None));
+            }
+            upcoming.next()
+        })
             .take(QUEUE_PREVIEW)
             .enumerate()
             .map(|(index, (t, queue_id))| {
@@ -396,6 +440,8 @@ impl DemoPlayer {
                     cover_url: Some(cat.track_cover_url(t)),
                     duration_ms: Some(tr.duration_ms),
                     item_type: "track".to_string(),
+                    context_uid: None,
+                    is_queued: queue_id.is_some(),
                     is_pick: queue_id.is_none() && st.picks.contains(&t),
                     queue_id: queue_id.map(|id| format!("q{id}")),
                     order_index: st.preview_len.and_then(|len| {
@@ -681,11 +727,10 @@ impl DemoPlayer {
             st.position_ts = start_ts;
             return;
         }
-        let queued = st.user_queue.pop_front().map(|queued| queued.track);
-        let next = queued.or_else(|| {
+        if st.user_queue.is_empty() {
             self.refill_queue(st);
-            st.context_queue.pop_front()
-        });
+        }
+        let next = st.pop_upcoming(&mut None);
         if let Some(next) = next {
             Self::start_track(st, next, 0, start_ts);
         }
@@ -732,7 +777,7 @@ impl DemoPlayer {
             let place = played.find_map(|song| songs.iter().position(|it| it == song));
             st.shuffle = ShuffleMode::Off;
             st.picks.clear();
-            st.context_queue = songs[place.map_or(0, |place| place + 1)..].to_vec().into();
+            st.replace_context(songs[place.map_or(0, |place| place + 1)..].to_vec().into());
             st.preview_len = is_preview.then_some(songs.len());
         }
         self.publish().await;
@@ -743,6 +788,26 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             let device_id = Self::resolve_device(&st, req.device_id.as_deref())?;
+            if let Some(target) = &req.queue_item {
+                let shown = self.build_snapshot(&st, now_ms);
+                if !shown.queue_next.get(target.index).is_some_and(|item| {
+                    item.uri == target.uri && item.queue_id == target.uid
+                }) {
+                    return Err(PlayerError::command_failed("The queue changed. Choose the song again."));
+                }
+                // During a DJ introduction the song being announced is already loaded.
+                let mut announced = st.track.filter(|_| !st.voice.is_empty());
+                for _ in 0..=target.index {
+                    let track = st.pop_upcoming(&mut announced);
+                    if let Some(track) = track {
+                        Self::start_track(&mut st, track, 0, now_ms);
+                    }
+                }
+                st.is_playing = true;
+                st.active_device = Some(device_id.clone());
+                drop(st);
+                return Ok((device_id, self.publish().await));
+            }
             let of_dj = req.song_of_dj().is_some();
             let is_dj_on = matches!(st.context, Some(PlaysFrom::Catalog(PlayContext::Dj(_))));
             let ctx = req
@@ -824,13 +889,13 @@ impl DemoPlayer {
                             DjNow::default()
                         };
                         st.picks.clear();
-                        st.context_queue = after.into();
+                        st.replace_context(after.into());
                         st.preview_len = is_ordered.then_some(list.len());
                         self.mix_in_picks(&mut st);
                     }
                     None if st.context_queue.contains(&track) => {
                         // Jumping ahead inside the current context.
-                        while let Some(t) = st.context_queue.pop_front() {
+                        while let Some(t) = st.pop_context() {
                             if t == track {
                                 break;
                             }
@@ -842,7 +907,7 @@ impl DemoPlayer {
                     None if of_dj && is_dj_on => {}
                     None => {
                         st.context = None;
-                        st.context_queue.clear();
+                        st.replace_context(VecDeque::new());
                         st.shuffle = ShuffleMode::new(st.shuffle.is_on(), false);
                     }
                 }
@@ -886,7 +951,7 @@ impl DemoPlayer {
             st.shuffle = ShuffleMode::Off;
             st.repeat = RepeatMode::Off;
             st.picks.clear();
-            st.context_queue = others.to_vec().into();
+            st.replace_context(others.to_vec().into());
             Self::start_track(&mut st, first, 0, now_ms);
             st.voice = self.clips(&says, first, announces);
             st.dj = DjNow {
@@ -915,7 +980,7 @@ impl DemoPlayer {
             st.shuffle = ShuffleMode::Off;
             st.repeat = RepeatMode::Off;
             st.picks.clear();
-            st.context_queue = others.to_vec().into();
+            st.replace_context(others.to_vec().into());
             st.dj = DjNow {
                 listens: true,
                 can_jump: true,
@@ -1180,107 +1245,52 @@ impl DemoPlayer {
             };
             match (req.from_index, req.to_index) {
                 (Some(from_index), Some(to_index)) => {
-                    let queued = st.user_queue.len();
-                    let announced_offset = usize::from(!st.voice.is_empty() && st.track.is_some());
-                    let cat = &self.cat;
-                    let mut combined: Vec<(Option<Queued>, usize)> = st
-                        .user_queue
-                        .iter()
-                        .map(|q| (Some(*q), q.track))
-                        .chain(st.context_queue.iter().map(|&t| (None, t)))
-                        .collect();
-                    let adjust = |idx: usize| -> Option<usize> {
-                        if announced_offset == 0 || idx < queued {
-                            Some(idx)
-                        } else if idx == queued {
-                            None
-                        } else {
-                            Some(idx - announced_offset)
-                        }
+                    let mut combined: Vec<_> = st.upcoming().collect();
+                    let leading = combined.iter().take_while(|(_, id)| id.is_some()).count();
+                    let announcing = !st.voice.is_empty() && st.track.is_some();
+                    let adjust = |idx: usize| idx - usize::from(announcing && idx > leading);
+                    let find = |id: Option<&str>, uri: Option<&str>, hint: usize| {
+                        combined.iter().enumerate()
+                            .filter(|(_, (track, q))| {
+                                match id {
+                                    Some(id) => q.is_some_and(|n| format!("q{n}") == id),
+                                    None => q.is_none() && uri.is_none_or(|u| self.cat.tracks[*track].uri == u.trim()),
+                                }
+                            })
+                            .min_by_key(|(i, _)| i.abs_diff(hint))
+                            .map(|(i, _)| i)
                     };
-                    let find_near = |uri: &str, hint: usize, start: usize| -> Option<usize> {
-                        let best_in = |range: std::ops::Range<usize>| {
-                            range
-                                .filter(|&i| cat.tracks[combined[i].1].uri == uri)
-                                .min_by_key(|&i| i.abs_diff(hint))
-                        };
-                        best_in(start..combined.len())
-                            .or_else(|| best_in(0..start.min(combined.len())))
+                    let from = if announcing && from_index == leading {
+                        None
+                    } else {
+                        find(req.queue_id.as_deref(), req.track_uri.as_deref(), adjust(from_index))
                     };
-                    let from = match req.queue_id.as_deref() {
-                        Some(id) => find_queued(&st, id),
-                        None => adjust(from_index).and_then(|adj| match req.track_uri.as_deref() {
-                            Some(uri) if !uri.trim().is_empty() => find_near(
-                                uri.trim(),
-                                adj,
-                                if adj >= queued { queued } else { 0 },
-                            ),
-                            _ => (adj < combined.len()).then_some(adj),
-                        }),
-                    };
-                    let to = match (
-                        req.before_queue_id.as_deref(),
-                        req.before_track_uri.as_deref(),
-                    ) {
-                        (Some(bid), _) => find_queued(&st, bid),
-                        (None, Some(buri)) if !buri.trim().is_empty() => {
-                            let adj = if announced_offset > 0 && to_index > queued {
-                                to_index - announced_offset
-                            } else {
-                                to_index
-                            };
-                            find_near(buri.trim(), adj, if adj >= queued { queued } else { 0 })
-                                .or_else(|| Some(adj.min(combined.len())))
-                        }
-                        _ => {
-                            let adj = if announced_offset > 0 && to_index > queued {
-                                to_index - announced_offset
-                            } else {
-                                to_index
-                            };
-                            Some(adj.min(combined.len()))
-                        }
+                    let to = if req.before_track_uri.is_none() || announcing && to_index == leading {
+                        Some(adjust(to_index).min(combined.len()))
+                    } else {
+                        find(req.before_queue_id.as_deref(), req.before_track_uri.as_deref(), adjust(to_index))
                     };
                     if let (Some(from), Some(to)) = (from, to)
-                        && to != from
-                        && to != from + 1
+                        && to != from && to != from + 1
                     {
-                        if st.preview_len.is_some() && (from >= queued || to > queued) {
+                        if st.preview_len.is_some() && (from >= leading || to > leading) {
                             return Err(PlayerError::new(
                                 PlayerErrorCode::Refused,
                                 "Save or undo Smart order before moving playlist songs",
                             ));
                         }
-                        let dest = if to > from { to - 1 } else { to };
                         let moved = combined.remove(from);
-                        combined.insert(dest, moved);
-                        let new_queued = if from < queued && to <= queued {
-                            queued
-                        } else if from >= queued && to <= queued {
-                            queued + 1
-                        } else {
-                            dest + 1
-                        };
-                        let mut next_user = VecDeque::with_capacity(new_queued);
-                        let mut next_context =
-                            VecDeque::with_capacity(combined.len().saturating_sub(new_queued));
-                        for (idx, (existing, track)) in combined.into_iter().enumerate() {
-                            if idx < new_queued {
-                                st.picks.remove(&track);
-                                let entry = match existing {
-                                    Some(q) => q,
-                                    None => {
-                                        st.queued_ever += 1;
-                                        Queued { id: st.queued_ever, track }
-                                    }
-                                };
-                                next_user.push_back(entry);
+                        combined.insert(if to > from { to - 1 } else { to }, moved);
+                        st.user_queue.clear();
+                        st.context_queue.clear();
+                        for (track, id) in combined {
+                            if let Some(id) = id {
+                                let after = st.context_queue.len();
+                                st.user_queue.push_back(Queued { id, track, after });
                             } else {
-                                next_context.push_back(track);
+                                st.context_queue.push_back(track);
                             }
                         }
-                        st.user_queue = next_user;
-                        st.context_queue = next_context;
                     }
                 }
                 (None, None) => {
@@ -1297,10 +1307,14 @@ impl DemoPlayer {
                         if let Some(to) = to
                             && to != from
                             && to != from + 1
-                            && let Some(moved) = st.user_queue.remove(from)
                         {
+                            let slots: Vec<_> = st.user_queue.iter().map(|q| q.after).collect();
+                            let moved = st.user_queue.remove(from).unwrap();
                             let dest = if to > from { to - 1 } else { to };
                             st.user_queue.insert(dest, moved);
+                            for (q, after) in st.user_queue.iter_mut().zip(slots) {
+                                q.after = after;
+                            }
                         }
                     }
                 }

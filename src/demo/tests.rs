@@ -932,6 +932,57 @@ async fn smart_shuffle_puts_songs_of_its_own_between_those_of_a_playlist() {
 }
 
 #[tokio::test]
+async fn skipping_in_a_mixed_queue_keeps_the_context_and_plays_the_remaining_songs() {
+    let (dir, rt) = start_runtime("queue-skip").await;
+    let app = rt.router(AllowedHosts::default());
+    let initial = get(&app, "/api/player").await;
+    let songs = &initial["queue_next"];
+    let command = async |path: &str, body: Value| {
+        let (status, data) = post(&app, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        data["player"].clone()
+    };
+
+    // Reorder only playlist songs, then add a second copy of the first song by hand.
+    let moved = command("/api/player/queue/move", json!({
+        "from_index": 3, "track_uri": songs[3]["uri"],
+        "to_index": 1, "before_track_uri": songs[1]["uri"],
+    })).await;
+    assert_eq!(moved["queued"], 0);
+    assert_eq!(moved["queue_next"][1], songs[3]);
+    let added = command("/api/player/queue", json!({ "track_uri": songs[0]["uri"] })).await;
+    let manual = &added["queue_next"][0];
+    let mixed = command("/api/player/queue/move", json!({
+        "from_index": 0, "queue_id": manual["queue_id"], "track_uri": manual["uri"],
+        "to_index": 3, "before_track_uri": songs[1]["uri"],
+    })).await;
+    assert_eq!(mixed["queued"], 1);
+    assert_eq!(mixed["queue_next"][0], songs[0]);
+    assert_eq!(mixed["queue_next"][1], songs[3]);
+    assert_eq!(mixed["queue_next"][2], *manual);
+
+    // A stale click must never start the other copy or a new radio session.
+    let mut click = json!({ "queue_item": { "index": 0, "uri": manual["uri"], "uid": manual["queue_id"] } });
+    let (status, _) = post(&app, "/api/player/play", click.clone()).await;
+    assert_ne!(status, StatusCode::OK);
+    click["queue_item"]["index"] = json!(2);
+    let played = command("/api/player/play", click).await;
+    assert_eq!(played["track"]["uri"], manual["uri"]);
+    assert_eq!(played["context"], initial["context"]);
+    assert_eq!(played["queued"], 0);
+    assert_eq!(played["queue_next"][0], songs[1]);
+    let next = command("/api/player/next", json!({})).await;
+    assert_eq!(next["track"]["uri"], songs[1]["uri"]);
+    let skip = command("/api/player/play", json!({
+        "queue_item": { "index": 1, "uri": next["queue_next"][1]["uri"] },
+    })).await;
+    assert_eq!(skip["track"]["uri"], next["queue_next"][1]["uri"]);
+    assert_eq!(skip["queue_next"][0], next["queue_next"][2]);
+    assert_eq!(skip["context"], initial["context"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
     let (dir, rt) = start_runtime("queue").await;
     let app = rt.router(AllowedHosts::default());
@@ -981,24 +1032,25 @@ async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
     assert_eq!(at_end["player"]["queue_next"][0], *first_left);
     assert_eq!(at_end["player"]["queue_next"][songs - 1], *second);
 
-    // Promote an upcoming context track to the very top of the queue.
+    // Drag a playlist song ahead of all manual entries. Only its position changes.
     let ctx_track = at_end["player"]["queue_next"][songs].clone();
-    let promote = json!({
+    let move_context = json!({
         "track_uri": ctx_track["uri"],
         "from_index": songs,
         "to_index": 0,
     });
-    let (status, promoted) = post(&app, "/api/player/queue/move", promote).await;
-    assert_eq!(status, StatusCode::OK, "{promoted}");
-    assert_eq!(promoted["player"]["queued"], songs + 1);
-    assert_eq!(promoted["player"]["queue_next"][0]["uri"], ctx_track["uri"]);
-    assert!(promoted["player"]["queue_next"][0]["queue_id"].is_string());
+    let (status, mixed) = post(&app, "/api/player/queue/move", move_context).await;
+    assert_eq!(status, StatusCode::OK, "{mixed}");
+    assert_eq!(mixed["player"]["queued"], songs);
+    assert_eq!(mixed["player"]["queue_next"][0], ctx_track);
+    assert_eq!(mixed["player"]["queue_next"][1], *first_left);
+    assert_eq!(mixed["player"]["queue_next"][songs], *second);
 
     // Clearing the queue removes every song added by hand while keeping upcoming context songs.
     let (status, cleared) = post(&app, "/api/player/queue/clear", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert_eq!(cleared["player"]["queued"], 0);
-    assert!(!cleared["player"]["queue_next"].as_array().unwrap().is_empty());
+    assert_eq!(cleared["player"]["queue_next"][0], ctx_track);
 
     let nothing = json!({ "uri": "spotify:album:nothing" });
     let (status, _) = post(&app, "/api/player/queue/all", nothing).await;

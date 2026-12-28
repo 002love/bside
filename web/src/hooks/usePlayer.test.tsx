@@ -545,9 +545,10 @@ describe('PlayerProvider context split', () => {
       cover_url: null,
       duration_ms: 180_000,
       item_type: 'track',
+      is_queued: queued,
       ...(queued ? { queue_id: id } : {}),
     });
-    const initialQueue = [makeItem('q1'), makeItem('q2'), makeItem('q3'), makeItem('ctx1', false)];
+    const initialQueue = [makeItem('q1'), makeItem('q2'), makeItem('ctx1', false), makeItem('q3')];
     const initialSnap: PlayerSnapshot = {
       ...PLAYING_SNAPSHOT,
       queued: 3,
@@ -598,7 +599,7 @@ describe('PlayerProvider context split', () => {
     });
 
     const source = MockEventSource.instances[0];
-    expect(history.at(-1)).toEqual(['q1', 'q2', 'q3', 'ctx1']);
+    expect(history.at(-1)).toEqual(['q1', 'q2', 'ctx1', 'q3']);
 
     // Rapidly delete q1 then q2 before either HTTP call resolves.
     let p1!: Promise<unknown>;
@@ -607,18 +608,18 @@ describe('PlayerProvider context split', () => {
       p1 = removeFn({ queue_id: 'q1', track_uri: 'spotify:track:q1' });
       p2 = removeFn({ queue_id: 'q2', track_uri: 'spotify:track:q2' });
     });
-    expect(history.at(-1)).toEqual(['q3', 'ctx1']);
+    expect(history.at(-1)).toEqual(['ctx1', 'q3']);
 
     // Interleaved SSE from removal #1 still contains q2 — q2 must NOT flicker back.
     await act(async () => {
       source.emit('player', {
         ...PLAYING_SNAPSHOT,
         queued: 2,
-        queue_next: [makeItem('q2'), makeItem('q3'), makeItem('ctx1', false)],
+        queue_next: [makeItem('q2'), makeItem('ctx1', false), makeItem('q3')],
         updated_at_ms: 1_700_000_001_000,
       });
     });
-    expect(history.at(-1)).toEqual(['q3', 'ctx1']);
+    expect(history.at(-1)).toEqual(['ctx1', 'q3']);
 
     // Removal #2 resolves with a stale snapshot that still contained q1 (out-of-order server race):
     // neither q1 nor q2 may flicker back.
@@ -633,7 +634,7 @@ describe('PlayerProvider context split', () => {
             player: {
               ...PLAYING_SNAPSHOT,
               queued: 2,
-              queue_next: [makeItem('q1'), makeItem('q3'), makeItem('ctx1', false)],
+              queue_next: [makeItem('q1'), makeItem('ctx1', false), makeItem('q3')],
               updated_at_ms: 1_700_000_000_500,
             },
           }),
@@ -648,14 +649,14 @@ describe('PlayerProvider context split', () => {
             player: {
               ...PLAYING_SNAPSHOT,
               queued: 1,
-              queue_next: [makeItem('q3'), makeItem('ctx1', false)],
+              queue_next: [makeItem('ctx1', false), makeItem('q3')],
               updated_at_ms: 1_700_000_002_000,
             },
           }),
       } as Response);
       await Promise.all([p1, p2]);
     });
-    expect(history.at(-1)).toEqual(['q3', 'ctx1']);
+    expect(history.at(-1)).toEqual(['ctx1', 'q3']);
 
     // Clear queue drops the remaining manual song immediately while keeping ctx1,
     // and ignores a stale SSE snapshot that still has q3.
@@ -669,7 +670,7 @@ describe('PlayerProvider context split', () => {
       source.emit('player', {
         ...PLAYING_SNAPSHOT,
         queued: 1,
-        queue_next: [makeItem('q3'), makeItem('ctx1', false)],
+        queue_next: [makeItem('ctx1', false), makeItem('q3')],
         updated_at_ms: 1_700_000_003_000,
       });
     });

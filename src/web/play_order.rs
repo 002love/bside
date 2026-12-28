@@ -538,6 +538,7 @@ impl PlayOrder {
         shown.extend(self.upcoming(snap).take(room).enumerate().map(|(offset, uri)| {
             let known = others.iter().find(|(_, item)| item.uri == uri);
             let mut item = known.map_or_else(|| unknown_song(uri), |(_, item)| item.clone());
+            item.is_queued = false;
             item.queue_id = None;
             item.order_index = Some((self.next + offset) % self.songs.len());
             item
@@ -577,9 +578,7 @@ fn take_out_handed(snap: &mut PlayerSnapshot) {
         place += 1;
         sources.get(place - 1) != Some(&TrackSource::Handed)
     });
-    let left = sources.iter().filter(|source| **source != TrackSource::Handed);
-    let queued = left.take_while(|source| **source == TrackSource::Queue).count();
-    snap.queued = queued.min(snap.queue_next.len());
+    snap.queued = snap.queued().count();
 }
 
 #[cfg(test)]
@@ -608,9 +607,7 @@ mod tests {
         };
         let current = song(now);
         let next: Vec<NextSong> = next.split_whitespace().map(song).collect();
-        let waits = |song: &&NextSong| {
-            matches!(song.source, TrackSource::Queue | TrackSource::Handed)
-        };
+        let waits = |song: &&NextSong| song.source == TrackSource::Queue;
         PlayerSnapshot {
             is_playing: true,
             track: Some(PlayerTrack {
@@ -623,8 +620,8 @@ mod tests {
                 uri: LIST.to_string(),
                 ..Default::default()
             }),
-            queued: next.iter().take_while(waits).count(),
-            queue_next: next.iter().take(SHOWN).map(|song| unknown_song(&song.uri)).collect(),
+            queued: next.iter().filter(waits).count(),
+            queue_next: next.iter().take(SHOWN).map(|song| PlayerQueueItem { is_queued: song.source == TrackSource::Queue, ..unknown_song(&song.uri) }).collect(),
             next,
             ..Default::default()
         }

@@ -92,7 +92,7 @@ export const SaveButton = memo(function SaveButton({
  */
 export const RowSaveButton = memo(function RowSaveButton({ song }: Pick<SaveButtonProps, 'song'>) {
   return (
-    <span className="flex w-[18px] shrink-0">
+    <span data-row-save="" className="flex w-[18px] shrink-0">
       <SaveButton
         song={song}
         plusClassName="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"

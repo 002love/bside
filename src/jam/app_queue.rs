@@ -32,10 +32,10 @@ impl AppQueue {
     /// so until [`Self::know`].
     pub fn news<'a>(
         &mut self,
-        queued: &'a [PlayerQueueItem],
+        queued: impl IntoIterator<Item = &'a PlayerQueueItem> + Clone,
         now: i64,
     ) -> Vec<&'a PlayerQueueItem> {
-        for track in queued {
+        for track in queued.clone() {
             if let Some(seen_at_ms) = self.known.get_mut(&track.uri) {
                 *seen_at_ms = now;
             }
