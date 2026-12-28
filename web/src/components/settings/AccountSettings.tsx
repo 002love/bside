@@ -3,7 +3,7 @@ import { ExternalLink, LogIn } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
 import { trackProgress } from '@/components/friend/friendStats';
-import { UserAvatar } from '@/components/UserAvatar';
+import { AvatarPicture } from '@/components/UserAvatar';
 import { PasswordSettings } from '@/components/settings/PasswordSettings';
 import { ServerSettings } from '@/components/settings/ServerSettings';
 import {
@@ -181,11 +181,10 @@ function AccountStage({
   const playing = liveItem?.playing && liveItem.track_name ? liveItem : null;
   const palette = useCoverAccent(playing?.cover_url, playing?.track_uri);
   const face = profile ? (
-    <UserAvatar
+    <AvatarPicture
       name={profile.display_name || profile.username}
       imageUrl={profile.image_url}
-      size="2xl"
-      className="h-full w-full"
+      onRecord
     />
   ) : (
     <span className="flex h-full w-full items-center justify-center bg-[#15151a]">

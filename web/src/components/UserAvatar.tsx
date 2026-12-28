@@ -16,12 +16,12 @@ export interface UserAvatarProps {
 }
 
 const SIZE_CLASSES = {
-  xs: { box: 'h-[18px] w-[18px]', text: 'text-[8.5px]' },
-  sm: { box: 'h-6 w-6', text: 'text-[10px]' },
-  md: { box: 'h-8 w-8', text: 'text-[11px]' },
-  lg: { box: 'h-11 w-11', text: 'text-xs' },
-  xl: { box: 'h-16 w-16', text: 'text-base' },
-  '2xl': { box: 'h-28 w-28', text: 'text-2xl' },
+  xs: 'h-[18px] w-[18px]',
+  sm: 'h-6 w-6',
+  md: 'h-8 w-8',
+  lg: 'h-11 w-11',
+  xl: 'h-16 w-16',
+  '2xl': 'h-28 w-28',
 } as const;
 
 const FALLBACK_PALETTE = [
@@ -76,31 +76,38 @@ export function lookupAvatar(
 export function AvatarPicture({
   name,
   imageUrl,
-  textClassName,
+  onRecord = false,
   disableCrossfade = false,
-  imageSize = 'thumb',
+  imageSize = onRecord ? 'full' : 'thumb',
 }: {
   name: string;
   imageUrl?: string | null;
-  /** The size of the initials. */
-  textClassName: string;
+  /** Leave room between the initials for the hole in the record. */
+  onRecord?: boolean;
   disableCrossfade?: boolean;
   imageSize?: CrossfadeImageSize;
 }) {
-  const fallback = useMemo(
-    () => (
+  const fallback = useMemo(() => {
+    const initials = getInitials(name);
+    const letters = Array.from(initials);
+    return (
       <span
         className={cn(
-          'flex h-full w-full items-center justify-center font-semibold leading-none tracking-tight',
-          textClassName,
+          '@container absolute inset-0 grid place-items-center rounded-full font-semibold leading-none select-none',
           FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length],
         )}
       >
-        {getInitials(name)}
+        {onRecord && letters.length === 2 ? (
+          <span className="grid w-full grid-cols-2 gap-[9cqw] text-[length:34cqw]">
+            <span className="text-end">{letters[0]}</span>
+            <span className="text-start">{letters[1]}</span>
+          </span>
+        ) : (
+          <span className="text-[length:clamp(36cqw,10px,47cqw)] tracking-tight">{initials}</span>
+        )}
       </span>
-    ),
-    [name, textClassName],
-  );
+    );
+  }, [name, onRecord]);
   return (
     <CrossfadeImage
       src={imageUrl}
@@ -122,8 +129,6 @@ export const UserAvatar = memo(function UserAvatar({
   className,
   disableCrossfade = false,
 }: UserAvatarProps) {
-  const cfg = SIZE_CLASSES[size];
-
   const customRingStyle =
     isLive && ringColor
       ? { boxShadow: `0 0 0 1.5px #09090b, 0 0 0 3px ${ringColor}` }
@@ -135,7 +140,7 @@ export const UserAvatar = memo(function UserAvatar({
     <span
       className={cn(
         'relative inline-flex shrink-0 select-none items-center justify-center',
-        cfg.box,
+        SIZE_CLASSES[size],
         className,
       )}
       title={name}
@@ -153,7 +158,6 @@ export const UserAvatar = memo(function UserAvatar({
         <AvatarPicture
           name={name}
           imageUrl={imageUrl}
-          textClassName={cfg.text}
           disableCrossfade={disableCrossfade}
           imageSize={size === '2xl' ? 'full' : 'thumb'}
         />
