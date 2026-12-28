@@ -151,7 +151,7 @@ If bside already runs on a server, the app can show that one instead of running 
 
 ### Music from bside itself
 
-You can close the Spotify app and listen directly in bside on Macs with Apple silicon, Windows x64 and Linux. You’ll need Spotify Premium. If you already use bside on a supported computer and haven’t added a Soloist key, you’ll see a one-time invitation too.
+You can close the Spotify app and listen directly in bside on Macs with Apple silicon, Windows x64 and Linux. You’ll need Spotify Premium. If you already use bside on a supported computer and haven’t added a Soloist key, you’ll see an invitation — choosing **Maybe later** waits four days for one final reminder with **Don’t ask again** (when you aren’t listening on a phone or speaker).
 
 ![The playback setup screen with Set up playback and Maybe later](assets/screenshots/playback-setup.png)
 
@@ -161,7 +161,7 @@ You can close the Spotify app and listen directly in bside on Macs with Apple si
 
 The setup screen and **Settings → Player** show download and sign-in progress, including automatic retries. You can leave setup running in the background. If you chose a song, stay on the setup screen to start it automatically. **Continue without playing** cancels that request.
 
-If another device is already playing, choose **Play here** to move the music. If automatic sign-in stalls, use **Try again** when available. With a remote bside server, or if Spotify declines automatic sign-in, open Spotify on your phone or computer and select the device name shown in bside once.
+If another device is already playing, choose **Play here** to move the music. If automatic sign-in stalls, use **Try again** when available. Automatic sign-in also works when the desktop app is connected to a remote bside server. If an older remote server doesn’t support it yet, or if Spotify declines automatic sign-in, open Spotify on your phone or computer and select the device name shown in bside once.
 
 - You choose the quality, up to lossless, whether all songs are about as loud, and the speakers.
 - While it plays, bside shares the song, cover and progress with macOS Now Playing, Windows media controls and Linux MPRIS, so media keys and system widgets control it.

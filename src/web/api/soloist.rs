@@ -14,11 +14,15 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::soloist::audio_devices::AudioOutputDevice;
+use crate::soloist::pairing::{self, MintedPairCode};
 use crate::soloist::{
     SOLOIST_DASHBOARD_URL, SoloistManager, SoloistSettingsPatch, SoloistStateSnapshot,
     validate_api_key,
 };
 use crate::web::error::{ApiError, internal_error};
+use crate::web::router::AppState;
+
+const MAX_PAIR_PARAM_BYTES: usize = 512;
 
 type AppSoloist = State<Option<Arc<SoloistManager>>>;
 type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
@@ -195,17 +199,120 @@ pub(in crate::web) async fn api_soloist_open_dashboard(
     }))
 }
 
+#[derive(Deserialize)]
+pub(in crate::web) struct PairCodeRequest {
+    client_id: String,
+    jkt: String,
+    challenge: String,
+}
+
+fn is_valid_pair_param(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_PAIR_PARAM_BYTES
+        && value.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn map_pair_mint_error(err: &anyhow::Error) -> (StatusCode, Json<ApiError>) {
+    match pairing::rejection(err) {
+        Some("rate_limited") => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ApiError {
+                error: "Spotify rate-limited player sign-in. Wait a moment and try again."
+                    .to_string(),
+                code: Some("rate_limited".to_string()),
+                retry_after_secs: None,
+            }),
+        ),
+        Some("declined") => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ApiError {
+                error: "Spotify declined player sign-in.".to_string(),
+                code: Some("declined".to_string()),
+                retry_after_secs: None,
+            }),
+        ),
+        _ => (
+            StatusCode::BAD_GATEWAY,
+            Json(ApiError {
+                error: "Could not get a pairing code from Spotify.".to_string(),
+                code: Some("pair_failed".to_string()),
+                retry_after_secs: None,
+            }),
+        ),
+    }
+}
+
+/// Mints a single-use DPoP+PKCE-bound Soloist pairing code using this server's Spotify session.
+///
+/// Mounted on the server's `api_router` (NOT in `app_routes()`), so it runs on the bside server
+/// that holds `PlayerHub` / `Session` and is protected by `RequestGuard` (host/origin/password/
+/// API token, and inaccessible to party guests). Never exposes the server's Spotify tokens.
+pub(in crate::web) async fn api_soloist_pair_code(
+    State(state): State<AppState>,
+    Json(req): Json<PairCodeRequest>,
+) -> ApiResult<MintedPairCode> {
+    if !is_valid_pair_param(&req.client_id)
+        || !is_valid_pair_param(&req.jkt)
+        || !is_valid_pair_param(&req.challenge)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: "Invalid pairing parameters.".to_string(),
+                code: Some("invalid_input".to_string()),
+                retry_after_secs: None,
+            }),
+        ));
+    }
+
+    let Some(session) = state
+        .player
+        .active_session()
+        .await
+        .filter(|s| !s.is_invalid())
+    else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiError {
+                error: "Spotify is not connected on this server yet.".to_string(),
+                code: Some("no_session".to_string()),
+                retry_after_secs: None,
+            }),
+        ));
+    };
+
+    let minted = pairing::mint_pairing_code(
+        &state.http,
+        &session,
+        &req.client_id,
+        &req.jkt,
+        &req.challenge,
+    )
+    .await
+    .map_err(|err| {
+        log::warn!("Soloist remote pairing code mint failed: {err:#}");
+        map_pair_mint_error(&err)
+    })?;
+
+    Ok(Json(minted))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
     use std::path::PathBuf;
     use std::sync::Arc;
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
+    use serde_json::json;
     use tower::ServiceExt;
 
+    use crate::party::{PartyManager, PartyNetworkInfo};
     use crate::soloist::SoloistManager;
+    use crate::web::password::DashboardPassword;
+    use crate::web::player_hub::HubPartyAdapter;
     use crate::web::{LiveHub, PlayerHub, RouterOptions, build_router_with_options};
 
     fn test_db() -> PathBuf {
@@ -343,6 +450,172 @@ mod tests {
             serde_json::from_slice(&open_dash.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(dash_body["opened"], false);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn pair_code_error_mapping_distinguishes_rate_limit_decline_and_transient() {
+        let (status, Json(err)) = map_pair_mint_error(
+            &pairing::test_declined_error(reqwest::StatusCode::TOO_MANY_REQUESTS)
+                .context("Token exchange failed"),
+        );
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(err.code.as_deref(), Some("rate_limited"));
+
+        for code in [400u16, 401, 403] {
+            let (status, Json(err)) = map_pair_mint_error(
+                &pairing::test_declined_error(reqwest::StatusCode::from_u16(code).unwrap())
+                    .context("Token exchange failed"),
+            );
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(err.code.as_deref(), Some("declined"));
+        }
+
+        for err in [
+            pairing::test_declined_error(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+            pairing::test_declined_error(reqwest::StatusCode::SERVICE_UNAVAILABLE),
+            anyhow::anyhow!("network reset"),
+        ] {
+            let (status, Json(api_err)) = map_pair_mint_error(&err);
+            assert_eq!(status, StatusCode::BAD_GATEWAY);
+            assert_eq!(api_err.code.as_deref(), Some("pair_failed"));
+        }
+    }
+
+    #[tokio::test]
+    async fn pair_code_validates_inputs_requires_session_and_respects_guard() {
+        let db = test_db();
+        let live = Arc::new(LiveHub::new(15, false));
+        let player = Arc::new(PlayerHub::new(false));
+        let listen = Arc::new(crate::listen_along::ListenAlongManager::new(Arc::new(
+            crate::web::player_hub::HubPlayerAdapter::new(Arc::clone(&player)),
+        )));
+        let party = Arc::new(PartyManager::new(
+            Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+            PartyNetworkInfo::default(),
+        ));
+        let _ = party
+            .start(
+                crate::party::StartPartyRequest::default(),
+                Some("Host".to_string()),
+            )
+            .await;
+        let app = build_router_with_options(
+            db.clone(),
+            db.parent().unwrap().join("cache"),
+            live,
+            player,
+            listen,
+            RouterOptions {
+                party: Some(party),
+                ..Default::default()
+            },
+        );
+
+        let send = |body: serde_json::Value, host: &'static str, origin: Option<&'static str>| {
+            let app = app.clone();
+            async move {
+                let mut builder = Request::builder()
+                    .method("POST")
+                    .uri("/api/soloist/pair-code")
+                    .header("host", host)
+                    .header("content-type", "application/json");
+                if let Some(origin) = origin {
+                    builder = builder.header("origin", origin);
+                }
+                let res = app
+                    .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let json: serde_json::Value = serde_json::from_slice(
+                    &res.into_body().collect().await.unwrap().to_bytes(),
+                )
+                .unwrap();
+                (status, json)
+            }
+        };
+
+        let valid = json!({
+            "client_id": "client123",
+            "jkt": "abc_DEF-123",
+            "challenge": "xyz_789-000"
+        });
+
+        // Empty, whitespace, control characters, and overly long values are rejected with 400.
+        let too_long = "a".repeat(513);
+        for bad in [
+            json!({ "client_id": "", "jkt": "ok", "challenge": "ok" }),
+            json!({ "client_id": "has space", "jkt": "ok", "challenge": "ok" }),
+            json!({ "client_id": "ok", "jkt": "bad\nline", "challenge": "ok" }),
+            json!({ "client_id": "ok", "jkt": "ok", "challenge": too_long }),
+        ] {
+            let (status, body) = send(bad, "127.0.0.1:8787", None).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["code"], "invalid_input");
+        }
+
+        // Without an active Spotify session, returns 503 with code = "no_session" (even on a
+        // headless server without SoloistManager).
+        let (status, body) = send(valid.clone(), "127.0.0.1:8787", None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "no_session");
+
+        // Cross-origin and untrusted-host (including party tunnel) requests are rejected with 403.
+        let (status, _) = send(
+            valid.clone(),
+            "127.0.0.1:8787",
+            Some("https://evil.example"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, _) = send(valid.clone(), "evil.example", None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // With a dashboard password set, unauthenticated requests get 401 password_required.
+        let password = Arc::new(DashboardPassword::load(&db).unwrap());
+        password
+            .change(
+                String::new(),
+                Some("correct horse".to_string()),
+                &axum::http::HeaderMap::new(),
+            )
+            .await
+            .unwrap();
+        let live2 = Arc::new(LiveHub::new(15, false));
+        let player2 = Arc::new(PlayerHub::new(false));
+        let listen2 = Arc::new(crate::listen_along::ListenAlongManager::new(Arc::new(
+            crate::web::player_hub::HubPlayerAdapter::new(Arc::clone(&player2)),
+        )));
+        let guarded_app = build_router_with_options(
+            db.clone(),
+            db.parent().unwrap().join("cache"),
+            live2,
+            player2,
+            listen2,
+            RouterOptions {
+                password: Some(password),
+                ..Default::default()
+            },
+        );
+        let res = guarded_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/soloist/pair-code")
+                    .header("host", "127.0.0.1:8787")
+                    .header("content-type", "application/json")
+                    .body(Body::from(valid.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["code"], "password_required");
+
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 }

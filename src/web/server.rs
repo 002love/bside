@@ -258,8 +258,9 @@ async fn show_bside_of(
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let notifications = Arc::new(NotificationHub::default());
     let updates = look_for_updates(config, &shutdown_rx);
-    soloist.start_if_enabled().await;
     let proxy = Proxy::new(server, Arc::clone(&choice))?;
+    soloist.attach_remote_pairer(Arc::new(proxy.clone())).await;
+    soloist.start_if_enabled().await;
     let notices = tokio::spawn(pass_on_notices(
         proxy.clone(),
         Arc::clone(&notifications),

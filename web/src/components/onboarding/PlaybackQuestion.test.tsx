@@ -5,7 +5,11 @@ import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PlayerProvider, usePlayerState } from '@/hooks/usePlayer';
 import { SoloistProvider } from '@/hooks/useSoloist';
-import type { PlaybackSetup } from '@/lib/playbackSetup';
+import {
+  PLAYBACK_REMIND_DELAY_MS,
+  resetPlaybackOfferMemory,
+  type PlaybackSetup,
+} from '@/lib/playbackSetup';
 import { PlaybackInvitation } from '../PlaybackInvitation';
 import { PlaybackQuestion } from './PlaybackQuestion';
 
@@ -30,11 +34,62 @@ const ready = {
   playback: { logged_in: true },
 };
 let status: Record<string, unknown>;
+let playerState: Record<string, unknown>;
 let root: Root;
 let container: HTMLDivElement;
 let commands: unknown[];
 let keys: unknown[];
 let code: string;
+
+function connectedPlayer(deviceType?: string) {
+  const devices = deviceType
+    ? [
+        {
+          id: 'dev-1',
+          name: 'Test Device',
+          device_type: deviceType,
+          is_active: true,
+          is_private_session: false,
+          is_restricted: false,
+          is_offline: false,
+          volume_percent: 50,
+          volume_raw: 32768,
+          supports_volume: true,
+          volume_steps: 100,
+        },
+      ]
+    : [];
+  return {
+    connected: true,
+    updated_at_ms: Date.now(),
+    active_device_id: devices[0]?.id ?? null,
+    devices,
+    is_playing: Boolean(deviceType),
+    is_paused: false,
+    is_buffering: false,
+    playback_speed: 1,
+    position_ms: 0,
+    position_timestamp_ms: Date.now(),
+    duration_ms: 0,
+    shuffle: false,
+    repeat_mode: 'off',
+    track: null,
+    context: null,
+    queue_next: [],
+    restrictions: {
+      can_pause: true,
+      can_resume: true,
+      can_seek: true,
+      can_skip_next: true,
+      can_skip_prev: true,
+      can_toggle_shuffle: true,
+      can_toggle_repeat_context: true,
+      can_toggle_repeat_track: true,
+      can_add_to_queue: true,
+      can_transfer: true,
+    },
+  };
+}
 
 function TestApp({ ask }: { ask: boolean }) {
   const { play } = usePlayerState();
@@ -43,6 +98,7 @@ function TestApp({ ask }: { ask: boolean }) {
     <>
       <button onClick={() => void play(song)}>Song</button>
       <button onClick={() => void play({ ...song, device_id: 'phone' })}>Phone</button>
+      <button onClick={() => setRequest('setup')}>Manual setup</button>
       <PlaybackInvitation canAsk={ask && !request} canPlay={!request} onOpen={setRequest} />
       {request && (
         <PlaybackQuestion
@@ -68,6 +124,11 @@ const render = (ask = false) =>
       </StrictMode>,
     ),
   );
+const remount = async (ask = false) => {
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render(ask);
+};
 const click = (text: string) =>
   act(async () => {
     const button = [...document.querySelectorAll('button')].find(
@@ -81,8 +142,12 @@ const dialog = () => document.querySelector('[role="dialog"]');
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+  localStorage.clear();
+  resetPlaybackOfferMemory();
   MotionGlobalConfig.skipAnimations = true;
   status = initial;
+  playerState = {};
   code = 'no_active_device';
   keys = [];
   commands = [];
@@ -91,6 +156,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/soloist') return Response.json(status);
+      if (url === '/api/player') return Response.json(playerState);
       if (url === '/api/soloist/key') {
         keys.push(JSON.parse(String(init?.body)));
         status = {
@@ -123,13 +189,147 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-it('offers playback once and can be dismissed without a key', async () => {
+it('offers playback once with Maybe later, snoozes for 4 days, and can be dismissed without a key', async () => {
   await render(true);
   expect(dialog()?.textContent).toContain('Play music right in bside');
+  expect(dialog()?.textContent).toContain('Maybe later');
   await click('Maybe later');
   await render(true);
   expect(dialog()).toBeNull();
   expect(keys).toEqual([]);
+  const stored = JSON.parse(localStorage.getItem('bside:playback-offered') ?? 'null');
+  expect(stored).toMatchObject({ count: 1 });
+});
+
+it('does not show the 2nd reminder after 4 days when player is disconnected or active on a non-computer device', async () => {
+  await render(true);
+  await click('Maybe later');
+  vi.setSystemTime(Date.now() + PLAYBACK_REMIND_DELAY_MS);
+
+  // Disconnected player -> wait until connected.
+  playerState = {};
+  await remount(true);
+  expect(dialog()).toBeNull();
+
+  // Active on Smartphone -> do not interrupt.
+  playerState = connectedPlayer('Smartphone');
+  await remount(true);
+  expect(dialog()).toBeNull();
+
+  // Active on Speaker -> do not interrupt.
+  playerState = connectedPlayer('Speaker');
+  await remount(true);
+  expect(dialog()).toBeNull();
+
+  // Unknown active_device_id not present in devices list -> do not treat as idle.
+  playerState = { connected: true, activeDevice: null, snapshot: { active_device_id: 'ext-1' } };
+  await remount(true);
+  expect(dialog()).toBeNull();
+});
+
+it('does not immediately pop up the 2nd reminder after dismissing manual setup when snooze is overdue', async () => {
+  await render(true);
+  await click('Maybe later');
+  vi.setSystemTime(Date.now() + PLAYBACK_REMIND_DELAY_MS);
+
+  // User opens manual setup while canAsk is false (e.g. from Settings/NowPlaying), then dismisses it.
+  playerState = connectedPlayer();
+  await remount(false);
+  await click('Manual setup');
+  expect(dialog()?.textContent).toContain('Get your key from Spotify');
+  await click('Skip for now');
+  expect(dialog()).toBeNull();
+  expect(localStorage.getItem('bside:playback-offered')).toBe('done');
+
+  // When canAsk becomes true immediately after, the reminder must NOT pop up in their face.
+  await render(true);
+  expect(dialog()).toBeNull();
+});
+
+it.each([
+  ['Computer', 'Computer'],
+  ['no active device', undefined],
+])(
+  'shows the 2nd reminder after 4 days when connected with %s, offers Don’t ask again, and never re-opens',
+  async (_label, deviceType) => {
+    await render(true);
+    await click('Maybe later');
+    vi.setSystemTime(Date.now() + PLAYBACK_REMIND_DELAY_MS);
+
+    playerState = connectedPlayer(deviceType);
+    await remount(true);
+    expect(dialog()?.textContent).toContain('Play music right in bside');
+    expect(dialog()?.textContent).toContain('Don’t ask again');
+    expect(dialog()?.textContent).not.toContain('Maybe later');
+
+    await click('Don’t ask again');
+    expect(dialog()).toBeNull();
+    expect(localStorage.getItem('bside:playback-offered')).toBe('done');
+
+    // Never opens automatically again even 30 days later.
+    vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await remount(true);
+    expect(dialog()).toBeNull();
+
+    // Pending track playback and manual setup still open even after Don't ask again.
+    await click('Song');
+    expect(dialog()?.textContent).toContain('Play music right in bside');
+    await click('Maybe later');
+    expect(dialog()).toBeNull();
+
+    await click('Manual setup');
+    expect(dialog()?.textContent).toContain('Get your key from Spotify');
+    await click('Skip for now');
+    expect(dialog()).toBeNull();
+    expect(localStorage.getItem('bside:playback-offered')).toBe('done');
+  },
+);
+
+it('marks the 2nd reminder permanently done when dismissed via Escape or a later step', async () => {
+  await render(true);
+  await click('Maybe later');
+  vi.setSystemTime(Date.now() + PLAYBACK_REMIND_DELAY_MS);
+  playerState = connectedPlayer();
+  await remount(true);
+  expect(dialog()?.textContent).toContain('Don’t ask again');
+
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(dialog()).toBeNull();
+  expect(localStorage.getItem('bside:playback-offered')).toBe('done');
+
+  vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await remount(true);
+  expect(dialog()).toBeNull();
+
+  // Also verify skipping from a later step after clicking "Set up playback" on a reminder.
+  localStorage.setItem(
+    'bside:playback-offered',
+    JSON.stringify({ count: 1, nextAt: Date.now() }),
+  );
+  await remount(true);
+  expect(dialog()?.textContent).toContain('Don’t ask again');
+  await click('Set up playback');
+  await click('Skip for now');
+  expect(dialog()).toBeNull();
+  expect(localStorage.getItem('bside:playback-offered')).toBe('done');
+});
+
+it('migrates legacy "yes" silently and reminds 4 days later, or marks done when key exists', async () => {
+  localStorage.setItem('bside:playback-offered', 'yes');
+  playerState = connectedPlayer();
+  await render(true);
+  expect(dialog()).toBeNull();
+
+  vi.setSystemTime(Date.now() + PLAYBACK_REMIND_DELAY_MS);
+  await remount(true);
+  expect(dialog()?.textContent).toContain('Don’t ask again');
+
+  // Legacy "yes" with an existing key marks done immediately without snoozing.
+  localStorage.setItem('bside:playback-offered', 'yes');
+  status = ready;
+  await remount(true);
+  expect(dialog()).toBeNull();
+  expect(localStorage.getItem('bside:playback-offered')).toBe('done');
 });
 
 const testKey = 'spak_' + 'a1B2'.repeat(8);
@@ -327,5 +527,10 @@ it.each(['remote_server', 'rate_limited', 'declined'])(
     expect(dialog()?.textContent).toContain('bside (Mac)');
     expect(dialog()?.textContent).not.toContain('Try again');
     expect(dialog()?.querySelector('[role=progressbar]')).toBeNull();
+    if (error_code === 'remote_server') {
+      expect(dialog()?.textContent).toContain(
+        'Your remote bside server needs an update for automatic sign-in.',
+      );
+    }
   },
 );

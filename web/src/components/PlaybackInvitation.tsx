@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 import { usePlayerState } from '@/headless';
 import { useSoloist } from '@/hooks/useSoloist';
 import {
-  hasOfferedPlayback,
+  canRemindPlayback,
+  markPlaybackOfferDone,
   needsPlaybackSetup,
-  rememberPlaybackOffer,
+  nextPlaybackOffer,
   type PlaybackSetup,
 } from '@/lib/playbackSetup';
 
@@ -19,16 +20,24 @@ export function PlaybackInvitation({
   onOpen: (request: PlaybackSetup) => void;
 }) {
   const { status } = useSoloist();
-  const { error, clearError } = usePlayerState();
+  const { error, clearError, connected, activeDevice, snapshot } = usePlayerState();
   useEffect(() => {
     if (!status?.available || !status.supported || status.demo) return;
-    if (status.has_key && !hasOfferedPlayback()) rememberPlaybackOffer();
+    if (status.has_key) markPlaybackOfferDone();
     if (canPlay && error?.playRequest && status.phase !== 'ready') {
       clearError();
       onOpen(error.playRequest);
-    } else if (canAsk && needsPlaybackSetup(status) && !hasOfferedPlayback()) {
-      onOpen('invite');
+    } else if (canAsk && needsPlaybackSetup(status)) {
+      const offer = nextPlaybackOffer();
+      if (offer === 'invite') {
+        onOpen('invite');
+      } else if (
+        offer === 'remind' &&
+        canRemindPlayback(connected, activeDevice, snapshot?.active_device_id)
+      ) {
+        onOpen('remind');
+      }
     }
-  }, [status, error, clearError, canAsk, canPlay, onOpen]);
+  }, [status, error, clearError, connected, activeDevice, snapshot?.active_device_id, canAsk, canPlay, onOpen]);
   return null;
 }
