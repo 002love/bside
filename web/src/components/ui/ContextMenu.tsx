@@ -601,5 +601,5 @@ export function useTrackContextMenu() {
       />
     ) : null;
 
-  return { openTrackMenu, closeMenu, contextMenu };
+  return { openTrackMenu, closeMenu, contextMenu, isOpen: state.open };
 }

@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { SongCover } from '@/components/SongCover';
@@ -48,6 +48,7 @@ export function RecordLyrics({
   isTextOnly = false,
   place,
   sleeveLayoutId,
+  onSongContextMenu,
   children,
   ...view
 }: Omit<LyricsViewProps, 'room' | 'startsAway' | 'onReturn'> & {
@@ -61,6 +62,8 @@ export function RecordLyrics({
   place?: string;
   /** For a cover that comes from somewhere else on the screen. */
   sleeveLayoutId?: string;
+  /** Right-clicking the cover, title, or artist. */
+  onSongContextMenu?: (event: MouseEvent) => void;
   /** Under the name of the song. */
   children?: ReactNode;
 }) {
@@ -131,7 +134,7 @@ export function RecordLyrics({
 
         {!isTextOnly && (
           <div className="absolute" style={{ left: 'var(--sleeve-x)', top: 'var(--sleeve-y)' }}>
-            <div ref={coverPart}>
+            <div ref={coverPart} onContextMenu={onSongContextMenu}>
               <motion.div
                 layoutId={sleeveLayoutId}
                 transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
@@ -149,10 +152,16 @@ export function RecordLyrics({
               </motion.div>
             </div>
             <div className="relative mt-[calc(var(--u)*1.9)] w-[var(--name-w)]">
-              <h2 className="line-clamp-2 text-[length:max(16px,calc(var(--u)*1.55))] leading-[1.2] font-bold tracking-[-0.02em] break-words">
+              <h2
+                onContextMenu={onSongContextMenu}
+                className="line-clamp-2 text-[length:max(16px,calc(var(--u)*1.55))] leading-[1.2] font-bold tracking-[-0.02em] break-words"
+              >
                 {song.name}
               </h2>
-              <p className="mt-[0.25em] line-clamp-2 text-[length:max(14px,calc(var(--u)*1.2))] leading-[1.35] text-white/66">
+              <p
+                onContextMenu={onSongContextMenu}
+                className="mt-[0.25em] line-clamp-2 text-[length:max(14px,calc(var(--u)*1.2))] leading-[1.35] text-white/66"
+              >
                 {song.artists}
               </p>
               {children}

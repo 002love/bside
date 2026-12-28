@@ -42,7 +42,15 @@ vi.mock('@/hooks/useLyrics', () => ({
   }),
 }));
 vi.mock('@/hooks/useSoloist', () => ({ useSoloist: () => ({ status: null }) }));
-vi.mock('@/components/library/LibraryNav', () => ({ useLibraryNav: () => ({ open: () => {} }) }));
+const openNav = vi.fn();
+vi.mock('@/components/library/LibraryNav', () => ({
+  useLibraryNav: () => ({ open: openNav }),
+  useOptionalLibraryNav: () => ({ open: openNav }),
+}));
+vi.mock('@/lib/savedSongs', () => ({
+  canSave: (uri?: string | null) => Boolean(uri?.startsWith('spotify:track:')),
+  useSavedSong: () => false,
+}));
 vi.mock('@/lib/playerApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/playerApi')>()),
   getTrackMood: () => new Promise(() => {}),
@@ -56,14 +64,15 @@ beforeEach(() => {
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
   });
   Element.prototype.scrollTo = () => {};
+  openNav.mockReset();
   const track = {
     uri: 'spotify:track:one',
     name: 'Borderline',
-    artists: [],
+    artists: [{ uri: 'spotify:artist:tame', name: 'Tame Impala' }],
     all_artists: 'Tame Impala',
     duration_ms: 200_000,
-    cover_url: null,
-    album: null,
+    cover_url: 'https://example.com/cover.jpg',
+    album: { uri: 'spotify:album:slow-rush', name: 'The Slow Rush' },
   };
   playing.state = {
     track,
@@ -77,6 +86,9 @@ beforeEach(() => {
     isBuffering: false,
     restrictions: { can_seek: true },
     seek: async () => {},
+    togglePlay: async () => {},
+    addToQueue: async () => {},
+    play: async () => {},
   };
   playing.clock = {
     connected: true,
@@ -146,5 +158,100 @@ describe('NowPlayingFullscreen lyrics', () => {
     });
     // 26 seconds into the song, at once and not only at the next tick.
     expect(sungLine()).toBe('Line two');
+  });
+});
+
+async function rightClick(element: Element) {
+  let event!: MouseEvent;
+  await act(async () => {
+    event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 120,
+      clientY: 160,
+    });
+    element.dispatchEvent(event);
+  });
+  return event;
+}
+
+function menuLabels() {
+  return [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((el) =>
+    el.textContent?.trim(),
+  );
+}
+
+describe('NowPlayingFullscreen context menu', () => {
+  it('opens the track context menu from cover, title, and artist and prevents default', async () => {
+    await show({ lyricsOpen: false });
+
+    const cover = document.querySelector('main .aspect-square')!;
+    const title = document.querySelector('h2')!;
+    const artist = [...document.querySelectorAll('[role="link"]')].find(
+      (el) => el.textContent === 'Tame Impala',
+    )!;
+    expect(cover).not.toBeNull();
+    expect(title).not.toBeNull();
+    expect(artist).not.toBeNull();
+
+    for (const target of [cover, title, artist]) {
+      const event = await rightClick(target);
+      expect(event.defaultPrevented).toBe(true);
+      expect(menuLabels()).toEqual(
+        expect.arrayContaining([
+          'Pause',
+          'Add to queue',
+          'Add to playlist',
+          'Save to Liked Songs',
+          'Go to Tame Impala',
+          'Go to The Slow Rush',
+        ]),
+      );
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    }
+  });
+
+  it('closes only the context menu on Escape without closing fullscreen', async () => {
+    const onClose = vi.fn();
+    await show({ lyricsOpen: false, onClose });
+
+    await rightClick(document.querySelector('h2')!);
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the track context menu in record mode from cover, title, and artist', async () => {
+    updateLyricsPrefs({ look: 'record', layout: 'cover' });
+    await show({ lyricsOpen: true });
+
+    const record = document.querySelector('.lyrics-record')!;
+    const cover = record.querySelector('.aspect-square')!;
+    const title = record.querySelector('h2')!;
+    const artist = record.querySelector('p')!;
+    expect(cover).not.toBeNull();
+    expect(title).not.toBeNull();
+    expect(artist).not.toBeNull();
+
+    for (const target of [cover, title, artist]) {
+      const event = await rightClick(target);
+      expect(event.defaultPrevented).toBe(true);
+      expect(menuLabels()).toContain('Add to queue');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+    }
   });
 });
