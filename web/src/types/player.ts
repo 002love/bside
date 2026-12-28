@@ -60,7 +60,10 @@ export interface PlayerQueueItem {
   /** With their addresses, if the player knows them. */
   artists?: PlayerNamedUri[];
   album_uri?: string;
-  /** Only what somebody put into the queue has one, and only that can be moved or taken out. */
+  /** Per occurrence. Older servers only sent the length of the manual prefix. */
+  is_queued?: boolean;
+  context_uid?: string;
+  /** Only songs explicitly added to the queue can be removed by id. */
   queue_id?: string;
   /** Position in the current Smart reorder preview, excluding manually queued songs. */
   order_index?: number;
@@ -106,7 +109,7 @@ export interface PlayerSnapshot {
   track: PlayerTrack | null;
   context: PlayerContext | null;
   queue_next: PlayerQueueItem[];
-  /** How many of `queue_next` somebody put into the queue. They come first. */
+  /** Total number of manually added songs, wherever they play. */
   queued?: number;
   restrictions: PlayerRestrictions;
   /** Measured audio stream when playing through the built-in Soloist player. */
@@ -119,6 +122,7 @@ export interface PlayerDevicesResponse {
 }
 
 export interface PlayCommandPayload {
+  queue_item?: { index: number; uri: string; uid?: string };
   track_uri?: string;
   context_uri?: string;
   position_ms?: number;

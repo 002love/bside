@@ -291,7 +291,7 @@ function withoutRemovedQueueItems(
   const nextQueue: PlayerQueueItem[] = [];
   for (let i = 0; i < snapshot.queue_next.length; i += 1) {
     const item = snapshot.queue_next[i];
-    if (i < queued && item.queue_id && removed.has(removedQueueKey(item.queue_id, item.uri))) {
+    if (item.queue_id && removed.has(removedQueueKey(item.queue_id, item.uri))) {
       dropped += 1;
       continue;
     }
@@ -310,7 +310,7 @@ function withoutManualQueue(snapshot: PlayerSnapshot): PlayerSnapshot {
   if (queued === 0 && (snapshot.queued ?? 0) === 0) return snapshot;
   return {
     ...snapshot,
-    queue_next: snapshot.queue_next.slice(queued),
+    queue_next: snapshot.queue_next.filter((item, index) => !(item.is_queued ?? index < queued)),
     queued: 0,
   };
 }
@@ -471,10 +471,8 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
     const removedGuard = optimisticRemovedRef.current;
     if (removedGuard.size > 0) {
-      const queued = Math.min(next.queued ?? 0, next.queue_next.length);
       const present = new Set<string>();
-      for (let i = 0; i < queued; i += 1) {
-        const item = next.queue_next[i];
+      for (const item of next.queue_next) {
         if (item.queue_id) present.add(removedQueueKey(item.queue_id, item.uri));
       }
       for (const [key, entry] of removedGuard) {

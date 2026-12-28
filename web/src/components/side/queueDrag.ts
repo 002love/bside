@@ -25,10 +25,8 @@ export interface DraggedQueueSong {
 
 export interface QueueDrag {
   dragged: DraggedQueueSong | null;
-  addedListRef: RefObject<HTMLOListElement | null>;
-  nextListRef: RefObject<HTMLOListElement | null>;
-  addedLineRef: RefObject<HTMLDivElement | null>;
-  nextLineRef: RefObject<HTMLDivElement | null>;
+  listRef: RefObject<HTMLOListElement | null>;
+  lineRef: RefObject<HTMLDivElement | null>;
   labelRef: RefObject<HTMLDivElement | null>;
   handlers: {
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -38,8 +36,6 @@ export interface QueueDrag {
 
 interface Options {
   scrollerRef: RefObject<HTMLDivElement | null>;
-  /** How many leading songs of `songs` are in the `Added by hand` / Jam list. */
-  addedCount: number;
   songs: readonly QueuedSong[];
   rowHeight: number;
   /** Without it nothing can be dragged. */
@@ -87,17 +83,15 @@ function clamp(value: number, min: number, max: number): number {
  * the pointer from press to release so WebKit pointer-capture quirks cannot drop or freeze a drag,
  * while React only hears of the start and the end, and a drop never clicks the row underneath.
  */
-export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove }: Options): QueueDrag {
-  const addedListRef = useRef<HTMLOListElement>(null);
-  const nextListRef = useRef<HTMLOListElement>(null);
-  const addedLineRef = useRef<HTMLDivElement>(null);
-  const nextLineRef = useRef<HTMLDivElement>(null);
+export function useQueueDrag({ scrollerRef, songs, rowHeight, onMove }: Options): QueueDrag {
+  const listRef = useRef<HTMLOListElement>(null);
+  const lineRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<DraggedQueueSong | null>(null);
 
-  const latest = useRef({ scrollerRef, addedCount, songs, rowHeight, onMove });
+  const latest = useRef({ scrollerRef, songs, rowHeight, onMove });
   useLayoutEffect(() => {
-    latest.current = { scrollerRef, addedCount, songs, rowHeight, onMove };
+    latest.current = { scrollerRef, songs, rowHeight, onMove };
   });
 
   const suppressClick = useRef<(() => void) | null>(null);
@@ -133,7 +127,7 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
   );
   useLayoutEffect(() => {
     if (dragged) drag.current?.draw();
-  }, [dragged, songs, addedCount]);
+  }, [dragged, songs]);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
@@ -153,18 +147,11 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
       const rowEl = targetEl?.closest<HTMLElement>('[data-row]') ?? null;
       let rowIndex = rowEl?.dataset.row !== undefined ? Number(rowEl.dataset.row) : Number.NaN;
       if (!Number.isInteger(rowIndex)) {
-        const addedList = addedListRef.current;
-        const nextList = nextListRef.current;
-        if (addedList && targetEl && addedList.contains(targetEl)) {
+        const list = listRef.current;
+        if (list && targetEl && list.contains(targetEl)) {
           rowIndex = Math.floor(
-            (event.clientY - addedList.getBoundingClientRect().top) / latest.current.rowHeight,
+            (event.clientY - list.getBoundingClientRect().top) / latest.current.rowHeight,
           );
-        } else if (nextList && targetEl && nextList.contains(targetEl)) {
-          rowIndex =
-            latest.current.addedCount +
-            Math.floor(
-              (event.clientY - nextList.getBoundingClientRect().top) / latest.current.rowHeight,
-            );
         }
       }
       const song = Number.isInteger(rowIndex) ? latest.current.songs[rowIndex] : undefined;
@@ -175,7 +162,6 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
 
       const { pointerId, clientX: fromX, clientY: fromY } = event;
       const captureHost = event.currentTarget;
-      let activeSong = song;
       let x = fromX;
       let y = fromY;
       let isOn = false;
@@ -184,90 +170,17 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
       let drawnAt = 0;
       const scroller = latest.current.scrollerRef.current ?? document.documentElement;
 
-      const hideLines = () => {
-        if (addedLineRef.current) addedLineRef.current.style.opacity = '0';
-        if (nextLineRef.current) nextLineRef.current.style.opacity = '0';
-      };
-
-      const resolveActiveSong = (list: readonly QueuedSong[]): QueuedSong | null => {
-        const byKey = list.find((item) => item.key === activeSong.key);
-        if (byKey) {
-          activeSong = byKey;
-          return byKey;
-        }
-        // If Spotify/demo assigns a real `queue_id` mid-drag, `key` changes from `${uri} 0` to `q:${id}`.
-        const byUri = list.find((item) => item.uri === activeSong.uri && item.move !== null);
-        if (byUri) {
-          activeSong = byUri;
-          setDragged((prev) =>
-            prev && prev.key !== byUri.key ? { key: byUri.key, name: byUri.name } : prev,
-          );
-          return byUri;
-        }
-        return null;
-      };
-
       const draw = () => {
-        const { songs, addedCount, rowHeight } = latest.current;
-        const currentSong = resolveActiveSong(songs);
-        const nextCount = Math.max(0, songs.length - addedCount);
+        const { songs, rowHeight } = latest.current;
         const page = scroller.getBoundingClientRect();
         const inPage = clamp(y, page.top, page.bottom);
-        const addedRect = addedCount > 0 ? addedListRef.current?.getBoundingClientRect() : null;
-        const nextRect = nextCount > 0 ? nextListRef.current?.getBoundingClientRect() : null;
-
-        let section: 'added' | 'next' | null = null;
-        let localGap = 0;
-        let unifiedGap = 0;
-
-        if (addedRect && nextRect) {
-          const mid = (addedRect.bottom + nextRect.top) / 2;
-          if (inPage <= mid) {
-            section = 'added';
-            localGap = clamp(Math.round((inPage - addedRect.top) / rowHeight), 0, addedCount);
-            unifiedGap = localGap;
-          } else {
-            section = 'next';
-            localGap = clamp(Math.round((inPage - nextRect.top) / rowHeight), 0, nextCount);
-            unifiedGap = addedCount + localGap;
-          }
-        } else if (addedRect) {
-          section = 'added';
-          localGap = clamp(Math.round((inPage - addedRect.top) / rowHeight), 0, addedCount);
-          unifiedGap = localGap;
-        } else if (nextRect) {
-          section = 'next';
-          localGap = clamp(Math.round((inPage - nextRect.top) / rowHeight), 0, nextCount);
-          unifiedGap = addedCount + localGap;
-        }
-
+        const list = listRef.current?.getBoundingClientRect();
+        const gap = list ? clamp(Math.round((inPage - list.top) / rowHeight), 0, songs.length) : 0;
         const isNear = x >= page.left - REACH && x <= page.right + REACH;
-        target = isNear && section && currentSong ? queueLanding(songs, currentSong.key, unifiedGap) : null;
-
-        // Visually keep an `Added by hand` song targeting the end of `Added by hand` inside its own list.
-        if (target && currentSong && section === 'next' && localGap === 0 && addedRect) {
-          const fromIdx = songs.findIndex((item) => item.key === currentSong.key);
-          if (fromIdx >= 0 && fromIdx < addedCount) {
-            section = 'added';
-            localGap = addedCount;
-          }
-        }
-
-        if (addedLineRef.current) {
-          if (target && section === 'added') {
-            addedLineRef.current.style.transform = `translateY(${localGap * rowHeight}px)`;
-            addedLineRef.current.style.opacity = '1';
-          } else {
-            addedLineRef.current.style.opacity = '0';
-          }
-        }
-        if (nextLineRef.current) {
-          if (target && section === 'next') {
-            nextLineRef.current.style.transform = `translateY(${localGap * rowHeight}px)`;
-            nextLineRef.current.style.opacity = '1';
-          } else {
-            nextLineRef.current.style.opacity = '0';
-          }
+        target = isNear && list ? queueLanding(songs, song.key, gap) : null;
+        if (lineRef.current) {
+          lineRef.current.style.transform = `translateY(${gap * rowHeight}px)`;
+          lineRef.current.style.opacity = target ? '1' : '0';
         }
         if (labelRef.current) {
           labelRef.current.style.transform = `translate(${x + LABEL.x}px, ${y + LABEL.y}px)`;
@@ -299,7 +212,7 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
         window.removeEventListener('keydown', handleKey, true);
         window.removeEventListener('scroll', follow, true);
         drag.current = null;
-        hideLines();
+        if (lineRef.current) lineRef.current.style.opacity = '0';
         if (!isOn) return;
         try {
           if (captureHost.hasPointerCapture?.(pointerId)) {
@@ -340,9 +253,9 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
           draw();
         }
         const landed = isOn ? target : null;
-        const movedSong = activeSong;
+        const movedSong = latest.current.songs.find((item) => item.key === song.key);
         stop(isOn);
-        if (landed) latest.current.onMove?.(movedSong, landed.toIndex, landed.before);
+        if (landed && movedSong) latest.current.onMove?.(movedSong, landed.toIndex, landed.before);
       };
 
       const handleCancel = (cancel: PointerEvent) => {
@@ -374,10 +287,8 @@ export function useQueueDrag({ scrollerRef, addedCount, songs, rowHeight, onMove
 
   return {
     dragged,
-    addedListRef,
-    nextListRef,
-    addedLineRef,
-    nextLineRef,
+    listRef,
+    lineRef,
     labelRef,
     handlers: { onPointerDown, onDragStart },
   };
