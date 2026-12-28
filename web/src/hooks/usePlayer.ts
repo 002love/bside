@@ -14,6 +14,7 @@ import { listenToServer } from '@/lib/appStream';
 import {
   PlaybackApiError,
   addToQueue as apiAddToQueue,
+  clearQueue as apiClearQueue,
   computeInterpolatedPositionMs,
   expectedEndMs,
   getNextRepeatMode,
@@ -137,6 +138,7 @@ export interface UsePlayerStateResult {
   /** Puts all songs of an album, a playlist or Liked Songs into the queue. */
   queueAll: (uri: string) => Promise<QueueAllResponse | null>;
   removeFromQueue: (song: RemoveFromQueuePayload) => Promise<PlayerCommandResponse | null>;
+  clearQueue: () => Promise<PlayerCommandResponse | null>;
   moveInQueue: (move: MoveInQueuePayload) => Promise<PlayerCommandResponse | null>;
   transferDevice: (
     deviceId: string,
@@ -244,6 +246,7 @@ export type PlayerCommands = Pick<
   | 'addToQueue'
   | 'queueAll'
   | 'removeFromQueue'
+  | 'clearQueue'
   | 'moveInQueue'
   | 'transferDevice'
   | 'clearError'
@@ -273,6 +276,45 @@ function serializeClockSnapshot(s: PlayerSnapshot): string {
   return `${s.connected ? 1 : 0}|${s.is_playing ? 1 : 0}|${s.is_paused ? 1 : 0}|${s.is_buffering ? 1 : 0}|${s.playback_speed}|${s.position_ms}|${anchor}|${s.duration_ms}|${s.plays_until_ms ?? ''}|${s.track?.uri ?? ''}|${s.track?.duration_ms ?? ''}`;
 }
 
+function removedQueueKey(queueId: string, trackUri: string): string {
+  return `${queueId}\0${trackUri}`;
+}
+
+function withoutRemovedQueueItems(
+  snapshot: PlayerSnapshot,
+  removed: ReadonlyMap<string, { queueId: string; trackUri: string }>,
+): PlayerSnapshot {
+  if (removed.size === 0) return snapshot;
+  const queued = Math.min(snapshot.queued ?? 0, snapshot.queue_next.length);
+  if (queued === 0) return snapshot;
+  let dropped = 0;
+  const nextQueue: PlayerQueueItem[] = [];
+  for (let i = 0; i < snapshot.queue_next.length; i += 1) {
+    const item = snapshot.queue_next[i];
+    if (i < queued && item.queue_id && removed.has(removedQueueKey(item.queue_id, item.uri))) {
+      dropped += 1;
+      continue;
+    }
+    nextQueue.push(item);
+  }
+  if (dropped === 0) return snapshot;
+  return {
+    ...snapshot,
+    queue_next: nextQueue,
+    queued: Math.max(0, (snapshot.queued ?? 0) - dropped),
+  };
+}
+
+function withoutManualQueue(snapshot: PlayerSnapshot): PlayerSnapshot {
+  const queued = Math.min(snapshot.queued ?? 0, snapshot.queue_next.length);
+  if (queued === 0 && (snapshot.queued ?? 0) === 0) return snapshot;
+  return {
+    ...snapshot,
+    queue_next: snapshot.queue_next.slice(queued),
+    queued: 0,
+  };
+}
+
 function usePlayerCore(options: UsePlayerOptions = {}): {
   state: UsePlayerStateResult;
   clockSource: ClockSnapshotSource;
@@ -296,6 +338,8 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   const lastStructuralKeyRef = useRef<string | null>(null);
   const lastClockKeyRef = useRef<string | null>(null);
   const actionSeqRef = useRef(0);
+  const streamedSeqRef = useRef(0);
+  const lastServerUpdatedAtMsRef = useRef(0);
   const clockAheadRef = useRef(0);
   const optimisticSeekRef = useRef<{
     targetMs: number;
@@ -307,6 +351,13 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     targetPercent: number;
     deviceId: string | null;
     expiresAtMs: number;
+  } | null>(null);
+  const optimisticRemovedRef = useRef<
+    Map<string, { queueId: string; trackUri: string; expiresAtMs: number; inFlight: number }>
+  >(new Map());
+  const optimisticClearRef = useRef<{
+    expiresAtMs: number;
+    inFlight: number;
   } | null>(null);
 
   const clockSource = useMemo<ClockSnapshotSource>(
@@ -350,6 +401,9 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
   const applySnapshot = useCallback((rawNext: PlayerSnapshot) => {
     if (!mountedRef.current) return;
+    if (rawNext.updated_at_ms > lastServerUpdatedAtMsRef.current) {
+      lastServerUpdatedAtMsRef.current = rawNext.updated_at_ms;
+    }
     const nowMs = Date.now();
     let next = toBrowserClock(rawNext, clockAheadRef.current);
 
@@ -403,15 +457,46 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       }
     }
 
+    const clearGuard = optimisticClearRef.current;
+    if (clearGuard) {
+      if (
+        clearGuard.inFlight === 0 &&
+        (nowMs >= clearGuard.expiresAtMs || (next.queued ?? 0) === 0)
+      ) {
+        optimisticClearRef.current = null;
+      } else {
+        next = withoutManualQueue(next);
+      }
+    }
+
+    const removedGuard = optimisticRemovedRef.current;
+    if (removedGuard.size > 0) {
+      const queued = Math.min(next.queued ?? 0, next.queue_next.length);
+      const present = new Set<string>();
+      for (let i = 0; i < queued; i += 1) {
+        const item = next.queue_next[i];
+        if (item.queue_id) present.add(removedQueueKey(item.queue_id, item.uri));
+      }
+      for (const [key, entry] of removedGuard) {
+        if (entry.inFlight === 0 && (nowMs >= entry.expiresAtMs || !present.has(key))) {
+          removedGuard.delete(key);
+        }
+      }
+      next = withoutRemovedQueueItems(next, removedGuard);
+    }
+
     commitSnapshot(next);
     setLoading(false);
   }, [commitSnapshot]);
 
   const fetchSnapshot = useCallback(async (): Promise<PlayerSnapshot | null> => {
+    const streamedBefore = streamedSeqRef.current;
     try {
       const data = await getPlayerState();
       if (isPlayerSnapshot(data)) {
-        applySnapshot(data);
+        if (streamedSeqRef.current === streamedBefore) {
+          applySnapshot(data);
+        }
         return data;
       }
       return null;
@@ -454,6 +539,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       try {
         const parsed: unknown = JSON.parse(raw);
         if (isPlayerSnapshot(parsed)) {
+          streamedSeqRef.current += 1;
           applySnapshot(parsed);
         }
       } catch {
@@ -509,7 +595,11 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
       try {
         const res = await executor();
-        if (actionSeqRef.current === seq && isPlayerSnapshot(res.player)) {
+        if (
+          actionSeqRef.current === seq &&
+          isPlayerSnapshot(res.player) &&
+          res.player.updated_at_ms >= lastServerUpdatedAtMsRef.current
+        ) {
           applySnapshot(res.player);
         }
         return res;
@@ -539,12 +629,15 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
   const refresh = useCallback(async (): Promise<PlayerSnapshot | null> => {
     const seq = ++actionSeqRef.current;
+    const streamedBefore = streamedSeqRef.current;
     setPendingAction('refresh');
     setError(null);
     try {
       const data = await getPlayerState();
       if (isPlayerSnapshot(data)) {
-        applySnapshot(data);
+        if (streamedSeqRef.current === streamedBefore) {
+          applySnapshot(data);
+        }
         return data;
       }
       return null;
@@ -727,30 +820,107 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   );
 
   const addToQueue = useCallback(
-    (trackUri: string, deviceId?: string) =>
-      runCommand('addToQueue', () =>
+    (trackUri: string, deviceId?: string) => {
+      optimisticClearRef.current = null;
+      return runCommand('addToQueue', () =>
         apiAddToQueue({
           track_uri: trackUri,
           ...(deviceId ? { device_id: deviceId } : {}),
         }),
-      ),
+      );
+    },
     [runCommand],
   );
 
   const queueAll = useCallback(
-    (uri: string) => runCommand('queueAll', () => apiQueueAll(uri)),
+    (uri: string) => {
+      optimisticClearRef.current = null;
+      return runCommand('queueAll', () => apiQueueAll(uri));
+    },
     [runCommand],
   );
 
   const removeFromQueue = useCallback(
-    (song: RemoveFromQueuePayload) =>
-      runCommand('removeFromQueue', () => apiRemoveFromQueue(song)),
-    [runCommand],
+    (song: RemoveFromQueuePayload) => {
+      const nowMs = Date.now();
+      const key = removedQueueKey(song.queue_id, song.track_uri);
+      const existing = optimisticRemovedRef.current.get(key);
+      optimisticRemovedRef.current.set(key, {
+        queueId: song.queue_id,
+        trackUri: song.track_uri,
+        expiresAtMs: nowMs + 10_000,
+        inFlight: (existing?.inFlight ?? 0) + 1,
+      });
+      const prev = snapshotRef.current;
+      if (prev) {
+        const optimistic = withoutRemovedQueueItems(prev, optimisticRemovedRef.current);
+        if (optimistic !== prev) {
+          commitSnapshot(optimistic);
+        }
+      }
+
+      return runCommand('removeFromQueue', () => apiRemoveFromQueue(song)).then((res) => {
+        const entry = optimisticRemovedRef.current.get(key);
+        if (entry) {
+          const nextInFlight = Math.max(0, entry.inFlight - 1);
+          if (!res) {
+            if (nextInFlight === 0) {
+              optimisticRemovedRef.current.delete(key);
+            } else {
+              entry.inFlight = nextInFlight;
+            }
+            void fetchSnapshot();
+          } else {
+            entry.inFlight = nextInFlight;
+            entry.expiresAtMs = Date.now() + 3_000;
+          }
+        }
+        return res;
+      });
+    },
+    [commitSnapshot, runCommand, fetchSnapshot],
   );
 
+  const clearQueue = useCallback(() => {
+    const nowMs = Date.now();
+    const existing = optimisticClearRef.current;
+    optimisticClearRef.current = {
+      expiresAtMs: nowMs + 10_000,
+      inFlight: (existing?.inFlight ?? 0) + 1,
+    };
+    const prev = snapshotRef.current;
+    if (prev) {
+      const optimistic = withoutManualQueue(prev);
+      if (optimistic !== prev) {
+        commitSnapshot(optimistic);
+      }
+    }
+
+    return runCommand('clearQueue', () => apiClearQueue()).then((res) => {
+      const entry = optimisticClearRef.current;
+      if (entry) {
+        const nextInFlight = Math.max(0, entry.inFlight - 1);
+        if (!res) {
+          if (nextInFlight === 0) {
+            optimisticClearRef.current = null;
+          } else {
+            entry.inFlight = nextInFlight;
+          }
+          void fetchSnapshot();
+        } else {
+          entry.inFlight = nextInFlight;
+          entry.expiresAtMs = Date.now() + 3_000;
+        }
+      }
+      return res;
+    });
+  }, [commitSnapshot, runCommand, fetchSnapshot]);
+
   const moveInQueue = useCallback(
-    (move: MoveInQueuePayload) =>
-      runCommand('moveInQueue', () => apiMoveInQueue(move)),
+    (move: MoveInQueuePayload) => {
+      optimisticClearRef.current = null;
+      return runCommand('moveInQueue', () => apiMoveInQueue(move));
+    },
     [runCommand],
   );
 
@@ -822,6 +992,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       addToQueue,
       queueAll,
       removeFromQueue,
+      clearQueue,
       moveInQueue,
       transferDevice,
       clearError,
@@ -850,6 +1021,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       addToQueue,
       queueAll,
       removeFromQueue,
+      clearQueue,
       moveInQueue,
       transferDevice,
       clearError,
@@ -874,6 +1046,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       addToQueue,
       queueAll,
       removeFromQueue,
+      clearQueue,
       moveInQueue,
       transferDevice,
       clearError,
@@ -895,6 +1068,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       addToQueue,
       queueAll,
       removeFromQueue,
+      clearQueue,
       moveInQueue,
       transferDevice,
       clearError,

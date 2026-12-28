@@ -69,6 +69,7 @@ export {
   PLAYER_STREAM_URL,
   PlaybackApiError,
   addToQueue,
+  clearQueue,
   computeInterpolatedPositionMs,
   getNextRepeatMode,
   getPlayerDevices,

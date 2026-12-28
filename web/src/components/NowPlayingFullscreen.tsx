@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
 import { LyricsView } from '@/components/LyricsView';
@@ -11,6 +11,7 @@ import { canOpenContext } from '@/components/side/playsFrom';
 import { ArtistLinks, SongTitleLink, ThingLink } from '@/components/side/ThingLink';
 import { SongCover } from '@/components/SongCover';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
+import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_OUT_EXPO } from '@/components/ui/motion';
 import {
   useListenAlongState,
@@ -200,7 +201,7 @@ function shouldAutoHide(): boolean {
 }
 
 /** Whatever Esc puts away before this view. */
-const BEFORE_VIEW = '.bside-popover, .now-side, [role="dialog"]:not(.lyrics-fullscreen)';
+const BEFORE_VIEW = '.bside-popover, .now-side, [role="menu"], [role="dialog"]:not(.lyrics-fullscreen)';
 
 function NowPlayingView({
   onClose,
@@ -264,10 +265,11 @@ function NowPlayingView({
   const breathe = useCallback(() => backdropRef.current?.breathe(), []);
   const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
   const [autoHide] = useState(shouldAutoHide);
+  const { openTrackMenu, contextMenu, isOpen: menuOpen } = useTrackContextMenu();
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
   useWakeLock(isActivelyPlaying);
-  // Keep the controls up while paused or a popover is open; hide them during playback when idle.
-  const chromeVisible = !autoHide || recentlyActive || !isActivelyPlaying || keepChrome;
+  // Keep the controls up while paused, a popover or context menu is open; hide them during playback when idle.
+  const chromeVisible = !autoHide || recentlyActive || !isActivelyPlaying || keepChrome || menuOpen;
 
   useEffect(() => {
     onChromeVisibleChange?.(chromeVisible);
@@ -284,6 +286,32 @@ function NowPlayingView({
       open(uri);
     },
     [close, open],
+  );
+  const handleTrackContextMenu = useCallback(
+    (event: MouseEvent) => {
+      if (!track) return;
+      openTrackMenu(event, {
+        trackUri: track.uri,
+        trackName: track.name,
+        artistNames: track.all_artists,
+        coverUrl: track.cover_url,
+        spotifyUrl: track.spotify_url,
+        artists: track.artists,
+        album: track.album,
+        contextUri: player.context?.uri,
+        contextType: player.context?.context_type,
+        contextLabel,
+        onSelectPlaylist: openThing,
+      });
+    },
+    [
+      track,
+      openTrackMenu,
+      player.context?.uri,
+      player.context?.context_type,
+      contextLabel,
+      openThing,
+    ],
   );
   useDocumentFullscreen(close);
 
@@ -437,6 +465,7 @@ function NowPlayingView({
               isTextOnly={arrangement === 'text'}
               place={place}
               sleeveLayoutId={COVER_LAYOUT_ID}
+              onSongContextMenu={handleTrackContextMenu}
             >
               {hostChip}
             </RecordLyrics>
@@ -462,28 +491,33 @@ function NowPlayingView({
         </button>
         {track && arrangement === 'text' ? (
           // The only place left that says what plays.
-          <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:hidden">
-            <motion.div
-              layoutId={COVER_LAYOUT_ID}
-              transition={COVER_MOVE}
-              // As a style, so that the corners keep their size while the cover changes its own.
-              style={{ borderRadius: 4 }}
-              className="w-11 shrink-0 overflow-hidden"
+          <div className="flex min-w-0 flex-1 items-center max-sm:hidden">
+            <div
+              onContextMenu={handleTrackContextMenu}
+              className="flex min-w-0 max-w-full items-center gap-3"
             >
-              <SongCover
-                uri={track.uri}
-                src={track.cover_url}
-                alt=""
-                isSpeaking={isActivelyPlaying}
-                className="rounded-none"
-              />
-            </motion.div>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-white">
-                <SongTitleLink track={track} onOpen={openThing} />
-              </div>
-              <div className="truncate text-[13px] text-white/65">
-                <ArtistLinks track={track} onOpen={openThing} />
+              <motion.div
+                layoutId={COVER_LAYOUT_ID}
+                transition={COVER_MOVE}
+                // As a style, so that the corners keep their size while the cover changes its own.
+                style={{ borderRadius: 4 }}
+                className="w-11 shrink-0 overflow-hidden"
+              >
+                <SongCover
+                  uri={track.uri}
+                  src={track.cover_url}
+                  alt=""
+                  isSpeaking={isActivelyPlaying}
+                  className="rounded-none"
+                />
+              </motion.div>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold text-white">
+                  <SongTitleLink track={track} onOpen={openThing} />
+                </div>
+                <div className="truncate text-[13px] text-white/65">
+                  <ArtistLinks track={track} onOpen={openThing} />
+                </div>
               </div>
             </div>
           </div>
@@ -511,6 +545,7 @@ function NowPlayingView({
       </header>
       {track && arrangement === 'text' && (
         <p
+          onContextMenu={handleTrackContextMenu}
           className={cn(
             'relative z-10 truncate pt-1 text-sm text-white/65 sm:hidden',
             // In line with what is below it.
@@ -559,6 +594,7 @@ function NowPlayingView({
                     {/* The same cover in both places, so it moves there instead of coming back */}
                     <div
                       ref={coverPart}
+                      onContextMenu={handleTrackContextMenu}
                       className={
                         isSplit
                           ? 'w-11 shrink-0 md:w-full'
@@ -598,6 +634,7 @@ function NowPlayingView({
                       )}
                     >
                       <h2
+                        onContextMenu={handleTrackContextMenu}
                         className={cn(
                           'font-bold tracking-tight',
                           isSplit
@@ -608,6 +645,7 @@ function NowPlayingView({
                         <SongTitleLink track={track} onOpen={openThing} />
                       </h2>
                       <p
+                        onContextMenu={handleTrackContextMenu}
                         className={cn(
                           'line-clamp-1 text-white/70',
                           isSplit
@@ -683,6 +721,7 @@ function NowPlayingView({
       {track && (
         <FullscreenProgressLine chromeVisible={chromeVisible} accentColor={palette.accent} />
       )}
+      {contextMenu}
     </motion.div>
   );
 }
