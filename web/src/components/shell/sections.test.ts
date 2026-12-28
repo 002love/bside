@@ -10,8 +10,8 @@ describe('sectionOf', () => {
     expect(sectionOf('overlap')?.key).toBe('you');
   });
 
-  it('has no section for pages opened from a friend or the player', () => {
-    expect(sectionOf('listen-along')).toBeNull();
+  it('has no section for pages opened from Home or the player', () => {
+    expect(sectionOf('jam')).toBeNull();
     expect(sectionOf('party')).toBeNull();
   });
 
@@ -27,7 +27,7 @@ describe('sectionOf', () => {
   it('knows the pages that fill the whole room', () => {
     expect(isRoomPage('jam')).toBe(true);
     expect(isRoomPage('party')).toBe(true);
-    expect(isRoomPage('listen-along')).toBe(false);
+    expect(isRoomPage('profiles')).toBe(false);
   });
 
   it('lists each page once', () => {

@@ -56,6 +56,7 @@ export const TopRow = memo(function TopRow({
   onOpenSettings,
 }: TopRowProps) {
   const isWide = useMatches(WIDE_ROW);
+  const { open } = useLibraryNav();
   const { liveFriends } = useLibraryPeople();
   const running = useRunning({ activeTab, party, jamListeners, isShort: true });
   return (
@@ -85,14 +86,18 @@ export const TopRow = memo(function TopRow({
               onClick={() => onSelectSection(key)}
             />
           ))}
-          {running.map(({ tab, label, title, note }) => (
+          {running.map(({ key, tab, userUri, label, title, note }) => (
             <Word
-              key={tab}
+              key={key}
               label={label}
               title={title}
-              isOpen={tab === activeTab}
+              isOpen={tab != null && tab === activeTab}
               note={note}
-              onClick={() => onNavigate(tab)}
+              onClick={() => {
+                if (userUri) open(userUri);
+                else if (tab) onNavigate(tab);
+                else onNavigate('profiles');
+              }}
             />
           ))}
         </nav>

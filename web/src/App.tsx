@@ -136,9 +136,6 @@ const HistoryTab = lazy(() => loadHistoryTab().then((m) => ({ default: m.History
 const PlaylistsTab = lazy(() => loadPlaylistsTab().then((m) => ({ default: m.PlaylistsTab })));
 const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
 const PersonTab = lazy(() => loadPersonTab().then((m) => ({ default: m.PersonTab })));
-const ListenAlongTab = lazy(() =>
-  import('@/components/tabs/ListenAlongTab').then((m) => ({ default: m.ListenAlongTab })),
-);
 const PartyTab = lazy(() =>
   import('@/components/tabs/PartyTab').then((m) => ({ default: m.PartyTab })),
 );
@@ -201,7 +198,6 @@ function useMountedOnce(open: boolean): boolean {
 }
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
-const NOBODY: string[] = [];
 /** How long a first visit waits to learn whether it needs the start screen. */
 const START_WAIT_MS = 1500;
 const LIBRARY_KEYS: readonly NavKey[] = [
@@ -1117,13 +1113,13 @@ function AppShell() {
   const handleOpenAccountSettings = useCallback(() => openSettings('account'), [openSettings]);
   const handleOpenLinksSettings = useCallback(() => openSettings('links'), [openSettings]);
   const handleOpenPlayerSettings = useCallback(() => openSettings('player'), [openSettings]);
+  const handleOpenListenAlongSettings = useCallback(
+    () => openSettings('listen-along'),
+    [openSettings],
+  );
   const handleOpenHome = useCallback(() => handleNavigateTab('home'), [handleNavigateTab]);
   const handleOpenFriends = useCallback(() => handleNavigateTab('profiles'), [handleNavigateTab]);
   const handleOpenLibrary = useCallback(() => handleNavigateTab('library'), [handleNavigateTab]);
-  const handleOpenListenAlong = useCallback(
-    () => openFromPlayer('listen-along'),
-    [openFromPlayer],
-  );
   const handleOpenStatsFromAccount = useCallback(() => {
     handleSetStatsScope('me');
     handleNavigateTab('overview');
@@ -1310,8 +1306,6 @@ function AppShell() {
     </>
   );
 
-  // This page was made to begin at the edge of the window and brings room for that.
-  const glowBelowSearch = isDesktop ? 'glow-from-below-bar -mt-2' : undefined;
   const page = (
     <>
       {/* The page of one friend is about them, like that of an artist. */}
@@ -1495,22 +1489,6 @@ function AppShell() {
         </PagePlace>
       )}
 
-      {activeTab === 'listen-along' && (
-        <PagePlace stepKey={stepKey} contentClass={glowBelowSearch}>
-          <PageTransition className="w-full">
-            <ListenAlongTab
-              live={live}
-              friends={friends}
-              selectedUsers={NOBODY}
-              avatarMap={avatarMap}
-              onSelectPlaylist={handleSelectPlaylist}
-              onOpenFriend={handleOpenFriend}
-              onOpenPlayerSettings={handleSetupPlayback}
-            />
-          </PageTransition>
-        </PagePlace>
-      )}
-
       {activeTab === 'party' && (
         /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
         <PagePlace stepKey={stepKey} className="[contain:style]">
@@ -1618,7 +1596,7 @@ function AppShell() {
               onOpenThing={handleOpenUri}
               liveFriends={liveFriends}
               onSelectPlaylist={handleSelectPlaylist}
-              onOpenListenAlong={handleOpenListenAlong}
+              onOpenListenAlongSettings={handleOpenListenAlongSettings}
               jam={jam}
               onSetupPlayback={handleSetupPlayback}
               jamOpen={activeTab === 'jam' && !nowPlayingOpen}

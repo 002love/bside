@@ -105,6 +105,8 @@ describe('the row above the pages', () => {
     expect(words().slice(4, 6)).toEqual(['Jam 3 people', expect.stringContaining('With kiki')]);
     await click(buttons('nav')[4]);
     expect(onNavigate).toHaveBeenCalledWith('jam');
+    await click(buttons('nav')[5]);
+    expect(open).toHaveBeenCalledWith('spotify:user:kiki');
   });
 
   it('shows who plays, and leads to all of them where there are too many', async () => {
