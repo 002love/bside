@@ -25,6 +25,8 @@ let root: Root;
 let authenticated: boolean;
 let inProgress: boolean;
 let signIns: number;
+let localListenerActive: boolean;
+let lastError: { code: string; message: string } | null;
 let completeReply: { status: number; body: unknown };
 let requests: { url: string; body: unknown }[];
 
@@ -76,6 +78,8 @@ beforeEach(() => {
   authenticated = false;
   inProgress = false;
   signIns = 0;
+  localListenerActive = true;
+  lastError = null;
   completeReply = { status: 200, body: { ok: true, authenticated: true } };
   requests = [];
   vi.stubGlobal(
@@ -87,7 +91,12 @@ beforeEach(() => {
       }
       if (url === '/api/auth/login') {
         inProgress = true;
-        return json({ auth_url: AUTH_URL, redirect_uri: 'http://127.0.0.1:8898/login' });
+        lastError = null;
+        return json({
+          auth_url: AUTH_URL,
+          redirect_uri: 'http://127.0.0.1:8898/login',
+          local_listener_active: localListenerActive,
+        });
       }
       if (url === '/api/auth/status') {
         return json({
@@ -95,6 +104,8 @@ beforeEach(() => {
           sign_ins: signIns,
           in_progress: inProgress,
           account_profile: authenticated ? ROBIN : null,
+          local_listener_active: inProgress ? localListenerActive : undefined,
+          last_error: lastError,
         });
       }
       if (url === '/api/auth/complete') {
@@ -267,5 +278,86 @@ describe('Onboarding', () => {
     await render({ open: false });
     await settle(1000);
     expect(requests.some((r) => r.url === '/api/auth/cancel')).toBe(true);
+  });
+
+  it('stops waiting on a needs_premium OAuth callback error and retries with restart: true', async () => {
+    const popup = {
+      opener: window as Window | null,
+      closed: false,
+      location: { href: '' },
+      close: vi.fn(),
+    };
+    const openSpy = vi
+      .spyOn(window, 'open')
+      .mockReturnValue(popup as unknown as Window);
+    await render();
+    await settle(100);
+    await click('Continue with Spotify');
+    expect(text()).toContain('Waiting for Spotify');
+
+    inProgress = false;
+    lastError = {
+      code: 'needs_premium',
+      message: 'bside needs Spotify Premium, and this account doesn’t have it.',
+    };
+    await settle(3000);
+
+    expect(text()).not.toContain('Waiting for Spotify');
+    expect(text()).toContain('bside needs Spotify Premium');
+    expect(requests.filter((r) => r.url === '/api/auth/login')).toHaveLength(1);
+
+    await click('Try another account');
+    expect(requests.filter((r) => r.url === '/api/auth/login').map((r) => r.body)).toEqual([
+      { restart: false },
+      { restart: true },
+    ]);
+    expect(openSpy).toHaveBeenCalledWith('about:blank', '_blank');
+    expect(popup.opener).toBeNull();
+    expect(popup.location.href).toBe(AUTH_URL);
+    expect(text()).toContain('Waiting for Spotify');
+    openSpy.mockRestore();
+  });
+
+  it('stops waiting on access_denied and generic OAuth callback errors', async () => {
+    await render();
+    await settle(100);
+    await click('Continue with Spotify');
+
+    inProgress = false;
+    lastError = {
+      code: 'access_denied',
+      message: 'Sign-in was canceled on Spotify.',
+    };
+    await settle(2000);
+    expect(text()).not.toContain('Waiting for Spotify');
+    expect(text()).toContain('Sign-in was canceled');
+    expect(control('Try again')).toBeTruthy();
+
+    lastError = {
+      code: 'oauth_failed',
+      message: 'Token exchange failed: invalid_grant',
+    };
+    await settle(2000);
+    expect(text()).toContain('Token exchange failed: invalid_grant');
+    expect(control('Try again')).toBeTruthy();
+  });
+
+  it('routes directly to PasteStep when local_listener_active is false', async () => {
+    localListenerActive = false;
+    await render();
+    await settle(100);
+
+    await click('Continue with Spotify');
+    expect(text()).not.toContain('Waiting for Spotify');
+    expect(text()).toContain('Agree, then paste the address');
+    expect(text()).toContain('local sign-in port');
+
+    await click('Back');
+    expect(text()).toContain('See what your friends are playing');
+
+    await click('Continue with Spotify');
+    await paste('http://127.0.0.1:8898/login?code=manual123');
+    await settle();
+    expect(text()).toContain('Hi, robin');
   });
 });

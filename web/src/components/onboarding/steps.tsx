@@ -248,6 +248,77 @@ export function WaitingStep({
   signIn: SpotifySignIn;
   onStuck: () => void;
 }) {
+  const handleRetry = async () => {
+    // Open synchronously inside the click handler so Safari / strict popup blockers don't block it
+    // after the async restartSignIn() round-trip.
+    const tab = window.open('about:blank', '_blank');
+    if (tab) {
+      tab.opener = null;
+    }
+    const next = await signIn.restartSignIn();
+    if (!next) {
+      if (tab && !tab.closed) tab.close();
+      return;
+    }
+    if (next.authUrl) {
+      if (tab && !tab.closed) {
+        tab.location.href = next.authUrl;
+      } else {
+        window.open(next.authUrl, '_blank', 'noopener,noreferrer');
+      }
+    } else if (tab && !tab.closed) {
+      tab.close();
+    }
+    if (!next.localListenerActive) {
+      onStuck();
+    }
+  };
+
+  if (signIn.lastError) {
+    const { code, message } = signIn.lastError;
+    const isNeedsPremium = code === 'needs_premium';
+    const isAccessDenied = code === 'access_denied';
+    const title = isNeedsPremium
+      ? 'bside needs Spotify Premium'
+      : isAccessDenied
+        ? 'Sign-in was canceled'
+        : 'Spotify sign-in didn’t finish';
+    const lead = isNeedsPremium
+      ? 'This account doesn’t have Spotify Premium. Sign in with a Premium account to use bside.'
+      : isAccessDenied
+        ? 'Nothing was connected because you didn’t press Agree on Spotify. Open Spotify again to continue.'
+        : 'Something went wrong while connecting to Spotify. Open Spotify again to try once more.';
+    const retryLabel = isNeedsPremium ? 'Try another account' : 'Try again';
+    const showDetails = !isNeedsPremium && !isAccessDenied && Boolean(message);
+
+    return (
+      <Step title={title}>
+        {[
+          <div key="error" role={showDetails ? undefined : 'alert'}>
+            <Lead>{lead}</Lead>
+            {showDetails && <Problem>{message}</Problem>}
+          </div>,
+          <div key="actions" className="mt-9 flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={signIn.restarting}
+              onClick={() => void handleRetry()}
+              className={cn(SPOTIFY_PILL_CLASS, 'max-[859px]:w-full')}
+            >
+              {signIn.restarting ? (
+                <Loader2 className="h-6 w-6 animate-spin" />
+              ) : (
+                <SpotifyLogo />
+              )}
+              {retryLabel}
+            </button>
+          </div>,
+          signIn.linkError && <Problem key="link-error">{signIn.linkError}</Problem>,
+        ]}
+      </Step>
+    );
+  }
+
   return (
     <Step title="Now press Agree on Spotify">
       {[
@@ -331,14 +402,18 @@ export function PasteStep({
     void submit(text);
   };
 
+  const localPortBusy = !remote && signIn.localListenerActive === false;
+  const title = remote || localPortBusy ? 'Agree, then paste the address' : 'Paste the address here';
+  const lead = remote
+    ? 'bside runs on another computer, so after you press Agree the browser lands on a page that won’t open. That’s fine. Copy the address of that page and paste it here.'
+    : localPortBusy
+      ? 'Another app is using bside’s local sign-in port, so bside can’t catch Spotify’s reply automatically. After you press Agree, copy the address from the page it lands on and paste it here.'
+      : 'The page that won’t open still has what bside needs. Copy its address and paste it here.';
+
   return (
-    <Step title={remote ? 'Agree, then paste the address' : 'Paste the address here'}>
+    <Step title={title}>
       {[
-        <Lead key="lead">
-          {remote
-            ? 'bside runs on another computer, so after you press Agree the browser lands on a page that won’t open. That’s fine. Copy the address of that page and paste it here.'
-            : 'The page that won’t open still has what bside needs. Copy its address and paste it here.'}
-        </Lead>,
+        <Lead key="lead">{lead}</Lead>,
         <BrokenPageDrawing key="drawing" address={signIn.redirectUri.replace(/^https?:\/\//, '')} />,
         <form key="form" onSubmit={handleSubmit} className="mt-6 max-w-[30rem]">
           <div className="flex gap-2.5">

@@ -129,9 +129,10 @@ it('DemoStrip links to the repository and offers bside itself', async () => {
 describe('DownloadDialog', () => {
   const RELEASE = 'https://github.com/002love/bside/releases/download/v1.2.3/';
   const SETUP = 'bside-v1.2.3-x86_64-windows-setup.exe';
+  const MAC_ARM = 'bside-v1.2.3-aarch64-macos.dmg';
   const ARCH = 'bside-x86_64-linux.pkg.tar.zst';
-  const visitWith = (userAgent: string) =>
-    vi.stubGlobal('navigator', { userAgent, maxTouchPoints: 0 });
+  const visitWith = (userAgent: string, clipboard?: { writeText: (text: string) => Promise<void> }) =>
+    vi.stubGlobal('navigator', { userAgent, maxTouchPoints: 0, ...(clipboard ? { clipboard } : {}) });
   const link = (label: string) =>
     document.querySelector<HTMLAnchorElement>(`a[aria-label="${label}"]`);
   const show = () => act(async () => root.render(<DownloadDialog open onClose={noop} />));
@@ -145,6 +146,9 @@ describe('DownloadDialog', () => {
       'https://github.com/002love/bside/releases/latest',
     );
     expect(document.body.textContent).toContain('GitHub isn’t answering');
+    expect(document.body.textContent).toContain('Windows protected your PC');
+    expect(document.body.textContent).toContain('More info');
+    expect(document.body.textContent).toContain('Run anyway');
   });
 
   it('starts with the system of the visitor and explains what to do with the file', async () => {
@@ -154,7 +158,10 @@ describe('DownloadDialog', () => {
         tag_name: 'v1.2.3',
         draft: false,
         prerelease: false,
-        assets: [SETUP, ARCH].map((name) => ({ name, browser_download_url: RELEASE + name })),
+        assets: [SETUP, MAC_ARM, ARCH].map((name) => ({
+          name,
+          browser_download_url: RELEASE + name,
+        })),
       },
     ]);
     await show();
@@ -168,10 +175,46 @@ describe('DownloadDialog', () => {
     const windows = link('Download for Windows');
     expect(windows?.href).toBe(RELEASE + SETUP);
     await act(async () => windows?.click());
+    expect(document.body.textContent).toContain('Windows protected your PC');
     expect(document.body.textContent).toContain('press More info, then Run anyway');
 
     await act(async () => button('Other systems')?.click());
     expect(link('Download for Windows')).not.toBeNull();
+  });
+
+  it('shows macOS Gatekeeper guidance and 1-click xattr copy before and after download', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    visitWith('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', { writeText });
+    await show();
+
+    // Visible immediately before clicking download on macOS.
+    expect(document.body.textContent).toContain(
+      'macOS may say bside is damaged because it isn’t notarized yet',
+    );
+    expect(document.querySelector('code')?.textContent).toBe('xattr -cr /Applications/bside.app');
+    await act(async () => button('Copy')?.click());
+    expect(writeText).toHaveBeenCalledWith('xattr -cr /Applications/bside.app');
+    expect(button('Copied')).toBeDefined();
+
+    // Immediately after clicking download, shows clear Applications -> Terminal -> Open order.
+    const mac = link('Download for Mac, Apple M chip');
+    expect(mac?.href).toBe(RELEASE + MAC_ARM);
+    await act(async () => mac?.click());
+
+    expect(document.body.textContent).toContain(
+      'macOS may say bside is damaged because it isn’t notarized yet',
+    );
+    const steps = [...document.querySelectorAll('ol li')].map((el) => el.textContent ?? '');
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toContain('Applications');
+    expect(steps[1]).toContain('Terminal');
+    expect(steps[1]).toContain('xattr -cr /Applications/bside.app');
+    expect(steps[2]).toContain('Open bside');
+
+    writeText.mockClear();
+    await act(async () => button('Copy')?.click());
+    expect(writeText).toHaveBeenCalledWith('xattr -cr /Applications/bside.app');
+    expect(button('Copied')).toBeDefined();
   });
 
   it('gives Arch Linux the command for its own package', async () => {

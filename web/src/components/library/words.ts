@@ -108,6 +108,8 @@ export function problemText(error: LibraryErrorCode, thing: string): string {
       return 'Sign in to Spotify to see this.';
     case 'not_allowed':
       return 'Spotify does not allow this.';
+    case 'dj_unavailable':
+      return "Spotify DJ isn't available in your country yet.";
     case 'not_kept':
       return 'bside could not store this on the server.';
     case 'spotify_failed':

@@ -70,10 +70,12 @@ export function MobileTabBar({
   activeSection,
   liveCount,
   onSelectSection,
+  onPreloadSection,
 }: {
   activeSection: SectionKey | null;
   liveCount: number;
   onSelectSection: (section: SectionKey) => void;
+  onPreloadSection?: (section: SectionKey) => void;
 }) {
   return (
     <nav
@@ -88,6 +90,8 @@ export function MobileTabBar({
             type="button"
             aria-current={active ? 'page' : undefined}
             onClick={() => onSelectSection(key)}
+            onMouseEnter={onPreloadSection ? () => onPreloadSection(key) : undefined}
+            onFocus={onPreloadSection ? () => onPreloadSection(key) : undefined}
             className={cn(
               'tactile-press flex h-14 cursor-pointer flex-col items-center justify-center gap-1 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)]',
               active ? 'text-white' : 'text-[var(--ink-body)]',

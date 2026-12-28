@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms, skipped_intro_ms};
-use super::dj::{DjNow, dj_now, dj_uri, fetch_session_url, jump_json, request_json};
+use super::dj::{
+    DJ_UNAVAILABLE_MESSAGE, DjNow, dj_now, dj_uri, fetch_session_url, jump_json, request_json,
+};
 use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
     normalize_context_uri,
@@ -1845,8 +1847,8 @@ pub async fn play_within_dj(
 
 fn no_dj(err: ServiceError) -> PlayerError {
     match err {
-        ServiceError::NotFound => {
-            PlayerError::command_failed("Spotify does not offer its DJ to this account")
+        ServiceError::NotFound | ServiceError::NotAllowed => {
+            PlayerError::command_failed(DJ_UNAVAILABLE_MESSAGE)
         }
         ServiceError::NoAnswer(_) => PlayerError::offline(err.to_string()),
         _ => PlayerError::command_failed(err.to_string()),
@@ -3274,5 +3276,17 @@ mod tests {
         assert!(stalled_snap.is_playing);
         assert!(!stalled_snap.is_paused);
         assert!(stalled_snap.is_buffering);
+    }
+
+    #[test]
+    fn no_dj_maps_regional_unavailability() {
+        for err in [ServiceError::NotFound, ServiceError::NotAllowed] {
+            let mapped = no_dj(err);
+            assert_eq!(mapped.code, PlayerErrorCode::CommandFailed);
+            assert_eq!(mapped.message, DJ_UNAVAILABLE_MESSAGE);
+        }
+
+        let offline = no_dj(ServiceError::NoAnswer("timed out".to_string()));
+        assert_eq!(offline.code, PlayerErrorCode::Offline);
     }
 }

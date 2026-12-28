@@ -16,7 +16,14 @@ import {
 } from '@/lib/djApi';
 import { cachedResource, loadResource, ResourceError, touchResources } from '@/lib/resourceCache';
 import type { DjMood, DjTalk, DjTurn } from '@/types/dj';
-import { DJ_URI } from '@/types/library';
+import { DJ_URI, type LibraryErrorCode } from '@/types/library';
+
+export const DJ_UNAVAILABLE_MESSAGE = "Spotify DJ isn't available in your country yet.";
+
+/** Whether an error from the DJ API means Spotify DJ is unavailable in this region or account. */
+export function isDjUnavailableError(error: LibraryErrorCode | null): boolean {
+  return error === 'dj_unavailable' || error === 'not_allowed';
+}
 
 export const useDjTalk = (): Answer<DjTalk> => useAnswer(DJ_URL, isDjTalk);
 
@@ -24,6 +31,8 @@ export const useDjTalk = (): Answer<DjTalk> => useAnswer(DJ_URL, isDjTalk);
 export function askProblem(err: unknown): string {
   if (!(err instanceof ResourceError)) return 'bside did not answer. Try again.';
   if (err.code === 'unauthenticated') return 'Sign in to Spotify to talk to the DJ.';
+  if (err.code === 'dj_unavailable') return DJ_UNAVAILABLE_MESSAGE;
+  if (err.code === 'not_allowed' && !err.detail) return DJ_UNAVAILABLE_MESSAGE;
   return err.detail ? `${err.detail.replace(/\.$/, '')}.` : changeProblem(err);
 }
 

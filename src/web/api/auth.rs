@@ -20,16 +20,24 @@ use crate::spotify::{
     connect_with_access_token, exchange_oauth_code, open_cache, parse_auth_completion_input,
 };
 use crate::web::error::{ApiError, internal_error};
-use crate::web::live::{AccountProfile, LiveSnapshot};
+use crate::web::live::{AccountProfile, LiveHub, LiveSnapshot};
 use crate::web::router::AppState;
 
 const OAUTH_LOGIN_TIMEOUT_SECS: u64 = 600;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(in crate::web) struct AuthFlowError {
+    pub code: String,
+    pub message: String,
+}
 
 pub(in crate::web) struct PendingAuthFlow {
     session: PendingOAuthSession,
     created_at: Instant,
     local_listener_active: bool,
     cancel_tx: Option<oneshot::Sender<()>>,
+    done_rx: Option<oneshot::Receiver<()>>,
+    last_error: Option<AuthFlowError>,
 }
 
 impl PendingAuthFlow {
@@ -59,6 +67,8 @@ pub(in crate::web) struct AuthStatusResponse {
     expires_in_secs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_listener_active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_error: Option<AuthFlowError>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -118,6 +128,43 @@ fn bad_request_error(msg: impl Into<String>) -> (StatusCode, Json<ApiError>) {
     )
 }
 
+fn classify_auth_flow_error(raw: &str) -> AuthFlowError {
+    if raw.contains(NEEDS_PREMIUM) {
+        return AuthFlowError {
+            code: "needs_premium".to_string(),
+            message: NEEDS_PREMIUM.to_string(),
+        };
+    }
+    if raw.contains("access_denied") {
+        return AuthFlowError {
+            code: "access_denied".to_string(),
+            message: "Sign-in was canceled on Spotify. Press Agree on Spotify\u{2019}s page to connect your account.".to_string(),
+        };
+    }
+    AuthFlowError {
+        code: "oauth_failed".to_string(),
+        message: raw.to_string(),
+    }
+}
+
+async fn record_pending_auth_error(
+    pending_auth: &Arc<Mutex<Option<PendingAuthFlow>>>,
+    auth_in_progress: &Arc<AtomicBool>,
+    expected_session_state: &str,
+    raw_error: &str,
+) {
+    let flow_error = classify_auth_flow_error(raw_error);
+    let mut guard = pending_auth.lock().await;
+    if let Some(flow) = guard.as_mut()
+        && flow.session.state == expected_session_state
+    {
+        flow.last_error = Some(flow_error);
+        flow.cancel_tx = None;
+        flow.local_listener_active = false;
+        auth_in_progress.store(false, Ordering::SeqCst);
+    }
+}
+
 async fn cancel_pending_auth(
     pending_auth: &Arc<Mutex<Option<PendingAuthFlow>>>,
     auth_in_progress: &Arc<AtomicBool>,
@@ -126,10 +173,13 @@ async fn cancel_pending_auth(
         let mut guard = pending_auth.lock().await;
         guard.take()
     };
-    if let Some(mut flow) = prev
-        && let Some(cancel_tx) = flow.cancel_tx.take()
-    {
-        let _ = cancel_tx.send(());
+    if let Some(mut flow) = prev {
+        if let Some(cancel_tx) = flow.cancel_tx.take() {
+            let _ = cancel_tx.send(());
+        }
+        if let Some(done_rx) = flow.done_rx.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(250), done_rx).await;
+        }
     }
     auth_in_progress.store(false, Ordering::SeqCst);
 }
@@ -257,6 +307,245 @@ fn remove_cached_credentials(cache_dir: &Path) -> Result<()> {
     }
 }
 
+struct PendingAuthStatus {
+    in_progress: bool,
+    auth_url: Option<String>,
+    redirect_uri: Option<String>,
+    expires_in_secs: Option<u64>,
+    local_listener_active: Option<bool>,
+    last_error: Option<AuthFlowError>,
+}
+
+async fn snapshot_pending_auth(
+    pending_auth: &Arc<Mutex<Option<PendingAuthFlow>>>,
+    auth_in_progress: &Arc<AtomicBool>,
+) -> PendingAuthStatus {
+    let (pending_info, last_error) = {
+        let mut guard = pending_auth.lock().await;
+        if let Some(flow) = guard.as_ref() {
+            if flow.is_expired() {
+                if let Some(mut expired) = guard.take()
+                    && let Some(tx) = expired.cancel_tx.take()
+                {
+                    let _ = tx.send(());
+                }
+                auth_in_progress.store(false, Ordering::SeqCst);
+                (None, None)
+            } else if let Some(err) = flow.last_error.clone() {
+                (None, Some(err))
+            } else {
+                (
+                    Some((
+                        flow.session.auth_url.clone(),
+                        flow.session.redirect_uri.clone(),
+                        flow.remaining_secs(),
+                        flow.local_listener_active,
+                    )),
+                    None,
+                )
+            }
+        } else {
+            (None, None)
+        }
+    };
+
+    let in_progress = pending_info.is_some() || auth_in_progress.load(Ordering::SeqCst);
+    let (auth_url, redirect_uri, expires_in_secs, local_listener_active) = match pending_info {
+        Some((url, redirect, rem, local)) => (Some(url), Some(redirect), Some(rem), Some(local)),
+        None => (None, None, None, None),
+    };
+
+    PendingAuthStatus {
+        in_progress,
+        auth_url,
+        redirect_uri,
+        expires_in_secs,
+        local_listener_active,
+        last_error,
+    }
+}
+
+async fn try_reuse_pending_auth(
+    pending_auth: &Arc<Mutex<Option<PendingAuthFlow>>>,
+    auth_in_progress: &Arc<AtomicBool>,
+) -> Option<AuthLoginResponse> {
+    let stale = {
+        let mut guard = pending_auth.lock().await;
+        if let Some(flow) = guard.as_ref() {
+            if !flow.is_expired() && flow.last_error.is_none() {
+                return Some(AuthLoginResponse {
+                    started: false,
+                    in_progress: true,
+                    auth_url: Some(flow.session.auth_url.clone()),
+                    redirect_uri: Some(flow.session.redirect_uri.clone()),
+                    expires_in_secs: Some(flow.remaining_secs()),
+                    local_listener_active: flow.local_listener_active,
+                });
+            }
+            guard.take()
+        } else {
+            None
+        }
+    };
+    if let Some(mut old) = stale {
+        if let Some(tx) = old.cancel_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(done_rx) = old.done_rx.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(250), done_rx).await;
+        }
+        auth_in_progress.store(false, Ordering::SeqCst);
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_local_callback_listener(
+    listener: TcpListener,
+    cache_dir: std::path::PathBuf,
+    live: Arc<LiveHub>,
+    pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
+    auth_in_progress: Arc<AtomicBool>,
+    pending_session: PendingOAuthSession,
+    mut cancel_rx: oneshot::Receiver<()>,
+    done_tx: oneshot::Sender<()>,
+) {
+    let expected_session_state = pending_session.state.clone();
+    let timeout = tokio::time::sleep(Duration::from_secs(OAUTH_LOGIN_TIMEOUT_SECS));
+    tokio::pin!(timeout);
+
+    loop {
+        tokio::select! {
+            _ = &mut cancel_rx => {
+                break;
+            }
+            _ = &mut timeout => {
+                let mut guard = pending_auth.lock().await;
+                if guard
+                    .as_ref()
+                    .is_some_and(|f| f.session.state == expected_session_state)
+                {
+                    *guard = None;
+                    auth_in_progress.store(false, Ordering::SeqCst);
+                }
+                break;
+            }
+            accept_res = listener.accept() => {
+                let Ok((mut stream, _)) = accept_res else {
+                    continue;
+                };
+                let mut reader = BufReader::new(&mut stream);
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).await.is_err() {
+                    continue;
+                }
+                let Some(path) = request_line.split_whitespace().nth(1) else {
+                    continue;
+                };
+                if !path.starts_with("/login") {
+                    write_http_html(
+                        &mut stream,
+                        "404 Not Found",
+                        &build_callback_html("Not found", "Waiting for Spotify callback on /login.", false),
+                    )
+                    .await;
+                    continue;
+                }
+
+                let parsed = parse_auth_completion_input(&format!("http://127.0.0.1{path}"));
+                match parsed {
+                    Ok(AuthCompletionInput::AuthorizationCode { code, state: cb_state }) => {
+                        match complete_oauth_with_code(
+                            &cache_dir,
+                            &pending_session,
+                            &code,
+                            cb_state.as_deref(),
+                        )
+                        .await
+                        {
+                            Ok(_username) => {
+                                write_http_html(
+                                    &mut stream,
+                                    "200 OK",
+                                    &build_callback_html(
+                                        "You\u{2019}re in",
+                                        "Go back to bside, your friends are waiting there. You can close this page.",
+                                        true,
+                                    ),
+                                )
+                                .await;
+                                let mut guard = pending_auth.lock().await;
+                                if guard
+                                    .as_ref()
+                                    .is_some_and(|f| f.session.state == expected_session_state)
+                                {
+                                    *guard = None;
+                                }
+                                auth_in_progress.store(false, Ordering::SeqCst);
+                                live.notify_signed_in();
+                                break;
+                            }
+                            Err((_, Json(err))) => {
+                                write_http_html(
+                                    &mut stream,
+                                    "400 Bad Request",
+                                    &build_callback_failure_html(&err.error),
+                                )
+                                .await;
+                                record_pending_auth_error(
+                                    &pending_auth,
+                                    &auth_in_progress,
+                                    &expected_session_state,
+                                    &err.error,
+                                )
+                                .await;
+                                break;
+                            }
+                        }
+                    }
+                    Ok(AuthCompletionInput::AccessToken(_)) => {
+                        let msg = "Expected an OAuth authorization code from Spotify.";
+                        write_http_html(
+                            &mut stream,
+                            "400 Bad Request",
+                            &build_callback_html("Invalid callback", msg, false),
+                        )
+                        .await;
+                        record_pending_auth_error(
+                            &pending_auth,
+                            &auth_in_progress,
+                            &expected_session_state,
+                            msg,
+                        )
+                        .await;
+                        break;
+                    }
+                    Err(err) => {
+                        let raw = format!("{err:#}");
+                        write_http_html(
+                            &mut stream,
+                            "400 Bad Request",
+                            &build_callback_failure_html(&raw),
+                        )
+                        .await;
+                        record_pending_auth_error(
+                            &pending_auth,
+                            &auth_in_progress,
+                            &expected_session_state,
+                            &raw,
+                        )
+                        .await;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    drop(listener);
+    let _ = done_tx.send(());
+}
+
 pub(in crate::web) async fn api_auth_status(
     State(state): State<AppState>,
 ) -> Json<AuthStatusResponse> {
@@ -267,31 +556,7 @@ pub(in crate::web) async fn api_auth_status(
         .unwrap_or(false);
     let authenticated = has_creds || (snapshot.connected && snapshot.status == "live");
 
-    let pending_info = {
-        let mut guard = state.pending_auth.lock().await;
-        if let Some(flow) = guard.as_ref() {
-            if flow.is_expired() {
-                if let Some(mut expired) = guard.take()
-                    && let Some(tx) = expired.cancel_tx.take()
-                {
-                    let _ = tx.send(());
-                }
-                state.auth_in_progress.store(false, Ordering::SeqCst);
-                None
-            } else {
-                Some((
-                    flow.session.auth_url.clone(),
-                    flow.session.redirect_uri.clone(),
-                    flow.remaining_secs(),
-                    flow.local_listener_active,
-                ))
-            }
-        } else {
-            None
-        }
-    };
-
-    let in_progress = pending_info.is_some() || state.auth_in_progress.load(Ordering::SeqCst);
+    let pending = snapshot_pending_auth(&state.pending_auth, &state.auth_in_progress).await;
     let account_profile = state
         .account_profile
         .read()
@@ -299,21 +564,17 @@ pub(in crate::web) async fn api_auth_status(
         .clone()
         .or(snapshot.account_profile);
 
-    let (auth_url, redirect_uri, expires_in_secs, local_listener_active) = match pending_info {
-        Some((url, redirect, rem, local)) => (Some(url), Some(redirect), Some(rem), Some(local)),
-        None => (None, None, None, None),
-    };
-
     Json(AuthStatusResponse {
         authenticated,
         sign_ins: state.live.sign_ins(),
-        in_progress,
+        in_progress: pending.in_progress,
         account: snapshot.account,
         account_profile,
-        auth_url,
-        redirect_uri,
-        expires_in_secs,
-        local_listener_active,
+        auth_url: pending.auth_url,
+        redirect_uri: pending.redirect_uri,
+        expires_in_secs: pending.expires_in_secs,
+        local_listener_active: pending.local_listener_active,
+        last_error: pending.last_error,
     })
 }
 
@@ -324,23 +585,10 @@ pub(in crate::web) async fn api_auth_login(
     let restart = body.map(|Json(b)| b.restart).unwrap_or(false);
 
     if !restart {
-        let mut guard = state.pending_auth.lock().await;
-        if let Some(flow) = guard.as_ref() {
-            if !flow.is_expired() {
-                return Ok(Json(AuthLoginResponse {
-                    started: false,
-                    in_progress: true,
-                    auth_url: Some(flow.session.auth_url.clone()),
-                    redirect_uri: Some(flow.session.redirect_uri.clone()),
-                    expires_in_secs: Some(flow.remaining_secs()),
-                    local_listener_active: flow.local_listener_active,
-                }));
-            }
-            if let Some(mut expired) = guard.take()
-                && let Some(tx) = expired.cancel_tx.take()
-            {
-                let _ = tx.send(());
-            }
+        if let Some(existing) =
+            try_reuse_pending_auth(&state.pending_auth, &state.auth_in_progress).await
+        {
+            return Ok(Json(existing));
         }
     } else {
         cancel_pending_auth(&state.pending_auth, &state.auth_in_progress).await;
@@ -365,6 +613,7 @@ pub(in crate::web) async fn api_auth_login(
 
     let local_listener_active = listener.is_some();
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
+    let (done_tx, done_rx) = oneshot::channel::<()>();
 
     {
         let mut guard = state.pending_auth.lock().await;
@@ -378,6 +627,8 @@ pub(in crate::web) async fn api_auth_login(
             created_at: Instant::now(),
             local_listener_active,
             cancel_tx: Some(cancel_tx),
+            done_rx: Some(done_rx),
+            last_error: None,
         });
     }
     state.auth_in_progress.store(true, Ordering::SeqCst);
@@ -389,116 +640,21 @@ pub(in crate::web) async fn api_auth_login(
     let expected_session_state = pending_session.state.clone();
 
     tokio::spawn(async move {
-        let timeout = tokio::time::sleep(Duration::from_secs(OAUTH_LOGIN_TIMEOUT_SECS));
-        tokio::pin!(timeout);
-
         if let Some(listener) = listener {
-            loop {
-                tokio::select! {
-                    _ = &mut cancel_rx => {
-                        break;
-                    }
-                    _ = &mut timeout => {
-                        let mut guard = pending_auth.lock().await;
-                        if guard
-                            .as_ref()
-                            .is_some_and(|f| f.session.state == expected_session_state)
-                        {
-                            *guard = None;
-                            auth_in_progress.store(false, Ordering::SeqCst);
-                        }
-                        break;
-                    }
-                    accept_res = listener.accept() => {
-                        let Ok((mut stream, _)) = accept_res else {
-                            continue;
-                        };
-                        let mut reader = BufReader::new(&mut stream);
-                        let mut request_line = String::new();
-                        if reader.read_line(&mut request_line).await.is_err() {
-                            continue;
-                        }
-                        let Some(path) = request_line.split_whitespace().nth(1) else {
-                            continue;
-                        };
-                        if !path.starts_with("/login") {
-                            write_http_html(
-                                &mut stream,
-                                "404 Not Found",
-                                &build_callback_html("Not found", "Waiting for Spotify callback on /login.", false),
-                            )
-                            .await;
-                            continue;
-                        }
-
-                        let parsed = parse_auth_completion_input(&format!("http://127.0.0.1{path}"));
-                        match parsed {
-                            Ok(AuthCompletionInput::AuthorizationCode { code, state: cb_state }) => {
-                                match complete_oauth_with_code(
-                                    &cache_dir,
-                                    &pending_session,
-                                    &code,
-                                    cb_state.as_deref(),
-                                )
-                                .await
-                                {
-                                    Ok(_username) => {
-                                        write_http_html(
-                                            &mut stream,
-                                            "200 OK",
-                                            &build_callback_html(
-                                                "You\u{2019}re in",
-                                                "Go back to bside, your friends are waiting there. You can close this page.",
-                                                true,
-                                            ),
-                                        )
-                                        .await;
-                                        let mut guard = pending_auth.lock().await;
-                                        if guard
-                                            .as_ref()
-                                            .is_some_and(|f| f.session.state == expected_session_state)
-                                        {
-                                            *guard = None;
-                                        }
-                                        auth_in_progress.store(false, Ordering::SeqCst);
-                                        live.notify_signed_in();
-                                        break;
-                                    }
-                                    Err((_, Json(err))) => {
-                                        write_http_html(
-                                            &mut stream,
-                                            "400 Bad Request",
-                                            &build_callback_failure_html(&err.error),
-                                        )
-                                        .await;
-                                    }
-                                }
-                            }
-                            Ok(AuthCompletionInput::AccessToken(_)) => {
-                                write_http_html(
-                                    &mut stream,
-                                    "400 Bad Request",
-                                    &build_callback_html(
-                                        "Invalid callback",
-                                        "Expected an OAuth authorization code from Spotify.",
-                                        false,
-                                    ),
-                                )
-                                .await;
-                            }
-                            Err(err) => {
-                                write_http_html(
-                                    &mut stream,
-                                    "400 Bad Request",
-                                    &build_callback_failure_html(&format!("{err:#}")),
-                                )
-                                .await;
-                            }
-                        }
-                    }
-                }
-            }
+            run_local_callback_listener(
+                listener,
+                cache_dir,
+                live,
+                pending_auth,
+                auth_in_progress,
+                pending_session,
+                cancel_rx,
+                done_tx,
+            )
+            .await;
         } else {
+            let timeout = tokio::time::sleep(Duration::from_secs(OAUTH_LOGIN_TIMEOUT_SECS));
+            tokio::pin!(timeout);
             tokio::select! {
                 _ = &mut cancel_rx => {}
                 _ = &mut timeout => {
@@ -512,6 +668,7 @@ pub(in crate::web) async fn api_auth_login(
                     }
                 }
             }
+            let _ = done_tx.send(());
         }
     });
 
@@ -670,7 +827,16 @@ pub(in crate::web) async fn api_auth_logout(
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
     use super::*;
+
+    fn test_session(state: &str) -> PendingOAuthSession {
+        let mut session = begin_oauth_session(None).expect("begin oauth session");
+        session.state = state.to_string();
+        session
+    }
 
     #[test]
     fn callback_page_escapes_text_from_the_redirect_url() {
@@ -691,5 +857,211 @@ mod tests {
         let html = build_callback_failure_html(NEEDS_PREMIUM);
         assert!(html.contains("bside needs Spotify Premium"));
         assert!(!html.contains("Spotify said"));
+    }
+
+    #[test]
+    fn classifies_oauth_errors_for_ui() {
+        let premium = classify_auth_flow_error(NEEDS_PREMIUM);
+        assert_eq!(premium.code, "needs_premium");
+        assert_eq!(premium.message, NEEDS_PREMIUM);
+
+        let denied = classify_auth_flow_error("Spotify authorization declined: access_denied");
+        assert_eq!(denied.code, "access_denied");
+        assert!(denied.message.contains("canceled"));
+
+        let other = classify_auth_flow_error("Token exchange failed: invalid_grant");
+        assert_eq!(other.code, "oauth_failed");
+        assert_eq!(other.message, "Token exchange failed: invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn recording_error_sets_last_error_and_stops_in_progress_until_cleared() {
+        let pending_auth = Arc::new(Mutex::new(Some(PendingAuthFlow {
+            session: test_session("state-1"),
+            created_at: Instant::now(),
+            local_listener_active: true,
+            cancel_tx: None,
+            done_rx: None,
+            last_error: None,
+        })));
+        let auth_in_progress = Arc::new(AtomicBool::new(true));
+
+        // Mismatched state must not overwrite the active flow.
+        record_pending_auth_error(&pending_auth, &auth_in_progress, "other-state", NEEDS_PREMIUM)
+            .await;
+        assert!(auth_in_progress.load(Ordering::SeqCst));
+        assert!(
+            snapshot_pending_auth(&pending_auth, &auth_in_progress)
+                .await
+                .last_error
+                .is_none()
+        );
+
+        record_pending_auth_error(&pending_auth, &auth_in_progress, "state-1", NEEDS_PREMIUM).await;
+
+        let status = snapshot_pending_auth(&pending_auth, &auth_in_progress).await;
+        assert!(!status.in_progress);
+        assert!(status.auth_url.is_none());
+        assert_eq!(
+            status.last_error,
+            Some(AuthFlowError {
+                code: "needs_premium".to_string(),
+                message: NEEDS_PREMIUM.to_string(),
+            })
+        );
+
+        // A failed flow must not be reused on a subsequent login attempt.
+        let reused = try_reuse_pending_auth(&pending_auth, &auth_in_progress).await;
+        assert!(reused.is_none());
+        assert!(
+            snapshot_pending_auth(&pending_auth, &auth_in_progress)
+                .await
+                .last_error
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_pending_auth_clears_last_error() {
+        let pending_auth = Arc::new(Mutex::new(Some(PendingAuthFlow {
+            session: test_session("state-cancel"),
+            created_at: Instant::now(),
+            local_listener_active: false,
+            cancel_tx: None,
+            done_rx: None,
+            last_error: Some(classify_auth_flow_error(NEEDS_PREMIUM)),
+        })));
+        let auth_in_progress = Arc::new(AtomicBool::new(false));
+
+        cancel_pending_auth(&pending_auth, &auth_in_progress).await;
+        let status = snapshot_pending_auth(&pending_auth, &auth_in_progress).await;
+        assert!(!status.in_progress);
+        assert!(status.last_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn local_callback_listener_records_access_denied_and_ignores_favicon() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let session = test_session("state-live");
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let pending_auth = Arc::new(Mutex::new(Some(PendingAuthFlow {
+            session: session.clone(),
+            created_at: Instant::now(),
+            local_listener_active: true,
+            cancel_tx: Some(cancel_tx),
+            done_rx: None,
+            last_error: None,
+        })));
+        let auth_in_progress = Arc::new(AtomicBool::new(true));
+        let live = Arc::new(LiveHub::new(30, false));
+
+        let task = tokio::spawn(run_local_callback_listener(
+            listener,
+            std::env::temp_dir(),
+            live,
+            Arc::clone(&pending_auth),
+            Arc::clone(&auth_in_progress),
+            session,
+            cancel_rx,
+            done_tx,
+        ));
+
+        // Non-/login requests (such as favicon.ico) return 404 and keep the flow alive.
+        {
+            let mut stream = TcpStream::connect(addr).await.expect("connect favicon");
+            stream
+                .write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .expect("write favicon");
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.expect("read favicon");
+            assert!(resp.starts_with("HTTP/1.1 404 Not Found"));
+        }
+        let mid_status = snapshot_pending_auth(&pending_auth, &auth_in_progress).await;
+        assert!(mid_status.in_progress);
+        assert!(mid_status.last_error.is_none());
+
+        // An access_denied callback responds 400, records last_error, and stops listening.
+        {
+            let mut stream = TcpStream::connect(addr).await.expect("connect callback");
+            stream
+                .write_all(b"GET /login?error=access_denied HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .expect("write callback");
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.expect("read callback");
+            assert!(resp.starts_with("HTTP/1.1 400 Bad Request"));
+            assert!(resp.contains("Nothing was connected"));
+        }
+
+        tokio::time::timeout(Duration::from_secs(2), done_rx)
+            .await
+            .expect("listener should exit")
+            .expect("done signal");
+        task.await.expect("task join");
+
+        let status = snapshot_pending_auth(&pending_auth, &auth_in_progress).await;
+        assert!(!status.in_progress);
+        let err = status.last_error.expect("last_error recorded");
+        assert_eq!(err.code, "access_denied");
+    }
+
+    #[tokio::test]
+    async fn local_callback_listener_records_state_mismatch_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let session = test_session("expected-state");
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let (done_tx, done_rx) = oneshot::channel();
+
+        let pending_auth = Arc::new(Mutex::new(Some(PendingAuthFlow {
+            session: session.clone(),
+            created_at: Instant::now(),
+            local_listener_active: true,
+            cancel_tx: Some(cancel_tx),
+            done_rx: None,
+            last_error: None,
+        })));
+        let auth_in_progress = Arc::new(AtomicBool::new(true));
+        let live = Arc::new(LiveHub::new(30, false));
+
+        let task = tokio::spawn(run_local_callback_listener(
+            listener,
+            std::env::temp_dir(),
+            live,
+            Arc::clone(&pending_auth),
+            Arc::clone(&auth_in_progress),
+            session,
+            cancel_rx,
+            done_tx,
+        ));
+
+        {
+            let mut stream = TcpStream::connect(addr).await.expect("connect callback");
+            stream
+                .write_all(
+                    b"GET /login?code=AQTestCode123&state=wrong-state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                )
+                .await
+                .expect("write callback");
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.expect("read callback");
+            assert!(resp.starts_with("HTTP/1.1 400 Bad Request"));
+        }
+
+        tokio::time::timeout(Duration::from_secs(2), done_rx)
+            .await
+            .expect("listener should exit")
+            .expect("done signal");
+        task.await.expect("task join");
+
+        let status = snapshot_pending_auth(&pending_auth, &auth_in_progress).await;
+        assert!(!status.in_progress);
+        let err = status.last_error.expect("last_error recorded");
+        assert_eq!(err.code, "oauth_failed");
+        assert!(err.message.contains("earlier sign-in"));
     }
 }

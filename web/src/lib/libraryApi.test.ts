@@ -7,6 +7,7 @@ import {
   libraryErrorOf,
   panelEntries,
   playlistSongsUrl,
+  retryAfterOf,
   samePlace,
   searchUrl,
 } from './libraryApi';
@@ -91,7 +92,11 @@ describe('libraryApi', () => {
 
   it('says why there is no answer', () => {
     expect(libraryErrorOf(new ResourceError(404, 'not_found'))).toBe('not_found');
+    expect(libraryErrorOf(new ResourceError(403, 'dj_unavailable'))).toBe('dj_unavailable');
     expect(libraryErrorOf(new ResourceError(500, 'something_new'))).toBe('spotify_failed');
     expect(libraryErrorOf(new TypeError('Failed to fetch'))).toBe('no_answer');
+    expect(retryAfterOf(new ResourceError(429, 'busy', 'Slow down', 8))).toBe(8);
+    expect(retryAfterOf(new ResourceError(429, 'busy', 'Slow down'))).toBeUndefined();
+    expect(retryAfterOf(new TypeError('Failed to fetch'))).toBeUndefined();
   });
 });

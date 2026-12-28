@@ -58,10 +58,10 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// down.
 const HOST_MESSAGES: (usize, Duration) = (100, Duration::from_secs(5));
 
-/// Covers come from Spotify, fonts from Google, everything else from here.
+/// Covers come from Spotify, everything else from here.
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; \
-    style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; \
-    font-src https://fonts.gstatic.com; \
+    style-src 'self' 'unsafe-inline'; \
+    font-src 'self'; \
     img-src 'self' data: blob: https://i.scdn.co https://mosaic.scdn.co; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 

@@ -72,6 +72,7 @@ function OnboardingScreen({
   const { connected } = signIn;
   const { status: player } = useSoloist(connected && connectedStep === 'friends');
   const remote = !isSameMachine(bsideHostname());
+  const manualPasteRequired = remote || signIn.localListenerActive === false;
   const canClose = !connected && returning;
   const password = usePassword();
   const server = useServerChoice();
@@ -84,6 +85,12 @@ function OnboardingScreen({
     !passwordSkipped &&
     password.status.available &&
     !password.status.enabled;
+
+  useEffect(() => {
+    if (!connected && signInStep === 'waiting' && signIn.localListenerActive === false) {
+      setSignInStep('paste');
+    }
+  }, [connected, signInStep, signIn.localListenerActive]);
 
   useEffect(() => {
     if (!canClose) return;
@@ -154,7 +161,7 @@ function OnboardingScreen({
             key="welcome"
             signIn={signIn}
             returning={returning}
-            onOpened={() => setSignInStep(remote ? 'paste' : 'waiting')}
+            onOpened={() => setSignInStep(manualPasteRequired ? 'paste' : 'waiting')}
             onServer={canUseServer ? () => setSignInStep('server') : undefined}
           />
         )}
@@ -169,7 +176,7 @@ function OnboardingScreen({
             key="paste"
             signIn={signIn}
             remote={remote}
-            onBack={() => setSignInStep(remote ? 'welcome' : 'waiting')}
+            onBack={() => setSignInStep(manualPasteRequired ? 'welcome' : 'waiting')}
           />
         )}
         {step === 'friends' && (

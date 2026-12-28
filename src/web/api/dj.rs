@@ -15,7 +15,7 @@ use crate::dj::DjView;
 use crate::dj::moods::{Mood, MoodForm};
 use crate::spotify::dj_uri;
 use crate::web::error::{
-    ApiError, library_error_response, party_error_response, player_error_response,
+    ApiError, dj_error_response, dj_player_error_response, party_error_response,
 };
 use crate::web::router::AppState;
 
@@ -63,7 +63,7 @@ pub(super) async fn events(state: &AppState) -> Events {
 }
 
 pub(in crate::web) async fn api_dj(State(state): State<AppState>) -> Answer<DjView> {
-    let view = state.dj.view().await.map_err(library_error_response)?;
+    let view = state.dj.view().await.map_err(dj_error_response)?;
     Ok(Json(view))
 }
 
@@ -83,11 +83,11 @@ pub(in crate::web) async fn api_dj_ask(
         answer.map_err(party_error_response)?;
     }
     let view = state.dj.ask(ask.words.as_deref(), ask.mood_id);
-    Ok(Json(view.await.map_err(library_error_response)?))
+    Ok(Json(view.await.map_err(dj_error_response)?))
 }
 
 pub(in crate::web) async fn api_dj_clear(State(state): State<AppState>) -> Answer<DjView> {
-    let view = state.dj.clear().await.map_err(library_error_response)?;
+    let view = state.dj.clear().await.map_err(dj_error_response)?;
     Ok(Json(view))
 }
 
@@ -96,7 +96,7 @@ pub(in crate::web) async fn api_dj_jump(State(state): State<AppState>) -> Answer
     if let Some(answer) = state.jam.take_command("play", &playlist).await {
         answer.map_err(party_error_response)?;
     }
-    state.dj.jump().await.map_err(player_error_response)?;
+    state.dj.jump().await.map_err(dj_player_error_response)?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -105,7 +105,7 @@ pub(in crate::web) async fn api_mood_save(
     Json(form): Json<MoodForm>,
 ) -> Answer<SavedMood> {
     let saved = state.dj.save_mood(form).await;
-    let (mood, dj) = saved.map_err(library_error_response)?;
+    let (mood, dj) = saved.map_err(dj_error_response)?;
     Ok(Json(SavedMood { mood, dj }))
 }
 
@@ -114,7 +114,7 @@ pub(in crate::web) async fn api_mood_delete(
     Json(mood): Json<OneMood>,
 ) -> Answer<DjView> {
     let view = state.dj.delete_mood(&mood.id).await;
-    Ok(Json(view.map_err(library_error_response)?))
+    Ok(Json(view.map_err(dj_error_response)?))
 }
 
 pub(in crate::web) async fn api_mood_picture(

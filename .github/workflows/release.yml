@@ -344,7 +344,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout release commit
         uses: actions/checkout@v7
@@ -456,6 +456,133 @@ jobs:
             echo "No Windows desktop installer bundles were collected from ${BUNDLE_DIR}" >&2
             exit 1
           fi
+
+      - name: Check SignPath configuration
+        id: signpath-config
+        shell: pwsh
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          HAS_ORG: ${{ secrets.SIGNPATH_ORGANIZATION_ID != '' }}
+        run: |
+          if ($env:HAS_TOKEN -eq 'true' -and $env:HAS_ORG -eq 'true') {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "::notice::SignPath secrets not set; skipping Windows code signing."
+          }
+
+      - name: Stage unsigned Windows binaries for SignPath
+        if: steps.signpath-config.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP "unsigned-windows"
+          Remove-Item -Path $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\x86_64-pc-windows-msvc\release\bside.exe" -Destination $stage
+          $stagedInstallers = Get-ChildItem -Path "dist" -File | Where-Object { $_.Name -like '*.msi' -or $_.Name -like '*-setup.exe' }
+          if ($stagedInstallers.Count -eq 0) {
+            throw "No Windows installers found in dist/ to stage for SignPath."
+          }
+          foreach ($file in $stagedInstallers) {
+            Copy-Item $file.FullName -Destination $stage
+          }
+          Get-ChildItem -Path $stage
+
+      - name: Upload unsigned Windows artifact for SignPath
+        if: steps.signpath-config.outputs.enabled == 'true'
+        id: upload-unsigned-windows
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-${{ needs.prepare.outputs.tag }}
+          path: ${{ runner.temp }}/unsigned-windows/*
+          retention-days: 1
+
+      - name: Sign Windows binaries with SignPath
+        if: steps.signpath-config.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'bside' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ${{ runner.temp }}/signpath-signed
+
+      - name: Apply signed Windows binaries and refresh updater signatures
+        if: steps.signpath-config.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signedRoot = Join-Path $env:RUNNER_TEMP "signpath-signed"
+          $extractRoot = Join-Path $env:RUNNER_TEMP "signpath-extracted"
+          Remove-Item -Path $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
+
+          $zips = Get-ChildItem -Path $signedRoot -Filter "*.zip" -File -Recurse
+          if ($zips.Count -gt 0) {
+            foreach ($zip in $zips) {
+              Expand-Archive -Path $zip.FullName -DestinationPath $extractRoot -Force
+            }
+          } else {
+            Copy-Item -Path (Join-Path $signedRoot "*") -Destination $extractRoot -Recurse -Force
+          }
+
+          $signedCli = Get-ChildItem -Path $extractRoot -Filter "bside.exe" -File -Recurse | Select-Object -First 1
+          if (-not $signedCli) {
+            throw "Signed bside.exe was not found in SignPath output."
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $signedCli.FullName
+          if ($sig.Status -ne 'Valid') {
+            throw "Authenticode signature check failed for bside.exe: $($sig.Status)"
+          }
+          Copy-Item -Path $signedCli.FullName -Destination "target\x86_64-pc-windows-msvc\release\bside.exe" -Force
+
+          $expectedInstallers = @(
+            Get-ChildItem -Path "dist" -File |
+              Where-Object { $_.Name -like '*.msi' -or $_.Name -like '*-setup.exe' } |
+              Select-Object -ExpandProperty Name
+          )
+          $installers = @(
+            Get-ChildItem -Path $extractRoot -File -Recurse |
+              Where-Object { $_.Name -like '*.msi' -or $_.Name -like '*-setup.exe' }
+          )
+          if ($installers.Count -eq 0) {
+            throw "No signed Windows installers were found in SignPath output."
+          }
+          $signedByName = @{}
+          foreach ($installer in $installers) {
+            $signedByName[$installer.Name] = $installer
+          }
+          foreach ($expectedName in $expectedInstallers) {
+            if (-not $signedByName.ContainsKey($expectedName)) {
+              throw "Expected signed installer '$expectedName' was missing from SignPath output."
+            }
+          }
+          $version = $env:TAG -replace '^v', ''
+          foreach ($expectedName in $expectedInstallers) {
+            $installer = $signedByName[$expectedName]
+            $sig = Get-AuthenticodeSignature -FilePath $installer.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Authenticode signature check failed for $($installer.Name): $($sig.Status)"
+            }
+            $dest = Join-Path "dist" $installer.Name
+            Copy-Item -Path $installer.FullName -Destination $dest -Force
+            if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+              cargo tauri signer sign --app-version $version $dest
+              if ($LASTEXITCODE -ne 0) {
+                throw "Failed to re-sign Tauri updater signature for $($installer.Name)"
+              }
+            }
+          }
 
       - name: Package Windows CLI archive and checksum
         shell: pwsh
