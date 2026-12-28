@@ -41,7 +41,7 @@ export interface QueuePanelProps {
 }
 
 export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelProps) {
-  const { snapshot, queueNext, context, play, refresh, removeFromQueue, moveInQueue } =
+  const { snapshot, queueNext, context, play, refresh, removeFromQueue, clearQueue, moveInQueue } =
     usePlayerState();
   const { selfUri, open } = useLibraryNav();
   const { avatarMap } = useLibraryPeople();
@@ -148,6 +148,13 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     },
     [removeFromQueue, removeFromJam],
   );
+  const clearAdded = useCallback(async () => {
+    if (inFlightRef.current === 0) setOrder(null);
+    const res = await clearQueue();
+    if (res === null) {
+      tell('Could not clear the queue. Try again.');
+    }
+  }, [clearQueue]);
 
   const moveSong = useCallback(
     async (song: QueuedSong, toIndex: number, before: QueuedSong | null): Promise<boolean> => {
@@ -332,6 +339,17 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
           {orderedAdded.length > 0 && (
             <Songs
               caption={isShared ? 'Next up' : 'Added by hand'}
+              action={
+                !isShared ? (
+                  <button
+                    type="button"
+                    onClick={() => void clearAdded()}
+                    className="tactile-press shrink-0 cursor-pointer rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none"
+                  >
+                    Clear queue
+                  </button>
+                ) : undefined
+              }
               list={
                 <ol
                   ref={addedListRef}
@@ -418,11 +436,28 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   );
 }
 
-function Songs({ caption, list }: { caption: ReactNode; list: ReactNode }) {
+function Songs({
+  caption,
+  action,
+  list,
+}: {
+  caption: ReactNode;
+  action?: ReactNode;
+  list: ReactNode;
+}) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="first:-mt-3">
-      <Caption id={id}>{caption}</Caption>
+      {action ? (
+        <div className="mt-4 mb-1 flex items-center justify-between gap-2 px-2">
+          <h3 id={id} className="min-w-0 truncate text-[13px] text-[var(--ink-body)]">
+            {caption}
+          </h3>
+          {action}
+        </div>
+      ) : (
+        <Caption id={id}>{caption}</Caption>
+      )}
       {list}
     </section>
   );

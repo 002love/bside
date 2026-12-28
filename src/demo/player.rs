@@ -1160,6 +1160,11 @@ impl DemoPlayer {
         self.publish().await
     }
 
+    async fn clear_queue(&self) -> PlayerSnapshot {
+        self.state.lock().await.user_queue.clear();
+        self.publish().await
+    }
+
     async fn move_in_queue(&self, req: &MoveInQueueBody) -> Result<PlayerSnapshot, PlayerError> {
         if req.before_queue_id.is_some() && req.before_track_uri.is_none() {
             return Err(PlayerError::invalid_input(
@@ -1592,7 +1597,7 @@ struct TransferBody {
 
 const PLAYER_COMMANDS: &[&str] = &[
     "play", "pause", "resume", "toggle", "next", "previous", "seek", "volume", "shuffle", "repeat",
-    "queue", "queue/all", "queue/move", "queue/remove", "transfer", "order",
+    "queue", "queue/all", "queue/clear", "queue/move", "queue/remove", "transfer", "order",
 ];
 
 fn bad_body(err: impl std::fmt::Display) -> Response {
@@ -1746,6 +1751,10 @@ async fn run_player_command(state: &InterceptState, cmd: &str, body: &[u8]) -> R
                     Err(e) => return Ok(bad_body(e)),
                 };
                 let s = player.remove_from_queue(&b.queue_id).await;
+                command_response(s.active_device_id.clone().unwrap_or_default(), s, &[])
+            }
+            "queue/clear" => {
+                let s = player.clear_queue().await;
                 command_response(s.active_device_id.clone().unwrap_or_default(), s, &[])
             }
             _ => {

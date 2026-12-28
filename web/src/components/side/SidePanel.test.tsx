@@ -29,6 +29,7 @@ const song = (id: string) => ({
 const play = vi.fn();
 const refresh = vi.fn(() => Promise.resolve(null));
 const removeFromQueue = vi.fn();
+const clearQueue = vi.fn(() => Promise.resolve({ ok: true }));
 const moveInQueue = vi.fn(() => Promise.resolve({ ok: true }));
 let player: Record<string, unknown>;
 const listenAlong = {
@@ -143,6 +144,7 @@ beforeEach(() => {
     play,
     refresh,
     removeFromQueue,
+    clearQueue,
     moveInQueue,
   };
   people = { liveFriends: [], friends: [], avatarMap: {} };
@@ -238,11 +240,23 @@ describe('the queue', () => {
 
   it('says what was added and what follows from where, and plays what is pressed', async () => {
     await render('queue');
-    expect(text()).toMatch(/^Added by handNights.*Next from golden hourMyth.*Alison/);
+    expect(text()).toMatch(/^Added by handClear queueNights.*Next from golden hourMyth.*Alison/);
     await click(button('Myth'));
     expect(play).toHaveBeenCalledWith({ track_uri: 'spotify:track:Myth' });
     await click(shown().querySelector('[role="link"]'));
     expect(open).toHaveBeenCalledWith('spotify:playlist:gold');
+  });
+
+  it('clears only user-added songs with the Clear queue button, and hides it when none are added or in a Jam', async () => {
+    await render('queue');
+    await click(button('Clear queue'));
+    expect(clearQueue).toHaveBeenCalledOnce();
+    expect(play).not.toHaveBeenCalled();
+
+    // Hidden when nothing was added by hand.
+    player = { ...player, snapshot: { queued: 0 }, queueNext: [song('Myth'), song('Alison')] };
+    await render('queue');
+    expect(button('Clear queue')).toBeUndefined();
   });
 
   it('has the plus next to every song that Spotify can keep, and plays nothing with it', async () => {
@@ -348,6 +362,7 @@ describe('the queue', () => {
     expect(text()).toContain('For everyone');
     expect(text()).toContain('Added by Maya');
     expect(text()).not.toContain('Nights');
+    expect(button('Clear queue')).toBeUndefined();
     expect(button('For everyone')).toBeUndefined();
     await rightClick(shown().querySelector('[title^="For everyone"]')!);
     expect(menu()).toEqual([

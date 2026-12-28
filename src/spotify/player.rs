@@ -1413,7 +1413,9 @@ fn queue_track_json(track: &ProvidedTrack) -> Value {
 
 fn is_among(track: &ProvidedTrack, songs: &[QueuedSong]) -> bool {
     waits_in_queue(track)
-        && songs.iter().any(|(id, uri)| *id == track.uid && *uri == track.uri)
+        && songs
+            .iter()
+            .any(|(id, uri)| *id == track.uid.trim() && *uri == track.uri)
 }
 
 /// Goes to a song that is in the queue or was already played, and leaves everything around it as it
@@ -1469,6 +1471,8 @@ pub struct QueueMove {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct QueueChange<'a> {
     pub unwanted: &'a [QueuedSong],
+    /// Drops every song that somebody put into the queue.
+    pub clear: bool,
     /// The queued songs in the order they are to have.
     pub order: &'a [QueuedSong],
     /// A move that involves upcoming songs outside the manual queue (or an optimistic queued entry
@@ -1502,16 +1506,16 @@ fn build_queue_change_json(
     change: QueueChange<'_>,
     now_ms: i64,
 ) -> Option<Value> {
-    let QueueChange { unwanted, order, move_item, new, keeps_order } = change;
-    let mut left: Vec<&ProvidedTrack> = state
-        .next_tracks
-        .iter()
-        .filter(|track| !is_among(track, unwanted))
-        .collect();
+    let QueueChange { unwanted, clear, order, move_item, new, keeps_order } = change;
     let is_queued_track = |track: &ProvidedTrack| match keeps_order {
         true => track_source(track) == TrackSource::Queue,
         false => waits_in_queue(track),
     };
+    let mut left: Vec<&ProvidedTrack> = state
+        .next_tracks
+        .iter()
+        .filter(|track| !(clear && is_queued_track(track)) && !is_among(track, unwanted))
+        .collect();
     let mut queued = left.iter().take_while(|track| is_queued_track(track)).count();
     if !order.is_empty() {
         left[..queued].sort_by_key(|track| {
@@ -2188,8 +2192,8 @@ fn check_queue(state: &PlayerState) -> Result<(), PlayerError> {
     }
 }
 
-/// Changes the queue of the active device.
-pub async fn change_queue(session: &Session, change: QueueChange<'_>) -> Result<(), PlayerError> {
+/// Changes the queue of the active device. Returns `true` if a command was sent to Spotify.
+pub async fn change_queue(session: &Session, change: QueueChange<'_>) -> Result<bool, PlayerError> {
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
@@ -2199,7 +2203,7 @@ pub async fn change_queue(session: &Session, change: QueueChange<'_>) -> Result<
     }) else {
         // An empty player has nothing in its queue either.
         if change.new.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         return Err(PlayerError::command_failed(
             "Nothing plays right now, so there is no queue yet. Play something first.",
@@ -2207,10 +2211,11 @@ pub async fn change_queue(session: &Session, change: QueueChange<'_>) -> Result<
     };
     let Some(payload) = build_queue_change_json(state, change, Utc::now().timestamp_millis())
     else {
-        return Ok(());
+        return Ok(false);
     };
     check_queue(state)?;
-    send_connect_command(session, &cluster.active_device_id, &payload).await
+    send_connect_command(session, &cluster.active_device_id, &payload).await?;
+    Ok(true)
 }
 
 pub async fn transfer(
@@ -2505,7 +2510,14 @@ mod tests {
         ]);
         let song = |name: &str| (format!("id-{name}"), format!("spotify:track:{name}"));
         let after = |unwanted: &[QueuedSong], order: &[QueuedSong], new: &[String]| {
-            let change = QueueChange { unwanted, order, move_item: None, new, keeps_order: false };
+            let change = QueueChange {
+                unwanted,
+                clear: false,
+                order,
+                move_item: None,
+                new,
+                keeps_order: false,
+            };
             let command = build_queue_change_json(&state, change, 1)?;
             assert_eq!(command["command"]["endpoint"], "set_queue");
             assert_eq!(command["command"]["queue_revision"], "123");
@@ -2565,6 +2577,39 @@ mod tests {
         assert_eq!(after(true), "a x h c");
         // Nobody keeps an order, so whoever left it there did queue it.
         assert_eq!(after(false), "a h x c");
+    }
+
+    #[test]
+    fn clearing_the_queue_drops_only_songs_added_by_hand() {
+        let mut state = state_with(&[
+            ("queue", "a"),
+            ("queue", "b"),
+            ("context", "h"),
+            ("context", "c"),
+        ]);
+        state.next_tracks[2]
+            .metadata
+            .insert("is_queued".to_string(), "true".to_string());
+        let after = |keeps_order: bool| {
+            let change = QueueChange {
+                clear: true,
+                keeps_order,
+                ..Default::default()
+            };
+            let command = build_queue_change_json(&state, change, 1)?;
+            let next = command["command"]["next_tracks"].as_array()?.iter();
+            let names = next.map(|track| track["uri"].as_str().unwrap().replace("spotify:track:", ""));
+            Some(names.collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(after(true).as_deref(), Some("h c"));
+        assert_eq!(after(false).as_deref(), Some("c"));
+
+        // Nothing queued by hand -> sends nothing.
+        let empty = state_with(&[("context", "c"), ("context", "d")]);
+        assert!(
+            build_queue_change_json(&empty, QueueChange { clear: true, ..Default::default() }, 1)
+                .is_none()
+        );
     }
 
     #[test]

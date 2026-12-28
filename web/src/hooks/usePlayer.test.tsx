@@ -510,4 +510,189 @@ describe('PlayerProvider context split', () => {
     expect(stateRenders).toBe(stateRendersBeforeSse);
     expect(latest.activeIndex).toBe(0);
   });
+
+  it('removes queued tracks optimistically without flickering back on interleaved SSE or stale responses', async () => {
+    class MockEventSource {
+      static CLOSED = 2;
+      static instances: MockEventSource[] = [];
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      private listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>();
+      constructor(public url: string) {
+        MockEventSource.instances.push(this);
+      }
+      addEventListener(type: string, cb: (event: MessageEvent<string>) => void) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type)!.add(cb);
+      }
+      emit(type: string, data: unknown) {
+        const event = { data: JSON.stringify(data) } as MessageEvent<string>;
+        this.listeners.get(type)?.forEach((cb) => cb(event));
+      }
+      close() {
+        this.readyState = MockEventSource.CLOSED;
+      }
+    }
+
+    vi.stubGlobal('EventSource', MockEventSource);
+    const makeItem = (id: string, queued = true) => ({
+      uri: `spotify:track:${id}`,
+      name: id,
+      artist_name: 'Artist',
+      album_name: null,
+      cover_url: null,
+      duration_ms: 180_000,
+      item_type: 'track',
+      ...(queued ? { queue_id: id } : {}),
+    });
+    const initialQueue = [makeItem('q1'), makeItem('q2'), makeItem('q3'), makeItem('ctx1', false)];
+    const initialSnap: PlayerSnapshot = {
+      ...PLAYING_SNAPSHOT,
+      queued: 3,
+      queue_next: initialQueue,
+    };
+
+    const pendingRemovals: Array<(value: Response) => void> = [];
+    let resolveClear!: (value: Response) => void;
+    vi.mocked(fetch).mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/api/player/queue/remove')) {
+        return new Promise<Response>((resolve) => {
+          pendingRemovals.push(resolve);
+        });
+      }
+      if (url.includes('/api/player/queue/clear')) {
+        return new Promise<Response>((resolve) => {
+          resolveClear = resolve;
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(initialSnap),
+      } as Response);
+    });
+
+    const history: string[][] = [];
+    let removeFn!: (song: { queue_id: string; track_uri: string }) => Promise<unknown>;
+    let clearFn!: () => Promise<unknown>;
+
+    function QueueConsumer() {
+      const state = usePlayerState();
+      removeFn = state.removeFromQueue;
+      clearFn = state.clearQueue;
+      history.push(state.queueNext.map((item) => item.name));
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ tickMs: 250, fallbackPollMs: 60_000 }}>
+          <QueueConsumer />
+        </PlayerProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const source = MockEventSource.instances[0];
+    expect(history.at(-1)).toEqual(['q1', 'q2', 'q3', 'ctx1']);
+
+    // Rapidly delete q1 then q2 before either HTTP call resolves.
+    let p1!: Promise<unknown>;
+    let p2!: Promise<unknown>;
+    await act(async () => {
+      p1 = removeFn({ queue_id: 'q1', track_uri: 'spotify:track:q1' });
+      p2 = removeFn({ queue_id: 'q2', track_uri: 'spotify:track:q2' });
+    });
+    expect(history.at(-1)).toEqual(['q3', 'ctx1']);
+
+    // Interleaved SSE from removal #1 still contains q2 — q2 must NOT flicker back.
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        queued: 2,
+        queue_next: [makeItem('q2'), makeItem('q3'), makeItem('ctx1', false)],
+        updated_at_ms: 1_700_000_001_000,
+      });
+    });
+    expect(history.at(-1)).toEqual(['q3', 'ctx1']);
+
+    // Removal #2 resolves with a stale snapshot that still contained q1 (out-of-order server race):
+    // neither q1 nor q2 may flicker back.
+    await act(async () => {
+      pendingRemovals[1]({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            device_id: 'dev-1',
+            player: {
+              ...PLAYING_SNAPSHOT,
+              queued: 2,
+              queue_next: [makeItem('q1'), makeItem('q3'), makeItem('ctx1', false)],
+              updated_at_ms: 1_700_000_000_500,
+            },
+          }),
+      } as Response);
+      pendingRemovals[0]({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            device_id: 'dev-1',
+            player: {
+              ...PLAYING_SNAPSHOT,
+              queued: 1,
+              queue_next: [makeItem('q3'), makeItem('ctx1', false)],
+              updated_at_ms: 1_700_000_002_000,
+            },
+          }),
+      } as Response);
+      await Promise.all([p1, p2]);
+    });
+    expect(history.at(-1)).toEqual(['q3', 'ctx1']);
+
+    // Clear queue drops the remaining manual song immediately while keeping ctx1,
+    // and ignores a stale SSE snapshot that still has q3.
+    let pClear!: Promise<unknown>;
+    await act(async () => {
+      pClear = clearFn();
+    });
+    expect(history.at(-1)).toEqual(['ctx1']);
+
+    await act(async () => {
+      source.emit('player', {
+        ...PLAYING_SNAPSHOT,
+        queued: 1,
+        queue_next: [makeItem('q3'), makeItem('ctx1', false)],
+        updated_at_ms: 1_700_000_003_000,
+      });
+    });
+    expect(history.at(-1)).toEqual(['ctx1']);
+
+    await act(async () => {
+      resolveClear({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            device_id: 'dev-1',
+            player: {
+              ...PLAYING_SNAPSHOT,
+              queued: 0,
+              queue_next: [makeItem('ctx1', false)],
+              updated_at_ms: 1_700_000_004_000,
+            },
+          }),
+      } as Response);
+      await pClear;
+    });
+    expect(history.at(-1)).toEqual(['ctx1']);
+  });
 });

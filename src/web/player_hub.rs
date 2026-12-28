@@ -41,12 +41,14 @@ pub struct PlayerHub {
     /// What Spotify said about Smart Shuffle, by playlist, and until when a no is good enough. A
     /// playlist can be too short for it today.
     smart_shuffles: Mutex<HashMap<String, (SmartShuffle, Instant)>>,
-    /// Held while the queue is read and written, and says when that happened last.
-    queue_changed: tokio::sync::Mutex<Option<Instant>>,
+    /// Held while the queue is read and written, and tracks the latest flushed removal generation.
+    queue_changed: tokio::sync::Mutex<QueueChanged>,
     /// When a player was last told something.
     told_at: Mutex<Option<Instant>>,
     /// Songs that were just taken out of the queue. Spotify may show them for a moment longer.
-    unwanted: Mutex<Vec<(QueuedSong, Instant)>>,
+    unwanted: Mutex<UnwantedQueue>,
+    /// The manual queue was just cleared, until Spotify confirms it or somebody adds a song.
+    clear_queue: Mutex<(u64, Option<ClearQueue>)>,
     /// The order somebody just dragged the queue into, until Spotify shows it too.
     queue_order: Mutex<(u64, Option<QueueOrder>)>,
     /// The order a playlist plays in while that is not the one it has.
@@ -54,6 +56,25 @@ pub struct PlayerHub {
     /// The player needs other songs in its queue to keep to it.
     order_due: Notify,
     offline: bool,
+}
+
+#[derive(Default)]
+struct QueueChanged {
+    at: Option<Instant>,
+    flushed_unwanted_rev: u64,
+}
+
+#[derive(Default)]
+struct UnwantedQueue {
+    revision: u64,
+    songs: Vec<(QueuedSong, Instant)>,
+}
+
+#[derive(Clone, Copy)]
+struct ClearQueue {
+    version: u64,
+    at: Instant,
+    sent: bool,
 }
 
 #[derive(Clone)]
@@ -104,6 +125,7 @@ impl PlayerHub {
             queue_changed: tokio::sync::Mutex::default(),
             told_at: Mutex::default(),
             unwanted: Mutex::default(),
+            clear_queue: Mutex::default(),
             queue_order: Mutex::default(),
             play_order: Mutex::default(),
             order_due: Notify::new(),
@@ -228,21 +250,23 @@ impl PlayerHub {
                 snapshot.playback_speed = s.playback.playback_speed;
             }
         }
-        self.reconcile_queue_order(&mut snapshot);
-        let unwanted = self.unwanted_songs();
-        if !unwanted.is_empty() {
-            leave_out(&mut snapshot, &unwanted);
-        }
         {
             let mut guard = self.latest.write().await;
+            if !self.reconcile_clear_queue(&mut snapshot) {
+                self.reconcile_queue_order(&mut snapshot);
+                let unwanted = self.unwanted_songs();
+                if !unwanted.is_empty() {
+                    leave_out(&mut snapshot, &unwanted);
+                }
+            }
             self.add_smart_shuffle(&mut snapshot);
             if self.with_crossfade(|crossfade| crossfade.observe(&mut snapshot)) {
                 self.crossfade_surprise.notify_one();
             }
             *guard = snapshot.clone();
+            let _ = self.confirmed.send(snapshot.clone());
+            let _ = self.tx.send(snapshot);
         }
-        let _ = self.confirmed.send(snapshot.clone());
-        let _ = self.tx.send(snapshot);
     }
 
     fn with_crossfade<T>(&self, work: impl FnOnce(&mut Crossfade) -> T) -> T {
@@ -335,12 +359,10 @@ impl PlayerHub {
         mutator: impl FnOnce(&mut PlayerSnapshot, i64),
     ) -> PlayerSnapshot {
         let now_ms = Utc::now().timestamp_millis();
-        let next = {
-            let mut guard = self.latest.write().await;
-            mutator(&mut guard, now_ms);
-            guard.updated_at_ms = now_ms;
-            guard.clone()
-        };
+        let mut guard = self.latest.write().await;
+        mutator(&mut guard, now_ms);
+        guard.updated_at_ms = now_ms;
+        let next = guard.clone();
         let _ = self.tx.send(next.clone());
         next
     }
@@ -357,7 +379,11 @@ impl PlayerHub {
         if cleared {
             self.with_crossfade(|crossfade| *crossfade = Crossfade::default());
             self.lock_smart_shuffles().clear();
-            self.lock_unwanted().clear();
+            {
+                let mut unwanted = self.lock_unwanted();
+                unwanted.songs.clear();
+            }
+            self.lock_clear_queue().1 = None;
             self.lock_queue_order().1 = None;
             self.publish(PlayerSnapshot::default()).await;
         }
@@ -577,7 +603,7 @@ impl PlayerHub {
             return Ok(());
         };
         let mut changed = self.queue_changed.lock().await;
-        if let Some(at) = *changed {
+        if let Some(at) = changed.at {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
         let (now, queue, next) = loop {
@@ -608,7 +634,7 @@ impl PlayerHub {
         };
         match next {
             Ok(over) => {
-                *changed = Some(Instant::now());
+                changed.at = Some(Instant::now());
                 queue.hand_over(&session, &over).await
             }
             Err(right_song) => {
@@ -676,7 +702,7 @@ impl PlayerHub {
         if !is_needed(&said, &queue, &over) {
             return Ok(());
         }
-        *changed = Some(Instant::now());
+        changed.at = Some(Instant::now());
         queue.hand_over(session, &over).await
     }
 
@@ -1028,6 +1054,7 @@ impl PlayerHub {
         let is_song = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
         if is_active && is_song && self.keeps_order() {
             // At the end of the queue it would only come after the songs that are there for the order.
+            self.cancel_clear_queue();
             match self.change_queue(&session, &[uri.to_string()]).await {
                 Err(err) if err.code == PlayerErrorCode::Refused => {}
                 result => {
@@ -1036,8 +1063,15 @@ impl PlayerHub {
                 }
             }
         }
+        let mut changed = self.queue_changed.lock().await;
+        if self.has_active_clear_queue()
+            && let Some(at) = changed.at
+        {
+            tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
+        }
+        self.cancel_clear_queue();
         spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
-        *self.queue_changed.lock().await = Some(Instant::now());
+        changed.at = Some(Instant::now());
         self.clear_promote_plan();
         Ok((uri.to_string(), target_device_id, self.snapshot().await))
     }
@@ -1050,17 +1084,21 @@ impl PlayerHub {
     ) -> Result<PlayerSnapshot, PlayerError> {
         let session = self.resolve_session_only().await?;
         let song: QueuedSong = (queue_id.to_string(), track_uri.to_string());
-        self.lock_unwanted().push((song.clone(), Instant::now()));
-        self.prune_promote_plan(&song);
+        let target_rev = self.add_unwanted(std::iter::once(song.clone()));
+        self.prune_queue_order(&song);
         let before = self.snapshot().await;
         let place = before.queued().iter().position(|item| is_queued_as(item, &song));
-        let shown = self
-            .update_optimistic(|snap, _| leave_out(snap, std::slice::from_ref(&song)))
+        self.update_optimistic(|snap, _| leave_out(snap, std::slice::from_ref(&song)))
             .await;
-        let Err(err) = self.change_queue(&session, &[]).await else {
-            return Ok(shown);
+        let Err(err) = self
+            .change_queue_with_move(&session, &[], None, None, false, Some(target_rev))
+            .await
+        else {
+            return Ok(self.snapshot().await);
         };
-        self.lock_unwanted().retain(|(unwanted, _)| *unwanted != song);
+        self.lock_unwanted()
+            .songs
+            .retain(|(unwanted, _)| *unwanted != song);
         if let Some(place) = place {
             let item = before.queue_next[place].clone();
             self.update_optimistic(|snap, _| {
@@ -1072,6 +1110,72 @@ impl PlayerHub {
             .await;
         }
         Err(err)
+    }
+
+    /// Takes out every song that somebody added to the queue, leaving what follows from the
+    /// playlist or album untouched.
+    pub async fn clear_queue(&self) -> Result<PlayerSnapshot, PlayerError> {
+        let session = self.resolve_session_only().await?;
+        let before = self.snapshot().await;
+        let known_queued = queued_songs(&before);
+        let target_rev = self.add_unwanted(known_queued.iter().cloned());
+        self.lock_queue_order().1 = None;
+        let version = {
+            let mut guard = self.lock_clear_queue();
+            guard.0 += 1;
+            let version = guard.0;
+            guard.1 = Some(ClearQueue {
+                version,
+                at: Instant::now(),
+                sent: false,
+            });
+            version
+        };
+        self.update_optimistic(|snap, _| clear_queued(snap)).await;
+        match self
+            .change_queue_with_move(&session, &[], None, None, true, Some(target_rev))
+            .await
+        {
+            Ok(()) => {
+                {
+                    let mut guard = self.lock_clear_queue();
+                    if let Some(clear) = guard.1.as_mut()
+                        && clear.version == version
+                    {
+                        clear.sent = true;
+                    }
+                }
+                Ok(self.snapshot().await)
+            }
+            Err(err) => {
+                let should_revert = {
+                    let mut guard = self.lock_clear_queue();
+                    if guard.1.as_ref().is_some_and(|c| c.version == version) {
+                        guard.1 = None;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if should_revert {
+                    self.lock_unwanted()
+                        .songs
+                        .retain(|(unwanted, _)| !known_queued.contains(unwanted));
+                    let restored: Vec<PlayerQueueItem> = before.queued().to_vec();
+                    let restored_count = before.queued;
+                    if !restored.is_empty() {
+                        self.update_optimistic(|snap, _| {
+                            if snap.queued == 0 {
+                                snap.queue_next.splice(0..0, restored);
+                                snap.queued = restored_count;
+                            }
+                        })
+                        .await;
+                    }
+                }
+                Err(err)
+            }
+        }
     }
 
     /// Moves a song in the manual queue in front of `before`, or to the end of it for `None`.
@@ -1117,18 +1221,22 @@ impl PlayerHub {
             });
             (version, prev)
         };
-        let shown = self
-            .update_optimistic(|snap, _| reorder_queued(snap, &new_order))
+        self.update_optimistic(|snap, _| reorder_queued(snap, &new_order))
             .await;
-        match self.change_queue_with_move(&session, &[], Some(&new_order), None).await {
+        match self
+            .change_queue_with_move(&session, &[], Some(&new_order), None, false, None)
+            .await
+        {
             Ok(()) => {
-                let mut guard = self.lock_queue_order();
-                if let Some(planned) = guard.1.as_mut()
-                    && planned.version == version
                 {
-                    planned.sent = true;
+                    let mut guard = self.lock_queue_order();
+                    if let Some(planned) = guard.1.as_mut()
+                        && planned.version == version
+                    {
+                        planned.sent = true;
+                    }
                 }
-                Ok(shown)
+                Ok(self.snapshot().await)
             }
             Err(err) => {
                 let should_revert = {
@@ -1285,21 +1393,26 @@ impl PlayerHub {
             });
             (version, prev)
         };
-        let shown = self
-            .update_optimistic(|snap, _| {
-                snap.queue_next = next_items;
-                snap.queued = new_queued;
-            })
-            .await;
-        match self.change_queue_with_move(&session, &[], None, Some(&mv)).await {
+        self.cancel_clear_queue();
+        self.update_optimistic(|snap, _| {
+            snap.queue_next = next_items;
+            snap.queued = new_queued;
+        })
+        .await;
+        match self
+            .change_queue_with_move(&session, &[], None, Some(&mv), false, None)
+            .await
+        {
             Ok(()) => {
-                let mut guard = self.lock_queue_order();
-                if let Some(planned) = guard.1.as_mut()
-                    && planned.version == version
                 {
-                    planned.sent = true;
+                    let mut guard = self.lock_queue_order();
+                    if let Some(planned) = guard.1.as_mut()
+                        && planned.version == version
+                    {
+                        planned.sent = true;
+                    }
                 }
-                Ok(shown)
+                Ok(self.snapshot().await)
             }
             Err(err) => {
                 let should_revert = {
@@ -1326,6 +1439,7 @@ impl PlayerHub {
     /// Puts several songs into the queue at once, behind what is there already.
     pub async fn queue_songs(&self, uris: &[String]) -> Result<PlayerSnapshot, PlayerError> {
         let session = self.resolve_session_only().await?;
+        self.cancel_clear_queue();
         self.change_queue(&session, uris).await?;
         self.clear_promote_plan();
         Ok(self.snapshot().await)
@@ -1334,7 +1448,8 @@ impl PlayerHub {
     /// One change after the other, and each one with all the songs that are unwanted or moved by
     /// then: otherwise the second of two quick ones would undo the first.
     async fn change_queue(&self, session: &Session, new: &[String]) -> Result<(), PlayerError> {
-        self.change_queue_with_move(session, new, None, None).await
+        self.change_queue_with_move(session, new, None, None, false, None)
+            .await
     }
 
     async fn change_queue_with_move(
@@ -1343,9 +1458,19 @@ impl PlayerHub {
         new: &[String],
         explicit_order: Option<&[QueuedSong]>,
         move_item: Option<&QueueMove>,
+        clear: bool,
+        target_unwanted_rev: Option<u64>,
     ) -> Result<(), PlayerError> {
         let mut changed = self.queue_changed.lock().await;
-        if let Some(at) = *changed {
+        if new.is_empty()
+            && explicit_order.is_none()
+            && move_item.is_none()
+            && !clear
+            && target_unwanted_rev.is_some_and(|rev| changed.flushed_unwanted_rev >= rev)
+        {
+            return Ok(());
+        }
+        if let Some(at) = changed.at {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
         let wanted = self.wanted_order();
@@ -1353,15 +1478,20 @@ impl PlayerHub {
             Some(explicit) if wanted.is_empty() => explicit,
             _ => &wanted,
         };
+        let (flush_rev, unwanted) = self.unwanted_snapshot(true);
         let change = QueueChange {
-            unwanted: &self.unwanted_songs(),
+            unwanted: &unwanted,
+            clear,
             order,
             move_item,
             new,
             keeps_order: self.keeps_order(),
         };
-        spotify_player::change_queue(session, change).await?;
-        *changed = Some(Instant::now());
+        let sent = spotify_player::change_queue(session, change).await?;
+        if sent {
+            changed.at = Some(Instant::now());
+        }
+        changed.flushed_unwanted_rev = changed.flushed_unwanted_rev.max(flush_rev);
         Ok(())
     }
 
@@ -1372,35 +1502,113 @@ impl PlayerHub {
         }
     }
 
-    fn prune_promote_plan(&self, song: &QueuedSong) {
+    fn prune_queue_order(&self, song: &QueuedSong) {
         let mut guard = self.lock_queue_order();
-        if let Some(planned) = guard.1.as_mut()
-            && let QueuePlan::Promote {
-                expected_queued_uris,
-                queue_next,
-                queued,
-                ..
-            } = &mut planned.plan
-            && let Some(pos) = queue_next.iter().position(|item| is_queued_as(item, song))
-        {
-            queue_next.remove(pos);
-            if pos < *queued {
-                *queued = queued.saturating_sub(1);
-                if pos < expected_queued_uris.len() {
-                    expected_queued_uris.remove(pos);
+        let mut drop_plan = false;
+        if let Some(planned) = guard.1.as_mut() {
+            match &mut planned.plan {
+                QueuePlan::Promote {
+                    expected_queued_uris,
+                    queue_next,
+                    queued,
+                    ..
+                } => {
+                    if let Some(pos) = queue_next.iter().position(|item| is_queued_as(item, song)) {
+                        queue_next.remove(pos);
+                        if pos < *queued {
+                            *queued = queued.saturating_sub(1);
+                            if pos < expected_queued_uris.len() {
+                                expected_queued_uris.remove(pos);
+                            }
+                        }
+                    }
+                }
+                QueuePlan::Reorder(order) => {
+                    order.retain(|item| item != song);
+                    if order.is_empty() {
+                        drop_plan = true;
+                    }
                 }
             }
         }
+        if drop_plan {
+            guard.1 = None;
+        }
     }
 
-    fn lock_unwanted(&self) -> std::sync::MutexGuard<'_, Vec<(QueuedSong, Instant)>> {
+    fn lock_unwanted(&self) -> std::sync::MutexGuard<'_, UnwantedQueue> {
         self.unwanted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn unwanted_songs(&self) -> Vec<QueuedSong> {
+    fn add_unwanted(&self, songs: impl IntoIterator<Item = QueuedSong>) -> u64 {
         let mut unwanted = self.lock_unwanted();
-        unwanted.retain(|(_, at)| at.elapsed() < UNWANTED_FOR);
-        unwanted.iter().map(|(song, _)| song.clone()).collect()
+        let now = Instant::now();
+        unwanted.revision += 1;
+        for song in songs {
+            if let Some((_, at)) = unwanted.songs.iter_mut().find(|(existing, _)| *existing == song) {
+                *at = now;
+            } else {
+                unwanted.songs.push((song, now));
+            }
+        }
+        unwanted.revision
+    }
+
+    fn unwanted_snapshot(&self, refresh_ttl: bool) -> (u64, Vec<QueuedSong>) {
+        let mut unwanted = self.lock_unwanted();
+        let now = Instant::now();
+        unwanted
+            .songs
+            .retain(|(_, at)| now.saturating_duration_since(*at) < UNWANTED_FOR);
+        if refresh_ttl {
+            for (_, at) in &mut unwanted.songs {
+                *at = now;
+            }
+        }
+        let songs = unwanted.songs.iter().map(|(song, _)| song.clone()).collect();
+        (unwanted.revision, songs)
+    }
+
+    fn unwanted_songs(&self) -> Vec<QueuedSong> {
+        self.unwanted_snapshot(false).1
+    }
+
+    fn lock_clear_queue(&self) -> std::sync::MutexGuard<'_, (u64, Option<ClearQueue>)> {
+        self.clear_queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cancel_clear_queue(&self) {
+        self.lock_clear_queue().1 = None;
+    }
+
+    fn has_active_clear_queue(&self) -> bool {
+        let mut guard = self.lock_clear_queue();
+        if guard
+            .1
+            .is_some_and(|clear| clear.at.elapsed() >= UNWANTED_FOR)
+        {
+            guard.1 = None;
+        }
+        guard.1.is_some()
+    }
+
+    fn reconcile_clear_queue(&self, snapshot: &mut PlayerSnapshot) -> bool {
+        let mut guard = self.lock_clear_queue();
+        let Some(clear) = guard.1 else {
+            return false;
+        };
+        if clear.at.elapsed() >= UNWANTED_FOR {
+            guard.1 = None;
+            return false;
+        }
+        if clear.sent && snapshot.queued == 0 {
+            guard.1 = None;
+            return false;
+        }
+        clear_queued(snapshot);
+        true
     }
 
     fn lock_queue_order(&self) -> std::sync::MutexGuard<'_, (u64, Option<QueueOrder>)> {
@@ -1583,6 +1791,12 @@ fn leave_out(snapshot: &mut PlayerSnapshot, songs: &[QueuedSong]) {
     let gone = snapshot.queued().iter().filter(|item| is_out(item)).count();
     snapshot.queue_next.retain(|item| !is_out(item));
     snapshot.queued -= gone;
+}
+
+fn clear_queued(snapshot: &mut PlayerSnapshot) {
+    let gone = snapshot.queued.min(snapshot.queue_next.len());
+    snapshot.queue_next.drain(..gone);
+    snapshot.queued = 0;
 }
 
 /// A player that was restarted is paused while Spotify still says that it plays, and refuses to
@@ -2340,7 +2554,7 @@ mod tests {
         };
         hub.publish(with_queue(&["a", "b"])).await;
         let song = ("a".to_string(), "spotify:track:twice".to_string());
-        hub.lock_unwanted().push((song, Instant::now()));
+        hub.add_unwanted(std::iter::once(song));
         // The news from before the change is still on its way.
         hub.publish(with_queue(&["a", "b"])).await;
         assert_eq!(ids().await, ("b".to_string(), 2));
@@ -2349,6 +2563,49 @@ mod tests {
         let refused = hub.remove_from_queue("b", "spotify:track:twice").await;
         assert_eq!(refused.unwrap_err().code, PlayerErrorCode::Unauthenticated);
         assert_eq!(ids().await, ("b".to_string(), 2));
+    }
+
+    #[tokio::test]
+    async fn clearing_the_queue_keeps_manual_songs_hidden_until_spotify_confirms() {
+        let hub = PlayerHub::new(false);
+        let with_queue = |ids: &[&str]| {
+            let mut snapshot = fades_in(0);
+            let queued = ids.iter().map(|id| PlayerQueueItem {
+                uri: format!("spotify:track:{id}"),
+                queue_id: Some((*id).to_string()),
+                ..Default::default()
+            });
+            snapshot.queue_next.splice(0..0, queued);
+            snapshot.queued = ids.len();
+            snapshot
+        };
+        hub.publish(with_queue(&["a", "b"])).await;
+        assert_eq!(hub.snapshot().await.queued, 2);
+
+        // Without Spotify nothing can be cleared.
+        let refused = hub.clear_queue().await;
+        assert_eq!(refused.unwrap_err().code, PlayerErrorCode::Unauthenticated);
+        assert_eq!(hub.snapshot().await.queued, 2);
+
+        // While clear_queue is pending, stale snapshots still have their manual queue stripped
+        // while keeping the upcoming playlist song intact.
+        hub.lock_clear_queue().1 = Some(ClearQueue {
+            version: 1,
+            at: Instant::now(),
+            sent: false,
+        });
+        hub.publish(with_queue(&["a", "b"])).await;
+        let snap = hub.snapshot().await;
+        assert_eq!(snap.queued, 0);
+        assert_eq!(snap.queue_next.len(), 1);
+        assert_eq!(snap.queue_next[0].uri, "spotify:track:1");
+
+        // Once sent and Spotify confirms queued == 0, the override clears and later songs show.
+        hub.lock_clear_queue().1.as_mut().unwrap().sent = true;
+        hub.publish(with_queue(&[])).await;
+        assert!(hub.lock_clear_queue().1.is_none());
+        hub.publish(with_queue(&["c"])).await;
+        assert_eq!(hub.snapshot().await.queued, 1);
     }
 
     #[tokio::test]

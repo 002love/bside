@@ -994,6 +994,12 @@ async fn a_whole_album_goes_into_the_queue_and_its_songs_out_again() {
     assert_eq!(promoted["player"]["queue_next"][0]["uri"], ctx_track["uri"]);
     assert!(promoted["player"]["queue_next"][0]["queue_id"].is_string());
 
+    // Clearing the queue removes every song added by hand while keeping upcoming context songs.
+    let (status, cleared) = post(&app, "/api/player/queue/clear", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["player"]["queued"], 0);
+    assert!(!cleared["player"]["queue_next"].as_array().unwrap().is_empty());
+
     let nothing = json!({ "uri": "spotify:album:nothing" });
     let (status, _) = post(&app, "/api/player/queue/all", nothing).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
