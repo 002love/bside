@@ -813,10 +813,16 @@
 }
 
 .lyrics-record-disc {
+  --center-x: var(--disc-x);
   width: var(--disc);
   height: var(--disc);
-  transform: translate(calc(var(--disc-x) - 50%), calc(var(--disc-y) - 50%));
+  transform: translate(calc(var(--center-x) - 50%), calc(var(--disc-y) - 50%));
   transition: transform 1100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Text-only and portrait layouts can put part of the label beyond the right edge. */
+.lyrics-record-disc:has(.record-initials) {
+  --center-x: min(var(--disc-x), 100cqw - var(--face) * 0.34);
 }
 
 .lyrics-record-vinyl {
@@ -854,6 +860,15 @@
 
 .lyrics-record-spin {
   animation: bsideOrbitCw 14s linear infinite;
+}
+
+/* A name stays upright and unobstructed, including when a photo fails to load. */
+.record-label:has(.record-initials) {
+  animation: none;
+}
+
+.record-label:has(.record-initials) + .record-spindle {
+  display: none;
 }
 
 .lyrics-record-words {

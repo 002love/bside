@@ -121,10 +121,10 @@ export const LiveCard = memo(function LiveCard({
             now={now}
           />
           <div className="absolute inset-[29.6%] rounded-full bg-[#0d0d11]" />
-          <div className="record-label-spin absolute inset-[31%] overflow-hidden rounded-full">
+          <div className="record-label record-label-spin absolute inset-[31%] overflow-hidden rounded-full">
             <AvatarPicture name={friend.user_name} imageUrl={avatarUrl} onRecord />
           </div>
-          <div className="absolute inset-[48.4%] rounded-full bg-[var(--bg-canvas)]" />
+          <div className="record-spindle absolute inset-[48.4%] rounded-full bg-[var(--bg-canvas)]" />
         </div>
         <div className="absolute inset-y-0 left-0 aspect-square">
           <PlayableCover
