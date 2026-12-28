@@ -319,6 +319,7 @@ pub struct SoloistManager {
     /// Serializes lifecycle transitions (`save_key`, `remove_key`, `update_settings`, `re_pair`, `shutdown`).
     lifecycle: Mutex<()>,
     quality_poke: Arc<Notify>,
+    sleep_or_wake: watch::Sender<()>,
     retry_pair: Notify,
     /// What to go on with after a restart.
     interrupted: std::sync::Mutex<Option<Interrupted>>,
@@ -409,6 +410,7 @@ impl SoloistManager {
             runtime: Mutex::default(),
             lifecycle: Mutex::new(()),
             quality_poke: Arc::new(Notify::new()),
+            sleep_or_wake: watch::channel(()).0,
             retry_pair: Notify::new(),
             interrupted: std::sync::Mutex::default(),
             reclaim_on_start: AtomicBool::new(false),
@@ -437,6 +439,12 @@ impl SoloistManager {
 
     pub fn client(&self) -> LocalClient {
         self.client.clone()
+    }
+
+    /// Only the running local player should pause. Never send a command to another
+    /// Spotify Connect device, or replay a sleep event on the next launch.
+    pub fn on_sleep_or_wake(&self) {
+        self.sleep_or_wake.send_replace(());
     }
 
     pub async fn snapshot(&self) -> SoloistStateSnapshot {
@@ -474,7 +482,9 @@ impl SoloistManager {
             return;
         }
         let snap = self.snapshot().await;
-        if snap.playback.is_idle() {
+        let idle_volume = matches!(cmd, MediaCommand::SetVolume(_))
+            && snap.phase == SoloistPhase::Ready && snap.playback.logged_in;
+        if snap.playback.is_idle() && !idle_volume {
             return;
         }
 
@@ -847,6 +857,10 @@ impl SoloistManager {
         self: &Arc<Self>,
         patch: SoloistSettingsPatch,
     ) -> Result<SoloistStateSnapshot> {
+        ensure!(
+            patch.initial_volume.is_none_or(|v| v <= 100),
+            "Initial volume must be between 0 and 100"
+        );
         let _guard = self.lifecycle.lock().await;
         let (prev, next, has_key, supported, attach_eq, retry) = {
             let mut s = self.state.write().await;
@@ -884,7 +898,7 @@ impl SoloistManager {
                 s.settings.exclusive = exclusive;
             }
             if let Some(vol) = patch.initial_volume {
-                s.settings.initial_volume = vol.min(100);
+                s.settings.initial_volume = vol;
             }
             if let Some(limit) = patch.cache_limit_mb
                 && CACHE_LIMITS_MB.contains(&limit)
@@ -1241,12 +1255,17 @@ impl SoloistManager {
     }
 
     async fn finish_starting(&self) {
-        self.mutate(|s| {
+        let snap = self.mutate(|s| {
             if s.playback.logged_in && s.phase == SoloistPhase::Starting {
                 s.phase = SoloistPhase::Ready;
             }
         })
         .await;
+        // The device ID can arrive after the initial state, with no further
+        // playback event until Play. Make the volume available immediately.
+        if snap.phase == SoloistPhase::Ready {
+            self.push_to_player_hub(&snap).await;
+        }
     }
 
     async fn mutate(&self, f: impl FnOnce(&mut SoloistStateSnapshot)) -> SoloistStateSnapshot {
@@ -1454,17 +1473,14 @@ impl SoloistManager {
         false
     }
 
-    /// The next start is as loud as this one was at the end.
-    async fn keep_volume(&self) {
+    async fn keep_volume(&self, volume: u8) {
         let settings = {
             let mut state = self.state.write().await;
-            match state.playback.volume_percent {
-                Some(volume) if volume != state.settings.initial_volume => {
-                    state.settings.initial_volume = volume;
-                    state.settings.clone()
-                }
-                _ => return,
+            if volume == state.settings.initial_volume {
+                return;
             }
+            state.settings.initial_volume = volume;
+            state.settings.clone()
         };
         let db_path = self.db_path.clone();
         let _ = tokio::task::spawn_blocking(move || save_settings(&db_path, &settings)).await;
@@ -1882,6 +1898,7 @@ impl SoloistManager {
         let mut logged_in = false;
         let mut active = false;
         let mut player_idle = true;
+        let mut volume_for_restart = None;
         let mut claim_spawned = false;
         let mut needs_pairing = false;
         let mut waiting_for_id = None;
@@ -1915,6 +1932,8 @@ impl SoloistManager {
         let mut device_poll = tokio::time::interval(Duration::from_millis(500));
         device_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let quality_poke = Arc::clone(&self.quality_poke);
+        let mut power = self.sleep_or_wake.subscribe();
+        let mut check_after_wake = None;
 
         // A failed PipeWire graph needs a fresh child on the ordinary output.
         // On macOS dropping the tap restores the original output by itself.
@@ -1975,6 +1994,12 @@ impl SoloistManager {
             }
             tokio::select! {
                 _ = stopped.changed() => break Ok(ChildOutcome::Stopped),
+                _ = power.changed() => {
+                    if logged_in {
+                        check_after_wake = (!active).then(Instant::now);
+                        reconnected |= protocol::pause_for_sleep(&mut socket, port, active).await?;
+                    }
+                }
                 _ = &mut monitor_audio => break Ok(ChildOutcome::Restart),
                 saved = async { saving_quality.as_mut().expect("checked").await }, if saving_quality.is_some() => {
                     saving_quality = None;
@@ -2108,14 +2133,15 @@ impl SoloistManager {
                         let will_reclaim =
                             known_device_id.is_some() && self.has_pending_reclaim();
 
+                        let mut reached_maximum = false;
                         let snap = self.mutate(|s| {
+                            let before = s.playback.volume_percent.unwrap_or(settings.initial_volume);
                             s.playback.apply_event(&ev, now);
+                            reached_maximum = before < 100 && s.playback.volume_percent == Some(100);
                             if let Some(log) = heard.take_if(|log| s.playback.is_playing_uri(&log.uri)) {
                                 s.playback.hear(&log);
                             }
-                            if let Some(is_active) = ev["is_active"].as_bool() {
-                                active = is_active;
-                            }
+                            active = s.playback.is_active;
                             if kind == "auth_state" {
                                 let auth = ev["logged_in"].as_bool().unwrap_or(false);
                                 if auth && !logged_in {
@@ -2169,6 +2195,22 @@ impl SoloistManager {
                         }).await;
 
                         self.client.set_active(active);
+
+                        if let Some(level) = protocol::volume_to_remember(&ev) {
+                            volume_for_restart = Some(level);
+                        }
+                        if reached_maximum {
+                            self.note(&format!("Soloist reported 100% volume ({kind}, active={active})."));
+                        }
+
+                        // The player may have become active during sleep. Only act on
+                        // the immediate response, never on a later manual Play.
+                        if kind == "playback_state"
+                            && check_after_wake.take().is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                            && snap.playback.is_active && snap.playback.is_playing
+                        {
+                            reconnected |= protocol::send_reconnecting(&mut socket, port, json!({"command": "pause"})).await?;
+                        }
 
                         if became_logged_in {
                             needs_pairing = false;
@@ -2256,7 +2298,9 @@ impl SoloistManager {
             task.abort();
         }
         self.client.clear();
-        self.keep_volume().await;
+        if let Some(volume) = volume_for_restart {
+            self.keep_volume(volume).await;
+        }
         if active && matches!(child.try_wait(), Ok(None)) {
             // Otherwise Spotify shows a player that is not there any more for a while.
             let _ = tokio::time::timeout(
@@ -3357,6 +3401,65 @@ mod tests {
             }
         });
         (port, commands, handle)
+    }
+
+    #[tokio::test]
+    async fn local_volume_before_play_and_one_press_to_pause_after_wake() {
+        let (port, commands, server) = spawn_mock_activate_server().await;
+        let (dir, manager) = turned_off_with_a_key();
+        let hub = PlayerHub::new(false);
+        hub.set_session(Some(Session::new(Default::default(), None))).await;
+        hub.attach_soloist(manager.clone()).await;
+        manager.client.set_port(Some(port));
+        manager.client.set_device_id(Some("id".to_string()));
+        manager.mutate(|s| {
+            s.phase = SoloistPhase::Ready;
+            s.playback.logged_in = true;
+            s.playback.volume_percent = Some(61);
+        }).await;
+        let paused = PlayerSnapshot {
+            connected: true,
+            is_paused: true,
+            track: Some(crate::spotify::PlayerTrack {
+                uri: "spotify:track:1".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        hub.publish(paused.clone()).await;
+        let ready = hub.snapshot().await;
+        assert!(ready.active_device_id.is_none());
+        assert!(ready.devices[0].supports_volume);
+        assert_eq!(ready.devices[0].volume_percent, 61);
+        let (_, target, quieter) = hub.set_volume(22, None).await.unwrap();
+        assert_eq!(target, "id");
+        assert_eq!(quieter.devices[0].volume_percent, 22);
+        assert!(!quieter.is_playing);
+
+        manager.client.set_active(true);
+        manager.mutate(|s| {
+            s.playback.is_active = true;
+            s.playback.is_playing = true;
+            s.playback.status = "playing".to_string();
+            s.playback.track_uri = Some("spotify:track:1".to_string());
+        }).await;
+        // The dock still shows Play. The first click must stop the sound.
+        assert_eq!(hub.toggle(None).await.unwrap().0, "paused");
+        assert_eq!(*commands.lock().unwrap(), ["set_volume", "pause"]);
+
+        // An older Connect report must not overwrite local playback in either direction.
+        hub.publish(paused.clone()).await;
+        let playing = hub.snapshot().await;
+        assert!(playing.is_playing && !playing.is_paused);
+        manager.mutate(|s| {
+            s.playback.is_playing = false;
+            s.playback.is_paused = true;
+            s.playback.status = "paused".to_string();
+        }).await;
+        hub.publish(playing).await;
+        assert!(!hub.snapshot().await.is_playing);
+        server.abort();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn mock_player_device(id: &str, is_active: bool) -> crate::spotify::PlayerDevice {

@@ -509,7 +509,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
       try {
         const res = await executor();
-        if (isPlayerSnapshot(res.player)) {
+        if (actionSeqRef.current === seq && isPlayerSnapshot(res.player)) {
           applySnapshot(res.player);
         }
         return res;

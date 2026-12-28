@@ -483,6 +483,22 @@ export const PlayerBar = memo(function PlayerBar({
 
   const track = player.track;
   const activeDevice = player.activeDevice;
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const soloist = useSoloist(devicesOpen);
+  // Match the server's preference for a ready local player when Connect is idle.
+  // Otherwise only preselect an output when the choice is unambiguous.
+  const availableDevices = player.devices.filter((d) => !d.is_offline && !d.is_restricted);
+  const localId = soloist.status?.phase === 'ready' ? soloist.status.device_id : null;
+  const selectedDevice = activeDevice ?? (player.connected && !player.snapshot?.active_device_id
+    ? availableDevices.find((d) => d.id === localId) ??
+      (availableDevices.length === 1 ? availableDevices[0] : null)
+    : null);
+  const volumePercent = selectedDevice?.volume_percent;
+  const volumeDeviceId = selectedDevice?.id;
+  const setVolume = useCallback(
+    (percent: number) => player.setVolume(percent, volumeDeviceId),
+    [player, volumeDeviceId],
+  );
   const canSeek = Boolean(
     canMove && track && player.durationMs > 0 && player.restrictions.can_seek,
   );
@@ -528,8 +544,6 @@ export const PlayerBar = memo(function PlayerBar({
     return () => observer.disconnect();
   }, []);
 
-  const [devicesOpen, setDevicesOpen] = useState(false);
-  const soloist = useSoloist(devicesOpen);
   const onOpenPlayerSettings = onSetupPlayback ?? openSettings;
   const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
   const localHint = builtInPlayerHint(soloist.status);
@@ -561,9 +575,13 @@ export const PlayerBar = memo(function PlayerBar({
   }, [devicesOpen]);
 
   // Volume drag state
-  const [dragVolume, setDragVolume] = useState<number | null>(null);
-  const volumeDraggingRef = useRef(false);
-  const lastNonZeroVolumeRef = useRef<number>(65);
+  const [volumeDrag, setVolumeDrag] = useState<{
+    deviceId: string;
+    pointerId: number;
+    value: number;
+  } | null>(null);
+  const dragVolume = volumeDrag && volumeDrag.deviceId === volumeDeviceId ? volumeDrag.value : null;
+  const lastNonZeroVolumeRef = useRef(new Map<string, number>());
   const lastVolumeCommitAtRef = useRef<number>(0);
 
   const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
@@ -575,16 +593,16 @@ export const PlayerBar = memo(function PlayerBar({
   // What plays next: the queue's next track, or (when following) the host's.
   usePreloadCovers([player.queueNext[0]?.cover_url, listenAlong.target?.cover_url]);
 
-  // Remember last non-zero volume for mute toggle
+  // A phone at full volume must not set the unmute level on this computer.
   useEffect(() => {
-    if (player.volumePercent != null && player.volumePercent > 0) {
-      lastNonZeroVolumeRef.current = player.volumePercent;
+    if (volumeDeviceId && volumePercent != null && volumePercent > 0) {
+      lastNonZeroVolumeRef.current.set(volumeDeviceId, volumePercent);
     }
-  }, [player.volumePercent]);
+  }, [volumeDeviceId, volumePercent]);
 
   const { togglePlay } = player;
   const showSetup = !track && !activeDevice && player.connected && offerBuiltInPlayer &&
-    !player.devices.some((device) => !device.is_offline && !device.is_restricted);
+    availableDevices.length === 0;
   const canPlayPause = Boolean(track || activeDevice || showSetup);
   const handlePlay = () => {
     if (showSetup) onOpenPlayerSettings?.();
@@ -592,8 +610,8 @@ export const PlayerBar = memo(function PlayerBar({
   };
   useSpaceKey(handlePlay, canPlayPause);
 
-  const supportsVolume = Boolean(activeDevice?.supports_volume);
-  const currentVolume = dragVolume ?? player.volumePercent ?? 0;
+  const supportsVolume = Boolean(selectedDevice?.supports_volume);
+  const currentVolume = dragVolume ?? volumePercent ?? 0;
 
   // Measures the slider that received the event: there is one in the dock and one in the
   // phone volume popover.
@@ -604,61 +622,50 @@ export const PlayerBar = memo(function PlayerBar({
     return Math.round(ratio * 100);
   }, []);
 
-  const handleVolumePointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!supportsVolume || e.button !== 0) return;
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      volumeDraggingRef.current = true;
-      const next = volumeFromPointer(e);
-      setDragVolume(next);
-      if (next > 0) lastNonZeroVolumeRef.current = next;
-    },
-    [supportsVolume, volumeFromPointer],
-  );
+  const handleVolumePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!supportsVolume || !volumeDeviceId || e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setVolumeDrag({
+      deviceId: volumeDeviceId,
+      pointerId: e.pointerId,
+      value: volumeFromPointer(e),
+    });
+  };
 
-  const handleVolumePointerMove = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!volumeDraggingRef.current) return;
-      const next = volumeFromPointer(e);
-      setDragVolume(next);
-      if (next > 0) lastNonZeroVolumeRef.current = next;
-      const now = Date.now();
-      if (now - lastVolumeCommitAtRef.current >= 140) {
-        lastVolumeCommitAtRef.current = now;
-        void player.setVolume(next);
-      }
-    },
-    [player, volumeFromPointer],
-  );
-
-  const handleVolumePointerUp = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!volumeDraggingRef.current) return;
-      volumeDraggingRef.current = false;
-      const next = volumeFromPointer(e);
-      if (next > 0) lastNonZeroVolumeRef.current = next;
-      lastVolumeCommitAtRef.current = Date.now();
-      void player.setVolume(next);
-      setDragVolume(null);
-    },
-    [player, volumeFromPointer],
-  );
-
-  const handleVolumePointerCancel = useCallback(() => {
-    volumeDraggingRef.current = false;
-    setDragVolume(null);
-  }, []);
-
-  const handleToggleMute = useCallback(() => {
-    if (!supportsVolume) return;
-    if (currentVolume > 0) {
-      lastNonZeroVolumeRef.current = currentVolume;
-      void player.setVolume(0);
-    } else {
-      void player.setVolume(Math.max(10, lastNonZeroVolumeRef.current || 50));
+  const handleVolumePointer = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!volumeDrag || e.pointerId !== volumeDrag.pointerId) return;
+    const finished = e.type === 'pointerup';
+    if (
+      !supportsVolume || volumeDeviceId !== volumeDrag.deviceId ||
+      !e.currentTarget.hasPointerCapture(e.pointerId) ||
+      (!finished && !(e.buttons & 1))
+    ) {
+      setVolumeDrag(null);
+      return;
     }
-  }, [supportsVolume, currentVolume, player]);
+    const next = volumeFromPointer(e);
+    setVolumeDrag(finished ? null : { ...volumeDrag, value: next });
+    const now = Date.now();
+    if (finished || now - lastVolumeCommitAtRef.current >= 140) {
+      lastVolumeCommitAtRef.current = now;
+      void setVolume(next);
+    }
+  };
+
+  const handleVolumePointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (volumeDrag?.pointerId === e.pointerId) setVolumeDrag(null);
+  };
+
+  const handleToggleMute = () => {
+    if (!supportsVolume || !volumeDeviceId) return;
+    if (currentVolume > 0) {
+      lastNonZeroVolumeRef.current.set(volumeDeviceId, currentVolume);
+      void setVolume(0);
+    } else {
+      void setVolume(lastNonZeroVolumeRef.current.get(volumeDeviceId) ?? 65);
+    }
+  };
 
   const volumeLevel = !supportsVolume || currentVolume === 0 ? 0 : currentVolume < 50 ? 1 : 2;
 
@@ -772,17 +779,18 @@ export const PlayerBar = memo(function PlayerBar({
       aria-valuenow={currentVolume}
       aria-disabled={!supportsVolume}
       onPointerDown={handleVolumePointerDown}
-      onPointerMove={handleVolumePointerMove}
-      onPointerUp={handleVolumePointerUp}
+      onPointerMove={handleVolumePointer}
+      onPointerUp={handleVolumePointer}
       onPointerCancel={handleVolumePointerCancel}
+      onLostPointerCapture={handleVolumePointerCancel}
       onKeyDown={(e) => {
         if (!supportsVolume) return;
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
           e.preventDefault();
-          void player.setVolume(Math.min(100, currentVolume + 5));
+          void setVolume(Math.min(100, currentVolume + 5));
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
           e.preventDefault();
-          void player.setVolume(Math.max(0, currentVolume - 5));
+          void setVolume(Math.max(0, currentVolume - 5));
         }
       }}
       className={cn(
@@ -989,8 +997,8 @@ export const PlayerBar = memo(function PlayerBar({
 
       <InfoTooltip
         content={
-          activeDevice
-            ? `Playing on ${activeDevice.name} (click to switch)`
+          selectedDevice
+            ? `${isActivelyPlaying ? 'Playing' : 'Ready'} on ${selectedDevice.name} (click to switch)`
             : 'Connect to a device'
         }
         side={sideTooltipSide}
@@ -1008,7 +1016,7 @@ export const PlayerBar = memo(function PlayerBar({
           aria-expanded={devicesOpen}
           className={barButton(devicesOpen)}
         >
-          <DeviceIcon deviceType={activeDevice?.device_type} className="h-5 w-5 shrink-0" />
+          <DeviceIcon deviceType={selectedDevice?.device_type} className="h-5 w-5 shrink-0" />
         </button>
       </InfoTooltip>
 
@@ -1433,8 +1441,8 @@ export const PlayerBar = memo(function PlayerBar({
                     <div className="mt-0.5 truncate text-[13px] leading-[18px] text-[var(--ink-secondary)]">
                       {settingUp ? (
                         <span role="status"><Loader2 aria-hidden className="mr-1 inline size-3 animate-spin" />{localHint}</span>
-                      ) : activeDevice
-                        ? `Ready on ${activeDevice.name}`
+                      ) : selectedDevice
+                        ? `Ready on ${selectedDevice.name}`
                         : player.devices.length > 0
                           ? `${player.devices.length} ${player.devices.length === 1 ? 'device' : 'devices'} available`
                           : localHint ?? (player.connected ? 'Open Spotify on any device' : 'Playback idle')}
@@ -1715,8 +1723,8 @@ export const PlayerBar = memo(function PlayerBar({
             </div>
           ) : (
             <div className="text-xs text-[var(--ink-secondary)]">
-              {activeDevice
-                ? `${activeDevice.name} doesn't support volume control from here.`
+              {selectedDevice
+                ? `${selectedDevice.name} doesn't support volume control from here.`
                 : 'No active device.'}
             </div>
           ))}
@@ -1784,6 +1792,7 @@ export const PlayerBar = memo(function PlayerBar({
                   ).map((device) => {
                     const isActive =
                       device.id === activeDevice?.id || device.is_active;
+                    const selected = device.id === selectedDevice?.id;
                     const unavailable = device.is_restricted || device.is_offline;
                     const isBuiltIn =
                       Boolean(soloist.status?.device_id) &&
@@ -1798,6 +1807,7 @@ export const PlayerBar = memo(function PlayerBar({
                     return (
                       <button
                         key={device.id}
+                        aria-pressed={selected}
                         type="button"
                         disabled={unavailable || player.pendingAction === 'transferDevice'}
                         onClick={() => {
@@ -1811,7 +1821,7 @@ export const PlayerBar = memo(function PlayerBar({
                         }}
                         className={cn(
                           'tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-45',
-                          isActive
+                          selected
                             ? 'bg-white/[0.06] text-white'
                             : 'text-[var(--ink-secondary)] hover:bg-white/[0.06] hover:text-white',
                         )}
@@ -1823,7 +1833,7 @@ export const PlayerBar = memo(function PlayerBar({
                         <div className="min-w-0 flex-1">
                           <div
                             className="truncate text-xs font-medium"
-                            style={isActive ? { color: palette.accent } : undefined}
+                            style={selected ? { color: palette.accent } : undefined}
                           >
                             {device.name}
                           </div>
