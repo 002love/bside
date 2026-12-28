@@ -584,6 +584,27 @@ pub(in crate::web) async fn api_player_queue_remove(
     }))
 }
 
+pub(in crate::web) async fn api_player_queue_clear(
+    State(state): State<AppState>,
+) -> Result<Json<PlayerCommandResponse>, (StatusCode, Json<ApiError>)> {
+    let player = state
+        .player
+        .clear_queue()
+        .await
+        .map_err(player_error_response)?;
+    Ok(Json(PlayerCommandResponse {
+        ok: true,
+        device_id: player.active_device_id.clone().unwrap_or_default(),
+        player,
+        action: None,
+        position_ms: None,
+        volume_percent: None,
+        enabled: None,
+        mode: None,
+        track_uri: None,
+    }))
+}
+
 pub(in crate::web) async fn api_player_queue_move(
     State(state): State<AppState>,
     Json(body): Json<MoveInQueueBody>,

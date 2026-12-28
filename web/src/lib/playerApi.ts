@@ -366,6 +366,10 @@ export function removeFromQueue(
   return postJson<PlayerCommandResponse>('/api/player/queue/remove', payload);
 }
 
+export function clearQueue(): Promise<PlayerCommandResponse> {
+  return postJson<PlayerCommandResponse>('/api/player/queue/clear');
+}
+
 export function moveInQueue(
   payload: MoveInQueuePayload,
 ): Promise<PlayerCommandResponse> {
