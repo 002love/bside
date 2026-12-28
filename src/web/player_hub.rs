@@ -1381,14 +1381,13 @@ impl PlayerHub {
                 queued,
                 ..
             } = &mut planned.plan
+            && let Some(pos) = queue_next.iter().position(|item| is_queued_as(item, song))
         {
-            if let Some(pos) = queue_next.iter().position(|item| is_queued_as(item, song)) {
-                queue_next.remove(pos);
-                if pos < *queued {
-                    *queued = queued.saturating_sub(1);
-                    if pos < expected_queued_uris.len() {
-                        expected_queued_uris.remove(pos);
-                    }
+            queue_next.remove(pos);
+            if pos < *queued {
+                *queued = queued.saturating_sub(1);
+                if pos < expected_queued_uris.len() {
+                    expected_queued_uris.remove(pos);
                 }
             }
         }
