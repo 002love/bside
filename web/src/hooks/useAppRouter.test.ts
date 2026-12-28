@@ -11,7 +11,6 @@ import { LIKED_SONGS_URI } from '@/types/library';
 
 const ALL_TABS: NavKey[] = [
   'home',
-  'listen-along',
   'party',
   'jam',
   'overview',
@@ -91,6 +90,7 @@ describe('app routes', () => {
   it.each([
     ['/', '', '/'],
     ['/live', '', '/friends'],
+    ['/listen-along', '', '/friends'],
     ['/profiles', '?friend=bob', '/friends?friend=bob'],
     ['/PLAYLISTS/', '?context=abc&utm_source=x', '/playlists?context=abc'],
     ['/history', '?context=abc', '/history'],

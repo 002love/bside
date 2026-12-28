@@ -129,7 +129,6 @@ const loadPlaylistsTab = () => import('@/components/tabs/PlaylistsTab');
 const loadHistoryTab = () => import('@/components/tabs/HistoryTab');
 const loadOverviewTab = () => import('@/components/tabs/OverviewTab');
 const loadOverlapTab = () => import('@/components/tabs/OverlapTab');
-const loadListenAlongTab = () => import('@/components/tabs/ListenAlongTab');
 const loadPartyTab = () => import('@/components/tabs/PartyTab');
 const loadJamTab = () => import('@/components/tabs/JamTab');
 const loadNowPlayingFullscreen = () => import('@/components/NowPlayingFullscreen');
@@ -148,7 +147,6 @@ const ROUTE_LOADERS: Partial<Record<NavKey | SectionKey, () => Promise<unknown>>
   you: loadOverviewTab,
   overview: loadOverviewTab,
   overlap: loadOverlapTab,
-  'listen-along': loadListenAlongTab,
   party: loadPartyTab,
   jam: loadJamTab,
   search: loadSearchPage,
@@ -177,9 +175,6 @@ const HistoryTab = lazy(() => loadHistoryTab().then((m) => ({ default: m.History
 const PlaylistsTab = lazy(() => loadPlaylistsTab().then((m) => ({ default: m.PlaylistsTab })));
 const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
 const PersonTab = lazy(() => loadPersonTab().then((m) => ({ default: m.PersonTab })));
-const ListenAlongTab = lazy(() =>
-  loadListenAlongTab().then((m) => ({ default: m.ListenAlongTab })),
-);
 const PartyTab = lazy(() => loadPartyTab().then((m) => ({ default: m.PartyTab })));
 const JamTab = lazy(() => loadJamTab().then((m) => ({ default: m.JamTab })));
 const DjPage = lazy(() => loadDjPage().then((m) => ({ default: m.DjPage })));
@@ -272,7 +267,6 @@ function useMountedOnce(open: boolean): boolean {
 }
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
-const NOBODY: string[] = [];
 const LIBRARY_KEYS: readonly NavKey[] = [
   'library',
   'library-playlists',
@@ -1185,13 +1179,13 @@ function AppShell() {
   const handleOpenAccountSettings = useCallback(() => openSettings('account'), [openSettings]);
   const handleOpenLinksSettings = useCallback(() => openSettings('links'), [openSettings]);
   const handleOpenPlayerSettings = useCallback(() => openSettings('player'), [openSettings]);
+  const handleOpenListenAlongSettings = useCallback(
+    () => openSettings('listen-along'),
+    [openSettings],
+  );
   const handleOpenHome = useCallback(() => handleNavigateTab('home'), [handleNavigateTab]);
   const handleOpenFriends = useCallback(() => handleNavigateTab('profiles'), [handleNavigateTab]);
   const handleOpenLibrary = useCallback(() => handleNavigateTab('library'), [handleNavigateTab]);
-  const handleOpenListenAlong = useCallback(
-    () => openFromPlayer('listen-along'),
-    [openFromPlayer],
-  );
   const handleOpenStatsFromAccount = useCallback(() => {
     handleSetStatsScope('me');
     handleNavigateTab('overview');
@@ -1382,8 +1376,6 @@ function AppShell() {
     </>
   );
 
-  // This page was made to begin at the edge of the window and brings room for that.
-  const glowBelowSearch = isDesktop ? 'glow-from-below-bar -mt-2' : undefined;
   const routeResetKey = `${activeTab}:${thingUri ?? ''}:${focusedFriendUri ?? ''}:${focusedContextUri ?? ''}`;
   const page = (
     <>
@@ -1578,22 +1570,6 @@ function AppShell() {
         </PagePlace>
       )}
 
-      {activeTab === 'listen-along' && (
-        <PagePlace stepKey={stepKey} contentClass={glowBelowSearch}>
-          <PageTransition className="w-full">
-            <ListenAlongTab
-              live={live}
-              friends={friends}
-              selectedUsers={NOBODY}
-              avatarMap={avatarMap}
-              onSelectPlaylist={handleSelectPlaylist}
-              onOpenFriend={handleOpenFriend}
-              onOpenPlayerSettings={handleSetupPlayback}
-            />
-          </PageTransition>
-        </PagePlace>
-      )}
-
       {activeTab === 'party' && (
         /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
         <PagePlace stepKey={stepKey} className="[contain:style]">
@@ -1702,7 +1678,7 @@ function AppShell() {
               onOpenThing={handleOpenUri}
               liveFriends={liveFriends}
               onSelectPlaylist={handleSelectPlaylist}
-              onOpenListenAlong={handleOpenListenAlong}
+              onOpenListenAlongSettings={handleOpenListenAlongSettings}
               jam={jam}
               onSetupPlayback={handleSetupPlayback}
               jamOpen={activeTab === 'jam' && !nowPlayingOpen}

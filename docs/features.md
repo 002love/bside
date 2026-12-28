@@ -25,7 +25,7 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 - If you skip to something else, the session is marked diverged until the host's next track. Enable **Stop on manual skip** to end the session instead.
 - Your own Spotify's crossfade doesn't count as skipping. If it is longer than the host's, you hear your next song until the host's starts, so it works best when both have the same crossfade.
 - You choose which Spotify Connect device plays. Listen Along waits for the host to press play and recovers when no device is active.
-- Start it from a friend's card on Home or in Friends, from their own page, or from the player bar's quick-follow popover. The Listen along page has the full controls.
+- Start it from a friend's card on Home or in Friends, from their own page, or from the player bar's popover. Sync, drift, latency and device options live under **Settings → Listen along**.
 
 ## Jam
 
@@ -121,7 +121,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 ## Web dashboard
 
-`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/`, `/friends`, `/friends?friend=…`, `/friends/activity`, `/library`, `/history`, `/playlists?context=…`, `/overview`, `/overlap`, `/listen-along`, `/party`).
+`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/`, `/friends`, `/friends?friend=…`, `/friends/activity`, `/library`, `/history`, `/playlists?context=…`, `/overview`, `/overlap`, `/party`).
 
 | View | What's there |
 | --- | --- |
@@ -135,7 +135,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
 | **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
 
-Three more pages open from what they act on: **Listen along** (sync status, drift and latency controls, device choice), **Jam** and **Party queue** (both from Home or the player's queue).
+Two more pages open from what they act on: **Jam** and **Party queue** (both from Home or the player's queue).
 
 **Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
