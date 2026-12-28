@@ -50,6 +50,17 @@ pub async fn send_reconnecting(socket: &mut WsSocket, port: u16, body: Value) ->
     Ok(true)
 }
 
+/// Use the local socket only. The OS may have suspended us before the first
+/// pause got through, so repeat it at wake even if we last saw a paused song.
+pub(super) async fn pause_for_sleep(socket: &mut WsSocket, port: u16, active: bool) -> Result<bool> {
+    let mut reconnected = false;
+    if active {
+        reconnected = send_reconnecting(socket, port, json!({"command": "pause"})).await?;
+    }
+    reconnected |= send_reconnecting(socket, port, json!({"command": "get_state"})).await?;
+    Ok(reconnected)
+}
+
 /// Tells Spotify that nothing plays here any more, before Soloist ends.
 pub async fn let_go(socket: &mut WsSocket) -> Result<()> {
     send_command(socket, json!({"command": "deactivate"})).await?;
@@ -122,6 +133,24 @@ pub struct SoloistPlaybackSnapshot {
     pub stream: Option<StreamInfo>,
 }
 
+/// Soloist speaks percentages, unlike Connect's separate 0..65535 scale.
+/// A malformed reading must not become a request for maximum volume.
+fn reported_volume(ev: &Value) -> Option<u8> {
+    let value = ev["volume"].as_u64()?;
+    (value <= 100).then_some(value as u8)
+}
+
+/// A state poll can update the meter. Only a volume change should make
+/// maximum volume the new startup level.
+pub(super) fn volume_to_remember(ev: &Value) -> Option<u8> {
+    let level = reported_volume(ev)?;
+    match ev["type"].as_str()? {
+        "volume_changed" => Some(level),
+        "playback_state" if level < 100 => Some(level),
+        _ => None,
+    }
+}
+
 impl SoloistPlaybackSnapshot {
     /// Nobody would notice if the player started again now. A paused song has a place in a queue.
     pub fn is_idle(&self) -> bool {
@@ -171,7 +200,7 @@ impl SoloistPlaybackSnapshot {
         match kind {
             "auth_state" => {
                 let logged_in = ev["logged_in"].as_bool().unwrap_or(false);
-                let is_active = ev["is_active"].as_bool().unwrap_or(false);
+                let is_active = logged_in && ev["is_active"].as_bool().unwrap_or(self.is_active);
                 let changed = self.logged_in != logged_in || self.is_active != is_active;
                 self.logged_in = logged_in;
                 self.is_active = is_active;
@@ -195,8 +224,7 @@ impl SoloistPlaybackSnapshot {
                 true
             }
             "volume_changed" => {
-                if let Some(vol) = ev["volume"].as_u64() {
-                    let pct = vol.min(100) as u8;
+                if let Some(pct) = reported_volume(ev) {
                     let changed = self.volume_percent != Some(pct);
                     self.volume_percent = Some(pct);
                     return changed;
@@ -237,8 +265,8 @@ impl SoloistPlaybackSnapshot {
                 if let Some(status) = ev["status"].as_str() {
                     self.set_status(status, now_ms);
                 }
-                if let Some(vol) = ev["volume"].as_u64() {
-                    self.volume_percent = Some(vol.min(100) as u8);
+                if let Some(vol) = reported_volume(ev) {
+                    self.volume_percent = Some(vol);
                 }
                 let opts = &ev["options"];
                 if let Some(shuffle) = opts["shuffle"].as_bool() {
@@ -492,8 +520,9 @@ impl LocalClient {
     }
 
     pub async fn set_volume(&self, volume: u8) -> Result<()> {
+        anyhow::ensure!(volume <= 100, "Volume must be between 0 and 100");
         self.rpc(
-            json!({"command": "set_volume", "volume": volume.min(100)}),
+            json!({"command": "set_volume", "volume": volume}),
             None,
         )
         .await
@@ -598,6 +627,67 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sleep_and_wake_pause_only_the_active_local_output_and_refresh_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
+            for expected in ["pause", "get_state", "pause", "get_state", "get_state"] {
+                let msg = socket.next().await.unwrap().unwrap();
+                let cmd: Value = serde_json::from_slice(&msg.into_data()).unwrap();
+                assert_eq!(cmd["command"], expected);
+            }
+        };
+        let client = async {
+            let mut socket = connect(port).await.unwrap();
+            for active in [true, true, false] {
+                assert!(!pause_for_sleep(&mut socket, port, active).await.unwrap());
+            }
+        };
+        tokio::join!(server, client);
+    }
+
+    #[test]
+    fn a_full_scale_state_poll_does_not_set_the_next_launch_to_maximum() {
+        let mut saved = 50;
+        for (kind, level, expected) in [
+            ("volume_changed", 32, 32),
+            ("playback_state", 100, 32),
+            ("playback_state", 0, 0),
+            ("playback_state", 100, 0),
+            ("volume_changed", 100, 100),
+        ] {
+            let event = json!({"type": kind, "volume": level});
+            saved = volume_to_remember(&event).unwrap_or(saved);
+            assert_eq!(saved, expected);
+        }
+    }
+
+    #[test]
+    fn invalid_volume_readings_never_turn_into_full_volume() {
+        for kind in ["volume_changed", "playback_state"] {
+            let mut snap = SoloistPlaybackSnapshot::default();
+            for level in [0, 37, 100] {
+                snap.apply_event(&json!({"type": kind, "volume": level}), 1);
+                for bad in [-1, 101, 256, 32768, 65535] {
+                    snap.apply_event(&json!({"type": kind, "volume": bad}), 2);
+                    assert_eq!(snap.volume_percent, Some(level));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_auth_refresh_does_not_deactivate_the_player() {
+        let mut snap = SoloistPlaybackSnapshot { is_active: true, ..Default::default() };
+        snap.apply_event(&json!({"type": "auth_state", "logged_in": true}), 1);
+        assert!(snap.is_active);
+        snap.apply_event(&json!({"type": "auth_state", "logged_in": false}), 2);
+        assert!(!snap.is_active);
+    }
 
     #[test]
     fn a_paused_song_is_not_idle() {

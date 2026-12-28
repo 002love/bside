@@ -15,7 +15,7 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
-use crate::soloist::protocol::NoAnswer;
+use crate::soloist::protocol::{NoAnswer, SoloistPlaybackSnapshot};
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
 use crate::spotify::{
     Crossfade, HandOver, LyricsCache, LyricsQuery, PlayRequest, PlayerContext, PlayerError,
@@ -143,39 +143,23 @@ impl PlayerHub {
     }
 
     pub async fn apply_soloist_snapshot(&self, soloist: &SoloistStateSnapshot) {
-        if !soloist.playback.is_active {
-            self.stop_left_over(soloist).await;
-            return;
-        }
         let now_ms = Utc::now().timestamp_millis();
         let updated = {
             let mut guard = self.latest.write().await;
-            let matches = match (
-                guard.active_device_id.as_deref(),
-                soloist.device_id.as_deref(),
-            ) {
-                (Some(active), Some(dev)) => active == dev,
-                (None, Some(_)) => true,
-                _ => false,
-            };
-            if !matches {
-                return;
-            }
-            if guard.active_device_id.is_none()
-                && let Some(dev) = soloist.device_id.clone()
-            {
-                guard.active_device_id = Some(dev);
-            }
-            // Only patch playback state & confirm when PlayerHub already holds the same track;
-            // otherwise avoid mixing Track B's flags/stream onto Track A during transitions.
-            let same_track = match (
-                guard.track.as_ref().map(|t| t.uri.as_str()),
-                soloist.playback.track_uri.as_deref(),
-            ) {
-                (Some(a), Some(b)) => a == b,
-                _ => false,
-            };
-            if !same_track {
+            let device_changed = sync_soloist_device(&mut guard, soloist);
+            // An idle player's volume can change without confirming the song on screen.
+            if !playing_here(&guard, soloist) || !same_song(&guard, &soloist.playback) {
+                let stale = is_left_over(&guard, soloist);
+                if stale {
+                    pause_shown(&mut guard, true, now_ms);
+                }
+                if device_changed || stale {
+                    guard.updated_at_ms = now_ms;
+                    if stale {
+                        let _ = self.confirmed.send(guard.clone());
+                    }
+                    let _ = self.tx.send(guard.clone());
+                }
                 return;
             }
             if soloist.playback.position_timestamp_ms > 0 {
@@ -190,41 +174,13 @@ impl PlayerHub {
                 }
                 guard.playback_speed = soloist.playback.playback_speed;
             }
-            if !soloist.playback.status.is_empty() {
-                guard.is_playing = soloist.playback.is_playing;
-                guard.is_paused = soloist.playback.is_paused;
-                guard.is_buffering = soloist.playback.is_buffering;
-            }
+            sync_soloist_status(&mut guard, &soloist.playback);
             guard.shuffle = soloist.playback.shuffle;
             guard.smart_shuffle = guard.shuffle
                 && soloist.playback.smart_shuffle.unwrap_or(guard.smart_shuffle);
             guard.repeat_mode = soloist.playback.repeat_mode;
             guard.audio_quality = soloist.playback.stream.clone();
-            if let (Some(vol), Some(dev_id)) =
-                (soloist.playback.volume_percent, soloist.device_id.as_deref())
-            {
-                let raw = spotify_player::percent_to_spotify_volume(vol);
-                for device in &mut guard.devices {
-                    if device.id == dev_id {
-                        device.volume_percent = vol;
-                        device.volume_raw = raw;
-                    }
-                }
-            }
             guard.updated_at_ms = now_ms;
-            guard.clone()
-        };
-        let _ = self.confirmed.send(updated.clone());
-        let _ = self.tx.send(updated);
-    }
-
-    async fn stop_left_over(&self, soloist: &SoloistStateSnapshot) {
-        let updated = {
-            let mut guard = self.latest.write().await;
-            if !is_left_over(&guard, soloist) {
-                return;
-            }
-            pause_shown(&mut guard, true, Utc::now().timestamp_millis());
             guard.clone()
         };
         let _ = self.confirmed.send(updated.clone());
@@ -236,25 +192,21 @@ impl PlayerHub {
             Some(s) => Some(s.snapshot().await),
             None => None,
         };
-        if let Some(s) = &soloist_snap
-            && is_left_over(&snapshot, s)
-        {
-            pause_shown(&mut snapshot, true, Utc::now().timestamp_millis());
+        if let Some(s) = &soloist_snap {
+            sync_soloist_device(&mut snapshot, s);
+            if is_left_over(&snapshot, s) {
+                pause_shown(&mut snapshot, true, Utc::now().timestamp_millis());
+            }
         }
         if let Some(s) = soloist_snap
-            && s.playback.is_active
-            && s.device_id.is_some()
-            && snapshot.active_device_id == s.device_id
+            && playing_here(&snapshot, &s)
+            && same_song(&snapshot, &s.playback)
         {
+            // Connect can still report the pre-sleep state after the local player has changed.
+            sync_soloist_status(&mut snapshot, &s.playback);
             snapshot.audio_quality = s.playback.stream.clone();
-            let same_track = snapshot
-                .track
-                .as_ref()
-                .map(|t| t.uri.as_str())
-                == s.playback.track_uri.as_deref();
             let now_ms = Utc::now().timestamp_millis();
-            if same_track
-                && s.playback.position_timestamp_ms > 0
+            if s.playback.position_timestamp_ms > 0
                 && now_ms.saturating_sub(s.playback.position_timestamp_ms) < 5_000
                 && s.playback.position_timestamp_ms >= snapshot.position_timestamp_ms
                 && !snapshot.forgets_the_intro(s.playback.estimated_position_ms(now_ms), now_ms)
@@ -463,6 +415,14 @@ impl PlayerHub {
         let soloist = self.soloist.read().await.clone()?;
         let client = soloist.client();
         client.matches_target(target_device_id).then_some(client)
+    }
+
+    async fn local_playback_for(&self, device_id: &str) -> Option<SoloistPlaybackSnapshot> {
+        let soloist = self.soloist.read().await.clone()?;
+        if !soloist.client().matches_target(device_id) {
+            return None;
+        }
+        Some(soloist.snapshot().await.playback)
     }
 
     pub async fn play(&self, req: PlayRequest) -> Result<(String, PlayerSnapshot), PlayerError> {
@@ -822,7 +782,12 @@ impl PlayerHub {
     ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
         let snap = self.snapshot().await;
-        let (action, updated) = if snap.is_playing && !snap.is_paused {
+        // Even while Connect is catching up after wake, the first press must
+        // silence music that the local player says is running.
+        let playing = (snap.is_playing && !snap.is_paused)
+            || self.local_playback_for(&target_device_id).await
+                .is_some_and(|p| p.is_active && p.is_playing && !p.is_paused);
+        let (action, updated) = if playing {
             ("paused", self.pause_on(&session, &target_device_id).await?)
         } else {
             ("resumed", self.resume_on(&session, &target_device_id).await?)
@@ -853,6 +818,14 @@ impl PlayerHub {
         session: &Session,
         device_id: &str,
     ) -> Result<PlayerSnapshot, PlayerError> {
+        let playback = self.local_playback_for(device_id).await;
+        let before = self.snapshot().await;
+        let now_ms = Utc::now().timestamp_millis();
+        if let Some(request) = load_on_resume(&before, device_id, playback.as_ref(), now_ms) {
+            spotify_player::play(session, device_id, &request).await?;
+            // As with play(), wait for Spotify or Soloist to confirm the new playback.
+            return Ok(self.snapshot().await);
+        }
         let local_ok = match self.local_soloist_for(device_id).await {
             Some(client) => client.resume().await.is_ok(),
             None => false,
@@ -866,8 +839,12 @@ impl PlayerHub {
             if spotify_player::play(session, device_id, &request).await.is_err() {
                 return Err(err);
             }
+            return Ok(self.snapshot().await);
         }
         let resumed = self.update_optimistic(|snap, now_ms| {
+            if snap.active_device_id.as_deref() != Some(device_id) || snap.track.is_none() {
+                return;
+            }
             snap.position_timestamp_ms = now_ms;
             snap.is_playing = true;
             snap.is_paused = false;
@@ -1326,6 +1303,30 @@ fn pause_shown(snap: &mut PlayerSnapshot, was_paused: bool, now_ms: i64) {
     snap.is_buffering = false;
 }
 
+/// Soloist can acknowledge resume with nothing loaded, especially just after setup.
+/// Send the remembered song and position directly in that case.
+fn load_on_resume(
+    snap: &PlayerSnapshot,
+    device_id: &str,
+    local: Option<&SoloistPlaybackSnapshot>,
+    now_ms: i64,
+) -> Option<PlayRequest> {
+    if snap.active_device_id.as_deref().is_some_and(|id| id != device_id) {
+        return None;
+    }
+    let needs_song = match local {
+        Some(player) => player.is_idle() || player.track_uri.is_none(),
+        None => snap.active_device_id.is_none(),
+    };
+    if !needs_song {
+        return None;
+    }
+    Some(PlayRequest {
+        initially_paused: Some(false),
+        ..snap.going_on(device_id, now_ms)?
+    })
+}
+
 /// What to play on a device that did not want to go on with the song that is shown.
 fn play_instead(
     snap: &PlayerSnapshot,
@@ -1375,6 +1376,72 @@ fn mixing_now(snap: &PlayerSnapshot, playlist_uri: &str, now_ms: i64) -> Option<
     })
 }
 
+fn same_song(snap: &PlayerSnapshot, playback: &SoloistPlaybackSnapshot) -> bool {
+    snap.track.as_ref().is_some_and(|track| {
+        playback.track_uri.as_deref() == Some(track.uri.as_str())
+    })
+}
+
+fn sync_soloist_status(snap: &mut PlayerSnapshot, playback: &SoloistPlaybackSnapshot) {
+    if !playback.status.is_empty() {
+        snap.is_playing = playback.is_playing;
+        snap.is_paused = playback.is_paused;
+        snap.is_buffering = playback.is_buffering;
+    }
+}
+
+fn playing_here(snap: &PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
+    soloist.playback.is_active && soloist.device_id.is_some() && snap.active_device_id == soloist.device_id
+}
+
+/// A signed-in Soloist accepts volume commands over its local socket even before
+/// the first Play, when the device may still be missing from Connect.
+fn sync_soloist_device(snap: &mut PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
+    let Some(id) = soloist.device_id.as_deref() else { return false };
+    let playback = &soloist.playback;
+    let ready = playback.logged_in && soloist.phase == crate::soloist::SoloistPhase::Ready
+        && !soloist.demo && snap.connected;
+    let mut changed = false;
+    if ready && !snap.devices.iter().any(|d| d.id == id) {
+        let volume = playback.volume_percent.unwrap_or(soloist.settings.initial_volume);
+        snap.devices.push(crate::spotify::PlayerDevice {
+            id: id.to_string(),
+            name: soloist.settings.device_name.clone(),
+            device_type: "computer".to_string(),
+            is_active: false,
+            is_private_session: false,
+            is_restricted: false,
+            is_offline: false,
+            supports_volume: true,
+            volume_percent: volume,
+            volume_raw: spotify_player::percent_to_spotify_volume(volume),
+            volume_steps: 100,
+        });
+        changed = true;
+    }
+    if playback.is_active && snap.active_device_id.is_none() && snap.connected {
+        snap.active_device_id = Some(id.to_string());
+        changed = true;
+    }
+    let here = playing_here(snap, soloist);
+    if let Some(device) = snap.devices.iter_mut().find(|d| d.id == id) {
+        if here && !device.is_active {
+            device.is_active = true;
+            changed = true;
+        }
+        if ready && !device.is_offline && !device.is_restricted && !device.supports_volume {
+            device.supports_volume = true;
+            changed = true;
+        }
+        if (ready || here) && let Some(volume) = playback.volume_percent {
+            changed |= device.volume_percent != volume;
+            device.volume_percent = volume;
+            device.volume_raw = spotify_player::percent_to_spotify_volume(volume);
+        }
+    }
+    changed
+}
+
 /// Spotify says that the built-in player plays, but that has only just started and has no song. It
 /// means the one before the restart.
 fn is_left_over(snap: &PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
@@ -1383,7 +1450,7 @@ fn is_left_over(snap: &PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
         && soloist.device_id.is_some()
         && soloist.device_id == snap.active_device_id
         && playback.logged_in
-        && !playback.is_active
+        && playback.is_idle()
         && playback.track_uri.is_none()
 }
 
@@ -1729,6 +1796,92 @@ mod tests {
             assert!(shown.is_paused && !shown.is_playing);
             assert_eq!(shown.position_ms, position_ms);
         }
+    }
+
+    #[test]
+    fn resume_loads_the_remembered_song_on_an_empty_player() {
+        let mut shown = fades_in(0);
+        shown.active_device_id = None;
+        shown.context = Some(PlayerContext::liked_songs());
+        shown.position_ms = 42_000;
+        pause_shown(&mut shown, true, 1_000);
+        let mut here = SoloistPlaybackSnapshot {
+            logged_in: true,
+            status: "idle".to_string(),
+            ..Default::default()
+        };
+        let request = load_on_resume(&shown, "here", Some(&here), 5_000).unwrap();
+        assert_eq!(request.device_id.as_deref(), Some("here"));
+        assert_eq!(request.track_uri.as_deref(), Some("spotify:track:0"));
+        assert_eq!(request.context_uri.as_deref(), Some(LIKED_SONGS_URI));
+        assert_eq!(request.position_ms, Some(42_000));
+        assert_eq!(request.initially_paused, Some(false));
+        assert_eq!(load_on_resume(&shown, "here", None, 5_000), Some(request.clone()));
+
+        // Activation may have finished, but the new player still has no song.
+        shown.active_device_id = Some("here".to_string());
+        here.is_active = true;
+        assert_eq!(load_on_resume(&shown, "here", Some(&here), 5_000), Some(request));
+        assert_eq!(load_on_resume(&shown, "here", None, 5_000), None);
+
+        // Keep the queue of an already loaded player. Never copy a phone's song here.
+        here.status = "paused".to_string();
+        here.track_uri = Some("spotify:track:0".to_string());
+        assert_eq!(load_on_resume(&shown, "here", Some(&here), 5_000), None);
+        here.is_active = false;
+        shown.active_device_id = Some("phone".to_string());
+        assert_eq!(load_on_resume(&shown, "here", Some(&here), 5_000), None);
+    }
+
+    #[tokio::test]
+    async fn activation_reaches_the_dock_before_a_song_is_loaded() {
+        let hub = PlayerHub::new(false);
+        let mut shown = fades_in(0);
+        shown.active_device_id = None;
+        pause_shown(&mut shown, true, 1_000);
+        shown.devices.push(crate::spotify::PlayerDevice {
+            id: "here".to_string(),
+            name: "bside".to_string(),
+            device_type: "computer".to_string(),
+            is_active: false,
+            is_private_session: false,
+            is_restricted: false,
+            is_offline: false,
+            supports_volume: true,
+            volume_percent: 0,
+            volume_raw: 0,
+            volume_steps: 64,
+        });
+        hub.publish(shown.clone()).await;
+        let mut updates = hub.subscribe();
+        let mut confirmed = hub.subscribe_confirmed();
+        let mut soloist = SoloistStateSnapshot::unavailable();
+        soloist.device_id = Some("here".to_string());
+        soloist.playback.logged_in = true;
+        soloist.playback.is_active = true;
+        soloist.playback.volume_percent = Some(61);
+        hub.apply_soloist_snapshot(&soloist).await;
+        let selected = updates.try_recv().unwrap();
+        assert_eq!(selected.active_device_id.as_deref(), Some("here"));
+        assert!(selected.devices[0].is_active);
+        assert_eq!(selected.devices[0].volume_percent, 61);
+        assert!(selected.is_paused && !selected.is_playing);
+        assert!(confirmed.try_recv().is_err());
+
+        // A stale playing flag must not survive confirmation that the selected player is idle.
+        let mut stale = selected;
+        stale.is_playing = true;
+        stale.is_paused = false;
+        hub.publish(stale).await;
+        hub.apply_soloist_snapshot(&soloist).await;
+        assert!(!hub.snapshot().await.is_playing);
+
+        shown.active_device_id = Some("phone".to_string());
+        hub.publish(shown).await;
+        hub.apply_soloist_snapshot(&soloist).await;
+        let remote = hub.snapshot().await;
+        assert_eq!(remote.active_device_id.as_deref(), Some("phone"));
+        assert!(!remote.devices[0].is_active);
     }
 
     #[test]

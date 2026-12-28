@@ -20,6 +20,8 @@ const DEVICE = {
   is_restricted: false,
   is_offline: false,
   volume_percent: 60,
+  volume_raw: 39321,
+  volume_steps: 64,
   supports_volume: true,
 };
 
@@ -400,6 +402,103 @@ describe('PlayerBar', () => {
     expect(idleBtn).toBeTruthy();
     act(() => idleBtn!.click());
     expect(onOpenPlayerSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('unmutes each device at its own level after switching from a loud phone', () => {
+    const setVolume = vi.fn();
+    const here = { ...DEVICE, volume_percent: 4 };
+    const phone = { ...DEVICE, id: 'phone', volume_percent: 100 };
+    player = { ...player, setVolume, activeDevice: here };
+    render();
+    click('Mute');
+    player = { ...player, activeDevice: phone };
+    render();
+    player = { ...player, activeDevice: { ...here, volume_percent: 0 } };
+    render();
+    click('Unmute');
+    expect(setVolume.mock.calls).toEqual([[0, here.id], [4, here.id]]);
+  });
+
+  it('ignores a lost drag, a device change and mouse movement without a button', () => {
+    const setVolume = vi.fn();
+    player = { ...player, setVolume };
+    render();
+    const slider = byLabel('Volume') as HTMLElement;
+    slider.setPointerCapture = vi.fn();
+    slider.hasPointerCapture = () => true;
+    slider.getBoundingClientRect = () => new DOMRect(0, 0, 100, 10);
+    const send = (type: string, clientX: number, buttons = 1) =>
+      act(() => {
+        slider.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, clientX, buttons, pointerId: 1, isPrimary: true,
+        }));
+      });
+    send('pointerdown', 40);
+    send('lostpointercapture', 40);
+    send('pointermove', 100);
+    send('pointerup', 100, 0);
+    send('pointerdown', 40);
+    send('pointermove', 100, 0);
+    send('pointerup', 100, 0);
+    send('pointerdown', 40);
+    player = { ...player, activeDevice: { ...DEVICE, id: 'phone' } };
+    render();
+    send('pointerup', 100, 0);
+    expect(setVolume).not.toHaveBeenCalled();
+
+    // Deliberately moving the slider to the end is still allowed.
+    send('pointerdown', 70);
+    send('pointerup', 100, 0);
+    expect(setVolume.mock.calls).toEqual([[100, 'phone']]);
+  });
+
+  it('selects the sole available output after setup without starting playback', () => {
+    const here = { ...DEVICE, is_active: false, volume_percent: 61 };
+    const setVolume = vi.fn();
+    const transferDevice = vi.fn();
+    const togglePlay = vi.fn();
+    soloistStatus = {
+      available: true, supported: true, has_key: true, phase: 'ready',
+      device_id: here.id, playback: { logged_in: true, is_active: false },
+    };
+    player = {
+      ...player, activeDevice: null, volumePercent: null, isPlaying: false, isPaused: true,
+      devices: [here, { ...here, id: 'offline', is_offline: true }, { ...here, id: 'restricted', is_restricted: true }],
+      setVolume, transferDevice, togglePlay,
+    };
+    render();
+    expect(byLabel('Volume')?.getAttribute('aria-valuenow')).toBe('61');
+    click('Mute');
+    expect(setVolume).toHaveBeenCalledWith(0, here.id);
+    click('Spotify devices');
+    const devices = popover('Spotify Connect devices')!;
+    expect(devices.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
+    expect(devices.querySelector('[aria-pressed="true"]')?.textContent).toContain('This app');
+    expect(transferDevice).not.toHaveBeenCalled();
+    expect(togglePlay).not.toHaveBeenCalled();
+    click('Play');
+    expect(togglePlay).toHaveBeenCalledOnce();
+  });
+
+  it('leaves the choice open with two idle outputs and respects an active phone', () => {
+    const here = { ...DEVICE, is_active: false };
+    const phone = { ...here, id: 'phone', name: 'Phone', volume_percent: 25 };
+    player = { ...player, activeDevice: null, devices: [here, phone], isPlaying: false };
+    render();
+    click('Spotify devices');
+    const selected = () => popover('Spotify Connect devices')!.querySelector('[aria-pressed="true"]');
+    expect(selected()).toBeNull();
+    soloistStatus = {
+      available: true, supported: true, has_key: true, phase: 'ready',
+      device_id: here.id, playback: { logged_in: true, is_active: false },
+    };
+    render();
+    expect(selected()?.textContent).toContain('This app');
+    expect(byLabel('Volume')?.getAttribute('aria-valuenow')).toBe('60');
+    player = { ...player, activeDevice: phone };
+    render();
+    expect(selected()?.textContent).toContain('Phone');
+    expect(byLabel('Volume')?.getAttribute('aria-valuenow')).toBe('25');
   });
 
   it('keeps sign-in visible in Devices alongside a phone', () => {
