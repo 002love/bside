@@ -94,6 +94,10 @@ pub struct RelayLink {
 }
 
 impl RelayLink {
+    pub fn subscribe_status(&self) -> watch::Receiver<RelayStatus> {
+        self.status.subscribe()
+    }
+
     pub fn status(&self) -> RelayStatus {
         self.status.borrow().clone()
     }

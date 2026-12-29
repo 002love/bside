@@ -747,13 +747,19 @@ async fn remote_soloist_pair_code_proxy_handles_password_unlock_and_errors() {
 async fn discord_presence_requires_opt_in_and_persists_only_on_the_desktop() {
     let path = "/api/discord/settings";
     let mut app = Bside::app("discord").await;
-    assert_eq!(app.get(path).await.1["enabled"], false);
-    let invalid = json!({"enabled": true, "application_id": "not a public ID"});
+    let mut settings = app.get(path).await.1;
+    assert_eq!(settings["enabled"], false);
+    assert!(settings.get("application_id").is_none());
+    assert_eq!(settings["daily_stat"], "off");
+    assert_eq!(settings["stats_button"], false);
+    assert_eq!(settings["spotify_button"], true);
+    settings["daily_stat"] = json!("minutes");
+    settings["show_context"] = json!(false);
+    settings["stats_button"] = json!(true);
     assert_eq!(
-        app.json(Method::PUT, path, invalid).await.0,
-        StatusCode::BAD_REQUEST
+        app.get("/api/discord/preview").await.1,
+        json!({"activity": null, "stats_available": false})
     );
-    let mut settings = json!({"enabled": true, "application_id": "1234567890123456789"});
     for enabled in [true, false] {
         settings["enabled"] = json!(enabled);
         assert_eq!(

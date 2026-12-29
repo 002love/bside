@@ -271,7 +271,7 @@ impl ResponseCache {
     }
 }
 
-pub(super) async fn run_db_read<T, F>(
+pub(in crate::web) async fn run_db_read<T, F>(
     pool: Arc<ReadPool>,
     f: F,
 ) -> Result<T, (StatusCode, Json<ApiError>)>
