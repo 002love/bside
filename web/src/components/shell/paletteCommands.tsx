@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   QrCode,
+  Search,
   Settings,
   SkipBack,
   SkipForward,
@@ -51,6 +52,7 @@ export type PaletteSublist = 'devices' | 'sleep' | null;
 export interface PaletteActions {
   onNavigate: (tab: NavKey) => void;
   onFolder: (path: string[]) => void;
+  onSearch: (query: string) => void;
   onSettings: () => void;
   onJam: () => void;
   onParty: () => void;
@@ -391,6 +393,20 @@ export function usePaletteCommands(
         id: ep.uri, name: ep.name, icon: art('album', ep.image_url),
         detail: ep.show?.name, run: () => play.playSong(ep.uri, ep.show?.uri ?? null, ep.resume_ms),
       })),
+    });
+  }
+  if (query) {
+    groups.push({
+      name: 'Search',
+      rows: [
+        {
+          id: 'search:all',
+          name: `Search for "${query}"`,
+          detail: 'All results',
+          icon: <Search />,
+          run: () => actions.onSearch(query),
+        },
+      ],
     });
   }
   return { groups, status };

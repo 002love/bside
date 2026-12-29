@@ -18,3 +18,9 @@ export function isSearchShortcut(event: ShortcutEvent, onMac = isMac()): boolean
 export function searchShortcutLabel(onMac = isMac()): string {
   return onMac ? '⌘K' : 'Ctrl K';
 }
+
+/** A bare "/" focuses the search field directly, leaving Ctrl/Cmd+K for the command palette. */
+export function isSearchFieldShortcut(event: ShortcutEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  return event.key === '/';
+}

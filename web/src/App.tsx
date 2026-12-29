@@ -43,7 +43,7 @@ import { PagePlace } from '@/components/shell/PagePlace';
 import { PanelFrame } from '@/components/shell/PanelFrame';
 import { ScopeControl } from '@/components/shell/ScopeControl';
 import { SectionBar } from '@/components/shell/SectionBar';
-import { isSearchShortcut } from '@/components/shell/searchShortcut';
+import { isSearchFieldShortcut, isSearchShortcut } from '@/components/shell/searchShortcut';
 import { Sidebar, type SidebarLayout } from '@/components/shell/Sidebar';
 import { TopBar } from '@/components/shell/TopBar';
 import { TopRow } from '@/components/shell/TopRow';
@@ -770,8 +770,8 @@ function AppShell() {
   );
 
   // Keyboard shortcuts: Ctrl/Cmd+, opens settings and Ctrl/Cmd+K opens the palette; outside
-  // text fields, "Shift+F" toggles fullscreen now-playing and a bare "f" toggles the filters of
-  // Library or You.
+  // text fields, "/" focuses search, "Shift+F" toggles fullscreen now-playing, and a bare "f"
+  // toggles the filters of Library or You.
   const isAsked = startScreenOpen || downloadOpen || jamInvite !== null || jamLink !== null;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -793,6 +793,12 @@ function AppShell() {
       // What is on top has the keys. Only the filters go away with the key that opened them.
       const isCovered = settingsOpen || startScreenOpen || whatIsOnTop() !== null;
       if (isCovered && !(filtersOpen && isFiltersShortcut(event))) return;
+      if (isSearchFieldShortcut(event)) {
+        if (!startSettled || isAsked) return;
+        event.preventDefault();
+        if (!event.repeat) goToSearchField();
+        return;
+      }
       if (isNowPlayingHotkey(event)) {
         event.preventDefault();
         toggleNowPlaying();
@@ -821,6 +827,7 @@ function AppShell() {
     startSettled,
     paletteOpen,
     openPalette,
+    goToSearchField,
     openSettings,
     settingsOpen,
     startScreenOpen,
@@ -1774,6 +1781,7 @@ function AppShell() {
                 onClose={() => setPaletteOpen(false)}
                 onNavigate={handleNavigateTab}
                 onFolder={openFolder}
+                onSearch={navigateSearch}
                 onSettings={handleOpenSettings}
                 onJam={openJam}
                 onParty={openParty}

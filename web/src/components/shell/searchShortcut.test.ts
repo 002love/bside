@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSearchShortcut, searchShortcutLabel } from './searchShortcut';
+import { isSearchFieldShortcut, isSearchShortcut, searchShortcutLabel } from './searchShortcut';
 
 const press = (over: Partial<Parameters<typeof isSearchShortcut>[0]>) => ({
   key: 'k', code: 'KeyK', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over,
@@ -24,5 +24,17 @@ describe('the shortcut of the command palette', () => {
   it('is written the way each system does', () => {
     expect(searchShortcutLabel(true)).toBe('⌘K');
     expect(searchShortcutLabel(false)).toBe('Ctrl K');
+  });
+});
+
+describe('the slash shortcut of the search field', () => {
+  it('matches a bare slash and ignores modified presses or question marks', () => {
+    expect(isSearchFieldShortcut(press({ key: '/', code: 'Slash' }))).toBe(true);
+    // Layouts like German produce "/" with Shift+7.
+    expect(isSearchFieldShortcut(press({ key: '/', code: 'Digit7', shiftKey: true }))).toBe(true);
+    expect(isSearchFieldShortcut(press({ key: '?', code: 'Slash', shiftKey: true }))).toBe(false);
+    expect(isSearchFieldShortcut(press({ key: '/', code: 'Slash', ctrlKey: true }))).toBe(false);
+    expect(isSearchFieldShortcut(press({ key: '/', code: 'Slash', metaKey: true }))).toBe(false);
+    expect(isSearchFieldShortcut(press({ key: '/', code: 'Slash', altKey: true }))).toBe(false);
   });
 });
